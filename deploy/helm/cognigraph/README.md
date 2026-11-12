@@ -51,6 +51,18 @@ For datasets larger than memory set `storage.mode=paged` and
 rebuildable `*.sidecar` and `*.tantivy/` derivatives; budget roughly 2× the
 raw JSON size.
 
+## Values the server reads
+
+The server refuses a setting it cannot read
+([configuration guide](../../../docs/operations/configuration.md#how-values-are-read)),
+and the chart refuses the same values at render time. Numbers such as
+`server.cgql.maxSourceRows` and `storage.cacheBytes` must be non-negative
+whole numbers; they are rendered in plain digits, never as `1e+06`. The
+switches `auth.enabled`, `server.cgql.mutationsEnabled` and
+`server.queryCache.enabled` must be YAML booleans: with `--set-string`, or
+quoted in a values file, the render fails. Variables passed through
+`extraEnv` are not checked by the chart; the server checks them at startup.
+
 ## Upgrades
 
 `helm upgrade` performs a rolling restart of the single pod; expect the

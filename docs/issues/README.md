@@ -230,7 +230,9 @@ refusals answer 422 and caller errors 4xx on both query routes).
 [CG-197](CG-197.md) is Resolved (HTTP CGQL runs off the async workers, a
 bounded number at once, and stops when its request is dropped).
 [CG-152](CG-152.md) is Resolved (identifiers are allocated and checked
-across every branch).
+across every branch). [CG-115](CG-115.md) is Resolved (a setting the server
+cannot read stops the start); it opened [CG-202](CG-202.md) for misspelt and
+inapplicable settings and [CG-203](CG-203.md) for lifetime overflow.
 
 ## Conventions
 
@@ -359,7 +361,7 @@ across every branch).
 | [CG-112](CG-112.md) | P1 | Resolved | Reusing an Idempotency-Key across governance record kinds permanently breaks a tenant's promotion authority |
 | [CG-113](CG-113.md) | P1 | Resolved | Snapshot import lets a tenant Admin create unsigned legacy promotion authority |
 | [CG-114](CG-114.md) | P1 | Resolved | CLI export can replace a good backup with garbage and writes snapshots world-readable |
-| [CG-115](CG-115.md) | P2 | Open | Configuration parsing fails open: unrecognised values silently become the unsafe default |
+| [CG-115](CG-115.md) | P2 | Resolved | Configuration parsing fails open: unrecognised values silently become the unsafe default |
 | [CG-116](CG-116.md) | P2 | Open | Tenant lifecycle validation failures return 401 and sign the host admin out of the console |
 | [CG-117](CG-117.md) | P2 | Open | Login hashes on async workers, has no attempt throttling and reveals usernames by timing |
 | [CG-118](CG-118.md) | P2 | Open | Paged-mode atomic batch creates a collection without recording its type |
@@ -446,8 +448,10 @@ across every branch).
 | [CG-199](CG-199.md) | P2 | Resolved | Refresh dependencies after the November integration, including redb 5 |
 | [CG-200](CG-200.md) | P2 | Resolved | chrono is flagged unmaintained (RUSTSEC-2026-0543) |
 | [CG-201](CG-201.md) | P2 | Open | CodeMirror 6.44 adds a trailing line break to the first edit in the console editors |
+| [CG-202](CG-202.md) | P2 | Open | Misspelt or inapplicable settings are ignored at startup |
+| [CG-203](CG-203.md) | P3 | Open | Token and session lifetime arithmetic overflows on very large values |
 
-Next available identifier: **CG-202**.
+Next available identifier: **CG-204**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected

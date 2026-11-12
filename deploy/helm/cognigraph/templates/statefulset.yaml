@@ -69,24 +69,24 @@ spec:
               value: {{ .Values.storage.vectorMode | quote }}
             {{- if .Values.storage.cacheBytes }}
             - name: COGNIGRAPH_CACHE_BYTES
-              value: {{ .Values.storage.cacheBytes | quote }}
+              value: {{ include "cognigraph.whole" (list "storage.cacheBytes" .Values.storage.cacheBytes) | quote }}
             {{- end }}
             - name: COGNIGRAPH_LOG_FORMAT
               value: {{ .Values.server.logFormat | quote }}
             - name: COGNIGRAPH_REQUEST_TIMEOUT_SECS
-              value: {{ .Values.server.requestTimeoutSecs | quote }}
+              value: {{ include "cognigraph.whole" (list "server.requestTimeoutSecs" .Values.server.requestTimeoutSecs) | quote }}
             - name: COGNIGRAPH_RATE_LIMIT_PER_MINUTE
-              value: {{ .Values.server.rateLimitPerMinute | quote }}
+              value: {{ include "cognigraph.whole" (list "server.rateLimitPerMinute" .Values.server.rateLimitPerMinute) | quote }}
             - name: COGNIGRAPH_CGQL_MUTATIONS_ENABLED
-              value: {{ .Values.server.cgql.mutationsEnabled | quote }}
+              value: {{ include "cognigraph.flag" (list "server.cgql.mutationsEnabled" .Values.server.cgql.mutationsEnabled) | quote }}
             - name: COGNIGRAPH_CGQL_MAX_SOURCE_ROWS
-              value: {{ .Values.server.cgql.maxSourceRows | quote }}
+              value: {{ include "cognigraph.whole" (list "server.cgql.maxSourceRows" .Values.server.cgql.maxSourceRows) | quote }}
             - name: COGNIGRAPH_CGQL_TIME_BUDGET_MS
-              value: {{ .Values.server.cgql.timeBudgetMs | quote }}
+              value: {{ include "cognigraph.whole" (list "server.cgql.timeBudgetMs" .Values.server.cgql.timeBudgetMs) | quote }}
             - name: COGNIGRAPH_LUA_INSTRUCTION_LIMIT
-              value: {{ .Values.server.lua.instructionLimit | quote }}
+              value: {{ include "cognigraph.whole" (list "server.lua.instructionLimit" .Values.server.lua.instructionLimit) | quote }}
             - name: COGNIGRAPH_QUERY_CACHE_ENABLED
-              value: {{ .Values.server.queryCache.enabled | quote }}
+              value: {{ include "cognigraph.flag" (list "server.queryCache.enabled" .Values.server.queryCache.enabled) | quote }}
             - name: COGNIGRAPH_QUERY_CACHE_BACKEND
               value: {{ .Values.server.queryCache.backend | quote }}
             {{- if eq .Values.server.queryCache.backend "persistent" }}
@@ -98,10 +98,10 @@ spec:
               value: {{ .Values.server.consolePath | quote }}
             {{- end }}
             - name: COGNIGRAPH_AUTH_ENABLED
-              value: {{ .Values.auth.enabled | quote }}
+              value: {{ include "cognigraph.flag" (list "auth.enabled" .Values.auth.enabled) | quote }}
             {{- if .Values.auth.enabled }}
             - name: COGNIGRAPH_JWT_TTL_SECS
-              value: {{ .Values.auth.jwtTtlSecs | quote }}
+              value: {{ include "cognigraph.whole" (list "auth.jwtTtlSecs" .Values.auth.jwtTtlSecs) | quote }}
             - name: COGNIGRAPH_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:

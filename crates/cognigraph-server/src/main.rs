@@ -51,7 +51,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
-use cognigraph_cache::{CacheConfig, InMemoryCache};
+use cognigraph_cache::InMemoryCache;
 use cognigraph_core::GraphBackend;
 use cognigraph_native::NativeBackend;
 
@@ -70,16 +70,22 @@ fn main() {
 }
 
 async fn serve() {
-    // Load .env file if present (before reading config)
-    dotenvy::dotenv().ok();
+    // Load .env if present, before reading config. A file that stops
+    // parsing half way has applied only the lines above the error, so it is
+    // refused: the lines below it may be the ones that switch auth on.
+    if let Err(error) = dotenvy::dotenv()
+        && !error.not_found()
+    {
+        config::refuse(&format!(".env could not be read: {error}"));
+    }
 
-    let config = Config::from_env();
+    let config = Config::from_env().unwrap_or_else(|error| config::refuse(&error.to_string()));
     // Read before `config` is taken apart below.
     let cgql_budget = config.cgql_budget();
     let cgql_slots = cgql_runner::CgqlSlots::new(config.cgql_max_concurrent_queries);
     config
         .validate()
-        .unwrap_or_else(|error| panic!("Invalid CogniGraph configuration: {error}"));
+        .unwrap_or_else(|error| config::refuse(&error));
 
     // Validate completion and judge lanes before opening stores or binding HTTP.
     // An unconfigured lane is optional; explicit configuration errors are fatal.
@@ -105,7 +111,7 @@ async fn serve() {
     let subscriber = tracing_subscriber::fmt().with_env_filter(
         EnvFilter::from_default_env().add_directive("cognigraph=info".parse().unwrap()),
     );
-    if config.log_format == "json" {
+    if config.log_format == config::LogFormat::Json {
         subscriber.json().init();
     } else {
         subscriber.init();
@@ -121,19 +127,14 @@ async fn serve() {
         config.data_dir.as_ref().map(|dir| {
             let dir = std::path::PathBuf::from(dir);
             std::fs::create_dir_all(&dir).expect("Failed to create COGNIGRAPH_DATA_DIR");
-            let mode = match config.vector_mode.as_str() {
-                "sidecar" => cognigraph_native::VectorMode::Sidecar,
-                _ => cognigraph_native::VectorMode::Embedded,
-            };
-            let storage = match config.storage_mode.as_str() {
-                "paged" => cognigraph_native::StorageMode::Paged,
-                _ => cognigraph_native::StorageMode::Resident,
-            };
+            let mode = config.vector_mode;
+            let storage = config.storage_mode;
             let cache_bytes = config.cache_bytes;
             let factory_dir = dir.clone();
             let cache_config = config
-                .cache_enabled
-                .then(cognigraph_cache::CacheConfig::from_env);
+                .query_cache
+                .enabled
+                .then(|| config.query_cache.clone());
             tracing::info!(dir = %dir.display(), "Multi-tenant mode: per-tenant stores");
             std::sync::Arc::new(
                 tenancy::TenantRegistry::new(
@@ -174,14 +175,8 @@ async fn serve() {
     } else {
         let backend = match &config.native_path {
             Some(path) => {
-                let mode = match config.vector_mode.as_str() {
-                    "sidecar" => cognigraph_native::VectorMode::Sidecar,
-                    _ => cognigraph_native::VectorMode::Embedded,
-                };
-                let storage = match config.storage_mode.as_str() {
-                    "paged" => cognigraph_native::StorageMode::Paged,
-                    _ => cognigraph_native::StorageMode::Resident,
-                };
+                let mode = config.vector_mode;
+                let storage = config.storage_mode;
                 tracing::info!(path, vector_mode = ?mode, storage_mode = ?storage, "Opening native backend with persistent storage");
                 NativeBackend::open_with_modes(path, mode, storage, config.cache_bytes)
                     .unwrap_or_else(|e| panic!("Failed to open native storage at {path}: {e}"))
@@ -239,8 +234,8 @@ async fn serve() {
     }
 
     // Configure embedding provider
-    match config.embedding_provider.as_str() {
-        "openai" => {
+    match config.embedding_provider {
+        config::EmbeddingProvider::OpenAi => {
             let api_key = config
                 .openai_api_key
                 .expect("OPENAI_API_KEY required when COGNIGRAPH_EMBEDDING_PROVIDER=openai");
@@ -253,7 +248,7 @@ async fn serve() {
             tracing::info!("Embedding provider: OpenAI");
             state = state.with_embedder(provider);
         }
-        "ollama" => {
+        config::EmbeddingProvider::Ollama => {
             let provider = cognigraph_embeddings::ollama::OllamaProvider::new(
                 config.ollama_base_url,
                 config.embedding_model,
@@ -262,7 +257,7 @@ async fn serve() {
             tracing::info!("Embedding provider: Ollama");
             state = state.with_embedder(provider);
         }
-        "gemini" => {
+        config::EmbeddingProvider::Gemini => {
             let api_key = config
                 .gemini_api_key
                 .expect("GEMINI_API_KEY required when COGNIGRAPH_EMBEDDING_PROVIDER=gemini");
@@ -276,14 +271,8 @@ async fn serve() {
             tracing::info!("Embedding provider: Gemini");
             state = state.with_embedder(provider);
         }
-        "none" | "" => {
+        config::EmbeddingProvider::None => {
             tracing::info!("No embedding provider configured (semantic search disabled)");
-        }
-        other => {
-            tracing::warn!(
-                provider = other,
-                "Unknown COGNIGRAPH_EMBEDDING_PROVIDER, semantic search disabled"
-            );
         }
     }
 
@@ -403,16 +392,16 @@ async fn serve() {
     // the RoutedCache facade (D3 — a shared cache is a cross-tenant
     // side channel), always in-memory per tenant.
     #[cfg(feature = "enterprise")]
-    if config.cache_enabled && tenant_registry.is_some() {
-        let cache_config = CacheConfig::from_env();
+    if config.query_cache.enabled && tenant_registry.is_some() {
+        let cache_config = config.query_cache.clone();
         tracing::info!("Query cache enabled (per-tenant, in-memory)");
         state = state.with_cache(tenancy::RoutedCache::new(
             tenant_registry.clone().expect("registry present"),
             cache_config,
         ));
     }
-    if config.cache_enabled && state.cache.is_none() {
-        let cache_config = CacheConfig::from_env();
+    if config.query_cache.enabled && state.cache.is_none() {
+        let cache_config = config.query_cache.clone();
         tracing::info!(
             backend = %cache_config.backend,
             ttl_secs = cache_config.ttl_secs,
@@ -421,24 +410,17 @@ async fn serve() {
             strong_threshold = cache_config.strong_threshold,
             "Query cache enabled"
         );
-        match cache_config.backend.as_str() {
-            "persistent" => {
+        match cache_config.backend {
+            cognigraph_cache::CacheStore::Persistent => {
                 let path = cache_config
                     .path
                     .clone()
-                    .expect("COGNIGRAPH_QUERY_CACHE_PATH required when COGNIGRAPH_QUERY_CACHE_BACKEND=persistent");
+                    .expect("configuration refuses a persistent query cache without a path");
                 let cache = cognigraph_cache::PersistentCache::open(cache_config, &path)
                     .unwrap_or_else(|e| panic!("{e}"));
                 state = state.with_cache(cache);
             }
-            "memory" => {
-                state = state.with_cache(InMemoryCache::new(cache_config));
-            }
-            other => {
-                tracing::warn!(
-                    backend = other,
-                    "Unknown COGNIGRAPH_QUERY_CACHE_BACKEND, using the in-memory cache"
-                );
+            cognigraph_cache::CacheStore::Memory => {
                 state = state.with_cache(InMemoryCache::new(cache_config));
             }
         }

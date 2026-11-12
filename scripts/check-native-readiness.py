@@ -29,8 +29,23 @@ def rejected_configuration(binary, edition, root):
     cases = [
         ('bootstrap-without-auth', {'COGNIGRAPH_ADMIN_PASSWORD': 'synthetic'}, 'COGNIGRAPH_AUTH_ENABLED=true'),
         ('bootstrap-without-jwt', {'COGNIGRAPH_AUTH_ENABLED': 'true', 'COGNIGRAPH_ADMIN_PASSWORD': 'synthetic'}, 'COGNIGRAPH_JWT_SECRET'),
-        ('invalid-listen-address', {'COGNIGRAPH_PORT': 'invalid'}, 'Invalid listen address'),
+        ('invalid-listen-address', {'COGNIGRAPH_PORT': 'invalid'}, 'COGNIGRAPH_PORT must be a whole number'),
+        # CG-115: each of these used to start, with the control switched off.
+        ('auth-wrong-case', {'COGNIGRAPH_AUTH_ENABLED': 'True'}, 'COGNIGRAPH_AUTH_ENABLED must be true or false, got "True"'),
+        ('auth-empty', {'COGNIGRAPH_AUTH_ENABLED': ''}, 'COGNIGRAPH_AUTH_ENABLED is set but empty'),
+        ('token-lifetime-unit', {'COGNIGRAPH_TOKEN_TTL_SECS': '90d'}, 'COGNIGRAPH_TOKEN_TTL_SECS must be a whole number'),
+        ('rate-limit-unit', {'COGNIGRAPH_RATE_LIMIT_PER_MINUTE': '100/min'}, 'COGNIGRAPH_RATE_LIMIT_PER_MINUTE must be a whole number'),
+        ('row-cap-exponent', {'COGNIGRAPH_CGQL_MAX_SOURCE_ROWS': '1e+06'}, 'COGNIGRAPH_CGQL_MAX_SOURCE_ROWS must be a whole number'),
+        ('time-budget-unit', {'COGNIGRAPH_CGQL_TIME_BUDGET_MS': '5s'}, 'COGNIGRAPH_CGQL_TIME_BUDGET_MS must be a whole number'),
+        ('lua-limit-exponent', {'COGNIGRAPH_LUA_INSTRUCTION_LIMIT': '1e6'}, 'COGNIGRAPH_LUA_INSTRUCTION_LIMIT must be a whole number'),
+        ('storage-mode-case', {'COGNIGRAPH_STORAGE_MODE': 'Paged'}, 'COGNIGRAPH_STORAGE_MODE must be one of resident, paged'),
+        ('cache-floor-not-a-number', {'COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR': 'nan'}, 'COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR must be a number from 0 to 1'),
+        ('cache-store-without-path', {'COGNIGRAPH_QUERY_CACHE_BACKEND': 'persistent'}, 'COGNIGRAPH_QUERY_CACHE_PATH is required'),
+        ('unknown-embedding-provider', {'COGNIGRAPH_EMBEDDING_PROVIDER': 'OpenAI'}, 'COGNIGRAPH_EMBEDDING_PROVIDER must be one of'),
     ]
+    # A refused configuration exits with EX_CONFIG; the provider lanes below
+    # still stop with a panic.
+    refused = {name for name, _, _ in cases}
     if edition == 'community':
         cases += [('enterprise-directory', {'COGNIGRAPH_DATA_DIR': str(root / 'tenants')}, 'enterprise_feature_required'),
                   ('enterprise-cas', {'COGNIGRAPH_ARTIFACT_SOURCE': 'local-cas'}, 'enterprise_feature_required')]
@@ -46,6 +61,9 @@ def rejected_configuration(binary, edition, root):
         env = {**protocol.probe.ENV, 'COGNIGRAPH_NATIVE_PATH': str(directory / 'store.redb'), **config}
         result = subprocess.run([binary], cwd=directory, env=env, text=True, capture_output=True, timeout=15)
         assert result.returncode != 0 and message in result.stderr, (name, result.returncode, result.stderr)
+        if name in refused or message == 'enterprise_feature_required':
+            assert result.returncode == 78, (name, result.returncode)
+            assert 'panicked' not in result.stderr, (name, result.stderr)
         assert not list(directory.iterdir()), (name, 'startup rejection wrote files')
         assert not (root / 'tenants').exists(), 'rejected Community startup created tenant storage'
         records.append({'case': name, 'exit_nonzero': True, 'expected_error': message, 'no_storage_created': True})
