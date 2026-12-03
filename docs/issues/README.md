@@ -194,7 +194,8 @@ Renovate schedule.
 resolves [CG-194](CG-194.md) with it: preparation runs on Unicode 18 tables,
 keeps its Unicode 17 digests and rejects the 34 code points where the two
 generations differ, which ends the last pin. [CG-200](CG-200.md) tracks the new
-`chrono` maintenance advisory.
+`chrono` maintenance advisory, and [CG-201](CG-201.md) the CodeMirror 6.44 editor
+workaround until an upstream release fixes it.
 
 P1 remediation, 2026-11-11: [CG-104](CG-104.md) is Resolved (Lua scripts get
 an allow-list of libraries). [CG-105](CG-105.md) is Resolved (CGQL text is
@@ -432,8 +433,9 @@ bounded number at once, and stops when its request is dropped).
 | [CG-198](CG-198.md) | P2 | Resolved | CGQL budget and runtime errors answer HTTP 500 |
 | [CG-199](CG-199.md) | P2 | Resolved | Refresh dependencies after the November integration, including redb 5 |
 | [CG-200](CG-200.md) | P2 | Open | chrono is flagged unmaintained (RUSTSEC-2026-0543) |
+| [CG-201](CG-201.md) | P2 | Open | CodeMirror 6.44 adds a trailing line break to the first edit in the console editors |
 
-Next available identifier: **CG-201**.
+Next available identifier: **CG-202**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected

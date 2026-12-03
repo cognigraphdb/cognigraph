@@ -32,6 +32,12 @@ ids or titles containing one fail as invalid metadata. Every accepted input
 prepares byte-identically to Unicode 17.0.0. The `unicode-normalization` pin
 and its dependency exception are removed.
 
+**Console editors ([CG-201](../issues/CG-201.md)).** `@codemirror/view`
+6.44.0–6.44.2 adds a trailing line break to the first edit after the console
+loads when a selection running to the end of the document is replaced by
+typing or pasting. A narrow transaction filter in both editors removes it;
+the existing browser regression guards it.
+
 The [2026-12-03 decision](../decisions/decision_dependency_refresh_2026_12_03.md)
 records both. [CG-200](../issues/CG-200.md) tracks the new `chrono`
 maintenance advisory (RUSTSEC-2026-0543), a warning that does not fail the
@@ -43,5 +49,6 @@ CG-199 and CG-194 record the executed checks: the dependency and advisory
 suites, Clippy and tests in both editions on Rust 1.100.1 (890 Community,
 1,121 Enterprise), the same suites on Rust 1.99.1 before the Unicode change,
 the old-to-new store harness in three modes for both editions, the UI and
-client suites, and the exhaustive Unicode comparison. The full CI and Docker
-suites run on this candidate before it is pushed.
+client suites, the browser regressions with the CG-201 workaround, and the
+exhaustive Unicode comparison. The Docker suite runs on this candidate before
+it is pushed.
