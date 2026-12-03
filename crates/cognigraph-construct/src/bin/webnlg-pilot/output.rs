@@ -4,7 +4,6 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use chrono::{SecondsFormat, Utc};
 use sha2::{Digest, Sha256};
 
 use super::model::*;
@@ -123,8 +122,11 @@ pub fn verify_output(output: &Path) -> Result<RunMetadata> {
     {
         bail!("run.json does not describe the pinned WebNLG baseline");
     }
-    chrono::DateTime::parse_from_rfc3339(&run.generated_at)
-        .context("run.json generated_at is not RFC 3339")?;
+    time::OffsetDateTime::parse(
+        &run.generated_at,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .context("run.json generated_at is not RFC 3339")?;
     let mut all_ids = HashSet::new();
     let mut total_documents = 0usize;
     let mut total_triples = 0usize;
@@ -282,7 +284,7 @@ pub fn finish_run(output: &Path, splits: Vec<SplitSummary>) -> Result<RunMetadat
         hub_revision: HUB_REVISION.to_string(),
         license: "CC-BY-NC-4.0".to_string(),
         source: "Hugging Face Dataset Viewer API".to_string(),
-        generated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        generated_at: utc_now_seconds(),
         total_documents: splits.iter().map(|summary| summary.rows).sum(),
         total_triples: splits.iter().map(|summary| summary.triples).sum(),
         unique_predicates: predicates.len(),
@@ -346,6 +348,14 @@ fn sha256(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn utc_now_seconds() -> String {
+    let now = time::OffsetDateTime::now_utc();
+    now.replace_nanosecond(0)
+        .unwrap_or(now)
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("the current UTC time formats as RFC 3339")
 }
 
 #[cfg(test)]

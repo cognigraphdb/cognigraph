@@ -61,7 +61,7 @@ pub(super) fn edge_key(edge: &Value) -> String {
 /// canonicalization belongs at explicit ingestion/query boundaries; arbitrary
 /// strings can be opaque references, hashes, or signed/custodied payloads.
 pub(super) fn stamp_document(collection: &str, key: &str, mut doc: Value) -> Value {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = cognigraph_core::timestamp::now_rfc3339();
     if let Value::Object(obj) = &mut doc {
         obj.insert("_key".into(), json!(key));
         obj.insert("_id".into(), json!(format!("{collection}/{key}")));

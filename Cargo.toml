@@ -16,7 +16,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.7.59"
+version = "2.7.60"
 edition = "2024"
 license = "FSL-1.1-Apache-2.0"
 repository = "https://github.com/cognigraphdb/cognigraph"
@@ -47,7 +47,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Utils
 uuid = { version = "1", features = ["v4"] }
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde-well-known", "std"] }
 base64 = "0.23"
 lru = "0.19"
 rayon = "1"
