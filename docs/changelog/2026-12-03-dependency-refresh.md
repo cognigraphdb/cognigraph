@@ -50,5 +50,6 @@ suites, Clippy and tests in both editions on Rust 1.100.1 (890 Community,
 1,121 Enterprise), the same suites on Rust 1.99.1 before the Unicode change,
 the old-to-new store harness in three modes for both editions, the UI and
 client suites, the browser regressions with the CG-201 workaround, and the
-exhaustive Unicode comparison. The Docker suite runs on this candidate before
-it is pushed.
+exhaustive Unicode comparison. The Docker suite passed locally for both
+editions with the sandbox proxy CA added to the build stages of a temporary
+Dockerfile copy; remote CI builds the committed Dockerfile.
