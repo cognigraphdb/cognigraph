@@ -1,7 +1,7 @@
 # Dependency refresh, redb 5 and Unicode 18 tables — 2026-12-03
 
 - Date: 2026-12-03
-- Status: Active
+- Status: Amended by the [chrono decision](decision_chrono_to_time.md), which replaces `chrono` in item 4
 - Scope: [CG-199](../issues/CG-199.md) and [CG-194](../issues/CG-194.md), with the owner's decisions of 2026-12-03
 
 ## Decision

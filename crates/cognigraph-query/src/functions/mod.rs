@@ -10,10 +10,9 @@ mod regex;
 mod string;
 mod value;
 
-use chrono::{Datelike, Timelike};
 use serde_json::Value;
 
-use date::{date_part, fn_date_add, fn_date_diff, fn_now};
+use date::{date_part, fn_date_add, fn_date_diff, fn_now, timestamp_millis};
 use numeric::{
     fn_abs, fn_avg, fn_ceil, fn_cosine_similarity, fn_floor, fn_max, fn_min, fn_round, fn_sum,
 };
@@ -317,43 +316,43 @@ pub const FUNCTIONS: &[FunctionDef] = &[
         name: "DATE_YEAR",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.year() as i64),
+        eval: |args| date_part(args, |d| i64::from(d.year())),
     },
     FunctionDef {
         name: "DATE_MONTH",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.month() as i64),
+        eval: |args| date_part(args, |d| i64::from(u8::from(d.month()))),
     },
     FunctionDef {
         name: "DATE_DAY",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.day() as i64),
+        eval: |args| date_part(args, |d| i64::from(d.day())),
     },
     FunctionDef {
         name: "DATE_HOUR",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.hour() as i64),
+        eval: |args| date_part(args, |d| i64::from(d.hour())),
     },
     FunctionDef {
         name: "DATE_MINUTE",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.minute() as i64),
+        eval: |args| date_part(args, |d| i64::from(d.minute())),
     },
     FunctionDef {
         name: "DATE_SECOND",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.second() as i64),
+        eval: |args| date_part(args, |d| i64::from(d.second())),
     },
     FunctionDef {
         name: "DATE_TIMESTAMP",
         min_args: 1,
         max_args: Some(1),
-        eval: |args| date_part(args, |d| d.timestamp_millis()),
+        eval: |args| date_part(args, timestamp_millis),
     },
     FunctionDef {
         name: "COSINE_SIMILARITY",
