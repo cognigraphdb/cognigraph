@@ -16,22 +16,22 @@
     "@antv/g6": "^5.1.1",
     "@codemirror/language": "^6.13.1",
     "@codemirror/legacy-modes": "^6.5.5",
-    "@codemirror/lint": "^6.9.7",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.15",
+    "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
     "@phosphor-icons/react": "^2.1.10",
-    "antd": "^6.7.0",
+    "antd": "^6.7.2",
     "codemirror": "^6.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router": "^8.5.1"
+    "react-router": "^8.5.3"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.7",
-    "@playwright/test": "^1.65.0",
-    "@types/bun": "^1.4.4",
-    "@types/react": "^19.3.0",
+    "@biomejs/biome": "^2.6.10",
+    "@playwright/test": "^1.65.2",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2"
   }

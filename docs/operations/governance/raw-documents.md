@@ -35,7 +35,9 @@ exact, already extracted UTF-8 plain-text bytes.
    digest-mismatched payloads fail before preparation.
 4. The pinned `cognigraph.utf8-document-preparer` schema/version-1 function
    freezes Unicode 17.0.0, sorts documents by id, strips one leading UTF-8 BOM, rejects invalid UTF-8
-   and controls other than CR/LF/TAB, maps CRLF and bare CR to LF, and
+   and controls other than CR/LF/TAB, rejects the 34 combining marks whose
+   normalization differs under the linked Unicode 18.0.0 tables (in content,
+   ids and titles; [CG-194](../../issues/CG-194.md) lists them), maps CRLF and bare CR to LF, and
    normalizes content to NFC. The per-document normalized-byte cap applies at
    that point. Blank lines delimit paragraphs; line-edge whitespace is
    trimmed, interior runs collapse to one ASCII space, and documents with no

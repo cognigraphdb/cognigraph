@@ -12,28 +12,14 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
+use crate::preparation_unicode::first_divergent;
+
 const MAX_METADATA_BYTES: usize = 1_024;
 
-/// Unicode data generation frozen into the M23 preparation contract.
+/// Unicode data generation frozen into the M23 preparation contract. The
+/// linked tables are newer; [`crate::preparation_unicode`] proves and enforces
+/// that every accepted input prepares exactly as under this generation.
 pub const PREPARATION_UNICODE_VERSION: (u8, u8, u8) = (17, 0, 0);
-
-// Both normalization and `char::is_whitespace` are observable preparation
-// semantics. Refuse to compile if either dependency moves to a different
-// Unicode generation without an explicit plan/version migration.
-const _: () = {
-    assert!(
-        unicode_normalization::UNICODE_VERSION.0 == PREPARATION_UNICODE_VERSION.0
-            && unicode_normalization::UNICODE_VERSION.1 == PREPARATION_UNICODE_VERSION.1
-            && unicode_normalization::UNICODE_VERSION.2 == PREPARATION_UNICODE_VERSION.2,
-        "M23 normalization tables must remain on Unicode 17.0.0"
-    );
-    assert!(
-        char::UNICODE_VERSION.0 == PREPARATION_UNICODE_VERSION.0
-            && char::UNICODE_VERSION.1 == PREPARATION_UNICODE_VERSION.1
-            && char::UNICODE_VERSION.2 == PREPARATION_UNICODE_VERSION.2,
-        "M23 whitespace tables must remain on Unicode 17.0.0"
-    );
-};
 
 /// One exact raw document selected by the caller's verified artifact layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +66,7 @@ pub enum PreparationError {
     #[error("raw document `{document_id}` repeats an id")]
     DuplicateDocumentId { document_id: String },
     #[error(
-        "raw document metadata must be NFC, control-free, and at most 1024 bytes; ids must also be non-blank"
+        "raw document metadata must be NFC, control-free, reproducible under Unicode 17.0.0, and at most 1024 bytes; ids must also be non-blank"
     )]
     InvalidDocumentMetadata,
     #[error(
@@ -96,6 +82,13 @@ pub enum PreparationError {
     InvalidUtf8 { document_id: String },
     #[error("raw document `{document_id}` contains an unsupported control character")]
     UnsupportedControl { document_id: String },
+    #[error(
+        "raw document `{document_id}` contains U+{code_point:04X}, which Unicode 17.0.0 preparation cannot reproduce"
+    )]
+    UnsupportedUnicodeCharacter {
+        document_id: String,
+        code_point: u32,
+    },
     #[error("raw document `{document_id}` is empty after normalization")]
     EmptyNormalizedDocument { document_id: String },
     #[error(
@@ -175,6 +168,8 @@ pub async fn prepare_documents(
             || document.title.len() > MAX_METADATA_BYTES
             || document.title.chars().any(char::is_control)
             || !is_nfc(&document.title)
+            || first_divergent(&document.id).is_some()
+            || first_divergent(&document.title).is_some()
         {
             return Err(PreparationError::InvalidDocumentMetadata);
         }
@@ -279,6 +274,12 @@ fn normalize_document(
     {
         return Err(PreparationError::UnsupportedControl {
             document_id: document.id.clone(),
+        });
+    }
+    if let Some(character) = first_divergent(raw) {
+        return Err(PreparationError::UnsupportedUnicodeCharacter {
+            document_id: document.id.clone(),
+            code_point: u32::from(character),
         });
     }
 

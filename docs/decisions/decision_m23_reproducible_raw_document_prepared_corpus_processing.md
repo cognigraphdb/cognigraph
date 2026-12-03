@@ -161,6 +161,11 @@ The preparer freezes Unicode 17.0.0 for both NFC normalization and Unicode
 whitespace classification, sorts input by document id, and, for every
 document:
 
+> Amended 2026-12-03 by the [refresh decision](decision_dependency_refresh_2026_12_03.md)
+> ([CG-194](../issues/CG-194.md)): the linked tables are Unicode 18.0.0, and
+> version 1 rejects the 34 code points whose combining class differs from
+> 17.0.0, so every accepted input still prepares exactly under 17.0.0.
+
 1. requires a non-blank NFC/control-free id and an NFC/control-free title,
    each at most 1,024 UTF-8 bytes, plus non-empty strict UTF-8 content bytes;
 2. rejects control characters other than CR, LF, and TAB;

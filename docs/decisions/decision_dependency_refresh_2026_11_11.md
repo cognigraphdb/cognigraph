@@ -1,7 +1,7 @@
 # Dependency refresh, Tantivy 0.27 and the Unicode pin — 2026-11-11
 
 - Date: 2026-11-11
-- Status: Active
+- Status: Amended by the [2026-12-03 refresh](decision_dependency_refresh_2026_12_03.md), which ends the pin in item 4
 - Scope: [CG-192](../issues/CG-192.md), with the owner's decisions of 2026-11-11
 
 ## Decision

@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use redb::{Database, ReadableDatabase, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 
 use cognigraph_core::SearchHit;
 

@@ -24,6 +24,7 @@ pub mod ingest;
 pub mod judge;
 pub mod materialization;
 pub mod preparation;
+mod preparation_unicode;
 pub mod propose;
 pub mod rank;
 pub mod refusals;
@@ -62,6 +63,7 @@ pub use preparation::{
     PREPARATION_UNICODE_VERSION, PreparationError, PreparationOptions, PreparedChunkRow,
     RawDocumentBytes, prepare_documents,
 };
+pub use preparation_unicode::{PREPARATION_TABLES_UNICODE_VERSION, UNICODE_17_DIVERGENT};
 pub use propose::{
     BlockerCoverage, BlockerProposalReport, FactCoverage, IteratedBlockerReport, ProposalReport,
     ProposalSkip, propose_blockers_covering, propose_blockers_report, propose_neurons,

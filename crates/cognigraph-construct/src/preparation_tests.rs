@@ -197,3 +197,60 @@ async fn sentence_boundaries_protect_decimals_and_dotted_names_and_ids_are_stabl
         );
     }
 }
+
+#[tokio::test]
+async fn characters_whose_normalization_changed_in_unicode_18_fail_closed() {
+    use unicode_normalization::UnicodeNormalization;
+
+    // Unicode 17 gives U+05C8 and U+05C9 class 0, so NFC kept this order.
+    // Unicode 18 gives them classes 10 and 21 and canonically reorders them.
+    assert_eq!(
+        "a\u{5C9}\u{5C8}".nfc().collect::<String>(),
+        "a\u{5C8}\u{5C9}"
+    );
+
+    let document = |id: &str, title: &str, text: &str| RawDocumentBytes {
+        id: id.into(),
+        title: title.into(),
+        bytes: text.as_bytes().to_vec(),
+    };
+    for character in crate::UNICODE_17_DIVERGENT {
+        assert_eq!(
+            prepare_documents(
+                &[document(
+                    "content",
+                    "",
+                    &format!("before {character} after")
+                )],
+                options(32)
+            )
+            .await,
+            Err(PreparationError::UnsupportedUnicodeCharacter {
+                document_id: "content".into(),
+                code_point: u32::from(character),
+            })
+        );
+        assert_eq!(
+            prepare_documents(
+                &[document(&format!("id{character}"), "", "text")],
+                options(32)
+            )
+            .await,
+            Err(PreparationError::InvalidDocumentMetadata)
+        );
+        assert_eq!(
+            prepare_documents(
+                &[document("title", &format!("t{character}"), "text")],
+                options(32)
+            )
+            .await,
+            Err(PreparationError::InvalidDocumentMetadata)
+        );
+    }
+    // Neighbouring Hebrew point U+05C7 is assigned in both generations.
+    assert!(
+        prepare_documents(&[document("neighbour", "", "a\u{5C7} b")], options(32))
+            .await
+            .is_ok()
+    );
+}

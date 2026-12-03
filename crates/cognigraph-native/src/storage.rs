@@ -369,7 +369,7 @@ impl RedbStore {
             Bound::Included(start.as_str())
         };
         table
-            .range::<&str>((lower, Bound::Excluded(end.as_str())))
+            .range((lower, Bound::Excluded(end.as_str())))
             .map_err(store_err)?
             .take(limit)
             .map(|entry| {
