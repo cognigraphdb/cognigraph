@@ -187,9 +187,14 @@ directory with the tickets moved to a private, ignored folder under the
 [private issue records decision](../decisions/decision_issue_records_private.md).
 
 [CG-192](CG-192.md) is Resolved: it refreshes the dependencies, closes the
-advisories and retires the vendored Tantivy snapshot. [CG-194](CG-194.md) tracks the Unicode
-18 migration that ends the one remaining pin, and [CG-195](CG-195.md) the
+advisories and retires the vendored Tantivy snapshot. [CG-195](CG-195.md) tracks the
 Renovate schedule.
+
+[CG-199](CG-199.md) is Resolved: the 2026-12-03 refresh takes redb 5. It
+resolves [CG-194](CG-194.md) with it: preparation runs on Unicode 18 tables,
+keeps its Unicode 17 digests and rejects the 34 code points where the two
+generations differ, which ends the last pin. [CG-200](CG-200.md) tracks the new
+`chrono` maintenance advisory.
 
 P1 remediation, 2026-11-11: [CG-104](CG-104.md) is Resolved (Lua scripts get
 an allow-list of libraries). [CG-105](CG-105.md) is Resolved (CGQL text is
@@ -420,13 +425,15 @@ bounded number at once, and stops when its request is dropped).
 | [CG-191](CG-191.md) | P3 | Open | Prototype-era citations and possibly non-synthetic names remain in the public tree |
 | [CG-192](CG-192.md) | P1 | Resolved | Refresh dependencies and close advisories before the next develop integration |
 | [CG-193](CG-193.md) | P2 | Resolved | Keep only tickets and the registry in the public issue directory |
-| [CG-194](CG-194.md) | P3 | Open | Migrate the preparation contract to Unicode 18 when the Rust standard library moves |
+| [CG-194](CG-194.md) | P3 | Resolved | Migrate the preparation contract to Unicode 18 when the Rust standard library moves |
 | [CG-195](CG-195.md) | P3 | Open | Decide whether Renovate's schedule and limits can keep up with dependency updates |
 | [CG-196](CG-196.md) | P3 | Open | Offline repair for a store that already holds an unreadable document |
 | [CG-197](CG-197.md) | P2 | Resolved | CGQL execution holds an async runtime worker for its whole time budget |
 | [CG-198](CG-198.md) | P2 | Resolved | CGQL budget and runtime errors answer HTTP 500 |
+| [CG-199](CG-199.md) | P2 | Resolved | Refresh dependencies after the November integration, including redb 5 |
+| [CG-200](CG-200.md) | P2 | Open | chrono is flagged unmaintained (RUSTSEC-2026-0543) |
 
-Next available identifier: **CG-199**.
+Next available identifier: **CG-201**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected
