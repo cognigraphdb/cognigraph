@@ -10,7 +10,7 @@ use serde_json::Value;
 use tantivy::collector::TopDocs;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value as _};
-use tantivy::{Index, IndexReader, TantivyDocument, Term};
+use tantivy::{Index, IndexReader, ReloadPolicy, TantivyDocument, Term};
 
 fn index_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("text index: {e}"))
@@ -62,6 +62,17 @@ fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
     (schema_builder.build(), key_field, text_fields)
 }
 
+/// A reader over the index as it is now. An index is never written again
+/// after its build; the next revision replaces the whole directory. The
+/// library's default reader polls the directory and would swap the next
+/// revision's files in under a search that still holds this one (CG-99).
+fn frozen_reader(index: &Index) -> tantivy::Result<IndexReader> {
+    index
+        .reader_builder()
+        .reload_policy(ReloadPolicy::Manual)
+        .try_into()
+}
+
 impl TextIndex {
     /// Open a persistent index directory if its generation stamp matches
     /// the live data (instant warm start after restart).
@@ -90,7 +101,7 @@ impl TextIndex {
             .map(|name| schema.get_field(name))
             .collect::<std::result::Result<_, _>>()
             .ok()?;
-        let reader = index.reader().ok()?;
+        let reader = frozen_reader(&index).ok()?;
         Some(Self {
             version: version.to_string(),
             reader,
@@ -139,7 +150,7 @@ impl TextIndex {
             std::fs::write(dir.join("IDENTITY"), identity).map_err(index_err)?;
             std::fs::write(dir.join("REVISION"), version).map_err(index_err)?;
         }
-        let reader = index.reader().map_err(index_err)?;
+        let reader = frozen_reader(&index).map_err(index_err)?;
         Ok(Self {
             version: version.to_string(),
             reader,
@@ -208,38 +219,5 @@ impl TextIndex {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn warm_open_requires_exact_identity_schema_and_generation() {
-        let dir = std::env::temp_dir().join(format!("cognigraph-index-{}", uuid::Uuid::new_v4()));
-        let fields = vec!["a".into(), "b".into()];
-        let identity = index_identity(Some("database-one"), "docs", &fields);
-        let docs = BTreeMap::from([("one".into(), serde_json::json!({"a": "rust"}))]);
-        drop(TextIndex::build(&docs, &fields, "revision-one", Some(&dir), &identity).unwrap());
-        assert!(TextIndex::open_if_current(&dir, &fields, "revision-one", &identity).is_some());
-        assert!(TextIndex::open_if_current(&dir, &fields, "revision-two", &identity).is_none());
-        assert!(
-            TextIndex::open_if_current(&dir, &fields, "revision-one", "different collection")
-                .is_none()
-        );
-        assert!(
-            TextIndex::open_if_current(
-                &dir,
-                &fields,
-                "revision-one",
-                &index_identity(Some("database-two"), "docs", &fields)
-            )
-            .is_none()
-        );
-        // Merely finding the requested field in an old schema is insufficient.
-        assert!(
-            TextIndex::open_if_current(&dir, &["a".into()], "revision-one", &identity).is_none()
-        );
-        std::fs::remove_file(dir.join("REVISION")).unwrap();
-        std::fs::write(dir.join("GENERATION"), "1").unwrap();
-        assert!(TextIndex::open_if_current(&dir, &fields, "revision-one", &identity).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
+#[path = "text_index_tests.rs"]
+mod tests;

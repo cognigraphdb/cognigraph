@@ -68,6 +68,9 @@ pub struct NativeBackend {
     sidecar_rebuilds: AtomicU64,
     /// Lazily built tantivy indexes, keyed by collection + field set.
     text_indexes: RwLock<HashMap<String, std::sync::Arc<TextIndex>>>,
+    /// One build per index identity at a time (CG-99).
+    text_index_gates: crate::build_gate::BuildGates,
+    text_index_builds: AtomicU64,
     /// Lazily built adjacency indexes per edge collection.
     adjacency: RwLock<HashMap<String, std::sync::Arc<AdjacencyIndex>>>,
     /// (from, to, relation_type) -> edge key per edge collection: the
@@ -209,6 +212,8 @@ impl NativeBackend {
             sidecars: RwLock::new(HashMap::new()),
             sidecar_rebuilds: AtomicU64::new(0),
             text_indexes: RwLock::new(HashMap::new()),
+            text_index_gates: crate::build_gate::BuildGates::default(),
+            text_index_builds: AtomicU64::new(0),
             adjacency: RwLock::new(HashMap::new()),
             triples: RwLock::new(HashMap::new()),
         })

@@ -40,7 +40,7 @@ both reads and writes.
 | `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
 | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
 | `/api/search/semantic` | Text → embed → vector search → fetch docs |
-| `/api/search/hybrid` | Native BM25 + vector with RRF fusion; unavailable BM25 data is reported explicitly |
+| `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` ([decision](../decisions/decision_text_index_rebuilds.md)) |
 | `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Enterprise responses computed in the request (fresh or cache-assisted) add `warnings` with code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. See the [decision record](../decisions/decision_graph_augmented_edge_collection.md). |
 
 Search routes cap the counts a caller may ask for and answer 400 above the

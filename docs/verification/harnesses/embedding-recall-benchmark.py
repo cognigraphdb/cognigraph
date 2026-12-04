@@ -484,11 +484,6 @@ def run_embedder(api, docs, sideviews, queries, expected_model, workers, provide
     sv_items = [{'_key': row['id'], 'document_id': row['document_id'], 'text': row['question'],
                  'answer': row['answer']} for row in sideviews]
     sv_models = embed(api, 'sv', sv_items, expected_model, provider_batch=provider_batch)
-    # CG-99: the first text searches after a write race while the persistent
-    # text index rebuilds. One serial search after the last write rebuilds it
-    # before the concurrent phase; every result is still checked below.
-    api.call('POST', '/api/search/text', {'collection': 'labels', 'query': 'warm up', 'fields': ['content', 'title'],
-                                          'limit': 1})
     jobs = [(query, name) for query in queries for name in CONFIGS]
 
     def search(job):

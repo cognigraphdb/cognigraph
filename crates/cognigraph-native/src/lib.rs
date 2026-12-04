@@ -1,5 +1,6 @@
 //! Native CogniGraph backend.
 
+mod build_gate;
 mod derivative;
 mod memory;
 mod sidecar;

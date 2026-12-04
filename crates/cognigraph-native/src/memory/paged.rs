@@ -90,36 +90,15 @@ impl NativeBackend {
         let version = store.data_revision()?.to_string();
         let cache_key =
             crate::text_index::index_identity(Some(store.database_id()), collection_name, fields);
-        let cached = self
-            .text_indexes
-            .read()
-            .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
-            .get(&cache_key)
-            .filter(|index| index.version == version)
-            .cloned();
-        let index = match cached {
-            Some(index) => index,
-            None => {
-                let db_path = self.db_path.as_ref().expect("paged backend has a path");
-                let dir = crate::derivative::derivative_path(db_path, &cache_key, "tantivy");
-                let warm = TextIndex::open_if_current(&dir, fields, &version, &cache_key);
-                let index = std::sync::Arc::new(match warm {
-                    Some(index) => index,
-                    None => {
-                        let docs: BTreeMap<String, Value> = store
-                            .scan_collection(collection_name)?
-                            .into_iter()
-                            .collect();
-                        TextIndex::build(&docs, fields, &version, Some(&dir), &cache_key)?
-                    }
-                });
-                self.text_indexes
-                    .write()
-                    .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
-                    .insert(cache_key, index.clone());
-                index
-            }
-        };
+        let db_path = self.db_path.as_ref().expect("paged backend has a path");
+        let dir = crate::derivative::derivative_path(db_path, &cache_key, "tantivy");
+        let index = self.current_text_index(&cache_key, &version, fields, Some(&dir), || {
+            let docs: BTreeMap<String, Value> = store
+                .scan_collection(collection_name)?
+                .into_iter()
+                .collect();
+            TextIndex::build(&docs, fields, &version, Some(&dir), &cache_key)
+        })?;
         Ok(index
             .search(query, limit)?
             .into_iter()
