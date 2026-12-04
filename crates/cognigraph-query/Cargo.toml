@@ -2,7 +2,7 @@
 name = "cognigraph-query"
 version.workspace = true
 edition.workspace = true
-license = "FSL-1.1-Apache-2.0"
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "CogniGraph Query Language parser and AST"
@@ -16,9 +16,12 @@ time = { workspace = true }
 pest = { workspace = true }
 pest_derive = { workspace = true }
 async-trait = { workspace = true }
-tokio = { workspace = true }
 icu = "2.2.0"
 unicode-normalization = "0.1.26"
 # Already in the workspace tree via the native backend; a direct dep here adds
 # no new supply-chain surface and a hand-rolled engine is not practical.
 regex = "1"
+
+[dev-dependencies]
+# The integration tests run on #[tokio::test]; the library itself is runtime-free.
+tokio = { workspace = true }
