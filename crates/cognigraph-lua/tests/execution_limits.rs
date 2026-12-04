@@ -52,6 +52,10 @@ fn jit_and_loader_restoration_are_unavailable() {
 fn functions_coroutines_and_protected_calls_cannot_swallow_instruction_termination() {
     let engine = LuaEngine::new().unwrap();
     engine.set_instruction_limit(10_000);
+    // A script that returns after its stop was swallowed still fails here,
+    // on the check that follows the run, so these cases cannot tell a
+    // swallowed stop from a delivered one. `limit_escapes.rs` can: its
+    // scripts never return unless the stop reaches the host (CG-204).
     for script in [
         "local n=0; for i=1,2000000 do n=n+i end; return n",
         "local function f() local n=0; for i=1,2000000 do n=n+i end end; f(); return 'escaped'",

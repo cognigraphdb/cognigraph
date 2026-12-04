@@ -8,7 +8,8 @@ fn engine() -> LuaEngine {
 }
 
 /// The exact set of globals is pinned. A dependency update that adds one, or
-/// a change that loads another library, fails here before it ships.
+/// a change that loads another library, fails here before it ships. The
+/// garbage collector's controls are absent on purpose (CG-204).
 #[test]
 fn script_globals_are_an_exact_allow_list() {
     let names = engine()
@@ -24,15 +25,12 @@ fn script_globals_are_an_exact_allow_list() {
             "_VERSION",
             "assert",
             "bit",
-            "collectgarbage",
             "coroutine",
             "error",
-            "gcinfo",
             "getfenv",
             "getmetatable",
             "ipairs",
             "math",
-            "newproxy",
             "next",
             "pairs",
             "pcall",

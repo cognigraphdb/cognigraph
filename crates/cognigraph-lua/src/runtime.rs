@@ -102,6 +102,7 @@ impl LuaEngine {
                 Ok(mlua::VmState::Continue)
             },
         )?;
+        guard_coroutine_resume(&lua, control.clone())?;
         Ok(Self { lua, control })
     }
 
@@ -148,8 +149,19 @@ fn script_libraries() -> mlua::StdLib {
 const LOADED_LIBRARIES: [&str; 6] = ["_G", "coroutine", "table", "string", "bit", "math"];
 
 /// Globals that must not exist: process, file and library access, the debug
-/// and JIT controls, and every way to compile or load code at run time.
-const FORBIDDEN_GLOBALS: [&str; 12] = [
+/// and JIT controls, every way to compile or load code at run time, and the
+/// garbage collector's controls.
+///
+/// CG-204: LuaJIT runs a `__gc` finalizer with hooks switched off, so no
+/// limit reaches the code inside one. `newproxy` is the only way a script
+/// could create an object whose finalizer it writes: tables do not have
+/// finalizers in Lua 5.1, and the one userdata a script can hold (a host
+/// error caught by `pcall`) has a closed metatable. `collectgarbage` and
+/// `gcinfo` go with it: a script has no business steering the collector.
+const FORBIDDEN_GLOBALS: [&str; 15] = [
+    "newproxy",
+    "collectgarbage",
+    "gcinfo",
     "os",
     "io",
     "package",
@@ -236,6 +248,31 @@ fn disable_jit(lua: &Lua) -> mlua::Result<()> {
         return Err(mlua::Error::external("Cannot disable LuaJIT"));
     }
     Ok(())
+}
+
+/// Make a resource stop that lands inside a coroutine reach the host.
+///
+/// CG-204: the stop travels as an unwind. mlua's `pcall` and `xpcall` let it
+/// pass, but `coroutine.resume` is LuaJIT's own and hands it back to the
+/// script as `false, <error>`, after which the script could carry on. The
+/// replacement asks the control after every resume and raises the stop again
+/// in the resuming thread, level by level, until it leaves the main chunk.
+/// `coroutine.wrap` needs no guard: it raises in its caller, where the same
+/// rules apply. The original function stays in a closure no script can read.
+fn guard_coroutine_resume(lua: &Lua, control: LuaExecutionControl) -> mlua::Result<()> {
+    let guard = lua.create_function(move |_, results: mlua::MultiValue| {
+        if let Err(error) = control.check() {
+            resume_unwind(Box::new(ExecutionStopped(error.to_string())));
+        }
+        Ok(results)
+    })?;
+    lua.load(
+        "local resume, guard = coroutine.resume, ...\n\
+         coroutine.resume = function(...) return guard(resume(...)) end",
+    )
+    .set_name("=coroutine guard")
+    .set_mode(mlua::chunk::ChunkMode::Text)
+    .call::<()>(guard)
 }
 
 struct ExecutionStopped(String);

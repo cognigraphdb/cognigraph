@@ -247,6 +247,11 @@ received a dated addition, and two Resolved tickets ([CG-1](CG-1.md),
 review. After it the registry has **117 Resolved, 1 Closed without change,
 and 159 Open issues (3 P1, 83 P2, 73 P3)**.
 
+[CG-204](CG-204.md) is Resolved (scripts have no finalizers or collector
+controls, and a stop inside a coroutine is raised again in the thread that
+resumed it). The registry has **118 Resolved, 1 Closed without change, and
+158 Open issues (2 P1, 83 P2, 73 P3)**.
+
 ## Conventions
 
 - This directory holds only the `CG-N.md` tickets and this registry ([CG-193](CG-193.md)). The dated review, remediation and verification records that tickets and the paragraphs above link to are kept privately; those links do not resolve in the public repository.
@@ -463,7 +468,7 @@ and 159 Open issues (3 P1, 83 P2, 73 P3)**.
 | [CG-201](CG-201.md) | P2 | Open | CodeMirror 6.44 adds a trailing line break to the first edit in the console editors |
 | [CG-202](CG-202.md) | P2 | Open | Misspelt or inapplicable settings are ignored at startup |
 | [CG-203](CG-203.md) | P3 | Open | Token and session lifetime arithmetic overflows on very large values |
-| [CG-204](CG-204.md) | P1 | Open | Lua instruction limit does not stop finalizers or loops wrapped in coroutine.resume |
+| [CG-204](CG-204.md) | P1 | Resolved | Lua instruction limit does not stop finalizers or loops wrapped in coroutine.resume |
 | [CG-205](CG-205.md) | P2 | Open | Cache-assisted semantic search returns rows below the threshold and replaces their scores |
 | [CG-206](CG-206.md) | P2 | Open | Semantic result cache is bounded by entry count only and scans every entry on each lookup |
 | [CG-207](CG-207.md) | P2 | Open | Embedding batches are never retried and one failed batch discards the others while they keep running |
