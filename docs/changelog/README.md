@@ -163,6 +163,7 @@ maps the original 105 records to their checkpoint source lines and hashes.
 - 2026-12-04: [v2.7.63 — Drop unused dependencies](2026-12-04-unused-dependencies.md)
 - 2026-12-04: [v2.7.68 — Text searches after a write share one index build](2026-12-04-text-index-rebuild-race.md)
 - 2026-12-04: [v2.7.70 — Static runtime image tracked as CG-282](2026-12-04-static-runtime-ticket.md)
+- 2026-12-04: [v2.7.71 — Static binaries on the distroless static base](2026-12-04-static-runtime-image.md)
 - 2026-12-04: [v2.7.69 — The runtime image no longer ships OpenSSL](2026-12-04-runtime-without-openssl.md)
 - 2026-12-04: [v2.7.65 — Lua limits hold in finalizers and coroutines](2026-12-04-lua-limit-escapes.md)
 - 2026-12-04: [v2.7.64 — 2026-12-04 code review recorded in the issue registry](2026-12-04-code-review-tickets.md)

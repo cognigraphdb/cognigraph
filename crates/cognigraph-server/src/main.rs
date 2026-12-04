@@ -59,6 +59,11 @@ use cognigraph_native::NativeBackend;
 use crate::config::Config;
 use crate::state::AppState;
 
+// Static (musl) builds only: see the allocator note in Cargo.toml (CG-282).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     // Root start-up in the container must finish while the process is still
     // single-threaded, so it runs before the Tokio runtime exists (CG-81).
