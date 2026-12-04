@@ -1,3 +1,4 @@
+mod depth;
 mod eval;
 mod explain;
 mod limit;
@@ -16,6 +17,7 @@ use thiserror::Error;
 use crate::planner::{LogicalPlan, PlanError, parse_and_plan};
 use cognigraph_core::{CogniGraphError, GraphBackend};
 
+pub use depth::MAX_VALUE_DEPTH;
 use materialize::materialize_memory;
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};

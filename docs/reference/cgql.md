@@ -651,16 +651,35 @@ with a parse error and HTTP 400.
 |---|---|---|
 | Length | 262,144 bytes | The query text. Bind-variable values are separate. |
 | Nesting | 32 | Open `(`, `[` and `{`, plus the `?` of each unfinished conditional and each prefix `NOT` or `-` in a row. |
-| Depth | 256 | Nesting, plus the binary operators chained at each open bracket (`+ - * /`, comparisons, `AND`, `OR`, `IN`). |
+| Depth | 256 | Nesting, plus the binary operators (`+ - * /`, comparisons, `AND`, `OR`, `IN`) and the field accesses chained at each level. |
 
 A comma or a clause keyword ends a chain, so wide queries are fine: a
 5,000-element array literal, hundreds of `LET` clauses or a 500-field object
 do not count as deep. A long `a == 1 OR a == 2 OR …` chain does; pass the
 values as a bind variable and test them with `IN`.
 
+A clause keyword is also a valid name. Where an operand is expected it is
+read as one: in `LET insert = 1 RETURN insert + insert`, neither `insert`
+after `RETURN` starts a clause or ends the chain.
+
+A path such as `d.address.city` is one step however many names it has. A
+field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
+level each.
+
+### Value nesting
+
+A query reads no value nested deeper than 256 arrays and objects (`1` is 0,
+`[1]` is 1). The check runs when a variable, a bind variable or a
+`DOCUMENT()` result is read, so it covers values the query built in earlier
+clauses as well as values passed in. The query fails with HTTP 400 and
+"value nesting exceeds the limit of 256". Reading a shallow field of a
+deeper value is fine. Stored documents nest at most 100 levels.
+
 The limits exist because the parser and every later pass recurse over the
-expression tree. They are sized from measured stack use, with the reasoning
-in the [decision record](../decisions/decision_cgql_text_limits.md).
+expression tree and over values. They are sized from measured stack use,
+with the reasoning in the decision records for
+[text limits](../decisions/decision_cgql_text_limits.md) and
+[depth enforcement](../decisions/decision_cgql_depth_enforcement.md).
 
 ## Parse Errors
 

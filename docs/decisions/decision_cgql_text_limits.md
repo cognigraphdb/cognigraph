@@ -65,3 +65,15 @@ grammar matches in a loop and the builder folds into a deep tree.
   changes.
 - Values supplied through bind variables and stored documents are not covered
   here. [CG-107](../issues/CG-107.md) bounds document nesting.
+
+## Amendment, 2026-12-04 (CG-231)
+
+The scan was the only bound on tree depth and it undercounted, against item
+4. It counts open brackets, pending conditionals, consecutive prefix
+operators and chained binary operators. It does not count field accesses,
+and until this amendment a clause keyword used as an identifier ended a
+chain. It never bounded the values a query builds.
+[CGQL depth enforcement](decision_cgql_depth_enforcement.md) keeps the scan
+as the guard in front of the grammar, makes it treat a word as a clause
+keyword only where an operand cannot stand, and enforces depth 256 in the
+tree builder and on every value a query reads.

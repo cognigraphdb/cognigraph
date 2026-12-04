@@ -249,8 +249,12 @@ and 159 Open issues (3 P1, 83 P2, 73 P3)**.
 
 [CG-204](CG-204.md) is Resolved (scripts have no finalizers or collector
 controls, and a stop inside a coroutine is raised again in the thread that
-resumed it). The registry has **118 Resolved, 1 Closed without change, and
-158 Open issues (2 P1, 83 P2, 73 P3)**.
+resumed it). [CG-231](CG-231.md) is Resolved (the tree builder enforces
+expression depth, a clause keyword ends a chain only where an operand cannot
+stand, and a query reads no value nested deeper than 256); it opened
+[CG-278](CG-278.md) for the scan's over-count inside subqueries. The
+registry has **119 Resolved, 1 Closed without change, and 158 Open issues
+(1 P1, 83 P2, 74 P3)**.
 
 ## Conventions
 
@@ -495,7 +499,7 @@ resumed it). The registry has **118 Resolved, 1 Closed without change, and
 | [CG-228](CG-228.md) | P3 | Open | Non-finite scores break the ordering of vector and text results |
 | [CG-229](CG-229.md) | P2 | Open | Traversal copies every vertex and edge along each partial path and budgets paths, not bytes |
 | [CG-230](CG-230.md) | P2 | Open | Declared indexes never accelerate a read |
-| [CG-231](CG-231.md) | P1 | Open | CGQL depth pre-scan misses field-access chains and keyword-named identifiers, so a small query overflows the stack |
+| [CG-231](CG-231.md) | P1 | Resolved | CGQL depth pre-scan misses field-access chains and keyword-named identifiers, so a small query overflows the stack |
 | [CG-232](CG-232.md) | P2 | Open | CGQL executor deep-copies bindings, identifiers and bind variables for every row |
 | [CG-233](CG-233.md) | P2 | Open | CGQL scans are fetched whole outside the memory budget, and SORT with LIMIT, COLLECT and COUNT never stop early |
 | [CG-234](CG-234.md) | P2 | Open | CGQL UNIQUE, INTERSECTION and MINUS are quadratic and cannot be interrupted |
@@ -542,8 +546,9 @@ resumed it). The registry has **118 Resolved, 1 Closed without change, and
 | [CG-275](CG-275.md) | P3 | Open | Console copy buttons fail silently on a plain HTTP origin |
 | [CG-276](CG-276.md) | P3 | Open | Console ships as one script that loads the graph and editor libraries before login |
 | [CG-277](CG-277.md) | P3 | Open | TypeScript client does not retry 502 or 504 and throws on a non-JSON 503 |
+| [CG-278](CG-278.md) | P3 | Open | CGQL text scan counts operators across the clauses of a subquery and refuses harmless queries |
 
-Next available identifier: **CG-278**.
+Next available identifier: **CG-279**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected
