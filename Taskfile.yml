@@ -1,0 +1,145 @@
+# One entry point for local and CI checks: `task --list` shows them.
+# `task ci` runs what CI's source job runs and `task docker` what its image job
+# runs. Nothing here updates a dependency or publishes an image unless the task
+# name says so. Every list stops at the first failing command.
+version: "3"
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  ci:
+    desc: The source gates CI runs, both editions, in order
+    cmds:
+      - task: ui
+      - cargo fmt --all -- --check
+      - actionlint
+      - python3 scripts/check-public-distribution.py
+      - python3 scripts/check-arangodump-fixtures.py
+      - task: advisories
+      - task: dependencies
+      - task: scripts
+      - python3 scripts/check-server-modularity.py
+      - python3 scripts/check-editions.py
+      - python3 scripts/check-docs.py
+      - python3 scripts/check-decision-index.py
+      - python3 scripts/issue.py check
+      - task: rust
+      - task: helm
+      - task: native
+      - task: client
+      - task: ui-browser
+
+  rust:
+    desc: Clippy and tests for both editions; live-LLM loop tests stay off
+    cmds:
+      - cargo clippy --locked --all-targets -- -D warnings
+      # Set on the command: an inherited shell value would win over a task env.
+      - COGNIGRAPH_LIVE_LLM=0 cargo test --locked --all
+      - cargo clippy --locked --all-targets --features enterprise -- -D warnings
+      - COGNIGRAPH_LIVE_LLM=0 cargo test --locked --all --features enterprise
+
+  ui:
+    desc: Install, check, test and build the console in ui/
+    dir: ui
+    cmds:
+      - bun install --frozen-lockfile
+      - bun run check
+      - bun test
+      - bun run build
+
+  ui-browser:
+    desc: Browser suite against both editions
+    cmds:
+      - python3 scripts/ui_browser.py
+
+  client:
+    desc: TypeScript client checks, then its live tests against a fresh Community server
+    dir: clients/typescript
+    cmds:
+      - bun install --frozen-lockfile
+      - bun run check
+      - bun test test/unit
+      - bun run build
+      - cd "{{.ROOT_DIR}}" && cargo build --locked --release --no-default-features -p cognigraph-server
+      - CG_CLIENT_SERVER_BIN="{{.ROOT_DIR}}/target/release/cognigraph-server" bun test test/live
+
+  scripts:
+    desc: Tests and type checks for the repository tooling in scripts/
+    cmds:
+      - python3 -m unittest discover -s scripts/tests
+      - cd scripts && bun install --frozen-lockfile
+      - cd scripts && bun run check
+      - cd scripts && bun test
+
+  native:
+    desc: Build and qualify both Native release editions in every storage mode
+    cmds:
+      - python3 scripts/native_ci.py
+
+  helm:
+    desc: Render and check the Helm chart for both editions
+    cmds:
+      - bun scripts/check-helm.ts
+      - bun scripts/check-helm.ts --enterprise
+
+  advisories:
+    desc: Security advisories for Rust and every Bun project
+    cmds:
+      - cargo audit --deny unsound
+      - cd ui && bun audit
+      - cd clients/typescript && bun audit
+      - cd scripts && bun audit
+
+  dependencies:
+    desc: Report dependencies with newer compatible releases; changes nothing
+    cmds:
+      - python3 scripts/dependency_freshness.py
+
+  docker:
+    desc: Build both images, then check them, their startup and the Helm chart against them
+    vars:
+      VERSION:
+        sh: bun -e 'console.log(Bun.TOML.parse(await Bun.file("Cargo.toml").text()).workspace.package.version)'
+      REVISION:
+        sh: git rev-parse HEAD
+    cmds:
+      - docker build --pull --no-cache-filter runtime --build-arg COGNIGRAPH_EDITION=community --build-arg COGNIGRAPH_VERSION={{.VERSION}} --build-arg COGNIGRAPH_REVISION={{.REVISION}} -t cognigraph:ci .
+      - docker build --pull --no-cache-filter runtime --build-arg COGNIGRAPH_EDITION=enterprise --build-arg COGNIGRAPH_VERSION={{.VERSION}} --build-arg COGNIGRAPH_REVISION={{.REVISION}} -t cognigraph:ci-enterprise .
+      - python3 scripts/check-image-vulnerabilities.py
+      - python3 scripts/docker_images.py check
+      - python3 scripts/check-container-startup.py
+      - bun scripts/check-helm.ts --live
+      - bun scripts/check-helm.ts --live --enterprise
+
+  incoming:
+    desc: "Account for open pull requests (pass -- --mode compare to recheck)"
+    cmds:
+      - python3 scripts/check-incoming.py {{.CLI_ARGS}}
+
+  platform-smoke:
+    desc: Build both editions and smoke the bare binaries on this platform
+    cmds:
+      - python3 scripts/check-platform-smoke.py
+
+  images:preflight:
+    desc: Check a publication candidate and that its version tags are unused
+    cmds:
+      - python3 scripts/docker_images.py preflight
+
+  images:export:
+    desc: Export the tested images for the publish job
+    cmds:
+      - python3 scripts/docker_images.py export
+
+  images:publish:
+    desc: Publish both tested editions (CI's publish job on main only)
+    cmds:
+      - python3 scripts/docker_images.py publish
+
+  hooks:install:
+    desc: Use the tracked pre-push hook in this checkout
+    cmds:
+      - python3 scripts/install-hooks.py

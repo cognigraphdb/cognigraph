@@ -115,11 +115,11 @@ class HistoryRemovalChecks(unittest.TestCase):
             gate.output.return_value = json.dumps({'content': content})
             gate.version_at.return_value = (2, 0, 1)
             gate.open_prs.return_value = []
-            gate.verify.run.side_effect = RuntimeError('CI failed')
+            gate.suite.side_effect = RuntimeError('CI failed')
             with patch.object(history_rewrite, 'receipt', return_value=b'checked'):
                 with self.assertRaisesRegex(RuntimeError, 'CI failed'):
                     history_rewrite.run(gate, str(path), 'origin', self.stdin, self.head)
-            gate.verify.run.assert_called_once_with('ci')
+            gate.suite.assert_called_once_with('ci')
 
 
 if __name__ == '__main__':

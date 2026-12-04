@@ -87,8 +87,8 @@ def run(gate, filename, remote, stdin, head):
                  'Missing cleanup release record in CHANGELOG.md')
     prs = gate.open_prs(repository)
     gate.require(not prs, 'Process incoming PRs before replacing repository history')
-    gate.verify.run('ci')
-    gate.verify.run('docker')
+    gate.suite('ci')
+    gate.suite('docker')
     gate.clean()
     gate.require(gate.output('git', 'rev-parse', 'HEAD') == head, 'Candidate changed during verification')
     gate.require(path.read_bytes() == raw and receipt(manifest, updates, gate.ROOT) == audit_raw,

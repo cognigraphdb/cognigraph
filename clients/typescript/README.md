@@ -94,7 +94,7 @@ CG_CLIENT_SERVER_BIN=../../target/release/cognigraph-server bun test test/live
 
 The live tests start a disposable server, cover every call against it, run
 the compiled package under Node and run the documentation example.
-`python3 scripts/verify.py --suite client` runs all of it and is part of CI.
+`task client`, run from the repository root, runs all of it and is part of CI.
 
 ## License
 

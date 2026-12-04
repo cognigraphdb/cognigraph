@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.75 - 2026-12-04
+
+- Tooling: the Taskfile tests read Task's plan on CI runners too, where Task colours its output.
+
+## v2.7.74 - 2026-12-04
+
+- Tooling: `task` (Taskfile) is the single entry point for local checks, the push hook and CI; `task --list` shows them. The Helm chart check is now a Bun script.
+- Helm chart 0.3.0: the backup CronJob and its `python:slim` image are removed. Back up with the `cognigraph export` CLI bundled in the image or a volume snapshot; values that still enable the old job are refused.
+
 ## v2.7.73 - 2026-12-04
 
 - Housekeeping: comments and documentation state behaviour without internal tracking references. Reports written by the verification scripts name their check in a `check` field instead of `issue`.

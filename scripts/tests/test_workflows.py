@@ -12,7 +12,6 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
-import verify
 
 spec = importlib.util.spec_from_file_location('push_gate', ROOT / 'scripts/pre-push.py')
 gate = importlib.util.module_from_spec(spec)
@@ -43,41 +42,6 @@ class ProtectFiles(unittest.TestCase):
                                         input=payload, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 2)
 
-
-class Verification(unittest.TestCase):
-    def test_ci_always_includes_ui_and_both_edition_browser_runner(self):
-        ui = verify.commands('ui')
-        ci = verify.commands('ci')
-        self.assertEqual(ci[:len(ui)], ui)
-        self.assertIn((ROOT / 'ui', ['bun', 'install', '--frozen-lockfile']), ci)
-        self.assertIn((ROOT / 'ui', ['bun', 'run', 'check']), ci)
-        self.assertIn((ROOT / 'ui', ['bun', 'test']), ci)
-        self.assertIn((ROOT / 'ui', ['bun', 'run', 'build']), ci)
-        self.assertEqual(ci[-1], (ROOT, [sys.executable, 'scripts/ui_browser.py']))
-
-    def test_ui_install_failure_blocks_ci_before_rust_or_browser_checks(self):
-        with patch.object(verify.subprocess, 'run', return_value=subprocess.CompletedProcess([], 9)) as run:
-            with self.assertRaisesRegex(RuntimeError, 'frozen-lockfile.*exit 9'):
-                verify.run('ci')
-        run.assert_called_once()
-
-    def test_ci_disables_inherited_live_llm_opt_in_without_changing_parent_environment(self):
-        with patch.dict(os.environ, {'COGNIGRAPH_LIVE_LLM': '1'}), \
-             patch.object(verify, 'commands', return_value=[(ROOT, ['synthetic-check'])]), \
-             patch.object(verify.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run:
-            verify.run('ci')
-            self.assertEqual(run.call_args.kwargs['env']['COGNIGRAPH_LIVE_LLM'], '0')
-            self.assertEqual(os.environ['COGNIGRAPH_LIVE_LLM'], '1')
-
-    def test_failure_stops_later_commands(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            steps = [(root, [sys.executable, '-c', 'raise SystemExit(7)']),
-                     (root, [sys.executable, '-c', 'open("should-not-exist", "w").close()'])]
-            with patch.object(verify, 'commands', return_value=steps):
-                with self.assertRaisesRegex(RuntimeError, 'exit 7'):
-                    verify.run('ci')
-            self.assertFalse((root / 'should-not-exist').exists())
 
 
 class PushGate(unittest.TestCase):
@@ -205,13 +169,13 @@ class PushGate(unittest.TestCase):
         row = f'refs/heads/main {self.head} refs/heads/main {self.base}\n'
         from io import StringIO
         with patch.object(sys, 'argv', ['pre-push.py', 'origin', str(self.remote)]), \
-             patch.object(sys, 'stdin', StringIO(row)), patch.object(verify, 'run'), \
+             patch.object(sys, 'stdin', StringIO(row)), patch.object(gate, 'suite'), \
              patch.object(gate, 'open_prs', side_effect=[[], [(9, 'f' * 40, 'main')]]):
             with self.assertRaisesRegex(RuntimeError, 'PRs changed'):
                 gate.main()
         state = gate.remote_state('origin')
         with patch.object(sys, 'argv', ['pre-push.py', 'origin', str(self.remote)]), \
-             patch.object(sys, 'stdin', StringIO(row)), patch.object(verify, 'run'), \
+             patch.object(sys, 'stdin', StringIO(row)), patch.object(gate, 'suite'), \
              patch.object(gate, 'remote_state', side_effect=[state, {**state, 'refs/heads/new': self.head}]):
             with self.assertRaisesRegex(RuntimeError, 'Remote refs changed'):
                 gate.main()
@@ -220,12 +184,13 @@ class PushGate(unittest.TestCase):
         from io import StringIO
         row = f'refs/heads/main {self.head} refs/heads/main {self.base}\n'
         with patch.object(sys, 'argv', ['pre-push.py', 'origin', str(self.remote)]), \
-                patch.object(sys, 'stdin', StringIO(row)), patch.object(verify, 'run'):
+                patch.object(sys, 'stdin', StringIO(row)), patch.object(gate, 'suite') as suite:
             gate.main()
+        self.assertEqual([c.args[0] for c in suite.call_args_list], ['ci', 'docker'])
         self.assertEqual([c.args[0] for c in self.review.call_args_list], ['snapshot', 'compare'])
         self.review.side_effect = RuntimeError('review unavailable')
         with patch.object(sys, 'argv', ['pre-push.py', 'origin', str(self.remote)]), \
-                patch.object(sys, 'stdin', StringIO(row)), patch.object(verify, 'run') as run:
+                patch.object(sys, 'stdin', StringIO(row)), patch.object(gate, 'suite') as run:
             with self.assertRaisesRegex(RuntimeError, 'review unavailable'):
                 gate.main()
             run.assert_not_called()

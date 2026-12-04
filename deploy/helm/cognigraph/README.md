@@ -36,7 +36,6 @@ helm install cognigraph ./deploy/helm/cognigraph -n cognigraph \
 | StatefulSet (1 replica) | `cognigraph-server`, non-root, read-only root FS, `/data` on the PVC |
 | Service + headless Service | ClusterIP on 3000; stable DNS for the pod |
 | Secret (optional) | `admin-password`, `host-admin-password`, `jwt-secret` |
-| CronJob + PVC (optional) | Hot JSON snapshots via `GET /api/admin/export`, with retention |
 | Ingress, ServiceMonitor, NetworkPolicy (optional) | Off by default |
 
 Probes: liveness `GET /health`, readiness `GET /health/database` (503 until the
@@ -88,32 +87,38 @@ the running edition. Both editions remain single-writer deployments.
 
 See [values.yaml](values.yaml); every key is commented.
 
-## Backup behavior and verification
+## Backups
 
-The optional job uses `python:slim` and the packaged Python standard-library
-client. It safely encodes credentials, downloads to a temporary file, parses the
-complete snapshot and publishes it before pruning older snapshots. Set a positive
-`backup.retentionDays`. Failed exports leave completed backups untouched. Snapshot
-validation loads decoded JSON into memory: increase `backup.resources.limits.memory`
-for large stores. External artifact CAS and rebuildable indexes are not included;
-follow the [recovery guide](../../../docs/operations/recovery.md).
+The chart runs no backup job. The CogniGraph image includes the `cognigraph`
+CLI, whose `export` writes a hot JSON snapshot; with `--out FILE` the file is
+private and never replaces an existing one. Run it on a schedule you control
+with an admin token, for example from outside the cluster:
 
-Server selectors exclude backup pods. Custom `podLabels` apply to the server pod
+```sh
+kubectl exec -n cognigraph cognigraph-0 -- cognigraph --token "$TOKEN" export > snapshot.json
+```
+
+or snapshot the data volume with your storage tooling. External artifact CAS
+and rebuildable indexes are not in the snapshot; follow the
+[recovery guide](../../../docs/operations/recovery.md). Values that still set
+`backup.enabled=true` are refused, so an upgrade cannot drop a backup silently.
+
+## Labels and verification
+
+Custom `podLabels` apply to the server pod
 and cannot replace chart identity labels. Set `image.repository` and `image.tag`
 to an image available to the cluster; this chart does not publish the local
 `cognigraph:2.7.1` image.
 
-From the repository root, with Helm and Bun installed:
+From the repository root, with Task, Helm, Bun and Docker installed:
 
 ```sh
-python3 scripts/check-helm.py
-python3 scripts/verify.py --suite docker
-# Also requires Docker and access to the configured backup image:
-python3 scripts/check-helm.py --live
-python3 scripts/check-helm.py --live --enterprise
+task helm     # render and check both editions
+task docker   # build both images, then the live checks against them
 ```
 
-The live check starts isolated containers with the rendered environment and
-security settings, seeds a synthetic document and runs the packaged backup.
+The live check starts an isolated container with the rendered environment and
+security settings, seeds a synthetic document and exports it with the bundled
+CLI.
 It removes its containers, network and temporary files. This is Docker/HTTP
 verification, not a Kubernetes cluster deployment or restore drill.

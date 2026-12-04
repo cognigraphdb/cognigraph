@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 import changelog
-import verify
 import incoming
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +23,11 @@ def output(*args):
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def suite(name):
+    """Run one Taskfile suite; a failing command stops it and the push."""
+    subprocess.run(['task', name], cwd=ROOT, check=True)
 
 
 def ancestor(base, tip):
@@ -150,8 +154,8 @@ def main():
         return
     repository, state, prs, _ = preflight(remote, updates, head)
     review_incoming('snapshot')
-    verify.run('ci')
-    verify.run('docker')
+    suite('ci')
+    suite('docker')
     clean()
     require(output('git', 'rev-parse', 'HEAD') == head, 'HEAD changed during verification')
     require(remote_state(remote) == state, 'Remote refs changed during verification; review incoming work again')

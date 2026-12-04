@@ -60,7 +60,7 @@ def cargo_direct(metadata):
 
 
 # Every Bun project whose lockfile ships with the candidate.
-BUN_PROJECTS = ('ui', 'clients/typescript')
+BUN_PROJECTS = ('ui', 'clients/typescript', 'scripts')
 
 
 def cargo_resolution(lock):
