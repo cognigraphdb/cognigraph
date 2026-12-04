@@ -160,6 +160,7 @@ maps the original 105 records to their checkpoint source lines and hashes.
 
 ## Releases
 
+- 2026-12-04: [v2.7.63 — Drop unused dependencies](2026-12-04-unused-dependencies.md)
 - 2026-12-03: [v2.7.59 — Dependency refresh with redb 5, and preparation on Unicode 18 tables](2026-12-03-dependency-refresh.md)
 - 2026-12-03: [v2.7.60 — Replace chrono with time](2026-12-03-chrono-to-time.md)
 - 2026-11-12: [v2.7.62 — A setting the server cannot read stops the start](2026-11-12-configuration-fails-closed.md)
