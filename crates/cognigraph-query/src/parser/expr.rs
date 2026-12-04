@@ -2,6 +2,7 @@ use pest::iterators::{Pair, Pairs};
 
 use crate::ast::*;
 
+use super::limits::deeper;
 use super::{ParseError, Rule};
 
 pub(super) fn build_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
@@ -28,18 +29,25 @@ pub(super) fn build_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
             .map_err(|e| ParseError::new(format!("invalid number: {e}"))),
         Rule::boolean => Ok(Expr::Bool(pair.as_str().eq_ignore_ascii_case("true"))),
         Rule::null => Ok(Expr::Null),
-        Rule::array => pair
-            .into_inner()
-            .map(build_expr)
-            .collect::<Result<Vec<_>, _>>()
-            .map(Expr::Array),
-        Rule::object => pair
-            .into_inner()
-            .map(build_object_field)
-            .collect::<Result<Vec<_>, _>>()
-            .map(Expr::Object),
+        Rule::array => {
+            let _level = deeper(1)?;
+            pair.into_inner()
+                .map(build_expr)
+                .collect::<Result<Vec<_>, _>>()
+                .map(Expr::Array)
+        }
+        Rule::object => {
+            let _level = deeper(1)?;
+            pair.into_inner()
+                .map(build_object_field)
+                .collect::<Result<Vec<_>, _>>()
+                .map(Expr::Object)
+        }
         Rule::function_call => build_function_call(pair),
-        Rule::subquery => crate::parser::build_subquery(pair),
+        Rule::subquery => {
+            let _level = deeper(1)?;
+            crate::parser::build_subquery(pair)
+        }
         Rule::unary_operation => build_unary_expr(pair),
         _ => Err(ParseError::new(format!(
             "unsupported expression rule: {:?}",
@@ -48,15 +56,15 @@ pub(super) fn build_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     }
 }
 
-/// `cond ? then : else`, or just the condition when no `?` follows.
 /// `primary` followed by zero or more `.field` accesses.
 fn build_postfix(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     let mut inner = pair.into_inner();
-    let mut expr = build_expr(
-        inner
-            .next()
-            .ok_or_else(|| ParseError::new("missing postfix base"))?,
-    )?;
+    let base = inner
+        .next()
+        .ok_or_else(|| ParseError::new("missing postfix base"))?;
+    // Each access wraps the one before it, so the base sits this deep.
+    let _levels = deeper(inner.clone().count())?;
+    let mut expr = build_expr(base)?;
     for access in inner {
         let name = access
             .into_inner()
@@ -72,8 +80,10 @@ fn build_postfix(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     Ok(expr)
 }
 
+/// `cond ? then : else`, or just the condition when no `?` follows.
 fn build_ternary(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     let mut inner = pair.into_inner();
+    let _level = deeper(usize::from(inner.clone().nth(1).is_some()))?;
     let condition = build_expr(
         inner
             .next()
@@ -97,11 +107,13 @@ fn build_ternary(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
 
 fn build_fold_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     let mut inner = pair.into_inner();
-    let mut expr = build_expr(
-        inner
-            .next()
-            .ok_or_else(|| ParseError::new("missing expression operand"))?,
-    )?;
+    let first = inner
+        .next()
+        .ok_or_else(|| ParseError::new("missing expression operand"))?;
+    // The chain folds to the left, so the first operand sits under every
+    // operator that follows it.
+    let _levels = deeper(inner.clone().count() / 2)?;
+    let mut expr = build_expr(first)?;
     while let Some(op_pair) = inner.next() {
         let op = build_binary_op(op_pair)?;
         let right = build_expr(
@@ -147,6 +159,7 @@ fn build_unary_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
         "-" => UnaryOp::Neg,
         _ => return Err(ParseError::new("unknown unary operator")),
     };
+    let _level = deeper(1)?;
     let expr = build_expr(
         inner
             .next()
@@ -161,6 +174,7 @@ fn build_unary_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
 fn build_function_call(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     let mut inner = pair.into_inner();
     let name = next_text(&mut inner, "function name")?;
+    let _level = deeper(1)?;
     let args = inner.map(build_expr).collect::<Result<Vec<_>, _>>()?;
     Ok(Expr::FunctionCall { name, args })
 }
