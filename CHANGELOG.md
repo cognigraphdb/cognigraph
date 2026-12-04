@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.76 - 2026-12-04
+
+- Helm chart README: with Enterprise multi-tenancy, `cognigraph export` covers the token user's tenant; a volume snapshot holds every tenant and the control store.
+
 ## v2.7.75 - 2026-12-04
 
 - Tooling: the Taskfile tests read Task's plan on CI runners too, where Task colours its output.

@@ -98,7 +98,10 @@ with an admin token, for example from outside the cluster:
 kubectl exec -n cognigraph cognigraph-0 -- cognigraph --token "$TOKEN" export > snapshot.json
 ```
 
-or snapshot the data volume with your storage tooling. External artifact CAS
+or snapshot the data volume with your storage tooling. With Enterprise
+multi-tenancy, `export` covers the store of the token user's tenant, so export
+each tenant under one of its own users; a volume snapshot holds every tenant
+(one store file each) and the control store. External artifact CAS
 and rebuildable indexes are not in the snapshot; follow the
 [recovery guide](../../../docs/operations/recovery.md). Values that still set
 `backup.enabled=true` are refused, so an upgrade cannot drop a backup silently.
