@@ -234,6 +234,19 @@ across every branch). [CG-115](CG-115.md) is Resolved (a setting the server
 cannot read stops the start); it opened [CG-202](CG-202.md) for misspelt and
 inapplicable settings and [CG-203](CG-203.md) for lifetime overflow.
 
+The [2026-12-04 code review](review-2026-12-04.md) examined revision
+`534b39a` (v2.7.63) with performance, CPU and memory use in scope, and for
+the first time the console in `ui/`. It adds CG-204–CG-277: **74 Open
+issues (2 P1, 40 P2, 32 P3)**. The two P1 findings were reproduced against
+the current code ([CG-204](CG-204.md): the Lua instruction limit does not
+stop finalizers or coroutine-wrapped loops; [CG-231](CG-231.md): a small
+CGQL query still overflows the stack); the rest are source-confirmed, as
+each ticket's verification line states. Twenty-three existing Open tickets
+received a dated addition, and two Resolved tickets ([CG-1](CG-1.md),
+[CG-105](CG-105.md)) point to their follow-ups. No finding was fixed by the
+review. After it the registry has **117 Resolved, 1 Closed without change,
+and 159 Open issues (3 P1, 83 P2, 73 P3)**.
+
 ## Conventions
 
 - This directory holds only the `CG-N.md` tickets and this registry ([CG-193](CG-193.md)). The dated review, remediation and verification records that tickets and the paragraphs above link to are kept privately; those links do not resolve in the public repository.
@@ -450,8 +463,82 @@ inapplicable settings and [CG-203](CG-203.md) for lifetime overflow.
 | [CG-201](CG-201.md) | P2 | Open | CodeMirror 6.44 adds a trailing line break to the first edit in the console editors |
 | [CG-202](CG-202.md) | P2 | Open | Misspelt or inapplicable settings are ignored at startup |
 | [CG-203](CG-203.md) | P3 | Open | Token and session lifetime arithmetic overflows on very large values |
+| [CG-204](CG-204.md) | P1 | Open | Lua instruction limit does not stop finalizers or loops wrapped in coroutine.resume |
+| [CG-205](CG-205.md) | P2 | Open | Cache-assisted semantic search returns rows below the threshold and replaces their scores |
+| [CG-206](CG-206.md) | P2 | Open | Semantic result cache is bounded by entry count only and scans every entry on each lookup |
+| [CG-207](CG-207.md) | P2 | Open | Embedding batches are never retried and one failed batch discards the others while they keep running |
+| [CG-208](CG-208.md) | P3 | Open | Embedding provider error bodies are returned to API clients verbatim |
+| [CG-209](CG-209.md) | P3 | Open | Numbers change when a document is read into Lua and written back |
+| [CG-210](CG-210.md) | P2 | Open | Answer evaluation route spends model calls at read scope with an unbounded question list |
+| [CG-211](CG-211.md) | P2 | Open | Graph-augmented search reports a semantic seed as a decayed graph hit when another seed reached it first |
+| [CG-212](CG-212.md) | P2 | Open | Search hits are keyed by an application document_id field, so inline-embedded documents come back null |
+| [CG-213](CG-213.md) | P2 | Open | Graph-augmented search loads a whole caller-named collection on every uncached request |
+| [CG-214](CG-214.md) | P2 | Open | Directed construction holds the process-wide transition lock across the model call |
+| [CG-215](CG-215.md) | P2 | Open | Snapshot export and import hold several full copies of the database, and export builds its copy under the state read lock |
+| [CG-216](CG-216.md) | P2 | Open | Search, traversal, list and snapshot routes run blocking backend work on async runtime workers |
+| [CG-217](CG-217.md) | P3 | Open | Graph relationships route returns every edge of a vertex with no limit or paging |
+| [CG-218](CG-218.md) | P3 | Open | Vector and hybrid search accept out-of-range numeric parameters and answer 200 |
+| [CG-219](CG-219.md) | P3 | Open | Lua route answers 500 for every script error and disables writes when authentication is off |
+| [CG-220](CG-220.md) | P3 | Open | Snapshots carry control collections, so a tenant Admin in single-store mode can import a host-admin |
+| [CG-221](CG-221.md) | P2 | Open | Any write discards the quantized vector, text and adjacency indexes, and the next read rebuilds them under the state read lock |
+| [CG-222](CG-222.md) | P2 | Open | Paged document cache scans every cached entry on each hit under one mutex |
+| [CG-223](CG-223.md) | P2 | Open | Every single-document write syncs to disk inside the exclusive state lock |
+| [CG-224](CG-224.md) | P2 | Open | Resident embeddings are held as JSON values and cloned on every read |
+| [CG-225](CG-225.md) | P2 | Open | Edge reads scan the whole edge collection although an adjacency index exists |
+| [CG-226](CG-226.md) | P2 | Open | Vector search stage 1 materialises and fully sorts a candidate for every stored vector |
+| [CG-227](CG-227.md) | P3 | Open | Batch execution resolves each operation by scanning all earlier ones |
+| [CG-228](CG-228.md) | P3 | Open | Non-finite scores break the ordering of vector and text results |
+| [CG-229](CG-229.md) | P2 | Open | Traversal copies every vertex and edge along each partial path and budgets paths, not bytes |
+| [CG-230](CG-230.md) | P2 | Open | Declared indexes never accelerate a read |
+| [CG-231](CG-231.md) | P1 | Open | CGQL depth pre-scan misses field-access chains and keyword-named identifiers, so a small query overflows the stack |
+| [CG-232](CG-232.md) | P2 | Open | CGQL executor deep-copies bindings, identifiers and bind variables for every row |
+| [CG-233](CG-233.md) | P2 | Open | CGQL scans are fetched whole outside the memory budget, and SORT with LIMIT, COLLECT and COUNT never stop early |
+| [CG-234](CG-234.md) | P2 | Open | CGQL UNIQUE, INTERSECTION and MINUS are quadratic and cannot be interrupted |
+| [CG-235](CG-235.md) | P2 | Open | CGQL mutations issue one write and one read per row, and UPSERT without _key scans the collection per row |
+| [CG-236](CG-236.md) | P3 | Open | CGQL dependent DOCUMENT and traversal resolution re-runs the query head per round and fails at a fourth level |
+| [CG-237](CG-237.md) | P3 | Open | CGQL subquery whose COLLECT reuses an outer variable name is planned as uncorrelated and fails |
+| [CG-238](CG-238.md) | P2 | Open | A failed tenant deletion leaves the store file, and re-creating the name reattaches the old data |
+| [CG-239](CG-239.md) | P2 | Open | Every tenant store is opened at startup and never closed |
+| [CG-240](CG-240.md) | P2 | Open | Passwords cannot be changed, bootstrap password rotation is ignored and sessions cannot be revoked |
+| [CG-241](CG-241.md) | P3 | Open | Handlers have no panic boundary and shared std locks stay poisoned after a panic |
+| [CG-242](CG-242.md) | P3 | Open | Connections have no header-read timeout and graceful shutdown has no deadline |
+| [CG-243](CG-243.md) | P3 | Open | Console is served without cache or security headers and a missing asset answers 200 with index.html |
+| [CG-244](CG-244.md) | P3 | Open | Usernames are one global namespace across tenants |
+| [CG-245](CG-245.md) | P3 | Open | The .env file is loaded from any ancestor directory without an ownership or permission check |
+| [CG-246](CG-246.md) | P3 | Open | Unreadable tenant and user records are dropped silently and the default tenant gate fails open |
+| [CG-247](CG-247.md) | P2 | Open | A job whose failure cannot be written stays Running with no worker |
+| [CG-248](CG-248.md) | P2 | Open | One transient promotion read error latches the tenant and the error text names steps that do not clear it |
+| [CG-249](CG-249.md) | P3 | Open | Cancellation during the final batch of a paused or shut-down job is dropped |
+| [CG-250](CG-250.md) | P2 | Open | Every ingest call loads the whole mentions, facts and fact_semantics collections for all spaces |
+| [CG-251](CG-251.md) | P2 | Open | Grounding lowercases text and rebuilds negation and configuration state for every chunk and phrase |
+| [CG-252](CG-252.md) | P2 | Open | Evaluation drops expected and forbidden fact lines that do not parse |
+| [CG-253](CG-253.md) | P2 | Open | Prepared chunks join lines with a space and erase the newline the sentence splitter needs |
+| [CG-254](CG-254.md) | P3 | Open | An authored trigger is attributed to a neuron when an accepted hint lists the same phrase |
+| [CG-255](CG-255.md) | P3 | Open | Graduation report flags mutually redundant blockers as inert |
+| [CG-256](CG-256.md) | P3 | Open | Directed gate checks only the first occurrence of the model's quote |
+| [CG-257](CG-257.md) | P3 | Open | Gate advisor consumes per-fact statistics on first use, so a second rule with the same triple reports nothing |
+| [CG-258](CG-258.md) | P3 | Open | Proposal, judging, draft accumulation and side-view gap detection repeat corpus-wide work |
+| [CG-259](CG-259.md) | P2 | Open | Signed governance reads re-derive receipts and canonicalise each payload several times |
+| [CG-260](CG-260.md) | P2 | Open | Verified evaluation and generation build hold about ten copies of their inputs on async workers |
+| [CG-261](CG-261.md) | P3 | Open | Rebuilding an identical generation with a new Idempotency-Key always fails |
+| [CG-262](CG-262.md) | P3 | Open | Signed attestation text fields are accepted without a normalisation check |
+| [CG-263](CG-263.md) | P2 | Open | A snapshot larger than 1 GiB can be exported but not restored |
+| [CG-264](CG-264.md) | P2 | Open | CLI embed sends the whole file in one request against a 2 MB body limit |
+| [CG-265](CG-265.md) | P2 | Open | Backup CronJob ignores the chart's scheduling and pull-secret values |
+| [CG-266](CG-266.md) | P3 | Open | CLI neuron show downloads every chunk of the space |
+| [CG-267](CG-267.md) | P3 | Open | Image builds compile dependencies once per edition and use mutable base tags |
+| [CG-268](CG-268.md) | P2 | Open | Console snapshot export rewrites numbers through JavaScript |
+| [CG-269](CG-269.md) | P2 | Open | Console renders JSON results as one element per line with no cap |
+| [CG-270](CG-270.md) | P2 | Open | Console document create writes fabricated fields including a fixed owner |
+| [CG-271](CG-271.md) | P2 | Open | Graph explorer lays out an uncapped node set on the main thread |
+| [CG-272](CG-272.md) | P3 | Open | Console never cancels a request |
+| [CG-273](CG-273.md) | P3 | Open | One failed health poll marks the console offline and empties the collections screen |
+| [CG-274](CG-274.md) | P3 | Open | Inspector opens a different document after a create during an active search |
+| [CG-275](CG-275.md) | P3 | Open | Console copy buttons fail silently on a plain HTTP origin |
+| [CG-276](CG-276.md) | P3 | Open | Console ships as one script that loads the graph and editor libraries before login |
+| [CG-277](CG-277.md) | P3 | Open | TypeScript client does not retry 502 or 504 and throws on a non-JSON 503 |
 
-Next available identifier: **CG-204**.
+Next available identifier: **CG-278**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected
@@ -483,6 +570,7 @@ and [existing measured baseline](../research/experiments/sideviews-model-compari
 
 - [Product status, crate map, scope, validation and remediation order](review-2026-09-08.md)
 - [2026-11-11 review: scope, baseline, ticket index and suggested order](review-2026-11-11.md)
+- [2026-12-04 review: scope, method, ticket index, cost themes and suggested order](review-2026-12-04.md)
 - [Sanitized local HTTP observations](../evidence/engineering-historical-checks.md#artifact-b88e1642e95b63187a57)
 
 The source citations inside issues refer to the reviewed revision. Recheck line
