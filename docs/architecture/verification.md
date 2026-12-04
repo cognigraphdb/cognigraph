@@ -14,7 +14,7 @@
 | cognigraph-governance / artifacts | Canonicalization, signature verification, CAS tamper cases |
 | cognigraph-server | Error mapping, rate limiter, metrics, OpenAPI drift, jobs, promotion/governance lifecycles |
 
-Run `python3 scripts/verify.py --suite ci` for both editions, the dependency
+Run `task ci` for both editions, the dependency
 boundary, documentation and browser regressions. No repository-wide count is
 frozen here. Two construction live-loop cases return early unless explicitly
 enabled; two embedding-provider cases are ignored in ordinary Rust runs.
@@ -24,4 +24,4 @@ Native conformance covers memory, resident/embedded, resident/sidecar and
 paged/sidecar stores, plus persistent reopen. The modes share CGQL code and
 are not independent language implementations. Feature verification also requires
 release-binary HTTP/Lua and restart checks; image qualification uses
-`python3 scripts/verify.py --suite docker` and both Helm live checks.
+`task docker`, which includes both Helm live checks.

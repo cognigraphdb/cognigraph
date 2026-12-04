@@ -3,7 +3,7 @@ import { defineConfig } from "@playwright/test";
 const origin = process.env.CG_UI_TEST_ORIGIN;
 const edition = process.env.CG_UI_TEST_EDITION;
 if (!origin || !["community", "enterprise"].includes(edition ?? "")) {
-  throw new Error("Use python3 scripts/verify.py --suite ui-browser to start disposable APIs.");
+  throw new Error("Use task ui-browser to start disposable APIs.");
 }
 if (new URL(origin).hostname !== "127.0.0.1") {
   throw new Error("Browser regressions require an isolated loopback server.");

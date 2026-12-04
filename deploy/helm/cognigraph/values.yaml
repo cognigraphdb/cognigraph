@@ -110,26 +110,6 @@ extraEnv: []
 extraEnvFrom: []
 
 # ---------------------------------------------------------------------------
-# Backups: hot JSON snapshot via GET /api/admin/export, written to a second PVC.
-# Requires auth.enabled=true (the export route is admin-only).
-# ---------------------------------------------------------------------------
-backup:
-  enabled: false
-  schedule: "0 3 * * *"
-  retentionDays: 14                 # positive integer; prune only after a verified snapshot
-  persistence:
-    storageClass: ""
-    size: 20Gi
-    accessModes: [ReadWriteOnce]
-    # existingClaim: ""
-  image:
-    repository: python
-    tag: "slim"
-  resources:
-    requests: { cpu: 50m, memory: 64Mi }
-    limits: { memory: 256Mi }
-
-# ---------------------------------------------------------------------------
 # Resources and scheduling
 # ---------------------------------------------------------------------------
 resources:

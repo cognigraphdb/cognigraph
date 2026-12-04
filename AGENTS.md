@@ -190,10 +190,13 @@ heads and dependency/advisory state immediately before an authorized merge.
 
 Before every authorized push, complete these steps in order:
 
-Install the tracked hook once per checkout with `python3 scripts/install-hooks.py`.
+Install the tracked hook once per checkout with `task hooks:install`.
 `docs/private/operations/push.md` explains its checks and limitations.
-Run `python3 scripts/verify.py --suite ci` for the same checks as CI and
-`python3 scripts/verify.py --suite docker` for its image build. Do not bypass a
+Run `task ci` for the same checks as CI and `task docker` for its image build;
+`task --list` shows every check. [Taskfile.yml](Taskfile.yml) is the single
+entry point for local runs, the push hook and CI. New repository tooling is TypeScript run
+with Bun from `scripts/` (its own package, checked by `task scripts`); do not
+add Python. The remaining Python scripts are being ported. Do not bypass a
 failing hook with `--no-verify` or disable it to publish an unchecked candidate.
 
 1. Fetch the relevant remote and inspect incoming commits and all open PRs,
@@ -202,7 +205,7 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    (included, needs changes, superseded or explicitly deferred); resolve outstanding
    inclusion decisions before proceeding. Verify the combined code after integration.
    An unavailable PR listing is an incomplete gate, not evidence of no incoming work.
-   Run `python3 scripts/verify.py --suite dependencies` and the advisory suite
+   Run `task dependencies` and `task advisories`
    before finalizing the candidate. Resolve reported updates and requalify the
    combined code; the develop gate guide owns
    exception scope, transitive-version limits and required post-merge checks.
@@ -221,33 +224,20 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    a retry of that unchanged candidate does not require another increment.
 3. Inspect the current [CI workflows](.github/workflows/) and run every applicable
    check locally against the final integrated, versioned candidate. This gate
-   applies to PR branches and even to docs-only pushes. The shared runners below
-   are authoritative; CI setup owns tool prerequisites. Currently:
+   applies to PR branches and even to docs-only pushes. The Taskfile is
+   authoritative; CI setup owns tool prerequisites (Task, Rust, Bun, Helm,
+   actionlint, cargo-audit and, until its scripts are ported, Python 3):
 
    ```sh
-   cargo fmt --all -- --check
-   python3 -m unittest discover -s scripts/tests
-   python3 scripts/check-server-modularity.py
-   python3 scripts/check-public-distribution.py
-   python3 scripts/check-docs.py
-   python3 scripts/check-decision-index.py
-   python3 scripts/issue.py check
-   cargo clippy --locked --all-targets -- -D warnings
-   cargo test --locked --all
-   python3 scripts/check-editions.py
-   cargo clippy --locked --all-targets --features enterprise -- -D warnings
-   cargo test --locked --all --features enterprise
-   python3 scripts/verify.py --suite ui
-   python3 scripts/verify.py --suite ui-browser
-   python3 scripts/verify.py --suite native
-   python3 scripts/verify.py --suite helm
-   python3 scripts/verify.py --suite advisories
-   python3 scripts/verify.py --suite dependencies
-   actionlint
+   task ci       # UI, formatting, tooling tests, policy and record checks,
+                 # advisories, dependencies, clippy and tests for both editions,
+                 # Helm rendering, Native qualification, client and browser suites
+   task docker   # both images, their checks and the live Helm checks
    ```
 
-   For every outgoing branch candidate, also run the CI Docker build and Helm backups:
-   `python3 scripts/verify.py --suite docker` (Community and Enterprise). Follow current workflow conditions and toolchain
+   Smaller tasks (`task rust`, `task ui`, `task ui-browser`, `task native`,
+   `task helm`, `task client`, `task scripts`) run one part. For every outgoing
+   branch candidate run `task docker` (Community and Enterprise). Follow current workflow conditions and toolchain
    requirements if they change. Run the relevant UI gates and real-binary/browser
    regression checks for affected behavior. A failed or unavailable required check
    blocks the push; report intentional CI service skips separately from executed

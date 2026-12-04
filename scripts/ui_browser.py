@@ -135,7 +135,7 @@ def main():
     args = parser.parse_args()
     dist = args.dist.resolve()
     if not (dist / 'index.html').is_file():
-        raise RuntimeError('Build the production UI first: python3 scripts/verify.py --suite ui')
+        raise RuntimeError('Build the production UI first: task ui')
     editions = ['community', 'enterprise'] if args.edition == 'both' else [args.edition]
     for edition in editions:
         run_edition(edition, dist)
