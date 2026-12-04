@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.75 - 2026-12-04
+
+- Tooling: the Taskfile tests read Task's plan on CI runners too, where Task colours its output.
+
 ## v2.7.74 - 2026-12-04
 
 - Tooling: `task` (Taskfile) is the single entry point for local checks, the push hook and CI; `task --list` shows them. The Helm chart check is now a Bun script.
