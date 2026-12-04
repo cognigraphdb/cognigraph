@@ -38,8 +38,8 @@ pub const MAX_EXPRESSION_NESTING: usize = 32;
 /// 0.5 MiB in a release build. A debug build needs more than 2 MiB for it.
 pub const MAX_EXPRESSION_DEPTH: usize = 256;
 
-/// Clause keywords end one expression and start another, so chains counted at
-/// the top level of a query do not carry across them. Every one of them is
+/// Clause keywords end one expression and start another, so the chains
+/// counted at their bracket level do not carry across them. Every one of them is
 /// also a valid identifier, so a word counts as a clause keyword only where
 /// an operand cannot stand.
 const CLAUSE_KEYWORDS: [&str; 16] = [
@@ -186,9 +186,11 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
                         .iter()
                         .any(|keyword| word.eq_ignore_ascii_case(keyword))
                 {
-                    if levels.len() == 1 {
-                        reset(&mut levels, &mut structural, &mut chained);
-                    }
+                    // At any level: a word where no operand can stand
+                    // ends the expression before it, in a subquery as at
+                    // the top of the query. Anywhere else it is a syntax
+                    // error, and the grammar reads no further.
+                    reset(&mut levels, &mut structural, &mut chained);
                     next_expects_operand = true;
                 }
             }
