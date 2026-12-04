@@ -29,8 +29,9 @@ class PublicDistributionTests(unittest.TestCase):
         }
         self.write(policy_check.POLICY, {
             'max_file_bytes': 4096, 'size_exceptions': {},
-            'private_capture_prefixes': ['docs/issues/evidence/', 'ui/audit/'],
+            'private_capture_prefixes': ['ui/audit/'],
             'private_capture_filenames': ['provider-calls.json'],
+            'public_documentation': ['docs/README.md', 'docs/reference/', 'docs/research/benchmarks/'],
             'semantic_neuron_test_inputs': {},
         })
         self.catalog = {'schema': 'cognigraph-private-evidence-catalog-v1',
@@ -38,7 +39,7 @@ class PublicDistributionTests(unittest.TestCase):
                         'artifacts': [self.entry]}
         self.write(policy_check.CATALOG, self.catalog)
         e = self.entry
-        self.write('docs/evidence/trial.md', f"# Trial\n\n## Artifact {e['id']}\n\n"
+        self.write('docs/private/evidence/trial.md', f"# Trial\n\n## Artifact {e['id']}\n\n"
                    f"`{self.original}`\n\n- SHA-256: `{e['sha256']}`\n- Bytes: {e['bytes']}\n")
         p = self.private / self.entry['archive_path']
         p.parent.mkdir(parents=True)
@@ -50,7 +51,9 @@ class PublicDistributionTests(unittest.TestCase):
         p.write_text(json.dumps(value) if isinstance(value, dict) else value)
 
     def check(self, private=False):
-        names = [p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()]
+        # As Git lists them: the private records checkout is ignored by the public repository.
+        names = [name for name in (p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file())
+                 if not name.startswith('docs/private/')]
         return policy_check.check(self.root, names, self.private if private else None)
 
     def test_public_checkout_works_without_private_access(self):
@@ -65,7 +68,7 @@ class PublicDistributionTests(unittest.TestCase):
 
     def test_raw_captures_cannot_return_under_old_or_new_locations(self):
         for name in ['ui/audit/new/check.json', 'docs/issues/evidence/result.json',
-                     'docs/research/provider-calls.json', 'ui/screenshot.png']:
+                     'docs/research/benchmarks/provider-calls.json', 'ui/screenshot.png']:
             with self.subTest(name=name):
                 self.write(name, 'small synthetic placeholder')
                 self.assertTrue(self.check()['errors'])
@@ -75,7 +78,9 @@ class PublicDistributionTests(unittest.TestCase):
         self.write('fixtures/semantic-neurons/new/labels.json', '{}')
         self.assertTrue(self.check()['errors'])
         (self.root / 'fixtures/semantic-neurons/new/labels.json').unlink()
-        self.write('docs/results.bin', 'x' * 4097)
+        self.write('docs/reference/results.bin', 'x' * 4096)
+        self.assertEqual(self.check()['errors'], [])
+        self.write('docs/reference/results.bin', 'x' * 4097)
         self.assertTrue(self.check()['errors'])
 
     def test_compiler_cache_cannot_be_required_as_public_fixture(self):
@@ -88,7 +93,7 @@ class PublicDistributionTests(unittest.TestCase):
 
     def test_real_origin_and_credential_shape_are_rejected_without_echo(self):
         for value in ['https://example-test.' + 'up.railway.app', 'ghp_' + 'A' * 36]:
-            self.write('docs/example.md', value)
+            self.write('docs/reference/example.md', value)
             errors = self.check()['errors']
             self.assertTrue(errors)
             self.assertNotIn(value, str(errors))
@@ -103,8 +108,43 @@ class PublicDistributionTests(unittest.TestCase):
         self.assertTrue(self.check()['errors'])
         self.catalog['artifacts'].pop()
         self.write(policy_check.CATALOG, self.catalog)
-        self.write('docs/evidence/trial.md', '# Unsupported success claim\n')
+        self.write('docs/private/evidence/trial.md', '# Unsupported success claim\n')
         self.assertTrue(self.check()['errors'])
+
+    def test_docs_holds_only_the_listed_developer_documentation(self):
+        allowed = ['docs/README.md', 'docs/reference/cgql.md', 'docs/reference/deep/er/page.md',
+                   'docs/research/benchmarks/run.md', 'documentation/notes.md', 'crates/docs/decisions/x.md']
+        for name in allowed:
+            self.write(name, 'page')
+        self.assertEqual(self.check()['errors'], [])
+        # Internal records under their old public names, look-alike prefixes, and a
+        # private record that was force-added to the public index.
+        refused = ['docs/issues/CG-1.md', 'docs/decisions/decision_x.md', 'docs/changelog/2026-01-02-x.md',
+                   'docs/plans/roadmap.md', 'docs/evidence/catalog.json', 'docs/implementation-plan.md',
+                   'docs/research/experiments/run.md', 'docs/research/benchmarks.md', 'docs/README.md.bak',
+                   'docs/reference.md', 'docs/referenceX/page.md', 'docs/notes.md']
+        for name in refused:
+            self.write(name, 'record')
+        errors = self.check()['errors']
+        self.assertEqual(len(errors), len(refused), errors)
+        for name in refused:
+            self.assertTrue(any(error.startswith(name + ': docs/ holds developer documentation only')
+                                for error in errors), name)
+        names = [p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()]
+        forced = policy_check.check(self.root, names)['errors']
+        self.assertTrue(any(error.startswith('docs/private/evidence/trial.md: docs/ holds') for error in forced))
+
+    def test_a_checkout_without_the_private_records_skips_the_catalog_and_still_guards_the_tree(self):
+        import shutil
+        shutil.rmtree(self.root / 'docs/private')
+        report = self.check()
+        self.assertEqual(report['errors'], [])
+        self.assertFalse(report['evidence_catalog_checked'])
+        self.write('docs/decisions/decision_x.md', 'record')
+        self.assertEqual(len(self.check()['errors']), 1)
+        (self.root / 'docs/decisions/decision_x.md').unlink()
+        # Verifying archived originals without the catalog that names them cannot pass.
+        self.assertTrue(self.check(private=True)['errors'])
 
 
 if __name__ == '__main__':

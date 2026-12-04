@@ -99,8 +99,7 @@ class HistoryRemovalChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'checkout'; root.mkdir()
             (root / 'Cargo.lock').write_text('[[package]]\nname="cognigraph-core"\nversion="2.0.1"\n')
-            records = root / 'docs/changelog'; records.mkdir(parents=True)
-            (records / 'release.md').write_text('- Status: v2.0.1')
+            (root / 'CHANGELOG.md').write_text('# Changelog\n\n## v2.0.1 - 2026-01-02\n\n- Synthetic cleanup.\n')
             path = Path(tmp) / 'manifest.json'
             self.manifest.update(repository='owner/repo', remote_state={'refs/heads/main': self.old,
                                                                      'refs/tags/v1.0.0': self.old})

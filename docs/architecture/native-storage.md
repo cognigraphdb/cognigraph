@@ -29,8 +29,7 @@ lock through any redb fetch and cache fill. Writes hold the exclusive lock
 through durable commit and cache/sidecar publication. Collection drop clears
 its cached documents and loaded sidecar before releasing that lock, preventing
 stale fills and reads across drop/recreate. Cold vector-sidecar builds use
-the same state boundary and serialize publication. See the
-[CG-10/CG-14 verification](../issues/paged-cache-2026-09-08.md).
+the same state boundary and serialize publication.
 
 Why this shape first:
 
@@ -75,8 +74,7 @@ Notes:
   The value key is the canonical JSON array of the indexed values. Dropping a
   collection removes its definitions and entries in the same transaction.
   Version 2 files upgrade additively; the metadata-only upgrade path
-  re-stamps the identity UUIDs once. See the
-  [decision record](../decisions/decision_unique_indexes.md).
+  re-stamps the identity UUIDs once.
 - Durability: redb's default commit durability (fsync per commit). One
   backend write operation = one transaction.
 - Every successful mutation updates `data_revision` in that same transaction.
@@ -100,8 +98,6 @@ without invalidating current vector files and Tantivy indexes. Ordinary writes
 and real collection creation still invalidate derivatives. Vector warm loading
 still scans redb to reconstruct key/model metadata before checking and opening
 the existing mmap file; this fix avoids its unnecessary rewrite, not that scan.
-See [CG-35 verification](../issues/collection-ensure-2026-09-09.md) for type/version
-tests, concurrent creation, and authenticated release-server restart evidence.
 
 ## Document limits
 
@@ -115,8 +111,7 @@ routes return 400.
 The limit exists because stored rows are read back with a JSON parser that
 stops at 128 nested containers. It leaves room for the envelopes around a
 document in a snapshot or an API response. A row that cannot be parsed makes
-the store fail closed, and the error names the row. The reasoning is in the
-[decision record](../decisions/decision_document_depth_limit.md).
+the store fail closed, and the error names the row.
 
 ## Configuration
 
@@ -152,7 +147,6 @@ under the new identity. **Schema-1 binaries reject upgraded databases.**
 Downgrade uses a pre-upgrade backup or imports a JSON export into a separate
 database using the older binary. A schema-2 store with missing or malformed
 identity records refuses to open instead of silently generating another identity.
-See [the migration decision](../decisions/decision_native_derivative_identity.md).
 
 ## Migration path beyond v1
 
@@ -196,5 +190,4 @@ collections or field sets build side by side. A built index is never written
 again and its reader does not follow the directory, so a search that still
 holds the previous revision's index keeps reading that revision while the next
 one replaces the directory. `NativeBackend::text_index_build_count` counts
-builds; a warm open is not one. See the
-[decision record](../decisions/decision_text_index_rebuilds.md).
+builds; a warm open is not one.

@@ -92,17 +92,12 @@ validates incoming authority before import. The checked public placeholders live
 [`fixtures/m26/`](../../../fixtures/m26). The server and CLI accept no private key
 material.
 
-The [M26 decision](../../decisions/decision_m26_verified_semantic_repair_materialization.md)
-retains the 2026-07-19 release-binary authority replay, materialization, recovery
-and restart evidence. Those measurements describe that revision.
-
 M26 is not an automatic self-healing controller. Promotion does not trigger a
 build, and build does not trigger deployment. There is no drift monitor,
 scheduler, durable materialization job, checkpoint, background retry,
 cross-space transaction, LLM/prompt qualification, physical per-generation
 routing, entity reference counting, vector-index generation, generation GC,
-distributed writer, quorum, replication, or HA. See the
-[M26 decision](../../decisions/decision_m26_verified_semantic_repair_materialization.md).
+distributed writer, quorum, replication, or HA.
 
 The root setting and every `public_key` use canonical unpadded base64url.
 Verification-key ids have the form

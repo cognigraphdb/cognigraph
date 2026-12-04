@@ -54,7 +54,7 @@ account. A plain import therefore does not produce an exact copy even when the
 target has no user collections. The CLI import delegates to authenticated HTTP;
 there is no separate offline CLI restore path.
 
-The following procedure was [executed for Community v2.7.7](../issues/railway-community-2026-09-12.md)
+The following procedure was executed for Community v2.7.7
 on a disposable target isolated from users and other writers:
 
 1. Start a fresh authenticated Native instance with independently retained

@@ -1,4 +1,331 @@
 # Changelog
 
-Change and release records now live in [docs/changelog](docs/changelog/README.md).
-Add records there; this file is a navigation pointer.
+Changes per released version, newest first. Security and data-integrity
+fixes are named as such.
+
+## v2.7.72 - 2026-12-04
+
+- Documentation: the repository keeps developer documentation only, and this file is the public change summary.
+
+## v2.7.71 - 2026-12-04
+
+- Static binaries on the distroless static base.
+
+## v2.7.70 - 2026-12-04
+
+- Planning record only; no product change.
+
+## v2.7.69 - 2026-12-04
+
+- Fix: The runtime image no longer ships OpenSSL.
+
+## v2.7.68 - 2026-12-04
+
+- Fix: Text searches after a write share one index build.
+
+## v2.7.67 - 2026-12-04
+
+- Fix: Subquery clauses are counted one by one.
+
+## v2.7.66 - 2026-12-04
+
+- Security fix: CGQL depth is enforced on the tree and on values.
+
+## v2.7.65 - 2026-12-04
+
+- Security fix: Lua limits hold in finalizers and coroutines.
+
+## v2.7.64 - 2026-12-04
+
+- Code review findings recorded; no product change.
+
+## v2.7.63 - 2026-12-04
+
+- Drop unused dependencies.
+
+## v2.7.62 - 2026-11-12
+
+- Security: A setting the server cannot read stops the start.
+
+## v2.7.61 - 2026-11-11
+
+- Engineering workflow only; no product change.
+
+## v2.7.60 - 2026-12-03
+
+- Replace chrono with time.
+
+## v2.7.59 - 2026-12-03
+
+- Dependency refresh with redb 5, and preparation on Unicode 18 tables.
+
+## v2.7.58 - 2026-11-11
+
+- Dependency refresh: Biome 2.6.7 and @babel/runtime.
+
+## v2.7.57 - 2026-11-11
+
+- HTTP CGQL runs off the async workers and can be cancelled.
+
+## v2.7.56 - 2026-11-11
+
+- CGQL errors answer the status of whoever caused them.
+
+## v2.7.55 - 2026-11-11
+
+- Compatible dependency refresh.
+
+## v2.7.54 - 2026-11-11
+
+- Security fix (Enterprise governance): Snapshot import refuses unsigned promotion records.
+
+## v2.7.53 - 2026-11-11
+
+- Resource-exhaustion fix: CGQL intermediate-row, memory and time budgets.
+
+## v2.7.52 - 2026-11-11
+
+- Data-integrity fix (Enterprise governance): One Idempotency-Key namespace for signed authority.
+
+## v2.7.51 - 2026-11-11
+
+- Security fix (Enterprise multi-tenancy): Error log attribution.
+
+## v2.7.50 - 2026-11-11
+
+- Data-integrity fix: CLI export safety.
+
+## v2.7.49 - 2026-11-11
+
+- Security fix: Traversal depth cap and path budget.
+
+## v2.7.48 - 2026-11-11
+
+- Security fix: Search limits and field-name validation.
+
+## v2.7.47 - 2026-11-11
+
+- Data-integrity fix: Document depth limit.
+
+## v2.7.46 - 2026-11-11
+
+- Data-integrity fix: Mutation keys name the target collection.
+
+## v2.7.45 - 2026-11-11
+
+- Security fix: CGQL text limits.
+
+## v2.7.44 - 2026-11-11
+
+- Security fix: Lua sandbox allow-list.
+
+## v2.7.43 - 2026-11-11
+
+- Dependency refresh, Tantivy 0.27 and advisory closure.
+
+## v2.7.42 - 2026-11-11
+
+- Repository housekeeping; no product change.
+
+## v2.7.41 - 2026-11-11
+
+- Enterprise Clippy gate and toolchain canary.
+
+## v2.7.40 - 2026-11-11
+
+- Code and documentation review findings recorded; no product change.
+
+## v2.7.39 - 2026-09-23
+
+- Embedding recall benchmark re-run on five models and five languages; no product change.
+
+## v2.7.38 - 2026-09-23
+
+- Side-view gap source measured under trigger ablation; no product change.
+
+## v2.7.37 - 2026-09-23
+
+- Side views as a proposal source.
+
+## v2.7.36 - 2026-09-23
+
+- Split draft.rs and grounding.rs; pin grounding output.
+
+## v2.7.35 - 2026-09-23
+
+- Split the construct proposal and directed modules.
+
+## v2.7.34 - 2026-09-23
+
+- Distroless runtime and in-server root start-up.
+
+## v2.7.33 - 2026-09-23
+
+- TypeScript client for Bun and Node.
+
+## v2.7.32 - 2026-09-23
+
+- Commit the dump fixtures' dotfile case.
+
+## v2.7.31 - 2026-09-23
+
+- Offline ArangoDB dump importer.
+
+## v2.7.30 - 2026-09-23
+
+- ArangoDB dump import contract and fixtures.
+
+## v2.7.29 - 2026-09-23
+
+- Lifecycle tests on an explicit stack.
+
+## v2.7.28 - 2026-09-23
+
+- Compatible dependency refresh.
+
+## v2.7.27 - 2026-09-22
+
+- Native arm64 builds and multi-architecture publication.
+
+## v2.7.26 - 2026-09-22
+
+- Unique constraints on document collections.
+
+## v2.7.25 - 2026-09-22
+
+- Bind variables in LIMIT.
+
+## v2.7.24 - 2026-09-22
+
+- Every cognigraph-construct module keeps its tests in a sibling file.
+
+## v2.7.23 - 2026-09-22
+
+- Move the draft and grounding tests out of their modules.
+
+## v2.7.22 - 2026-09-22
+
+- Construction gate refusals are recorded in a ledger.
+
+## v2.7.21 - 2026-09-22
+
+- Graph-augmented search warns when accepted rank hints are inert.
+
+## v2.7.20 - 2026-09-22
+
+- Pin CI jobs to the ubuntu-24.04 runner image.
+
+## v2.7.19 - 2026-09-22
+
+- CodeMirror patch releases.
+
+## v2.7.18 - 2026-09-22
+
+- Dependency refresh.
+
+## v2.7.17 - 2026-09-22
+
+- Patch rustls for RUSTSEC-2026-0285.
+
+## v2.7.16 - 2026-09-22
+
+- Construct lifecycle documentation.
+
+## v2.7.15 - 2026-09-14
+
+- Dependency refresh and container vulnerability remediation.
+
+## v2.7.14 - 2026-09-13
+
+- Stable Docker image aliases.
+
+## v2.7.13 - 2026-09-13
+
+- Source snapshot maintenance.
+
+## v2.7.12 - 2026-09-13
+
+- Raw test captures moved out of the public repository; hosted QA runs on demand.
+- Archived documentation navigation is validated.
+
+## v2.7.11 - 2026-09-13
+
+- Docker Hub repositories set up.
+- Browser regression: select the login form before measuring logout layout.
+
+## v2.7.10 - 2026-09-13
+
+- Browser regression: wait for login rendering before geometry checks.
+
+## v2.7.9 - 2026-09-13
+
+- GitHub branch protection and Renovate activation.
+
+## v2.7.8 - 2026-09-13
+
+- Develop integration branch and Renovate dependency maintenance.
+
+## v2.7.7 - 2026-09-12
+
+- Explicit storage mounts for Railway builds.
+
+## v2.7.6 - 2026-09-12
+
+- Community deployment packaging.
+- Resolve an lru unsoundness advisory in Native storage.
+
+## v2.7.5 - 2026-09-12
+
+- Verify Helm backups with Linux ownership semantics.
+
+## v2.7.4 - 2026-09-12
+
+- Bound asynchronous lifecycle test waits by elapsed time.
+
+## v2.7.3 - 2026-09-12
+
+- Align local verification with current stable Rust.
+
+## v2.7.2 - 2026-09-12
+
+- Native-only runtime; CI verification on pull requests and main.
+
+## v2.7.1 - 2026-09-11
+
+- Console remediation: API-origin handling, import fidelity, tenant and role boundaries, keyboard navigation and accessibility.
+
+## v2.7.0 - 2026-09-11
+
+- Community builds and a fresh repository.
+
+## v2.6.2 - 2026-09-11
+
+- Repository data removal.
+
+## v2.6.1 - 2026-09-10
+
+- Workflow gates, dependency maintenance and Collections fixes.
+
+## v2.5.0 - 2026-07-07
+
+- Measured authority in the construction loop: model-bound review judges, two-judge agreement for direction-critical facts, and resumable review drains.
+
+## v2.4.0 - 2026-07-07
+
+- Measured instruments for Semantic Neurons authoring: purpose-specific review judges and a gate advisor.
+
+## v2.3.0 - 2026-07-06
+
+- Agentic review: a schema-constrained LLM judge under an authored, per-space, risk-tiered review policy.
+
+## v2.2.0 - 2026-07-06
+
+- Governance: an attributed review trail, the measure-repair-prove lifecycle over HTTP, and author-scoped grounding gates.
+
+## v2.1.0 - 2026-07-06
+
+- Batch embedding, grounding over HTTP, a persistent embedding cache and the DataOps guide.
+
+## v2.0.0 - 2026-07-05
+
+- First tagged release: CGQL v2 with joins and subqueries, redb persistence, Semantic Neurons governed construction, authentication and roles, a semantic query cache, Docker packaging, backup and restore, and the CLI.

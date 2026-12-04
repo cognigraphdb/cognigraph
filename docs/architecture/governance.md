@@ -2,9 +2,8 @@
 
 ## Governance Model
 
-This section is the short version. The normative contracts are the decision
-records indexed under [governed operations](../decisions/README.md#governed-operations-and-authority-generations);
-the operator's manual is the [DataOps guide](../dataops/README.md) and
+This section is the short version. The operator's manual is the
+[DataOps guide](../dataops/README.md) and
 [governance runbook](../operations/governance.md).
 
 ### Structural principles
@@ -32,7 +31,7 @@ the operator's manual is the [DataOps guide](../dataops/README.md) and
   and malformed output queue for a person. That policy is authoring aid, not
   signed model qualification.
 - **Vocabulary drafts are structurally inert** in `space_type_drafts` until an
-  attributed typed acceptance (`decision_ontology_drafter.md`).
+  attributed typed acceptance.
 
 ### The signed chain, one generation per milestone
 
@@ -75,6 +74,6 @@ task-local tenant scope and the `RoutedBackend`/`RoutedCache` facades resolve
 every call through it. Handlers are untouched, CGQL needs no rewriter, and no
 cross-tenant read path exists for any role. Host-admin manages tenant records
 under the `TenantAdmin` scope, never tenant data. Auth lives in a separate
-control store. See `decision_multi_tenancy.md`.
+control store.
 
 ---

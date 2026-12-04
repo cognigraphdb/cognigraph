@@ -1,20 +1,27 @@
 {
   "schema": "cognigraph-public-distribution-v1",
   "max_file_bytes": 1048576,
-  "size_exceptions": {
-    "docs/evidence/catalog.json": {
-      "max_bytes": 2097152,
-      "reason": "Path, size and digest metadata only; contains no raw captured bodies."
-    }
-  },
+  "size_exceptions": {},
   "private_capture_prefixes": [
-    "docs/issues/evidence/",
     "ui/audit/",
     "data/"
   ],
   "private_capture_filenames": [
     "provider-calls.json",
     "provider-requests.json"
+  ],
+  "public_documentation": [
+    "docs/README.md",
+    "docs/operations.md",
+    "docs/architecture/",
+    "docs/dataops/",
+    "docs/examples/",
+    "docs/operations/",
+    "docs/reference/",
+    "docs/research/README.md",
+    "docs/research/benchmarks/",
+    "docs/verification/README.md",
+    "docs/verification/harnesses/"
   ],
   "semantic_neuron_test_inputs": {
     "fixtures/semantic-neurons/blind/TEMPLATE/chunks.jsonl": {

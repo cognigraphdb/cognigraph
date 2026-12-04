@@ -53,7 +53,7 @@ from urllib.request import Request, urlopen
 
 REPO = Path(__file__).resolve().parents[3]
 # Frozen inputs (selection, queries, side views) are labelled evaluation
-# data, so they live in the private evidence repository (evidence policy).
+# data, so they live in the private evidence repository.
 FIXTURE = REPO.parent / 'evidence/runs/2026-09-23-cg-98-embedding-recall/inputs'
 SEED = 'cognigraph-cg98-embedding-recall-v1'
 LABELS, TARGETS = 200, 100
@@ -272,7 +272,7 @@ def cmd_select(args):
     FIXTURE.mkdir(parents=True, exist_ok=True)
     (FIXTURE / 'selection.json').write_text(json.dumps({
         'seed': SEED, 'labels_requested': LABELS, 'targets': TARGETS,
-        'source': 'DailyMed human prescription labels from the local pilot corpus (docs/research/dailymed/pilot.md)',
+        'source': 'DailyMed human prescription labels from the local pilot corpus',
         'source_snapshot': run.get('catalog_dates'), 'source_generated_at': run.get('generated_at'),
         'rule': 'SHA-256 rank of seed:set_id; first label per distinct first title word; indications >= 200 chars',
         'labels': labels}, indent=2) + '\n')

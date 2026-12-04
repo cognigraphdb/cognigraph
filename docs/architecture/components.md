@@ -106,8 +106,7 @@ cognigraph/
 
 The six CG-26 server module families expose their existing paths through `mod.rs`,
 with contracts, validation, lifecycle operations, and themed tests in child
-modules. See the [modularity report](../issues/server-modularity-2026-09-09.md) for
-the source map, mechanical-movement checks, and documented size exceptions.
+modules.
 
 ## Core Traits
 

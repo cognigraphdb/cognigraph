@@ -29,9 +29,8 @@ class Metadata(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(images, 'ROOT', Path(folder)), \
                 patch.object(images, 'output', return_value=REVISION):
             root = Path(folder)
-            (root / 'docs/changelog').mkdir(parents=True)
-            record = root / 'docs/changelog/release.md'
-            record.write_text('- Status: v1.2.3\n')
+            record = root / 'CHANGELOG.md'
+            record.write_text('# Changelog\n\n## v1.2.3 - 2026-01-02\n\n- Synthetic release.\n')
             (root / 'Cargo.toml').write_text('[workspace.package]\nversion="1.2.3"\n')
             lock = root / 'Cargo.lock'
             lock.write_text('[[package]]\nname="cognigraph-server"\nversion="1.2.3"\n')
@@ -40,9 +39,17 @@ class Metadata(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Cargo.lock'):
                 images.metadata()
             lock.write_text('[[package]]\nname="cognigraph-server"\nversion="1.2.3"\n')
-            record.write_text('- Status: Unreleased\n')
-            with self.assertRaisesRegex(RuntimeError, 'changelog'):
+            # A mention is not an entry: only a version section counts.
+            for text in ('# Changelog\n\n## v1.2.2 - 2026-01-01\n\n- Before v1.2.3.\n',
+                         '# Changelog\n\n## v1.2.30 - 2026-01-02\n\n- Another version.\n',
+                         '# Changelog\n\n```\n## v1.2.3 - 2026-01-02\n```\n'):
+                record.write_text(text)
+                with self.assertRaisesRegex(RuntimeError, 'CHANGELOG.md'):
+                    images.metadata()
+            record.unlink()
+            with self.assertRaisesRegex(RuntimeError, 'CHANGELOG.md'):
                 images.metadata()
+            record.write_text('# Changelog\n\n## v1.2.3 - 2026-01-02\n\n- Synthetic release.\n')
             (root / 'Cargo.toml').write_text('[workspace.package]\nversion="1.2.3-rc1"\n')
             with self.assertRaisesRegex(RuntimeError, 'stable'):
                 images.metadata()

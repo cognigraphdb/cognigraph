@@ -193,8 +193,7 @@ Best of 5, release build. `cargo run --release -p cognigraph-construct
   previously every trigger check re-lowercased the full chunk text.
 - Known scaling limit (not optimized — no workload justifies it yet): veto
   phrase matching is a linear scan per fired triple, so hundreds of vetoes
-  per space would want multi-pattern matching (Aho-Corasick-style). Recorded
-  in decision_relation_blocker.md.
+  per space would want multi-pattern matching (Aho-Corasick-style).
 
 Quality matrix (deterministic acceptance suite, tests/blockers.rs):
 
@@ -322,7 +321,7 @@ machine (client CPU included in the ceiling), localhost TCP, 2 s cells.
 ## CGQL v2 pipeline restructure (2026-07-04)
 
 The executor became an ordered operator pipeline (multiple FOR, positional
-semantics, subqueries — decision_cgql_v2.md). Benchmarks-first caught a
+semantics, subqueries). Benchmarks-first caught a
 20-35% regression in the first version: materialized documents were CLONED
 into row environments, where v1 moved them. Fixed by single-pass site
 consumption (a body that executes once takes ownership of its scan sites;
@@ -455,7 +454,7 @@ only occurs immediately after a fresh provider embedding call (~hundreds
 of ms) — never on the read path. A cold read-through at 16 µs is four
 orders of magnitude cheaper than the provider round-trip it replaces,
 which is the entire value of persisting this level. Search results are
-not persisted (TTL-bounded; see decision_cache_backends.md).
+not persisted (TTL-bounded).
 
 ## Construction loop at pilot scale (2026-07-07)
 

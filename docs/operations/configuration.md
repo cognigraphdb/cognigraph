@@ -16,8 +16,7 @@ the start: it never falls back to the default, because for most settings the
 default is the unprotected side (authentication off, no expiry, no limit).
 Every refused setting is printed to stderr on its own line, beginning with
 the variable's name, and the process exits with status 78 before any store is
-opened or any file written
-([decision](../decisions/decision_configuration_fails_closed.md)).
+opened or any file written.
 
 | Kind of setting | Accepted | Refused |
 |---|---|---|
@@ -47,7 +46,7 @@ stops, finding nothing, at a directory the server is not allowed to look
 into, such as the container image's `/home/nonroot`.
 
 Not checked yet: a variable whose name is misspelt, or that has no effect in
-the mode the server runs in, is ignored ([CG-202](../issues/CG-202.md)).
+the mode the server runs in, is ignored.
 After changing settings, confirm the control from outside, for example that
 an unauthenticated request answers 401.
 
@@ -91,7 +90,7 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_SIDEVIEWS_PROVIDER` | inherits main provider | Optional separate `openai` / `gemini` lane; an explicit provider uses its own default model unless `COGNIGRAPH_SIDEVIEWS_MODEL` is set. |
 | `COGNIGRAPH_SIDEVIEWS_MODEL` | inherits main model | Overrides the inherited model, or the explicitly selected side-view provider's default. Invalid configuration fails startup. |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` | unset | Each selected completion lane needs its provider's nonblank key. |
-| `OPENAI_BASE_URL` / `GEMINI_BASE_URL` | `https://api.openai.com/v1` / `https://generativelanguage.googleapis.com/v1beta` | Completion endpoint base, including separate side-view lanes; absolute HTTP(S), without query/fragment. Both dedicated OpenAI judges share `OPENAI_BASE_URL`; whitespace/trailing slashes are normalized ([CG-36](../issues/CG-36.md)). |
+| `OPENAI_BASE_URL` / `GEMINI_BASE_URL` | `https://api.openai.com/v1` / `https://generativelanguage.googleapis.com/v1beta` | Completion endpoint base, including separate side-view lanes; absolute HTTP(S), without query/fragment. Both dedicated OpenAI judges share `OPENAI_BASE_URL`; whitespace/trailing slashes are normalized. |
 | `COGNIGRAPH_JUDGE_MODEL` | unset | Dedicated OpenAI review-judge model for `/api/construct/review`, independent of the main provider/model; uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`. Unset/blank falls back to completion. A nonempty model requires a nonempty OpenAI key; invalid selected judge configuration fails startup before storage opens |
 | `COGNIGRAPH_JUDGE_PARTNER_MODEL` | unset | Dedicated OpenAI agreement-lane (Lane A+) partner with the same key/base validation. Unset/blank = A+ degrades to queue; explicit model without a nonempty key fails startup. Review-policy qualification and exact pair matching remain required |
 | `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Takes precedence over `COGNIGRAPH_NATIVE_PATH`; configure only the intended storage root |

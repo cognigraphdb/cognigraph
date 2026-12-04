@@ -71,6 +71,5 @@ Suggested flow:
    `GET /api/governance/revocations/{revocation_id}`; revocation history is
    immutable and readable, never a write-only control.
 
-See `docs/operations.md` and
-`docs/decisions/decision_m19_signed_governance_separation_of_duties.md` for the
+See `docs/operations.md` for the
 role, lifecycle, compatibility, and non-deployment boundaries.

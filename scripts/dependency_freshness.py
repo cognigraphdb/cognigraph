@@ -138,9 +138,6 @@ def exceptions(path, today):
                 'Incomplete dependency exception')
         require(record['ecosystem'] in ('cargo', 'npm'), 'Unknown exception ecosystem')
         require(date.fromisoformat(record['expires']) >= today, 'Expired dependency exception')
-        decision = (ROOT / record['decision']).resolve()
-        require(decision.is_relative_to((ROOT / 'docs').resolve()) and decision.is_file()
-                and decision.suffix == '.md', 'Exception requires a local engineering decision')
         key = tuple(record[k] for k in ('ecosystem', 'package', 'current', 'latest'))
         require(key not in seen, 'Duplicate dependency exception')
         seen.add(key)
@@ -173,7 +170,7 @@ def main():
     reports = Path(tempfile.mkdtemp(prefix='run-', dir=parent))
     inputs = [ROOT / 'Cargo.toml', ROOT / 'Cargo.lock',
               *(ROOT / project / name for project in BUN_PROJECTS for name in ('package.json', 'bun.lock')),
-              ROOT / 'docs/operations/dependency-exceptions.json',
+              ROOT / 'scripts/policies/dependency-exceptions.json',
               *sorted((ROOT / 'crates').glob('*/Cargo.toml')),
               *sorted((ROOT / 'vendor').glob('*/Cargo.toml'))]
     before = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
@@ -194,7 +191,7 @@ def main():
                                         'latest': versions.get((e, p))} for e, p, v in sorted(direct)]
         summary['registry_errors'] = errors
         require(not errors, 'Registry lookups failed; see the dependency report')
-        records = exceptions(ROOT / 'docs/operations/dependency-exceptions.json',
+        records = exceptions(ROOT / 'scripts/policies/dependency-exceptions.json',
                              datetime.now(timezone.utc).date())
         summary.update(assess(direct, versions, changes, records))
         require(all(hashlib.sha256(p.read_bytes()).hexdigest() == before[str(p.relative_to(ROOT))]

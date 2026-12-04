@@ -13,5 +13,4 @@ the document-revision experiment; neuron records retain selected evidence
 excerpts. These transformations are not new source reporting or endorsements.
 The exact upstream revision was not recorded by the historical preparation;
 the files remain frozen, and the current article is not claimed to be that
-original revision. See the [experiment record](../../../docs/research/semantic-neurons/generalization.md)
-and [revision experiment](../../../docs/research/semantic-neurons/self-healing.md).
+original revision.

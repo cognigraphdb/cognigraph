@@ -40,7 +40,7 @@ class Incoming(unittest.TestCase):
     def test_needs_changes_disposition_requires_exact_head_and_owner_decision(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            path = root / 'docs/operations/pr-dispositions.json'
+            path = root / 'scripts/policies/pr-dispositions.json'
             path.parent.mkdir(parents=True)
             record = {'number': 1, 'head': 'c' * 40, 'disposition': 'needs-changes',
                       'reason': 'Synthetic regression', 'decision': 'Synthetic owner decision'}

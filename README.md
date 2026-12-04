@@ -6,7 +6,7 @@ search—with links back to supporting source text.
 
 One server binary, Native storage backed by redb, and no external database or
 model service required for the example below.
-[Website](https://cognigraphdb.com) · [Engineering docs](docs/README.md) · [License](LICENSING.md)
+[Website](https://cognigraphdb.com) · [Documentation](docs/README.md) · [License](LICENSING.md)
 
 ```cgql
 FOR a IN accounts
@@ -48,8 +48,7 @@ Releases published after 2.7.27 are multi-architecture images for
 hosts runs a native image. Earlier tags are `linux/amd64` only and need
 `--platform linux/amd64` on ARM hosts. Both editions are also built from
 source and smoke-tested on arm64 macOS in CI. `latest` follows the current
-stable release; use a
-[numbered tag or digest](docs/operations/docker-publishing.md#destinations-and-scope)
+stable release; use a numbered tag or digest
 when you need a fixed version.
 
 The demo runs without authentication and is exposed only on loopback. For a
@@ -80,7 +79,7 @@ COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true \
 ```
 
 Leave the server running and use another terminal for the requests below.
-Bun is needed only for the optional [React console](docs/evidence/README.md).
+Bun is needed only for the optional React console.
 
 </details>
 
@@ -175,10 +174,10 @@ the contributor agreement. [AGENTS.md](AGENTS.md) owns repository workflow rules
 
 ## Documentation
 
-- [Engineering index](docs/README.md) and [implementation plan](docs/implementation-plan.md)
+- [Documentation index](docs/README.md)
 - [CGQL specification](docs/reference/cgql.md), [AQL migration](docs/reference/aql-to-cgql.md) and [HTTP API](docs/reference/http-api.md) (also served at `/openapi.yaml`)
 - [Configuration](docs/operations/configuration.md), [operations](docs/operations/README.md) and [DataOps](docs/dataops/README.md)
-- [HTTP and Lua examples](docs/examples/README.md), [research evidence](docs/research/README.md), [issues](docs/issues/README.md) and [decisions](docs/decisions/README.md)
-- [Changelog](docs/changelog/README.md) and [Enterprise license](LICENSE-COMMERCIAL)
+- [HTTP and Lua examples](docs/examples/README.md) and [benchmarks](docs/research/README.md)
+- [Changelog](CHANGELOG.md) and [Enterprise license](LICENSE-COMMERCIAL)
 
 Copyright 2026 Gedank Rayze, LDA.

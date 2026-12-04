@@ -225,7 +225,7 @@ check and before any storage access, including inside `LET` subqueries, so
 an invalid value never starts a scan. Expressions (`@n + 1`, `-@n`,
 `d.count`) are not operands. Plain `EXPLAIN` shows the bind names
 (`LIMIT @offset, @count`); pushdown behaves as for literals with the resolved
-values. See the [decision record](../decisions/decision_limit_bind_variables.md).
+values.
 
 ## Return
 
@@ -284,12 +284,11 @@ describes the validator's internal form, not a ban on supported expression
 syntax. Both `POST /api/query` and the read-only `POST /api/search/query`
 return 400 for parse/validation failures, including EXPLAIN and EXPLAIN ANALYZE.
 Their error bodies retain the same diagnostic with a `Validation error:` prefix.
-This response-mapping correction is recorded in [CG-38](../issues/CG-38.md).
 
 Nested read subqueries are supported up to the depth limit below. Generated
 `$sqN` bindings are unique across the complete parsed query, including nested
 and sibling bodies; numbering is deterministic for each parse. The former
-collision defect is resolved in [CG-37](../issues/CG-37.md), with the
+collision defect is resolved, with the
 [original reproducer](../../crates/cognigraph-query/tests/corpus/exec/sq_nested_binding_collision.cgql)
 and [correlated explicit-LET example](../../crates/cognigraph-query/tests/corpus/exec/sq_nested_correlated.cgql)
 now in the execution corpus. User-variable shadowing remains invalid.
@@ -453,7 +452,7 @@ or partial result rows. Public HTTP query routes and uncaught Lua
 connection failures, and 500 for other backend execution failures. A Lua
 script may catch the error with `pcall` and handle it; ordinary script error
 text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
-inert. See [CG-16 verification](../issues/document-errors-2026-09-08.md).
+inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
 
@@ -508,8 +507,7 @@ mapping (`UPPER("straße")` is `"STRASSE"`).
   when canonical text comparison is intended. Do not normalize opaque handles
   to choose a target. This supersedes implicit literal/write normalization;
   existing data is not migrated. Construction evidence still uses its explicit
-  NFC boundary before hashes and byte spans. See the
-  [CG-33 decision and compatibility notes](../decisions/decision_exact_reference_identity.md).
+  NFC boundary before hashes and byte spans.
 
 ## Null Semantics
 
@@ -678,10 +676,7 @@ clauses as well as values passed in. The query fails with HTTP 400 and
 deeper value is fine. Stored documents nest at most 100 levels.
 
 The limits exist because the parser and every later pass recurse over the
-expression tree and over values. They are sized from measured stack use,
-with the reasoning in the decision records for
-[text limits](../decisions/decision_cgql_text_limits.md) and
-[depth enforcement](../decisions/decision_cgql_depth_enforcement.md).
+expression tree and over values. They are sized from measured stack use.
 
 ## Parse Errors
 
@@ -848,7 +843,7 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 
 ## v2: Multiple FOR, positional semantics, subqueries (2026-07-04)
 
-Approved design: [CGQL v2](../decisions/decision_cgql_v2.md). The iteration
+The iteration
 model follows AQL conventions; the CGQL rules below and its fixed corpus define
 the implemented contract. No external database is needed to execute or test it.
 
@@ -1026,7 +1021,7 @@ also shrinks budget pressure.
 CGQL v2 (2026-07-04) added multiple `FOR` (joins, array iteration), LET subqueries,
 and positional body semantics. The approved July 21 amendment added
 [expression-position subqueries](#subqueries-in-expression-position) through
-desugaring. See the [decision and current contract](../decisions/decision_cgql_v2.md).
+desugaring.
 Still unsupported:
 
 - JOIN/OUTER keywords (nested FOR + FILTER is the join syntax)

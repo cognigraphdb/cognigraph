@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import tomllib
 
+import changelog
+
 OID = re.compile(r'[0-9a-f]{40}')
 
 
@@ -81,8 +83,8 @@ def run(gate, filename, remote, stdin, head):
     lock = tomllib.loads((gate.ROOT / 'Cargo.lock').read_text())
     packages = [p for p in lock['package'] if p['name'].startswith('cognigraph') and 'source' not in p]
     gate.require(packages and all(p['version'] == expected_version for p in packages), 'Refresh Cargo.lock versions')
-    gate.require(any(f'- Status: v{expected_version}' in p.read_text()
-                     for p in (gate.ROOT / 'docs/changelog').glob('*.md')), 'Missing cleanup release record')
+    gate.require(changelog.has_version(gate.ROOT, expected_version),
+                 'Missing cleanup release record in CHANGELOG.md')
     prs = gate.open_prs(repository)
     gate.require(not prs, 'Process incoming PRs before replacing repository history')
     gate.verify.run('ci')

@@ -49,15 +49,15 @@ using available GitHub tooling. Present which changes affect the release.
 merging. If none are ready, confirm continuation unless already directed.
 Review included changes; review is not merge authorization. Re-check incoming
 PRs immediately before an authorized push or develop merge and resolve new
-inclusion decisions. Use the shared [develop gate](../../../docs/operations/develop-gate.md)
-for exact-head accounting and fresh review/check snapshots; source CI repeats
+inclusion decisions. Use the shared develop gate
+(`docs/private/operations/develop-gate.md`) for exact-head accounting and fresh review/check snapshots; source CI repeats
 the incoming check, and the Docker job checks again after image qualification.
 
 ## 2. Dependency scope
 
 Before every develop integration or release, run
 `python3 scripts/verify.py --suite dependencies` and the advisory suite.
-The [develop gate](../../../docs/operations/develop-gate.md) owns freshness scope
+The develop gate owns freshness scope
 and exceptions. The checker resolves updates in a disposable copy, including
 local Cargo patches; it never changes the candidate. Apply authorized updates
 deliberately, inspect manifests/lockfiles and qualify the combined result.
@@ -102,10 +102,11 @@ do not request approval again for the required routine patch bump.
 
 Update the workspace version and relevant internal dependency requirements,
 then refresh Cargo.lock with a build. Assign selected
-[change records](../../../docs/changelog/README.md) to `vX.Y.Z` and add a dated
-release summary linking them. Preserve frozen measurement conclusions and keep
-the root CHANGELOG as a navigation pointer. Regenerate the index with
-`python3 scripts/check-docs.py --write-changelog-index`.
+change records under `docs/private/changelog/` to `vX.Y.Z`, add a dated
+release summary linking them, and regenerate the index with
+`python3 scripts/check-docs.py --write-changelog-index`. Add the version's
+section to the public `CHANGELOG.md` (`## vX.Y.Z - YYYY-MM-DD`, a line or two
+a user can read, no ticket numbers). Preserve frozen measurement conclusions.
 
 Read back resolved versions and inspect the exact manifest, lockfile and changelog
 diff. Validate the final candidate after version edits using Stage 3 and relevant

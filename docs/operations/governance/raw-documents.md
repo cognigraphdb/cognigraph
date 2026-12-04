@@ -37,7 +37,7 @@ exact, already extracted UTF-8 plain-text bytes.
    freezes Unicode 17.0.0, sorts documents by id, strips one leading UTF-8 BOM, rejects invalid UTF-8
    and controls other than CR/LF/TAB, rejects the 34 combining marks whose
    normalization differs under the linked Unicode 18.0.0 tables (in content,
-   ids and titles; [CG-194](../../issues/CG-194.md) lists them), maps CRLF and bare CR to LF, and
+   ids and titles), maps CRLF and bare CR to LF, and
    normalizes content to NFC. The per-document normalized-byte cap applies at
    that point. Blank lines delimit paragraphs; line-edge whitespace is
    trimmed, interior runs collapse to one ASCII space, and documents with no
@@ -100,5 +100,4 @@ materialized tenant documents, chunks, embeddings, entities, mentions,
 indexes, trigger spans, storage keys, or a complete operational graph. M23 does
 not publish/deploy the graph, execute staged code, route traffic, switch a
 consumer, distribute the scheduler, or add replication, quorum, consensus, or
-HA. The [M23 decision](../../decisions/decision_m23_reproducible_raw_document_prepared_corpus_processing.md)
-retains the dated release-probe measurements and cleanup evidence.
+HA.

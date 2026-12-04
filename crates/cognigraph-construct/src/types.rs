@@ -111,7 +111,7 @@ pub enum NeuronKind {
     /// (plain casefold presence, deliberately not negation-aware), the
     /// targeted triple does not ground FROM THAT CHUNK. Unconditional
     /// "veto wins" keeps the config boolean and order-independent —
-    /// see docs/decisions/decision_relation_blocker.md.
+    /// see decision_relation_blocker.md.
     RelationBlocker,
 }
 

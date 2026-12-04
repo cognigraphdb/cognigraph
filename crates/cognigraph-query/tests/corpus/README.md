@@ -22,8 +22,8 @@ The `sq_*.cgql` cases support the
 fourteen execution examples, two mutation-body forms that parse/validate/plan,
 three parse rejections, and three validation rejections. The mutation forms are
 also executed by the [release harness](../../../../docs/verification/harnesses/subquery-contract-http.py).
-`exec/sq_nested_binding_collision.cgql` now requires the corrected result for
-[CG-37](../../../../docs/issues/CG-37.md), with four further nested/sibling,
+`exec/sq_nested_binding_collision.cgql` now requires the corrected result,
+with four further nested/sibling,
 correlated, bind-variable, and dynamic-document examples. `--expect-collisions`
 in the release harness reproduces the old behavior with a saved pre-fix binary;
 default runs require the correct results. CG-38 response-mapping checks now

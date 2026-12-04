@@ -86,9 +86,7 @@ provide a complete governance UI.
 
 Onboarding leaves the host-admin session unchanged and does not retain the new
 password after completion. The tenant form uses server-default quotas;
-`max_active_jobs` is enforced. See the
-[tenant quota contract](../decisions/decision_multi_tenancy.md) for supported
-configuration and [CG-52](../issues/CG-52.md) for console verification.
+`max_active_jobs` is enforced.
 
 ### Console capability policy
 
@@ -112,7 +110,6 @@ read-only Lua, cache operations and Enterprise neuron/construction operations.
 The console labels this mode and hides user/tenant administration; snapshot
 export and signed governance require authenticated identities. It clears saved
 identity/token metadata when the server explicitly reports disabled auth.
-[CG-53 and verification](../issues/CG-53.md) record the current implementation.
 
 ### Token hygiene
 
@@ -128,7 +125,7 @@ fresh secret and expiry window, and kills the old secret immediately.
 Recommended production policy: `COGNIGRAPH_TOKEN_TTL_SECS=7776000` and
 rotation on personnel change or suspected exposure.
 
-## Multi-tenancy (decision_multi_tenancy.md)
+## Multi-tenancy
 
 One backend store per tenant — isolation is structural, not a filter:
 a request's tenant is resolved in the auth middleware and every backend
@@ -155,7 +152,7 @@ cognigraph-server
     Suspension does not free resident-mode memory. Already-admitted ordinary
     data requests may finish against their captured store and cache; suspension
     closes admission and is not cancellation of every synchronous request.
-  - **Delete** (decision_tenant_deletion.md) removes the tenant record
+  - **Delete** removes the tenant record
     AND its users and tokens, evicts the open store handle, and
     quarantines `{name}.redb`, matching `.tantivy` directories, `.vectors`
     sidecars, and unfinished `.vectors.tmp` builds, including legacy names.
@@ -188,7 +185,6 @@ cognigraph-server
   Derivatives rebuild once under database-scoped names; normal restarts retain
   identity. Restoring a physical backup preserves its UUIDs, and new commits
   get new revisions so divergent restores cannot reuse obsolete indexes.
-  See [the migration decision](../decisions/decision_native_derivative_identity.md).
 - **Caches** are per-tenant in-memory (a shared cache would be a
   cross-tenant side channel); the persistent query cache is not yet
   supported in multi-tenant mode.

@@ -38,7 +38,6 @@ Thumbs.db
 
 # Python workflow helpers
 __pycache__/
-/docs/issues/.registry.lock
 
 # Restricted research packages are kept in an external private archive.
 /fixtures/semantic-neurons/hostile/
@@ -47,13 +46,20 @@ __pycache__/
 /fixtures/semantic-neurons/blind/qualitative-research-software-market-size-gap/
 
 # Raw captures and local research scratch never enter public distribution.
-/docs/issues/evidence/
 /ui/audit/
 /data/
 
 # Per-developer Claude Code settings
 .claude/settings.local.json
 
-# Private issue records (CG-193): dated remediation and review records are kept
-# out of the public tree; docs/issues/ holds only CG-N.md tickets and the registry.
+# Internal records live in the private records repository, checked out at
+# docs/private/: tickets, decisions, change records, plans, research and
+# internal operations guides. docs/ holds developer documentation only; the
+# paths below are where those records used to be and must not come back.
 /docs/private/
+/docs/issues/
+/docs/decisions/
+/docs/changelog/
+/docs/plans/
+/docs/evidence/
+/docs/implementation-plan.md

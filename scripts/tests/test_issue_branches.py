@@ -22,7 +22,8 @@ Next available identifier: **CG-2**.
 
 
 def run(root, *args):
-    env = dict(os.environ, COGNIGRAPH_ROOT=str(root))
+    # `root` is the records repository, checked out at docs/private/ of a checkout.
+    env = dict(os.environ, COGNIGRAPH_ROOT=str(root.parents[1]))
     result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=root, env=env,
                             text=True, capture_output=True)
     return result.returncode, result.stdout, result.stderr
@@ -35,13 +36,13 @@ def git(root, *args):
 class IssuesAcrossBranches(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name) / 'repo'
-        self.issues = self.root / 'docs/issues'
+        self.root = Path(self._tmp.name) / 'code/docs/private'
+        self.issues = self.root / 'issues'
         self.issues.mkdir(parents=True)
         (self.issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Resolved\n- Priority: P2\n')
         (self.issues / 'README.md').write_text(REGISTRY)
         # As in the real repository: the allocator's lock file is not tracked.
-        (self.root / '.gitignore').write_text('/docs/issues/.registry.lock\n')
+        (self.root / '.gitignore').write_text('/issues/.registry.lock\n')
         git(self.root, 'init', '-q', '-b', 'main')
         git(self.root, 'config', 'user.email', 't@t')
         git(self.root, 'config', 'user.name', 't')
@@ -97,9 +98,9 @@ class IssuesAcrossBranches(unittest.TestCase):
         git(self.root, 'checkout', '-q', '-b', 'b')
         out = self.new('Found on b')
         self.assertIn('reserved CG-2 from a', out)
-        self.assertIn('created docs/issues/CG-3.md', out)
+        self.assertIn('created docs/private/issues/CG-3.md', out)
         # The reservation is a's own record and row, so both branches agree.
-        self.assertEqual((self.issues / 'CG-2.md').read_text(), git(self.root, 'show', 'a:docs/issues/CG-2.md'))
+        self.assertEqual((self.issues / 'CG-2.md').read_text(), git(self.root, 'show', 'a:issues/CG-2.md'))
         self.assertTrue((self.issues / 'CG-3.md').read_text().startswith('# CG-3: Found on b\n'))
         registry = self.registry()
         self.assertLess(registry.index('| [CG-2](CG-2.md) | P1 | Open | Found on a |'),
@@ -135,9 +136,9 @@ class IssuesAcrossBranches(unittest.TestCase):
         merge = subprocess.run(['git', 'merge', '-q', 'a', '-m', 'merge a'],
                                cwd=self.root, capture_output=True, text=True)
         self.assertNotEqual(merge.returncode, 0)
-        git(self.root, 'checkout', '--theirs', 'docs/issues/CG-2.md')
-        git(self.root, 'checkout', '--ours', 'docs/issues/README.md')
-        self.assertEqual((self.issues / 'CG-2.md').read_text(), git(self.root, 'show', 'a:docs/issues/CG-2.md'))
+        git(self.root, 'checkout', '--theirs', 'issues/CG-2.md')
+        git(self.root, 'checkout', '--ours', 'issues/README.md')
+        self.assertEqual((self.issues / 'CG-2.md').read_text(), git(self.root, 'show', 'a:issues/CG-2.md'))
         self.assertEqual(self.check()['errors'], ["CG-2: file status 'Resolved' but registry says 'Open'"])
         (self.issues / 'README.md').write_text(self.registry().replace('| P2 | Open | Found on a |',
                                                                       '| P2 | Resolved | Found on a |'))
@@ -151,12 +152,12 @@ class IssuesAcrossBranches(unittest.TestCase):
         report = self.check()
         self.assertEqual((report['errors'], report['held_on_other_branches']), ([], {}))
         self.assertEqual(run(self.root, 'next')[1].strip(), 'CG-3')
-        self.assertIn('created docs/issues/CG-3.md', self.new('After the merge'))
+        self.assertIn('created docs/private/issues/CG-3.md', self.new('After the merge'))
         self.assertEqual(self.check()['errors'], [])
 
     def test_remote_tracking_branches_and_a_detached_head_count(self):
         self.branch_with_issue('a', 'Found on a')
-        clone = Path(self._tmp.name) / 'clone'
+        clone = Path(self._tmp.name) / 'clone/docs/private'
         git(Path(self._tmp.name), 'clone', '-q', '--branch', 'main', self.root.as_uri(), str(clone))
         self.assertEqual(git(clone, 'branch', '--list').split(), ['*', 'main'])
         self.assertEqual(run(clone, 'next')[1].strip(), 'CG-3')
@@ -204,7 +205,7 @@ class IssuesAcrossBranches(unittest.TestCase):
         self.assertEqual(self.check()['held_on_other_branches'], {'CG-2': 'a, c, copy-of-a', 'CG-3': 'c'})
         out = self.new('Found on main')
         self.assertEqual(out.count('reserved'), 2, out)
-        self.assertIn('created docs/issues/CG-4.md', out)
+        self.assertIn('created docs/private/issues/CG-4.md', out)
         rows = [line for line in self.registry().splitlines() if line.startswith('| [CG-')]
         self.assertEqual([row.split(']')[0] for row in rows], ['| [CG-1', '| [CG-2', '| [CG-3', '| [CG-4'])
         self.assertEqual(self.check()['errors'], [])
@@ -256,30 +257,30 @@ class IssuesAcrossBranches(unittest.TestCase):
         git(self.root, 'merge', '-q', 'main', '-m', 'catch up')
         out = self.new('Found on old')
         self.assertNotIn('reserved', out)
-        self.assertIn('created docs/issues/CG-4.md', out)
+        self.assertIn('created docs/private/issues/CG-4.md', out)
         self.assertEqual(self.check()['errors'], [])
 
     def test_a_remote_integration_branch_counts_and_a_lookalike_name_does_not(self):
         git(self.root, 'branch', 'old')
         self.new('Found on main')
         self.commit('main: CG-2')
-        clone = Path(self._tmp.name) / 'clone'
+        clone = Path(self._tmp.name) / 'clone/docs/private'
         git(Path(self._tmp.name), 'clone', '-q', '--branch', 'old', self.root.as_uri(), str(clone))
         self.assertEqual(git(clone, 'branch', '--list').split(), ['*', 'old'])
         code, _, err = run(clone, 'new', 'Found in the clone')
         self.assertNotEqual(code, 0)
         self.assertIn('already holds CG-2 (1 issue)', err)
-        self.assertFalse((clone / 'docs/issues/CG-2.md').exists())
+        self.assertFalse((clone / 'issues/CG-2.md').exists())
         # `feature/main` is an ordinary branch whatever its last component.
         git(self.root, 'checkout', '-q', 'old')
         git(self.root, 'branch', '-m', 'main', 'feature/main')
         out = self.new('Found on old')
         self.assertIn('reserved CG-2 from feature/main', out)
-        self.assertIn('created docs/issues/CG-3.md', out)
+        self.assertIn('created docs/private/issues/CG-3.md', out)
 
     def test_parallel_allocators_reserve_once(self):
         self.branch_with_issue('a', 'Found on a')
-        env = dict(os.environ, COGNIGRAPH_ROOT=str(self.root))
+        env = dict(os.environ, COGNIGRAPH_ROOT=str(self.root.parents[1]))
         jobs = [subprocess.Popen([sys.executable, str(SCRIPT), 'new', f'Parallel {i}'], cwd=self.root,
                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 for i in range(6)]

@@ -1,12 +1,9 @@
 # First Native deployment
 
 CogniGraph runs its own Native store in both editions. One process owns a store;
-replication, failover and multiple writers are not implemented. Use the
-[Native-only acceptance record](../issues/native-readiness-2026-09-12.md) to
-identify the locally qualified revision, platform and exclusions. Source or
-image publication does not establish a live deployment.
-The [Railway Community acceptance](../issues/railway-community-2026-09-12.md)
-records the first hosted v2.7.7 installation; qualify other environments separately.
+replication, failover and multiple writers are not implemented. Source or
+image publication does not establish a live deployment; qualify each
+environment separately.
 
 ## Fresh local setup
 
@@ -67,8 +64,7 @@ bootstrap/provider settings with a local embedding fixture.
    budgets and request limits using the [configuration guide](configuration.md).
    Terminate TLS at the trusted reverse proxy and keep the raw API private.
    The Docker image bundles the console at `COGNIGRAPH_UI_DIST=/ui`; standalone
-   binaries can opt in by pointing that variable at a built console. Follow the
-   [Railway guide](railway.md) for the selected first Community hosting target.
+   binaries can opt in by pointing that variable at a built console.
 4. Plan a [backup and restore drill](recovery.md) on a fresh store. A hot import
    is additive; use a fresh target and the documented bootstrap-account cleanup
    for exact restoration. Cold-copy the redb
@@ -81,8 +77,6 @@ bootstrap/provider settings with a local embedding fixture.
    Keep one replica. Helm rendering and Docker backup checks do not qualify a
    particular cluster, storage class, ingress or operator recovery procedure.
 
-Before publication, follow the incoming-PR, version-increment and full-validation
-[push workflow](push.md). Before first live deployment, review the acceptance
-record, choose the target environment and execute that environment's readiness,
-authentication, persistence and recovery checks. No customer migration or dump
+Before first live deployment, choose the target environment and execute that
+environment's readiness, authentication, persistence and recovery checks. No customer migration or dump
 importer is a prerequisite for a new Native installation.

@@ -150,7 +150,7 @@ of 4 global and 2 per entity, deterministic lexicographic ordering).
 ## relation_blocker (added 2026-07-03)
 
 The extraction-time veto, implemented after a five-decision design session
-(docs/decisions/decision_relation_blocker.md): triple-scoped `when_any` veto
+(decision_relation_blocker.md): triple-scoped `when_any` veto
 phrases, plain-presence matching (not negation-aware, by decision), and the
 one rule that avoids the research's feared precedence engine — grounding is
 `(any trigger affirmed) AND NOT (any accepted veto present)`, boolean and

@@ -10,7 +10,7 @@ def open_prs(repository, output):
 
 
 def verify(prs, head, root, ancestor):
-    path = root / 'docs/operations/pr-dispositions.json'
+    path = root / 'scripts/policies/pr-dispositions.json'
     records = json.loads(path.read_text()) if path.exists() else []
     for number, sha, _ in prs:
         if ancestor(sha, head):

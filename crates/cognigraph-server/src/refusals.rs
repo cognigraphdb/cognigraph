@@ -5,7 +5,7 @@
 //! same nomination records once), a per-tenant cap that drops the newest
 //! rows rather than evicting history, and a write that happens in the same
 //! request that produced the refusal. See
-//! `docs/decisions/decision_construction_refusal_ledger.md`.
+//! `decision_construction_refusal_ledger.md`.
 
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
