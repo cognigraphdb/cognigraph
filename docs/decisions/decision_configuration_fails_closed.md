@@ -48,9 +48,12 @@ shows.
 7. **Refusals do not echo long values.** A value over 40 characters is
    reported by its length; shorter ones are quoted with control characters
    escaped. Text settings never appear in a refusal.
-8. **A `.env` file that does not parse stops the start.** The loader applies
-   the lines above the error and skips the rest; ignoring the error could
-   skip the line that enables authentication.
+8. **A `.env` file that cannot be read or parsed stops the start.** The
+   loader applies the lines above the error and skips the rest; ignoring the
+   error could skip the line that enables authentication. A directory the
+   server cannot search is not such a file: the search ends there with no
+   file, as it always did, so the container image (working directory
+   `/home/nonroot`, not searchable by its runtime user) still starts.
 9. **One reader.** `cognigraph_core::settings::Settings` does the reading for
    the server and the cache crate, takes its lookup as a parameter so tests
    do not touch the process environment, and returns the default after

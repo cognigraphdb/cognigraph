@@ -29,8 +29,12 @@ expire and `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS=10k` removed the row cap.
 - Query-cache settings are validated whether or not the cache is enabled:
   similarities must be finite numbers from 0 to 1, and the persistent store
   needs its path.
-- A `.env` file that does not parse stops the start. The loader used to
-  apply the lines above the error and skip the rest without notice.
+- A `.env` file that cannot be read or parsed stops the start. The loader
+  used to apply the lines above the error and skip the rest without notice.
+  A directory the server cannot look into counts as holding no `.env`: the
+  first version refused every search error, and the container image, whose
+  working directory `/home/nonroot` its runtime user cannot search, exited
+  with status 78 on every start. The Docker suite caught it before the push.
 - **Helm chart 0.2.2.** The chart printed its default
   `server.cgql.maxSourceRows: 1000000` as `"1e+06"`, which the server read as
   "no cap". Numbers are now rendered in plain digits, and the render fails
