@@ -31,11 +31,16 @@ nested instructions before editing a component, including [ui/AGENTS.md](ui/AGEN
   the optional sibling `../docs/` directory.
 - Keep [issue identifiers and statuses](docs/issues/README.md) stable. Create a
   new issue only with `python3 scripts/issue.py new "Title" --priority P2 --area "..."`,
-  which allocates the next identifier from the working tree, index, committed history and the
-  registry counter, refuses to overwrite an existing file, and adds the registry
-  row. Never write `docs/issues/CG-{number}.md` by hand or reuse an identifier:
+  which allocates the next identifier from the working tree, index, the history
+  of every local and remote-tracking branch and the registry counter, refuses to
+  overwrite an existing file, and adds the registry row. An identifier that only
+  an unmerged branch holds is reserved first by copying that ticket's original
+  record; a checkout behind `develop` or `main` must merge it before allocating
+  ([decision](docs/decisions/decision_issue_identifiers_across_branches.md)).
+  Never write `docs/issues/CG-{number}.md` by hand or reuse an identifier:
   `python3 scripts/issue.py check` (part of the CI suite) fails when a committed
-  issue's original title changes or a file and its registry row disagree. Retain
+  issue's original title changes, when any branch holds the same identifier
+  under another title, or when a file and its registry row disagree. Retain
   resolution evidence.
 - `docs/issues/` tracks only `CG-N.md` tickets and the registry. Put resolution
   and verification evidence in the ticket. Longer dated records (reviews,

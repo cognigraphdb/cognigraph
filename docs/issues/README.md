@@ -5,6 +5,13 @@ unpadded `CG-{number}.md` identifier. Allocate the next unused integer; do not
 renumber or reuse closed identifiers. Update this index when adding or changing
 an issue.
 
+Identifiers are unique across branches. `scripts/issue.py new` counts every
+local and remote-tracking branch, reserves an identifier that only an
+unmerged branch holds by copying that ticket's original record here, and
+refuses on a checkout that is behind `develop` or `main`. When the owning
+branch is merged, its version of the ticket wins
+([decision](../decisions/decision_issue_identifiers_across_branches.md)).
+
 The initial [2026-09-08 product-status and Rust review](review-2026-09-08.md)
 examined revision `bc4bff1`, the current documentation, research drafts, and
 fixtures. It recorded **30 open issues**: 9 P1, 20 P2, and 1 P3.
@@ -222,6 +229,8 @@ promotion records it would introduce). All eleven P1 tickets of the
 refusals answer 422 and caller errors 4xx on both query routes).
 [CG-197](CG-197.md) is Resolved (HTTP CGQL runs off the async workers, a
 bounded number at once, and stops when its request is dropped).
+[CG-152](CG-152.md) is Resolved (identifiers are allocated and checked
+across every branch).
 
 ## Conventions
 
@@ -387,7 +396,7 @@ bounded number at once, and stops when its request is dropped).
 | [CG-149](CG-149.md) | P2 | Open | Embedding providers match vectors to inputs by arrival order and accept any vector shape |
 | [CG-150](CG-150.md) | P2 | Open | Dump importer dry run stages a full copy of the data in the shared temp directory |
 | [CG-151](CG-151.md) | P2 | Resolved | Enterprise Clippy gate fails on the current stable toolchain, and no toolchain is pinned |
-| [CG-152](CG-152.md) | P2 | Open | issue.py allocates identifiers from the current branch only, so two branches get the same CG-N |
+| [CG-152](CG-152.md) | P2 | Resolved | issue.py allocates identifiers from the current branch only, so two branches get the same CG-N |
 | [CG-153](CG-153.md) | P2 | Open | Helm backup job captures only the default tenant in multi-tenant mode and leaves partial files behind |
 | [CG-154](CG-154.md) | P2 | Open | Helm chart defaults point at images that do not exist, and serveConsole=false has no effect |
 | [CG-155](CG-155.md) | P2 | Open | Multi-architecture image publication is recorded as done but has not happened |
