@@ -18,12 +18,10 @@ Run `python3 scripts/verify.py --suite ci` for both editions, the dependency
 boundary, documentation and browser regressions. No repository-wide count is
 frozen here. Two construction live-loop cases return early unless explicitly
 enabled; two embedding-provider cases are ignored in ordinary Rust runs.
-Neither is executed provider coverage. See the [UI testing guide](../operations/ui-testing.md).
+Neither is executed provider coverage.
 
 Native conformance covers memory, resident/embedded, resident/sidecar and
 paged/sidecar stores, plus persistent reopen. The modes share CGQL code and
 are not independent language implementations. Feature verification also requires
 release-binary HTTP/Lua and restart checks; image qualification uses
-`python3 scripts/verify.py --suite docker` and both Helm live checks. The
-[Native-only acceptance report](../issues/native-readiness-2026-09-12.md) records
-the qualified revision and exclusions.
+`python3 scripts/verify.py --suite docker` and both Helm live checks.

@@ -4,7 +4,7 @@ Status: ACCEPTED & IMPLEMENTED 2026-07-02 (all five recommendations). Delivered 
 
 ## Context
 
-The memory-primary model (decision_rebuildable_derivatives.md) requires the
+The memory-primary model requires the
 dataset to fit in RAM. Vectors escaped that ceiling in M10 (sidecar); text
 indexes live on disk (tantivy). Documents themselves are the last resident
 class. This step makes document residency optional, letting datasets outgrow
@@ -64,7 +64,7 @@ releases the build lock before resolving candidates through point reads.
 
 These sections trade some write concurrency for correctness: a cold point
 read or sidecar build can delay a writer. No concurrency throughput claim is
-made. See [verification and scope](../../issues/paged-cache-2026-09-08.md).
+made.
 
 ## Original design decisions
 

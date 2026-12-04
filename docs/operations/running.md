@@ -33,7 +33,7 @@ Ordinary Native stores and snapshots share their format between editions.
 Community refuses nonempty managed/generated and `_cognigraph_*` collections at
 startup/import because their consistency needs Enterprise lifecycle handling.
 This includes the already-reserved construction collections such as `entities`,
-`chunks` and `facts`; see the [collection boundary](../decisions/decision_system_collections.md).
+`chunks` and `facts`.
 Keep using Enterprise for such stores; this is not an automatic downgrade tool.
 
 ## Running
@@ -58,15 +58,13 @@ certificates, time zone data and two static binaries, with no C library,
 shell, package manager, `curl` or OpenSSL. TLS is compiled into the binaries
 and uses the image's CA certificates; host names are resolved from
 `/etc/hosts` and the DNS servers in `/etc/resolv.conf` only. The server in
-the image uses the mimalloc allocator
-([decision](../decisions/decision_static_runtime_image.md)). It keeps the persistent native backend at
+the image uses the mimalloc allocator. It keeps the persistent native backend at
 `/data/cognigraph.redb`. Its HEALTHCHECK runs the bundled `cognigraph health`
 command, which checks `/health` and `/health/database`. Debug with the
 bundled CLI or a helper container sharing the process or volume, for example
 `docker run --rm --pid=container:cognigraph busybox cat /proc/1/status`. A local `docker build`
 produces an image for the Docker host's own platform; published releases
-after 2.7.27 are `linux/amd64` and `linux/arm64` indexes (see
-[Docker image publication](docker-publishing.md#destinations-and-scope)).
+after 2.7.27 are `linux/amd64` and `linux/arm64` indexes.
 
 ### Bare binary
 

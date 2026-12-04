@@ -74,7 +74,6 @@ pinned [consumption-plan schema version 1](m21-consumption-plan.json), and
 `reproducibility.backend = "artifact-snapshot"`. The server rejects M21 input
 while `COGNIGRAPH_ARTIFACT_SOURCE` is disabled. See the
 [operations runbook](../operations/governance.md#signed-evaluation-semantic-repair-authority-and-deployment-m18-m26)
-and [M21 decision](../decisions/decision_m21_verified_artifact_consumption.md)
 for the exact formats, CAS layout, limits, and trust boundary.
 
 ```bash
@@ -130,9 +129,8 @@ attestation; evidence v5 and the promoter's signed
 
 M22 does not replay raw-document parsing or chunking, reconstruct the complete
 persistent graph, execute staged code, or deploy a selected head. See the
-[M22 operations section](../operations/governance/prepared-corpus.md#m22-prepared-corpus-derivation),
-[M22 authoring guide](../../fixtures/m22), and
-[M22 decision](../decisions/decision_m22_reproducible_corpus_graph_derivation.md).
+[M22 operations section](../operations/governance/prepared-corpus.md#m22-prepared-corpus-derivation)
+and [M22 authoring guide](../../fixtures/m22).
 
 ### M23 reproducible raw-document preparation
 
@@ -202,8 +200,7 @@ office, compressed, or image inputs; run extraction/OCR outside CogniGraph and
 attest the resulting exact text bytes. It also does not populate operational
 document/chunk/entity collections, rebuild a full graph, deploy a selected
 head, or add replication or HA. See the
-[M23 operations section](../operations/governance/raw-documents.md#m23-raw-document-preparation),
-[M23 decision](../decisions/decision_m23_reproducible_raw_document_prepared_corpus_processing.md),
+[M23 operations section](../operations/governance/raw-documents.md#m23-raw-document-preparation)
 and [`fixtures/m23/` authoring guide](../../fixtures/m23).
 
 ### M24 artifact recovery plans and offline custody
@@ -251,8 +248,7 @@ The receipt records one successful reread; it does not prove ongoing custody,
 freshness, independent replication, encryption, or availability. Pair the CAS
 bundle with a Native snapshot/cold copy, external configuration, the trust
 anchor, and secrets. See the
-[M24 operations section](../operations/governance/artifact-custody.md#m24-artifact-custody-and-verified-restoration)
-and [M24 decision](../decisions/decision_m24_durable_cas_custody_verified_restoration.md).
+[M24 operations section](../operations/governance/artifact-custody.md#m24-artifact-custody-and-verified-restoration).
 
 ---
 

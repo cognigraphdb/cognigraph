@@ -20,7 +20,7 @@
 //! - a candidate must be supported by at least `min_support` distinct side
 //!   views (`below_min_support` otherwise).
 //!
-//! See `docs/decisions/decision_sideview_gap_detector.md`.
+//! See `decision_sideview_gap_detector.md`.
 
 use crate::ingest::entity_key;
 use crate::types::{Fact, SpaceType};

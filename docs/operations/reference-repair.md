@@ -7,8 +7,7 @@ that reference resolves successfully to the wrong document.
 
 The offline commands below operate on the Native JSON snapshot format returned
 by the admin export endpoint. They never connect to a server or mutate a live
-store. Read the [identity contract](../decisions/decision_exact_reference_identity.md)
-before choosing a mapping.
+store.
 
 ## Prepare and inspect
 

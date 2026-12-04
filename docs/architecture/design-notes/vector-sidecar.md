@@ -43,7 +43,7 @@ is a derived structure:
   builders serialize and recheck after waiting. Collection drop removes the
   loaded sidecar under the write lock. These CG-10/CG-14 repairs prevent a
   delayed writer or builder from publishing an obsolete vector view as
-  current; see [verification](../../issues/paged-cache-2026-09-08.md).
+  current.
 
 ### File layout (fixed-width slots)
 

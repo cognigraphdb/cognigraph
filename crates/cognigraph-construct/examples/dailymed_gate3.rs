@@ -1,4 +1,4 @@
-//! DailyMed pilot, gate 3 (docs/decisions/decision_gate3_baseline.md):
+//! DailyMed pilot, gate 3 (decision_gate3_baseline.md):
 //! freeze the baseline policy and run the full-scale construction.
 //!
 //! - D1 tightened triggers (drop the broad `of {target}` FP source);

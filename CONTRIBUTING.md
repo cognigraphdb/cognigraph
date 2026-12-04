@@ -16,8 +16,8 @@ Pull requests without sign-off on every commit are not merged.
 - `crates/` — the Rust workspace. `cognigraph-governance`, `cognigraph-construct`
   and `cognigraph-artifacts` are Enterprise Components.
 - `ui/` — the management console (Bun, React, Biome).
-- `docs/` — engineering documentation. Product, sales and papers live in the
-  sibling product repository.
+- `docs/` — developer documentation: reference, architecture, operations,
+  DataOps, examples and benchmarks.
 - `fixtures/` — sealed evidence. Do not edit bytes; add a new dated package.
 - `scripts/` — the checks CI runs.
 
@@ -26,11 +26,9 @@ Pull requests without sign-off on every commit are not merged.
 The rules that apply to every change are in [AGENTS.md](AGENTS.md). The short
 version:
 
-- Every logical change gets a record in `docs/changelog/` and, when it
-  changes a contract, a decision record in `docs/decisions/`. Regenerate the
-  changelog index with `python3 scripts/check-docs.py --write-changelog-index`.
-- Defects go through the [issue registry](docs/issues/README.md) with
-  reproduction evidence.
+- Every released version gets a section in [CHANGELOG.md](CHANGELOG.md), a
+  line or two long.
+- Defects are reported with reproduction evidence.
 - Claims about measured behavior cite their fixture, corpus, model and unit.
 - Server modules stay within the modularity convention checked by
   `scripts/check-server-modularity.py`.

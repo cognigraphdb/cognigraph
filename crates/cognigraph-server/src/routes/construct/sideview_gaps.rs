@@ -9,7 +9,7 @@
 //! gaps of the ordinary proposal path, and each stored proposal records which
 //! side views supported it. Side views stay quarantined: this module only
 //! reads `side_views` and `facts`.
-//! See `docs/decisions/decision_sideview_gap_detector.md`.
+//! See `decision_sideview_gap_detector.md`.
 
 use super::*;
 use crate::system_collections::SIDE_VIEWS_COLLECTION;

@@ -56,8 +56,7 @@ while nothing errors. The routine:
    Review `covered_by_base` flags; retire deliberately, never
    automatically.
 
-The mechanism is exercised end-to-end in
-[../self-healing-experiment.md](../research/semantic-neurons/self-healing.md) — recall
+The mechanism was exercised end-to-end in a self-healing experiment: recall
 collapsed 6/6 → 1/6 under a synthetic revision and was restored to 6/6
 with restraint intact. The revision is synthetic and acceptance in that
 readout was simulated; it demonstrates the invoked mechanism, not automatic or

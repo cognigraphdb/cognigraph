@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Allocate and check CogniGraph issue records.
 
+Tickets are internal records. They live in the private records repository,
+checked out at `docs/private/` and ignored by the public one, with its own
+history. Without that checkout (a public clone, CI) `check` has nothing to
+verify and says so; `new` and `next` refuse.
+
 Issue identities are stable. The only sanctioned way to create one is
 
     python3 scripts/issue.py new "Title" --priority P2 --area "Server / jobs"
@@ -40,7 +45,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(os.environ.get("COGNIGRAPH_ROOT") or Path(__file__).resolve().parents[1])
-ISSUES = ROOT / "docs" / "issues"
+RECORDS = ROOT / "docs" / "private"  # the private records repository
+ISSUES = RECORDS / "issues"
 REGISTRY = ISSUES / "README.md"
 
 FILE_RE = re.compile(r"^CG-(\d+)\.md$")
@@ -78,10 +84,15 @@ live reproductions.
 
 
 def git(*args: str) -> str:
-    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    result = subprocess.run(["git", *args], cwd=RECORDS, capture_output=True, text=True, check=False)
     if result.returncode:
         raise SystemExit(f"git {args[0]} failed; issue history could not be verified")
     return result.stdout
+
+
+def has_commits() -> bool:
+    return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "HEAD"], cwd=RECORDS,
+                          capture_output=True, check=False).returncode == 0
 
 
 def ids_in_working_tree() -> set[int]:
@@ -93,9 +104,11 @@ def additions(*scope: str) -> list[tuple[str, int]]:
     if git("rev-parse", "--is-shallow-repository").strip() == "true":
         raise SystemExit("issue checks require full history; run git fetch --unshallow")
     found: list[tuple[str, int]] = []
+    if not has_commits():  # a records repository before its first commit
+        return found
     commit = ""
     for line in git("log", *scope, "--no-renames", "--diff-filter=A", "--format=commit %H",
-                    "--name-only", "--", "docs/issues/").splitlines():
+                    "--name-only", "--", "issues/").splitlines():
         if line.startswith("commit "):
             commit = line.removeprefix("commit ")
         elif m := FILE_RE.match(Path(line).name):
@@ -106,14 +119,14 @@ def additions(*scope: str) -> list[tuple[str, int]]:
 def ids_in_git() -> set[int]:
     """Identifiers in this checkout's history, the index, and untracked files."""
     found = {n for _, n in additions("HEAD")}
-    for line in git("ls-files", "--cached", "--others", "--exclude-standard", "docs/issues/").splitlines():
+    for line in git("ls-files", "--cached", "--others", "--exclude-standard", "issues/").splitlines():
         if m := FILE_RE.match(Path(line).name):
             found.add(int(m.group(1)))
     return found
 
 
 def recorded_title(commit: str, n: int) -> str:
-    blob = git("show", f"{commit}:docs/issues/CG-{n}.md")
+    blob = git("show", f"{commit}:issues/CG-{n}.md")
     first = blob.splitlines()[0] if blob.splitlines() else ""
     m = H1_RE.match(first)
     return m.group(2) if m else first
@@ -200,7 +213,7 @@ def reservations() -> list[tuple[int, str, str, str]]:
                 f"CG-{n} is held under different titles on other branches ({' / '.join(titles)}); "
                 "re-allocate one of them before creating another issue here")
         commit, title = records[0]
-        body = git("show", f"{commit}:docs/issues/CG-{n}.md")
+        body = git("show", f"{commit}:issues/CG-{n}.md")
         priority, status = PRIORITY_RE.search(body), STATUS_RE.search(body)
         if not H1_RE.match(body.splitlines()[0] if body else "") or not priority \
                 or not status or status.group(1) not in STATUSES or "|" in title:
@@ -246,7 +259,7 @@ def cmd_check(_: argparse.Namespace) -> int:
         if fid is not None and fid != n:
             errors.append(f"{path.name}: heading says CG-{fid}")
         if n not in rows:
-            errors.append(f"{path.name}: no registry row in docs/issues/README.md")
+            errors.append(f"{path.name}: no registry row in issues/README.md")
         else:
             row_priority, row_status, row_title = rows[n]
             priority = re.search(r"^- Priority: (P[0-3])\s*$", path.read_text(encoding="utf-8"), re.M)
@@ -276,17 +289,7 @@ def cmd_check(_: argparse.Namespace) -> int:
 
     for n in sorted(rows):
         if n not in files:
-            errors.append(f"registry row CG-{n} has no docs/issues/CG-{n}.md")
-
-    # CG-193: the public directory holds the ledger only. Dated remediation and
-    # review records stay in the ignored docs/private/issues/ folder.
-    for line in git("ls-files", "--cached", "--others", "--exclude-standard", "docs/issues/").splitlines():
-        name = line.removeprefix("docs/issues/")
-        if name not in ("README.md", ".registry.lock") and not FILE_RE.match(name):
-            errors.append(
-                f"{line}: only CG-N.md tickets and the registry belong in docs/issues/; "
-                "keep dated records in the ignored docs/private/issues/ folder"
-            )
+            errors.append(f"registry row CG-{n} has no issues/CG-{n}.md")
 
     if files:
         expected = set(range(1, max(files) + 1))
@@ -375,6 +378,18 @@ def main() -> int:
     new.add_argument("--area", default="Unassigned")
     new.set_defaults(fn=cmd_new)
     args = parser.parse_args()
+    if not REGISTRY.is_file():
+        if args.cmd != "check":
+            raise SystemExit("issue records live in the private records repository; "
+                             "check it out at docs/private/ first")
+        print(json.dumps({"skipped": "the private records repository is not checked out at docs/private/",
+                          "errors": []}, indent=2))
+        return 0
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=RECORDS,
+                         capture_output=True, text=True, check=False)
+    if top.returncode or Path(top.stdout.strip()).resolve() != RECORDS.resolve():
+        # Inside the public checkout Git would answer for the wrong repository.
+        raise SystemExit("docs/private/ is not its own git repository; issue history could not be verified")
     return args.fn(args)
 
 

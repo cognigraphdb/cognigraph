@@ -107,7 +107,7 @@ The configuration table above covers independent provider/model selection.
 For example, set the main lane to OpenAI/Luna and the side-view lane to Gemini
 with both provider keys configured. Merely setting `COGNIGRAPH_SIDEVIEWS_MODEL`
 keeps the inherited provider. Dedicated review judges use the shared validated
-OpenAI endpoint and their explicit models after [CG-36](../issues/CG-36.md).
+OpenAI endpoint and their explicit models.
 Their qualification rules remain separate. Side-views remain non-authoritative retrieval aids; hybrid
 retrieval must explicitly set `include_side_views: true`.
 

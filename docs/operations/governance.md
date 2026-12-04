@@ -16,10 +16,9 @@ running the unchanged M22 derivation. Promotion operations are tenant-local and
 fail closed
 unless auth is enabled. An auth-disabled server may still run legacy diagnostic
 evaluations, but it cannot create evidence or make promotion decisions. The
-M19–M23 decision records retain their dated adversarial and release-binary
+M19–M23 work was qualified with dated adversarial and release-binary
 evidence: restart/recovery, CAS tamper, prospective Artifact Attestor revocation,
-forged evidence and inconsistent prepared-output rejection. Current runtime
-qualification is recorded in the [Native-only acceptance report](../issues/native-readiness-2026-09-12.md).
+forged evidence and inconsistent prepared-output rejection.
 
 M24 adds offline custody bundle/restore around those external bytes. M25 binds
 the exact construction candidate to a PolicyAuthor-signed revision,

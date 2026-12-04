@@ -139,8 +139,8 @@ side-view provider uses its own default model unless overridden. Current default
 are OpenAI `gpt-5.6-luna` and Gemini `gemini-3.8-flash`; the source of truth is the
 [operator configuration table](../../operations/configuration.md#configuration-reference).
 Dedicated OpenAI review judges share the validated `OPENAI_BASE_URL` and
-`OPENAI_API_KEY`, even when the main completion provider is Gemini
-([CG-36](../../issues/CG-36.md)). A nonempty dedicated model without a nonempty
+`OPENAI_API_KEY`, even when the main completion provider is Gemini.
+A nonempty dedicated model without a nonempty
 OpenAI key fails startup; unset/blank models retain primary fallback or an
 absent partner. Endpoint configuration does not change model qualification.
 
@@ -148,15 +148,4 @@ absent partner. Endpoint configuration does not change model qualification.
 
 The checked-in JSON examples, all four job input kinds, schema enums, directed
 bounds, and wrapper/default semantics are covered by
-`cargo test -p cognigraph-server openapi_drift`. The release harness validates
-the served OpenAPI with a standard validator, validates requests/responses
-against it, and runs synthetic HTTP and CLI examples with loopback providers:
-
-```bash
-cargo build --release -p cognigraph-server -p cognigraph-cli
-uv run docs/issues/evidence/api-contract-http.py --output /tmp/cg22-api.json
-```
-
-The script declares its Python validation dependencies. It creates its own
-disposable store and local providers, and does not use repository credentials.
-See the [CG-22 verification report](../../issues/api-contract-2026-09-09.md).
+`cargo test -p cognigraph-server openapi_drift`.

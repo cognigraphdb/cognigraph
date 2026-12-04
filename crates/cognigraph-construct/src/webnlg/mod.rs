@@ -1,5 +1,5 @@
 //! WebNLG relation-construction scorer. Freezes to the policy in
-//! docs/decisions/decision_webnlg_scoring.md (W1-W7).
+//! decision_webnlg_scoring.md (W1-W7).
 
 pub mod fuzzy;
 pub mod mining;

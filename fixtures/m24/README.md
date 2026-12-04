@@ -80,5 +80,4 @@ quorum, or HA. A fresh M21-M23 evaluation after restore remains the end-to-end
 signed-authority and consumption check.
 
 See the
-[M24 decision](../../docs/decisions/decision_m24_durable_cas_custody_verified_restoration.md)
-and [operations runbook](../../docs/operations.md#m24-artifact-custody-and-verified-restoration).
+[operations runbook](../../docs/operations.md#m24-artifact-custody-and-verified-restoration).

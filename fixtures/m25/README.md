@@ -74,6 +74,4 @@ Authoring flow:
    selects the exact approved candidate digest for the same target.
 
 M25 adds no separate semantic head, durable repair job, LLM qualification,
-artifact kind, CAS delivery path, or graph-generation deployment switch. See
-[`docs/decisions/decision_m25_governed_semantic_repair_authority.md`](../../docs/decisions/decision_m25_governed_semantic_repair_authority.md)
-for the complete implemented and verified boundary.
+artifact kind, CAS delivery path, or graph-generation deployment switch.

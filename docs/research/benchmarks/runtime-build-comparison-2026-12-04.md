@@ -1,8 +1,6 @@
 # Static and glibc container builds under concurrent load
 
 **Date:** 2026-12-04
-**Issue:** [CG-282](../../issues/CG-282.md). Basis of the
-[static runtime image decision](../../decisions/decision_static_runtime_image.md).
 **Verdict up front:** a static musl build with musl's own allocator is
 unusable under concurrent queries. The same build with mimalloc used no more
 server CPU than the glibc build in any phase, on both architectures, and

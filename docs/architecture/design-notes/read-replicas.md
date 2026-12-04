@@ -3,8 +3,7 @@
 Status: PROPOSED 2026-09-10. Not implemented. Scope: read scaling and a warm
 standby for a single-writer store with manual, operator-controlled promotion.
 Tier: **Community**, confirmed by the owner on 2026-09-10. Sharding, consensus,
-automatic failover and multi-writer are Enterprise (see the
-[licensing decision](../../decisions/decision_licensing.md)) and are not
+automatic failover and multi-writer are Enterprise and are not
 designed here.
 
 ## Why this and not a cluster
@@ -29,7 +28,7 @@ from read-write routes. A consensus cluster answers a different question
   edges are documents in edge collections, so that is the entire write
   vocabulary.
 - **Rebuildable derivatives.** Vector sidecars and tantivy text indexes are
-  caches over redb truth ([rebuildable derivatives](../../decisions/decision_rebuildable_derivatives.md));
+  caches over redb truth;
   a replica rebuilds its own and never ships them.
 - **Read/write route split.** `POST /api/search/query` is read-only CGQL;
   `POST /api/query` is the only mutating CGQL route and is already gated by

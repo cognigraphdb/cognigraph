@@ -1,8 +1,7 @@
 # Embedding recall with side views, five models, five languages
 
 **Date:** 2026-09-23
-**Issue:** [CG-98](../../issues/CG-98.md). Amends the July recall evaluation in the
-[side-view decision](../../decisions/decision_sideviews_provider_and_benchmark.md#recall-re-benchmark-2026-09-23).
+Amends the July recall evaluation.
 **Verdict up front:** Gemini `gemini-embedding-2` retrieved best in every
 language and every configuration. OpenAI `text-embedding-3-large` was second
 and `text-embedding-3-small` a distant fourth. Gemini lost little when queries
@@ -37,7 +36,7 @@ reported.
   Gemini `gemini-embedding-2`, and through Ollama `qwen3-embedding:8b`
   (Q4_K_M) and `bge-m3`. All used provider defaults, with no dimension
   reduction and no task type or query instruction. CogniGraph cannot send
-  those yet ([CG-102](../../issues/CG-102.md)).
+  those yet.
 - **Metrics:** MRR@10, recall@1, recall@5 and recall@10 against the single
   target label. Intervals are 95% bootstrap intervals over queries. Model
   differences are paired, on the same queries.
@@ -107,12 +106,12 @@ English MRR@10 by configuration:
      English), but query-to-question matching works. This is consistent with
      a model that expects a query instruction CogniGraph does not send. The
      model card puts that effect at only 1 to 5%, so quantization or the
-     Ollama runtime may also contribute ([CG-102](../../issues/CG-102.md)).
+     Ollama runtime may also contribute.
 4. **Hybrid fusion does not add BM25's strength.** BM25 alone reaches 0.667
    in English. Hybrid search equals vector-only for Gemini and falls below
    BM25 alone for BGE-M3 (0.553). This is consistent with the vector leg
    adding one RRF contribution per matching chunk, so it outvotes BM25's
-   single contribution per label ([CG-101](../../issues/CG-101.md)).
+   single contribution per label.
 5. **Weight 0.35 makes no difference.** The July suggestion does not hold
    here: across all 25 model and language pairs, 0.35 differed from 0.5 by
    at most 0.018 MRR, higher in 11 pairs and lower in 14.

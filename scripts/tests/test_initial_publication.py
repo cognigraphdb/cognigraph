@@ -33,9 +33,7 @@ class InitialPublication(unittest.TestCase):
         self.git('remote', 'add', 'origin', str(self.remote))
         (self.root / 'Cargo.toml').write_text('[workspace.package]\nversion="2.7.0"\n')
         (self.root / 'Cargo.lock').write_text('[[package]]\nname="cognigraph-core"\nversion="2.7.0"\n')
-        records = self.root / 'docs/changelog'
-        records.mkdir(parents=True)
-        (records / 'release.md').write_text('- Status: v2.7.0\n')
+        (self.root / 'CHANGELOG.md').write_text('# Changelog\n\n## v2.7.0 - 2026-01-02\n\n- Synthetic release.\n')
         self.git('add', '--all')
         self.git('commit', '-qm', 'Synthetic root snapshot')
         self.head = self.git('rev-parse', 'HEAD')
@@ -117,7 +115,7 @@ class InitialPublication(unittest.TestCase):
     def test_stale_lock_or_missing_record_is_rejected(self):
         for relative, content, message in [
             ('Cargo.lock', '[[package]]\nname="cognigraph-core"\nversion="2.6.2"\n', 'Cargo.lock'),
-            ('docs/changelog/release.md', '# Missing record\n', 'release record'),
+            ('CHANGELOG.md', '# Changelog\n\n## v2.6.2 - 2026-01-01\n\n- Earlier.\n', 'release record'),
         ]:
             path = self.root / relative
             original = path.read_text()

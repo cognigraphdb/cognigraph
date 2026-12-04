@@ -9,6 +9,7 @@ import tomllib
 from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
+import changelog
 import verify
 import incoming
 
@@ -118,9 +119,8 @@ def preflight(remote, updates, head):
     expected = '.'.join(map(str, version))
     packages = [p for p in lock['package'] if p['name'].startswith('cognigraph') and 'source' not in p]
     require(packages and all(p['version'] == expected for p in packages), 'Refresh workspace versions in Cargo.lock')
-    records = list((ROOT / 'docs/changelog').glob('*.md'))
-    require(any(f'- Status: v{expected}' in p.read_text() for p in records),
-            'Add a changelog record for the outgoing product version')
+    require(changelog.has_version(ROOT, expected),
+            'Add a CHANGELOG.md entry for the outgoing product version')
     prs = open_prs(repository)
     verify_incoming(prs, head)
     return repository, state, prs, baselines

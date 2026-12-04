@@ -4,7 +4,6 @@ name: Toolchain canary
 # required Clippy gates red without a code change. This weekly run checks the
 # default branch against the current stable toolchain, so new lints and
 # deprecations surface within days instead of at the next push.
-# Policy: docs/decisions/decision_toolchain_policy.md.
 on:
   schedule:
     - cron: "23 4 * * 2" # Tuesday 04:23 UTC, after Renovate's Monday window.

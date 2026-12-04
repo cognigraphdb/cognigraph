@@ -1,7 +1,7 @@
 # CGQL Mutations — Design Proposal (for discussion)
 
 This is the dated design discussion. Use the [current CGQL specification](../../reference/cgql.md#mutations)
-for implemented mutation rules and the [Native-only decision](../../decisions/decision_native_only.md)
+for implemented mutation rules and the [storage model](../native-storage.md)
 for current storage. Earlier backend comparisons below are historical.
 
 Status: ACCEPTED 2026-07-02. Decisions:

@@ -53,12 +53,11 @@ are relative to the code repository unless a different working directory is stat
    documentation checks. A successful build does not substitute for browser
    evidence; report unavailable runtime checks as untested.
 5. Put raw reports and screenshots in a dated private evidence package or an
-   explicit external capture directory. Publish a reviewed summary in the issue,
-   changelog or `docs/reviews/ui/`, with private path/hash references where needed.
-   Follow the [evidence policy](../../../docs/operations/evidence-policy.md).
-   Register verified defects with the next unused CG number in the
-   [shared registry](../../../docs/issues/README.md); link the report from the
-   relevant ticket or changelog. Mark only executed acceptance criteria complete.
+   explicit external capture directory. Write the reviewed summary into the
+   ticket or change record under `docs/private/`, with path and hash references
+   where needed; nothing from a run goes into the public tree.
+   Register verified defects with `python3 scripts/issue.py new` and link the
+   report from the ticket. Mark only executed acceptance criteria complete.
    Identify and remove disposable records created for the run where supported.
 
 This workflow adapts Symphony's measured layout, reload verification and scoped

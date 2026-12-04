@@ -2,7 +2,7 @@
 //! (allegation wording that legitimately contains a trigger), measure it,
 //! veto it with an accepted blocker, and prove the violation closes WITH
 //! RECALL HELD — the forbidden-fact contract and the blocker mechanism as
-//! a pair, per docs/decisions/decision_relation_blocker.md.
+//! a pair, per decision_relation_blocker.md.
 
 use cognigraph_construct::*;
 use cognigraph_native::NativeBackend;

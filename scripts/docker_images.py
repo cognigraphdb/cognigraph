@@ -15,6 +15,8 @@ import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import changelog
+
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'cognigraphdb/cognigraph'
 SOURCE = f'https://github.com/{REPOSITORY}'
@@ -49,8 +51,7 @@ def metadata():
     packages = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
     local = [p for p in packages if p['name'].startswith('cognigraph') and 'source' not in p]
     require(local and all(p['version'] == version for p in local), 'Cargo.lock version mismatch')
-    require(any(re.search(rf'^- Status: v{re.escape(version)}$', p.read_text(), re.M)
-                for p in (ROOT / 'docs/changelog').glob('*.md')), 'Missing versioned changelog record')
+    require(changelog.has_version(ROOT, version), 'CHANGELOG.md has no entry for the workspace version')
     revision = output('git', 'rev-parse', 'HEAD')
     require(re.fullmatch(r'[0-9a-f]{40}', revision), 'Invalid commit identity')
     return version, revision
