@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Scan both built editions; fail on any vulnerability with an available fix."""
+"""Scan both built editions; fail on any vulnerability with an available fix,
+and on an image that ships OpenSSL."""
 from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,14 @@ def findings(report, image_id):
     results = report.get('Results', [])
     require(any(r.get('Class') == 'os-pkgs' and r.get('Packages') for r in results),
             'Missing operating-system package inventory')
+    # Neither binary loads OpenSSL. An image that ships it anyway is blocked by
+    # every OpenSSL advisory until its base is rebuilt (CG-281).
+    carried = sorted({package.get('Name', '?') for result in results
+                      for package in result.get('Packages') or []
+                      if package.get('SrcName') == 'openssl'
+                      or re.fullmatch(r'openssl|libssl[0-9].*', package.get('Name', ''))})
+    require(not carried, 'The runtime image carries OpenSSL, which no binary loads: '
+            + ', '.join(carried))
     vulnerabilities = []
     for result in results:
         for item in result.get('Vulnerabilities', []):

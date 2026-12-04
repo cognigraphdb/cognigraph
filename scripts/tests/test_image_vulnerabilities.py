@@ -94,5 +94,40 @@ class ScanCoverage(unittest.TestCase):
                 scanner.main()
 
 
+class RuntimeInventory(unittest.TestCase):
+    """Neither binary loads OpenSSL, so the image must not ship it (CG-281)."""
+
+    @staticmethod
+    def report(*packages):
+        report = copy.deepcopy(REPORT)
+        report['Results'][0]['Packages'] = [{'Name': 'libc6', 'SrcName': 'glibc'}, *packages]
+        return report
+
+    def test_an_image_that_carries_openssl_does_not_qualify(self):
+        for package in ({'Name': 'libssl3t64', 'SrcName': 'openssl'},
+                        {'Name': 'openssl', 'SrcName': 'openssl'},
+                        {'Name': 'openssl-provider-legacy', 'SrcName': 'openssl'},
+                        {'Name': 'renamed-by-a-transition', 'SrcName': 'openssl'},
+                        # An inventory without source names is judged by the binary name.
+                        {'Name': 'libssl3t64'}, {'Name': 'libssl1.1'}, {'Name': 'openssl'}):
+            with self.subTest(package=package), self.assertRaisesRegex(RuntimeError, 'OpenSSL'):
+                scanner.findings(self.report(package), IMAGE)
+
+    def test_openssl_in_a_second_result_is_found(self):
+        report = self.report()
+        report['Results'].append({'Class': 'os-pkgs',
+                                  'Packages': [{'Name': 'libssl3t64', 'SrcName': 'openssl'}]})
+        with self.assertRaisesRegex(RuntimeError, 'OpenSSL'):
+            scanner.findings(report, IMAGE)
+
+    def test_packages_that_only_resemble_openssl_pass(self):
+        report = self.report({'Name': 'libgcc-s1', 'SrcName': 'gcc-14'},
+                             {'Name': 'ca-certificates', 'SrcName': 'ca-certificates'},
+                             {'Name': 'libssh2-1', 'SrcName': 'libssh2'},
+                             {'Name': 'libssl-doc-reader', 'SrcName': 'unrelated'},
+                             {'Name': 'opensslish', 'SrcName': 'unrelated'})
+        self.assertEqual(scanner.findings(report, IMAGE), [])
+
+
 if __name__ == '__main__':
     unittest.main()

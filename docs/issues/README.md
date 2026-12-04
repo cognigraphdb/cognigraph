@@ -262,8 +262,11 @@ index together share one build, a built index does not reload from its
 directory, and a failed text leg fails a hybrid search). It opened
 [CG-279](CG-279.md) (a late paged search can stamp an index with an older
 revision) and [CG-280](CG-280.md) (fused results with equal scores come back
-in arbitrary order). The registry has **121 Resolved, 1 Closed without
-change, and 158 Open issues (0 P1, 84 P2, 74 P3)**.
+in arbitrary order). [CG-281](CG-281.md) was opened and Resolved the same day
+(the runtime image no longer ships the OpenSSL library whose unpatched copy
+in the base image blocked the required check). The registry has **122
+Resolved, 1 Closed without change, and 158 Open issues (0 P1, 84 P2, 74
+P3)**.
 
 ## Conventions
 
@@ -558,8 +561,9 @@ change, and 158 Open issues (0 P1, 84 P2, 74 P3)**.
 | [CG-278](CG-278.md) | P3 | Resolved | CGQL text scan counts operators across the clauses of a subquery and refuses harmless queries |
 | [CG-279](CG-279.md) | P3 | Open | Paged text search can stamp an index with a revision older than the data it was built from |
 | [CG-280](CG-280.md) | P2 | Open | Hybrid, semantic and graph-augmented search return equal-score results in arbitrary order |
+| [CG-281](CG-281.md) | P1 | Resolved | Image scan blocks every candidate while the runtime base ships an OpenSSL library the binaries never load |
 
-Next available identifier: **CG-281**.
+Next available identifier: **CG-282**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected
