@@ -35,6 +35,7 @@ Internal records live in the private records repository, checked out at
 | `research/` | Experiments, pilots and ideas (published benchmarks stay public) |
 | `operations/` | Internal guides: push, CI, the develop gate, image publication, Docker cleanup, hosted QA, UI testing |
 | `evidence/`, `verification/` | The evidence catalog and dated acceptance records |
+| `architecture/design-notes/`, `ui/TODO.md` | Design proposals and the UI work tracker |
 
 - Start with `docs/private/README.md` and `docs/private/implementation-plan.md`.
   Update the plan when project direction, feature status, or next work changes.

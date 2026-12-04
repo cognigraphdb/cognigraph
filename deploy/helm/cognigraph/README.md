@@ -4,8 +4,8 @@ Deploys one CogniGraph server (Native backend) as a StatefulSet with a
 persistent volume. This is the Community tier: single node, single tenant,
 under the [Functional Source License](../../../LICENSE). The default image
 excludes Enterprise Components. `replicaCount`
-other than 1 is refused at render time; read replicas and clustering are
-described in the [read-replica design note](../../../docs/architecture/design-notes/read-replicas.md).
+other than 1 is refused at render time; this chart does not run read
+replicas or a cluster.
 
 ## Install
 

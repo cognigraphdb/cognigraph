@@ -42,6 +42,7 @@ def check(root, names=None, private_root=None):
     names = candidate_files(root) if names is None else names
     errors = []
     public_inputs = policy['semantic_neuron_test_inputs']
+    internal = policy['internal_records']
     checked = 0
     for name in names:
         path = root / name
@@ -62,6 +63,9 @@ def check(root, names=None, private_root=None):
                 for allowed in policy['public_documentation']):
             errors.append(f'{name}: docs/ holds developer documentation only; '
                           'internal records belong in the private records repository')
+        if any(name == record or (record.endswith('/') and name.startswith(record))
+               for record in internal):
+            errors.append(f'{name}: internal record; it belongs in the private records repository')
         if (any(name.startswith(prefix) for prefix in policy['private_capture_prefixes'])
                 or re.fullmatch(r'ui/[^/]+\.png', name)
                 or path.name in policy['private_capture_filenames']):
