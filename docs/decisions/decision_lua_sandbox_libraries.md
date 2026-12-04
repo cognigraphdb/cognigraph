@@ -36,9 +36,12 @@ lifted the instruction limit.
 - Scripts that used `os.time`, `os.date` or `os.clock` no longer have them.
   None of the documented examples did. A time source, if scripts need one,
   should be a host binding with a stated contract.
-- `print`, `collectgarbage`, `getfenv`, `setfenv` and `newproxy` remain. They
-  do not reach the host, but `print` writes to the server's standard output;
+- `print`, `getfenv` and `setfenv` remain. They do not reach the host, but
+  `print` writes to the server's standard output;
   [CG-129](../issues/CG-129.md) covers that and the missing memory limit.
+  `collectgarbage`, `gcinfo` and `newproxy` also remained at first; the
+  [limit-escapes decision](decision_lua_limit_escapes.md) removed them on
+  2026-12-04 ([CG-204](../issues/CG-204.md)).
 - The glibc functions that LuaJIT's `io`, `os` and `package` libraries import
   stay linked into the binary but have no caller a script can reach. The
   container-security note is amended accordingly.

@@ -46,4 +46,6 @@ Run the repository Rust gates and a focused runtime regression before closing th
 
 The statement above that the hook covers coroutines does not hold for
 `coroutine.resume`, and finalizers run outside the hook altogether. Both
-were reproduced and are tracked in [CG-204](CG-204.md).
+were reproduced and are fixed by [CG-204](CG-204.md): scripts can no longer
+write a finalizer, and a stop inside a coroutine is raised again in the
+thread that resumed it.

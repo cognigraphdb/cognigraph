@@ -13,10 +13,16 @@
   removed from the globals and from the registry. `load`, `loadstring`,
   `loadfile` and `dofile` are removed; host scripts are text-only. Engine
   construction fails if any of these is still reachable
-  ([decision](../decisions/decision_lua_sandbox_libraries.md)).
+  ([decision](../decisions/decision_lua_sandbox_libraries.md)). `newproxy`,
+  `collectgarbage` and `gcinfo` are removed as well: a script cannot write a
+  finalizer or steer the collector
+  ([decision](../decisions/decision_lua_limit_escapes.md)).
 - **Resource limits:** A shared hook checks every 1,000 Lua instructions
   (default cap 1M), including coroutines. Limits reset per execution. Resource
-  termination escapes `pcall`/`xpcall` through a typed host unwind. Both query
+  termination escapes `pcall`/`xpcall` through a typed host unwind, and
+  `coroutine.resume` raises it again in the resuming thread, so a stop inside
+  a coroutine reaches the host. The hook does not fire inside C functions and
+  there is no memory ceiling ([CG-129](../issues/CG-129.md)). Both query
   permission modes apply the server's CGQL row budget, and all callbacks share
   one script deadline. Dropping the HTTP request signals cancellation; a
   supervisor joins the worker and invalidates the caller's result cache.

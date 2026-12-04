@@ -161,6 +161,7 @@ maps the original 105 records to their checkpoint source lines and hashes.
 ## Releases
 
 - 2026-12-04: [v2.7.63 — Drop unused dependencies](2026-12-04-unused-dependencies.md)
+- 2026-12-04: [v2.7.65 — Lua limits hold in finalizers and coroutines](2026-12-04-lua-limit-escapes.md)
 - 2026-12-04: [v2.7.64 — 2026-12-04 code review recorded in the issue registry](2026-12-04-code-review-tickets.md)
 - 2026-12-03: [v2.7.59 — Dependency refresh with redb 5, and preparation on Unicode 18 tables](2026-12-03-dependency-refresh.md)
 - 2026-12-03: [v2.7.60 — Replace chrono with time](2026-12-03-chrono-to-time.md)
