@@ -264,9 +264,14 @@ directory, and a failed text leg fails a hybrid search). It opened
 revision) and [CG-280](CG-280.md) (fused results with equal scores come back
 in arbitrary order). [CG-281](CG-281.md) was opened and Resolved the same day
 (the runtime image no longer ships the OpenSSL library whose unpatched copy
-in the base image blocked the required check). The registry has **122
-Resolved, 1 Closed without change, and 158 Open issues (0 P1, 84 P2, 74
-P3)**.
+in the base image blocked the required check). At that point the registry
+had 122 Resolved, 1 Closed without change, and 158 Open issues (0 P1, 84 P2,
+74 P3).
+
+[CG-282](CG-282.md) tracks the next step for the runtime image: static
+binaries on the distroless static base, which needs an allocator decision
+first. The registry has **122 Resolved, 1 Closed without change, and 159 Open
+issues (0 P1, 84 P2, 75 P3)**.
 
 ## Conventions
 
@@ -562,8 +567,9 @@ P3)**.
 | [CG-279](CG-279.md) | P3 | Open | Paged text search can stamp an index with a revision older than the data it was built from |
 | [CG-280](CG-280.md) | P2 | Open | Hybrid, semantic and graph-augmented search return equal-score results in arbitrary order |
 | [CG-281](CG-281.md) | P1 | Resolved | Image scan blocks every candidate while the runtime base ships an OpenSSL library the binaries never load |
+| [CG-282](CG-282.md) | P3 | Open | Build static binaries and ship them on the distroless static base |
 
-Next available identifier: **CG-282**.
+Next available identifier: **CG-283**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected
