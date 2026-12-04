@@ -1,6 +1,6 @@
 import { EditorState, Transaction } from "@codemirror/state";
 
-/// Workaround for @codemirror/view 6.44.0–6.44.2 (CG-201).
+/// Workaround for @codemirror/view 6.44.0–6.44.2.
 ///
 /// On the first edit after the console loads, replacing a selection that runs
 /// to the end of the document by typing or pasting arrives as one

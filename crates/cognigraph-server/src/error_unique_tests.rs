@@ -1,4 +1,4 @@
-//! CG-86: a unique-constraint violation is a 409 with a machine-readable
+//! A unique-constraint violation is a 409 with a machine-readable
 //! code, distinct from a duplicate `_key` conflict.
 
 use axum::body::to_bytes;

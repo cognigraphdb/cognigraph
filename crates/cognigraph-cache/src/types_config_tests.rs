@@ -1,4 +1,4 @@
-//! CG-115: cache settings are refused when unrecognised or out of range.
+//! Cache settings are refused when unrecognised or out of range.
 
 use cognigraph_core::settings::Settings;
 

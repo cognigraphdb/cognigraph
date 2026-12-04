@@ -1,4 +1,4 @@
-//! CG-110: a traversal is bounded by the number of paths it expands, in every
+//! A traversal is bounded by the number of paths it expands, in every
 //! storage mode, whatever depth the caller asks for.
 
 use std::path::PathBuf;

@@ -36,8 +36,8 @@ base64 = { workspace = true }
 unicode-normalization = "0.1.26"
 
 # musl's own allocator takes one lock for every thread, which makes concurrent
-# requests many times slower. Only the static container build targets musl
-# (CG-282); every other build keeps its system allocator.
+# requests many times slower. Only the static container build targets musl;
+# every other build keeps its system allocator.
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false }
 

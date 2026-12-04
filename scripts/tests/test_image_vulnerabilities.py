@@ -96,7 +96,7 @@ class ScanCoverage(unittest.TestCase):
 
 class RuntimeInventory(unittest.TestCase):
     """The binaries are static, so the image must ship no C library, compiler
-    runtime or OpenSSL package (CG-281, CG-282)."""
+    runtime or OpenSSL package."""
 
     @staticmethod
     def report(*packages):

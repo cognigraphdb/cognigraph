@@ -199,8 +199,8 @@ Rewrites:
 | `FOR d IN coll FILTER … REMOVE d._key IN coll` (bulk) | same; one `FOR`, one mutation per query | Supported; atomicity is per document |
 | Bulk mutation driven by two `FOR`s | not supported | Compute the set in a `LET` subquery first |
 | `OPTIONS { ignoreErrors, waitForSync, overwrite, keepNull, mergeObjects, exclusive }` | none | `UPDATE` merges (like `mergeObjects: true`); nothing else is configurable |
-| `DOCUMENT()` inside a mutation query | rejected (CG-7) | Read first, pass the value as a bind variable |
-| Traversal from a row variable inside a mutation | rejected (CG-7) | Same workaround |
+| `DOCUMENT()` inside a mutation query | rejected | Read first, pass the value as a bind variable |
+| Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |
 | Stream transactions | none | `POST /api/batch` |
 | `_rev` / `If-Match` optimistic locking | none | Not supported |

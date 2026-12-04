@@ -212,7 +212,7 @@ mod tests {
     }
 
     /// The only public query-text branch is parsed CGQL, which must reject
-    /// system collections (decision_system_collections.md).
+    /// system collections.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = AppState::new(NativeBackend::new());

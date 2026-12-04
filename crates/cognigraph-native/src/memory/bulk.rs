@@ -1,4 +1,4 @@
-//! Verbatim bulk insert for offline importers (CG-66).
+//! Verbatim bulk insert for offline importers.
 //!
 //! Unlike the ordinary write path, documents are stored exactly as given: no
 //! `created_at`/`updated_at` stamps and no edge `relation_type`/`confidence`

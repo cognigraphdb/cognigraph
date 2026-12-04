@@ -13,7 +13,7 @@ use crate::validate::validate_neurons;
 #[derive(Debug, Clone)]
 pub struct ProposalSkip {
     pub fact: Fact,
-    /// Stable snake_case code naming the gate that refused (CG-90).
+    /// Stable snake_case code naming the gate that refused.
     pub gate: &'static str,
     pub reason: String,
 }

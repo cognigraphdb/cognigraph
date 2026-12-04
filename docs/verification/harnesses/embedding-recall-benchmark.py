@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CG-98: embedding recall benchmark for side-view retrieval.
+"""Embedding recall benchmark for side-view retrieval.
 
 Compares embedding models on the same DailyMed corpus, the same side-view
 texts and the same queries, through the product's own hybrid search
@@ -517,7 +517,7 @@ def cmd_run(args):
         lines = [line for line in log_lines() if 'provider' in line.lower()]
         if not any(PROVIDER_LOG[provider] in line for line in lines):
             raise RuntimeError(f'embedding provider is not {provider}: {lines}')
-        # The server's Ollama client gives each request 120 s (CG-100); large
+        # The server's Ollama client gives each request 120 s; large
         # local models need smaller provider batches to finish in time.
         provider_batch = 8 if provider == 'ollama' else 32
         result = run_embedder(login(base), docs, sideviews, queries, model, args.workers, provider_batch)

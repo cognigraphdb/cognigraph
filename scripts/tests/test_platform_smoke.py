@@ -97,7 +97,7 @@ class Run(unittest.TestCase):
             report = json.loads(path.read_text())
             self.assertEqual(path.name, 'darwin-arm64.json')
             self.assertEqual(report['platform'], 'darwin/arm64')
-            self.assertEqual(report['issue'], 'CG-87')
+            self.assertEqual(report['check'], 'platform-smoke')
             self.assertRegex(report['version'], r'^\d+\.\d+\.\d+$')
             self.assertEqual([e['edition'] for e in report['editions']], ['community', 'enterprise'])
             smoke.validate_report(path)

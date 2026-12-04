@@ -22,8 +22,7 @@ pub(super) enum SiteRows {
     /// Collection scan results (documents; site-specific pushdown applied).
     Docs(Vec<Value>),
     /// The same documents plus a hash index on ONE attribute path, built the
-    /// first time a correlated equality filters this site
-    /// (decision_cgql_v2_workload_gaps.md, D1b).
+    /// first time a correlated equality filters this site.
     ///
     /// A correlated subquery re-runs its body per outer row against a site that
     /// was materialized once. Without this, each outer row expanded every
@@ -142,7 +141,7 @@ pub(super) struct RunCx<'a> {
     pub deadline: Deadline,
     pub max_source_rows: Option<u64>,
     pub used_rows: std::sync::Arc<AtomicU64>,
-    /// Rows produced by `FOR` and read by `COLLECT`/`SORT` (CG-111).
+    /// Rows produced by `FOR` and read by `COLLECT`/`SORT`.
     pub max_intermediate_rows: Option<u64>,
     pub used_intermediate_rows: std::sync::Arc<AtomicU64>,
     /// What the query has built and kept, against its memory budget.

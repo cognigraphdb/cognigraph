@@ -37,7 +37,7 @@ pub struct ErrorEvent {
     /// could be identified (a missing or invalid token) and for routes outside
     /// the auth gate. Such an event still records the path that was asked
     /// for, so on a multi-tenant server it is shown to a tenant admin only
-    /// with that path redacted (CG-108).
+    /// with that path redacted.
     pub tenant: Option<String>,
 }
 

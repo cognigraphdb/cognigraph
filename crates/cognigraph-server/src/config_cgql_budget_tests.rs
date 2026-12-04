@@ -1,5 +1,5 @@
-//! CG-111: the CGQL budgets the server applies have finite defaults.
-//! CG-115: a budget that cannot be read is refused, not switched off.
+//! The CGQL budgets the server applies have finite defaults.
+//! A budget that cannot be read is refused, not switched off.
 
 use cognigraph_core::settings::Settings;
 

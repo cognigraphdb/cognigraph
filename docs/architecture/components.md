@@ -104,7 +104,7 @@ cognigraph/
 
 ---
 
-The six CG-26 server module families expose their existing paths through `mod.rs`,
+The six server module families expose their existing paths through `mod.rs`,
 with contracts, validation, lifecycle operations, and themed tests in child
 modules.
 

@@ -1,4 +1,4 @@
-//! The HTTP meaning of a CGQL execution error (CG-198).
+//! The HTTP meaning of a CGQL execution error.
 //!
 //! Both query routes answer through this one function. The match has no
 //! catch-all on purpose: a new `ExecutionError` variant does not compile
@@ -39,7 +39,7 @@ pub(crate) fn cgql_error(error: ExecutionError, budget: &ExecutionBudget) -> App
         | E::ExpectedBool
         | E::ExpectedVector
         | E::ExpectedArraySource
-        // The caller named the wrong document (CG-106): 400.
+        // The caller named the wrong document: 400.
         | E::InvalidDocumentKey
         | E::MutationKeyOutsideCollection { .. } => CogniGraphError::ValidationError(message),
 

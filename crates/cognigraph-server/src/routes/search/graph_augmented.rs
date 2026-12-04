@@ -343,7 +343,7 @@ async fn merge_assisted_results(
     results
 }
 
-/// The ranked retrieval trace plus response warnings (CG-89). Absent
+/// The ranked retrieval trace plus response warnings. Absent
 /// collection or malformed neuron documents mean "no boosts, no warning",
 /// never an error: ranking must not break search.
 async fn ranked_graph_facts(

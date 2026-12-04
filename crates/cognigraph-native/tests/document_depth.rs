@@ -1,4 +1,4 @@
-//! CG-107: a document that could not be read back is refused on every write
+//! A document that could not be read back is refused on every write
 //! path, in every storage mode, and the store keeps opening.
 
 use std::collections::HashMap;

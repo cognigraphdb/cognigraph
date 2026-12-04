@@ -109,7 +109,7 @@ async fn degraded_authority_rejects_directed_before_space_creation_or_completion
         .errors
         .lock()
         .unwrap()
-        .insert(current_tenant(), "CG-3 synthetic recovery failure".into());
+        .insert(current_tenant(), "synthetic recovery failure".into());
     let before = state.backend.export_snapshot().await.unwrap();
     let err = directed(State(state.clone()), None, Json(request("cg3-degraded")))
         .await

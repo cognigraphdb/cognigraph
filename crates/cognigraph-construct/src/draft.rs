@@ -1,4 +1,4 @@
-//! The ontology drafter (decision_ontology_drafter.md): an
+//! The ontology drafter: an
 //! LLM-per-purpose pipeline that proposes a DRAFT space type from
 //! sample chunks. The drafter holds no authority — a human reads the
 //! whole artifact and accepts it explicitly (D1: drafts live in a
@@ -249,7 +249,7 @@ pub async fn draft_space_type(
 /// catalogue — starving the drug→condition rules that closure then drops. The
 /// 2026-07-20 A/B measured this: broad interleaved drafting extracted 0 of 15
 /// condition entities and 0 drug→condition rules; per-document drafting recovered
-/// 15/15 (see decision_neurons_real_label_construction.md). Each document is
+/// 15/15. Each document is
 /// drafted densely against its OWN chunks (so every entity/trigger stays verbatim
 /// self-checked within its source), then the catalogues and rules are unioned.
 pub async fn draft_space_type_per_document(

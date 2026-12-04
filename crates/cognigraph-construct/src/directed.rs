@@ -66,7 +66,7 @@ pub struct DirectedOutcome {
     pub facts_grounded: usize,
     /// Human-readable rejections, one per refusal (compatibility surface).
     pub skips: Vec<String>,
-    /// The same rejections as structured records (CG-90).
+    /// The same rejections as structured records.
     pub refusals: Vec<Refusal>,
     pub extracted_by: String,
 }

@@ -1,4 +1,4 @@
-//! Container start-up as root (CG-81).
+//! Container start-up as root.
 //!
 //! The runtime image has no shell, so the Railway volume contract that the
 //! former entrypoint script enforced runs here, before any thread exists. It

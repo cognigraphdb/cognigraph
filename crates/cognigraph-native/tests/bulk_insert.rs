@@ -1,4 +1,4 @@
-//! CG-66: verbatim bulk insert for offline importers. Documents are stored
+//! Verbatim bulk insert for offline importers. Documents are stored
 //! exactly as given (no timestamps, no edge defaults), one store transaction
 //! per call, all-or-nothing, with duplicate keys and unique constraints
 //! refused before any change. Holds in every storage mode and across reopen.

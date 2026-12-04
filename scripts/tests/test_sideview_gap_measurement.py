@@ -1,4 +1,4 @@
-"""CG-97: the side-view gap measurement harness ablates exactly the rules
+"""The side-view gap measurement harness ablates exactly the rules
 behind a kit's expected facts, classifies candidates against the kit's
 evaluation, judges review survival from evaluation deltas, keeps secrets out
 of saved logs and aggregates repetitions without hiding variance."""

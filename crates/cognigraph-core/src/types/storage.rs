@@ -26,7 +26,7 @@ pub enum BatchOp {
 }
 
 /// Index definition for a collection. Unique `persistent`/`hash`
-/// definitions on document collections are enforced constraints (CG-86);
+/// definitions on document collections are enforced constraints;
 /// non-unique definitions are recorded declarations only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexDef {

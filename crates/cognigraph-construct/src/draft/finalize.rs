@@ -26,8 +26,7 @@ pub fn finalize_draft(space: &mut SpaceType, documents: &[Vec<Chunk>], skips: &m
 }
 
 /// Entity types that denote an ACTOR, a CHANNEL, a CODE, or a DOCUMENT ARTIFACT
-/// rather than something the corpus is factually about
-/// (decision_pilot_clinical_graph.md, D1).
+/// rather than something the corpus is factually about.
 ///
 /// Matched EXACTLY, never as substrings: on real labels the drafter emits
 /// `anatomical site` and `parasite`, both of which a substring match on "site"
@@ -137,7 +136,7 @@ pub(super) fn drop_administrative_relations(
 /// folded back together with their triggers unioned. Every collapse is recorded
 /// in `skips`, and a type disagreement between variants is reported the same way
 /// `merge_entities` reports a same-name one: the human resolves it before
-/// acceptance (decision_neurons_real_label_construction.md, D3).
+/// acceptance.
 pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Vec<String>) {
     use std::collections::HashMap;
 
@@ -205,8 +204,8 @@ pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Ve
 /// first evidenced from an unrelated atropine label.
 ///
 /// Deliberately fixed at DRAFT time. Grounding stays chunk-local and the advisor
-/// keeps its "flag, don't silently pick a side" contract
-/// (decision_cross_chunk_grounding.md): a fact whose endpoint is merely absent
+/// keeps its "flag, don't silently pick a side" contract:
+/// a fact whose endpoint is merely absent
 /// from the licensing *sentence* may still be legitimate cross-sentence evidence,
 /// so the grounder must not drop it — but a trigger that is corpus-wide
 /// boilerplate should never have become a rule in the first place.

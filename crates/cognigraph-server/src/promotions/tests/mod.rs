@@ -72,8 +72,8 @@ const SPACE: &str = "pharma";
 ///
 /// These flows drive every promotion stage inside one future. `#[tokio::test]`
 /// would pin that future on the default 2 MiB test thread, and in debug
-/// builds the nested state machine plus poll frames exceed it on x86_64
-/// (CG-96); release builds need under 512 KiB. The runtime matches
+/// builds the nested state machine plus poll frames exceed it on x86_64;
+/// release builds need under 512 KiB. The runtime matches
 /// `#[tokio::test]`: current-thread, all drivers enabled.
 pub(super) fn lifecycle<F>(flow: impl FnOnce() -> F + Send + 'static)
 where

@@ -1,4 +1,4 @@
-//! Unique constraints on document collections (CG-86).
+//! Unique constraints on document collections.
 //!
 //! A unique index maps a canonical value key to the document key that holds
 //! it. Definitions and entries persist in redb (`storage_indexes.rs`) and are

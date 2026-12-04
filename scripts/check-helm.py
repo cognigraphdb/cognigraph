@@ -94,7 +94,7 @@ negative = [{'replicaCount': 2}, {'replicaCount': 1.5}, {'auth': {'enabled': Tru
             {'edition': 'invalid'}, {'enterprise': {'multiTenant': True}},
             {'enterprise': {'governanceRootPublicKey': 'qa'}},
             {'enterprise': {'artifactCas': {'existingClaim': 'qa-cas'}}},
-            # The server refuses what it cannot read (CG-115); the chart must
+            # The server refuses what it cannot read; the chart must
             # not round, default or re-spell such a value on the way there.
             {'server': {'cgql': {'maxSourceRows': 1.5}}}, {'server': {'rateLimitPerMinute': -1}},
             {'server': {'requestTimeoutSecs': '30s'}},

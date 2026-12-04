@@ -8,7 +8,7 @@ COPY ui/src/ src/
 RUN bun run build
 
 # Build stage. Alpine's Rust targets musl and links both binaries statically,
-# so the runtime image needs no C library (CG-282).
+# so the runtime image needs no C library.
 FROM rust:1-alpine AS builder
 WORKDIR /app
 # build-base: mlua vendors LuaJIT and the server's allocator is C (cc + make).
@@ -39,7 +39,7 @@ RUN for binary in /out/bin/cognigraph-server /out/bin/cognigraph; do \
       fi; \
     done
 
-# Runtime stage: distroless static (CG-81, CG-281, CG-282). CA certificates,
+# Runtime stage: distroless static. CA certificates,
 # time zone data and base files; no C library, shell, package manager, curl
 # or util-linux. Root start-up and privilege dropping happen inside the server.
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime

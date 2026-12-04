@@ -1,4 +1,4 @@
-"""CG-282 comparison of CogniGraph container images under concurrent load.
+"""Comparison of CogniGraph container images under concurrent load.
 
 Starts each image as the packaged check does (read-only root, no capabilities,
 a private volume), drives the same fixed work at it over HTTP, and reads what

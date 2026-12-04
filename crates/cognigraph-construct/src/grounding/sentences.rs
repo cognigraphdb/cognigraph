@@ -11,7 +11,7 @@
 /// which routinely end a sentence in an FDA label's manufacturer line.
 ///
 /// Every entry is drawn from a measured false flag on the 100-label pilot, not
-/// from a general-purpose abbreviation list (decision_pilot_clinical_graph.md).
+/// from a general-purpose abbreviation list.
 pub(super) const NON_TERMINAL_ABBREVIATIONS: [&str; 12] = [
     "st", // "St. John's Wort" — the case that motivated this
     "no", // "D C Yellow No. 10 Aluminum Lake"

@@ -15,8 +15,8 @@ use crate::types::{Chunk, SpaceType};
 
 /// Advisory review verdicts about grounded facts, keyed by the fact's own key.
 ///
-/// Deliberately a SIDECAR, never fields on the fact edge
-/// (decision_pilot_clinical_graph.md, D2): M26 attests that the fact projection
+/// Deliberately a SIDECAR, never fields on the fact edge:
+/// M26 attests that the fact projection
 /// is byte-for-byte what the governed configuration produces, and this detector
 /// is a heuristic that is expected to keep improving. Folding it into the
 /// attested record would make every detector revision invalidate previously
@@ -373,7 +373,7 @@ pub async fn ingest_chunks_grounded_by(
                     "trigger_start": grounded.trigger_span.0,
                     "trigger_end": grounded.trigger_span.1,
                     "construction_schema": "occurrence-v1",
-                    // Evidence channel (decision_dailymed_ontology.md, D2):
+                    // Evidence channel:
                     // narrative facts carry chunk evidence; mechanically
                     // imported facts write "structured". Absent = narrative.
                     "provenance": "narrative",

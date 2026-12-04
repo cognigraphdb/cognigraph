@@ -1,4 +1,4 @@
-"""CG-98: the embedding recall benchmark selects distinct drugs
+"""The embedding recall benchmark selects distinct drugs
 deterministically, chunks labels without losing text, refuses queries that
 leak a drug name, reads ranks only from the legs being measured and reports
 metrics with reproducible bootstrap intervals."""

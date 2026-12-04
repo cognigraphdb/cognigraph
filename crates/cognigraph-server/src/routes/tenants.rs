@@ -1,7 +1,7 @@
-//! Tenant lifecycle (decision_multi_tenancy.md): control-store records
+//! Tenant lifecycle: control-store records
 //! managed under the dedicated `TenantAdmin` scope — host-admin manages
-//! tenants, it does not read their graphs. Deletion follows
-//! decision_tenant_deletion.md: record + users go, the store handle is
+//! tenants, it does not read their graphs. On deletion the
+//! record + users go, the store handle is
 //! evicted and the data files quarantined.
 
 use axum::extract::{Path, State};

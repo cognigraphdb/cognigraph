@@ -1,4 +1,4 @@
-//! The per-query memory budget (CG-111).
+//! The per-query memory budget.
 //!
 //! The meter counts the approximate memory of what a query builds: see
 //! [`weight`]. It has two counters. `retained` holds what the query keeps: values bound by LET,

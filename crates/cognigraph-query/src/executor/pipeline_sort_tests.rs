@@ -1,4 +1,4 @@
-//! CG-111: the interruptible sort orders exactly like the standard sort.
+//! The interruptible sort orders exactly like the standard sort.
 
 use std::cmp::Ordering;
 use std::time::{Duration, Instant};

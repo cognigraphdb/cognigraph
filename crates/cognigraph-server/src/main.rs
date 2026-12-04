@@ -59,14 +59,14 @@ use cognigraph_native::NativeBackend;
 use crate::config::Config;
 use crate::state::AppState;
 
-// Static (musl) builds only: see the allocator note in Cargo.toml (CG-282).
+// Static (musl) builds only: see the allocator note in Cargo.toml.
 #[cfg(target_env = "musl")]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     // Root start-up in the container must finish while the process is still
-    // single-threaded, so it runs before the Tokio runtime exists (CG-81).
+    // single-threaded, so it runs before the Tokio runtime exists.
     container_init::apply_or_exit();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -120,7 +120,7 @@ async fn serve() {
         subscriber.init();
     }
 
-    // Multi-tenant mode (decision_multi_tenancy.md M2): one store per
+    // Multi-tenant mode: one store per
     // tenant under COGNIGRAPH_DATA_DIR, control store separate, and the
     // RoutedBackend facade as the single structural choke point. Auth
     // over the control store is wired further below (it replaces the
@@ -306,8 +306,8 @@ async fn serve() {
     }
 
     // Agreement-lane partner judge (Lane A+): a second model whose
-    // measured blind spots are disjoint from the primary's
-    // (decision_agreement_lane.md). Absent = Lane A+ degrades to queue.
+    // measured blind spots are disjoint from the primary's.
+    // Absent = Lane A+ degrades to queue.
     #[cfg(feature = "enterprise")]
     if let Some(provider) = judge_partner {
         tracing::info!("Agreement-lane partner judge: COGNIGRAPH_JUDGE_PARTNER_MODEL");

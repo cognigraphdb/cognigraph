@@ -1,4 +1,4 @@
-//! CG-86: index subcommands.
+//! Index subcommands.
 
 use super::{Command, parse};
 

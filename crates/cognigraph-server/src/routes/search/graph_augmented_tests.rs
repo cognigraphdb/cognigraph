@@ -107,7 +107,7 @@ async fn graph_facts_use_base_ranking_and_enterprise_only_accepted_hints() {
 }
 
 /// Graph-augmented search over a system collection is refused before
-/// the seed scan (decision_system_collections.md).
+/// the seed scan.
 #[tokio::test]
 async fn system_collections_answer_forbidden() {
     let state = seeded_state().await;

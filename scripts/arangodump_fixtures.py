@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the CG-64 ArangoDB dump fixtures (requires Docker; not run in CI).
+"""Regenerate the ArangoDB dump fixtures (requires Docker; not run in CI).
 
 Loads the synthetic datasets from arangodump_dataset.py into disposable
 ArangoDB containers over HTTP (never through arangosh, whose option parser
@@ -241,7 +241,7 @@ def observations(directory):
 def generate():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
-    manifest = {'schema': 'cognigraph-arangodump-fixtures-v1', 'issue': 'CG-64', 'sources': {},
+    manifest = {'schema': 'cognigraph-arangodump-fixtures-v1', 'sources': {},
                 'observations': OBSERVATIONS, 'fixtures': {}}
     for version, image in VERSIONS.items():
         digest = subprocess.check_output(['docker', 'image', 'inspect', '-f', '{{index .RepoDigests 0}}',

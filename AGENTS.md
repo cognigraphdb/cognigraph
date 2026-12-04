@@ -43,6 +43,12 @@ Internal records live in the private records repository, checked out at
 - A public file never links into `docs/private/` and never quotes a private
   record. Public documentation states the contract itself; the reasoning stays
   in the decision record. `python3 scripts/check-docs.py` refuses such a link.
+- Public files do not name a ticket or a decision record either: no ticket
+  number or decision file name in a source comment, test string, report field,
+  documentation page, fixture or the changelog. State the behaviour and, where
+  it helps, the reason in a sentence. `scripts/check-public-distribution.py`
+  refuses both shapes outside the ticket tool and the script tests. Commit
+  messages and pull request text follow the same rule.
 - Use synthetic organizations in regression tests. Do not copy client-specific
   research or publishing assets into code fixtures; keep them outside this repository.
 - Raw captures, labelled research packages and deployment inventories belong in

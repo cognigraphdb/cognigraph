@@ -20,7 +20,7 @@ pub mod jwt;
 
 pub const USERS_COLLECTION: &str = "_users";
 pub const TOKENS_COLLECTION: &str = "_tokens";
-/// Tenant records (decision_multi_tenancy.md). Lives beside users and
+/// Tenant records. Lives beside users and
 /// tokens in the CONTROL store — never inside tenant data.
 pub const TENANTS_COLLECTION: &str = "_tenants";
 /// The implicit tenant: deployments that never create tenant records
@@ -49,8 +49,7 @@ pub enum Role {
     ArtifactAttestor,
     /// Control-store-level role: tenant lifecycle ONLY (create, suspend,
     /// delete, quotas). Deliberately has no data scopes — host-admin
-    /// manages tenants, it does not read their graphs
-    /// (decision_multi_tenancy.md, D4).
+    /// manages tenants, it does not read their graphs.
     HostAdmin,
 }
 
@@ -433,7 +432,7 @@ impl AuthProvider {
 
     /// Delete the tenant record AND its users (with their tokens).
     /// Leaving the users would revive their credentials the moment the
-    /// name is recreated (decision_tenant_deletion.md). The tenant's
+    /// name is recreated. The tenant's
     /// data store is the server's to retire — the control store knows
     /// nothing about files.
     pub async fn delete_tenant(&self, name: &str) -> Result<bool> {

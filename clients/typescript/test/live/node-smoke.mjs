@@ -1,4 +1,4 @@
-// CG-84: the compiled package under plain Node, no bundler or TypeScript loader.
+// The compiled package under plain Node, no bundler or TypeScript loader.
 import assert from "node:assert/strict";
 import { CogniGraph, NotFoundError, UniqueViolationError } from "../../dist/index.js";
 

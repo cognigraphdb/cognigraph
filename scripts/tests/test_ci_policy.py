@@ -171,7 +171,7 @@ class WorkflowPolicy(unittest.TestCase):
 
 
 class ToolchainCanaryPolicy(unittest.TestCase):
-    """CG-151: the weekly run that surfaces new stable-toolchain lints."""
+    """The weekly run that surfaces new stable-toolchain lints."""
 
     @classmethod
     def setUpClass(cls):

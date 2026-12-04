@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the CG-64 ArangoDB dump fixtures without Docker.
+"""Validate the ArangoDB dump fixtures without Docker.
 
 Checks that every fixture file is listed in the manifest with its exact size
 and SHA-256 and nothing else is present, that the committed expected results

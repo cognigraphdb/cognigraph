@@ -1,4 +1,4 @@
-//! CG-90: every directed gate refusal is a structured record, not only a
+//! Every directed gate refusal is a structured record, not only a
 //! string, so it can be stored and traced. The human-readable reason text is
 //! unchanged from the pre-existing `skips` strings.
 

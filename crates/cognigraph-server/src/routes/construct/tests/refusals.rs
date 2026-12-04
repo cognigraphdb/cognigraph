@@ -1,4 +1,4 @@
-//! CG-90: both construction origins record their gate refusals in the
+//! Both construction origins record their gate refusals in the
 //! ledger, in the same request, without changing the existing string
 //! surfaces.
 

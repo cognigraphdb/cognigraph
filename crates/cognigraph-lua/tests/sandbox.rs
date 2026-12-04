@@ -1,4 +1,4 @@
-//! CG-104: what a script can and cannot reach.
+//! What a script can and cannot reach.
 
 use cognigraph_lua::LuaEngine;
 use serde_json::json;
@@ -9,7 +9,7 @@ fn engine() -> LuaEngine {
 
 /// The exact set of globals is pinned. A dependency update that adds one, or
 /// a change that loads another library, fails here before it ships. The
-/// garbage collector's controls are absent on purpose (CG-204).
+/// garbage collector's controls are absent on purpose.
 #[test]
 fn script_globals_are_an_exact_allow_list() {
     let names = engine()

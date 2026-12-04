@@ -1,4 +1,4 @@
-//! CG-112: every signed record of a tenant shares one Idempotency-Key
+//! Every signed record of a tenant shares one Idempotency-Key
 //! namespace, at admission as well as when stored authority is validated.
 
 use super::*;

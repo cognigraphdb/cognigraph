@@ -65,7 +65,7 @@ fn only_accepted_rank_hints_count() {
 
 #[test]
 fn collection_identity_is_exact() {
-    // Collection names are exact identities (CG-5): "Facts", " facts" or
+    // Collection names are exact identities: "Facts", " facts" or
     // "facts/" are different collections and do not hold neuron facts.
     let neurons = [neuron("relation_rank_hint", "accepted", "SUPPLIES")];
     for name in [

@@ -1,6 +1,6 @@
 //! The gate advisor: a deterministic corpus-statistics pass that tells an
 //! ontology author WHERE to spend the sentence-gate precision budget
-//! (decision_grounding_gates.md: gates are opt-in per rule because global
+//! (gates are opt-in per rule because global
 //! gating was rejected by measurement — it collapsed an honest kit's
 //! recall). For every rule the advisor grounds the corpus under each
 //! candidate gate — none, source, target, both — using `ground_chunk`

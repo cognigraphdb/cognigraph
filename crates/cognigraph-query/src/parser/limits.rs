@@ -3,12 +3,12 @@
 //! The grammar recurses for brackets, prefix operators and the ternary
 //! operator, and the AST builder, validator, planner, executor and `Drop` all
 //! recurse over the expression tree. Unbounded nesting therefore overflowed
-//! the stack and aborted the process (CG-105). This scan is linear, allocates
+//! the stack and aborted the process. This scan is linear, allocates
 //! one small counter per open bracket, and never recurses.
 //!
 //! The scan protects the grammar's own recursion and refuses long operator
 //! chains early. It cannot see every way a tree gets deep, so the builder
-//! counts the tree it is about to make as well: see [`deeper`] (CG-231).
+//! counts the tree it is about to make as well: see [`deeper`].
 
 use std::cell::Cell;
 

@@ -87,7 +87,7 @@ impl NativeBackend {
                     continue;
                 }
                 // Every expansion copies the documents along the path, so the
-                // budget is charged here, before the copy (CG-110).
+                // budget is charged here, before the copy.
                 expanded += 1;
                 if expanded > cognigraph_core::MAX_TRAVERSAL_PATHS {
                     return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
@@ -177,7 +177,7 @@ impl NativeBackend {
     /// directory, or built. Searches that miss the cache together wait for
     /// one of them to do the work and then share its result; a persistent
     /// index has one directory per identity, and two builds in it destroy
-    /// each other's files (CG-99).
+    /// each other's files.
     pub(super) fn current_text_index(
         &self,
         cache_key: &str,

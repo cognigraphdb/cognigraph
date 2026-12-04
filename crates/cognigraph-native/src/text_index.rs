@@ -22,7 +22,7 @@ pub fn validate_text_search_fields(fields: &[String]) -> Result<()> {
     let mut seen = HashSet::new();
     for field in fields {
         // The index library asserts on these names instead of returning an
-        // error, so they must never reach its schema builder (CG-109).
+        // error, so they must never reach its schema builder.
         if !tantivy::schema::is_valid_field_name(field) {
             return Err(CogniGraphError::ValidationError(format!(
                 "text search field `{field}` must not be empty or start with `-`"
@@ -65,7 +65,7 @@ fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
 /// A reader over the index as it is now. An index is never written again
 /// after its build; the next revision replaces the whole directory. The
 /// library's default reader polls the directory and would swap the next
-/// revision's files in under a search that still holds this one (CG-99).
+/// revision's files in under a search that still holds this one.
 fn frozen_reader(index: &Index) -> tantivy::Result<IndexReader> {
     index
         .reader_builder()
@@ -189,7 +189,7 @@ impl TextIndex {
         let searcher = self.reader.searcher();
         // The collector reserves room for twice the limit in every segment
         // before it looks at a document. A limit above the number of indexed
-        // documents cannot return more hits, so it is clamped first (CG-109).
+        // documents cannot return more hits, so it is clamped first.
         let indexed = usize::try_from(searcher.num_docs()).unwrap_or(usize::MAX);
         let limit = limit.min(indexed).max(1);
         let top = searcher

@@ -1,4 +1,4 @@
-//! CG-278: inside a subquery a clause keyword ends a chain as it does at the
+//! Inside a subquery a clause keyword ends a chain as it does at the
 //! top level, and nothing else about the depth limits changes.
 
 use std::collections::HashMap;

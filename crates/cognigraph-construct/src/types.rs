@@ -48,14 +48,13 @@ pub struct RelationRule {
     /// Evidence triggers: the rule grounds when any phrase is affirmed.
     /// A trigger may contain `{source}`/`{target}` placeholders — it is
     /// then expanded against the endpoints' surfaces (name + aliases) at
-    /// grounding time, matching only direction-faithful phrasings
-    /// (decision_grounding_gates.md, D2).
+    /// grounding time, matching only direction-faithful phrasings.
     #[serde(default)]
     pub when_any: Vec<String>,
     /// Sentence-scoped endpoint gate (opt-in, per rule): when non-empty,
     /// the affirmed trigger's SENTENCE must also contain each listed
-    /// endpoint's surface (name or alias). Measured
-    /// (decision_grounding_gates.md, D1): closes cross-company leakage at
+    /// endpoint's surface (name or alias). Measured:
+    /// closes cross-company leakage at
     /// zero recall cost when authors gate the leakage-prone rules; global
     /// defaults were rejected by measurement. Relation-hint neurons extend
     /// a rule's triggers and inherit its gate.
@@ -110,8 +109,7 @@ pub enum NeuronKind {
     /// Extraction-time veto: when any veto phrase appears in a chunk
     /// (plain casefold presence, deliberately not negation-aware), the
     /// targeted triple does not ground FROM THAT CHUNK. Unconditional
-    /// "veto wins" keeps the config boolean and order-independent —
-    /// see decision_relation_blocker.md.
+    /// "veto wins" keeps the config boolean and order-independent.
     RelationBlocker,
 }
 

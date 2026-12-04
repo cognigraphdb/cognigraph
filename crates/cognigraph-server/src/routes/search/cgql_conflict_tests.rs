@@ -1,4 +1,4 @@
-//! CG-86: a unique violation raised inside a CGQL mutation keeps its
+//! A unique violation raised inside a CGQL mutation keeps its
 //! identity through the executor and maps to 409 on the HTTP routes.
 
 use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, IndexDef, IndexType};

@@ -301,7 +301,7 @@ const SORT_RUN: usize = 1 << 14;
 /// is the standard sort. Otherwise it sorts fixed-size runs and merges them
 /// pairwise, reading the clock between runs and once every 1,024 merged
 /// rows, so a large `SORT` ends with the query's time budget instead of
-/// outliving it (CG-111).
+/// outliving it.
 pub(super) fn sort_within_deadline<T>(
     mut items: Vec<T>,
     deadline: &Deadline,

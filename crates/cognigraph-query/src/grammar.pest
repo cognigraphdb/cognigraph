@@ -72,7 +72,7 @@ mul_op = { "*" | "/" }
 
 // `subquery` precedes the parenthesized-expr alternative so `(FOR ...)` is a
 // subquery while `(1 + 2)` stays an expression. Outside LET it is desugared
-// into a synthetic LET by the parser (decision_cgql_v2.md, amended).
+// into a synthetic LET by the parser.
 primary = { function_call | object | array | bind_var | string | number | boolean | null | subquery | path | "(" ~ expr ~ ")" }
 function_call = { ident ~ "(" ~ (expr ~ ("," ~ expr)*)? ~ ")" }
 object = { "{" ~ (object_field ~ ("," ~ object_field)*)? ~ "}" }

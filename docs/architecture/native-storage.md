@@ -1,7 +1,7 @@
 # Native Backend Storage Model
 
 Status: implemented with M3 (2026-07-02); identity metadata upgraded to schema
-2 by CG-11 (2026-09-08). Applies to `cognigraph-native`.
+2 (2026-09-08). Applies to `cognigraph-native`.
 
 ## Design
 
@@ -54,7 +54,7 @@ Four data tables plus metadata and identity:
 | `identity` | `&str` (`"database_id"`, `"data_revision"`) | UUID strings — immutable database identity and unique token for the latest commit |
 | `collections` | `&str` collection name | `u8` — `0` = Document, `1` = Edge |
 | `documents` | `&str` composite `"{collection}\u{0}{key}"` | `&str` — the document as compact JSON |
-| `indexes` | `&str` composite `"{collection}\u{0}{index}"` | `&str` — the `IndexDef` as JSON, name resolved (CG-86) |
+| `indexes` | `&str` composite `"{collection}\u{0}{index}"` | `&str` — the `IndexDef` as JSON, name resolved |
 | `index_entries` | `&str` composite `"{collection}\u{0}{index}\u{0}{value key}"` | `&str` — the document key holding that value under a unique index |
 
 Notes:
@@ -67,7 +67,7 @@ Notes:
   `\u{0}`**. Writes reject offending names with a validation error.
 - Edges are stored identically to documents (they are JSON documents with
   `_from`/`_to`); the collection's type lives in `collections`.
-- Unique constraints (CG-86) are persisted, not derived: the definition and
+- Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
   describe, so the constraint is exact after reopen in every mode without
   scanning bodies, and paged mode enforces it from the resident entry mirror.
@@ -84,7 +84,7 @@ Notes:
   hashed input. Warm text/vector loading additionally validates the exact
   committed revision. Reopening an unchanged database preserves both IDs.
 
-### Collection ensure idempotency (CG-35)
+### Collection ensure idempotency
 
 `ensure_collection` checks the catalog under the same exclusive state lock as
 creation. An existing collection is a true no-op: its original type, documents,
@@ -140,7 +140,7 @@ JSON remains the portable migration path. Export omits physical database and
 revision identity; import writes into the destination's own identity and
 advances its revision.
 
-CG-11 adds an atomic metadata-only exception: opening schema 1 creates the
+Schema 2 adds an atomic metadata-only exception: opening schema 1 creates the
 identity records and changes the schema marker to 2 without rewriting user
 rows or advancing their numeric generation. Existing derivatives rebuild
 under the new identity. **Schema-1 binaries reject upgraded databases.**

@@ -1,4 +1,4 @@
-//! CG-198: a CGQL error answers the status of whoever caused it, on both
+//! A CGQL error answers the status of whoever caused it, on both
 //! query routes.
 
 use axum::Router;

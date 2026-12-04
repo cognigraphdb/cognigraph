@@ -29,7 +29,7 @@ pub struct LogicalPlan {
     pub projection: Option<Expr>,
     pub bind_vars: Vec<String>,
     /// Maximum accepted LIMIT count, carried from validation so a bound
-    /// LIMIT is checked against the same ceiling at execution (CG-85).
+    /// LIMIT is checked against the same ceiling at execution.
     #[serde(default = "default_plan_max_limit")]
     pub max_limit: u64,
     /// Index into `body` where the deferred suffix begins (move-calculations-

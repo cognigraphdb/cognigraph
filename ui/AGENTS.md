@@ -2,8 +2,8 @@
 
 These instructions apply to `ui/` and extend the [root instructions](../AGENTS.md).
 Planned work is in the UI tracker, `docs/private/ui/TODO.md`. Design rationale
-and dated runtime findings are in
-`docs/private/decisions/decision_management_ui.md`.
+and dated runtime findings are in the management-UI decision record under
+`docs/private/decisions/`.
 
 For UI implementation or a UI/UX audit, follow the
 [CogniGraph UI QA skill](../.agents/skills/cognigraph-ui-qa/SKILL.md). It provides

@@ -1,4 +1,4 @@
-//! CG-66 through the real binary: exit codes, stdout report, and a process
+//! The dump importer through the real binary: exit codes, stdout report, and a process
 //! killed mid-import never exposes a store at the destination.
 
 use std::io::Write;

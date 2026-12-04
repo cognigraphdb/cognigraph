@@ -48,12 +48,11 @@ pub struct CacheConfig {
 impl CacheConfig {
     /// Read the `COGNIGRAPH_QUERY_CACHE_*` settings. "Query cache"
     /// distinguishes this (semantic result cache) from the native backend's
-    /// paged document cache (`COGNIGRAPH_CACHE_BYTES`); see
-    /// decision_env_naming.md.
+    /// paged document cache (`COGNIGRAPH_CACHE_BYTES`).
     ///
     /// Every setting is read and checked whether or not the cache is
     /// enabled, and a value that is not recognised or is out of range is
-    /// recorded in `settings`, which then refuses the start (CG-115).
+    /// recorded in `settings`, which then refuses the start.
     pub fn from_settings(settings: &mut Settings<'_>) -> Self {
         let defaults = Self::default();
         let config = Self {

@@ -1,4 +1,4 @@
-//! CG-197: a query that runs on a blocking thread still reads and sweeps the
+//! A query that runs on a blocking thread still reads and sweeps the
 //! store and cache of the tenant its request was admitted for.
 
 use std::sync::Arc;

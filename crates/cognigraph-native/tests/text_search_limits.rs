@@ -1,4 +1,4 @@
-//! CG-109: text search must return an ordinary result or a validation error
+//! Text search must return an ordinary result or a validation error
 //! for any limit and any field name, never a panic inside the index library.
 
 use std::path::PathBuf;

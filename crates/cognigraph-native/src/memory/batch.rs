@@ -22,7 +22,7 @@ impl NativeBackend {
 
         // Phase 1: validate every op and compute its final document. Unique
         // index deltas are computed in order against a batch shadow so an
-        // earlier op's freed value is usable by a later one (CG-86).
+        // earlier op's freed value is usable by a later one.
         let mut planned: Vec<(String, String, CollectionType, Effect)> = Vec::new();
         let mut deltas: Vec<(indexes::Entries, indexes::Entries)> = Vec::new();
         let mut shadow: indexes::Shadow = Default::default();

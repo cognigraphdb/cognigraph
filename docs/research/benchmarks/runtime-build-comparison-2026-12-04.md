@@ -98,5 +98,4 @@ Resident memory, MiB:
 - Each run lasts seconds. Memory growth and fragmentation over hours or
   days were not measured.
 - jemalloc and musl's allocator were not run on amd64.
-- Raw per-round output is kept with the working records of CG-282 and is
-  not published.
+- Raw per-round output is not published.

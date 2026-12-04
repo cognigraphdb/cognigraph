@@ -48,7 +48,7 @@ from a proxy.
 Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
 env; user/token commands accept usernames or raw user keys; exit code 0 on
 success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
-everything. For the offline CG-33 commands, see the [reference-repair procedure](reference-repair.md).
+everything. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md).
 
 ## ArangoDB dump import
 

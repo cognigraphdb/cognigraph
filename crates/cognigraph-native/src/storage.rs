@@ -17,9 +17,9 @@ const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
 const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
 const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
 const IDENTITY: TableDefinition<'_, &str, &str> = TableDefinition::new("identity");
-/// `"{collection}\0{index}"` -> JSON `IndexDef` (CG-86).
+/// `"{collection}\0{index}"` -> JSON `IndexDef`.
 pub(crate) const INDEXES: TableDefinition<'_, &str, &str> = TableDefinition::new("indexes");
-/// `"{collection}\0{index}\0{value key}"` -> document key (CG-86).
+/// `"{collection}\0{index}\0{value key}"` -> document key.
 pub(crate) const INDEX_ENTRIES: TableDefinition<'_, &str, &str> =
     TableDefinition::new("index_entries");
 
@@ -82,7 +82,7 @@ pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
 }
 
 /// Deepest accepted nesting of arrays and objects in a stored document, the
-/// document object itself counting as level 1 (CG-107).
+/// document object itself counting as level 1.
 ///
 /// Stored rows are read back with a JSON parser that stops at 128 nested
 /// containers. A deeper document could be written but never read again, and

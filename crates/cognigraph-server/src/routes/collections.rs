@@ -20,7 +20,7 @@ pub fn router() -> Router<AppState> {
         .route("/{name}/indexes/{index}", axum::routing::delete(drop_index))
 }
 
-/// A unique constraint declaration (CG-86). `unique` defaults to true on
+/// A unique constraint declaration. `unique` defaults to true on
 /// this route: it exists to declare constraints; non-unique declarations
 /// are recorded but not used for acceleration.
 #[derive(Deserialize)]

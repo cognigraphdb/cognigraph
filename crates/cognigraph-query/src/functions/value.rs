@@ -62,8 +62,7 @@ pub(super) fn fn_typename(args: &[Value]) -> Value {
 ///
 /// The null-defaulting CGQL had no way to express: without it, a numeric that
 /// may be missing (`spent_hours ?? 0`) forced callers to exclude those rows
-/// entirely, which silently changes the answer rather than the formatting
-/// (decision_cgql_v2_workload_gaps.md, D3).
+/// entirely, which silently changes the answer rather than the formatting.
 pub(super) fn fn_coalesce(args: &[Value]) -> Value {
     args.iter()
         .find(|value| !value.is_null())
@@ -85,8 +84,7 @@ fn identifier_of(value: &Value) -> Option<&str> {
 ///
 /// A heterogeneous edge collection (one edge collection pointing at two vertex
 /// collections) previously had no discriminator but `STARTS_WITH(e._to,
-/// "persons/")` — string surgery that breaks silently on a rename
-/// (decision_cgql_v2_workload_gaps.md, D4).
+/// "persons/")` — string surgery that breaks silently on a rename.
 pub(super) fn fn_is_same_collection(args: &[Value]) -> Value {
     let Some(expected) = args[0].as_str() else {
         return Value::Null;
