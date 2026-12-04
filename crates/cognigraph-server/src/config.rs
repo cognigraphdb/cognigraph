@@ -1,15 +1,38 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
+use cognigraph_cache::CacheConfig;
+use cognigraph_core::settings::{InvalidSettings, Settings};
+use cognigraph_native::{StorageMode, VectorMode};
+
 const DEFAULT_ARTIFACT_MAX_EVALUATION_BYTES: u64 = 1_073_741_824;
 pub(crate) const DEFAULT_ARTIFACT_MAX_CUSTODY_BYTES: u64 = 2_147_483_648;
+
+/// Exit status of a start refused for its configuration (`EX_CONFIG`), so a
+/// supervisor can tell it from a crash.
+const EXIT_CONFIGURATION: i32 = 78;
+
+/// `COGNIGRAPH_EMBEDDING_PROVIDER`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbeddingProvider {
+    None,
+    OpenAi,
+    Ollama,
+    Gemini,
+}
+
+/// `COGNIGRAPH_LOG_FORMAT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Text,
+    Json,
+}
 
 /// Server configuration loaded from environment variables.
 pub struct Config {
     /// Server listen address
     pub listen_addr: SocketAddr,
-    /// Embedding provider: "openai", "ollama", or "none"
-    pub embedding_provider: String,
+    pub embedding_provider: EmbeddingProvider,
     /// OpenAI API key (for openai provider)
     pub openai_api_key: Option<String>,
     /// OpenAI base URL override
@@ -19,20 +42,21 @@ pub struct Config {
     /// Ollama base URL override
     pub ollama_base_url: Option<String>,
     pub gemini_api_key: Option<String>,
-    /// Whether the query cache is enabled
-    pub cache_enabled: bool,
+    /// The semantic query cache (`COGNIGRAPH_QUERY_CACHE_*`), checked
+    /// whether or not it is enabled.
+    pub query_cache: CacheConfig,
     /// Storage path for the native backend; in-memory when unset.
     pub native_path: Option<String>,
-    /// Multi-tenant data directory (decision_multi_tenancy.md): when
+    /// Multi-tenant data directory: when
     /// set, each tenant gets its own store at `<dir>/<tenant>.redb` and
     /// the control store (auth + tenant records) lives at
     /// `<dir>/_control.redb`. Mutually exclusive with the single-store
     /// COGNIGRAPH_NATIVE_PATH.
     pub data_dir: Option<String>,
-    /// "embedded" (default) or "sidecar" — see docs/vector-sidecar-design.md.
-    pub vector_mode: String,
-    /// "resident" (default) or "paged" — see docs/redb-primary-design.md.
-    pub storage_mode: String,
+    /// Embedded (default) or sidecar — see docs/vector-sidecar-design.md.
+    pub vector_mode: VectorMode,
+    /// Resident (default) or paged — see docs/redb-primary-design.md.
+    pub storage_mode: StorageMode,
     /// Paged-mode document cache bound in bytes.
     pub cache_bytes: usize,
     /// Enables the read-write CGQL endpoint (POST /api/query).
@@ -56,7 +80,7 @@ pub struct Config {
     pub governance_root_public_key: Option<String>,
     /// Let snapshot import introduce unsigned M18 promotion evidence and
     /// decisions that the store does not hold. For a disaster restore of
-    /// pre-M19 history only; off by default (CG-113).
+    /// pre-M19 history only; off by default.
     #[cfg(feature = "enterprise")]
     pub allow_legacy_promotion_import: bool,
     /// External artifact consumption source: "disabled" (default) or
@@ -103,8 +127,7 @@ pub struct Config {
     pub rate_limit_per_minute: u32,
     /// Whole-request timeout in seconds.
     pub request_timeout_secs: u64,
-    /// "text" (default) or "json".
-    pub log_format: String,
+    pub log_format: LogFormat,
     /// Directory with the built console UI (ui/dist). When set, the
     /// server serves it with an SPA fallback: real files win, any other
     /// non-API path answers index.html so the console's path URLs
@@ -115,117 +138,143 @@ pub struct Config {
 impl Config {
     /// Load configuration from environment variables with sensible defaults.
     ///
-    /// Naming (decision_env_naming.md): every CogniGraph-owned knob is
+    /// Naming: every CogniGraph-owned knob is
     /// `COGNIGRAPH_*`; only ecosystem-standard third-party names stay bare
     /// (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL`,
     /// `RUST_LOG`). Legacy unprefixed names are NOT read — `warn_legacy_env`
     /// flags them at startup so a stale .env fails loudly, not silently.
-    pub fn from_env() -> Self {
+    ///
+    /// A value that is not recognised is an error naming its variable, never
+    /// the default.
+    pub fn from_env() -> Result<Self, InvalidSettings> {
         warn_legacy_env();
-        let host = env("COGNIGRAPH_HOST", "0.0.0.0");
-        let port = env("COGNIGRAPH_PORT", "3000");
-        let addr = format!("{host}:{port}");
-        let request_timeout_secs: u64 = env("COGNIGRAPH_REQUEST_TIMEOUT_SECS", "30")
-            .parse()
-            .unwrap_or(30);
+        Self::from_settings(Settings::from_env())
+    }
 
-        Self {
-            listen_addr: addr.parse().unwrap_or_else(|_| {
-                panic!("Invalid listen address: {addr}");
-            }),
-            embedding_provider: env("COGNIGRAPH_EMBEDDING_PROVIDER", "none"),
-            openai_api_key: env_opt("OPENAI_API_KEY"),
-            openai_base_url: env_opt("OPENAI_BASE_URL"),
-            embedding_model: env_opt("COGNIGRAPH_EMBEDDING_MODEL"),
-            ollama_base_url: env_opt("OLLAMA_BASE_URL"),
-            gemini_api_key: env_opt("GEMINI_API_KEY"),
-            cache_enabled: env("COGNIGRAPH_QUERY_CACHE_ENABLED", "false") == "true",
-            native_path: env_opt("COGNIGRAPH_NATIVE_PATH"),
-            data_dir: env_opt("COGNIGRAPH_DATA_DIR"),
-            vector_mode: env("COGNIGRAPH_VECTOR_MODE", "embedded"),
-            storage_mode: env("COGNIGRAPH_STORAGE_MODE", "resident"),
-            cache_bytes: env("COGNIGRAPH_CACHE_BYTES", "268435456")
-                .parse()
-                .unwrap_or(268_435_456),
-            cgql_mutations_enabled: env("COGNIGRAPH_CGQL_MUTATIONS_ENABLED", "false") == "true",
-            auth_enabled: env("COGNIGRAPH_AUTH_ENABLED", "false") == "true",
-            admin_password: env_opt("COGNIGRAPH_ADMIN_PASSWORD"),
-            host_admin_password: env_opt("COGNIGRAPH_HOST_ADMIN_PASSWORD"),
-            jwt_secret: env_opt("COGNIGRAPH_JWT_SECRET"),
-            jwt_ttl_secs: env("COGNIGRAPH_JWT_TTL_SECS", "3600")
-                .parse()
-                .unwrap_or(3600),
-            token_ttl_secs: env("COGNIGRAPH_TOKEN_TTL_SECS", "0").parse().unwrap_or(0),
-            governance_root_public_key: env_opt("COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY"),
+    pub(crate) fn from_settings(mut s: Settings<'_>) -> Result<Self, InvalidSettings> {
+        let host = s
+            .text("COGNIGRAPH_HOST")
+            .unwrap_or_else(|| "0.0.0.0".into());
+        let port: u16 = s.whole("COGNIGRAPH_PORT", 3000, 0);
+        let listen_addr = format!("{host}:{port}").parse().unwrap_or_else(|_| {
+            s.reject(
+                "COGNIGRAPH_HOST",
+                "must be an IP address, an IPv6 one in square brackets",
+            );
+            SocketAddr::from(([0, 0, 0, 0], port))
+        });
+        // A timeout of zero would answer 408 to every request.
+        let request_timeout_secs: u64 = s.whole("COGNIGRAPH_REQUEST_TIMEOUT_SECS", 30, 1);
+
+        let config = Self {
+            listen_addr,
+            embedding_provider: s.choice(
+                "COGNIGRAPH_EMBEDDING_PROVIDER",
+                EmbeddingProvider::None,
+                &[
+                    ("none", EmbeddingProvider::None),
+                    ("openai", EmbeddingProvider::OpenAi),
+                    ("ollama", EmbeddingProvider::Ollama),
+                    ("gemini", EmbeddingProvider::Gemini),
+                ],
+            ),
+            openai_api_key: s.text("OPENAI_API_KEY"),
+            openai_base_url: s.text("OPENAI_BASE_URL"),
+            embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
+            ollama_base_url: s.text("OLLAMA_BASE_URL"),
+            gemini_api_key: s.text("GEMINI_API_KEY"),
+            query_cache: CacheConfig::from_settings(&mut s),
+            native_path: s.text("COGNIGRAPH_NATIVE_PATH"),
+            data_dir: s.text("COGNIGRAPH_DATA_DIR"),
+            vector_mode: s.choice(
+                "COGNIGRAPH_VECTOR_MODE",
+                VectorMode::Embedded,
+                &[
+                    ("embedded", VectorMode::Embedded),
+                    ("sidecar", VectorMode::Sidecar),
+                ],
+            ),
+            storage_mode: s.choice(
+                "COGNIGRAPH_STORAGE_MODE",
+                StorageMode::Resident,
+                &[
+                    ("resident", StorageMode::Resident),
+                    ("paged", StorageMode::Paged),
+                ],
+            ),
+            cache_bytes: s.whole("COGNIGRAPH_CACHE_BYTES", 268_435_456, 0),
+            cgql_mutations_enabled: s.flag("COGNIGRAPH_CGQL_MUTATIONS_ENABLED", false),
+            auth_enabled: s.flag("COGNIGRAPH_AUTH_ENABLED", false),
+            admin_password: s.text("COGNIGRAPH_ADMIN_PASSWORD"),
+            host_admin_password: s.text("COGNIGRAPH_HOST_ADMIN_PASSWORD"),
+            jwt_secret: s.text("COGNIGRAPH_JWT_SECRET"),
+            // A session that lasts zero seconds is expired when it is issued.
+            jwt_ttl_secs: s.whole("COGNIGRAPH_JWT_TTL_SECS", 3600, 1),
+            token_ttl_secs: s.whole("COGNIGRAPH_TOKEN_TTL_SECS", 0, 0),
+            governance_root_public_key: s.text("COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY"),
             #[cfg(feature = "enterprise")]
-            allow_legacy_promotion_import: env("COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT", "false")
-                == "true",
-            artifact_source: env("COGNIGRAPH_ARTIFACT_SOURCE", "disabled"),
-            artifact_cas_root: env_opt("COGNIGRAPH_ARTIFACT_CAS_ROOT"),
-            artifact_max_evaluation_bytes: env(
+            allow_legacy_promotion_import: s
+                .flag("COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT", false),
+            artifact_source: s
+                .choice(
+                    "COGNIGRAPH_ARTIFACT_SOURCE",
+                    "disabled",
+                    &[("disabled", "disabled"), ("local-cas", "local-cas")],
+                )
+                .to_owned(),
+            artifact_cas_root: s.text("COGNIGRAPH_ARTIFACT_CAS_ROOT"),
+            artifact_max_evaluation_bytes: s.whole(
                 "COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES",
-                &DEFAULT_ARTIFACT_MAX_EVALUATION_BYTES.to_string(),
-            )
-            .parse()
-            .unwrap_or_else(|_| {
-                panic!("COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES must be a positive integer")
-            }),
-            artifact_max_custody_bytes: env(
+                DEFAULT_ARTIFACT_MAX_EVALUATION_BYTES,
+                1,
+            ),
+            artifact_max_custody_bytes: s.whole(
                 "COGNIGRAPH_ARTIFACT_MAX_CUSTODY_BYTES",
-                &DEFAULT_ARTIFACT_MAX_CUSTODY_BYTES.to_string(),
-            )
-            .parse()
-            .unwrap_or_else(|_| {
-                panic!("COGNIGRAPH_ARTIFACT_MAX_CUSTODY_BYTES must be a positive integer")
-            }),
-            #[cfg(feature = "enterprise")]
-            job_ingest_batch_size: env("COGNIGRAPH_JOB_INGEST_BATCH_SIZE", "25")
-                .parse()
-                .unwrap_or(25),
-            #[cfg(feature = "enterprise")]
-            job_max_active_total: env("COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL", "1000")
-                .parse()
-                .unwrap_or(1_000),
-            #[cfg(feature = "enterprise")]
-            job_max_active_per_tenant: env("COGNIGRAPH_JOB_MAX_ACTIVE_PER_TENANT", "100")
-                .parse()
-                .unwrap_or(100),
-            #[cfg(feature = "enterprise")]
-            job_retention_secs: env("COGNIGRAPH_JOB_RETENTION_SECS", "2592000")
-                .parse()
-                .unwrap_or(2_592_000),
-            #[cfg(feature = "enterprise")]
-            job_archive_batch_size: env("COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE", "100")
-                .parse()
-                .unwrap_or(100),
-            cgql_max_source_rows: env("COGNIGRAPH_CGQL_MAX_SOURCE_ROWS", "0")
-                .parse()
-                .unwrap_or(0),
-            cgql_time_budget_ms: cgql_time_budget_ms(
-                env_opt("COGNIGRAPH_CGQL_TIME_BUDGET_MS").as_deref(),
-                request_timeout_secs,
+                DEFAULT_ARTIFACT_MAX_CUSTODY_BYTES,
+                1,
             ),
-            cgql_max_intermediate_rows: cgql_limit(
-                env_opt("COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS").as_deref(),
+            // The job manager raises a zero to one; refuse it here so the
+            // setting never means something other than what was written.
+            #[cfg(feature = "enterprise")]
+            job_ingest_batch_size: s.whole("COGNIGRAPH_JOB_INGEST_BATCH_SIZE", 25, 1),
+            #[cfg(feature = "enterprise")]
+            job_max_active_total: s.whole("COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL", 1_000, 1),
+            #[cfg(feature = "enterprise")]
+            job_max_active_per_tenant: s.whole("COGNIGRAPH_JOB_MAX_ACTIVE_PER_TENANT", 100, 1),
+            #[cfg(feature = "enterprise")]
+            job_retention_secs: s.whole("COGNIGRAPH_JOB_RETENTION_SECS", 2_592_000, 0),
+            #[cfg(feature = "enterprise")]
+            job_archive_batch_size: s.whole("COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE", 100, 1),
+            cgql_max_source_rows: s.whole("COGNIGRAPH_CGQL_MAX_SOURCE_ROWS", 0, 0),
+            cgql_time_budget_ms: s
+                .optional_whole("COGNIGRAPH_CGQL_TIME_BUDGET_MS", 0)
+                .unwrap_or_else(|| default_cgql_time_budget_ms(request_timeout_secs)),
+            cgql_max_intermediate_rows: s.whole(
+                "COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS",
                 cognigraph_query::DEFAULT_MAX_INTERMEDIATE_ROWS,
+                0,
             ),
-            cgql_max_memory_bytes: cgql_limit(
-                env_opt("COGNIGRAPH_CGQL_MAX_MEMORY_BYTES").as_deref(),
+            cgql_max_memory_bytes: s.whole(
+                "COGNIGRAPH_CGQL_MAX_MEMORY_BYTES",
                 cognigraph_query::DEFAULT_MAX_MEMORY_BYTES,
+                0,
             ),
-            cgql_max_concurrent_queries: crate::cgql_runner::concurrency(
-                env_opt("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES").as_deref(),
-            ),
-            lua_instruction_limit: env("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", "0")
-                .parse()
-                .unwrap_or(0),
-            rate_limit_per_minute: env("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", "0")
-                .parse()
-                .unwrap_or(0),
+            // There is no unlimited, so zero is refused, not read as one.
+            cgql_max_concurrent_queries: s
+                .optional_whole("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES", 1)
+                .unwrap_or_else(crate::cgql_runner::default_concurrency),
+            lua_instruction_limit: s.whole("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", 0, 0),
+            rate_limit_per_minute: s.whole("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", 0, 0),
             request_timeout_secs,
-            log_format: env("COGNIGRAPH_LOG_FORMAT", "text"),
-            ui_dist: env_opt("COGNIGRAPH_UI_DIST"),
-        }
+            log_format: s.choice(
+                "COGNIGRAPH_LOG_FORMAT",
+                LogFormat::Text,
+                &[("text", LogFormat::Text), ("json", LogFormat::Json)],
+            ),
+            ui_dist: s.text("COGNIGRAPH_UI_DIST"),
+        };
+        s.finish()?;
+        Ok(config)
     }
 
     /// Reject bootstrap settings that would create credentials with no
@@ -362,30 +411,22 @@ impl Config {
     }
 }
 
-/// The CGQL time budget: an explicit value wins (0 = unlimited); unset or
-/// unparsable, it is nine tenths of the whole-request timeout. The request
-/// timeout cancels a query that is still running (CG-197), but answers 408
-/// with no body; the margin lets the query's own typed refusal arrive first.
-fn cgql_time_budget_ms(configured: Option<&str>, request_timeout_secs: u64) -> u64 {
-    configured
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or_else(|| request_timeout_secs.saturating_mul(900))
+/// The CGQL time budget when none is set: nine tenths of the whole-request
+/// timeout. The request timeout cancels a query that is still running,
+/// but answers 408 with no body; the margin lets the query's own
+/// typed refusal arrive first.
+fn default_cgql_time_budget_ms(request_timeout_secs: u64) -> u64 {
+    request_timeout_secs.saturating_mul(900)
 }
 
-/// A CGQL limit with a finite default: an explicit value wins (0 =
-/// unlimited); unset or unparsable, it is `default`.
-fn cgql_limit(configured: Option<&str>, default: u64) -> u64 {
-    configured
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(default)
-}
-
-fn env(key: &str, default: &str) -> String {
-    std::env::var(key).unwrap_or_else(|_| default.to_string())
-}
-
-fn env_opt(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.is_empty())
+/// Report a refused configuration on stderr and stop. `eprintln!` because
+/// the log format is itself a setting, so no subscriber exists yet.
+pub(crate) fn refuse(problems: &str) -> ! {
+    eprintln!("Invalid CogniGraph configuration; the server did not start:");
+    for line in problems.lines() {
+        eprintln!("  {line}");
+    }
+    std::process::exit(EXIT_CONFIGURATION)
 }
 
 #[cfg(test)]
@@ -393,35 +434,9 @@ fn env_opt(key: &str) -> Option<String> {
 mod cgql_budget_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::{validate_artifact_config, validate_bootstrap_access};
+#[path = "config_settings_tests.rs"]
+mod settings_tests;
 
-    #[test]
-    fn bootstrap_passwords_require_enabled_auth_and_jwt_login() {
-        assert!(validate_bootstrap_access(true, false, false).is_ok());
-        assert!(validate_bootstrap_access(true, true, true).is_ok());
-        assert!(validate_bootstrap_access(false, true, true).is_err());
-        assert!(validate_bootstrap_access(true, true, false).is_err());
-    }
-
-    #[test]
-    fn artifact_source_is_disabled_by_contract_without_a_cas_root() {
-        assert!(validate_artifact_config("disabled", None, 1, 1).is_ok());
-    }
-
-    #[test]
-    fn local_artifact_cas_requires_an_absolute_root_and_positive_budget() {
-        assert!(validate_artifact_config("local-cas", Some("/srv/cognigraph-cas"), 1, 1).is_ok());
-        assert!(validate_artifact_config("local-cas", None, 1, 1).is_err());
-        assert!(validate_artifact_config("local-cas", Some("relative/cas"), 1, 1).is_err());
-        assert!(validate_artifact_config("local-cas", Some("/srv/cognigraph-cas"), 0, 1).is_err());
-        assert!(validate_artifact_config("remote", None, 1, 1).is_err());
-    }
-
-    #[test]
-    fn custody_plan_budget_is_positive_and_independent_of_runtime_cas_mode() {
-        assert!(validate_artifact_config("disabled", None, 1, 2).is_ok());
-        assert!(validate_artifact_config("disabled", None, 1, 0).is_err());
-        assert!(validate_artifact_config("local-cas", Some("/srv/cognigraph-cas"), 1, 2).is_ok());
-    }
-}
+#[cfg(test)]
+#[path = "config_validation_tests.rs"]
+mod validation_tests;

@@ -1,7 +1,7 @@
 //! RFC 3339 timestamps in the exact form CogniGraph has always stored.
 //!
 //! Stored `created_at`/`updated_at` values and CGQL date results use one
-//! layout, fixed before the move from `chrono` to `time` (CG-200):
+//! layout, fixed before the move from `chrono` to `time`:
 //! `YYYY-MM-DDTHH:MM:SS`, then a fraction of exactly 3, 6 or 9 digits when the
 //! nanoseconds are not zero (the shortest of those that is exact), then the
 //! offset as `±HH:MM` (UTC is `+00:00`, never `Z`). A year outside 0..=9999

@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import tomllib
 
+import changelog
+
 
 def run(gate, filename, remote, stdin, head):
     path = Path(filename)
@@ -46,8 +48,7 @@ def run(gate, filename, remote, stdin, head):
     lock = tomllib.loads((gate.ROOT / 'Cargo.lock').read_text())
     packages = [p for p in lock['package'] if p['name'].startswith('cognigraph') and 'source' not in p]
     gate.require(packages and all(p['version'] == expected for p in packages), 'Refresh Cargo.lock versions')
-    gate.require(any(f'- Status: v{expected}' in p.read_text()
-                     for p in (gate.ROOT / 'docs/changelog').glob('*.md')), 'Missing initial release record')
+    gate.require(changelog.has_version(gate.ROOT, expected), 'Missing initial release record in CHANGELOG.md')
     for suite in ('ci', 'docker'):
         gate.verify.run(suite)
     gate.clean()

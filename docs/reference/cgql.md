@@ -225,7 +225,7 @@ check and before any storage access, including inside `LET` subqueries, so
 an invalid value never starts a scan. Expressions (`@n + 1`, `-@n`,
 `d.count`) are not operands. Plain `EXPLAIN` shows the bind names
 (`LIMIT @offset, @count`); pushdown behaves as for literals with the resolved
-values. See the [decision record](../decisions/decision_limit_bind_variables.md).
+values.
 
 ## Return
 
@@ -284,12 +284,11 @@ describes the validator's internal form, not a ban on supported expression
 syntax. Both `POST /api/query` and the read-only `POST /api/search/query`
 return 400 for parse/validation failures, including EXPLAIN and EXPLAIN ANALYZE.
 Their error bodies retain the same diagnostic with a `Validation error:` prefix.
-This response-mapping correction is recorded in [CG-38](../issues/CG-38.md).
 
 Nested read subqueries are supported up to the depth limit below. Generated
 `$sqN` bindings are unique across the complete parsed query, including nested
 and sibling bodies; numbering is deterministic for each parse. The former
-collision defect is resolved in [CG-37](../issues/CG-37.md), with the
+collision defect is resolved, with the
 [original reproducer](../../crates/cognigraph-query/tests/corpus/exec/sq_nested_binding_collision.cgql)
 and [correlated explicit-LET example](../../crates/cognigraph-query/tests/corpus/exec/sq_nested_correlated.cgql)
 now in the execution corpus. User-variable shadowing remains invalid.
@@ -453,7 +452,7 @@ or partial result rows. Public HTTP query routes and uncaught Lua
 connection failures, and 500 for other backend execution failures. A Lua
 script may catch the error with `pcall` and handle it; ordinary script error
 text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
-inert. See [CG-16 verification](../issues/document-errors-2026-09-08.md).
+inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
 
@@ -508,8 +507,7 @@ mapping (`UPPER("straße")` is `"STRASSE"`).
   when canonical text comparison is intended. Do not normalize opaque handles
   to choose a target. This supersedes implicit literal/write normalization;
   existing data is not migrated. Construction evidence still uses its explicit
-  NFC boundary before hashes and byte spans. See the
-  [CG-33 decision and compatibility notes](../decisions/decision_exact_reference_identity.md).
+  NFC boundary before hashes and byte spans.
 
 ## Null Semantics
 
@@ -651,16 +649,34 @@ with a parse error and HTTP 400.
 |---|---|---|
 | Length | 262,144 bytes | The query text. Bind-variable values are separate. |
 | Nesting | 32 | Open `(`, `[` and `{`, plus the `?` of each unfinished conditional and each prefix `NOT` or `-` in a row. |
-| Depth | 256 | Nesting, plus the binary operators chained at each open bracket (`+ - * /`, comparisons, `AND`, `OR`, `IN`). |
+| Depth | 256 | Nesting, plus the binary operators (`+ - * /`, comparisons, `AND`, `OR`, `IN`) and the field accesses chained at each level. |
 
 A comma or a clause keyword ends a chain, so wide queries are fine: a
 5,000-element array literal, hundreds of `LET` clauses or a 500-field object
-do not count as deep. A long `a == 1 OR a == 2 OR …` chain does; pass the
-values as a bind variable and test them with `IN`.
+do not count as deep. The same holds inside a subquery: each of its clauses
+is counted on its own, and the subquery as a whole is one operand of the
+expression it stands in. A long `a == 1 OR a == 2 OR …` chain does count;
+pass the values as a bind variable and test them with `IN`.
+
+A clause keyword is also a valid name. Where an operand is expected it is
+read as one: in `LET insert = 1 RETURN insert + insert`, neither `insert`
+after `RETURN` starts a clause or ends the chain.
+
+A path such as `d.address.city` is one step however many names it has. A
+field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
+level each.
+
+### Value nesting
+
+A query reads no value nested deeper than 256 arrays and objects (`1` is 0,
+`[1]` is 1). The check runs when a variable, a bind variable or a
+`DOCUMENT()` result is read, so it covers values the query built in earlier
+clauses as well as values passed in. The query fails with HTTP 400 and
+"value nesting exceeds the limit of 256". Reading a shallow field of a
+deeper value is fine. Stored documents nest at most 100 levels.
 
 The limits exist because the parser and every later pass recurse over the
-expression tree. They are sized from measured stack use, with the reasoning
-in the [decision record](../decisions/decision_cgql_text_limits.md).
+expression tree and over values. They are sized from measured stack use.
 
 ## Parse Errors
 
@@ -756,7 +772,7 @@ no opaque query passthrough.
 ## Mutations
 
 Unique constraints declared on a document collection
-(`POST /api/collections/{name}/indexes`, CG-86) apply to `INSERT`, `UPDATE`,
+(`POST /api/collections/{name}/indexes`) apply to `INSERT`, `UPDATE`,
 `REPLACE` and `UPSERT`: a violating statement fails with a conflict that the
 HTTP routes return as 409 with `code: "unique_violation"`, and a duplicate
 `_key` is likewise 409. Atomicity of a multi-row mutation is still per
@@ -807,7 +823,7 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   compute the value in the body and reference its variable instead. Subqueries
   contain only reads; no mutation can occur inside them. The dynamic-read
   restriction below still applies throughout the enclosing mutation.
-- **Dynamic backend reads are rejected before execution (CG-7).** A mutation
+- **Dynamic backend reads are rejected before execution.** A mutation
   query cannot contain `DOCUMENT()` or a traversal start that references a row
   variable. The restriction covers its source, filters, LETs, nested read
   subqueries, selectors, payloads, UPSERT branches, and `OLD`/`NEW` return
@@ -827,7 +843,7 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 
 ## v2: Multiple FOR, positional semantics, subqueries (2026-07-04)
 
-Approved design: [CGQL v2](../decisions/decision_cgql_v2.md). The iteration
+The iteration
 model follows AQL conventions; the CGQL rules below and its fixed corpus define
 the implemented contract. No external database is needed to execute or test it.
 
@@ -880,7 +896,7 @@ Expression-position subqueries are lowered to this LET form as described
 are listed there. Subqueries contain no mutations and nesting depth is at most
 4. `VECTOR_SEARCH` is restricted to the outermost first FOR. In read queries,
 a traversal may appear inside a subquery and start from the enclosing row;
-mutation queries retain the [CG-7 dynamic-read restrictions](#mutations).
+mutation queries retain the [dynamic-read restrictions](#mutations).
 
 Budgets: `max_source_rows` counts all materialized source rows — scans,
 array expansions, and each correlated re-execution — against one shared
@@ -1005,7 +1021,7 @@ also shrinks budget pressure.
 CGQL v2 (2026-07-04) added multiple `FOR` (joins, array iteration), LET subqueries,
 and positional body semantics. The approved July 21 amendment added
 [expression-position subqueries](#subqueries-in-expression-position) through
-desugaring. See the [decision and current contract](../decisions/decision_cgql_v2.md).
+desugaring.
 Still unsupported:
 
 - JOIN/OUTER keywords (nested FOR + FILTER is the join syntax)
@@ -1013,7 +1029,7 @@ Still unsupported:
 - inline subqueries in a `COLLECT … INTO` projection or mutation selector/payload
   (precompute with a body `LET` instead)
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal
-  reads anywhere in a mutation query (CG-7)
+  reads anywhere in a mutation query
 - mutations driven by more than one FOR
 - cost-based join reordering / hash joins
 - graph named views

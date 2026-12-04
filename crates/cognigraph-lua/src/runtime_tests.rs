@@ -35,7 +35,7 @@ fn loaded_names(lua: &Lua, registry_table: &str) -> Vec<String> {
     names
 }
 
-/// CG-104: the registry is what `module()` and `require()` consult, so it must
+/// The registry is what `module()` and `require()` consult, so it must
 /// hold nothing but the libraries a script is allowed to use.
 #[test]
 fn registry_keeps_only_the_allowed_libraries() {
@@ -48,7 +48,7 @@ fn registry_keeps_only_the_allowed_libraries() {
 }
 
 /// A state built the old way (everything loaded, globals hidden) must be
-/// refused, so a future change to the library set cannot reopen CG-104.
+/// refused, so a future change to the library set cannot reopen the escape.
 #[test]
 fn verification_rejects_hidden_but_loaded_libraries() {
     let lua = Lua::new();

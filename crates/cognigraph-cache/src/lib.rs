@@ -11,6 +11,6 @@ pub use persistent::PersistentCache;
 pub use similarity::cosine_similarity;
 pub use traits::QueryCache;
 pub use types::{
-    CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapshot, SearchMode, cache_weight,
-    rank_decay,
+    CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapshot, CacheStore, SearchMode,
+    cache_weight, rank_decay,
 };

@@ -1,4 +1,4 @@
-//! CG-109: caller-supplied result counts are capped on every search route.
+//! Caller-supplied result counts are capped on every search route.
 
 use axum::Json;
 use axum::extract::State;
@@ -122,7 +122,7 @@ async fn every_other_search_route_caps_its_counts_first() {
     }
 }
 
-/// CG-110: the graph-augmented route caps traversal depth before it embeds.
+/// The graph-augmented route caps traversal depth before it embeds.
 #[tokio::test]
 async fn graph_augmented_search_caps_traversal_depth() {
     let state = state().await;

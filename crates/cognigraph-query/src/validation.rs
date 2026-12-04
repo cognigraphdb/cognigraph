@@ -54,7 +54,7 @@ pub enum ValidationError {
     LimitTooLarge { count: u64, max: u64 },
 
     /// A bound LIMIT operand resolved to something other than a non-negative
-    /// integer JSON number (raised before execution, CG-85).
+    /// integer JSON number (raised before execution).
     #[error("LIMIT {role} bind variable `@{name}` must be a non-negative integer")]
     LimitBindNotInteger { role: String, name: String },
 
@@ -99,7 +99,7 @@ pub enum ValidationError {
     AnalyzeMutation,
 }
 
-/// Decision 3 (decision_cgql_v2.md): a fixed nesting cap keeps budget
+/// Decision 3: a fixed nesting cap keeps budget
 /// analysis and planning bounded.
 const MAX_SUBQUERY_DEPTH: usize = 4;
 

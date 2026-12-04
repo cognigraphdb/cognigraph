@@ -264,7 +264,7 @@ pub(super) fn build_limit_clause(pair: Pair<'_, Rule>) -> Result<LimitClause, Pa
     }
 }
 
-/// A `limit_value`: an unsigned literal or a bind variable (CG-85).
+/// A `limit_value`: an unsigned literal or a bind variable.
 fn build_limit_value(pair: Pair<'_, Rule>) -> Result<LimitValue, ParseError> {
     let inner = pair
         .into_inner()

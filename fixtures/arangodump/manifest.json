@@ -1,6 +1,5 @@
 {
   "schema": "cognigraph-arangodump-fixtures-v1",
-  "issue": "CG-64",
   "sources": {
     "3.11": {
       "image": "arangodb:3.11.14",

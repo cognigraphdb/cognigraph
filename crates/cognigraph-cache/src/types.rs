@@ -2,7 +2,27 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use cognigraph_core::SearchHit;
+use cognigraph_core::settings::Settings;
 use serde::{Deserialize, Serialize};
+
+/// Where the cache keeps query embeddings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CacheStore {
+    /// In memory; nothing survives a restart.
+    #[default]
+    Memory,
+    /// A redb file at `CacheConfig::path`, so embeddings survive a restart.
+    Persistent,
+}
+
+impl std::fmt::Display for CacheStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Memory => "memory",
+            Self::Persistent => "persistent",
+        })
+    }
+}
 
 /// Cache backend configuration, loaded from environment variables.
 #[derive(Debug, Clone)]
@@ -19,38 +39,58 @@ pub struct CacheConfig {
     /// Similarity at or above which cached results are returned directly
     /// without running a fresh search (the "fast path").
     pub strong_threshold: f64,
-    /// Cache backend type: "memory" (default) or "persistent" (redb-backed
-    /// embedding store; requires `path`).
-    pub backend: String,
+    /// Embedding store: in memory (default) or persistent (requires `path`).
+    pub backend: CacheStore,
     /// Store file for the persistent backend.
     pub path: Option<String>,
 }
 
 impl CacheConfig {
-    /// Load cache configuration from environment variables with defaults.
-    /// `COGNIGRAPH_QUERY_CACHE_*` — "query cache" distinguishes this
-    /// (semantic result cache) from the native backend's paged document
-    /// cache (`COGNIGRAPH_CACHE_BYTES`). See decision_env_naming.md.
-    pub fn from_env() -> Self {
-        Self {
-            enabled: env("COGNIGRAPH_QUERY_CACHE_ENABLED", "false") == "true",
-            ttl_secs: env("COGNIGRAPH_QUERY_CACHE_TTL_SECS", "900")
-                .parse()
-                .unwrap_or(900),
-            max_entries: env("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "1000")
-                .parse()
-                .unwrap_or(1000),
-            similarity_floor: env("COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR", "0.7")
-                .parse()
-                .unwrap_or(0.7),
-            strong_threshold: env("COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD", "0.97")
-                .parse()
-                .unwrap_or(0.97),
-            backend: env("COGNIGRAPH_QUERY_CACHE_BACKEND", "memory"),
-            path: std::env::var("COGNIGRAPH_QUERY_CACHE_PATH")
-                .ok()
-                .filter(|v| !v.is_empty()),
+    /// Read the `COGNIGRAPH_QUERY_CACHE_*` settings. "Query cache"
+    /// distinguishes this (semantic result cache) from the native backend's
+    /// paged document cache (`COGNIGRAPH_CACHE_BYTES`).
+    ///
+    /// Every setting is read and checked whether or not the cache is
+    /// enabled, and a value that is not recognised or is out of range is
+    /// recorded in `settings`, which then refuses the start.
+    pub fn from_settings(settings: &mut Settings<'_>) -> Self {
+        let defaults = Self::default();
+        let config = Self {
+            enabled: settings.flag("COGNIGRAPH_QUERY_CACHE_ENABLED", defaults.enabled),
+            // A lifetime of zero expires every entry at once, and a cache
+            // of zero entries holds nothing: both are a disabled cache that
+            // still reports itself enabled.
+            ttl_secs: settings.whole("COGNIGRAPH_QUERY_CACHE_TTL_SECS", defaults.ttl_secs, 1),
+            max_entries: settings.whole(
+                "COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES",
+                defaults.max_entries,
+                1,
+            ),
+            similarity_floor: settings.fraction(
+                "COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR",
+                defaults.similarity_floor,
+            ),
+            strong_threshold: settings.fraction(
+                "COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD",
+                defaults.strong_threshold,
+            ),
+            backend: settings.choice(
+                "COGNIGRAPH_QUERY_CACHE_BACKEND",
+                defaults.backend,
+                &[
+                    ("memory", CacheStore::Memory),
+                    ("persistent", CacheStore::Persistent),
+                ],
+            ),
+            path: settings.text("COGNIGRAPH_QUERY_CACHE_PATH"),
+        };
+        if config.backend == CacheStore::Persistent && config.path.is_none() {
+            settings.reject(
+                "COGNIGRAPH_QUERY_CACHE_PATH",
+                "is required when COGNIGRAPH_QUERY_CACHE_BACKEND=persistent",
+            );
         }
+        config
     }
 
     pub fn ttl(&self) -> Duration {
@@ -66,14 +106,10 @@ impl Default for CacheConfig {
             max_entries: 1000,
             similarity_floor: 0.7,
             strong_threshold: 0.97,
-            backend: "memory".into(),
+            backend: CacheStore::Memory,
             path: None,
         }
     }
-}
-
-fn env(key: &str, default: &str) -> String {
-    std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
 /// Identifies which search mode produced the cached results.
@@ -239,6 +275,10 @@ pub fn cache_weight(similarity: f64, floor: f64) -> f64 {
 pub fn rank_decay(rank: usize) -> f64 {
     1.0 / (1.0 + rank as f64 * 0.15)
 }
+
+#[cfg(test)]
+#[path = "types_config_tests.rs"]
+mod config_tests;
 
 #[cfg(test)]
 mod tests {

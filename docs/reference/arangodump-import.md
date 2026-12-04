@@ -1,9 +1,7 @@
 # ArangoDB dump import contract
 
-- Status: contract frozen 2026-09-23 ([CG-64](../issues/CG-64.md)); implemented in
-  v2.7.31 by `cognigraph import --from-arangodump` ([CG-66](../issues/CG-66.md)).
-- Decisions: [dump import contract](../decisions/decision_arangodump_import_contract.md),
-  [importer](../decisions/decision_arangodump_importer.md)
+- Status: contract frozen 2026-09-23; implemented in
+  v2.7.31 by `cognigraph import --from-arangodump`.
 - Executable form: [`scripts/arangodump_reader.py`](../../scripts/arangodump_reader.py),
   qualified against the [fixtures](../../fixtures/arangodump/README.md) by
   `python3 scripts/check-arangodump-fixtures.py`
@@ -107,8 +105,7 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
   Edges into a collection that itself failed are not reported again.
 - **Unique indexes.** A unique `persistent`, `hash` or `skiplist` index on
   plain field paths of a document collection becomes an enforced CogniGraph
-  unique constraint with the same fields and `sparse` flag
-  ([unique constraints](../decisions/decision_unique_indexes.md)); the data is
+  unique constraint with the same fields and `sparse` flag; the data is
   checked against it first (`unique_violation`). A constraint keeps the
   ArangoDB index name. Unique indexes on edge collections are reported
   `edge_unique_unsupported`.

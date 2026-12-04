@@ -11,7 +11,7 @@ pub(super) struct ProposeRequest {
     pub(super) gaps: Option<Vec<String>>,
     /// Inline eval spec for the gap measurement (as on /evaluate).
     pub(super) eval: Option<EvalSpec>,
-    /// Side views as the gap source (CG-88); excludes `gaps` and `eval`.
+    /// Side views as the gap source; excludes `gaps` and `eval`.
     pub(super) side_views: Option<SideViewSelection>,
 }
 pub(super) async fn propose(

@@ -1,4 +1,4 @@
-//! CG-106: a mutation key may be a plain key or a full id of the mutation's
+//! A mutation key may be a plain key or a full id of the mutation's
 //! own collection, never an id of another collection.
 
 use std::collections::HashMap;

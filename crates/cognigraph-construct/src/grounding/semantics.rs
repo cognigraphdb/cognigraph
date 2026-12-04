@@ -5,8 +5,7 @@ use super::*;
 /// Revision of the relation-semantics signal set, stamped on every stored
 /// verdict so a consumer can tell which detector produced it (and re-run when
 /// it moves). The detector is advisory and expected to evolve; the governed
-/// fact record deliberately does not carry it
-/// (decision_pilot_clinical_graph.md, D2).
+/// fact record deliberately does not carry it.
 pub const SEMANTICS_REV: &str = "semantics-v1";
 
 /// Words carrying no relation meaning, so their absence says nothing.
@@ -100,8 +99,8 @@ pub(super) fn relation_vocabulary_absent(relation: &str, sentence_cf: &str) -> b
 /// sentence — it never needs the rule, so grounding, ingest and the advisor all
 /// share this one implementation.
 ///
-/// Every signal was chosen by measurement before shipping
-/// (decision_pilot_clinical_graph.md, D2): designed against 200 judged facts
+/// Every signal was chosen by measurement before shipping:
+/// designed against 200 judged facts
 /// from one ontology and confirmed on 200 from a second, independent one.
 /// Candidates that looked good on the design set and did NOT survive the
 /// holdout were dropped — notably "source absent from the sentence", which is

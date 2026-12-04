@@ -1,4 +1,4 @@
-/** A scripted `fetch` that records every request (CG-84 unit tests). */
+/** A scripted `fetch` that records every request (unit tests). */
 
 export interface Recorded {
   method: string;

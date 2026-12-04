@@ -4,8 +4,8 @@ Deploys one CogniGraph server (Native backend) as a StatefulSet with a
 persistent volume. This is the Community tier: single node, single tenant,
 under the [Functional Source License](../../../LICENSE). The default image
 excludes Enterprise Components. `replicaCount`
-other than 1 is refused at render time; read replicas and clustering are
-described in the [read-replica design note](../../../docs/architecture/design-notes/read-replicas.md).
+other than 1 is refused at render time; this chart does not run read
+replicas or a cluster.
 
 ## Install
 
@@ -50,6 +50,18 @@ For datasets larger than memory set `storage.mode=paged` and
 `resources.limits.memory` together. The volume holds `cognigraph.redb` plus
 rebuildable `*.sidecar` and `*.tantivy/` derivatives; budget roughly 2× the
 raw JSON size.
+
+## Values the server reads
+
+The server refuses a setting it cannot read
+([configuration guide](../../../docs/operations/configuration.md#how-values-are-read)),
+and the chart refuses the same values at render time. Numbers such as
+`server.cgql.maxSourceRows` and `storage.cacheBytes` must be non-negative
+whole numbers; they are rendered in plain digits, never as `1e+06`. The
+switches `auth.enabled`, `server.cgql.mutationsEnabled` and
+`server.queryCache.enabled` must be YAML booleans: with `--set-string`, or
+quoted in a values file, the render fails. Variables passed through
+`extraEnv` are not checked by the chart; the server checks them at startup.
 
 ## Upgrades
 

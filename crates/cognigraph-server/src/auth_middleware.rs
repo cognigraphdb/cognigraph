@@ -47,7 +47,7 @@ pub async fn identify(
 /// A rejection issued after the caller is known (wrong scope, suspended
 /// tenant, stale identity) belongs to that caller's tenant. Without the tag
 /// the metrics layer recorded it as untenanted, and the error log showed its
-/// method, path and message to every tenant's admin (CG-108).
+/// method, path and message to every tenant's admin.
 async fn admit(
     state: AppState,
     policy: Option<ScopePolicy>,
@@ -134,7 +134,7 @@ async fn admit_caller(
             ))));
         }
     }
-    // Tenant gate (decision_multi_tenancy.md, D2): resolved BEFORE any
+    // Tenant gate: resolved BEFORE any
     // route logic. The implicit default tenant passes unless a record
     // suspends it; any other tenant needs an ACTIVE record.
     if user.role != Role::HostAdmin {

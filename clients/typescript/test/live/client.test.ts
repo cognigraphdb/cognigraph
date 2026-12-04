@@ -1,4 +1,4 @@
-/** CG-84: the client against a real server over real HTTP. */
+/** The client against a real server over real HTTP. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import {

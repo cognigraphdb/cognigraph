@@ -29,12 +29,12 @@ Use this workflow for changes under `crates/cognigraph-query/` and CGQL-facing d
    - `crates/cognigraph-query/src/`
    - `crates/cognigraph-query/tests/`
    - `docs/reference/cgql.md`
-   - `docs/implementation-plan.md`
+   - `docs/private/implementation-plan.md`
 2. For grammar changes, update parser tests first or alongside the grammar.
 3. For semantic changes, update validation tests and planner/executor tests at the same time.
 4. Keep error messages deterministic enough for tests and user-facing diagnostics.
 5. Update `docs/reference/cgql.md` when syntax or behavior changes.
-6. Update `docs/implementation-plan.md` when status, scope, or known limitations change.
+6. Update `docs/private/implementation-plan.md` when status, scope, or known limitations change.
 
 ## Validation
 

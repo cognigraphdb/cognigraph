@@ -31,7 +31,8 @@ cognigraph/
 │   │       ├── memory/           # GraphBackend impl, CRUD, traversal, search, batches
 │   │       ├── storage.rs        # redb write-through store (see native-storage.md)
 │   │       ├── sidecar.rs        # Rebuildable mmap vector sidecar
-│   │       └── text_index.rs     # Rebuildable Tantivy BM25 index
+│   │       ├── text_index.rs     # Rebuildable Tantivy BM25 index
+│   │       └── build_gate.rs     # One derivative build at a time per identity
 │   ├── cognigraph-auth/          # Auth & RBAC over any GraphBackend
 │   │   └── src/
 │   │       └── lib.rs            # Users/tokens in _users/_tokens, argon2, scopes
@@ -103,10 +104,9 @@ cognigraph/
 
 ---
 
-The six CG-26 server module families expose their existing paths through `mod.rs`,
+The six server module families expose their existing paths through `mod.rs`,
 with contracts, validation, lifecycle operations, and themed tests in child
-modules. See the [modularity report](../issues/server-modularity-2026-09-09.md) for
-the source map, mechanical-movement checks, and documented size exceptions.
+modules.
 
 ## Core Traits
 

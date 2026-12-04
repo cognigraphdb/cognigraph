@@ -39,7 +39,7 @@ Use this workflow for changes under `crates/cognigraph-native/` and native-backe
    - vector search ordering and score behavior
    - CGQL query execution through `query()`
 4. Update the owning architecture/storage guide when behavior changes, and
-   `docs/implementation-plan.md` when status or scope changes. Keep the root
+   `docs/private/implementation-plan.md` when status or scope changes. Keep the root
    README concise and link detailed contracts rather than duplicating them.
 
 ## Validation

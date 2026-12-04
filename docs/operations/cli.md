@@ -43,12 +43,12 @@ document, and it is published without replacing anything: if `FILE` already
 exists the command fails and the existing backup is left as it was. Use a new
 name per backup, for example a dated one. Any command fails with exit code 1
 when a success response cannot be read or is not JSON, such as an HTML page
-from a proxy ([decision](../decisions/decision_cli_export_safety.md)).
+from a proxy.
 
 Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
 env; user/token commands accept usernames or raw user keys; exit code 0 on
 success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
-everything. For the offline CG-33 commands, see the [reference-repair procedure](reference-repair.md).
+everything. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md).
 
 ## ArangoDB dump import
 

@@ -51,8 +51,7 @@ Authoring rules that hold up in practice:
   over-broad triggers are what it cannot fix.
 
 Two opt-in precision tools for leakage-prone rules
-(decision_grounding_gates.md — both measured on a 1,120-chunk hostile
-corpus):
+(both measured on a 1,120-chunk hostile corpus):
 
 - **Sentence-scoped endpoint gate.** `"require_in_sentence": ["source"]`
   (or `["target"]`, or both) makes the rule ground only when the
@@ -335,8 +334,7 @@ default, or the policy-gated judge lane at volume.
 
 ### Side views as a gap source
 
-Stored side views can nominate gaps too
-([decision](../decisions/decision_sideview_gap_detector.md), CG-88). Select
+Stored side views can nominate gaps too. Select
 the side views of one source collection, optionally narrowed to some of its
 documents, and preview the candidates first; a dry run needs no provider and
 writes nothing:
@@ -366,7 +364,7 @@ keys, support). `proposed_by` still names the caller. Side views stay a
 retrieval aid: the path reads `side_views` and `facts` and writes only
 proposals and refusal rows.
 
-A [trigger-ablation measurement](../research/semantic-neurons/sideview-gap-measurement-2026-09-23.md)
+A trigger-ablation measurement
 on two small public kits nominated every missing expected fact. It also
 nominated a negated, forbidden fact, which the proposer declined. The
 detector finds candidates; the proposer's checks and review keep restraint.
@@ -438,8 +436,7 @@ fields. M25 does not pretend otherwise: its immutable signed candidate revision
 and independent final review provide separation and history at the exact
 candidate boundary, not a retroactive event log for every mutable neuron row.
 
-**At volume: the risk-tiered review policy**
-(decision_review_policy.md). For a pre-existing legacy
+**At volume: the risk-tiered review policy.** For a pre-existing legacy
 `review_policies/{space}` document, `POST /api/construct/review` (or
 `cognigraph neuron review SPACE`) judges pending proposals with the two-stage,
 schema-constrained LLM reviewer. The only automatic lane is now an eligible
@@ -503,7 +500,7 @@ mechanism. A keyed or persisted-unpredictable audit sampler remains open work.
 Optionally, an **agreement lane (Lane A+)** extends auto-accept to the
 direction-critical class Lane A excludes — hints on templated/gated
 EXISTING rules — when TWO judges with measured-disjoint blind spots
-concur (decision_agreement_lane.md). Add to `auto_accept`:
+concur. Add to `auto_accept`:
 
 ```json
 "agreement": { "kinds": ["relation_hint"],
@@ -648,8 +645,7 @@ human decision** (`cognigraph neuron retire KEY`).
 
 Every rejection from `POST /api/construct/directed` and
 `POST /api/construct/propose` is recorded in the generated
-`construction_refusals` collection in the same request that produced it
-([decision](../decisions/decision_construction_refusal_ledger.md), CG-90).
+`construction_refusals` collection in the same request that produced it.
 Rows carry `origin` (`directed` or `propose`), `space_type`, `gate`, the
 nominated `source`/`relation`/`target`, `chunk_id` and `evidence` (directed
 only), the human-readable `reason`, `policy`, `attribution`, `actor` and

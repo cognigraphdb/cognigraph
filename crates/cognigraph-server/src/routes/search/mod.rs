@@ -58,7 +58,7 @@ fn default_limit() -> usize {
 }
 
 /// Largest result count any search route returns, and the largest number of
-/// vector seeds the graph-augmented route expands (CG-109).
+/// vector seeds the graph-augmented route expands.
 pub(crate) const MAX_SEARCH_LIMIT: usize = 1_000;
 
 /// Largest number of graph facts the graph-augmented route returns.

@@ -1,4 +1,4 @@
-//! CG-197: a CGQL query runs off the runtime workers, a bounded number at a
+//! A CGQL query runs off the runtime workers, a bounded number at a
 //! time, and stops when its request is dropped.
 //!
 //! Each test body runs on its own thread; everything it spawns shares the
@@ -17,7 +17,7 @@ use cognigraph_query::ExecutionBudget;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::{CgqlSlots, concurrency};
+use super::{CgqlSlots, default_concurrency};
 use crate::state::AppState;
 
 const WORKERS: usize = 2;
@@ -236,16 +236,12 @@ async fn the_write_route_sweeps_cached_results_whatever_becomes_of_the_query() {
 }
 
 #[test]
-fn the_limit_is_a_positive_number_or_the_number_of_cpus() {
+fn the_default_limit_is_the_number_of_cpus_and_never_zero() {
+    // Parsing of COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES is covered with the
+    // other settings in config_settings_tests.rs.
     let cpus = std::thread::available_parallelism().unwrap().get();
     assert!(cpus >= 1);
-    assert_eq!(concurrency(None), cpus);
-    assert_eq!(concurrency(Some("3")), 3);
-    assert_eq!(concurrency(Some(" 3 ")), 3);
-    // There is no unlimited: zero and garbage fall back to the default.
-    for text in ["0", "-1", "many", "", "1.5", "18446744073709551616"] {
-        assert_eq!(concurrency(Some(text)), cpus, "{text:?}");
-    }
+    assert_eq!(default_concurrency(), cpus);
     assert_eq!(CgqlSlots::default().limit(), cpus);
     assert_eq!(CgqlSlots::new(0).limit(), 1);
     assert_eq!(CgqlSlots::new(0).free(), 1);

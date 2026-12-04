@@ -1,5 +1,5 @@
-//! DailyMed drift, Method A — real revisions via the HTML ingredient table
-//! (decision_dailymed_drift.md). The external-validity follow-up to the
+//! DailyMed drift, Method A — real revisions via the HTML ingredient table.
+//! The external-validity follow-up to the
 //! synthetic experiment: measure the frozen `gate3-policy-v1` against
 //! ACTUAL label revisions. Historical structured data is only in the
 //! versioned HTML page, so the oracle is the ingredient-table active names
@@ -344,7 +344,6 @@ async fn main() -> Result<()> {
     std::fs::write(
         &out,
         serde_json::to_string_pretty(&json!({
-            "decision": "decision_dailymed_drift.md",
             "method": "A (real revisions; HTML ingredient-table name oracle; lower rigor)",
             "examined": examined, "scanned": scanned,
             "taxonomy": {"reformulation": reformulation, "administrative": admin},

@@ -1,5 +1,5 @@
-//! D5 measurement gate for the ontology drafter
-//! (decision_ontology_drafter.md): draft a space type from each kit's
+//! D5 measurement gate for the ontology drafter:
+//! draft a space type from each kit's
 //! chunks with the AUTHOR ONTOLOGY WITHHELD, ground the corpus with the
 //! draft, and score against the kit's eval spec. Scoring is
 //! label-lenient and direction-respecting: drafted names and relation

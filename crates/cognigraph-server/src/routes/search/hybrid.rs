@@ -137,41 +137,27 @@ pub(super) async fn hybrid_search(
 
     let fetch_limit = req.limit.saturating_mul(3);
 
-    // Full-text failures are explicit in the response; vector retrieval can
-    // still contribute results when the text collection is unavailable.
-    let mut bm25_skipped: Option<String> = None;
-    let bm25_results = {
-        match state
-            .backend
-            .text_search(
-                &req.documents_collection,
-                &req.query,
-                &req.search_fields,
-                fetch_limit,
-            )
-            .await
-        {
-            Ok(hits) => hits
-                .into_iter()
-                .map(|hit| {
-                    serde_json::json!({
-                        "_id": hit.document.get("_id").cloned().unwrap_or_default(),
-                        "score": hit.score,
-                        "doc": hit.document,
-                    })
-                })
-                .collect(),
-            Err(e) => {
-                tracing::warn!(
-                    backend = state.backend.backend_name(),
-                    error = %e,
-                    "hybrid search: full-text leg skipped"
-                );
-                bm25_skipped = Some(format!("skipped: {e}"));
-                Vec::new()
-            }
-        }
-    };
+    // A failed text leg fails the request, as a failed vector leg does. A
+    // vector-only answer would look complete and would be stored in the
+    // result cache as the answer to this query.
+    let bm25_results: Vec<serde_json::Value> = state
+        .backend
+        .text_search(
+            &req.documents_collection,
+            &req.query,
+            &req.search_fields,
+            fetch_limit,
+        )
+        .await?
+        .into_iter()
+        .map(|hit| {
+            serde_json::json!({
+                "_id": hit.document.get("_id").cloned().unwrap_or_default(),
+                "score": hit.score,
+                "doc": hit.document,
+            })
+        })
+        .collect();
 
     // Vector search
     let vec_opts = VectorSearchOpts {
@@ -312,9 +298,6 @@ pub(super) async fn hybrid_search(
         "results": results,
         "count": results.len(),
     });
-    if let Some(reason) = bm25_skipped {
-        response["bm25"] = serde_json::json!(reason);
-    }
     if let Some(reason) = side_views_skipped {
         response["side_views"] = serde_json::json!(reason);
     }
@@ -329,6 +312,10 @@ pub(super) async fn hybrid_search(
 #[cfg(test)]
 #[path = "hybrid_cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(test)]
+#[path = "hybrid_text_leg_tests.rs"]
+mod text_leg_tests;
 
 #[cfg(test)]
 mod tests {
@@ -349,12 +336,20 @@ mod tests {
         }
     }
 
-    /// The hybrid vector leg over a system collection is refused
-    /// (decision_system_collections.md). The text leg tolerates errors as
-    /// capability gaps, so the vector leg is the one that must hard-fail.
+    /// The hybrid vector leg over a system collection is refused.
+    /// The text leg has an ordinary
+    /// collection to search here, so the refusal is the vector leg's.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
-        let state = AppState::new(NativeBackend::new()).with_embedder(FixedEmbedder);
+        let backend = NativeBackend::new();
+        backend
+            .ensure_collection(
+                &default_documents_collection(),
+                cognigraph_core::CollectionType::Document,
+            )
+            .await
+            .unwrap();
+        let state = AppState::new(backend).with_embedder(FixedEmbedder);
         let err = hybrid_search(
             State(state),
             Json(HybridSearchRequest {

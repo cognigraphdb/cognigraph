@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CG-98: embedding recall benchmark for side-view retrieval.
+"""Embedding recall benchmark for side-view retrieval.
 
 Compares embedding models on the same DailyMed corpus, the same side-view
 texts and the same queries, through the product's own hybrid search
@@ -53,7 +53,7 @@ from urllib.request import Request, urlopen
 
 REPO = Path(__file__).resolve().parents[3]
 # Frozen inputs (selection, queries, side views) are labelled evaluation
-# data, so they live in the private evidence repository (evidence policy).
+# data, so they live in the private evidence repository.
 FIXTURE = REPO.parent / 'evidence/runs/2026-09-23-cg-98-embedding-recall/inputs'
 SEED = 'cognigraph-cg98-embedding-recall-v1'
 LABELS, TARGETS = 200, 100
@@ -272,7 +272,7 @@ def cmd_select(args):
     FIXTURE.mkdir(parents=True, exist_ok=True)
     (FIXTURE / 'selection.json').write_text(json.dumps({
         'seed': SEED, 'labels_requested': LABELS, 'targets': TARGETS,
-        'source': 'DailyMed human prescription labels from the local pilot corpus (docs/research/dailymed/pilot.md)',
+        'source': 'DailyMed human prescription labels from the local pilot corpus',
         'source_snapshot': run.get('catalog_dates'), 'source_generated_at': run.get('generated_at'),
         'rule': 'SHA-256 rank of seed:set_id; first label per distinct first title word; indications >= 200 chars',
         'labels': labels}, indent=2) + '\n')
@@ -484,11 +484,6 @@ def run_embedder(api, docs, sideviews, queries, expected_model, workers, provide
     sv_items = [{'_key': row['id'], 'document_id': row['document_id'], 'text': row['question'],
                  'answer': row['answer']} for row in sideviews]
     sv_models = embed(api, 'sv', sv_items, expected_model, provider_batch=provider_batch)
-    # CG-99: the first text searches after a write race while the persistent
-    # text index rebuilds. One serial search after the last write rebuilds it
-    # before the concurrent phase; every result is still checked below.
-    api.call('POST', '/api/search/text', {'collection': 'labels', 'query': 'warm up', 'fields': ['content', 'title'],
-                                          'limit': 1})
     jobs = [(query, name) for query in queries for name in CONFIGS]
 
     def search(job):
@@ -522,7 +517,7 @@ def cmd_run(args):
         lines = [line for line in log_lines() if 'provider' in line.lower()]
         if not any(PROVIDER_LOG[provider] in line for line in lines):
             raise RuntimeError(f'embedding provider is not {provider}: {lines}')
-        # The server's Ollama client gives each request 120 s (CG-100); large
+        # The server's Ollama client gives each request 120 s; large
         # local models need smaller provider batches to finish in time.
         provider_batch = 8 if provider == 'ollama' else 32
         result = run_embedder(login(base), docs, sideviews, queries, model, args.workers, provider_batch)

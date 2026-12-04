@@ -1,5 +1,5 @@
 //! The review judge: a purpose-bound, schema-constrained LLM reviewer of
-//! proposed neurons (decision_review_policy.md). The judge NEVER proposes,
+//! proposed neurons. The judge NEVER proposes,
 //! never touches ontology/gates/templates, and never auto-rejects — its
 //! verdicts feed the review policy, where only `accept` at high
 //! confidence on whitelisted kinds may auto-accept; everything else
@@ -51,7 +51,7 @@ correct; that is another reviewer's job. Respond in the required JSON schema.";
 /// errors-on-good 25 and 21 vs v0's 12; it also misfired on
 /// passive relation labels like ACQUIRED_BY). Direction risk stays
 /// handled at the policy layer: templated/gated/new-triple hints never
-/// auto-accept (decision_review_policy.md, D1).
+/// auto-accept.
 pub const JUDGE_SYSTEM: &str = "You are an independent REVIEWER of proposed knowledge-graph \
 neurons; you did not author them. A relation_hint adds trigger phrases that will ground \
 `source --RELATION--> target` wherever a phrase appears affirmed; a relation_blocker's \

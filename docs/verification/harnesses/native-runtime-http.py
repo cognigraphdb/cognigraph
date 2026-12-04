@@ -1,4 +1,4 @@
-"""CG-67 Native runtime checks on disposable stores with a loopback embedding stub.
+"""Native runtime checks on disposable stores with a loopback embedding stub.
 
 Run once per release edition. Captures contain assertions and hashes, never
 passwords, bearer tokens or exported authentication records. Existing captures
@@ -117,7 +117,7 @@ def verify(binary, edition, mode, directory, provider_url):
         ]}, status=409)
         call("/api/documents/notes/rollback", status=404)
 
-        # CG-86: unique constraints hold on every write path and under races.
+        # Unique constraints hold on every write path and under races.
         declared = call("/api/collections/notes/indexes", {"fields": ["title"]})
         expect("Unique index declared", declared["index"]["name"] == "title_unique" and declared["index"]["unique"] is True)
         expect("Unique index listed", call("/api/collections/notes/indexes")["count"] == 1)
@@ -208,7 +208,7 @@ def main():
     fixture = ThreadingHTTPServer(("127.0.0.1", 0), probe.Embeddings)
     thread = threading.Thread(target=fixture.serve_forever, daemon=True)
     thread.start()
-    report = {"issue": "CG-67", "edition": args.edition, "binary_sha256": digest(binary),
+    report = {"check": "native-runtime", "edition": args.edition, "binary_sha256": digest(binary),
               "harness_sha256": digest(Path(__file__)), "helper_sha256": digest(HELPER),
               "base_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
               "provider": "deterministic loopback embedding stub; no hosted model calls", "runs": []}

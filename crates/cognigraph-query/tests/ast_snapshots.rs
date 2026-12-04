@@ -191,7 +191,7 @@ fn vector_query_ast_shape() {
     );
 }
 
-/// CG-85: a bound LIMIT keeps the literal JSON shape for literals and marks
+/// A bound LIMIT keeps the literal JSON shape for literals and marks
 /// bind names explicitly; both names are declared in `bind_vars`.
 #[test]
 fn limit_bind_ast_shape() {

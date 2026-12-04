@@ -64,7 +64,7 @@ pub(super) fn fn_regex_replace(args: &[Value]) -> Value {
 /// `REGEX_REPLACE` with an output ceiling: `None` when the result would pass
 /// `limit` bytes. A replacement can multiply a text (every match becomes the
 /// replacement), so the executor passes what is left of the query's memory
-/// budget and stops before the oversized string exists (CG-111).
+/// budget and stops before the oversized string exists.
 pub(crate) fn regex_replace_bounded(args: &[Value], limit: u64) -> Option<Value> {
     let (Some(text), Some(pattern), Some(replacement)) =
         (args[0].as_str(), args[1].as_str(), args[2].as_str())

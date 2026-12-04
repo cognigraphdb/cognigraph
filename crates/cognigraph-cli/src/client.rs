@@ -81,7 +81,7 @@ impl Api {
         let status = response.status();
         // A success status proves nothing about the body: the connection can
         // drop half-way, and a proxy or the console fallback can answer 200
-        // with HTML. Either must fail the command (CG-114).
+        // with HTML. Either must fail the command.
         let text = response.text().map_err(|error| {
             format!("HTTP {status}: the response body could not be read: {error}")
         })?;

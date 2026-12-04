@@ -1,5 +1,5 @@
-//! Explicit batch entrypoint for context-expansion side-view generation
-//! (decision_sideviews_provider_and_benchmark.md). A POST enqueues one durable,
+//! Explicit batch entrypoint for context-expansion side-view generation.
+//! A POST enqueues one durable,
 //! tenant-scoped `sideviews.generate` job that generates, embeds, and stores
 //! retrieval side-views for every document in a source collection. The heavy,
 //! non-deterministic model work runs in the background job framework — this

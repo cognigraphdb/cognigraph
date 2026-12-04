@@ -1,4 +1,4 @@
-//! CG-108: who may see which recent error event, and what is redacted.
+//! Who may see which recent error event, and what is redacted.
 
 use super::*;
 

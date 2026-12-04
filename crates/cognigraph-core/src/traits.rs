@@ -291,7 +291,7 @@ pub trait GraphBackend: Send + Sync {
     /// definition under the same name is a `ValidationError`. Unique
     /// constraints on edge collections and index types other than
     /// persistent/hash are rejected; non-unique declarations are recorded
-    /// for any collection and never enforced (CG-86).
+    /// for any collection and never enforced.
     async fn ensure_index(&self, collection: &str, index: &IndexDef) -> Result<()>;
 
     /// Index definitions recorded for a collection, names resolved.

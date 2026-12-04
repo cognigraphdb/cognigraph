@@ -1,4 +1,4 @@
-//! CG-86: unique constraints persist with the store, hold across reopen in
+//! Unique constraints persist with the store, hold across reopen in
 //! every persistent mode, survive snapshot round trips, and admit exactly
 //! one writer under concurrency.
 

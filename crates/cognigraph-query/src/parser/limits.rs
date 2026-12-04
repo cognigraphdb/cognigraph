@@ -3,8 +3,14 @@
 //! The grammar recurses for brackets, prefix operators and the ternary
 //! operator, and the AST builder, validator, planner, executor and `Drop` all
 //! recurse over the expression tree. Unbounded nesting therefore overflowed
-//! the stack and aborted the process (CG-105). This scan is linear, allocates
+//! the stack and aborted the process. This scan is linear, allocates
 //! one small counter per open bracket, and never recurses.
+//!
+//! The scan protects the grammar's own recursion and refuses long operator
+//! chains early. It cannot see every way a tree gets deep, so the builder
+//! counts the tree it is about to make as well: see [`deeper`].
+
+use std::cell::Cell;
 
 use super::ParseError;
 
@@ -22,8 +28,9 @@ pub const MAX_QUERY_BYTES: usize = 256 * 1024;
 pub const MAX_EXPRESSION_NESTING: usize = 32;
 
 /// Largest accepted expression-tree depth: structural nesting plus the binary
-/// operators chained at each open bracket, which the builder folds into a
-/// left-nested tree. This bounds every recursive pass over the tree.
+/// operators and field accesses chained at each level, which the builder
+/// folds into a left-nested tree. This bounds every recursive pass over the
+/// tree.
 ///
 /// A chained operator costs far less stack than a bracket (a release build
 /// survives a chain of about 6,000 on 2 MiB), so this limit is wider. The
@@ -31,8 +38,10 @@ pub const MAX_EXPRESSION_NESTING: usize = 32;
 /// 0.5 MiB in a release build. A debug build needs more than 2 MiB for it.
 pub const MAX_EXPRESSION_DEPTH: usize = 256;
 
-/// Clause keywords end one expression and start another, so chains counted at
-/// the top level of a query do not carry across them.
+/// Clause keywords end one expression and start another, so the chains
+/// counted at their bracket level do not carry across them. Every one of them is
+/// also a valid identifier, so a word counts as a clause keyword only where
+/// an operand cannot stand.
 const CLAUSE_KEYWORDS: [&str; 16] = [
     "FOR",
     "LET",
@@ -71,12 +80,18 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
     let mut structural = 0usize; // ternaries pending at every open level
     let mut chained = 0usize; // binary operators pending at every open level
     let mut unary_run = 0usize;
-    let mut after_dot = false;
+    // The next word is a name: it follows `.` or `@`.
+    let mut after_sigil = false;
+    // The grammar wants an operand next, so a word here is an identifier
+    // whatever it spells. Anything this scan does not recognise leaves it
+    // set, which can only keep a count that a clause would have ended.
+    let mut expects_operand = false;
     let mut index = 0usize;
     while index < bytes.len() {
         let byte = bytes[index];
         let mut is_unary = false;
-        let mut next_after_dot = false;
+        let mut next_after_sigil = false;
+        let mut next_expects_operand = true;
         match byte {
             b' ' | b'\t' | b'\r' | b'\n' => {
                 index += 1;
@@ -94,6 +109,7 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
                     index += if bytes[index] == b'\\' { 2 } else { 1 };
                 }
                 index += 1;
+                next_expects_operand = false;
             }
             b'(' | b'[' | b'{' => {
                 levels.push(Level::default());
@@ -106,6 +122,7 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
                     chained -= closed.binary_operators;
                 }
                 index += 1;
+                next_expects_operand = false;
             }
             b',' => {
                 reset(&mut levels, &mut structural, &mut chained);
@@ -135,9 +152,14 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
                     1
                 };
             }
-            b'.' => {
-                next_after_dot = true;
+            b'.' | b'@' => {
+                next_after_sigil = true;
+                next_expects_operand = expects_operand;
                 index += 1;
+            }
+            b'0'..=b'9' => {
+                index += 1;
+                next_expects_operand = false;
             }
             byte if byte.is_ascii_alphabetic() || byte == b'_' => {
                 let start = index;
@@ -147,26 +169,35 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
                     index += 1;
                 }
                 let word = &input[start..index];
-                if after_dot {
-                    // A field name such as `d.not` is never a keyword.
+                next_expects_operand = false;
+                if after_sigil {
+                    // A name such as `d.not` or `@for` is never a keyword.
                 } else if word.eq_ignore_ascii_case("NOT") {
+                    next_expects_operand = true;
                     is_unary = true;
                 } else if ["AND", "OR", "IN"]
                     .iter()
                     .any(|keyword| word.eq_ignore_ascii_case(keyword))
                 {
                     binary_operator(&mut levels, &mut chained);
-                } else if levels.len() == 1
+                    next_expects_operand = true;
+                } else if !expects_operand
                     && CLAUSE_KEYWORDS
                         .iter()
                         .any(|keyword| word.eq_ignore_ascii_case(keyword))
                 {
+                    // At any level: a word where no operand can stand
+                    // ends the expression before it, in a subquery as at
+                    // the top of the query. Anywhere else it is a syntax
+                    // error, and the grammar reads no further.
                     reset(&mut levels, &mut structural, &mut chained);
+                    next_expects_operand = true;
                 }
             }
             _ => index += 1,
         }
-        after_dot = next_after_dot;
+        after_sigil = next_after_sigil;
+        expects_operand = next_expects_operand;
         unary_run = if is_unary { unary_run + 1 } else { 0 };
         let nesting = levels.len() - 1 + structural + unary_run;
         if nesting > MAX_EXPRESSION_NESTING {
@@ -175,13 +206,46 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
             )));
         }
         if nesting + chained > MAX_EXPRESSION_DEPTH {
-            return Err(ParseError::new(format!(
-                "expression depth exceeds the limit of {MAX_EXPRESSION_DEPTH}; \
-                 pass long value lists as a bind variable and test them with IN"
-            )));
+            return Err(depth_error());
         }
     }
     Ok(())
+}
+
+fn depth_error() -> ParseError {
+    ParseError::new(format!(
+        "expression depth exceeds the limit of {MAX_EXPRESSION_DEPTH}; \
+         pass long value lists as a bind variable and test them with IN"
+    ))
+}
+
+thread_local! {
+    /// Levels of expression tree the builder on this thread is inside.
+    static TREE_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Levels entered with [`deeper`]; leaving them is dropping this.
+pub(super) struct Deeper(usize);
+
+/// Enter `levels` more levels of expression tree, or refuse before any of
+/// them is built. The builder calls this for every node that holds another:
+/// a field access or chained operator costs one level each, however the text
+/// spelled what stands around it.
+pub(super) fn deeper(levels: usize) -> Result<Deeper, ParseError> {
+    TREE_DEPTH.with(|depth| {
+        let entered = depth.get().saturating_add(levels);
+        if entered > MAX_EXPRESSION_DEPTH {
+            return Err(depth_error());
+        }
+        depth.set(entered);
+        Ok(Deeper(levels))
+    })
+}
+
+impl Drop for Deeper {
+    fn drop(&mut self) {
+        TREE_DEPTH.with(|depth| depth.set(depth.get() - self.0));
+    }
 }
 
 fn binary_operator(levels: &mut [Level], chained: &mut usize) {

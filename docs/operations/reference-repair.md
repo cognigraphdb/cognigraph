@@ -1,14 +1,13 @@
 # Diagnose and repair legacy Unicode references
 
-CG-33 preserves exact reference identity for new writes. It does not recover
+New writes preserve exact reference identity. That does not recover
 references normalized by earlier releases. For example, a source keyed
 `cafe\u0301` could have been referenced as `caf\u00e9`; if both keys exist,
 that reference resolves successfully to the wrong document.
 
 The offline commands below operate on the Native JSON snapshot format returned
 by the admin export endpoint. They never connect to a server or mutate a live
-store. Read the [identity contract](../decisions/decision_exact_reference_identity.md)
-before choosing a mapping.
+store.
 
 ## Prepare and inspect
 

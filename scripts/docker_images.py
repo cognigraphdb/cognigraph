@@ -15,6 +15,8 @@ import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import changelog
+
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'cognigraphdb/cognigraph'
 SOURCE = f'https://github.com/{REPOSITORY}'
@@ -27,7 +29,7 @@ REGISTRY = 'docker.io'
 EXPORTS = ROOT / 'target/ci/images'
 VERSION_TAG_RULE = r'^[0-9]+\.[0-9]+\.[0-9]+(-(amd64|arm64))?$'
 RUNTIME_USER = '10001:10001'
-# The runtime has no shell or coreutils (CG-81); checks that need `cat`, `stat`
+# The runtime has no shell or coreutils; checks that need `cat`, `stat`
 # or `sh` run in this pinned helper beside the container instead.
 HELPER = 'busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e'
 DIGEST_RULE = r'sha256:[0-9a-f]{64}'
@@ -49,8 +51,7 @@ def metadata():
     packages = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
     local = [p for p in packages if p['name'].startswith('cognigraph') and 'source' not in p]
     require(local and all(p['version'] == version for p in local), 'Cargo.lock version mismatch')
-    require(any(re.search(rf'^- Status: v{re.escape(version)}$', p.read_text(), re.M)
-                for p in (ROOT / 'docs/changelog').glob('*.md')), 'Missing versioned changelog record')
+    require(changelog.has_version(ROOT, version), 'CHANGELOG.md has no entry for the workspace version')
     revision = output('git', 'rev-parse', 'HEAD')
     require(re.fullmatch(r'[0-9a-f]{40}', revision), 'Invalid commit identity')
     return version, revision

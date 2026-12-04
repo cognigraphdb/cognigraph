@@ -1,4 +1,4 @@
-//! CG-110: the typed traversal route caps depth and surfaces the path budget
+//! The typed traversal route caps depth and surfaces the path budget
 //! as a request error.
 
 use super::*;

@@ -1,4 +1,4 @@
-//! Loading persisted unique-index definitions and entries (CG-86). Writes
+//! Loading persisted unique-index definitions and entries. Writes
 //! go through `StoreOp` in `storage.rs`; this file only reads.
 
 use std::collections::HashMap;

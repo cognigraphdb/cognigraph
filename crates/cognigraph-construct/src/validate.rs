@@ -63,7 +63,7 @@ pub fn validate_neurons(set: &NeuronSet, space: &SpaceType) -> Result<(), Neuron
     for neuron in &set.neurons {
         validate_neuron(neuron, &entity_names, &relations)?;
     }
-    // Decision 4 (decision_relation_blocker.md): an ACCEPTED hint and an
+    // Decision 4: an ACCEPTED hint and an
     // ACCEPTED blocker on the same triple is either sophisticated intent or
     // a review mistake — at our n it is the latter. The engine's semantics
     // would not be ambiguous (the veto wins), but the pair must be resolved

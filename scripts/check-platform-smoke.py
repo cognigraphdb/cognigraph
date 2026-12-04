@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build both release editions natively and smoke the bare binaries on this host.
 
-CG-87: proves that each edition starts, reports `/health/database` readiness,
+Proves that each edition starts, reports `/health/database` readiness,
 accepts an authenticated write, keeps it across a restart and answers the CLI
 on the host's own platform (Apple Silicon macOS in CI, any developer machine
 locally). No model provider, owned temporary stores, and existing environment
@@ -118,7 +118,7 @@ def validate_report(path):
 
 
 def run(output):
-    report = {'issue': 'CG-87', 'platform': host(), 'version': version(), 'toolchain': toolchain(),
+    report = {'check': 'platform-smoke', 'platform': host(), 'version': version(), 'toolchain': toolchain(),
               'editions': []}
     print(f'Platform smoke on {report["platform"]} with {report["toolchain"]}', flush=True)
     for edition in ('community', 'enterprise'):

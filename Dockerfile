@@ -7,12 +7,15 @@ COPY ui/index.html ./
 COPY ui/src/ src/
 RUN bun run build
 
-# Build stage
-FROM rust:1-slim AS builder
+# Build stage. Alpine's Rust targets musl and links both binaries statically,
+# so the runtime image needs no C library.
+FROM rust:1-alpine AS builder
 WORKDIR /app
-# build-essential: mlua vendors LuaJIT (cc + make).
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
+# build-base: mlua vendors LuaJIT and the server's allocator is C (cc + make).
+RUN apk add --no-cache build-base
+# LuaJIT calls __clear_cache, which lives in libgcc. A static musl link does
+# not pull libgcc in by itself, and without it the arm64 link fails.
+ENV RUSTFLAGS="-C link-arg=-lgcc"
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 ARG COGNIGRAPH_EDITION=community
@@ -28,10 +31,18 @@ RUN mkdir -p /out/bin /out/data \
     && cp target/release/cognigraph-server target/release/cognigraph /out/bin/ \
     && ln -s cognigraph-server /out/bin/cognigraph-entrypoint \
     && chown 10001:10001 /out/data
+# The runtime has no loader and no libraries: a binary that needs either
+# must fail this build, not the first container that starts it.
+RUN for binary in /out/bin/cognigraph-server /out/bin/cognigraph; do \
+      if readelf -lW "$binary" | grep -q 'INTERP' || readelf -dW "$binary" | grep -q 'NEEDED'; then \
+        echo "$binary is not a static binary" >&2; exit 1; \
+      fi; \
+    done
 
-# Runtime stage: distroless glibc (CG-81). No shell, package manager, curl or
-# util-linux; root start-up and privilege dropping happen inside the server.
-FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
+# Runtime stage: distroless static. CA certificates,
+# time zone data and base files; no C library, shell, package manager, curl
+# or util-linux. Root start-up and privilege dropping happen inside the server.
+FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 ARG COGNIGRAPH_VERSION=dev
 ARG COGNIGRAPH_REVISION=unknown
 ARG COGNIGRAPH_EDITION=community

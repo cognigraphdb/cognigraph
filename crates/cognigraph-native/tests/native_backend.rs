@@ -542,7 +542,7 @@ async fn upsert_edge_triple_index_survives_out_of_band_writes() {
 }
 
 /// An equality on `_from`/`_to` is served from the adjacency index instead of a
-/// collection scan (decision_cgql_v2_workload_gaps.md, D1). The index only
+/// collection scan. The index only
 /// NARROWS the candidate set, so the results must be byte-identical to the scan
 /// it replaces — including every other predicate, offset and limit.
 #[tokio::test]

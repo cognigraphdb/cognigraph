@@ -23,7 +23,7 @@ struct State {
     deadline: Mutex<Option<Instant>>,
     cancelled: watch::Sender<bool>,
     /// The same signal for a CGQL query that is computing, where the watch
-    /// channel cannot reach (CG-197).
+    /// channel cannot reach.
     query_cancellation: Cancellation,
 }
 

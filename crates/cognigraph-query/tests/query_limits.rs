@@ -1,4 +1,4 @@
-//! CG-105: query text is bounded before the recursive parser sees it.
+//! Query text is bounded before the recursive parser sees it.
 
 use std::collections::HashMap;
 

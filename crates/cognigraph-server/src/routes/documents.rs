@@ -653,8 +653,7 @@ mod tests {
     }
 
     /// Single-store mode keeps `_users`/`_tokens` in the data backend —
-    /// every documents endpoint must refuse system collections
-    /// (decision_system_collections.md).
+    /// every documents endpoint must refuse system collections.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = state();

@@ -1,11 +1,10 @@
-//! Construction refusal ledger (CG-90).
+//! Construction refusal ledger.
 //!
 //! What a deterministic gate declined to build is recorded in the generated
 //! `construction_refusals` collection: deterministic keys (re-submitting the
 //! same nomination records once), a per-tenant cap that drops the newest
 //! rows rather than evicting history, and a write that happens in the same
-//! request that produced the refusal. See
-//! `docs/decisions/decision_construction_refusal_ledger.md`.
+//! request that produced the refusal.
 
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};

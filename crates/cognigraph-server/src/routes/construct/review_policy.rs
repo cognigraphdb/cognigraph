@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Authored, per-space review policy (decision_review_policy.md, D2).
+/// Authored, per-space review policy.
 /// Absent document = today's behavior: everything stays human-reviewed.
 #[derive(serde::Deserialize)]
 pub(super) struct ReviewPolicy {
@@ -21,7 +21,7 @@ pub(super) fn default_sampling_rate() -> f64 {
 pub(super) struct AutoAcceptPolicy {
     pub(super) kinds: Vec<String>,
     pub(super) min_confidence: f64,
-    /// Lane A+ (decision_agreement_lane.md): concordance of two judges
+    /// Lane A+: concordance of two judges
     /// with measured-disjoint blind spots extends auto-accept to hints
     /// on templated/gated EXISTING rules — the direction-critical class
     /// Lane A excludes. Optional; absent = today's behavior.
@@ -90,8 +90,8 @@ pub(super) enum LaneClass {
     /// Lane A: non-precision-critical — single qualified judge suffices.
     Eligible,
     /// Lane A+ candidate: hint on an EXISTING templated/gated rule —
-    /// auto-acceptable only via two-judge concordance
-    /// (decision_agreement_lane.md); otherwise queues.
+    /// auto-acceptable only via two-judge concordance;
+    /// otherwise queues.
     DirectionCritical(&'static str),
     /// Never auto-acceptable (new triple, blockers, rank hints).
     Excluded(&'static str),

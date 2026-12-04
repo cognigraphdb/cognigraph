@@ -1,4 +1,4 @@
-//! CG-85: bind variables in LIMIT. Values are resolved before any storage
+//! Bind variables in LIMIT. Values are resolved before any storage
 //! access with the same error classes as literal limits; presence checks
 //! come first, exactly as for every other bind variable.
 

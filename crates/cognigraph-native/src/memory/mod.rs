@@ -68,6 +68,9 @@ pub struct NativeBackend {
     sidecar_rebuilds: AtomicU64,
     /// Lazily built tantivy indexes, keyed by collection + field set.
     text_indexes: RwLock<HashMap<String, std::sync::Arc<TextIndex>>>,
+    /// One build per index identity at a time.
+    text_index_gates: crate::build_gate::BuildGates,
+    text_index_builds: AtomicU64,
     /// Lazily built adjacency indexes per edge collection.
     adjacency: RwLock<HashMap<String, std::sync::Arc<AdjacencyIndex>>>,
     /// (from, to, relation_type) -> edge key per edge collection: the
@@ -130,7 +133,7 @@ struct NativeState {
     /// Paged mode: resident key sets instead of resident documents.
     keys: HashMap<String, std::collections::BTreeSet<String>>,
     collection_types: HashMap<String, CollectionType>,
-    /// Index definitions per collection (CG-86), names resolved.
+    /// Index definitions per collection, names resolved.
     indexes: crate::storage_indexes::IndexDefs,
     /// Unique index entries mirrored from redb: collection -> index -> value key -> doc key.
     unique: crate::storage_indexes::UniqueEntries,
@@ -209,6 +212,8 @@ impl NativeBackend {
             sidecars: RwLock::new(HashMap::new()),
             sidecar_rebuilds: AtomicU64::new(0),
             text_indexes: RwLock::new(HashMap::new()),
+            text_index_gates: crate::build_gate::BuildGates::default(),
+            text_index_builds: AtomicU64::new(0),
             adjacency: RwLock::new(HashMap::new()),
             triples: RwLock::new(HashMap::new()),
         })
@@ -253,8 +258,7 @@ impl NativeBackend {
     /// Traversal already had this index (built per mode, in two places); the
     /// filtered-listing path did not, so `FILTER e._to == x` cost a full
     /// collection scan while the equivalent traversal was ~16x faster on the
-    /// same rows. Both now come through here
-    /// (decision_cgql_v2_workload_gaps.md, D1).
+    /// same rows. Both now come through here.
     fn edge_adjacency(&self, edge_collection: &str) -> Result<std::sync::Arc<AdjacencyIndex>> {
         if !self.paged() {
             let state = self.read_state()?;
@@ -549,8 +553,8 @@ impl NativeBackend {
     /// invalidates the quantized vector indexes.
     fn persist(&self, ops: &[StoreOp<'_>]) -> Result<()> {
         // Every write path ends here, with or without a store behind it, so
-        // this is where a document that could not be read back is refused
-        // (CG-107). Nothing has been committed or counted yet.
+        // this is where a document that could not be read back is refused.
+        // Nothing has been committed or counted yet.
         for op in ops {
             if let StoreOp::PutDocument {
                 collection,

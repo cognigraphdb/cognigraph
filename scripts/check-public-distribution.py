@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Check the public working-tree candidate without requiring private evidence."""
+"""Check the public working-tree candidate without requiring private evidence.
+
+`docs/` is developer documentation only: the policy lists what may be tracked
+there. Tickets, decisions, change records, plans and the evidence catalog are
+internal records in the private repository at `docs/private/`. The catalog is
+checked when that checkout is present.
+"""
 
 import argparse
 import hashlib
@@ -10,8 +16,11 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = 'scripts/policies/public-distribution.json'
-CATALOG = 'docs/evidence/catalog.json'
+RECORDS = 'docs/private'
+CATALOG = RECORDS + '/evidence/catalog.json'
 SHA256 = re.compile(r'[0-9a-f]{64}')
+# Tickets and decision records are private; public files state behaviour instead of naming them.
+INTERNAL_REFERENCE = re.compile(rb'(?<![A-Za-z0-9])CG-[0-9]+|decision_[a-z0-9][a-z0-9_]*\.md(?!\w|\.\w)')
 HOST = re.compile(rb'(?<![a-zA-Z0-9-])[a-zA-Z0-9][a-zA-Z0-9.-]*\.up\.railway\.app\b')
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|'
                     rb'\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|'
@@ -35,6 +44,8 @@ def check(root, names=None, private_root=None):
     names = candidate_files(root) if names is None else names
     errors = []
     public_inputs = policy['semantic_neuron_test_inputs']
+    internal = policy['internal_records']
+    reference_exempt = policy['internal_reference_exempt']
     checked = 0
     for name in names:
         path = root / name
@@ -50,6 +61,14 @@ def check(root, names=None, private_root=None):
         if not path.is_file():
             continue
         checked += 1
+        if name.startswith('docs/') and not any(
+                name == allowed or (allowed.endswith('/') and name.startswith(allowed))
+                for allowed in policy['public_documentation']):
+            errors.append(f'{name}: docs/ holds developer documentation only; '
+                          'internal records belong in the private records repository')
+        if any(name == record or (record.endswith('/') and name.startswith(record))
+               for record in internal):
+            errors.append(f'{name}: internal record; it belongs in the private records repository')
         if (any(name.startswith(prefix) for prefix in policy['private_capture_prefixes'])
                 or re.fullmatch(r'ui/[^/]+\.png', name)
                 or path.name in policy['private_capture_filenames']):
@@ -67,6 +86,10 @@ def check(root, names=None, private_root=None):
             errors.append(f'{name}: use an example origin; actual Railway hostname is private')
         if SECRET.search(content):
             errors.append(f'{name}: credential-shaped content requires review')
+        if INTERNAL_REFERENCE.search(content) and not any(
+                name == entry or (entry.endswith('/') and name.startswith(entry))
+                for entry in reference_exempt):
+            errors.append(f'{name}: names an internal ticket or decision record')
         if name.startswith('fixtures/semantic-neurons/') and path.suffix != '.md':
             expected = public_inputs.get(name)
             if expected is None:
@@ -81,6 +104,12 @@ def check(root, names=None, private_root=None):
         if not (root / name).is_file():
             errors.append(f'{name}: required public test input missing')
 
+    result = {'candidate_files': checked, 'public_test_inputs': len(public_inputs),
+              'evidence_catalog_checked': (root / CATALOG).is_file(), 'errors': errors}
+    if not result['evidence_catalog_checked']:
+        if private_root is not None:
+            errors.append('The private archive check needs the evidence catalog in docs/private/')
+        return result
     catalog = json.loads((root / CATALOG).read_text())
     if catalog.get('schema') != 'cognigraph-private-evidence-catalog-v1':
         errors.append('Unknown evidence catalog schema')
@@ -111,16 +140,16 @@ def check(root, names=None, private_root=None):
         if not re.fullmatch(r'[a-zA-Z0-9._-]+', package) or package in ('.', '..'):
             errors.append(f'{original}: unsafe package name')
             continue
-        descriptor = root / 'docs/evidence' / (package + '.md')
+        descriptor = root / RECORDS / 'evidence' / (package + '.md')
         if not descriptor.is_file():
-            errors.append(f'{original}: missing public package descriptor')
+            errors.append(f'{original}: missing package descriptor')
         else:
             text = descriptor.read_text()
             section = re.search(r'^## Artifact ' + artifact + r'\n(.*?)(?=^## |\Z)', text, re.M | re.S)
             if (not section or f'`{original}`' not in section[1]
                     or f'- SHA-256: `{digest}`' not in section[1]
                     or f'- Bytes: {size}\n' not in section[1]):
-                errors.append(f'{original}: public descriptor disagrees with catalog')
+                errors.append(f'{original}: package descriptor disagrees with catalog')
         if private_root is not None:
             path = private_root / expected_path
             if not path.is_file() or not path.resolve().is_relative_to(private_root.resolve()):
@@ -137,9 +166,8 @@ def check(root, names=None, private_root=None):
                 if (not p.is_file() or p.stat().st_size != variant['bytes']
                         or hashlib.sha256(p.read_bytes()).hexdigest() != variant['sha256']):
                     errors.append(f'{original}: published variant mismatch')
-    return {'candidate_files': checked, 'private_artifact_descriptors': len(ids),
-            'public_test_inputs': len(public_inputs), 'private_originals_verified': verified,
-            'private_archive_check_requested': private_root is not None, 'errors': errors}
+    return {**result, 'private_artifact_descriptors': len(ids), 'private_originals_verified': verified,
+            'private_archive_check_requested': private_root is not None}
 
 
 if __name__ == '__main__':

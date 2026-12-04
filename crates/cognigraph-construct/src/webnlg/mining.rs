@@ -9,7 +9,7 @@
 //! corpus. The output is a reviewable candidate set: a human prunes it before it
 //! is treated as the reviewed neuron-authored artifact. Mining is fully
 //! deterministic (BTreeMap ordering + a lexical tie-break), so the frozen
-//! artifact is byte-reproducible per `decision_rebuildable_derivatives.md`.
+//! artifact is byte-reproducible.
 
 use std::collections::BTreeMap;
 

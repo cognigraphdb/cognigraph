@@ -104,7 +104,7 @@ impl PromotionManager {
     /// Unsigned M18 records are history, not authority that can be created.
     /// A snapshot may carry them back into the store they came from; it may
     /// not introduce them, because nothing in them proves who decided. The
-    /// operator can allow it for a disaster restore (CG-113).
+    /// operator can allow it for a disaster restore.
     fn refuse_unsigned_import(&self, kind: &str, key: &str) -> Result<(), CogniGraphError> {
         if self.legacy_promotion_import.load(Ordering::Relaxed) {
             return Ok(());

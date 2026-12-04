@@ -1,4 +1,4 @@
-//! Bound LIMIT operands (CG-85): resolved from bind variables before any
+//! Bound LIMIT operands: resolved from bind variables before any
 //! storage access, with the same errors literal limits raise at validation.
 
 use serde_json::Value;

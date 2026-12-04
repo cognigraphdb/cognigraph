@@ -96,6 +96,4 @@ cognigraph semantic-repair deployment current acme_supply
 M26 adds no automatic build or activation after promotion, drift scheduler,
 durable repair job, background retry, LLM or prompt qualification, physical
 per-generation query routing, generation deletion/GC, vector-index generation,
-distributed writer, quorum, replication, or HA. See the
-[`M26 decision`](../../docs/decisions/decision_m26_verified_semantic_repair_materialization.md)
-for the complete contract and limits.
+distributed writer, quorum, replication, or HA.

@@ -1,14 +1,26 @@
 #!/usr/bin/env python3
-"""Scan both built editions; fail on any vulnerability with an available fix."""
+"""Scan both built editions; fail on any vulnerability with an available fix,
+and on an image that ships a library its static binaries cannot load."""
 from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 from docker_images import IMAGES, ROOT, output, require
+
+# Both binaries are static, so nothing in the image can load these.
+# An image that ships one anyway is blocked by that library's next advisory
+# until its base is rebuilt, which once stopped every candidate.
+# Each entry: what it is, its Debian or Alpine source package, its binary names.
+REFUSED_PACKAGES = (
+    ('C library', r'glibc|musl', r'glibc|libc6.*|libc-bin|musl|musl-.*'),
+    ('compiler runtime', r'gcc(-[0-9]+)?', r'libgcc.*|gcc-[0-9]+-base|libstdc\+\+[0-9]*|libgomp[0-9]*'),
+    ('OpenSSL', r'openssl', r'openssl|libssl[0-9].*'),
+)
 
 
 def findings(report, image_id):
@@ -20,6 +32,16 @@ def findings(report, image_id):
     results = report.get('Results', [])
     require(any(r.get('Class') == 'os-pkgs' and r.get('Packages') for r in results),
             'Missing operating-system package inventory')
+    packages = [package for result in results for package in result.get('Packages') or []]
+    carried = []
+    for kind, sources, names in REFUSED_PACKAGES:
+        found = sorted({package.get('Name', '?') for package in packages
+                        if re.fullmatch(sources, package.get('SrcName', ''))
+                        or re.fullmatch(names, package.get('Name', ''))})
+        if found:
+            carried.append(f"{kind} {', '.join(found)}")
+    require(not carried, 'The runtime image carries packages its static binaries cannot load: '
+            + '; '.join(carried))
     vulnerabilities = []
     for result in results:
         for item in result.get('Vulnerabilities', []):

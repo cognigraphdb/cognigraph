@@ -1,4 +1,4 @@
-//! DailyMed pilot pass-2 — clinical relations (decision_dailymed_clinical.md).
+//! DailyMed pilot pass-2 — clinical relations.
 //! Clinical relations (`TREATS`, `CONTRAINDICATED_IN`) have NO structured
 //! oracle, so this builds only the label-independent parts:
 //!
@@ -330,7 +330,7 @@ fn main() -> Result<()> {
     );
     println!(
         "  NOTE: recall is NOT scored here — clinical recall ground truth is a domain-expert \
-         reference (decision_dailymed_clinical.md D2), deferred."
+         reference, deferred."
     );
 
     let restraint_pass = restraint_ok == restraint_n && leaks == 0;
@@ -344,7 +344,6 @@ fn main() -> Result<()> {
     std::fs::write(
         &out,
         serde_json::to_string_pretty(&json!({
-            "decision": "decision_dailymed_clinical.md",
             "probe_suite": {"recall_ok": recall_ok, "recall_n": recall_n,
                 "restraint_ok": restraint_ok, "restraint_n": restraint_n, "rows": rows},
             "corpus": {"docs": entries.len(), "treats": treats,

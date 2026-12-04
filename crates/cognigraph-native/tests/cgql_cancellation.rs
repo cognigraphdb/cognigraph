@@ -1,4 +1,4 @@
-//! CG-197: the caller of a CGQL query can stop it. The query ends at its
+//! The caller of a CGQL query can stop it. The query ends at its
 //! next deadline check, whether or not it has a time budget.
 
 use std::collections::HashMap;

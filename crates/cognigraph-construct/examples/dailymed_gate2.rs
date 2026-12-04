@@ -1,5 +1,4 @@
-//! DailyMed pilot, gate 2 (docs/dailymed-pilot.md; decision_dailymed_ontology.md
-//! D6): calibrate the governed loop on 1,000 documents AND run the first
+//! DailyMed pilot, gate 2: calibrate the governed loop on 1,000 documents AND run the first
 //! ground-truth-verified measurement of judge quality in the programme.
 //!
 //! Two oracle-grounded experiments, both scored against the SPL

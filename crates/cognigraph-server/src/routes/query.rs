@@ -111,7 +111,7 @@ mod tests {
 
     /// The read-write CGQL endpoint must reject reads AND mutations that
     /// name a system collection — `FOR u IN _users UPDATE …` is the
-    /// privilege-escalation path (decision_system_collections.md).
+    /// privilege-escalation path.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = crate::state::AppState::new(NativeBackend::new());

@@ -79,7 +79,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         Command::Export { out } => {
             let snapshot = api.get("/admin/export")?;
-            // Anything that parses as JSON is not yet a snapshot (CG-114).
+            // Anything that parses as JSON is not yet a snapshot.
             if !snapshot.get("collections").is_some_and(Value::is_object) {
                 return Err(
                     "the server response is not a snapshot: it has no `collections` object".into(),

@@ -1,4 +1,4 @@
-//! Runs CGQL off the async runtime workers (CG-197).
+//! Runs CGQL off the async runtime workers.
 //!
 //! A query fetches its sources and then joins, groups and sorts without
 //! yielding. On a runtime worker that makes every other request scheduled on
@@ -52,18 +52,10 @@ impl Default for CgqlSlots {
     }
 }
 
-/// One query per CPU: the work is CPU-bound, so more would only take turns.
-fn default_concurrency() -> usize {
+/// The limit when `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` is unset. One
+/// query per CPU: the work is CPU-bound, so more would only take turns.
+pub(crate) fn default_concurrency() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
-}
-
-/// `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`: a positive number wins. Unset,
-/// zero or unparsable, it is the number of CPUs; there is no unlimited.
-pub fn concurrency(configured: Option<&str>) -> usize {
-    configured
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        .filter(|limit| *limit > 0)
-        .unwrap_or_else(default_concurrency)
 }
 
 /// Dropping the request future tells its running query to stop.

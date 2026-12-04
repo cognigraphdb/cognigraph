@@ -1,4 +1,4 @@
-"""Synthetic ArangoDB source datasets for the CG-64 dump fixtures.
+"""Synthetic ArangoDB source datasets for the dump fixtures.
 
 The same definitions drive two independent things: the generator loads them
 into a disposable ArangoDB over HTTP, and `expected()` derives the Native

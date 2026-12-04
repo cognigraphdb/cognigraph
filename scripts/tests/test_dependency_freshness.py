@@ -30,22 +30,28 @@ class Freshness(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'stale'):
             gate.assess(direct, {('cargo', 'synthetic'): '2.0.1'}, EMPTY, [record])
 
-    def test_expired_or_untraceable_pins_block(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(gate, 'ROOT', Path(folder)):
-            root = Path(folder)
-            (root / 'docs').mkdir()
-            (root / 'docs/decision.md').write_text('# Synthetic review')
-            path = root / 'exceptions.json'
+    def test_expired_or_unexplained_pins_block(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'exceptions.json'
+            # The decision is a statement: its record is kept outside the public tree.
             record = {'ecosystem': 'cargo', 'package': 'synthetic', 'current': '1', 'latest': '2',
-                      'reason': 'Synthetic migration review', 'decision': 'docs/decision.md',
+                      'reason': 'Synthetic migration review',
+                      'decision': 'Owner accepted the pin until the migration lands.',
                       'expires': '2026-09-15'}
             path.write_text(json.dumps([record]))
             self.assertEqual(gate.exceptions(path, date(2026, 9, 14)), [record])
+            self.assertEqual(gate.exceptions(path, date(2026, 9, 15)), [record])
             with self.assertRaisesRegex(RuntimeError, 'Expired'):
                 gate.exceptions(path, date(2026, 9, 16))
-            record['decision'] = '../outside.md'
-            path.write_text(json.dumps([record]))
-            with self.assertRaisesRegex(RuntimeError, 'engineering decision'):
+            for change in ({'decision': ' '}, {'reason': ''}):
+                path.write_text(json.dumps([{**record, **change}]))
+                with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+                    gate.exceptions(path, date(2026, 9, 14))
+            path.write_text(json.dumps([{k: v for k, v in record.items() if k != 'decision'}]))
+            with self.assertRaisesRegex(RuntimeError, 'Invalid dependency exception fields'):
+                gate.exceptions(path, date(2026, 9, 14))
+            path.write_text(json.dumps([record, record]))
+            with self.assertRaisesRegex(RuntimeError, 'Duplicate'):
                 gate.exceptions(path, date(2026, 9, 14))
 
     def test_workspace_inventory_includes_optional_dev_and_patched_dependencies(self):

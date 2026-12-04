@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::ast::{BinaryOp, Expr, UnaryOp};
 use crate::functions;
 
+use super::depth::check_depth;
 use super::memory::MemoryMeter;
 use super::{BindVars, Env, ExecutionError};
 
@@ -105,6 +106,7 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
                 .bind_vars
                 .get(name)
                 .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            check_depth(value)?;
             if let Some(memory) = ctx.memory {
                 memory.read_value(value)?;
             }
@@ -164,7 +166,9 @@ fn eval_identifier(
             None => return Ok(Value::Null),
         }
     }
-    // Counted before the copy, so an over-budget value is never duplicated.
+    // Checked and counted before the copy, so a value that is too deep or
+    // over budget is never duplicated.
+    check_depth(value)?;
     if let Some(memory) = ctx.memory {
         memory.read_value(value)?;
     }
@@ -304,6 +308,7 @@ fn eval_function(
             .map(|arg| eval_node(arg, env, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         let documents = eval_document(&values, ctx);
+        check_depth(&documents)?;
         if let Some(memory) = ctx.memory {
             memory.read_value(&documents)?;
         }

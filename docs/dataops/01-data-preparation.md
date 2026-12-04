@@ -44,7 +44,7 @@ Grounding and embedding both operate on chunks. Rules of thumb:
   and its subject together without any grounding-semantics cost.
   Grounding itself stays deliberately chunk-local (measured: chunk
   locality cost ZERO recall across the five reference corpora even at
-  single-sentence chunking — decision_cross_chunk_grounding.md), so
+  single-sentence chunking), so
   boundary hygiene belongs here, in the chunker.
 
 Tooling options, in order of least effort:
@@ -71,9 +71,8 @@ contract for exact UTF-8 plain-text bytes. In particular, M23 deliberately uses
 **no overlap** and may fall back to a whitespace or UTF-8 boundary when an
 overlong paragraph has no fitting sentence boundary. Do not mix those pinned
 semantics with a retrieval chunker whose overlap and sizing are product choices.
-The normative details are in the
-[M23 decision](../decisions/decision_m23_reproducible_raw_document_prepared_corpus_processing.md),
-the [checked plan](../examples/m23-preparation-plan.json), and the
+The normative details are in
+the [checked plan](../examples/m23-preparation-plan.json) and the
 [`fixtures/m23/` authoring guide](../../fixtures/m23).
 
 For an M23 evaluation, extraction happens first and outside CogniGraph. Convert

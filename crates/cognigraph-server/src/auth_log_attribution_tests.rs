@@ -1,4 +1,4 @@
-//! CG-108: requests rejected by the auth middleware, driven through the real
+//! Requests rejected by the auth middleware, driven through the real
 //! middleware, the metrics layer and the admin logs route on a multi-tenant
 //! server.
 

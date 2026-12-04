@@ -31,7 +31,7 @@ pub(super) async fn review(
     if !policy.injection_suite_passed {
         return Err(AppError(CogniGraphError::ValidationError(
             "review policy lacks injection_suite_passed: true — run the judge injection \
-             suite for this POLICY_REV first (decision_review_policy.md, D5)"
+             suite for this POLICY_REV first"
                 .into(),
         )));
     }
@@ -54,7 +54,7 @@ pub(super) async fn review(
         return Err(AppError(CogniGraphError::ValidationError(
             "review policy lacks auto_accept.qualified_judges — Lane A authority is bound \
              to judge models that passed BOTH harnesses for this POLICY_REV \
-             (decision_review_policy.md; qualification is per-model, measured)"
+             (qualification is per-model, measured)"
                 .into(),
         )));
     }
@@ -63,7 +63,7 @@ pub(super) async fn review(
             return Err(AppError(CogniGraphError::ValidationError(
                 "agreement lane lacks concordance_measured: true — run the offline \
                  concordance simulation for this judge pair first \
-                 (decision_agreement_lane.md, examples/concordance_sim.rs)"
+                 (examples/concordance_sim.rs)"
                     .into(),
             )));
         }
@@ -225,7 +225,7 @@ pub(super) async fn review(
         let mut lane: Result<&'static str, String> = match lane_a_eligible(&neuron, &space) {
             LaneClass::Eligible if eligible => Ok("A"),
             LaneClass::DirectionCritical(why) => {
-                // Lane A+ (decision_agreement_lane.md): concordance of the
+                // Lane A+: concordance of the
                 // attested pair may auto-accept this class; anything less
                 // queues with both verdicts attached.
                 let agreement = policy.auto_accept.agreement.as_ref();

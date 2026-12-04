@@ -404,7 +404,7 @@ COMMANDS
   doc delete COLLECTION KEY
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
-                                  declare a unique constraint (CG-86)
+                                  declare a unique constraint
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list

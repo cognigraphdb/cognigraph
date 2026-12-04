@@ -18,15 +18,15 @@ paths share the CGQL implementation; they are not independent language oracles.
   (bind matching is strict; the runner passes exactly what is declared).
 
 The `sq_*.cgql` cases support the
-[CG-28 subquery-position contract](../../../../docs/reference/cgql.md#subqueries-in-expression-position):
+[subquery-position contract](../../../../docs/reference/cgql.md#subqueries-in-expression-position):
 fourteen execution examples, two mutation-body forms that parse/validate/plan,
 three parse rejections, and three validation rejections. The mutation forms are
 also executed by the [release harness](../../../../docs/verification/harnesses/subquery-contract-http.py).
-`exec/sq_nested_binding_collision.cgql` now requires the corrected result for
-[CG-37](../../../../docs/issues/CG-37.md), with four further nested/sibling,
+`exec/sq_nested_binding_collision.cgql` now requires the corrected result,
+with four further nested/sibling,
 correlated, bind-variable, and dynamic-document examples. `--expect-collisions`
 in the release harness reproduces the old behavior with a saved pre-fix binary;
-default runs require the correct results. CG-38 response-mapping checks now
+default runs require the correct results. Response-mapping checks now
 require HTTP 400 on both query routes; `--expect-plan-errors-500` reproduces
 the old read-only status defect with a saved pre-fix binary. The earlier
 `--expect-collisions` option also enables that legacy status expectation.

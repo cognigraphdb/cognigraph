@@ -1,4 +1,4 @@
-//! CG-113: snapshot import cannot introduce unsigned M18 promotion authority
+//! Snapshot import cannot introduce unsigned M18 promotion authority
 //! unless the operator has switched legacy restore on.
 
 use super::*;

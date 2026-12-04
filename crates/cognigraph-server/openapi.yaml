@@ -4271,7 +4271,7 @@ paths:
       responses:
         '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name}]}' }
     post:
-      summary: Declare a unique constraint (idempotent ensure; DocumentsWrite scope; CG-86)
+      summary: Declare a unique constraint (idempotent ensure; DocumentsWrite scope)
       description: >-
         Unique persistent/hash definitions on document collections are enforced
         constraints on every write path (documents, batch, CGQL INSERT/UPSERT,
@@ -4596,7 +4596,7 @@ paths:
                   description: Inline EvalSpec for gap measurement; omission reads an already-existing protected eval_specs/{space_type} record. Generic writes to eval_specs are refused after M25.
                 side_views:
                   type: object
-                  description: Detect the gaps from stored side views instead (CG-88). Cannot be combined with gaps or eval. Unknown fields are refused.
+                  description: Detect the gaps from stored side views instead. Cannot be combined with gaps or eval. Unknown fields are refused.
                   required: [collection]
                   additionalProperties: false
                   properties:
@@ -4627,7 +4627,7 @@ paths:
         gate) and auto_accept.qualified_judges naming the judge models
         the attestation covers — an unlisted active judge model runs as
         triage only (lane_a: withheld, everything queues). Optional
-        auto_accept.agreement (Lane A+, decision_agreement_lane.md)
+        auto_accept.agreement (Lane A+)
         extends auto-accept to hints on templated/gated existing rules
         via two-judge concordance: exactly two attested judge models
         (COGNIGRAPH_JUDGE_PARTNER_MODEL runs the partner), both must

@@ -1,9 +1,9 @@
 # CogniGraph UI Instructions
 
 These instructions apply to `ui/` and extend the [root instructions](../AGENTS.md).
-Read the [UI tracker](TODO.md) for planned work and the
-[management UI decision](../docs/decisions/decision_management_ui.md) for design
-rationale and dated runtime findings.
+Planned work is in the UI tracker, `docs/private/ui/TODO.md`. Design rationale
+and dated runtime findings are in the management-UI decision record under
+`docs/private/decisions/`.
 
 For UI implementation or a UI/UX audit, follow the
 [CogniGraph UI QA skill](../.agents/skills/cognigraph-ui-qa/SKILL.md). It provides
@@ -39,17 +39,17 @@ bun run build
   production build served by Rust with `COGNIGRAPH_UI_DIST`: direct page loads,
   refreshes, login redirects and API calls must work at the configured origin.
 - Record raw browser evidence in a dated package under the optional private
-  `../../evidence/runs/` checkout or an explicit external capture directory. Publish
-  a reviewed summary in the relevant issue, changelog or `docs/reviews/ui/` from
-  the code root, following the [evidence policy](../docs/operations/evidence-policy.md).
+  `../../evidence/runs/` checkout or an explicit external capture directory. Write
+  the reviewed summary into the relevant ticket or change record under
+  `docs/private/`; nothing from a run goes into the public tree.
   State which environments and flows were
   actually checked; dated audit results do not verify a newer build.
 - Instruction/documentation-only edits use the root documentation checks.
   They do not require starting servers or rerunning the UI/Rust suites unless
   runnable behavior changes. Changes to Rust also require the root Rust gates.
 - CI and every pre-push gate also execute the deterministic Chromium suite
-  against disposable Community/Enterprise APIs. Follow the
-  [UI testing guide](../docs/operations/ui-testing.md) for setup and commands.
+  against disposable Community/Enterprise APIs. Setup and commands are in
+  `docs/private/operations/ui-testing.md`.
   Extend `e2e/` for relevant regressions; keep provider calls and research
   holdouts outside routine browser coverage. Bun unit discovery stays in `src/`.
 
@@ -57,7 +57,7 @@ bun run build
 
 - Use [BrandMark](src/components/BrandMark.tsx) for product branding. Its bundled
   [SVG](src/assets/cognigraph-mark.svg) is a copy of the cleaned
-  [product master](../../docs/graphics/cognigraph-mark.svg), preserving its geometry
+  product master mark, preserving its geometry
   and square viewBox. Color it through CSS for its surface; keep
   the mark centered when the sidebar wordmark is hidden. Builds must not depend
   on the sibling product-docs checkout.
@@ -101,13 +101,11 @@ bun run build
   transient form/dialog state out of URLs; component state is appropriate for
   transient UI state.
 - Snapshot import/restore must remain disabled until the flow provides a file
-  preview, impact summary and explicit user confirmation, as required by the
-  management UI decision. Preserve confirmation for existing destructive actions.
+  preview, impact summary and explicit user confirmation. Preserve confirmation for existing destructive actions.
 
 ## Compatibility Workarounds
 
-These preserve behavior observed in the
-[July runtime findings](../docs/decisions/decision_management_ui.md#addendum-2026-07-15-api-namespace-sessions-routing-self-hosting).
+These preserve behavior observed in the July runtime findings.
 Treat them as compatibility constraints; remove one only after reproducing its
 scenario successfully on the replacement dependency/bundler versions.
 
@@ -121,8 +119,8 @@ scenario successfully on the replacement dependency/bundler versions.
 
 ## Tracking
 
-- Keep planned UI work in [TODO.md](TODO.md). Record defects in the shared
-  [CG issue registry](../docs/issues/README.md) and link them from the tracker
+- Keep planned UI work in `docs/private/ui/TODO.md`. Record defects in the shared
+  ticket registry (`python3 scripts/issue.py new`) and name them in the tracker
   when relevant; avoid a second independent defect list.
 - Tick completed items in the commit that lands the work. Git blame identifies
   that commit; add inline hashes only when referring to already-existing commits.

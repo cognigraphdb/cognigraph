@@ -1,5 +1,5 @@
 //! Exercise the stored-document cache behind Native's text-search hit lookup.
-//! CG-70 advances Tantivy's lru dependency across minor versions.
+//! Tantivy's lru dependency moves across minor versions; this pins the behaviour.
 use tantivy::directory::RamDirectory;
 use tantivy::schema::{STORED, Schema, Value as _};
 use tantivy::{DocAddress, Index, IndexSettings, Searcher, TantivyDocument};
