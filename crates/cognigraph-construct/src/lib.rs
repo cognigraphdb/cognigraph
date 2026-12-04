@@ -1,7 +1,5 @@
-//! Governed knowledge construction for CogniGraph — the Semantic Neurons
-//! pattern ported from the research (see
-//! docs/architecture/design-notes/semantic-neurons-port.md and the paper it
-//! cites).
+//! Governed knowledge construction for CogniGraph: the Semantic Neurons
+//! pattern.
 //!
 //! An LLM reliably extracts entities but not relations; this crate supplies
 //! the construction layer: an ontology (space types), governed

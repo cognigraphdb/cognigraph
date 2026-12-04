@@ -63,3 +63,5 @@ __pycache__/
 /docs/plans/
 /docs/evidence/
 /docs/implementation-plan.md
+/docs/architecture/design-notes/
+/ui/TODO.md

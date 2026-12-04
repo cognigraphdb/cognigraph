@@ -6,7 +6,7 @@ description: Implement or review CogniGraph console UI changes with browser evid
 # CogniGraph UI QA
 
 Read [root instructions](../../../AGENTS.md), [UI instructions](../../../ui/AGENTS.md)
-and the affected items in [UI TODO](../../../ui/TODO.md). Paths in commands below
+and the affected items in the UI tracker (`docs/private/ui/TODO.md`). Paths in commands below
 are relative to the code repository unless a different working directory is stated.
 
 ## Scope and preparation

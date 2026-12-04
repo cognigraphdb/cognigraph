@@ -104,7 +104,7 @@ WantedBy=multi-user.target
 A single-node Helm chart lives in [`deploy/helm/cognigraph`](../../deploy/helm/cognigraph/README.md):
 StatefulSet with a persistent volume, auth Secret, probes on `/health` and
 `/health/database`, and an optional snapshot-backup CronJob. `replicaCount`
-is fixed at 1; read scaling is a [proposed design](../architecture/design-notes/read-replicas.md).
+is fixed at 1; read replicas are not implemented.
 
 ```sh
 helm install cognigraph ./deploy/helm/cognigraph -n cognigraph --create-namespace \

@@ -1,8 +1,9 @@
 # CogniGraph UI Instructions
 
 These instructions apply to `ui/` and extend the [root instructions](../AGENTS.md).
-Read the [UI tracker](TODO.md) for planned work. Design rationale and dated
-runtime findings are in `docs/private/decisions/decision_management_ui.md`.
+Planned work is in the UI tracker, `docs/private/ui/TODO.md`. Design rationale
+and dated runtime findings are in
+`docs/private/decisions/decision_management_ui.md`.
 
 For UI implementation or a UI/UX audit, follow the
 [CogniGraph UI QA skill](../.agents/skills/cognigraph-ui-qa/SKILL.md). It provides
@@ -118,7 +119,7 @@ scenario successfully on the replacement dependency/bundler versions.
 
 ## Tracking
 
-- Keep planned UI work in [TODO.md](TODO.md). Record defects in the shared
+- Keep planned UI work in `docs/private/ui/TODO.md`. Record defects in the shared
   ticket registry (`python3 scripts/issue.py new`) and name them in the tracker
   when relevant; avoid a second independent defect list.
 - Tick completed items in the commit that lands the work. Git blame identifies

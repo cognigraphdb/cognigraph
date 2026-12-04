@@ -31,7 +31,9 @@ class PublicDistributionTests(unittest.TestCase):
             'max_file_bytes': 4096, 'size_exceptions': {},
             'private_capture_prefixes': ['ui/audit/'],
             'private_capture_filenames': ['provider-calls.json'],
-            'public_documentation': ['docs/README.md', 'docs/reference/', 'docs/research/benchmarks/'],
+            'public_documentation': ['docs/README.md', 'docs/reference/', 'docs/architecture/',
+                                     'docs/research/benchmarks/'],
+            'internal_records': ['docs/architecture/design-notes/', 'ui/TODO.md'],
             'semantic_neuron_test_inputs': {},
         })
         self.catalog = {'schema': 'cognigraph-private-evidence-catalog-v1',
@@ -133,6 +135,29 @@ class PublicDistributionTests(unittest.TestCase):
         names = [p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()]
         forced = policy_check.check(self.root, names)['errors']
         self.assertTrue(any(error.startswith('docs/private/evidence/trial.md: docs/ holds') for error in forced))
+
+    def test_internal_records_are_refused_inside_allowed_folders_and_outside_docs(self):
+        # Neighbours and look-alikes of the listed records stay public.
+        for name in ['docs/architecture/components.md', 'docs/architecture/design-notes.md',
+                     'docs/architecture/design-notesX/page.md', 'ui/TODO.md.tsx', 'ui/src/TODO.md',
+                     'crates/ui/TODO.md', 'TODO.md']:
+            self.write(name, 'page')
+        self.assertEqual(self.check()['errors'], [])
+        refused = ['docs/architecture/design-notes/README.md', 'docs/architecture/design-notes/deep/er/note.md',
+                   'ui/TODO.md']
+        for name in refused:
+            self.write(name, 'record')
+        errors = self.check()['errors']
+        self.assertEqual(len(errors), len(refused), errors)
+        for name in refused:
+            self.assertIn(f'{name}: internal record; it belongs in the private records repository', errors)
+
+    def test_a_policy_without_the_internal_record_list_is_not_read_as_an_empty_one(self):
+        policy = json.loads((self.root / policy_check.POLICY).read_text())
+        del policy['internal_records']
+        self.write(policy_check.POLICY, policy)
+        with self.assertRaises(KeyError):
+            self.check()
 
     def test_a_checkout_without_the_private_records_skips_the_catalog_and_still_guards_the_tree(self):
         import shutil
