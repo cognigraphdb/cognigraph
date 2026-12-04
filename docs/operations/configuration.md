@@ -40,9 +40,11 @@ have a minimum of 1: `COGNIGRAPH_REQUEST_TIMEOUT_SECS`,
 two artifact byte limits and, in Enterprise, the job batch sizes and active-job
 ceilings.
 
-A `.env` file in the working directory is loaded first. One that cannot be
-parsed also stops the start: the lines below the error would otherwise be
-skipped without notice.
+A `.env` file in the working directory, or the nearest one above it, is
+loaded first. One that cannot be read or parsed also stops the start: the
+lines below the error would otherwise be skipped without notice. The search
+stops, finding nothing, at a directory the server is not allowed to look
+into, such as the container image's `/home/nonroot`.
 
 Not checked yet: a variable whose name is misspelt, or that has no effect in
 the mode the server runs in, is ignored ([CG-202](../issues/CG-202.md)).

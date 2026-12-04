@@ -13,6 +13,7 @@ mod cgql_runner;
 mod community_tests;
 mod config;
 mod container_init;
+mod dotenv_file;
 mod edition;
 mod error;
 #[cfg(feature = "enterprise")]
@@ -70,13 +71,10 @@ fn main() {
 }
 
 async fn serve() {
-    // Load .env if present, before reading config. A file that stops
-    // parsing half way has applied only the lines above the error, so it is
-    // refused: the lines below it may be the ones that switch auth on.
-    if let Err(error) = dotenvy::dotenv()
-        && !error.not_found()
-    {
-        config::refuse(&format!(".env could not be read: {error}"));
+    // Load .env if present, before reading config. A file that exists but
+    // cannot be read or parsed is refused (see `dotenv_file`).
+    if let Err(problem) = dotenv_file::load() {
+        config::refuse(&problem);
     }
 
     let config = Config::from_env().unwrap_or_else(|error| config::refuse(&error.to_string()));
