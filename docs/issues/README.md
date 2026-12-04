@@ -253,9 +253,17 @@ resumed it). [CG-231](CG-231.md) is Resolved (the tree builder enforces
 expression depth, a clause keyword ends a chain only where an operand cannot
 stand, and a query reads no value nested deeper than 256); it opened
 [CG-278](CG-278.md) for the scan's over-count inside subqueries, which is
-Resolved as well (a clause keyword ends a chain inside a subquery too). The
-registry has **120 Resolved, 1 Closed without change, and 157 Open issues
-(1 P1, 83 P2, 73 P3)**.
+Resolved as well (a clause keyword ends a chain inside a subquery too). At
+that point the registry had 120 Resolved, 1 Closed without change, and 157
+Open issues (1 P1, 83 P2, 73 P3).
+
+[CG-99](CG-99.md), the last open P1, is Resolved (searches that miss a text
+index together share one build, a built index does not reload from its
+directory, and a failed text leg fails a hybrid search). It opened
+[CG-279](CG-279.md) (a late paged search can stamp an index with an older
+revision) and [CG-280](CG-280.md) (fused results with equal scores come back
+in arbitrary order). The registry has **121 Resolved, 1 Closed without
+change, and 158 Open issues (0 P1, 84 P2, 74 P3)**.
 
 ## Conventions
 
@@ -368,7 +376,7 @@ registry has **120 Resolved, 1 Closed without change, and 157 Open issues
 | [CG-96](CG-96.md) | P2 | Resolved | Promotion lifecycle tests overflow the default test-thread stack in x86_64 debug builds |
 | [CG-97](CG-97.md) | P2 | Resolved | Measure side-view gap proposals on a public Semantic Neurons kit |
 | [CG-98](CG-98.md) | P2 | Resolved | Re-benchmark embedding models for side-view retrieval, including multilingual queries |
-| [CG-99](CG-99.md) | P1 | Open | Concurrent text searches after a write fail while the Native text index rebuilds |
+| [CG-99](CG-99.md) | P1 | Resolved | Concurrent text searches after a write fail while the Native text index rebuilds |
 | [CG-100](CG-100.md) | P3 | Open | Ollama embedding requests time out after a fixed 120 seconds |
 | [CG-101](CG-101.md) | P3 | Open | Hybrid search sums chunk ranks per parent, so the vector leg can outvote BM25 |
 | [CG-102](CG-102.md) | P3 | Open | Embedding providers cannot tell queries from documents |
@@ -548,8 +556,10 @@ registry has **120 Resolved, 1 Closed without change, and 157 Open issues
 | [CG-276](CG-276.md) | P3 | Open | Console ships as one script that loads the graph and editor libraries before login |
 | [CG-277](CG-277.md) | P3 | Open | TypeScript client does not retry 502 or 504 and throws on a non-JSON 503 |
 | [CG-278](CG-278.md) | P3 | Resolved | CGQL text scan counts operators across the clauses of a subquery and refuses harmless queries |
+| [CG-279](CG-279.md) | P3 | Open | Paged text search can stamp an index with a revision older than the data it was built from |
+| [CG-280](CG-280.md) | P2 | Open | Hybrid, semantic and graph-augmented search return equal-score results in arbitrary order |
 
-Next available identifier: **CG-279**.
+Next available identifier: **CG-281**.
 ## After the current ticket list
 
 CG-1 through CG-38 are now resolved or explicitly closed. The user selected

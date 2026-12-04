@@ -186,3 +186,15 @@ are left untouched and rebuilt under the new names on demand; this can temporari
 increase disk usage and make the first search slower. The redb truth is unchanged.
 Native text search rejects duplicate field names and the reserved `_key` field
 with a validation error; the HTTP text and hybrid endpoints return 400.
+
+A text index is built by the first search that finds it stale. Searches that
+find it stale together wait for one of them: opening the saved index and
+building it both happen inside a gate keyed by the index identity, and each
+search checks the cache again once it is inside. One write therefore costs one
+build per index that is searched afterwards, and indexes of different
+collections or field sets build side by side. A built index is never written
+again and its reader does not follow the directory, so a search that still
+holds the previous revision's index keeps reading that revision while the next
+one replaces the directory. `NativeBackend::text_index_build_count` counts
+builds; a warm open is not one. See the
+[decision record](../decisions/decision_text_index_rebuilds.md).
