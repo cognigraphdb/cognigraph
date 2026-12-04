@@ -8,7 +8,12 @@ const root = resolve(import.meta.dir, "../..");
 
 /** The commands `task <name>` runs, in order, as `[task, command]` pairs. */
 function planned(name: string): [string, string][] {
-  const result = Bun.spawnSync(["task", "--dry", name], { cwd: root });
+  // Task colours its output when CI is set, which would hide every line from the
+  // pattern below; NO_COLOR keeps the plain form on every runner.
+  const result = Bun.spawnSync(["task", "--dry", name], {
+    cwd: root,
+    env: { ...process.env, NO_COLOR: "1" },
+  });
   if (result.exitCode !== 0) throw new Error(`task --dry ${name}: ${result.stderr.toString()}`);
   return result.stderr
     .toString()
