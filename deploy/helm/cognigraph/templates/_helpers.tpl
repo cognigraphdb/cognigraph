@@ -88,20 +88,17 @@ Validate the values that must not be wrong silently.
 {{- fail "cognigraph: podLabels must not override chart identity labels." }}
 {{- end }}
 {{- end }}
-{{- if and .Values.backup.enabled (not (regexMatch "^[1-9][0-9]*$" (toString .Values.backup.retentionDays))) }}
-{{- fail "cognigraph: backup.retentionDays must be a positive integer." }}
+{{- if (.Values.backup | default dict).enabled }}
+{{- fail "cognigraph: the chart no longer runs a backup CronJob. Schedule `cognigraph export --out FILE` from the CogniGraph image with an admin token, or snapshot the data volume; see the chart README." }}
 {{- end }}
 {{- if ne (toString .Values.replicaCount) "1" }}
-{{- fail "cognigraph: replicaCount must be 1. The Native backend is a single-writer store; read replicas are not part of this chart yet (see docs/architecture/design-notes/read-replicas.md)." }}
+{{- fail "cognigraph: replicaCount must be 1. The Native backend is a single-writer store; read replicas are not implemented." }}
 {{- end }}
 {{- if and .Values.auth.enabled (not .Values.auth.existingSecret) (or (not .Values.auth.adminPassword) (not .Values.auth.hostAdminPassword) (not .Values.auth.jwtSecret)) }}
 {{- fail "cognigraph: auth.enabled=true requires auth.adminPassword, auth.hostAdminPassword and auth.jwtSecret, or auth.existingSecret with keys admin-password, host-admin-password, jwt-secret." }}
 {{- end }}
 {{- if and (eq .Values.storage.mode "paged") (ne .Values.storage.vectorMode "sidecar") }}
 {{- fail "cognigraph: storage.mode=paged requires storage.vectorMode=sidecar." }}
-{{- end }}
-{{- if and .Values.backup.enabled (not .Values.auth.enabled) }}
-{{- fail "cognigraph: backup.enabled=true requires auth.enabled=true (GET /api/admin/export is an admin route)." }}
 {{- end }}
 {{- end }}
 

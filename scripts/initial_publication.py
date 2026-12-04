@@ -50,7 +50,7 @@ def run(gate, filename, remote, stdin, head):
     gate.require(packages and all(p['version'] == expected for p in packages), 'Refresh Cargo.lock versions')
     gate.require(changelog.has_version(gate.ROOT, expected), 'Missing initial release record in CHANGELOG.md')
     for suite in ('ci', 'docker'):
-        gate.verify.run(suite)
+        gate.suite(suite)
     gate.clean()
     gate.require(gate.output('git', 'rev-parse', 'HEAD') == head, 'Candidate changed during verification')
     gate.require(path.read_bytes() == raw, 'Initial-publication manifest changed during verification')

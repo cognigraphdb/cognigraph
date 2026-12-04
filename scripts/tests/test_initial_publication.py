@@ -55,7 +55,7 @@ class InitialPublication(unittest.TestCase):
         patch.object(gate, 'output', side_effect=output).start()
         patch.object(gate, 'github_repository', return_value='owner/repo').start()
         self.prs = patch.object(gate, 'open_prs', return_value=[]).start()
-        self.verify = patch.object(gate.verify, 'run').start()
+        self.verify = patch.object(gate, 'suite').start()
 
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()

@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "printf '%s\\n' 'Reminder: answer in English and re-read applicable AGENTS.md instructions after compaction.' 'For Rust changes, run cargo fmt --all -- --check, cargo clippy --all-targets -- -D warnings, and cargo test --all.' 'Before pushing: process incoming PRs, bump the product version, and pass the shared local CI checks; see scripts/verify.py and AGENTS.md.' 'Do not edit .env, .env.*, secrets/, or .git/ directly; the documented .env.example exception still applies.'"
+            "command": "printf '%s\\n' 'Reminder: answer in English and re-read applicable AGENTS.md instructions after compaction.' 'For Rust changes, run cargo fmt --all -- --check, cargo clippy --all-targets -- -D warnings, and cargo test --all.' 'Before pushing: process incoming PRs, bump the product version, and pass task ci and task docker; see Taskfile.yml and AGENTS.md.' 'Do not edit .env, .env.*, secrets/, or .git/ directly; the documented .env.example exception still applies.'"
           }
         ]
       }

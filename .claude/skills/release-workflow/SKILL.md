@@ -56,7 +56,7 @@ the incoming check, and the Docker job checks again after image qualification.
 ## 2. Dependency scope
 
 Before every develop integration or release, run
-`python3 scripts/verify.py --suite dependencies` and the advisory suite.
+`task dependencies` and `task advisories`.
 The develop gate owns freshness scope
 and exceptions. The checker resolves updates in a disposable copy, including
 local Cargo patches; it never changes the candidate. Apply authorized updates
@@ -83,7 +83,7 @@ python3 scripts/check-decision-index.py
 
 Before pushing, run all additional checks required by the current CI workflows
 and root push procedure, including the server modularity guard and the Docker
-build and Helm backup checks for every outgoing branch. Run applicable UI checks from repository instructions.
+build and live Helm checks (`task docker`) for every outgoing branch. Run applicable UI checks from repository instructions.
 Exercise changed features through the real binary with disposable data. Record
 credential-gated skips separately. Resolve failures before proceeding; when
 fixes are already authorized, make them and rerun the affected gates.
