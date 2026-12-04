@@ -97,7 +97,7 @@ fn distinct_eval_facts(spec: &EvalSpec) -> (Vec<Fact>, Vec<Fact>) {
         );
     }
 
-    // Distinct facts (D4, decision_grounding_gates.md): a fact listed
+    // Distinct facts: a fact listed
     // under several questions is ONE fact for recall/restraint totals.
     // (Vec::dedup only removed adjacent duplicates, silently making the
     // totals per-mention — the hostile kit's "14/18" was 9/13 distinct.)

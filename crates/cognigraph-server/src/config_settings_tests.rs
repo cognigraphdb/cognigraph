@@ -1,4 +1,4 @@
-//! CG-115: the server refuses a setting it cannot read and names it.
+//! The server refuses a setting it cannot read and names it.
 
 use std::net::SocketAddr;
 

@@ -1,4 +1,4 @@
-//! CG-85: a bound LIMIT is pushed down exactly like a literal one, with the
+//! A bound LIMIT is pushed down exactly like a literal one, with the
 //! value resolved at run time, and the same conditions still disable it.
 
 use super::*;

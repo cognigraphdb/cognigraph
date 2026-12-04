@@ -331,8 +331,8 @@ pub enum SortDirection {
     Desc,
 }
 
-/// A LIMIT operand: a literal, or a bind variable resolved before execution
-/// (CG-85). Literals keep their bare JSON number shape; binds serialize as
+/// A LIMIT operand: a literal, or a bind variable resolved before execution.
+/// Literals keep their bare JSON number shape; binds serialize as
 /// `{"bind": "name"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]

@@ -139,7 +139,7 @@ pub(super) async fn hybrid_search(
 
     // A failed text leg fails the request, as a failed vector leg does. A
     // vector-only answer would look complete and would be stored in the
-    // result cache as the answer to this query (CG-99).
+    // result cache as the answer to this query.
     let bm25_results: Vec<serde_json::Value> = state
         .backend
         .text_search(
@@ -336,8 +336,8 @@ mod tests {
         }
     }
 
-    /// The hybrid vector leg over a system collection is refused
-    /// (decision_system_collections.md). The text leg has an ordinary
+    /// The hybrid vector leg over a system collection is refused.
+    /// The text leg has an ordinary
     /// collection to search here, so the refusal is the vector leg's.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {

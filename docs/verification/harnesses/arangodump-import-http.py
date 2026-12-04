@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CG-66 acceptance: stores built by `cognigraph import --from-arangodump`
+"""Acceptance: stores built by `cognigraph import --from-arangodump`
 serve the exact source data through a real server, in every persistent
 storage mode, before and after a restart.
 
@@ -130,7 +130,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     results = run(args.bin.resolve(), args.edition)
-    summary = {'issue': 'CG-66', 'edition': args.edition, 'runs': results,
+    summary = {'check': 'arangodump-import', 'edition': args.edition, 'runs': results,
                'checks': sum(r['checks'] for r in results)}
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2) + '\n')

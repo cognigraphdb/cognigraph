@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check CG-26's six server module families against the documented 450-line cap."""
+"""Check the six server module families against the documented 450-line cap."""
 import argparse
 import json
 from pathlib import Path

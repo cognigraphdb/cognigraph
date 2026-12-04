@@ -1,4 +1,4 @@
-//! Side views as a proposal source (CG-88).
+//! Side views as a proposal source.
 
 use super::*;
 use crate::system_collections::{SIDE_VIEWS_COLLECTION, is_generated_collection};

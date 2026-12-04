@@ -504,7 +504,7 @@ impl NativeBackend {
         // index already existed for traversal; using it here is what makes a
         // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
         // collection the scan cost ~49 ms per outer row against ~3 ms for the
-        // indexed lookup (decision_cgql_v2_workload_gaps.md, D1).
+        // indexed lookup.
         if let Some(candidates) = self.adjacency_candidates(collection_name, predicates)? {
             let mut rows = Vec::new();
             let mut skipped = 0usize;

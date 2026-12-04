@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CG-97: measure side views as a gap source for neuron proposals on the
+"""Measure side views as a gap source for neuron proposals on the
 public forensics kits, under trigger ablation.
 
 Every public kit already constructs all of its expected facts, so this
@@ -355,14 +355,14 @@ def measure_kit(args, kit, repetition, partial):
             for stored in proposal['proposed']:
                 key = stored['id']
                 accepted = api.call('POST', f'/api/neurons/{quote(key, safe="")}/accept',
-                                    {'note': 'CG-97 evaluation-backed review'}, status=(200, 400))
+                                    {'note': 'evaluation-backed review'}, status=(200, 400))
                 if record[-1]['status'] != 200:
                     reviews.append({'id': key, 'fact': stored['fact'], 'accept_refused': accepted,
                                     'survived': False})
                     continue
                 ground(api, space_id, chunks)
                 verdict = judge(baseline, evaluation(api, space_id, spec))
-                api.call('POST', f'/api/neurons/{quote(key, safe="")}/retire', {'note': 'CG-97 review done'})
+                api.call('POST', f'/api/neurons/{quote(key, safe="")}/retire', {'note': 'review done'})
                 ground(api, space_id, chunks)
                 restored = evaluation(api, space_id, spec)
                 if restored != baseline:
@@ -388,7 +388,7 @@ def measure_kit(args, kit, repetition, partial):
                         'triggers': source.get('triggers', []), 'evidence': source.get('evidence', []),
                         'confidence': source.get('confidence', 0.5)})
                     api.call('POST', f'/api/neurons/{quote(copy_key, safe="")}/accept',
-                             {'note': 'CG-97 combined repair'})
+                             {'note': 'combined repair'})
                 ground(api, space_id, chunks)
                 repaired = evaluation(api, space_id, spec)
                 result['repaired'] = {**repaired, **judge(baseline, repaired)}

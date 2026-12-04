@@ -169,7 +169,7 @@ pub(super) async fn execute_mutation(
 /// The id is split once from the left, like `PARSE_IDENTIFIER`, because a key
 /// may itself contain `/`. An id that names another collection is refused: the
 /// statement would otherwise write to whichever document of the target
-/// collection happens to share that key (CG-106). A key that contains `/`
+/// collection happens to share that key. A key that contains `/`
 /// must therefore be given as a full id.
 fn document_key_of(value: &Value, collection: &str) -> Result<String, ExecutionError> {
     let raw = value.as_str().ok_or(ExecutionError::InvalidDocumentKey)?;

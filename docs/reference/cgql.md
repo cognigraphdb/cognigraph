@@ -772,7 +772,7 @@ no opaque query passthrough.
 ## Mutations
 
 Unique constraints declared on a document collection
-(`POST /api/collections/{name}/indexes`, CG-86) apply to `INSERT`, `UPDATE`,
+(`POST /api/collections/{name}/indexes`) apply to `INSERT`, `UPDATE`,
 `REPLACE` and `UPSERT`: a violating statement fails with a conflict that the
 HTTP routes return as 409 with `code: "unique_violation"`, and a duplicate
 `_key` is likewise 409. Atomicity of a multi-row mutation is still per
@@ -823,7 +823,7 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   compute the value in the body and reference its variable instead. Subqueries
   contain only reads; no mutation can occur inside them. The dynamic-read
   restriction below still applies throughout the enclosing mutation.
-- **Dynamic backend reads are rejected before execution (CG-7).** A mutation
+- **Dynamic backend reads are rejected before execution.** A mutation
   query cannot contain `DOCUMENT()` or a traversal start that references a row
   variable. The restriction covers its source, filters, LETs, nested read
   subqueries, selectors, payloads, UPSERT branches, and `OLD`/`NEW` return
@@ -896,7 +896,7 @@ Expression-position subqueries are lowered to this LET form as described
 are listed there. Subqueries contain no mutations and nesting depth is at most
 4. `VECTOR_SEARCH` is restricted to the outermost first FOR. In read queries,
 a traversal may appear inside a subquery and start from the enclosing row;
-mutation queries retain the [CG-7 dynamic-read restrictions](#mutations).
+mutation queries retain the [dynamic-read restrictions](#mutations).
 
 Budgets: `max_source_rows` counts all materialized source rows — scans,
 array expansions, and each correlated re-execution — against one shared
@@ -1029,7 +1029,7 @@ Still unsupported:
 - inline subqueries in a `COLLECT … INTO` projection or mutation selector/payload
   (precompute with a body `LET` instead)
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal
-  reads anywhere in a mutation query (CG-7)
+  reads anywhere in a mutation query
 - mutations driven by more than one FOR
 - cost-based join reordering / hash joins
 - graph named views

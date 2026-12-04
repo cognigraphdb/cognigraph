@@ -1,4 +1,4 @@
-//! CG-204: nothing a script can write keeps running past its limits.
+//! Nothing a script can write keeps running past its limits.
 //!
 //! Every case runs on its own thread under a wall-clock bound, because the
 //! defects this file guards against do not fail: they never return.

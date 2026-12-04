@@ -27,6 +27,10 @@
     "docs/architecture/design-notes/",
     "ui/TODO.md"
   ],
+  "internal_reference_exempt": [
+    "scripts/issue.py",
+    "scripts/tests/"
+  ],
   "semantic_neuron_test_inputs": {
     "fixtures/semantic-neurons/blind/TEMPLATE/chunks.jsonl": {
       "sha256": "884b8f14e2d195a05ba5ab490c77e83bd7794c15f407c8546d308d044189d7af",

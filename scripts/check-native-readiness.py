@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Qualify Native release binaries with owned stores and a local embedding stub.
 
-Reuses the sealed CG-67 protocol, adding current startup rejection probes.
+Reuses the Native runtime protocol, adding current startup rejection probes.
 The output must be a new path. No existing data or environment file is changed.
 """
 import argparse
@@ -30,7 +30,7 @@ def rejected_configuration(binary, edition, root):
         ('bootstrap-without-auth', {'COGNIGRAPH_ADMIN_PASSWORD': 'synthetic'}, 'COGNIGRAPH_AUTH_ENABLED=true'),
         ('bootstrap-without-jwt', {'COGNIGRAPH_AUTH_ENABLED': 'true', 'COGNIGRAPH_ADMIN_PASSWORD': 'synthetic'}, 'COGNIGRAPH_JWT_SECRET'),
         ('invalid-listen-address', {'COGNIGRAPH_PORT': 'invalid'}, 'COGNIGRAPH_PORT must be a whole number'),
-        # CG-115: each of these used to start, with the control switched off.
+        # Each of these used to start, with the control switched off.
         ('auth-wrong-case', {'COGNIGRAPH_AUTH_ENABLED': 'True'}, 'COGNIGRAPH_AUTH_ENABLED must be true or false, got "True"'),
         ('auth-empty', {'COGNIGRAPH_AUTH_ENABLED': ''}, 'COGNIGRAPH_AUTH_ENABLED is set but empty'),
         ('token-lifetime-unit', {'COGNIGRAPH_TOKEN_TTL_SECS': '90d'}, 'COGNIGRAPH_TOKEN_TTL_SECS must be a whole number'),
@@ -82,7 +82,7 @@ def main():
     fixture = ThreadingHTTPServer(('127.0.0.1', 0), protocol.probe.Embeddings)
     thread = threading.Thread(target=fixture.serve_forever, daemon=True)
     thread.start()
-    report = {'issue': 'CG-68', 'edition': args.edition,
+    report = {'check': 'native-readiness', 'edition': args.edition,
               'base_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
               'binary_sha256': digest(binary), 'harness_sha256': digest(Path(__file__)),
               'protocol_sha256': digest(PROTOCOL), 'helper_sha256': digest(protocol.HELPER),

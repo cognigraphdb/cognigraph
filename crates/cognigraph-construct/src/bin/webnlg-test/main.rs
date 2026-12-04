@@ -2,7 +2,7 @@
 //! EXACTLY ONCE and scores the FROZEN committed neuron-authored ruleset (mined
 //! on train+validation) alongside the `generic` and `oracle-diagnostic` lanes.
 //!
-//! The frozen policy (`decision_webnlg_scoring.md`, W1-W7) and the ruleset were
+//! The frozen policy and the ruleset were
 //! fixed BEFORE this ran. `test` never fed mining; only validation informed the
 //! mining hyperparameters (standard dev-set tuning). Per W7 the test oracle is
 //! opened once — re-running this against a changed ruleset invalidates the

@@ -1,4 +1,4 @@
-//! Structured gate refusals (CG-90). A refusal is what a deterministic gate
+//! Structured gate refusals. A refusal is what a deterministic gate
 //! declined to build, with enough identity to be stored and traced: the gate,
 //! the nominated triple, the chunk and the evidence quote as submitted (NFC),
 //! plus the human-readable reason that callers already received as a string.

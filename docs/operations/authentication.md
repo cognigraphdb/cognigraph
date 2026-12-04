@@ -158,8 +158,8 @@ cognigraph-server
     sidecars, and unfinished `.vectors.tmp` builds, including legacy names.
     They are renamed to `<entry>.deleted-{millis}` in `COGNIGRAPH_DATA_DIR`. Recreating the
     name starts empty — it never reattaches to quarantined data. The
-    default tenant cannot be deleted (suspend it instead). CG-12 pins admitted
-    requests to the original incarnation/store/cache, so a delayed provider or
+    default tenant cannot be deleted (suspend it instead). Admitted requests are
+    pinned to the original incarnation/store/cache, so a delayed provider or
     Lua result cannot write into a replacement tenant or reopen an absent name.
     Such requests may still write the quarantined database until they drain;
     wait for outstanding requests/workers to finish, or stop the server cleanly,
@@ -178,7 +178,7 @@ cognigraph-server
 - **Backup/restore per tenant**: `cognigraph export/import` under a
   tenant user operates on that tenant's store by construction (the
   facade routes it). File-level: each tenant is one redb file.
-- **Native schema-2 upgrade (CG-11)**: opening a schema-1 database atomically
+- **Native schema-2 upgrade**: opening a schema-1 database atomically
   adds a database UUID and commit-revision UUID without rewriting documents.
   Older binaries reject the upgraded file. Retain a pre-upgrade backup for
   binary rollback, or use JSON export/import into a separate older database.

@@ -1,5 +1,5 @@
-//! The agreement-lane attestation instrument
-//! (decision_agreement_lane.md): given recorded replay verdicts for two
+//! The agreement-lane attestation instrument:
+//! given recorded replay verdicts for two
 //! judges (one or more runs each), compute — deterministically, offline,
 //! no LLM — whether the PAIR has any concordant false-accept at the
 //! policy threshold, worst-case across all provided runs. A policy's

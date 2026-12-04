@@ -1,4 +1,4 @@
-//! CG-231: the depth limits hold for the shapes the text scan used to miss:
+//! The depth limits hold for the shapes the text scan used to miss:
 //! field-access chains, identifiers spelled like clause keywords, and values
 //! that grow deeper from one clause to the next.
 

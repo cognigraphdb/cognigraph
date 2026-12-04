@@ -177,8 +177,7 @@ mod tests {
 
     /// System collections must be untouchable both as edge collections and
     /// as edge/traversal endpoints (`_users/admin`) — an edge into `_users`
-    /// would let a later traversal fetch the credential document
-    /// (decision_system_collections.md).
+    /// would let a later traversal fetch the credential document.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = AppState::new(NativeBackend::new());

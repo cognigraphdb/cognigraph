@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The ontology drafter (decision_ontology_drafter.md): an LLM
+/// The ontology drafter: an LLM
 /// proposes a DRAFT space type from sample chunks — entities and naive
 /// rules only, every surface and trigger symbolically checked, gate
 /// advisor annotations attached. The draft lands in

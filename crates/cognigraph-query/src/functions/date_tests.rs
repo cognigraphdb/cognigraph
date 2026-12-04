@@ -1,4 +1,4 @@
-//! Results recorded with the previous `chrono` 0.4.45 implementation (CG-200).
+//! Results recorded with the previous `chrono` 0.4.45 implementation.
 
 use super::*;
 
@@ -112,7 +112,7 @@ fn inputs_outside_the_grammar_stay_null() {
     }
 }
 
-/// The deliberate tightening recorded in the CG-200 decision.
+/// A deliberate tightening.
 #[test]
 fn lenient_chrono_forms_and_range_edges_changed_on_purpose() {
     // chrono's `%Y-%m-%d` accepted these; the documented grammar does not.

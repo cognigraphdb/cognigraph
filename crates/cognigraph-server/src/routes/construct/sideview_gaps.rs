@@ -1,4 +1,4 @@
-//! Side views as a proposal source (CG-88).
+//! Side views as a proposal source.
 //!
 //! `POST /api/construct/propose` with `side_views` reads an explicit
 //! selection of stored side views (every side view of one source collection,
@@ -9,7 +9,6 @@
 //! gaps of the ordinary proposal path, and each stored proposal records which
 //! side views supported it. Side views stay quarantined: this module only
 //! reads `side_views` and `facts`.
-//! See `decision_sideview_gap_detector.md`.
 
 use super::*;
 use crate::system_collections::SIDE_VIEWS_COLLECTION;

@@ -336,7 +336,7 @@ fn corpus_like_dataset() -> cognigraph_query::InMemoryDataset {
 }
 
 /// A correlated equality inside a subquery is served from a hash index built
-/// once over the materialized site (decision_cgql_v2_workload_gaps.md, D1b).
+/// once over the materialized site.
 /// The index may only NARROW candidates, so every one of these must return
 /// exactly what the unindexed expansion returned.
 #[test]
@@ -567,7 +567,7 @@ fn accepts_shorthand_objects_and_bare_collect_count() {
 
 /// D5 (third reflex) — a subquery in expression position is lifted into a
 /// synthetic LET, so the planner and executor still only ever see the
-/// LET-position shape `decision_cgql_v2.md` approved.
+/// LET-position shape.
 #[test]
 fn desugars_subqueries_in_expression_position() {
     let dataset = InMemoryDataset::new()

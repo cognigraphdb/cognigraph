@@ -1,4 +1,4 @@
-//! CG-197: a CGQL query runs off the runtime workers, a bounded number at a
+//! A CGQL query runs off the runtime workers, a bounded number at a
 //! time, and stops when its request is dropped.
 //!
 //! Each test body runs on its own thread; everything it spawns shares the

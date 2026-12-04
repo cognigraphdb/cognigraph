@@ -1,4 +1,4 @@
-//! A hybrid search whose text leg fails is a failed request (CG-99). It used
+//! A hybrid search whose text leg fails is a failed request. It used
 //! to answer 200 with vector-only results and a `bm25: "skipped: …"` note,
 //! and stored that degraded answer in the result cache.
 

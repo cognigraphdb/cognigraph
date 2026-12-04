@@ -1,4 +1,4 @@
-//! CG-89 route-level tests: the inert rank-hint warning on graph-augmented
+//! Route-level tests: the inert rank-hint warning on graph-augmented
 //! search. Shared fixtures live in `graph_augmented_tests.rs`.
 
 #[cfg(feature = "enterprise")]

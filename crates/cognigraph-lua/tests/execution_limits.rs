@@ -55,7 +55,7 @@ fn functions_coroutines_and_protected_calls_cannot_swallow_instruction_terminati
     // A script that returns after its stop was swallowed still fails here,
     // on the check that follows the run, so these cases cannot tell a
     // swallowed stop from a delivered one. `limit_escapes.rs` can: its
-    // scripts never return unless the stop reaches the host (CG-204).
+    // scripts never return unless the stop reaches the host.
     for script in [
         "local n=0; for i=1,2000000 do n=n+i end; return n",
         "local function f() local n=0; for i=1,2000000 do n=n+i end end; f(); return 'escaped'",
@@ -115,7 +115,7 @@ async fn both_query_permissions_receive_row_limits_and_share_elapsed_time() {
     }
 }
 
-/// CG-111: a query run from Lua draws on the same intermediate-row and
+/// A query run from Lua draws on the same intermediate-row and
 /// memory budgets as one sent over HTTP.
 #[tokio::test(flavor = "multi_thread")]
 async fn queries_from_lua_inherit_the_row_and_memory_budgets() {
@@ -187,7 +187,7 @@ async fn cancellation_stops_the_worker_even_inside_protected_calls() {
     assert!(err.contains("cancelled"), "{err}");
 }
 
-/// CG-197: cancelling a script reaches a `graph.query()` that is computing
+/// Cancelling a script reaches a `graph.query()` that is computing
 /// and has no time budget, not only the Lua code around it.
 #[tokio::test(flavor = "multi_thread")]
 async fn cancellation_stops_a_query_that_is_computing() {

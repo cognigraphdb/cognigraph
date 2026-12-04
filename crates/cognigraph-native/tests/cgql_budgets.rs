@@ -1,4 +1,4 @@
-//! CG-111: CGQL budgets cover the work a query does after its scans. Joins,
+//! CGQL budgets cover the work a query does after its scans. Joins,
 //! COLLECT and SORT draw on a row budget, built values on a memory budget,
 //! and both stop a query before the oversized result exists.
 

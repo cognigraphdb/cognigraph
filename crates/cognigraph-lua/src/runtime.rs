@@ -77,7 +77,7 @@ impl LuaEngine {
     pub fn with_control(control: LuaExecutionControl) -> Result<Self, mlua::Error> {
         // Resource termination must propagate past Lua pcall/xpcall.
         //
-        // CG-104: `io`, `os`, `package`, `debug` and `ffi` are never loaded.
+        // `io`, `os`, `package`, `debug` and `ffi` are never loaded.
         // Hiding their globals is not a boundary: the package library also
         // registers `module()`, which reaches every loaded library through
         // the registry. `jit` is loaded only so that it can be switched off,
@@ -152,7 +152,7 @@ const LOADED_LIBRARIES: [&str; 6] = ["_G", "coroutine", "table", "string", "bit"
 /// and JIT controls, every way to compile or load code at run time, and the
 /// garbage collector's controls.
 ///
-/// CG-204: LuaJIT runs a `__gc` finalizer with hooks switched off, so no
+/// LuaJIT runs a `__gc` finalizer with hooks switched off, so no
 /// limit reaches the code inside one. `newproxy` is the only way a script
 /// could create an object whose finalizer it writes: tables do not have
 /// finalizers in Lua 5.1, and the one userdata a script can hold (a host
@@ -252,7 +252,7 @@ fn disable_jit(lua: &Lua) -> mlua::Result<()> {
 
 /// Make a resource stop that lands inside a coroutine reach the host.
 ///
-/// CG-204: the stop travels as an unwind. mlua's `pcall` and `xpcall` let it
+/// The stop travels as an unwind. mlua's `pcall` and `xpcall` let it
 /// pass, but `coroutine.resume` is LuaJIT's own and hands it back to the
 /// script as `false, <error>`, after which the script could carry on. The
 /// replacement asks the control after every resume and raises the stop again

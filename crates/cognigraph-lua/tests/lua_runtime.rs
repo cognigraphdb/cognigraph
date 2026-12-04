@@ -363,7 +363,7 @@ async fn new_bindings_and_strict_directions() {
         .unwrap();
     assert_eq!(gone, serde_json::json!(true));
 
-    // CG-110: the binding applies the same depth cap as the HTTP route.
+    // The binding applies the same depth cap as the HTTP route.
     let err = run(r#"return graph.traverse("articles/a2", { max_depth = 4000000000 })"#)
         .await
         .unwrap()
@@ -386,7 +386,7 @@ async fn new_bindings_and_strict_directions() {
     assert!(err.contains("invalid direction `in`"), "{err}");
 }
 
-/// CG-81: the container CVE dispositions for glibc `popen`, `system`, `fopen`
+/// The container CVE dispositions for glibc `popen`, `system`, `fopen`
 /// mode strings and `dlopen` rely on no script reaching LuaJIT's io, os or
 /// package libraries by any route, not only by their global names.
 #[test]

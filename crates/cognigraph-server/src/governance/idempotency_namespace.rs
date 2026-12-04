@@ -3,8 +3,8 @@
 //! Stored-authority validation refuses a tenant whose signed records share an
 //! idempotency-key hash, whatever their kind. Admission has to refuse the same
 //! reuse before a record is stored: the records are append-only, so one
-//! accepted request would leave authority that never validates again
-//! (CG-112). Both sides iterate [`AuthorityRecordKind::ALL`], so a new signed
+//! accepted request would leave authority that never validates again.
+//! Both sides iterate [`AuthorityRecordKind::ALL`], so a new signed
 //! record kind joins the namespace in one place.
 
 use super::*;

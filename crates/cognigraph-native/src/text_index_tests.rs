@@ -62,7 +62,7 @@ fn warm_open_requires_exact_identity_schema_and_generation() {
 }
 
 /// A search that already holds an index must keep reading the contents it was
-/// built from while the next revision replaces the same directory (CG-99).
+/// built from while the next revision replaces the same directory.
 /// The index library otherwise polls the directory and swaps the newer files
 /// in under the reader.
 #[test]

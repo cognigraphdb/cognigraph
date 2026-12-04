@@ -2,7 +2,7 @@
 //!
 //! A value the process cannot read must stop startup. Falling back to the
 //! default turned `COGNIGRAPH_AUTH_ENABLED=True` into "auth off" and
-//! `COGNIGRAPH_TOKEN_TTL_SECS=90d` into "tokens never expire" (CG-115).
+//! `COGNIGRAPH_TOKEN_TTL_SECS=90d` into "tokens never expire".
 //!
 //! Every reader records its complaint and returns the default, so one start
 //! reports every bad setting at once; [`Settings::finish`] turns the list

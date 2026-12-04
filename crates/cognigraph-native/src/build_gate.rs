@@ -3,7 +3,7 @@
 //! A lazily built derivative (the text index) is rebuilt by whichever reader
 //! first finds it stale. Readers that find it stale together must not all
 //! rebuild: a persistent derivative has one directory per identity, and two
-//! builds in it delete each other's files (CG-99). The first reader builds,
+//! builds in it delete each other's files. The first reader builds,
 //! the rest wait here and then find the result in the cache.
 
 use std::collections::HashMap;

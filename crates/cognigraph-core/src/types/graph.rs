@@ -69,11 +69,11 @@ impl QueryLanguage {
 
 /// Deepest traversal the typed entry points accept: the HTTP traversal and
 /// graph-augmented routes and the Lua binding. CGQL validates its own depth
-/// with the same default (CG-110).
+/// with the same default.
 pub const MAX_TRAVERSAL_DEPTH: u32 = 10;
 
 /// Largest number of paths one traversal may expand before the backend stops
-/// with a validation error (CG-110).
+/// with a validation error.
 ///
 /// A traversal enumerates every simple path and copies the vertex and edge
 /// documents along each one, so the cost grows with the number of paths, not

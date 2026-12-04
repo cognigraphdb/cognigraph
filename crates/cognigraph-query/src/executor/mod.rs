@@ -129,7 +129,7 @@ pub enum ExecutionError {
     CollectionNotFound(String),
 
     /// A mutation named a document that does not exist; API layers map it
-    /// to 404 (CG-198).
+    /// to 404.
     #[error("document `{collection}/{key}` not found")]
     DocumentNotFound { collection: String, key: String },
 
@@ -140,7 +140,7 @@ pub enum ExecutionError {
     #[error("Document conflict: {0}")]
     Conflict(String),
 
-    /// A mutation violated a unique constraint (CG-86); API layers map it
+    /// A mutation violated a unique constraint; API layers map it
     /// to 409 with the `unique_violation` code.
     #[error(
         "Unique constraint `{index}` on `{collection}` violated: {collection}/{existing} already holds the value"
@@ -200,7 +200,7 @@ pub enum ExecutionError {
     InvalidDocumentKey,
 
     /// A mutation key was a `collection/key` id for another collection, or a
-    /// string containing `/` that is not an id of the target (CG-106).
+    /// string containing `/` that is not an id of the target.
     #[error(
         "mutation key `{id}` is not a document of `{collection}`; give a plain key or a full `{collection}/<key>` id"
     )]
@@ -222,7 +222,7 @@ pub enum ExecutionError {
     MemoryBudgetExceeded(u64),
 
     /// The caller raised the query's [`Cancellation`]: nobody is waiting for
-    /// the result any more (CG-197).
+    /// the result any more.
     #[error("query was cancelled")]
     Cancelled,
 }
@@ -263,7 +263,7 @@ pub const DEFAULT_MAX_MEMORY_BYTES: u64 = 1 << 30;
 ///
 /// The default leaves source rows and time unlimited, as before, and bounds
 /// intermediate rows and memory: a few hundred bytes of query text must not
-/// be able to exhaust the process (CG-111). [`ExecutionBudget::unlimited`]
+/// be able to exhaust the process. [`ExecutionBudget::unlimited`]
 /// is for trusted callers that own their input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionBudget {
@@ -379,7 +379,7 @@ pub(super) fn backend_execution_error(error: CogniGraphError) -> ExecutionError 
         // The backend refused the caller's input; API layers return 400.
         CogniGraphError::ValidationError(message) => ExecutionError::InvalidInput(message),
         // The query named something that is not there; API layers return 404
-        // instead of a server error (CG-198).
+        // instead of a server error.
         CogniGraphError::CollectionNotFound(collection) => {
             ExecutionError::CollectionNotFound(collection)
         }

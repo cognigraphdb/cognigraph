@@ -1,4 +1,4 @@
-//! CG-111: the memory meter's arithmetic.
+//! The memory meter's arithmetic.
 
 use serde_json::json;
 

@@ -488,7 +488,7 @@ mod tests {
     }
 
     /// Semantic search over a system collection is refused before any
-    /// vector scan runs (decision_system_collections.md).
+    /// vector scan runs.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = AppState::new(NativeBackend::new()).with_embedder(FixedEmbedder);

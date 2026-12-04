@@ -1,6 +1,6 @@
 name: Toolchain canary
 
-# CG-151: CI installs floating stable Rust, so a compiler release can turn the
+# CI installs floating stable Rust, so a compiler release can turn the
 # required Clippy gates red without a code change. This weekly run checks the
 # default branch against the current stable toolchain, so new lints and
 # deprecations surface within days instead of at the next push.

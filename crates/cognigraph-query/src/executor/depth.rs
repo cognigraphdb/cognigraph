@@ -1,4 +1,4 @@
-//! The nesting bound on values a query reads (CG-231).
+//! The nesting bound on values a query reads.
 //!
 //! An expression may nest only so far, but a query could wrap the previous
 //! clause's value again in every clause, and copying, comparing, measuring

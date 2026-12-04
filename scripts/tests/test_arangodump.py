@@ -1,4 +1,4 @@
-"""CG-64: the dump import contract's reference reader and fixture validator
+"""The dump import contract's reference reader and fixture validator
 reject every input shape outside the contract, and detect fixture tampering."""
 import importlib.util
 import json

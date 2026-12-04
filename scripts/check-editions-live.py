@@ -146,7 +146,7 @@ def check(community, enterprise):
                 assert http(base, '/api/graph/traverse', {'start_vertex': 'notes/one'}, token)['count'] >= 1
                 facts = http(base, '/api/search/graph-augmented', {'query': 'synthetic', 'collection': 'notes', 'threshold': 0}, token)
                 assert facts['graph_facts'][0]['relation'] == 'SUPPLIES', facts
-                assert 'warnings' not in facts, facts  # CG-89: Community has no neuron semantics
+                assert 'warnings' not in facts, facts  # Community has no neuron semantics
                 assert http(base, '/api/lua/execute', {'script': 'return graph.query("FOR n IN [1,2] RETURN n")'}, token)['result'] == [1, 2]
                 http(base, '/api/query', {'query': 'INSERT { _key: "three", title: "CG45" } INTO notes'}, token)
                 assert http(base, '/api/documents/notes/three', token=token)['title'] == 'CG45'
@@ -198,7 +198,7 @@ def check(community, enterprise):
             with server(enterprise / 'cognigraph-server', directory, config) as base:
                 token = login(base)
                 http(base, '/api/admin/import', bad, token)
-                # CG-89: an accepted rank hint cannot reweight the default
+                # An accepted rank hint cannot reweight the default
                 # document_relations trace; Enterprise says so, and traversing
                 # facts (absent here) silences it.
                 hint = {'_key': 'boost', 'id': 'boost', 'type': 'relation_rank_hint', 'status': 'accepted',

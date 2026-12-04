@@ -1,4 +1,4 @@
-//! Response warnings for graph-augmented search (CG-89).
+//! Response warnings for graph-augmented search.
 //!
 //! Accepted `relation_rank_hint` neurons reweight the graph-facts ranking, but
 //! neuron-built facts live in the managed `facts` edge collection. When a

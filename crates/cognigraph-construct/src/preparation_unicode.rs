@@ -3,7 +3,7 @@
 //! Preparer version 1 freezes Unicode 17.0.0 for NFC normalization and
 //! whitespace classification. The linked tables (`unicode-normalization` and
 //! the standard library's `char`) are Unicode 18.0.0. An exhaustive comparison
-//! of every Unicode scalar value under both generations (CG-194) found that
+//! of every Unicode scalar value under both generations found that
 //! White_Space, control classification, and single-character NFC and NFD
 //! mappings are identical. The only difference used by preparation is the
 //! canonical combining class of [`UNICODE_17_DIVERGENT`]: 34 combining marks
@@ -23,13 +23,13 @@ const _: () = {
         unicode_normalization::UNICODE_VERSION.0 == PREPARATION_TABLES_UNICODE_VERSION.0
             && unicode_normalization::UNICODE_VERSION.1 == PREPARATION_TABLES_UNICODE_VERSION.1
             && unicode_normalization::UNICODE_VERSION.2 == PREPARATION_TABLES_UNICODE_VERSION.2,
-        "M23 normalization tables must be Unicode 18.0.0 (see CG-194)"
+        "M23 normalization tables must be Unicode 18.0.0"
     );
     assert!(
         char::UNICODE_VERSION.0 == PREPARATION_TABLES_UNICODE_VERSION.0
             && char::UNICODE_VERSION.1 == PREPARATION_TABLES_UNICODE_VERSION.1
             && char::UNICODE_VERSION.2 == PREPARATION_TABLES_UNICODE_VERSION.2,
-        "M23 whitespace tables must be Unicode 18.0.0 (see CG-194)"
+        "M23 whitespace tables must be Unicode 18.0.0"
     );
 };
 

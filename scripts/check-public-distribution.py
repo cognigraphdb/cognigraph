@@ -19,6 +19,8 @@ POLICY = 'scripts/policies/public-distribution.json'
 RECORDS = 'docs/private'
 CATALOG = RECORDS + '/evidence/catalog.json'
 SHA256 = re.compile(r'[0-9a-f]{64}')
+# Tickets and decision records are private; public files state behaviour instead of naming them.
+INTERNAL_REFERENCE = re.compile(rb'(?<![A-Za-z0-9])CG-[0-9]+|decision_[a-z0-9][a-z0-9_]*\.md(?!\w|\.\w)')
 HOST = re.compile(rb'(?<![a-zA-Z0-9-])[a-zA-Z0-9][a-zA-Z0-9.-]*\.up\.railway\.app\b')
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|'
                     rb'\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|'
@@ -43,6 +45,7 @@ def check(root, names=None, private_root=None):
     errors = []
     public_inputs = policy['semantic_neuron_test_inputs']
     internal = policy['internal_records']
+    reference_exempt = policy['internal_reference_exempt']
     checked = 0
     for name in names:
         path = root / name
@@ -83,6 +86,10 @@ def check(root, names=None, private_root=None):
             errors.append(f'{name}: use an example origin; actual Railway hostname is private')
         if SECRET.search(content):
             errors.append(f'{name}: credential-shaped content requires review')
+        if INTERNAL_REFERENCE.search(content) and not any(
+                name == entry or (entry.endswith('/') and name.startswith(entry))
+                for entry in reference_exempt):
+            errors.append(f'{name}: names an internal ticket or decision record')
         if name.startswith('fixtures/semantic-neurons/') and path.suffix != '.md':
             expected = public_inputs.get(name)
             if expected is None:

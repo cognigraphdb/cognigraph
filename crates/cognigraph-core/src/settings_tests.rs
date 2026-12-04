@@ -1,4 +1,4 @@
-//! CG-115: a setting the reader does not recognise is refused, not defaulted.
+//! A setting the reader does not recognise is refused, not defaulted.
 
 use super::*;
 
@@ -33,7 +33,7 @@ fn flags_accept_true_and_false_and_nothing_else() {
         assert_eq!(settings.flag("FLAG", !expected), expected, "{text:?}");
         assert!(settings.finish().is_ok(), "{text:?}");
     }
-    // `True` is what Python prints and what started CG-115; the last
+    // `True` is what Python prints; the last
     // `truе` ends in a Cyrillic letter.
     for text in [
         "True",

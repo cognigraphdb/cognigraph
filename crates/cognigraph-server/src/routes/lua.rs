@@ -374,8 +374,8 @@ mod tests {
     }
 
     /// Lua scripts talk to `state.backend` — the guarded facade — so a
-    /// script can no more read `_users` than an HTTP caller can
-    /// (decision_system_collections.md). Multi-thread runtime: the Lua
+    /// script can no more read `_users` than an HTTP caller can.
+    /// Multi-thread runtime: the Lua
     /// engine blocks on backend futures from a blocking task.
     #[tokio::test(flavor = "multi_thread")]
     async fn system_collections_are_unreachable_from_scripts() {

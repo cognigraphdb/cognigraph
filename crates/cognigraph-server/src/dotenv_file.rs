@@ -1,4 +1,4 @@
-//! Finding and loading `.env` before the configuration is read (CG-115).
+//! Finding and loading `.env` before the configuration is read.
 //!
 //! A `.env` file that exists but cannot be read or parsed stops the start:
 //! the loader applies the lines above a broken one and skips the rest, which

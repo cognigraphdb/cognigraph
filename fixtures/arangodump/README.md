@@ -1,4 +1,4 @@
-# ArangoDB dump fixtures (CG-64)
+# ArangoDB dump fixtures
 
 Real `arangodump` output of invented data, used to qualify the
 [dump import contract](../../docs/reference/arangodump-import.md). No real

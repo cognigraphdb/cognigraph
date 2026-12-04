@@ -92,7 +92,7 @@ async fn client_plan_errors_return_matching_bad_requests_before_backend_access()
 
 #[tokio::test]
 async fn a_type_error_in_the_query_answers_400_on_both_query_routes() {
-    // CG-198: the caller wrote `FOR x IN 1`; that is not a server failure.
+    // The caller wrote `FOR x IN 1`; that is not a server failure.
     // A storage failure still answers 500, see the next test.
     let app = router();
     for prefix in ["", "EXPLAIN ANALYZE "] {

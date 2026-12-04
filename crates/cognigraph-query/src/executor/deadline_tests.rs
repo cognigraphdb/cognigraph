@@ -1,4 +1,4 @@
-//! CG-197: the deadline every stage reads also carries the caller's
+//! The deadline every stage reads also carries the caller's
 //! cancellation.
 
 use std::time::{Duration, Instant};

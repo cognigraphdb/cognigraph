@@ -1,4 +1,4 @@
-//! Runs CGQL off the async runtime workers (CG-197).
+//! Runs CGQL off the async runtime workers.
 //!
 //! A query fetches its sources and then joins, groups and sorts without
 //! yielding. On a runtime worker that makes every other request scheduled on

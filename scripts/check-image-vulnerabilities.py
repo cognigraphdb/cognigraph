@@ -12,9 +12,9 @@ import tempfile
 
 from docker_images import IMAGES, ROOT, output, require
 
-# Both binaries are static (CG-282), so nothing in the image can load these.
+# Both binaries are static, so nothing in the image can load these.
 # An image that ships one anyway is blocked by that library's next advisory
-# until its base is rebuilt, which is how CG-281 stopped every candidate.
+# until its base is rebuilt, which once stopped every candidate.
 # Each entry: what it is, its Debian or Alpine source package, its binary names.
 REFUSED_PACKAGES = (
     ('C library', r'glibc|musl', r'glibc|libc6.*|libc-bin|musl|musl-.*'),

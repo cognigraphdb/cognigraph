@@ -1,7 +1,7 @@
 # Construction, drafting, and side-view requests
 
 These synthetic request files match the current OpenAPI and are exercised by
-the CG-22 regression. Run commands from the repository root against a disposable
+the construction regression test. Run commands from the repository root against a disposable
 Native server. Configure the main completion provider for directed/draft calls;
 side-view generation also requires its completion lane and an embedding provider.
 With authentication enabled, use an editor/admin bearer token:

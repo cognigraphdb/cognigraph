@@ -1,4 +1,4 @@
-//! CG-115: only a `.env` file that exists and fails is refused.
+//! Only a `.env` file that exists and fails is refused.
 
 use super::*;
 

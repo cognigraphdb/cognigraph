@@ -1,4 +1,4 @@
-//! DailyMed mechanical pass (decision_dailymed_ontology.md, D1–D6):
+//! DailyMed mechanical pass:
 //! construct the mechanically-checkable relations from narrative prose
 //! and score them against the SPL structured-data oracle.
 //!
@@ -566,7 +566,6 @@ async fn main() -> Result<()> {
     std::fs::write(
         out_dir.join("mechanical-pass-results.json"),
         serde_json::to_string_pretty(&json!({
-            "decision": "decision_dailymed_ontology.md",
             "cohort": {"rx": n_rx, "otc": n_otc},
             "vocabulary": {
                 "products": docs.len(),

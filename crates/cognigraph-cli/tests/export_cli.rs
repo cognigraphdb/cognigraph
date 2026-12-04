@@ -1,4 +1,4 @@
-//! CG-114 through the real binary: `export` must fail on anything that is not
+//! Through the real binary: `export` must fail on anything that is not
 //! a complete snapshot, must never replace an existing file, and must write
 //! the snapshot privately.
 

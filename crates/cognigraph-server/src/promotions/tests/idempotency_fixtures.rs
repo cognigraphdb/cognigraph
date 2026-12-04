@@ -1,4 +1,4 @@
-//! Signed request builders for the idempotency namespace test (CG-112).
+//! Signed request builders for the idempotency namespace test.
 
 use super::*;
 use crate::governance::PolicyRevisionRecord;
@@ -50,7 +50,7 @@ pub(super) fn revocation_request(
             registration_id: key.registration_id.clone(),
             key_id: key.verification_key.key_id.clone(),
             public_key_digest: key.public_key_digest.clone(),
-            reason: "CG-112 idempotency namespace test".into(),
+            reason: "idempotency namespace test".into(),
             signed_at_ms: now,
             effective_at_ms: now,
         },
@@ -105,7 +105,7 @@ pub(super) fn approval_request(
             approver_registration_id: approver.record.registration_id.clone(),
             approver_principal_id: approver.record.principal_id.clone(),
             decision: "approve".into(),
-            reason: "CG-112 idempotency namespace test".into(),
+            reason: "idempotency namespace test".into(),
             signed_at_ms: now_millis().max(policy.created_at_ms),
         },
     );
@@ -138,7 +138,7 @@ pub(super) fn review_request(
             approver_registration_id: approver.record.registration_id.clone(),
             approver_principal_id: approver.record.principal_id.clone(),
             decision: SemanticRepairReviewDecision::Approve,
-            reason: "CG-112 idempotency namespace test".into(),
+            reason: "idempotency namespace test".into(),
             signed_at_ms: now_millis().max(revision.created_at_ms),
         },
     );

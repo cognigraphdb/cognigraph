@@ -1,4 +1,4 @@
-//! Exact construction output of the public Semantic Neurons kits (CG-95).
+//! Exact construction output of the public Semantic Neurons kits.
 //!
 //! `parity.rs` asserts recall and restraint; this test pins everything the
 //! grounding path writes (entities, mentions, facts, their evidence spans and

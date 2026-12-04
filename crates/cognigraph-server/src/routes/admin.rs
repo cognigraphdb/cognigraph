@@ -157,7 +157,7 @@ async fn archive_jobs(
 /// the caller's tenant plus unattributed events (requests with no valid
 /// caller, unknown routes). On a multi-tenant server an unattributed event
 /// may be another tenant's request, so its path is redacted to the route: a
-/// tenant admin never sees another tenant's request paths (CG-108).
+/// tenant admin never sees another tenant's request paths.
 /// With auth disabled there is no caller tenant, so everything shows.
 async fn recent_logs(
     State(state): State<AppState>,

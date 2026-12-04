@@ -553,7 +553,7 @@ pub async fn after_key_scan_contract(backend: &dyn GraphBackend, prefix: &str) {
     backend.drop_collection(&col).await.unwrap();
 }
 
-/// Unique constraints (CG-86): declared per document collection, persisted,
+/// Unique constraints: declared per document collection, persisted,
 /// enforced on every write path before anything is stored, and lifted by
 /// dropping the index.
 pub async fn unique_index_contract(backend: &dyn GraphBackend, prefix: &str) {

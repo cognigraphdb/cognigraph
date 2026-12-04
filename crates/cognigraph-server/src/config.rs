@@ -47,7 +47,7 @@ pub struct Config {
     pub query_cache: CacheConfig,
     /// Storage path for the native backend; in-memory when unset.
     pub native_path: Option<String>,
-    /// Multi-tenant data directory (decision_multi_tenancy.md): when
+    /// Multi-tenant data directory: when
     /// set, each tenant gets its own store at `<dir>/<tenant>.redb` and
     /// the control store (auth + tenant records) lives at
     /// `<dir>/_control.redb`. Mutually exclusive with the single-store
@@ -80,7 +80,7 @@ pub struct Config {
     pub governance_root_public_key: Option<String>,
     /// Let snapshot import introduce unsigned M18 promotion evidence and
     /// decisions that the store does not hold. For a disaster restore of
-    /// pre-M19 history only; off by default (CG-113).
+    /// pre-M19 history only; off by default.
     #[cfg(feature = "enterprise")]
     pub allow_legacy_promotion_import: bool,
     /// External artifact consumption source: "disabled" (default) or
@@ -138,14 +138,14 @@ pub struct Config {
 impl Config {
     /// Load configuration from environment variables with sensible defaults.
     ///
-    /// Naming (decision_env_naming.md): every CogniGraph-owned knob is
+    /// Naming: every CogniGraph-owned knob is
     /// `COGNIGRAPH_*`; only ecosystem-standard third-party names stay bare
     /// (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL`,
     /// `RUST_LOG`). Legacy unprefixed names are NOT read — `warn_legacy_env`
     /// flags them at startup so a stale .env fails loudly, not silently.
     ///
     /// A value that is not recognised is an error naming its variable, never
-    /// the default (decision_configuration_fails_closed.md).
+    /// the default.
     pub fn from_env() -> Result<Self, InvalidSettings> {
         warn_legacy_env();
         Self::from_settings(Settings::from_env())
@@ -412,8 +412,8 @@ impl Config {
 }
 
 /// The CGQL time budget when none is set: nine tenths of the whole-request
-/// timeout. The request timeout cancels a query that is still running
-/// (CG-197), but answers 408 with no body; the margin lets the query's own
+/// timeout. The request timeout cancels a query that is still running,
+/// but answers 408 with no body; the margin lets the query's own
 /// typed refusal arrive first.
 fn default_cgql_time_budget_ms(request_timeout_secs: u64) -> u64 {
     request_timeout_secs.saturating_mul(900)

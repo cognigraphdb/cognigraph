@@ -1,4 +1,4 @@
-//! Offline ArangoDB dump import into a new Native store (CG-66).
+//! Offline ArangoDB dump import into a new Native store.
 //!
 //! Implements docs/reference/arangodump-import.md and is qualified against
 //! fixtures/arangodump with the same expectations as the reference reader

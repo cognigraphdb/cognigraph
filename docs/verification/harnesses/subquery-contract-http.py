@@ -1,8 +1,8 @@
-"""CG-28/CG-37 release verification of checked-in subquery examples.
+"""Release verification of checked-in subquery examples.
 
 Uses disposable authenticated Native resident/paged stores, the shared query
-corpus, and no providers. --expect-collisions reproduces CG-37 on a saved old
-binary; the default requires its corrected results. CG-38 remains open.
+corpus, and no providers. --expect-collisions reproduces the old name collisions on a saved old
+binary; the default requires the corrected results.
 """
 import argparse
 import hashlib
@@ -180,7 +180,7 @@ def verify(binary, root, mode, expect_collisions, expect_plan_errors_500):
                     assert stored == expected, (name, stored)
                     events.append({"kind": "persisted", "case": name, "surface": surface,
                         "actual": stored})
-            # CG-38: default runs require 400 and identical diagnostics on both
+            # Default runs require 400 and identical diagnostics on both
             # routes. The explicit baseline option preserves the old defect.
             plan_errors = [("syntax", "RETURN", "parse error"),
                 ("scope", "RETURN unknown", "identifier `unknown` is not in scope")]
@@ -233,7 +233,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expect-collisions", action="store_true")
     parser.add_argument("--expect-plan-errors-500", action="store_true",
-        help="Reproduce CG-38 with a pre-fix release; default runs require HTTP 400")
+        help="Reproduce the old HTTP 500 plan errors with a pre-fix release; default runs require HTTP 400")
     args = parser.parse_args()
     binary = args.binary.resolve()
     root = Path(tempfile.mkdtemp(prefix="cognigraph-cg28-"))
@@ -241,8 +241,8 @@ def main():
     fixtures = [DATASET] + sorted(CORPUS.glob("*/sq_*"))
     assert COLLISIONS <= {p.stem for p in (CORPUS / "exec").glob("sq_*.cgql")}
     expect_plan_errors_500 = args.expect_plan_errors_500 or args.expect_collisions
-    evidence = {"issues": ["CG-28", "CG-37", "CG-38"],
-        "known_defects": ["CG-38"] if expect_plan_errors_500 else [],
+    evidence = {"check": "subquery-contract",
+        "known_defects": ["plan-errors-500"] if expect_plan_errors_500 else [],
         "expect_collisions": args.expect_collisions,
         "expect_plan_errors_500": expect_plan_errors_500,
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),

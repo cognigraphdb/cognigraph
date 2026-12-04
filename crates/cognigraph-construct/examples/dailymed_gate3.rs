@@ -1,4 +1,4 @@
-//! DailyMed pilot, gate 3 (decision_gate3_baseline.md):
+//! DailyMed pilot, gate 3:
 //! freeze the baseline policy and run the full-scale construction.
 //!
 //! - D1 tightened triggers (drop the broad `of {target}` FP source);
@@ -424,7 +424,7 @@ fn surface_present(surface: &str, text_lower: &str) -> bool {
 /// grounded facts (source key, relation, target key, trigger). A per-doc
 /// mention prefilter builds rules only for vocabulary targets whose
 /// surface actually occurs in the document — the QW7 optimization
-/// (decision_dailymed_ontology.md D4) that makes 10k-scale grounding
+/// that makes 10k-scale grounding
 /// tractable (the naive full cross-product is hours; this is minutes).
 async fn construct(
     backend: &NativeBackend,
@@ -760,7 +760,6 @@ async fn main() -> Result<()> {
         .unwrap_or(json!(null));
     let manifest = json!({
         "policy_rev": POLICY_REV,
-        "decision": "decision_gate3_baseline.md",
         "snapshot": snapshot,
         "relations": {
             "narrative": [CONTAINS_INGREDIENT, ADMINISTERED_VIA],

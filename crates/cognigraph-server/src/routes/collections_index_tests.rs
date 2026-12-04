@@ -1,4 +1,4 @@
-//! CG-86: the index routes declare, list and drop unique constraints on
+//! The index routes declare, list and drop unique constraints on
 //! document collections, and refuse everything the backend refuses before
 //! any constraint is stored.
 

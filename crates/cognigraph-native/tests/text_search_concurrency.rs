@@ -1,5 +1,5 @@
 //! Text searches that miss the index together share one rebuild, in every
-//! storage mode (CG-99). A persistent index lives in one directory per
+//! storage mode. A persistent index lives in one directory per
 //! collection and field set; rebuilding it from two threads at once used to
 //! delete files under the other thread and fail the search.
 

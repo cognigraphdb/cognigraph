@@ -1,4 +1,4 @@
-//! Multi-tenancy M2 (decision_multi_tenancy.md, D1/D2): one backend
+//! Multi-tenancy M2: one backend
 //! store per tenant, routed at a SINGLE structural choke point.
 //!
 //! Instead of threading a per-request backend through every handler —
@@ -103,7 +103,7 @@ impl TenantRegistry {
         )
     }
 
-    /// Retire a deleted tenant's store (decision_tenant_deletion.md):
+    /// Retire a deleted tenant's store:
     /// evict the registry handles and quarantine the on-disk files —
     /// `{tenant}.redb`, text-index directories, vector sidecars, and unfinished
     /// vector builds (including legacy filenames) are renamed to

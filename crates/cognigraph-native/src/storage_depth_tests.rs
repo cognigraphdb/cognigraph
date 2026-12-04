@@ -1,4 +1,4 @@
-//! CG-107: depth accounting and how an already unreadable row is reported.
+//! Depth accounting and how an already unreadable row is reported.
 
 use super::*;
 

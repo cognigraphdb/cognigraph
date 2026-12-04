@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.73 - 2026-12-04
+
+- Housekeeping: comments and documentation state behaviour without internal tracking references. Reports written by the verification scripts name their check in a `check` field instead of `issue`.
+
 ## v2.7.72 - 2026-12-04
 
 - Documentation: the repository keeps developer documentation only, and this file is the public change summary.

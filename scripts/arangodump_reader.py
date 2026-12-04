@@ -1,7 +1,7 @@
-"""Reference reader for the ArangoDB dump import contract (CG-64).
+"""Reference reader for the ArangoDB dump import contract.
 
 Executable form of docs/reference/arangodump-import.md. It is the oracle the
-CG-66 importer is qualified against: for every fixture both must reach the
+importer is qualified against: for every fixture both must reach the
 same outcome, error codes, collections, documents, carried constraints and
 reported dispositions. It favors clarity over speed and holds one collection
 in memory at a time; the importer streams.

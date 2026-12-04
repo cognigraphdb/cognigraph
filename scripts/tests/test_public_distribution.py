@@ -34,6 +34,7 @@ class PublicDistributionTests(unittest.TestCase):
             'public_documentation': ['docs/README.md', 'docs/reference/', 'docs/architecture/',
                                      'docs/research/benchmarks/'],
             'internal_records': ['docs/architecture/design-notes/', 'ui/TODO.md'],
+            'internal_reference_exempt': ['scripts/issue.py', 'scripts/tests/'],
             'semantic_neuron_test_inputs': {},
         })
         self.catalog = {'schema': 'cognigraph-private-evidence-catalog-v1',
@@ -152,12 +153,42 @@ class PublicDistributionTests(unittest.TestCase):
         for name in refused:
             self.assertIn(f'{name}: internal record; it belongs in the private records repository', errors)
 
-    def test_a_policy_without_the_internal_record_list_is_not_read_as_an_empty_one(self):
+    def test_source_and_documentation_do_not_name_tickets_or_decision_records(self):
+        # Shapes that only look like a reference, and the files that own the identifier format.
+        allowed = {
+            'crates/a/src/lib.rs': '// CG-N tickets are private; see ACG-1x, CG- 12, cg-12 and CG-x9.\n'
+                                   'let expected_promotion_head_decision_id = decision_2;\n',
+            'docs/reference/page.md': 'The decision_index.md.bak and decision_.md names are not records.\n',
+            'scripts/issue.py': "ID = 'CG-12'\n",
+            'scripts/tests/test_issue_registry.py': "self.assertIn('CG-7', rows)  # decision_x.md\n",
+        }
+        for name, text in allowed.items():
+            self.write(name, text)
+        self.assertEqual(self.check()['errors'], [])
+        refused = {
+            'crates/a/src/gate.rs': '//! CG-104: the sandbox.\n',
+            'crates/a/tests/t.rs': 'let reason = "kept by (CG-9)";\n',
+            'docs/reference/guide.md': 'See decision_cgql_v2.md.\n',
+            'deploy/values.yaml': '# fixed in CG-2817\n',
+            'scripts/issue.py.bak': 'CG-1\n',
+            'scripts/testsX/t.py': '# decision_a1_b.md\n',
+        }
+        for name, text in refused.items():
+            self.write(name, text)
+        errors = self.check()['errors']
+        self.assertEqual(len(errors), len(refused), errors)
+        for name in refused:
+            self.assertIn(f'{name}: names an internal ticket or decision record', errors)
+        # The finding does not echo the identifier.
+        self.assertFalse(any('CG-104' in error or 'decision_cgql' in error for error in errors))
+
+    def test_a_policy_without_an_internal_list_is_not_read_as_an_empty_one(self):
         policy = json.loads((self.root / policy_check.POLICY).read_text())
-        del policy['internal_records']
-        self.write(policy_check.POLICY, policy)
-        with self.assertRaises(KeyError):
-            self.check()
+        for key in ('internal_records', 'internal_reference_exempt'):
+            broken = {name: value for name, value in policy.items() if name != key}
+            self.write(policy_check.POLICY, broken)
+            with self.assertRaises(KeyError):
+                self.check()
 
     def test_a_checkout_without_the_private_records_skips_the_catalog_and_still_guards_the_tree(self):
         import shutil
