@@ -18,7 +18,7 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 IMAGE = 'sha256:' + 'a' * 64
 REPORT = {'SchemaVersion': 2, 'Metadata': {'ImageID': IMAGE, 'OS': {'Family': 'debian'}},
-          'Results': [{'Class': 'os-pkgs', 'Packages': [{'Name': 'libc6'}],
+          'Results': [{'Class': 'os-pkgs', 'Packages': [{'Name': 'base-files'}],
                        'Vulnerabilities': []}]}
 
 
@@ -95,13 +95,57 @@ class ScanCoverage(unittest.TestCase):
 
 
 class RuntimeInventory(unittest.TestCase):
-    """Neither binary loads OpenSSL, so the image must not ship it (CG-281)."""
+    """The binaries are static, so the image must ship no C library, compiler
+    runtime or OpenSSL package (CG-281, CG-282)."""
 
     @staticmethod
     def report(*packages):
         report = copy.deepcopy(REPORT)
-        report['Results'][0]['Packages'] = [{'Name': 'libc6', 'SrcName': 'glibc'}, *packages]
+        report['Results'][0]['Packages'] = [
+            {'Name': 'base-files', 'SrcName': 'base-files'}, *packages]
         return report
+
+    def test_an_image_that_carries_a_c_library_does_not_qualify(self):
+        for package in ({'Name': 'libc6', 'SrcName': 'glibc'},
+                        {'Name': 'libc-bin', 'SrcName': 'glibc'},
+                        {'Name': 'musl', 'SrcName': 'musl'},
+                        {'Name': 'musl-utils', 'SrcName': 'musl'},
+                        {'Name': 'renamed-by-a-transition', 'SrcName': 'glibc'},
+                        # An inventory without source names is judged by the binary name.
+                        {'Name': 'libc6'}, {'Name': 'libc6-amd64-cross'}, {'Name': 'libc-bin'},
+                        {'Name': 'musl'}, {'Name': 'glibc'}):
+            with self.subTest(package=package), self.assertRaisesRegex(RuntimeError, 'C library'):
+                scanner.findings(self.report(package), IMAGE)
+
+    def test_an_image_that_carries_the_compiler_runtime_does_not_qualify(self):
+        for package in ({'Name': 'libgcc-s1', 'SrcName': 'gcc-14'},
+                        {'Name': 'gcc-14-base', 'SrcName': 'gcc-14'},
+                        {'Name': 'libstdc++6', 'SrcName': 'gcc-15'},
+                        {'Name': 'libgomp1', 'SrcName': 'gcc-14'},
+                        {'Name': 'libgcc-s1'}, {'Name': 'gcc-14-base'}, {'Name': 'libstdc++6'},
+                        {'Name': 'libgcc'}):
+            with self.subTest(package=package), \
+                    self.assertRaisesRegex(RuntimeError, 'compiler runtime'):
+                scanner.findings(self.report(package), IMAGE)
+
+    def test_every_refused_package_is_named_once_in_order(self):
+        report = self.report({'Name': 'libssl3t64', 'SrcName': 'openssl'},
+                             {'Name': 'libc6', 'SrcName': 'glibc'},
+                             {'Name': 'libgcc-s1', 'SrcName': 'gcc-14'})
+        report['Results'].append({'Class': 'os-pkgs',
+                                  'Packages': [{'Name': 'libc6', 'SrcName': 'glibc'}]})
+        with self.assertRaises(RuntimeError) as refusal:
+            scanner.findings(report, IMAGE)
+        message = str(refusal.exception)
+        self.assertEqual(message.count('libc6'), 1)
+        for name in ('libc6', 'libgcc-s1', 'libssl3t64'):
+            self.assertIn(name, message)
+
+    def test_the_static_base_inventory_passes(self):
+        report = self.report(*({'Name': name, 'SrcName': name} for name in (
+            'ca-certificates', 'media-types', 'netbase', 'tzdata')),
+            {'Name': 'tzdata-legacy', 'SrcName': 'tzdata'})
+        self.assertEqual(scanner.findings(report, IMAGE), [])
 
     def test_an_image_that_carries_openssl_does_not_qualify(self):
         for package in ({'Name': 'libssl3t64', 'SrcName': 'openssl'},
@@ -120,9 +164,12 @@ class RuntimeInventory(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'OpenSSL'):
             scanner.findings(report, IMAGE)
 
-    def test_packages_that_only_resemble_openssl_pass(self):
-        report = self.report({'Name': 'libgcc-s1', 'SrcName': 'gcc-14'},
-                             {'Name': 'ca-certificates', 'SrcName': 'ca-certificates'},
+    def test_packages_that_only_resemble_a_refused_one_pass(self):
+        report = self.report({'Name': 'ca-certificates', 'SrcName': 'ca-certificates'},
+                             {'Name': 'libcap2', 'SrcName': 'libcap2'},
+                             {'Name': 'libc', 'SrcName': 'unrelated'},
+                             {'Name': 'gcc-cross-notes', 'SrcName': 'unrelated'},
+                             {'Name': 'musllike', 'SrcName': 'unrelated'},
                              {'Name': 'libssh2-1', 'SrcName': 'libssh2'},
                              {'Name': 'libssl-doc-reader', 'SrcName': 'unrelated'},
                              {'Name': 'opensslish', 'SrcName': 'unrelated'})

@@ -99,3 +99,13 @@ dependency that starts to link a system library other than glibc or
 where before the `cc` image might have happened to provide it. The original
 base was an owner choice; this amendment was made to unblock the required
 check and is the owner's to reverse.
+
+## Amendment, 2026-12-04 (CG-282)
+
+The runtime base and the copied compiler runtime library of the CG-281
+amendment are replaced by static binaries on
+`gcr.io/distroless/static-debian13:nonroot`, the "revisit" case named under
+Consequences. The [static runtime image decision](decision_static_runtime_image.md)
+holds the base, the build, the allocator and the scan rule. Items 2 to 6 of
+this record stand; the advisory dispositions of item 6 that concern glibc
+no longer describe anything the image ships.

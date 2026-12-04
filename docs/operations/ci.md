@@ -16,9 +16,11 @@ Clippy and tests use the lockfile without modification. No dependency is
 vendored: the bounded Tantivy snapshot and its integrity check were retired
 with Tantivy 0.27.0 ([CG-192](../issues/CG-192.md)).
 
-The Docker suite builds both Linux images on the pulled distroless runtime,
-scans both image IDs for vulnerabilities and for an OpenSSL package, which
-the runtime must not carry ([CG-281](../issues/CG-281.md)), tests their packaged server/CLI and
+The Docker suite builds both Linux images as static binaries on the pulled
+distroless static runtime; the build fails if a binary needs a loader or a
+shared library. It scans both image IDs for vulnerabilities and for a C
+library, compiler runtime or OpenSSL package, none of which the runtime may
+carry ([CG-281](../issues/CG-281.md), [CG-282](../issues/CG-282.md)), tests their packaged server/CLI and
 persistence, and exercises the rendered Helm backup in both editions. The
 runtime has no shell, so process, file and volume checks run in a
 digest-pinned busybox helper that shares the container's PID namespace or
