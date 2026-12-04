@@ -7,6 +7,10 @@ COPY ui/index.html ./
 COPY ui/src/ src/
 RUN bun run build
 
+# The compiler runtime library is the only thing the binaries need beyond
+# glibc. It is taken from the distroless image that packages it.
+FROM gcr.io/distroless/cc-debian13:nonroot AS cc
+
 # Build stage
 FROM rust:1-slim AS builder
 WORKDIR /app
@@ -28,10 +32,25 @@ RUN mkdir -p /out/bin /out/data \
     && cp target/release/cognigraph-server target/release/cognigraph /out/bin/ \
     && ln -s cognigraph-server /out/bin/cognigraph-entrypoint \
     && chown 10001:10001 /out/data
+# Both binaries link libc, libm and libgcc_s and nothing else. The runtime
+# base has glibc; libgcc_s comes from the cc image as the two Debian packages
+# that hold it, files and package records together, so the image scan still
+# inventories them. Nothing else of the cc image is shipped, in particular not
+# its OpenSSL library (CG-281).
+COPY --from=cc / /cc/
+RUN set -eu; records=/var/lib/dpkg/status.d; mkdir -p "/out/gcc$records"; \
+    for package in libgcc-s1 gcc-14-base; do \
+      cp -p "/cc$records/$package" "/cc$records/$package.md5sums" "/out/gcc$records/"; \
+      while read -r _ path; do \
+        mkdir -p "/out/gcc/$(dirname "$path")" && cp -p "/cc/$path" "/out/gcc/$path"; \
+      done < "/cc$records/$package.md5sums"; \
+    done; \
+    test -f "/out/gcc/usr/lib/$(uname -m)-linux-gnu/libgcc_s.so.1"
 
-# Runtime stage: distroless glibc (CG-81). No shell, package manager, curl or
-# util-linux; root start-up and privilege dropping happen inside the server.
-FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
+# Runtime stage: distroless glibc without OpenSSL (CG-81, CG-281). No shell,
+# package manager, curl or util-linux; root start-up and privilege dropping
+# happen inside the server.
+FROM gcr.io/distroless/base-nossl-debian13:nonroot AS runtime
 ARG COGNIGRAPH_VERSION=dev
 ARG COGNIGRAPH_REVISION=unknown
 ARG COGNIGRAPH_EDITION=community
@@ -39,6 +58,7 @@ LABEL org.opencontainers.image.source="https://github.com/cognigraphdb/cognigrap
     org.opencontainers.image.version="$COGNIGRAPH_VERSION" \
     org.opencontainers.image.revision="$COGNIGRAPH_REVISION" \
     io.cognigraph.edition="$COGNIGRAPH_EDITION"
+COPY --from=builder /out/gcc/ /
 COPY --from=builder /out/bin/ /usr/local/bin/
 COPY --from=builder --chown=10001:10001 /out/data /data
 COPY --from=console /ui/dist/ /ui/

@@ -54,7 +54,8 @@ COGNIGRAPH_JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
 ```
 
 The image runs as UID/GID 10001 on a distroless glibc runtime (no shell,
-package manager or `curl`) with the persistent native backend at
+package manager, `curl` or OpenSSL; TLS is compiled into the binaries and
+uses the image's CA certificates) with the persistent native backend at
 `/data/cognigraph.redb`. Its HEALTHCHECK runs the bundled `cognigraph health`
 command, which checks `/health` and `/health/database`. Debug with the
 bundled CLI or a helper container sharing the process or volume, for example

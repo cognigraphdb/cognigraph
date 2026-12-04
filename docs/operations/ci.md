@@ -17,7 +17,8 @@ vendored: the bounded Tantivy snapshot and its integrity check were retired
 with Tantivy 0.27.0 ([CG-192](../issues/CG-192.md)).
 
 The Docker suite builds both Linux images on the pulled distroless runtime,
-scans both image IDs for vulnerabilities, tests their packaged server/CLI and
+scans both image IDs for vulnerabilities and for an OpenSSL package, which
+the runtime must not carry ([CG-281](../issues/CG-281.md)), tests their packaged server/CLI and
 persistence, and exercises the rendered Helm backup in both editions. The
 runtime has no shell, so process, file and volume checks run in a
 digest-pinned busybox helper that shares the container's PID namespace or

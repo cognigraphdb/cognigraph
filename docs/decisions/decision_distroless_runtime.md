@@ -56,3 +56,46 @@ curl alone would have left 43 high pairs.
 - Revisit if the distroless project stops publishing Debian 13 images, if a
   future feature needs a runtime tool that only a full distribution provides,
   or when a static (musl or `static-debian13`) build becomes practical.
+
+## Amendment, 2026-12-04 (CG-281)
+
+Item 1 named `gcr.io/distroless/cc-debian13:nonroot` as the runtime base. It
+is replaced by `gcr.io/distroless/base-nossl-debian13:nonroot` plus the
+compiler runtime library. Everything else in this record stands.
+
+**Why.** The `cc` image ships `libssl3t64`. When Debian fixed 13 OpenSSL
+vulnerabilities and the image had not yet been rebuilt, the fixable-finding
+gate blocked every candidate on both architectures
+([CG-281](../issues/CG-281.md)). The gate was correct. The binaries do not
+load OpenSSL: they link `libc`, `libm` and `libgcc_s` only and use rustls.
+Shipping it bought nothing and tied every merge to the upstream rebuild
+schedule of a library nothing uses.
+
+**What.**
+
+1. The runtime stage starts from `base-nossl-debian13:nonroot`: glibc, CA
+   certificates, time zone data, the same `nonroot` user, working directory
+   and environment, and no OpenSSL. It is pulled on every build, as before.
+2. `libgcc_s.so.1` comes from the `cc` image of the same project, as the two
+   Debian packages that hold it (`libgcc-s1` and `gcc-14-base`): their files
+   at their original paths and their records under
+   `/var/lib/dpkg/status.d`, so the image scan inventories and checks them
+   like any other package. The `cc` image is pulled on every build too.
+3. `libstdc++6`, `libgomp1`, `libzstd1` and `zlib1g` are no longer shipped
+   either; the 2026-09-23 record already found that nothing loads them.
+4. The image scan refuses an image that carries an OpenSSL package. A
+   feature that needs OpenSSL at run time has to change that rule on
+   purpose.
+
+**Rejected.** Waiting for the upstream rebuild leaves the next advisory to
+block the same way. An ignore entry or an exception in the gate contradicts
+item 6. Copying `libgcc_s` from the Rust builder image would put a file in
+the runtime that no package record describes. A static build remains the
+"revisit" case above.
+
+**Consequences.** The image has 9 packages instead of 14 and is smaller. A
+dependency that starts to link a system library other than glibc or
+`libgcc_s` now fails the container start-up checks of the Docker suite,
+where before the `cc` image might have happened to provide it. The original
+base was an owner choice; this amendment was made to unblock the required
+check and is the owner's to reverse.
