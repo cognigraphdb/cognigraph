@@ -70,11 +70,38 @@ ended the process.
   256 fails; stored documents are at most 100 deep, and JSON bind variables
   arrive through a parser with its own lower limit, so only a query that
   builds such a value itself is affected.
-- The scan still overestimates inside a subquery, where clause keywords do
-  not end a chain ([CG-278](../issues/CG-278.md)).
+- When this was decided the scan still overestimated inside a subquery,
+  where clause keywords did not end a chain. The amendment below removes
+  that.
 - A release-only test runs the worst accepted shapes (a 255-access chain, a
   256-operator chain of keyword-named operands, a value at the limit wrapped
   32 more times) on a 1 MiB thread. Re-measure with the figures of the text
   limits record if evaluator frames or the worker stack size change.
 - The check walks each array or object once more before it is copied. The
   copy that follows visits the same nodes and allocates; the walk does not.
+
+## Amendment, 2026-12-04 (CG-278)
+
+The scan ended a chain at a clause keyword only at the top level of a
+query. Inside a subquery the operators of every clause added up, so a
+subquery of 254 one-operator `FILTER`s was refused as "too deep" while the
+same clauses at the top level ran.
+
+1. **A clause keyword ends the chains of its own bracket level, at any
+   level.** Item 3 already established where a word is a keyword: where no
+   operand can stand. In valid text that position exists only at a clause
+   boundary, at the top of a query or inside a subquery, and what ends
+   there is one whole expression.
+2. **Why it cannot undercount.** Inside any other bracket (an array, an
+   object, a call, a parenthesised expression) a word in that position is a
+   syntax error, and the grammar reads nothing after it, so a count that
+   restarts there bounds text that is never parsed. Counts made before it
+   were checked as they were made.
+3. **A subquery stays one operand of the expression around it.** Its
+   clauses reset the counters of its own bracket only. A chain that runs
+   through subqueries (`1 + (…) + (…) + …`) is counted in full.
+4. **The builder is unchanged** and still bounds the tree itself, so the
+   limit does not rest on this argument alone.
+
+One clause of a subquery is bounded exactly as before; tests pin the last
+accepted and first refused operator count.

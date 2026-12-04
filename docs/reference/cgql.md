@@ -655,8 +655,10 @@ with a parse error and HTTP 400.
 
 A comma or a clause keyword ends a chain, so wide queries are fine: a
 5,000-element array literal, hundreds of `LET` clauses or a 500-field object
-do not count as deep. A long `a == 1 OR a == 2 OR …` chain does; pass the
-values as a bind variable and test them with `IN`.
+do not count as deep. The same holds inside a subquery: each of its clauses
+is counted on its own, and the subquery as a whole is one operand of the
+expression it stands in. A long `a == 1 OR a == 2 OR …` chain does count;
+pass the values as a bind variable and test them with `IN`.
 
 A clause keyword is also a valid name. Where an operand is expected it is
 read as one: in `LET insert = 1 RETURN insert + insert`, neither `insert`
