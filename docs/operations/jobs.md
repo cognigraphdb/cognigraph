@@ -101,13 +101,13 @@ text, completion model, or embedding model. Newly added documents are outside
 that job. Deletes cascade through the shared lifecycle; deleting/recreating a
 source during a provider call rejects stale publication, and retry uses the
 current source. Ordinary updates require explicit regeneration. Recovery from
-old malformed Unicode references follows the [CG-33 repair procedure](reference-repair.md).
+old malformed Unicode references follows the [reference-repair procedure](reference-repair.md).
 
 The configuration table above covers independent provider/model selection.
 For example, set the main lane to OpenAI/Luna and the side-view lane to Gemini
 with both provider keys configured. Merely setting `COGNIGRAPH_SIDEVIEWS_MODEL`
 keeps the inherited provider. Dedicated review judges use the shared validated
-OpenAI endpoint and their explicit models after [CG-36](../issues/CG-36.md).
+OpenAI endpoint and their explicit models.
 Their qualification rules remain separate. Side-views remain non-authoritative retrieval aids; hybrid
 retrieval must explicitly set `include_side_views: true`.
 

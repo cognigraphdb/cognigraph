@@ -377,6 +377,7 @@ impl QueryCache for InMemoryCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::CacheStore;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -387,7 +388,7 @@ mod tests {
             max_entries,
             similarity_floor: 0.7,
             strong_threshold: 0.97,
-            backend: "memory".into(),
+            backend: CacheStore::Memory,
             path: None,
         }
     }

@@ -4,6 +4,9 @@
 
 All application endpoints are served under the `/api` prefix (the UI owns
 `/`); only `/health`, `/metrics`, and `/openapi.yaml` stay at the root.
+Bun and Node applications can use the typed
+[TypeScript client](../../clients/typescript/README.md) for the query,
+document, batch, index, auth and health routes.
 
 ### Documents
 | Method | Path | Description |
@@ -11,6 +14,9 @@ All application endpoints are served under the `/api` prefix (the UI owns
 | GET | `/api/collections` | Collection catalog: names, types ("document"/"edge"), counts; system (`_`-prefixed) collections hidden |
 | POST | `/api/collections` | Idempotently create an empty document or edge collection |
 | DELETE | `/api/collections/{name}` | Drop a non-system collection and all of its contents |
+| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing) |
+| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; non-unique declarations are recorded only. |
+| DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List documents |
 | POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction |
@@ -34,8 +40,19 @@ both reads and writes.
 | `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
 | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
 | `/api/search/semantic` | Text → embed → vector search → fetch docs |
-| `/api/search/hybrid` | Native BM25 + vector with RRF fusion; unavailable BM25 data is reported explicitly |
-| `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal |
+| `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
+| `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Enterprise responses computed in the request (fresh or cache-assisted) add `warnings` with code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. |
+
+Search routes cap the counts a caller may ask for and answer 400 above the
+cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and
+`graph_facts_limit` at 10,000. The cap is checked before anything else, so it
+applies even when no embedding provider is configured. Text-search field
+names must not be empty or start with `-`.
+
+Traversal is bounded the same way. `max_depth` on `/api/graph/traverse` and
+on the graph-augmented route may not exceed 10, and a traversal that expands
+more than 10,000 paths stops with HTTP 400 whatever depth was asked for. The
+path budget also applies to traversals in CGQL and to Lua `graph.traverse`.
 
 ### Graph
 | Method | Path | Description |
@@ -54,12 +71,12 @@ backend.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/construct/governed-ingest` | Resolve the current M25 approved revision through the existing promotion head, then explicitly ground at most 1,000 supplied chunks from its embedded typed candidate; native atomic-batch capability required. The transition lock covers one batch, not a multi-request corpus generation or head-triggered switch. |
-| POST | `/api/construct/directed` | Synchronous taxonomy-directed extraction over 1–32 chunks; one main-provider completion, deterministic evidence gates, and atomic replacement of all occurrences for supplied chunks. Empty valid output replaces with zero; malformed output preserves occurrences. Missing space is auto-created rule-less; active deployments fence this legacy writer. No directed job kind. [Limits and examples](../examples/construction/README.md). |
+| POST | `/api/construct/directed` | Synchronous taxonomy-directed extraction over 1–32 chunks; one main-provider completion, deterministic evidence gates, and atomic replacement of all occurrences for supplied chunks. Empty valid output replaces with zero; malformed output preserves occurrences. Missing space is auto-created rule-less; active deployments fence this legacy writer. No directed job kind. [Limits and examples](../examples/construction/README.md).. Gate rejections are returned as `skips` strings and, since v2.7.22, as structured `refusals` rows recorded in the generated `construction_refusals` ledger |
 | POST | `/api/construct/ingest` | Ground chunks and atomically reconcile text, mentions, and independently keyed fact occurrences (accepted neurons applied; native atomic-batch capability required; write scope). Sanitized-key collisions fail closed; legacy chunks without raw `chunk_id` require a derived-collection rebuild. |
 | POST | `/api/construct/evaluate` | Recall + restraint vs an eval spec (read scope despite POST) |
 | POST | `/api/construct/answer-eval` | Answer-level recall/restraint through the graph-augmented trace (read scope; needs the completion provider; optional `two_pass`, `evidence_sentences`) |
 | POST | `/api/construct/advise` | Gate advisor: per rule, where `require_in_sentence` is safe (suggestion) vs the author's call (REVIEW flag) — deterministic, read scope |
-| POST | `/api/construct/propose` | Gap-directed neuron proposals, stored `proposed` (write scope) |
+| POST | `/api/construct/propose` | Gap-directed neuron proposals, stored `proposed` (write scope). Gaps come from `gaps` lines, a live evaluation, or since v2.7.37 from stored side views (`side_views`: a source `collection`, optional `documents`, `min_support`, `max_candidates`, `dry_run`); side-view proposals also carry `proposed_from` and `side_view_source`, and a dry run needs no provider. Skipped gaps are also recorded as `refusals` rows with gate codes in the `construction_refusals` ledger |
 | POST | `/api/construct/review` | Judge pending proposals + apply the per-space review policy (write scope; `limit` slices for cron-able drains, Lane A+ via the attested judge pair) |
 | POST | `/api/construct/draft` | Ontology drafter: NEW space type from chunks into `space_type_drafts` — structurally inert (write scope). `per_document` drafts each title-grouped document separately; `async: true` (with `Idempotency-Key`) enqueues a durable `construct.draft` job instead and returns the submission envelope — required for real corpora, since drafting spends two completions per document and runs past the request timeout |
 | POST | `/api/construct/draft/{id}/accept` | Attributed human acceptance: draft becomes vocabulary in `space_types` (write scope) |
@@ -173,8 +190,7 @@ slots, and canonical result. Its unkeyed hash does not authenticate authorship
 by itself; evidence v4 and the signed consumption authority digest carry it
 into governed authority. This adds no network fetch,
 artifact upload, graph-derivation proof, external receipt signature, deployment,
-quorum, or HA surface. Its dated verification is retained in the
-[M21 decision](../decisions/decision_m21_verified_artifact_consumption.md).
+quorum, or HA surface.
 
 M22 context v5 pins loader plan v2 and a nested prepared-corpus derivation plan.
 The corpus manifest must contain one canonical `corpus.json` bound to the
@@ -250,9 +266,7 @@ back up and replicate separately. M23 does not extract text, run OCR, parse cont
 prepared corpus into tenant document/chunk/entity/mention collections, rebuild
 the complete operational graph, publish or deploy artifacts, execute staged
 code, switch a consumer, or add distributed scheduling, replication, quorum,
-consensus, or HA. The [M23 decision](../decisions/decision_m23_reproducible_raw_document_prepared_corpus_processing.md)
-retains the dated restart/recovery, prepared-output and CAS tamper, revocation
-and cleanup measurements.
+consensus, or HA.
 
 M24 closes only that external byte-recovery boundary. The Admin plan endpoint
 projects one immutable M21-M23 evidence record into a timestamp-free canonical
@@ -317,9 +331,9 @@ M25 signed judge qualification. Judge output is upstream authoring evidence,
 not Semantic Repair authority: only the separately signed exact candidate,
 independent review, and matching existing promotion head satisfy M25.
 Vocabulary drafts are structurally inert in their own collection until an
-attributed typed acceptance (decision_ontology_drafter.md).
+attributed typed acceptance.
 
-Multi-tenancy (decision_multi_tenancy.md) follows the same structural
+Multi-tenancy follows the same structural
 principle: one backend store per tenant, routed at a single choke
 point — the auth middleware wraps each handler future in a task-local
 tenant scope. Admission captures the immutable incarnation, concrete backend,
@@ -336,6 +350,34 @@ Auth lives in a separate control store.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/query` | CGQL including mutations (INSERT/UPDATE/REPLACE/REMOVE/UPSERT); requires `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the `documents:write` scope |
+
+#### Statuses of a CGQL query
+
+`POST /api/query` and `POST /api/search/query` answer the same way:
+
+| Status | When |
+|---|---|
+| 400 | The query does not parse or validate, a bind variable is missing or unexpected, a value the query computed has the wrong type (`FOR x IN 1`, `1 + "a"`, a non-boolean `FILTER`, an `UPSERT` search that is not an object), a `COLLATE` locale is unknown, or a mutation key is not a key of its collection |
+| 403 | The query reads protected data, or a mutation was sent to the read-only route |
+| 404 | A collection the query names does not exist, or `UPDATE`/`REPLACE` names a document that does not exist |
+| 408 | The request timed out, while the query waited for an [execution slot](cgql.md#concurrency-and-cancellation) or while it ran. The query is stopped. No JSON body |
+| 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`) |
+| 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After` |
+| 500 | The backend failed while executing a valid query |
+| 503 | The backend is unavailable |
+
+```json
+{
+  "error": "Query budget exceeded: query exceeded its memory budget (1073741824 bytes)",
+  "code": "query_budget_exceeded",
+  "budget": "memory",
+  "limit": 1073741824,
+  "unit": "bytes"
+}
+```
+
+Lua `graph.query()` raises the same messages as script errors;
+`POST /api/lua/execute` answers those as it does any script error.
 
 Parsed CGQL reads may inspect the eight M25-managed ordinary collections, but
 all five mutation forms targeting one are rejected. Opaque backend-native query
@@ -388,7 +430,7 @@ trust boundary.
 | GET | `/openapi.yaml` | Current OpenAPI specification |
 | POST | `/api/lua/execute` | Execute Lua script |
 | GET | `/api/admin/export` | Export a hot JSON snapshot |
-| GET | `/api/admin/logs` | Recent non-2xx responses (ring buffer): method, path, status, latency, message, tenant; scoped to the caller's tenant |
-| POST | `/api/admin/import` | Import an additive JSON snapshot |
+| GET | `/api/admin/logs` | Recent non-2xx responses (ring buffer): method, path, status, latency, message, tenant. Scoped to the caller's tenant: a rejected request belongs to the tenant of the caller who made it. Requests with no identifiable caller are listed too; on a multi-tenant server their path is reduced to the route (`/api/documents/…`) |
+| POST | `/api/admin/import` | Import an additive JSON snapshot. Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true` |
 
 ---

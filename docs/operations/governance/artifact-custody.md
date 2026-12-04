@@ -76,5 +76,4 @@ and contain no trusted or server-observed timestamp. They do
 not prove that the bundle is the newest, independently stored, continuously
 available, replicated, encrypted, or still intact. CogniGraph does not
 schedule or prune backups, transport them, manage keys, synchronize CAS roots,
-promise RPO/RTO, or add quorum/HA. See the
-[M24 decision](../../decisions/decision_m24_durable_cas_custody_verified_restoration.md).
+promise RPO/RTO, or add quorum/HA.

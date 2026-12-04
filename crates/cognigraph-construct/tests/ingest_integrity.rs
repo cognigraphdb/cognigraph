@@ -402,8 +402,7 @@ fn semantics_space() -> SpaceType {
 
 /// The relation-semantics verdict is written as a QUARANTINED SIDECAR keyed by
 /// the fact's own key — never as fields on the attested fact edge, so improving
-/// the detector can never invalidate a signed M26 projection
-/// (decision_pilot_clinical_graph.md, D2).
+/// the detector can never invalidate a signed M26 projection.
 #[tokio::test]
 async fn semantics_verdicts_land_in_the_sidecar_and_never_on_the_fact_edge() {
     let backend = NativeBackend::new();

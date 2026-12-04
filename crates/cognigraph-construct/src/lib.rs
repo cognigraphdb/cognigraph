@@ -1,13 +1,13 @@
-//! Governed knowledge construction for CogniGraph — the Semantic Neurons
-//! pattern ported from the research (see docs/semantic-neurons-port-design.md
-//! and the paper it cites).
+//! Governed knowledge construction for CogniGraph: the Semantic Neurons
+//! pattern.
 //!
 //! An LLM reliably extracts entities but not relations; this crate supplies
 //! the construction layer: an ontology (space types), governed
-//! edge-construction operators (neurons: proposed → accepted → graduated),
-//! negation-aware evidence grounding, and an evaluation loop that measures
-//! both recall (expected facts built) and restraint (forbidden facts NOT
-//! built).
+//! edge-construction operators (neurons: proposed → accepted | rejected, and
+//! later retired; graduation is a leave-one-out redundancy report, not a
+//! status), negation-aware evidence grounding, and an evaluation loop that
+//! measures both recall (expected facts built) and restraint (forbidden facts
+//! NOT built).
 
 pub mod advisor;
 pub mod answers;
@@ -22,8 +22,10 @@ pub mod ingest;
 pub mod judge;
 pub mod materialization;
 pub mod preparation;
+mod preparation_unicode;
 pub mod propose;
 pub mod rank;
+pub mod refusals;
 pub mod report;
 pub mod sideviews;
 pub mod types;
@@ -59,6 +61,7 @@ pub use preparation::{
     PREPARATION_UNICODE_VERSION, PreparationError, PreparationOptions, PreparedChunkRow,
     RawDocumentBytes, prepare_documents,
 };
+pub use preparation_unicode::{PREPARATION_TABLES_UNICODE_VERSION, UNICODE_17_DIVERGENT};
 pub use propose::{
     BlockerCoverage, BlockerProposalReport, FactCoverage, IteratedBlockerReport, ProposalReport,
     ProposalSkip, propose_blockers_covering, propose_blockers_report, propose_neurons,
@@ -70,6 +73,7 @@ pub use report::{
     GraduationCandidate, GraduationReason, PathwayKind, ablation_report, blocker_report,
     degradation_report, graduation_report,
 };
+pub use sideviews::gaps::{GapCandidate, GapReport, GapSkip, SideViewText, detect_sideview_gaps};
 pub use sideviews::{
     QaPair, SIDEVIEWS_SYSTEM, generate_sideviews, sideviews_schema, sideviews_user,
 };

@@ -114,6 +114,12 @@ A range starting at `0` includes the start vertex itself: the vertex variable
 binds the start vertex, the edge variable binds `null`, and the path has zero
 edges with a score of `1.0`.
 
+A traversal that expands more than 10,000 paths stops with an error (HTTP
+400), whatever its depth range. The engine enumerates every simple path, so
+the cost follows the number of paths: a dense graph reaches the budget at a
+small depth, a chain never does. Narrow the traversal with a lower depth, one
+direction or a confidence filter in the query's own traversal options.
+
 ### Where a traversal may appear, and what it may start from
 
 A traversal is an ordinary `FOR`: it may be the first one or a later one, and it
@@ -197,15 +203,29 @@ If no direction is provided, a key sorts ascending.
 
 ## Limit
 
-Limit accepts either count or offset plus count:
+Limit accepts either count or offset plus count. Each operand is an unsigned
+integer literal or a bind variable; the two may be mixed:
 
 ```cgql
 LIMIT 20
 LIMIT 10, 20
+LIMIT @count
+LIMIT @offset, @count
+LIMIT 10, @count
 ```
 
 Validation rejects `LIMIT 0`. Validation options can set a maximum accepted
-limit.
+limit. A bound operand must be supplied as a non-negative integer JSON
+number; strings, floats (including `2.0`), negatives, booleans and null are
+rejected before execution with
+`LIMIT count bind variable `@count` must be a non-negative integer` (or
+`offset`). A bound count of zero or above the maximum raises the same errors
+as a literal. Bound values are resolved after the bind-variable presence
+check and before any storage access, including inside `LET` subqueries, so
+an invalid value never starts a scan. Expressions (`@n + 1`, `-@n`,
+`d.count`) are not operands. Plain `EXPLAIN` shows the bind names
+(`LIMIT @offset, @count`); pushdown behaves as for literals with the resolved
+values.
 
 ## Return
 
@@ -264,12 +284,11 @@ describes the validator's internal form, not a ban on supported expression
 syntax. Both `POST /api/query` and the read-only `POST /api/search/query`
 return 400 for parse/validation failures, including EXPLAIN and EXPLAIN ANALYZE.
 Their error bodies retain the same diagnostic with a `Validation error:` prefix.
-This response-mapping correction is recorded in [CG-38](../issues/CG-38.md).
 
 Nested read subqueries are supported up to the depth limit below. Generated
 `$sqN` bindings are unique across the complete parsed query, including nested
 and sibling bodies; numbering is deterministic for each parse. The former
-collision defect is resolved in [CG-37](../issues/CG-37.md), with the
+collision defect is resolved, with the
 [original reproducer](../../crates/cognigraph-query/tests/corpus/exec/sq_nested_binding_collision.cgql)
 and [correlated explicit-LET example](../../crates/cognigraph-query/tests/corpus/exec/sq_nested_correlated.cgql)
 now in the execution corpus. User-variable shadowing remains invalid.
@@ -395,10 +414,10 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `COSINE_SIMILARITY(a, b)` | 2 | cosine similarity of two numeric arrays; null on mismatch/zero norm |
 | `TYPENAME(v)` | 1 | "null", "bool", "number", "string", "array", "object" |
 | `NOW()` | 0 | current UTC time as an RFC 3339 string |
-| `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component; accepts RFC 3339 or `YYYY-MM-DD`; bad input → null |
+| `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component; accepts RFC 3339 or `YYYY-MM-DD` (four-digit year, two-digit month and day, years 0000–9999); bad input → null |
 | `DATE_TIMESTAMP(s)` | 1 | unix epoch milliseconds |
 | `DATE_DIFF(from, to, unit)` | 3 | signed, fractional; unit: "days", "hours", "minutes", "seconds" |
-| `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds |
+| `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds. A result after 9999-12-31 → null |
 
 Arithmetic producing non-finite numbers (for example division by zero)
 yields `null`.
@@ -433,7 +452,7 @@ or partial result rows. Public HTTP query routes and uncaught Lua
 connection failures, and 500 for other backend execution failures. A Lua
 script may catch the error with `pcall` and handle it; ordinary script error
 text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
-inert. See [CG-16 verification](../issues/document-errors-2026-09-08.md).
+inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
 
@@ -488,8 +507,7 @@ mapping (`UPPER("straße")` is `"STRASSE"`).
   when canonical text comparison is intended. Do not normalize opaque handles
   to choose a target. This supersedes implicit literal/write normalization;
   existing data is not migrated. Construction evidence still uses its explicit
-  NFC boundary before hashes and byte spans. See the
-  [CG-33 decision and compatibility notes](../decisions/decision_exact_reference_identity.md).
+  NFC boundary before hashes and byte spans.
 
 ## Null Semantics
 
@@ -505,12 +523,92 @@ type error. Comparisons other than `==`/`!=` between values of different types
 
 ## Execution Budgets
 
-Callers can bound a query's cost: a cap on rows materialized from the
-source (scan, traversal, or vector search) and a wall-clock budget checked
-per row through filters, projections, and mutation loops. Exceeding either
-fails the query with a deterministic error. The HTTP CGQL endpoints apply
-`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` / `COGNIGRAPH_CGQL_TIME_BUDGET_MS` (0 = unlimited, the
-default); the whole-request timeout remains the outer guard.
+Four budgets bound a query's cost. Exceeding one fails the query with a
+deterministic error and no partial result. Over HTTP the answer is 422 with
+`code: "query_budget_exceeded"` and the fields `budget` (`source_rows`,
+`intermediate_rows`, `memory` or `time`), `limit` and `unit`; see
+[HTTP statuses of a query](http-api.md#statuses-of-a-cgql-query).
+
+| Budget | Server setting | Default | Counts |
+|---|---|---|---|
+| Source rows | `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` | unlimited | Rows materialized from sources; units below |
+| Intermediate rows | `COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS` | 100,000,000 | Rows every `FOR` produces and rows `COLLECT` and `SORT` read |
+| Memory | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1,073,741,824 (1 GiB) | Approximate bytes of what the query builds and keeps |
+| Time | `COGNIGRAPH_CGQL_TIME_BUDGET_MS` | nine tenths of the request timeout | Wall-clock time of the execution, from when the query starts to run |
+
+`0` switches a budget off. The settings apply to both HTTP query routes and
+to Lua `graph.query()`.
+
+The time budget is checked per row in every stage: scans, joins, `LET`,
+`FILTER`, `COLLECT`, `SORT`, projection and mutation loops. A sort of more
+than 16,384 rows is done in runs and merges so that it can stop as well.
+Unset, the budget is nine tenths of `COGNIGRAPH_REQUEST_TIMEOUT_SECS`
+(27 seconds by default), so that the query's own 422 arrives before the
+request timeout's 408.
+
+### Concurrency and cancellation
+
+Over HTTP a query does not run on the server's async workers. Each one is
+handed to a separate thread, and at most
+`COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` run at once (default: the number of
+CPUs). A query beyond that waits for a slot. Waiting does not use its time
+budget; the request timeout bounds it and answers 408.
+
+A query stops when the request that asked for it goes away, because the
+client disconnected or the request timed out. It reads that signal where it
+reads the time budget, so it ends at its next check, also when the time
+budget is off. A mutation that is stopped keeps the documents it had already
+written, as with any budget.
+
+The limit also bounds what CGQL can hold at once: concurrent queries times
+the memory budget.
+
+### Intermediate rows
+
+One counter covers the whole query, subqueries and retried passes included.
+A `FOR` is charged the rows it produces, and a join is charged before it is
+built: the second `FOR` of `FOR a IN c FOR b IN c` is charged
+`rows(a) x rows(b)` and refused if that exceeds the budget, without
+allocating the product. `COLLECT` and `SORT` are charged the rows they read.
+A filter that the scan applies itself leaves only the rows that passed.
+
+A join `FILTER a.x == b.y` is served from a hash index when the key is a
+string. Any other key type expands every inner row for that outer row and is
+charged for all of them.
+
+### Memory
+
+The budget counts an estimate of the memory a query builds, modelled on how
+the engine holds JSON. It is not an allocator measurement.
+
+| Item | Estimated bytes |
+|---|---|
+| Any value | 32 |
+| String | 16 more, plus its length |
+| Array | 16 more, plus its elements |
+| Object | 640 per six fields (rounded up), plus 16 and the key's length per field, plus what each field's value holds beyond its 32 bytes |
+| Row variable | 160, plus 16 and the name's length, plus what the value holds beyond its 32 bytes |
+
+A small object costs about 700 bytes however few fields it has, because its
+field map is allocated a node at a time.
+
+- Kept until the query ends: each `LET` value, each row a join produces
+  (the outer row's variables are copied into it), what `COLLECT` keeps per
+  group, and each result.
+- Kept for the duration of the step: `SORT` keys, the rows a subquery
+  builds, which are returned when the subquery finishes, and the rows of a
+  pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
+- While one expression is evaluated, every variable, attribute, bind
+  parameter and string literal it reads and every function result counts
+  towards the same limit, before the value is copied. That is what stops
+  `CONCAT(a, a, a, …)` chains, nested array literals and `REGEX_REPLACE`
+  with a large replacement before the oversized value exists.
+
+Documents moved out of a scan by the first `FOR` are source rows and are not
+counted again as memory. Returning them is: `FOR d IN c RETURN d` counts
+every returned document.
+
+### Source rows
 
 The row cap uses one counter across initial materialization, backend resolution,
 query-head and deferred-tail passes, and nested plans. Its units are:
@@ -532,12 +630,53 @@ reject dynamic queries that previously passed because each phase received a
 fresh allowance. Source-row units describe fetched data and runtime source
 expansions, not every intermediate join row or a bound on backend scan effort.
 
-Lua `graph.query()` applies the same source-row cap in read-only and writable
-modes. For Lua, the configured time allowance is shared across one script's
+Lua `graph.query()` applies the same source-row, intermediate-row and memory
+caps in read-only and writable modes, each per query. For Lua, the configured time allowance is shared across one script's
 execution and all graph callbacks; another query does not renew it. Parsing
-and planning consume the remaining allowance. Cancellation and timing are
-cooperative: a synchronous backend operation must return or yield before its
-future can be stopped, and completed writes are not rolled back.
+and planning consume the remaining allowance. A script that is cancelled
+stops a running `graph.query()` at its next deadline check. Other backend
+calls are cooperative: a synchronous operation must return before the script
+stops, and completed writes are not rolled back. Lua scripts do not draw on
+the HTTP concurrency limit above.
+
+## Query Text Limits
+
+Query text is checked before it is parsed, on every surface (both HTTP query
+routes, `EXPLAIN` and Lua `graph.query()`). Text beyond a limit is refused
+with a parse error and HTTP 400.
+
+| Limit | Value | What counts |
+|---|---|---|
+| Length | 262,144 bytes | The query text. Bind-variable values are separate. |
+| Nesting | 32 | Open `(`, `[` and `{`, plus the `?` of each unfinished conditional and each prefix `NOT` or `-` in a row. |
+| Depth | 256 | Nesting, plus the binary operators (`+ - * /`, comparisons, `AND`, `OR`, `IN`) and the field accesses chained at each level. |
+
+A comma or a clause keyword ends a chain, so wide queries are fine: a
+5,000-element array literal, hundreds of `LET` clauses or a 500-field object
+do not count as deep. The same holds inside a subquery: each of its clauses
+is counted on its own, and the subquery as a whole is one operand of the
+expression it stands in. A long `a == 1 OR a == 2 OR …` chain does count;
+pass the values as a bind variable and test them with `IN`.
+
+A clause keyword is also a valid name. Where an operand is expected it is
+read as one: in `LET insert = 1 RETURN insert + insert`, neither `insert`
+after `RETURN` starts a clause or ends the chain.
+
+A path such as `d.address.city` is one step however many names it has. A
+field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
+level each.
+
+### Value nesting
+
+A query reads no value nested deeper than 256 arrays and objects (`1` is 0,
+`[1]` is 1). The check runs when a variable, a bind variable or a
+`DOCUMENT()` result is read, so it covers values the query built in earlier
+clauses as well as values passed in. The query fails with HTTP 400 and
+"value nesting exceeds the limit of 256". Reading a shallow field of a
+deeper value is fine. Stored documents nest at most 100 levels.
+
+The limits exist because the parser and every later pass recurse over the
+expression tree and over values. They are sized from measured stack use.
 
 ## Parse Errors
 
@@ -632,6 +771,13 @@ no opaque query passthrough.
 
 ## Mutations
 
+Unique constraints declared on a document collection
+(`POST /api/collections/{name}/indexes`) apply to `INSERT`, `UPDATE`,
+`REPLACE` and `UPSERT`: a violating statement fails with a conflict that the
+HTTP routes return as 409 with `code: "unique_violation"`, and a duplicate
+`_key` is likewise 409. Atomicity of a multi-row mutation is still per
+document; rows before the failing one remain applied.
+
 CGQL supports data modification, executed only in read-write mode
 (`QueryMode::ReadWrite`; the `POST /api/query` endpoint, gated by
 `COGNIGRAPH_CGQL_MUTATIONS_ENABLED`). `/api/search/query` always parses CGQL in
@@ -656,7 +802,13 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   does not match an explicit null.
   Found → partial UPDATE merge (`OLD` = prior document); absent → the
   INSERT document is created as-is (`OLD` = null).
-- Keys accept a plain `_key` or a full `collection/key` id.
+- Keys accept a plain `_key` or a full `collection/key` id of the mutation's
+  own collection. An id is split once from the left, as `PARSE_IDENTIFIER`
+  does. An id that names another collection is an error (HTTP 400), so
+  `REMOVE e._to IN persons` fails when `_to` is `organizations/42` instead of
+  deleting `persons/42`. A key that itself contains `/` must be given as a
+  full id: `REMOVE "docs/a/b" IN docs` targets key `a/b`. In a multi-row
+  mutation the rows before the failing one remain applied.
 - `NEW` and `OLD` are in scope only in a mutation's `RETURN`; `OLD` is null
   for INSERT, `NEW` is null for REMOVE.
 - Mutation operands are additive expressions (parenthesize to use
@@ -671,7 +823,7 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   compute the value in the body and reference its variable instead. Subqueries
   contain only reads; no mutation can occur inside them. The dynamic-read
   restriction below still applies throughout the enclosing mutation.
-- **Dynamic backend reads are rejected before execution (CG-7).** A mutation
+- **Dynamic backend reads are rejected before execution.** A mutation
   query cannot contain `DOCUMENT()` or a traversal start that references a row
   variable. The restriction covers its source, filters, LETs, nested read
   subqueries, selectors, payloads, UPSERT branches, and `OLD`/`NEW` return
@@ -691,7 +843,7 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 
 ## v2: Multiple FOR, positional semantics, subqueries (2026-07-04)
 
-Approved design: [CGQL v2](../decisions/decision_cgql_v2.md). The iteration
+The iteration
 model follows AQL conventions; the CGQL rules below and its fixed corpus define
 the implemented contract. No external database is needed to execute or test it.
 
@@ -744,7 +896,7 @@ Expression-position subqueries are lowered to this LET form as described
 are listed there. Subqueries contain no mutations and nesting depth is at most
 4. `VECTOR_SEARCH` is restricted to the outermost first FOR. In read queries,
 a traversal may appear inside a subquery and start from the enclosing row;
-mutation queries retain the [CG-7 dynamic-read restrictions](#mutations).
+mutation queries retain the [dynamic-read restrictions](#mutations).
 
 Budgets: `max_source_rows` counts all materialized source rows — scans,
 array expansions, and each correlated re-execution — against one shared
@@ -869,7 +1021,7 @@ also shrinks budget pressure.
 CGQL v2 (2026-07-04) added multiple `FOR` (joins, array iteration), LET subqueries,
 and positional body semantics. The approved July 21 amendment added
 [expression-position subqueries](#subqueries-in-expression-position) through
-desugaring. See the [decision and current contract](../decisions/decision_cgql_v2.md).
+desugaring.
 Still unsupported:
 
 - JOIN/OUTER keywords (nested FOR + FILTER is the join syntax)
@@ -877,7 +1029,7 @@ Still unsupported:
 - inline subqueries in a `COLLECT … INTO` projection or mutation selector/payload
   (precompute with a body `LET` instead)
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal
-  reads anywhere in a mutation query (CG-7)
+  reads anywhere in a mutation query
 - mutations driven by more than one FOR
 - cost-based join reordering / hash joins
 - graph named views

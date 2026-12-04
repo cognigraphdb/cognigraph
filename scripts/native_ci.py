@@ -38,7 +38,8 @@ def validate_report(path, edition):
     if report.get('edition') != edition or {run.get('mode') for run in runs} != MODES \
             or len(runs) != len(MODES) or not all(run.get('checks', 0) > 0 for run in runs):
         raise RuntimeError('Native report is missing edition or storage-mode coverage')
-    expected = 5 if edition == 'community' else 7
+    # Keep in step with rejected_configuration in check-native-readiness.py.
+    expected = 16 if edition == 'community' else 18
     if len(report.get('configuration', [])) != expected:
         raise RuntimeError('Native report is missing startup rejection coverage')
     return {'checks': sum(run['checks'] for run in runs), 'startup_rejections': expected,

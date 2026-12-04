@@ -1,5 +1,5 @@
-//! DailyMed drift experiment, Method B — synthetic controlled drift
-//! (decision_dailymed_drift.md). No clean historical structured oracle
+//! DailyMed drift experiment, Method B — synthetic controlled drift.
+//! No clean historical structured oracle
 //! exists (every DailyMed/openFDA structured path serves current state
 //! only), so instead of scraping fragile historical HTML we inject KNOWN
 //! deltas into real baseline documents — whose clean current XML oracle we
@@ -350,7 +350,6 @@ async fn main() -> Result<()> {
     std::fs::write(
         &out,
         serde_json::to_string_pretty(&json!({
-            "decision": "decision_dailymed_drift.md",
             "method": "B (synthetic controlled drift; clean injected-delta oracle)",
             "documents": docs.len(),
             "removal": {"correct": rem_ok, "total": rem_n},

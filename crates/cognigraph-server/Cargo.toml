@@ -2,7 +2,7 @@
 name = "cognigraph-server"
 version.workspace = true
 edition.workspace = true
-license = "FSL-1.1-Apache-2.0"
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
@@ -11,6 +11,7 @@ default = []
 enterprise = ["dep:cognigraph-artifacts", "dep:cognigraph-construct", "dep:cognigraph-governance"]
 
 [dependencies]
+rustix = { workspace = true, features = ["process", "thread"] }
 cognigraph-artifacts = { path = "../cognigraph-artifacts", optional = true }
 cognigraph-core = { path = "../cognigraph-core" }
 cognigraph-embeddings = { path = "../cognigraph-embeddings" }
@@ -32,18 +33,24 @@ dotenvy = "0.15"
 async-trait = "0.1"
 sha2 = { workspace = true }
 base64 = { workspace = true }
-unicode-normalization = "0.1.25"
+unicode-normalization = "0.1.26"
+
+# musl's own allocator takes one lock for every thread, which makes concurrent
+# requests many times slower. Only the static container build targets musl;
+# every other build keeps its system allocator.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
-serde-saphyr = { version = "1.2.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
 anyhow = "1"
 tower = { version = "0.5", features = ["util"] }
 reqwest = { workspace = true }
 
 [build-dependencies]
 serde_json = { workspace = true }
-serde-saphyr = { version = "1.2.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
 
 [[bench]]
 name = "load"

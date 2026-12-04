@@ -17,7 +17,7 @@ pub(super) struct DraftRequest {
     /// starves entities prominent in only one document (a drug's indicated
     /// condition), dropping the drug→condition rules closure then rejects; the
     /// 2026-07-20 A/B recovered 15/15 condition entities per-document vs 0/15
-    /// broad (decision_neurons_real_label_construction.md). Default false.
+    /// broad. Default false.
     #[serde(default)]
     pub(super) per_document: bool,
     /// Draft in the background instead of inside this request. Requires an

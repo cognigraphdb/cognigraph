@@ -1,6 +1,9 @@
+mod depth;
 mod eval;
 mod explain;
+mod limit;
 mod materialize;
+mod memory;
 mod mutation;
 mod pipeline;
 mod resolve;
@@ -14,6 +17,7 @@ use thiserror::Error;
 use crate::planner::{LogicalPlan, PlanError, parse_and_plan};
 use cognigraph_core::{CogniGraphError, GraphBackend};
 
+pub use depth::MAX_VALUE_DEPTH;
 use materialize::materialize_memory;
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
@@ -53,7 +57,7 @@ fn analyze_memory(
     bind_vars: &BindVars,
 ) -> Result<Vec<Value>, ExecutionError> {
     let budget = ExecutionBudget::default();
-    let cx = RunCx::new(bind_vars, Deadline(None), &budget)
+    let cx = RunCx::new(bind_vars, Deadline::none(), &budget)
         .with_analyze(plan)
         .with_documents(dataset)
         .with_traversals(dataset);
@@ -124,8 +128,28 @@ pub enum ExecutionError {
     #[error("collection `{0}` not found")]
     CollectionNotFound(String),
 
+    /// A mutation named a document that does not exist; API layers map it
+    /// to 404.
+    #[error("document `{collection}/{key}` not found")]
+    DocumentNotFound { collection: String, key: String },
+
     #[error("bind variable `{0}` not found")]
     BindVariableNotFound(String),
+
+    /// A mutation hit a duplicate `_key`; API layers map it to 409.
+    #[error("Document conflict: {0}")]
+    Conflict(String),
+
+    /// A mutation violated a unique constraint; API layers map it
+    /// to 409 with the `unique_violation` code.
+    #[error(
+        "Unique constraint `{index}` on `{collection}` violated: {collection}/{existing} already holds the value"
+    )]
+    UniqueViolation {
+        collection: String,
+        index: String,
+        existing: String,
+    },
 
     #[error("missing bind variables: {0}")]
     MissingBindVariables(String),
@@ -147,6 +171,11 @@ pub enum ExecutionError {
 
     #[error("unsupported function `{0}`")]
     UnsupportedFunction(String),
+
+    /// The backend rejected the query's input, for example a document that
+    /// nests too deeply to store; API layers map it to 400.
+    #[error("{0}")]
+    InvalidInput(String),
 
     #[error("backend execution error: {0}")]
     Backend(String),
@@ -170,6 +199,13 @@ pub enum ExecutionError {
     #[error("mutation key must be a string")]
     InvalidDocumentKey,
 
+    /// A mutation key was a `collection/key` id for another collection, or a
+    /// string containing `/` that is not an id of the target.
+    #[error(
+        "mutation key `{id}` is not a document of `{collection}`; give a plain key or a full `{collection}/<key>` id"
+    )]
+    MutationKeyOutsideCollection { id: String, collection: String },
+
     #[error("FOR source must be an array")]
     ExpectedArraySource,
 
@@ -178,6 +214,37 @@ pub enum ExecutionError {
 
     #[error("query exceeded its time budget")]
     TimeBudgetExceeded,
+
+    #[error("query exceeded the intermediate row budget ({0} rows)")]
+    IntermediateRowBudgetExceeded(u64),
+
+    #[error("query exceeded its memory budget ({0} bytes)")]
+    MemoryBudgetExceeded(u64),
+
+    /// The caller raised the query's [`Cancellation`]: nobody is waiting for
+    /// the result any more.
+    #[error("query was cancelled")]
+    Cancelled,
+}
+
+/// A flag the caller raises to stop a query. The executor reads it wherever
+/// it reads the time budget, so a cancelled query ends at its next deadline
+/// check, with or without a time budget.
+#[derive(Debug, Clone, Default)]
+pub struct Cancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Cancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// Whether a CGQL execution is allowed to modify data.
@@ -187,34 +254,106 @@ pub enum QueryMode {
     ReadWrite,
 }
 
-/// Per-query execution budget for untrusted callers. `None` = unlimited.
-#[derive(Debug, Clone, Copy, Default)]
+/// Default cap on rows a query may produce and reprocess after its sources.
+pub const DEFAULT_MAX_INTERMEDIATE_ROWS: u64 = 100_000_000;
+/// Default cap on the memory a query may build and keep: 1 GiB.
+pub const DEFAULT_MAX_MEMORY_BYTES: u64 = 1 << 30;
+
+/// Per-query execution budget. `None` = unlimited.
+///
+/// The default leaves source rows and time unlimited, as before, and bounds
+/// intermediate rows and memory: a few hundred bytes of query text must not
+/// be able to exhaust the process. [`ExecutionBudget::unlimited`]
+/// is for trusted callers that own their input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionBudget {
     /// Query-wide cap on materialized rows, backend document lookup attempts,
     /// and runtime array/correlated-traversal expansions, including retries.
     pub max_source_rows: Option<u64>,
     /// Wall-clock budget for the whole execution.
     pub time_budget_ms: Option<u64>,
+    /// Query-wide cap on rows produced by every `FOR` and rows read by
+    /// `COLLECT` and `SORT`, subqueries and retried passes included.
+    pub max_intermediate_rows: Option<u64>,
+    /// Query-wide cap on the approximate memory of what a query builds and
+    /// keeps: joined rows, `LET` values, grouping and sort keys, results.
+    pub max_memory_bytes: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
-struct Deadline(Option<std::time::Instant>);
+impl Default for ExecutionBudget {
+    fn default() -> Self {
+        Self {
+            max_source_rows: None,
+            time_budget_ms: None,
+            max_intermediate_rows: Some(DEFAULT_MAX_INTERMEDIATE_ROWS),
+            max_memory_bytes: Some(DEFAULT_MAX_MEMORY_BYTES),
+        }
+    }
+}
+
+impl ExecutionBudget {
+    /// No limit of any kind.
+    pub const fn unlimited() -> Self {
+        Self {
+            max_source_rows: None,
+            time_budget_ms: None,
+            max_intermediate_rows: None,
+            max_memory_bytes: None,
+        }
+    }
+}
+
+/// When a query has to stop: at an instant, when its caller cancels it, or
+/// never.
+#[derive(Clone, Default)]
+struct Deadline {
+    at: Option<std::time::Instant>,
+    cancellation: Option<Cancellation>,
+}
 
 impl Deadline {
-    fn start(budget: &ExecutionBudget) -> Self {
-        Self(
-            budget
+    fn none() -> Self {
+        Self::default()
+    }
+
+    fn start(budget: &ExecutionBudget, cancellation: Option<&Cancellation>) -> Self {
+        Self {
+            at: budget
                 .time_budget_ms
                 .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms)),
-        )
+            cancellation: cancellation.cloned(),
+        }
+    }
+
+    /// Whether anything can stop the query. A stage with a cheaper form that
+    /// cannot stop uses it only when this is false.
+    fn can_stop(&self) -> bool {
+        self.at.is_some() || self.cancellation.is_some()
     }
 
     fn check(&self) -> Result<(), ExecutionError> {
         if self
-            .0
+            .cancellation
+            .as_ref()
+            .is_some_and(Cancellation::is_cancelled)
+        {
+            return Err(ExecutionError::Cancelled);
+        }
+        if self
+            .at
             .is_some_and(|deadline| std::time::Instant::now() >= deadline)
         {
             return Err(ExecutionError::TimeBudgetExceeded);
+        }
+        Ok(())
+    }
+
+    /// The same check for inner loops, reading the clock and the cancellation
+    /// flag once every 1,024 rows instead of once per row.
+    fn check_every(&self, counter: &mut u32) -> Result<(), ExecutionError> {
+        *counter = counter.wrapping_add(1);
+        if *counter & 0x3ff == 0 {
+            self.check()?;
         }
         Ok(())
     }
@@ -227,6 +366,26 @@ pub(super) fn backend_execution_error(error: CogniGraphError) -> ExecutionError 
     match error {
         CogniGraphError::Forbidden(message) => ExecutionError::Forbidden(message),
         CogniGraphError::ConnectionError(message) => ExecutionError::Connection(message),
+        CogniGraphError::DocumentConflict(message) => ExecutionError::Conflict(message),
+        CogniGraphError::UniqueViolation {
+            collection,
+            index,
+            existing,
+        } => ExecutionError::UniqueViolation {
+            collection,
+            index,
+            existing,
+        },
+        // The backend refused the caller's input; API layers return 400.
+        CogniGraphError::ValidationError(message) => ExecutionError::InvalidInput(message),
+        // The query named something that is not there; API layers return 404
+        // instead of a server error.
+        CogniGraphError::CollectionNotFound(collection) => {
+            ExecutionError::CollectionNotFound(collection)
+        }
+        CogniGraphError::DocumentNotFound { collection, key } => {
+            ExecutionError::DocumentNotFound { collection, key }
+        }
         other => ExecutionError::Backend(other.to_string()),
     }
 }
@@ -267,7 +426,7 @@ pub async fn parse_and_execute_backend_with_mode(
     .await
 }
 
-/// Full-control entry point: mode plus a per-query execution budget.
+/// Mode plus a per-query execution budget.
 pub async fn parse_and_execute_backend_with_options(
     input: &str,
     backend: &dyn GraphBackend,
@@ -275,9 +434,38 @@ pub async fn parse_and_execute_backend_with_options(
     mode: QueryMode,
     budget: ExecutionBudget,
 ) -> Result<Vec<Value>, ExecutionError> {
+    execute_backend(input, backend, bind_vars, mode, budget, None).await
+}
+
+/// Full-control entry point: mode, budget, and a flag the caller raises to
+/// stop the query. A cancelled query fails with [`ExecutionError::Cancelled`]
+/// at its next deadline check; a mutation keeps the documents it had already
+/// written.
+pub async fn parse_and_execute_backend_cancellable(
+    input: &str,
+    backend: &dyn GraphBackend,
+    bind_vars: &BindVars,
+    mode: QueryMode,
+    budget: ExecutionBudget,
+    cancellation: &Cancellation,
+) -> Result<Vec<Value>, ExecutionError> {
+    execute_backend(input, backend, bind_vars, mode, budget, Some(cancellation)).await
+}
+
+async fn execute_backend(
+    input: &str,
+    backend: &dyn GraphBackend,
+    bind_vars: &BindVars,
+    mode: QueryMode,
+    budget: ExecutionBudget,
+    cancellation: Option<&Cancellation>,
+) -> Result<Vec<Value>, ExecutionError> {
     // Parsing/planning consumes the caller's remaining wall-clock allowance;
     // starting after it would extend a Lua script's shared deadline.
-    let deadline = Deadline::start(&budget);
+    let deadline = Deadline::start(&budget, cancellation);
+    if cancellation.is_some_and(Cancellation::is_cancelled) {
+        return Err(ExecutionError::Cancelled);
+    }
     let plan = parse_and_plan(input)?;
     // Plain EXPLAIN never touches data or bind variables — a mutation
     // under EXPLAIN is described, not executed, so read-only mode is fine.
@@ -288,6 +476,7 @@ pub async fn parse_and_execute_backend_with_options(
     }
     if plan.analyze {
         check_bind_vars(&plan.bind_vars, bind_vars)?;
+        limit::precheck(&plan, bind_vars)?;
         return analyze_backend(&plan, backend, bind_vars, budget, deadline).await;
     }
     if plan.mutation.is_some() {
@@ -295,9 +484,11 @@ pub async fn parse_and_execute_backend_with_options(
             return Err(ExecutionError::MutationNotAllowed);
         }
         check_bind_vars(&plan.bind_vars, bind_vars)?;
+        limit::precheck(&plan, bind_vars)?;
         return execute_mutation(&plan, backend, bind_vars, &budget, deadline).await;
     }
     check_bind_vars(&plan.bind_vars, bind_vars)?;
+    limit::precheck(&plan, bind_vars)?;
     let cx = RunCx::new(bind_vars, deadline, &budget);
     resolve::execute_read(&plan, backend, &cx).await
 }
@@ -315,18 +506,19 @@ pub async fn execute_backend_plan(
         return Err(ExecutionError::MutationNotAllowed);
     }
     check_bind_vars(&plan.bind_vars, bind_vars)?;
+    limit::precheck(plan, bind_vars)?;
     if plan.analyze {
         return analyze_backend(
             plan,
             backend,
             bind_vars,
             ExecutionBudget::default(),
-            Deadline(None),
+            Deadline::none(),
         )
         .await;
     }
     let budget = ExecutionBudget::default();
-    let cx = RunCx::new(bind_vars, Deadline(None), &budget);
+    let cx = RunCx::new(bind_vars, Deadline::none(), &budget);
     resolve::execute_read(plan, backend, &cx).await
 }
 
@@ -343,13 +535,14 @@ pub fn execute_plan(
         return Err(ExecutionError::MutationUnsupported);
     }
     check_bind_vars(&plan.bind_vars, bind_vars)?;
+    limit::precheck(plan, bind_vars)?;
     if plan.analyze {
         return analyze_memory(plan, dataset, bind_vars);
     }
     let budget = ExecutionBudget::default();
     // The in-memory dataset holds everything, so DOCUMENT() resolves directly —
     // no fetch-and-retry needed on this path.
-    let cx = RunCx::new(bind_vars, Deadline(None), &budget)
+    let cx = RunCx::new(bind_vars, Deadline::none(), &budget)
         .with_documents(dataset)
         .with_traversals(dataset);
     let mut materialized = materialize_memory(plan, dataset, &cx)?;
@@ -429,3 +622,7 @@ fn check_bind_vars(expected: &[String], provided: &BindVars) -> Result<(), Execu
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "deadline_tests.rs"]
+mod deadline_tests;

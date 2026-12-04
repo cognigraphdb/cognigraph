@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Validate maintained local Markdown links and the changelog, without dependencies.
 
-Archived reading copies are checked; exact frozen exceptions are hash-bound.
+The public tree is always checked: its links, the format of CHANGELOG.md, and
+that nothing in it links into the private records. Internal records (tickets,
+decisions, change records, plans, research) live in the private records
+repository at docs/private/. When that checkout is present its documents and
+change records are checked too; exact frozen exceptions there are hash-bound.
 The sibling product checkout is optional unless --include-product is requested.
 """
 
@@ -17,11 +21,14 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = ROOT.parent / "docs"
+PRIVATE = "docs/private"
 LINK = re.compile(r"!?\[[^\]\n]*\]\((<[^>]*>|[^)\n]+)\)")
 spec = importlib.util.spec_from_file_location("decision_index", ROOT / "scripts/check-decision-index.py")
 decision_index = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True
 spec.loader.exec_module(decision_index)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import changelog as public_changelog  # noqa: E402
 
 
 def active_lines(text):
@@ -39,9 +46,10 @@ def active_lines(text):
 
 
 def changelog():
+    """The private change records behind the public summary."""
     records = []
     errors = []
-    for path in sorted((ROOT / "docs/changelog").glob("*.md")):
+    for path in sorted((ROOT / PRIVATE / "changelog").glob("*.md")):
         if path.name == "README.md":
             continue
         text = path.read_text()
@@ -70,7 +78,9 @@ def changelog():
 def render_index(records):
     out = ["# Changelog", "", "One file per logical change; release summaries link the records they include.",
            "Historical text retains its original dates, units and limitations. A dated",
-           "Unreleased record is not a claim that it shipped with the current Cargo version.", "",
+           "Unreleased record is not a claim that it shipped with the current Cargo version.",
+           "The public summary is the `CHANGELOG.md` at the root of the code repository:",
+           "each released version gets a section there, a line or two long.", "",
            "## Adding a record", "",
            "Create `YYYY-MM-DD-short-description.md` with a title and `Date`, `Status`",
            "and `Kind` metadata. Status is `Unreleased`, a release such as `v2.6.0`,",
@@ -96,7 +106,10 @@ def render_index(records):
 
 
 def documents(include_product):
-    paths = [ROOT / name for name in ("README.md", "CHANGELOG.md", "AGENTS.md")]
+    """(public documents, private documents); the second is empty without the private checkout."""
+    # A missing CHANGELOG.md is reported by its own check.
+    paths = [path for path in (ROOT / name for name in ("README.md", "CHANGELOG.md", "AGENTS.md"))
+             if path.is_file()]
     files = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT
     ).decode().split("\0")
@@ -110,21 +123,29 @@ def documents(include_product):
     if include_product:
         paths.extend(p for p in PRODUCT.rglob("*.md")
                      if not p.is_relative_to(PRODUCT / "archive") or p == PRODUCT / "archive/README.md")
-    return sorted(set(paths))
+    private = [p for p in (ROOT / PRIVATE).rglob("*.md") if ".git" not in p.relative_to(ROOT).parts]
+    return sorted(set(paths) - set(private)), sorted(private)
 
 
 def frozen_link_exceptions():
-    """Only explicitly reviewed, unchanged originals may retain historical links."""
+    """Only explicitly reviewed, unchanged originals may retain historical links.
+
+    The originals are private records, so the policy travels with them. A
+    checkout without it has no frozen documents.
+    """
     exempt, errors = set(), []
+    policy_path = ROOT / PRIVATE / "docs-links.json"
+    if not policy_path.is_file():
+        return exempt, errors
     try:
-        policy = json.loads((ROOT / 'scripts/policies/docs-links.json').read_text())
+        policy = json.loads(policy_path.read_text())
         if policy.get('schema') != 'cognigraph-docs-links-v1':
             raise ValueError('unknown schema')
         entries = policy['frozen_link_exceptions']
         if not isinstance(entries, dict):
             raise ValueError('exceptions must be a mapping')
         for name, entry in entries.items():
-            if (not isinstance(name, str) or not name.startswith('docs/')
+            if (not isinstance(name, str) or not name.startswith(PRIVATE + '/')
                     or not name.endswith('.md') or '\\' in name
                     or any(part in ('', '.', '..') for part in name.split('/'))):
                 errors.append('Invalid frozen documentation path')
@@ -148,31 +169,40 @@ def frozen_link_exceptions():
 
 
 def check(include_product=False, write_index=False):
-    records, errors = changelog()
+    errors = public_changelog.check(ROOT)
+    records = []
+    private_root = (ROOT / PRIVATE).resolve()
+    private_records = (ROOT / PRIVATE / "changelog").is_dir()
+    if private_records:
+        records, record_errors = changelog()
+        errors.extend(record_errors)
+        index = ROOT / PRIVATE / "changelog/README.md"
+        expected = render_index(records)
+        if write_index:
+            index.write_text(expected)
+        elif not index.exists() or index.read_text() != expected:
+            errors.append("changelog index is stale; run with --write-changelog-index")
+    elif write_index:
+        errors.append("--write-changelog-index needs the private records checkout at docs/private/")
     exempt, policy_errors = frozen_link_exceptions()
     errors.extend(policy_errors)
-    index = ROOT / "docs/changelog/README.md"
-    expected = render_index(records)
-    if write_index:
-        index.write_text(expected)
-    elif not index.exists() or index.read_text() != expected:
-        errors.append("changelog index is stale; run with --write-changelog-index")
     if include_product and not (PRODUCT / "README.md").is_file():
         errors.append("--include-product requires the sibling product docs checkout")
     cache = {}
     links = 0
     optional_links = 0
-    paths = documents(include_product)
-    for source in paths:
+    public, private = documents(include_product)
+    for source in public + private:
         if source in exempt:
             continue
         for number, line in active_lines(source.read_text()):
             for raw in LINK.findall(line):
                 value = raw[1:raw.index(">")] if raw.startswith("<") else raw.split(' "', 1)[0].split(" '", 1)[0]
+                label = f"{source.relative_to(ROOT.parent)}:{number}"
                 try:
                     target = urlsplit(value)
                 except ValueError:
-                    errors.append(f"{source.relative_to(ROOT.parent)}:{number}: malformed link {raw}")
+                    errors.append(f"{label}: malformed link {raw}")
                     continue
                 if target.scheme or target.netloc:
                     continue
@@ -180,8 +210,11 @@ def check(include_product=False, write_index=False):
                 if dest.is_relative_to(PRODUCT) and not include_product:
                     optional_links += 1
                     continue
+                if dest.is_relative_to(private_root) and not source.resolve().is_relative_to(private_root):
+                    # Present or not, a private record is not public navigation.
+                    errors.append(f"{label}: public document links the private record {value}")
+                    continue
                 links += 1
-                label = f"{source.relative_to(ROOT.parent)}:{number}"
                 if not dest.exists():
                     errors.append(f"{label}: missing {value}")
                 elif target.fragment and dest.suffix == ".md":
@@ -189,7 +222,8 @@ def check(include_product=False, write_index=False):
                         cache[dest] = decision_index.anchors(dest)
                     if unquote(target.fragment) not in cache[dest]:
                         errors.append(f"{label}: missing anchor {value}")
-    return {"documents": len(paths), "local_links_checked": links,
+    return {"documents": len(public), "private_documents": len(private),
+            "private_records_checked": private_records, "local_links_checked": links,
             "frozen_documents_skipped": len(exempt),
             "optional_product_links_skipped": optional_links,
             "changelog_records": len(records), "errors": errors}

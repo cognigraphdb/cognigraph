@@ -137,6 +137,7 @@ pub(super) async fn semantic_search(
     State(state): State<AppState>,
     Json(req): Json<SemanticSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
     let embedder = require_embedder(&state)?;
     let cache = state.cache.as_deref();
     let result_generation = cache.map(QueryCache::result_generation);
@@ -487,7 +488,7 @@ mod tests {
     }
 
     /// Semantic search over a system collection is refused before any
-    /// vector scan runs (decision_system_collections.md).
+    /// vector scan runs.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = AppState::new(NativeBackend::new()).with_embedder(FixedEmbedder);

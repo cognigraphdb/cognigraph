@@ -33,7 +33,7 @@ Ordinary Native stores and snapshots share their format between editions.
 Community refuses nonempty managed/generated and `_cognigraph_*` collections at
 startup/import because their consistency needs Enterprise lifecycle handling.
 This includes the already-reserved construction collections such as `entities`,
-`chunks` and `facts`; see the [collection boundary](../decisions/decision_system_collections.md).
+`chunks` and `facts`.
 Keep using Enterprise for such stores; this is not an automatic downgrade tool.
 
 ## Running
@@ -53,8 +53,18 @@ COGNIGRAPH_HOST_ADMIN_PASSWORD=use-another-secret \
 COGNIGRAPH_JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
 ```
 
-The image runs as a non-root user with the persistent native backend at
-`/data/cognigraph.redb` and a `/health` HEALTHCHECK.
+The image runs as UID/GID 10001 on the distroless static runtime: CA
+certificates, time zone data and two static binaries, with no C library,
+shell, package manager, `curl` or OpenSSL. TLS is compiled into the binaries
+and uses the image's CA certificates; host names are resolved from
+`/etc/hosts` and the DNS servers in `/etc/resolv.conf` only. The server in
+the image uses the mimalloc allocator. It keeps the persistent native backend at
+`/data/cognigraph.redb`. Its HEALTHCHECK runs the bundled `cognigraph health`
+command, which checks `/health` and `/health/database`. Debug with the
+bundled CLI or a helper container sharing the process or volume, for example
+`docker run --rm --pid=container:cognigraph busybox cat /proc/1/status`. A local `docker build`
+produces an image for the Docker host's own platform; published releases
+after 2.7.27 are `linux/amd64` and `linux/arm64` indexes.
 
 ### Bare binary
 
@@ -65,7 +75,12 @@ COGNIGRAPH_NATIVE_PATH=/var/lib/cognigraph/cognigraph.redb \
 ```
 
 A `.env` file in the working directory is loaded at startup. The server
-drains connections on SIGTERM/SIGINT (systemd `Type=exec` works as-is):
+drains connections on SIGTERM/SIGINT (systemd `Type=exec` works as-is).
+Supported build platforms are Linux `amd64`/`arm64` and macOS Apple
+Silicon: CI builds both editions on arm64 macOS and runs
+`scripts/check-platform-smoke.py` (startup, `/health/database`, an
+authenticated write, restart persistence and a CLI read), and the same
+script qualifies any developer machine.
 
 ```ini
 [Unit]
@@ -89,7 +104,7 @@ WantedBy=multi-user.target
 A single-node Helm chart lives in [`deploy/helm/cognigraph`](../../deploy/helm/cognigraph/README.md):
 StatefulSet with a persistent volume, auth Secret, probes on `/health` and
 `/health/database`, and an optional snapshot-backup CronJob. `replicaCount`
-is fixed at 1; read scaling is a [proposed design](../architecture/design-notes/read-replicas.md).
+is fixed at 1; read replicas are not implemented.
 
 ```sh
 helm install cognigraph ./deploy/helm/cognigraph -n cognigraph --create-namespace \
@@ -129,9 +144,13 @@ The operational routes stay at the **root** by convention: `GET /health`,
   `info` for 4xx. In production, capture stdout (docker/journald/etc.).
 - The same events also fill a bounded in-memory ring (last 200), exposed
   at **`GET /api/admin/logs`** (Admin scope) and shown in the console's
-  Operations screen. It is scoped to the caller's tenant plus untenanted
-  events (pre-auth 401s, unknown routes) — a tenant admin never sees
-  another tenant's request paths. It is a live operational aid, not a
+  Operations screen. It is scoped to the caller's tenant: a request
+  rejected after its caller was identified (a 403, a suspended tenant)
+  belongs to that caller's tenant. Requests with no identifiable caller
+  (401s, unknown routes) are listed for every admin; on a multi-tenant
+  server their path is reduced to the route group (`/api/documents/…`), so
+  a tenant admin never sees another tenant's collection names or keys.
+  Stdout keeps the full path. It is a live operational aid, not a
   durable audit log: it is process-local and lossy, and clears on restart.
 - To also see a span per request (all statuses), raise the log filter:
   `RUST_LOG=cognigraph=info,tower_http=info` turns on the mounted
@@ -145,7 +164,12 @@ The operational routes stay at the **root** by convention: `GET /health`,
   dataset size. `sidecar` cuts vector RAM ~7x; `paged` keeps only keys + an
   LRU cache resident for datasets larger than RAM.
 - Budgets (`COGNIGRAPH_CGQL_*`, `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`) are the guardrails against
-  untrusted queries; the request timeout backstops everything else.
+  untrusted queries. An HTTP CGQL query runs on its own thread, at most
+  `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` at once, so long queries do not
+  keep health checks and other requests waiting. It is ended by its time
+  budget (nine tenths of the request timeout by default) or by its request
+  going away. Worst-case CGQL memory is that limit times
+  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`.
 - Single-node by design. HA/replication is out of scope for this phase;
   disaster recovery composes tested backend recovery, an M24 artifact bundle,
   and separately retained configuration/trust/secrets. No one component is a

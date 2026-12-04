@@ -122,5 +122,4 @@ scheduler, drift monitor, durable semantic-repair job, automatic corpus
 re-ingestion, graph-generation registry, atomic consumer switch, signed judge
 qualification, new M20 artifact kind, CAS delivery, distributed writer, or HA
 claim. M26 adds the explicit generation and Native switch without making any of
-those actions automatic. See the
-[M25 decision](../../decisions/decision_m25_governed_semantic_repair_authority.md).
+those actions automatic.

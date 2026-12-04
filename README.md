@@ -6,7 +6,7 @@ search—with links back to supporting source text.
 
 One server binary, Native storage backed by redb, and no external database or
 model service required for the example below.
-[Website](https://cognigraphdb.com) · [Engineering docs](docs/README.md) · [License](LICENSING.md)
+[Website](https://cognigraphdb.com) · [Documentation](docs/README.md) · [License](LICENSING.md)
 
 ```cgql
 FOR a IN accounts
@@ -22,21 +22,34 @@ and signed governance workflows.
 
 Coming from ArangoDB? CGQL uses familiar AQL-style syntax for document queries,
 joins and traversals. The [migration guide](docs/reference/aql-to-cgql.md) maps
-supported behavior and compatibility limits.
+supported behavior and compatibility limits, and `cognigraph import
+--from-arangodump` turns a 3.11 or 3.12 `arangodump` directory into a new
+Native store offline ([dump import](docs/reference/arangodump-import.md)).
 
 ## Five-minute start
 
-Clone the public source and build the Community Docker image:
+With Docker running, pull the published Community image and start a local demo:
 
 ```sh
-git clone https://github.com/cognigraphdb/cognigraph.git
-cd cognigraph
-docker build -t cognigraph .
-docker run -d --name cognigraph -p 127.0.0.1:3000:3000 -v cognigraph-data:/data \
+docker pull cognigraph/cognigraph:latest
+docker run -d --name cognigraph \
+  -p 127.0.0.1:3000:3000 -v cognigraph-data:/data \
   -e COGNIGRAPH_AUTH_ENABLED=false -e COGNIGRAPH_EMBEDDING_PROVIDER=none \
-  -e COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true cognigraph
-curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/health/database
+  -e COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true cognigraph/cognigraph:latest
+curl --fail --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/health/database
 ```
+
+Open the included [console](http://127.0.0.1:3000), or try the HTTP example below.
+The `cognigraph-data` volume keeps your database across container restarts.
+Use `docker stop cognigraph` and `docker start cognigraph` to stop and resume it.
+
+Releases published after 2.7.27 are multi-architecture images for
+`linux/amd64` and `linux/arm64`, so Docker on Apple Silicon and other ARM
+hosts runs a native image. Earlier tags are `linux/amd64` only and need
+`--platform linux/amd64` on ARM hosts. Both editions are also built from
+source and smoke-tested on arm64 macOS in CI. `latest` follows the current
+stable release; use a numbered tag or digest
+when you need a fixed version.
 
 The demo runs without authentication and is exposed only on loopback. For a
 shared deployment, configure [authentication](docs/operations/authentication.md).
@@ -46,10 +59,12 @@ configuration, or the [Helm chart](deploy/helm/cognigraph/README.md#install) for
 <details>
 <summary>Build and run directly with Rust</summary>
 
-Requires stable Rust and a C/C++ toolchain. From the cloned repository, build
-the server and run in a scratch directory to isolate its database and `.env`:
+Requires stable Rust and a C/C++ toolchain. Clone the source, build the server
+and run in a scratch directory to isolate its database and `.env`:
 
 ```sh
+git clone https://github.com/cognigraphdb/cognigraph.git
+cd cognigraph
 cargo build --release -p cognigraph-server
 COGNIGRAPH_BINARY="$PWD/target/release/cognigraph-server"
 COGNIGRAPH_DEMO_DIR="$(mktemp -d)"
@@ -64,7 +79,7 @@ COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true \
 ```
 
 Leave the server running and use another terminal for the requests below.
-Bun is needed only for the optional [React console](docs/evidence/README.md).
+Bun is needed only for the optional React console.
 
 </details>
 
@@ -159,10 +174,10 @@ the contributor agreement. [AGENTS.md](AGENTS.md) owns repository workflow rules
 
 ## Documentation
 
-- [Engineering index](docs/README.md) and [implementation plan](docs/implementation-plan.md)
+- [Documentation index](docs/README.md)
 - [CGQL specification](docs/reference/cgql.md), [AQL migration](docs/reference/aql-to-cgql.md) and [HTTP API](docs/reference/http-api.md) (also served at `/openapi.yaml`)
 - [Configuration](docs/operations/configuration.md), [operations](docs/operations/README.md) and [DataOps](docs/dataops/README.md)
-- [HTTP and Lua examples](docs/examples/README.md), [research evidence](docs/research/README.md), [issues](docs/issues/README.md) and [decisions](docs/decisions/README.md)
-- [Changelog](docs/changelog/README.md) and [Enterprise license](LICENSE-COMMERCIAL)
+- [HTTP and Lua examples](docs/examples/README.md) and [benchmarks](docs/research/README.md)
+- [Changelog](CHANGELOG.md) and [Enterprise license](LICENSE-COMMERCIAL)
 
 Copyright 2026 Gedank Rayze, LDA.

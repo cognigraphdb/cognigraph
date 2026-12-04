@@ -28,6 +28,8 @@ pub enum Command {
     Import {
         file: Option<String>,
     },
+    /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
+    ImportArangodump(crate::arangodump::Options),
     Query {
         query: String,
         write: bool,
@@ -49,6 +51,20 @@ pub enum Command {
     DocDelete {
         collection: String,
         key: String,
+    },
+    IndexList {
+        collection: String,
+    },
+    IndexEnsure {
+        collection: String,
+        fields: Vec<String>,
+        name: Option<String>,
+        unique: bool,
+        sparse: bool,
+    },
+    IndexDrop {
+        collection: String,
+        name: String,
     },
     UserCreate {
         username: String,
@@ -375,6 +391,8 @@ COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
   import [FILE]                   restore a snapshot (stdin if no FILE)
+  import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
+                                  offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
                                   offline explicit repair to a NEW snapshot
@@ -384,6 +402,10 @@ COMMANDS
   doc list COLLECTION [--limit N] [--offset N]
   doc put COLLECTION JSON|@FILE   create a document
   doc delete COLLECTION KEY
+  index list COLLECTION
+  index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
+                                  declare a unique constraint
+  index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
   user delete KEY
@@ -603,6 +625,9 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             }),
             other => Err(unexpected(other)),
         },
+        ["import", tail @ ..] if tail.contains(&"--from-arangodump") => Ok(
+            Command::ImportArangodump(crate::arangodump::options::parse(tail)?),
+        ),
         ["import"] => Ok(Command::Import { file: None }),
         ["import", file] => Ok(Command::Import {
             file: Some(file.to_string()),
@@ -642,6 +667,50 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         ["doc", "delete", collection, key] => Ok(Command::DocDelete {
             collection: collection.to_string(),
             key: key.to_string(),
+        }),
+        ["index", "list", collection] => Ok(Command::IndexList {
+            collection: collection.to_string(),
+        }),
+        ["index", "ensure", collection, fields, tail @ ..] => {
+            let fields: Vec<String> = fields.split(',').map(str::to_string).collect();
+            if fields.iter().any(|f| f.trim().is_empty()) {
+                return Err(
+                    "index ensure expects a comma-separated list of non-empty fields".into(),
+                );
+            }
+            let mut name = None;
+            let mut unique = true;
+            let mut sparse = false;
+            let mut rest = tail;
+            while let Some((flag, more)) = rest.split_first() {
+                match (*flag, more) {
+                    ("--name", [value, after @ ..]) => {
+                        name = Some(value.to_string());
+                        rest = after;
+                    }
+                    ("--sparse", after) => {
+                        sparse = true;
+                        rest = after;
+                    }
+                    ("--non-unique", after) => {
+                        unique = false;
+                        rest = after;
+                    }
+                    ("--name", []) => return Err("--name expects a value".into()),
+                    (other, _) => return Err(format!("unknown flag `{other}`")),
+                }
+            }
+            Ok(Command::IndexEnsure {
+                collection: collection.to_string(),
+                fields,
+                name,
+                unique,
+                sparse,
+            })
+        }
+        ["index", "drop", collection, name] => Ok(Command::IndexDrop {
+            collection: collection.to_string(),
+            name: name.to_string(),
         }),
         ["user", "create", username, role, tail @ ..] => {
             let tenant = match tail {
@@ -2637,3 +2706,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "args_index_tests.rs"]
+mod index_tests;

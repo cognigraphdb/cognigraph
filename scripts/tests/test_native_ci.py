@@ -15,7 +15,7 @@ class NativeAcceptance(unittest.TestCase):
     def report(self):
         return {'edition': 'community', 'binary_sha256': 'synthetic',
                 'runs': [{'mode': mode, 'checks': 1} for mode in native_ci.MODES],
-                'configuration': [{} for _ in range(5)]}
+                'configuration': [{} for _ in range(16)]}
 
     def test_success_exit_without_all_modes_cannot_qualify_a_binary(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -31,7 +31,7 @@ class NativeAcceptance(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     native_ci.validate_report(path, 'community')
             path.write_text(json.dumps(self.report()))
-            self.assertEqual(native_ci.validate_report(path, 'community')['startup_rejections'], 5)
+            self.assertEqual(native_ci.validate_report(path, 'community')['startup_rejections'], 16)
 
     def test_failure_is_retained_and_stops_later_edition(self):
         with tempfile.TemporaryDirectory() as folder, \

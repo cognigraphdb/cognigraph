@@ -2,7 +2,7 @@
 name = "cognigraph-auth"
 version.workspace = true
 edition.workspace = true
-license = "FSL-1.1-Apache-2.0"
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "Backend-agnostic authentication and RBAC for CogniGraph"
@@ -15,7 +15,6 @@ base64 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
-chrono = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 hmac = "0.13"

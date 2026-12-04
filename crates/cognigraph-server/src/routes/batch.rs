@@ -48,8 +48,7 @@ mod tests {
     use serde_json::json;
 
     /// A batch naming a system collection is rejected whole — nothing
-    /// applies, not even the ops on ordinary collections
-    /// (decision_system_collections.md).
+    /// applies, not even the ops on ordinary collections.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = AppState::new(NativeBackend::new());

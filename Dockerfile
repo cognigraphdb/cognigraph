@@ -7,14 +7,16 @@ COPY ui/index.html ./
 COPY ui/src/ src/
 RUN bun run build
 
-# Build stage
-FROM rust:1-slim AS builder
+# Build stage. Alpine's Rust targets musl and links both binaries statically,
+# so the runtime image needs no C library.
+FROM rust:1-alpine AS builder
 WORKDIR /app
-# build-essential: mlua vendors LuaJIT (cc + make).
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
+# build-base: mlua vendors LuaJIT and the server's allocator is C (cc + make).
+RUN apk add --no-cache build-base
+# LuaJIT calls __clear_cache, which lives in libgcc. A static musl link does
+# not pull libgcc in by itself, and without it the arm64 link fails.
+ENV RUSTFLAGS="-C link-arg=-lgcc"
 COPY Cargo.toml Cargo.lock ./
-COPY vendor/ vendor/
 COPY crates/ crates/
 ARG COGNIGRAPH_EDITION=community
 RUN case "$COGNIGRAPH_EDITION" in \
@@ -22,9 +24,25 @@ RUN case "$COGNIGRAPH_EDITION" in \
       enterprise) cargo build --locked --release --no-default-features --features enterprise -p cognigraph-server -p cognigraph-cli ;; \
       *) echo "COGNIGRAPH_EDITION must be community or enterprise" >&2; exit 1 ;; \
     esac
+# The runtime has no shell, so its filesystem is assembled here: both binaries,
+# the Railway start path kept as an alias of the server, and a /data mount
+# point owned by the runtime user.
+RUN mkdir -p /out/bin /out/data \
+    && cp target/release/cognigraph-server target/release/cognigraph /out/bin/ \
+    && ln -s cognigraph-server /out/bin/cognigraph-entrypoint \
+    && chown 10001:10001 /out/data
+# The runtime has no loader and no libraries: a binary that needs either
+# must fail this build, not the first container that starts it.
+RUN for binary in /out/bin/cognigraph-server /out/bin/cognigraph; do \
+      if readelf -lW "$binary" | grep -q 'INTERP' || readelf -dW "$binary" | grep -q 'NEEDED'; then \
+        echo "$binary is not a static binary" >&2; exit 1; \
+      fi; \
+    done
 
-# Runtime stage
-FROM debian:stable-slim
+# Runtime stage: distroless static. CA certificates,
+# time zone data and base files; no C library, shell, package manager, curl
+# or util-linux. Root start-up and privilege dropping happen inside the server.
+FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 ARG COGNIGRAPH_VERSION=dev
 ARG COGNIGRAPH_REVISION=unknown
 ARG COGNIGRAPH_EDITION=community
@@ -32,26 +50,21 @@ LABEL org.opencontainers.image.source="https://github.com/cognigraphdb/cognigrap
     org.opencontainers.image.version="$COGNIGRAPH_VERSION" \
     org.opencontainers.image.revision="$COGNIGRAPH_REVISION" \
     io.cognigraph.edition="$COGNIGRAPH_EDITION"
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl util-linux && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 cognigraph \
-    && useradd --system --uid 10001 --gid 10001 cognigraph \
-    && mkdir -p /data && chown cognigraph /data
-COPY --from=builder /app/target/release/cognigraph-server /usr/local/bin/cognigraph-server
-COPY --from=builder /app/target/release/cognigraph /usr/local/bin/cognigraph
+COPY --from=builder /out/bin/ /usr/local/bin/
+COPY --from=builder --chown=10001:10001 /out/data /data
 COPY --from=console /ui/dist/ /ui/
-COPY --chmod=755 deploy/container-entrypoint.sh /usr/local/bin/cognigraph-entrypoint
 COPY LICENSE LICENSE-COMMERCIAL /usr/share/licenses/cognigraph/
-COPY vendor/tantivy-0.26.1/LICENSE /usr/share/licenses/cognigraph/tantivy-MIT
-USER cognigraph
+USER 10001:10001
 ENV COGNIGRAPH_HOST=0.0.0.0 \
     COGNIGRAPH_PORT=3000 \
     COGNIGRAPH_NATIVE_PATH=/data/cognigraph.redb \
     COGNIGRAPH_UI_DIST=/ui \
-    COGNIGRAPH_LOG_FORMAT=json
+    COGNIGRAPH_LOG_FORMAT=json \
+    COGNIGRAPH_CONTAINER_INIT=1
 # Attach persistent /data storage through the deployment platform or docker run.
 # Railway rejects Docker's VOLUME instruction; the image must remain portable.
 EXPOSE 3000
+# The bundled CLI checks liveness and database readiness; no curl is shipped.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s \
-    CMD curl -fsS http://127.0.0.1:3000/health || exit 1
-ENTRYPOINT ["cognigraph-entrypoint"]
+    CMD ["/usr/local/bin/cognigraph", "--url", "http://127.0.0.1:3000", "health"]
+ENTRYPOINT ["/usr/local/bin/cognigraph-server"]

@@ -1,8 +1,8 @@
 // Tenant domain model + helpers. Shapes mirror
 // crates/cognigraph-server/src/routes/tenants.rs (TenantAdmin scope: only
-// host-admin sessions pass the guard — D4, decision_multi_tenancy.md).
+// host-admin sessions pass the guard).
 // Suspension preserves accounts and data; deletion removes credentials and
-// quarantines stored data (decision_tenant_deletion.md).
+// quarantines stored data.
 
 export type TenantStatus = "active" | "suspended";
 

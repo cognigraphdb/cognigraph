@@ -1,4 +1,4 @@
-//! Multi-tenancy M2 (decision_multi_tenancy.md, D1/D2): one backend
+//! Multi-tenancy M2: one backend
 //! store per tenant, routed at a SINGLE structural choke point.
 //!
 //! Instead of threading a per-request backend through every handler —
@@ -103,7 +103,7 @@ impl TenantRegistry {
         )
     }
 
-    /// Retire a deleted tenant's store (decision_tenant_deletion.md):
+    /// Retire a deleted tenant's store:
     /// evict the registry handles and quarantine the on-disk files —
     /// `{tenant}.redb`, text-index directories, vector sidecars, and unfinished
     /// vector builds (including legacy filenames) are renamed to
@@ -364,6 +364,14 @@ impl GraphBackend for RoutedBackend {
         self.store()?.ensure_index(collection, index).await
     }
 
+    async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
+        self.store()?.list_indexes(collection).await
+    }
+
+    async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
+        self.store()?.drop_index(collection, name).await
+    }
+
     async fn drop_collection(&self, name: &str) -> Result<()> {
         self.store()?.drop_collection(name).await
     }
@@ -579,6 +587,14 @@ impl GraphBackend for TenantScoped {
 
     async fn ensure_index(&self, collection: &str, index: &IndexDef) -> Result<()> {
         scoped!(self, self.inner.ensure_index(collection, index))
+    }
+
+    async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
+        scoped!(self, self.inner.list_indexes(collection))
+    }
+
+    async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
+        scoped!(self, self.inner.drop_index(collection, name))
     }
 
     async fn drop_collection(&self, name: &str) -> Result<()> {

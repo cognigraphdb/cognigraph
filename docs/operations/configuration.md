@@ -9,21 +9,62 @@ configured multi-tenant storage, governance roots and artifact CAS. Enable the
 Cargo feature or select the corresponding Docker image as described in
 [build editions](running.md#build-editions).
 
+## How values are read
+
+The server reads its settings once, at startup. A value it cannot read stops
+the start: it never falls back to the default, because for most settings the
+default is the unprotected side (authentication off, no expiry, no limit).
+Every refused setting is printed to stderr on its own line, beginning with
+the variable's name, and the process exits with status 78 before any store is
+opened or any file written.
+
+| Kind of setting | Accepted | Refused |
+|---|---|---|
+| On or off | `true`, `false` | Every other spelling: `True`, `TRUE`, `1`, `yes`, `on` |
+| Whole number | Plain digits, from the setting's minimum to its maximum: `0`, `600`, `1000000` | Units, signs, separators, decimals and exponents: `90d`, `5s`, `10k`, `+5`, `1_000`, `1.0`, `1e6` |
+| Fraction | A number from 0 to 1: `0.7`, `1` | `nan`, `inf`, `70%`, `0,7`, anything outside the range |
+| One of a list | The lower-case names given in the tables below: `paged`, `json`, `gemini` | Every other spelling: `Paged`, `JSON` |
+| Text: paths, keys, model names, `COGNIGRAPH_HOST` | Taken as written, never trimmed | Bytes that are not UTF-8 |
+
+Whitespace around an on/off, number, fraction or list value is ignored. Such
+a setting that is set but empty (`COGNIGRAPH_AUTH_ENABLED=`) is refused; an
+empty text setting counts as unset. A refused value longer than 40 characters
+is reported by its length only, so a key pasted into the wrong variable does
+not reach the log.
+
+Zero means "off" or "unlimited" only where the tables say so. These settings
+have a minimum of 1: `COGNIGRAPH_REQUEST_TIMEOUT_SECS`,
+`COGNIGRAPH_JWT_TTL_SECS`, `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`,
+`COGNIGRAPH_QUERY_CACHE_TTL_SECS`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES`, the
+two artifact byte limits and, in Enterprise, the job batch sizes and active-job
+ceilings.
+
+A `.env` file in the working directory, or the nearest one above it, is
+loaded first. One that cannot be read or parsed also stops the start: the
+lines below the error would otherwise be skipped without notice. The search
+stops, finding nothing, at a directory the server is not allowed to look
+into, such as the container image's `/home/nonroot`.
+
+Not checked yet: a variable whose name is misspelt, or that has no effect in
+the mode the server runs in, is ignored.
+After changing settings, confirm the control from outside, for example that
+an unauthenticated request answers 401.
 
 ## Configuration reference
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `COGNIGRAPH_HOST` / `COGNIGRAPH_PORT` | `0.0.0.0` / `3000` | Listen address |
+| `COGNIGRAPH_HOST` / `COGNIGRAPH_PORT` | `0.0.0.0` / `3000` | Listen address. The host is an IP address, an IPv6 one in square brackets (`[::1]`); a host name is refused |
 | `COGNIGRAPH_NATIVE_PATH` | unset | redb file; unset = in-memory (no durability) |
-| `COGNIGRAPH_VECTOR_MODE` | `embedded` | `sidecar` = int8 mmap vectors, ~7x less RAM |
-| `COGNIGRAPH_STORAGE_MODE` | `resident` | `paged` = keys+LRU in RAM (requires sidecar) |
+| `COGNIGRAPH_VECTOR_MODE` | `embedded` | `embedded` or `sidecar`. `sidecar` = int8 mmap vectors, ~7x less RAM |
+| `COGNIGRAPH_STORAGE_MODE` | `resident` | `resident` or `paged`. `paged` = keys+LRU in RAM (requires sidecar) |
 | `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged-mode document cache budget |
-| `COGNIGRAPH_AUTH_ENABLED` | `false` | Bearer tokens + RBAC |
+| `COGNIGRAPH_AUTH_ENABLED` | `false` | `true` or `false`. Bearer tokens + RBAC |
 | `COGNIGRAPH_ADMIN_PASSWORD` | unset | Bootstraps the `admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_HOST_ADMIN_PASSWORD` | unset | Separately bootstraps the control-plane-only `host-admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_JWT_SECRET` / `COGNIGRAPH_JWT_TTL_SECS` | unset / 3600 | Enables `POST /api/auth/login` sessions |
 | `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` | unset | M19-M26 trust anchor: canonical unpadded base64url encoding of exactly 32 Ed25519 root public-key bytes. Signed-governance mutations fail closed when absent or invalid; never configure a private key. |
+| `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT` | `false` | Enterprise. Lets `POST /api/admin/import` introduce unsigned M18 promotion evidence and decisions that the store does not hold. For a disaster restore of pre-M19 history only: with it on, a tenant Admin can import a promotion chain nobody signed. Switch it off after the restore |
 | `COGNIGRAPH_ARTIFACT_SOURCE` | `disabled` | M21-M23 evaluation and M26 generation source: `disabled` or `local-cas`. Context-v4/v5/v6 evaluation and M26 build are rejected while disabled. No mode dereferences a signed location or fetches over the network. |
 | `COGNIGRAPH_ARTIFACT_CAS_ROOT` | unset | Required with `COGNIGRAPH_ARTIFACT_SOURCE=local-cas`: existing absolute, normal non-symlink operator-staged root containing a normal `tenants` directory. Mount read-only; CogniGraph never creates, uploads, replaces, or deletes blobs. |
 | `COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES` | 1073741824 (1 GiB) | Positive maximum cumulative declared lengths charged for actual M21-M23 verification and M26 generation-build reads after safe digest+length reuse. This variable is not a peak-memory, CPU, or elapsed-time limit. M21-M23 durable verification separately enforces 10,000 entries, 4,096 unique digest+length pairs, and a fixed 300-second operation deadline. M26 narrows its synchronous build to one at-most-64-MiB canonical prepared corpus plus its generation bounds and is canceled by the configured HTTP request timeout; there is no separate M26 300-second deadline. M22 pins corpus/candidate/graph derivation caps, and M23 additionally pins raw-document and preparation caps. |
@@ -35,29 +76,33 @@ Cargo feature or select the corresponding Docker image as described in
 | `COGNIGRAPH_JOB_RETENTION_SECS` | 2592000 (30 days) | Default terminal-job age used when `POST /api/admin/jobs/archive` omits `before_ms`; it does not start an automatic purge |
 | `COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE` | 100 | Default terminal records processed by one archive request; operator requests are capped at 1000 |
 | `COGNIGRAPH_CGQL_MUTATIONS_ENABLED` | `false` | Mounts read-write `POST /api/query` |
-| `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` / `COGNIGRAPH_CGQL_TIME_BUDGET_MS` | 0 (off) | HTTP CGQL budgets; Lua applies the row cap per `graph.query()` and shares the time allowance across the whole script |
+| `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` | 0 (off) | Per-query cap on rows read from sources, for HTTP CGQL and Lua `graph.query()` |
+| `COGNIGRAPH_CGQL_TIME_BUDGET_MS` | nine tenths of the request timeout (27000) | Per-query wall-clock budget, counted from when the query starts to run; Lua shares it across the whole script. The margin lets the query's typed 422 arrive before the request timeout's 408. 0 = unlimited; the request timeout still cancels the query |
+| `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` | the number of CPUs | HTTP CGQL queries that execute at once, each on its own thread off the async workers. Further queries wait for a slot until their request times out. At least 1: there is no unlimited, and zero is refused |
+| `COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS` | 100000000 | Per-query cap on rows produced by `FOR` and read by `COLLECT` and `SORT`. 0 = unlimited |
+| `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1073741824 (1 GiB) | Per-query cap on the estimated memory of what a query builds and keeps. 0 = unlimited |
 | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT` | 0 (use engine default) | Sandbox instruction cap; 0 keeps the 1,000,000-instruction engine default |
 | `COGNIGRAPH_QUERY_CACHE_ENABLED` | `false` | Semantic query cache (`COGNIGRAPH_QUERY_CACHE_*` tunables) |
-| `COGNIGRAPH_QUERY_CACHE_BACKEND` / `COGNIGRAPH_QUERY_CACHE_PATH` | `memory` / unset | `persistent` + a redb path makes cached embeddings survive restarts (results stay in-memory) |
-| `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `openai` / `ollama` / `gemini` + provider keys |
+| `COGNIGRAPH_QUERY_CACHE_BACKEND` / `COGNIGRAPH_QUERY_CACHE_PATH` | `memory` / unset | `memory` or `persistent`. `persistent` requires the path, a redb file, and makes cached embeddings survive restarts (results stay in-memory) |
+| `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `none`, `openai`, `ollama` or `gemini`, with the provider's keys. An unknown name is refused; it used to disable semantic search with a warning. Measured 2026-09-23 on five languages, `gemini` with `gemini-embedding-2` retrieved best; with `openai` use `COGNIGRAPH_EMBEDDING_MODEL=text-embedding-3-large` ([benchmark](../research/benchmarks/embedding-recall-2026-09-23.md)) |
 | `COGNIGRAPH_COMPLETION_PROVIDER` | inferred | `openai` or `gemini`; unset selects a nonblank OpenAI key first, then Gemini. No key and no explicit provider disables the optional lane. Invalid explicit settings fail startup. |
 | `COGNIGRAPH_COMPLETION_MODEL` | `gpt-5.6-luna` / `gemini-3.8-flash` | Main provider's model for directed construction, drafting, proposal, answer evaluation, and fallback review. Luna uses the selected `reasoning_effort: low` baseline wherever it is resolved; other OpenAI model overrides keep their provider defaults. |
 | `COGNIGRAPH_SIDEVIEWS_PROVIDER` | inherits main provider | Optional separate `openai` / `gemini` lane; an explicit provider uses its own default model unless `COGNIGRAPH_SIDEVIEWS_MODEL` is set. |
 | `COGNIGRAPH_SIDEVIEWS_MODEL` | inherits main model | Overrides the inherited model, or the explicitly selected side-view provider's default. Invalid configuration fails startup. |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` | unset | Each selected completion lane needs its provider's nonblank key. |
-| `OPENAI_BASE_URL` / `GEMINI_BASE_URL` | `https://api.openai.com/v1` / `https://generativelanguage.googleapis.com/v1beta` | Completion endpoint base, including separate side-view lanes; absolute HTTP(S), without query/fragment. Both dedicated OpenAI judges share `OPENAI_BASE_URL`; whitespace/trailing slashes are normalized ([CG-36](../issues/CG-36.md)). |
+| `OPENAI_BASE_URL` / `GEMINI_BASE_URL` | `https://api.openai.com/v1` / `https://generativelanguage.googleapis.com/v1beta` | Completion endpoint base, including separate side-view lanes; absolute HTTP(S), without query/fragment. Both dedicated OpenAI judges share `OPENAI_BASE_URL`; whitespace/trailing slashes are normalized. |
 | `COGNIGRAPH_JUDGE_MODEL` | unset | Dedicated OpenAI review-judge model for `/api/construct/review`, independent of the main provider/model; uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`. Unset/blank falls back to completion. A nonempty model requires a nonempty OpenAI key; invalid selected judge configuration fails startup before storage opens |
 | `COGNIGRAPH_JUDGE_PARTNER_MODEL` | unset | Dedicated OpenAI agreement-lane (Lane A+) partner with the same key/base validation. Unset/blank = A+ degrades to queue; explicit model without a nonempty key fails startup. Review-policy qualification and exact pair matching remain required |
 | `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Takes precedence over `COGNIGRAPH_NATIVE_PATH`; configure only the intended storage root |
 | `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |
-| `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it) |
-| `COGNIGRAPH_LOG_FORMAT` | `text` | `json` for log shippers |
+| `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it). At least 1 |
+| `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
 | `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Unset = API-only. |
 
 Production baseline: `COGNIGRAPH_AUTH_ENABLED=true`, separate
 `COGNIGRAPH_ADMIN_PASSWORD` and `COGNIGRAPH_HOST_ADMIN_PASSWORD` secrets set,
 `COGNIGRAPH_JWT_SECRET` set, budgets on
-(`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`, `COGNIGRAPH_CGQL_TIME_BUDGET_MS`, `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`),
+(`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`, `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`; the CGQL time, intermediate-row and memory budgets are on by default),
 `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` on, `COGNIGRAPH_LOG_FORMAT=json`. TLS terminates at your
 reverse proxy. An M19-M26 governed deployment also requires one externally
 managed `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY`; graph-only and historical
@@ -72,7 +117,7 @@ consumption and derivation are not in use.
 |---|---|---|
 | `COGNIGRAPH_EMBEDDING_MODEL` | Provider default | Model name override |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
-| `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries |
-| `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Maximum LRU cache size |
-| `COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR` | `0.7` | Minimum similarity for cache influence |
-| `COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD` | `0.97` | Similarity for direct return (fast path) |
+| `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries, at least 1 |
+| `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Maximum LRU cache size, at least 1 |
+| `COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR` | `0.7` | Minimum similarity for cache influence, from 0 to 1 |
+| `COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD` | `0.97` | Similarity for direct return (fast path), from 0 to 1 |

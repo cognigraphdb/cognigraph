@@ -111,6 +111,7 @@ class PushGate(unittest.TestCase):
         patch.object(gate, 'output', side_effect=output).start()
         patch.object(gate, 'github_repository', return_value='owner/repo').start()
         self.prs = patch.object(gate, 'open_prs', return_value=[]).start()
+        self.review = patch.object(gate, 'review_incoming').start()
 
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()
@@ -122,9 +123,8 @@ class PushGate(unittest.TestCase):
     def write_version(self, version):
         (self.root / 'Cargo.toml').write_text(f'[workspace.package]\nversion = "{version}"\n')
         (self.root / 'Cargo.lock').write_text(f'[[package]]\nname = "cognigraph-core"\nversion = "{version}"\n')
-        records = self.root / 'docs/changelog'
-        records.mkdir(parents=True, exist_ok=True)
-        (records / 'candidate.md').write_text(f'# Candidate\n\n- Status: v{version}\n')
+        (self.root / 'CHANGELOG.md').write_text(
+            f'# Changelog\n\n## v{version} - 2026-01-02\n\n- Synthetic candidate.\n')
 
     def updates(self):
         return gate.parse_updates(f'refs/heads/main {self.head} refs/heads/main {self.base}\n', self.head)
@@ -154,10 +154,10 @@ class PushGate(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Cargo.lock'):
             self.preflight()
         self.write_version('1.0.1')
-        (self.root / 'docs/changelog/candidate.md').write_text('# No version record\n')
+        (self.root / 'CHANGELOG.md').write_text('# Changelog\n\n## v1.0.0 - 2026-01-01\n\n- Earlier.\n')
         self.commit('missing record')
         self.head = self.git('rev-parse', 'HEAD')
-        with self.assertRaisesRegex(RuntimeError, 'changelog record'):
+        with self.assertRaisesRegex(RuntimeError, 'CHANGELOG.md entry'):
             self.preflight()
 
     def test_unreviewed_pr_and_changed_pr_head_are_rejected(self):
@@ -168,7 +168,7 @@ class PushGate(unittest.TestCase):
         self.prs.return_value = [(7, incoming, 'main')]
         with self.assertRaisesRegex(RuntimeError, 'PR #7'):
             self.preflight()
-        decisions = self.root / 'docs/operations/pr-dispositions.json'
+        decisions = self.root / 'scripts/policies/pr-dispositions.json'
         decisions.parent.mkdir(parents=True)
         decisions.write_text(json.dumps([{'number': 7, 'head': incoming,
             'disposition': 'deferred', 'reason': 'Synthetic test', 'decision': 'Synthetic operator decision'}]))
@@ -215,6 +215,20 @@ class PushGate(unittest.TestCase):
              patch.object(gate, 'remote_state', side_effect=[state, {**state, 'refs/heads/new': self.head}]):
             with self.assertRaisesRegex(RuntimeError, 'Remote refs changed'):
                 gate.main()
+
+    def test_incoming_review_brackets_qualification_and_failure_blocks_before_tests(self):
+        from io import StringIO
+        row = f'refs/heads/main {self.head} refs/heads/main {self.base}\n'
+        with patch.object(sys, 'argv', ['pre-push.py', 'origin', str(self.remote)]), \
+                patch.object(sys, 'stdin', StringIO(row)), patch.object(verify, 'run'):
+            gate.main()
+        self.assertEqual([c.args[0] for c in self.review.call_args_list], ['snapshot', 'compare'])
+        self.review.side_effect = RuntimeError('review unavailable')
+        with patch.object(sys, 'argv', ['pre-push.py', 'origin', str(self.remote)]), \
+                patch.object(sys, 'stdin', StringIO(row)), patch.object(verify, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'review unavailable'):
+                gate.main()
+            run.assert_not_called()
 
 
 if __name__ == '__main__':

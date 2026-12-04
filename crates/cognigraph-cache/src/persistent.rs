@@ -1,5 +1,5 @@
 //! Persistent query cache: in-memory semantics with a redb-backed
-//! embedding store underneath (decision_cache_backends.md).
+//! embedding store underneath.
 //!
 //! Only EMBEDDINGS persist. They are deterministic per (query, model), so
 //! surviving a restart saves real provider calls; search RESULTS are
@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use redb::{Database, ReadableDatabase, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 
 use cognigraph_core::SearchHit;
 

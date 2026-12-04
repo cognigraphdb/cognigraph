@@ -60,6 +60,5 @@ UI QA does not itself authorize a new model benchmark or holdout run.
 Verify unavailable metrics/cache data is distinguishable from a true zero. For
 snapshot export, confirm an actual downloaded file, expected format and parseable
 content using synthetic data; a success toast is insufficient. Snapshot import
-remains gated by preview, impact and confirmation in the
-[management UI decision](../../../../docs/decisions/decision_management_ui.md).
+remains gated by preview, impact and confirmation.
 An export check does not require restoring a snapshot into an existing database.

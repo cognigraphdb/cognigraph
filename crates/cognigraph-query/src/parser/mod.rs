@@ -1,5 +1,6 @@
 mod clauses;
 mod expr;
+mod limits;
 
 use std::collections::BTreeSet;
 
@@ -15,6 +16,7 @@ use clauses::{
     build_mutation_clause, build_sort_clause,
 };
 use expr::{build_expr, is_keyword_rule, single_inner};
+pub use limits::{MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NESTING, MAX_QUERY_BYTES};
 
 #[derive(Parser)]
 #[grammar = "grammar.pest"]
@@ -67,14 +69,16 @@ impl std::error::Error for ParseError {}
 
 /// Parse a CGQL query into an AST.
 pub fn parse_query(input: &str) -> Result<Query, ParseError> {
+    // The grammar and every later pass recurse over the expression tree, so
+    // the text is bounded before any of them runs.
+    limits::check_query_text(input)?;
     let mut pairs = CgqlParser::parse(Rule::query, input).map_err(ParseError::from_pest)?;
     let query_pair = pairs
         .next()
         .ok_or_else(|| ParseError::new("parser produced no query"))?;
     let mut query = build_query(query_pair)?;
     // Runs once over the finished AST, so the planner, validator and executor
-    // only ever see subqueries in LET position — the shape decision_cgql_v2.md
-    // approved.
+    // only ever see subqueries in LET position.
     let mut counter = 0usize;
     desugar_subqueries(&mut query, &mut counter)?;
     query.bind_vars = collect_bind_vars(&query);
@@ -116,7 +120,7 @@ pub(super) fn build_subquery(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
 
 /// Lift subqueries out of non-LET expression positions into synthetic LETs.
 ///
-/// `decision_cgql_v2.md` restricted subqueries to LET values; this keeps that
+/// Subqueries are restricted to LET values; this keeps that
 /// restriction in the AST the planner and executor see, while letting authors
 /// write `LENGTH((FOR …))` where they expect to. Purely syntactic: the rewrite
 /// emits exactly the LET the author would have written by hand, so there is no
@@ -334,6 +338,13 @@ fn collect_bind_vars_into(query: &Query, vars: &mut BTreeSet<String>) {
             && let Some(projection) = &into.projection
         {
             collect_bind_vars_expr(projection, vars);
+        }
+    }
+    if let Some(limit) = &query.limit {
+        for value in std::iter::once(&limit.count).chain(limit.offset.as_ref()) {
+            if let crate::ast::LimitValue::Bind { bind } = value {
+                vars.insert(bind.clone());
+            }
         }
     }
     if let Some(sort) = &query.sort {

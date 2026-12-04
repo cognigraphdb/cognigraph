@@ -9,7 +9,9 @@ use cognigraph_core::{CogniGraphError, VectorSearchOpts};
 use crate::error::AppError;
 use crate::state::AppState;
 
-use super::{default_embeddings_collection, default_limit, default_threshold};
+use super::{
+    MAX_SEARCH_LIMIT, check_limit, default_embeddings_collection, default_limit, default_threshold,
+};
 
 // ---------------------------------------------------------------------------
 // Vector search (pre-computed embeddings)
@@ -32,6 +34,7 @@ pub(super) async fn vector_search(
     State(state): State<AppState>,
     Json(req): Json<VectorSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    check_limit("limit", req.limit, MAX_SEARCH_LIMIT)?;
     let opts = VectorSearchOpts {
         threshold: Some(req.threshold),
         limit: req.limit,
@@ -73,6 +76,7 @@ pub(super) async fn text_search(
     State(state): State<AppState>,
     Json(req): Json<TextSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    check_limit("limit", req.limit, MAX_SEARCH_LIMIT)?;
     let hits = state
         .backend
         .text_search(&req.collection, &req.query, &req.fields, req.limit)
@@ -128,35 +132,18 @@ pub(super) async fn raw_query(
     }
     // Parse public CGQL and enforce collection and read-only boundaries.
     crate::system_collections::deny_system_collections_in_cgql(&req.query).map_err(AppError)?;
-    let results = cognigraph_query::parse_and_execute_backend_with_options(
-        &req.query,
-        state.backend.as_ref(),
-        &req.bind_vars,
+    let results = crate::cgql_runner::run(
+        &state,
+        req.query,
+        req.bind_vars,
         cognigraph_query::QueryMode::ReadOnly,
-        state.cgql_budget,
     )
-    .await
-    .map_err(cgql_error)?;
+    .await?;
 
     Ok(Json(serde_json::json!({
         "results": results,
         "count": results.len(),
     })))
-}
-
-fn cgql_error(error: cognigraph_query::ExecutionError) -> AppError {
-    match error {
-        cognigraph_query::ExecutionError::Plan(error) => {
-            AppError(CogniGraphError::ValidationError(error.to_string()))
-        }
-        cognigraph_query::ExecutionError::Forbidden(message) => {
-            AppError(CogniGraphError::Forbidden(message))
-        }
-        cognigraph_query::ExecutionError::Connection(message) => {
-            AppError(CogniGraphError::ConnectionError(message))
-        }
-        other => AppError(CogniGraphError::QueryError(other.to_string())),
-    }
 }
 
 #[cfg(test)]
@@ -225,7 +212,7 @@ mod tests {
     }
 
     /// The only public query-text branch is parsed CGQL, which must reject
-    /// system collections (decision_system_collections.md).
+    /// system collections.
     #[tokio::test]
     async fn system_collections_answer_forbidden() {
         let state = AppState::new(NativeBackend::new());
@@ -325,3 +312,7 @@ mod tests {
         backend.assert_unused();
     }
 }
+
+#[cfg(test)]
+#[path = "cgql_conflict_tests.rs"]
+mod conflict_tests;

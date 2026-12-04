@@ -51,8 +51,7 @@ Authoring rules that hold up in practice:
   over-broad triggers are what it cannot fix.
 
 Two opt-in precision tools for leakage-prone rules
-(decision_grounding_gates.md — both measured on a 1,120-chunk hostile
-corpus):
+(both measured on a 1,120-chunk hostile corpus):
 
 - **Sentence-scoped endpoint gate.** `"require_in_sentence": ["source"]`
   (or `["target"]`, or both) makes the rule ground only when the
@@ -333,6 +332,43 @@ re-evaluation remain load-bearing. Everything stored lands as
 section 5; the graph does not change until review accepts — human by
 default, or the policy-gated judge lane at volume.
 
+### Side views as a gap source
+
+Stored side views can nominate gaps too. Select
+the side views of one source collection, optionally narrowed to some of its
+documents, and preview the candidates first; a dry run needs no provider and
+writes nothing:
+
+```sh
+curl -s -X POST $COGNIGRAPH_URL/api/construct/propose -H "content-type: application/json" \
+  -d '{"space_type": "acme_supply",
+       "side_views": {"collection": "notes", "min_support": 2, "dry_run": true}}'
+# → {"source": "side_views", "dry_run": true, "gaps": 1,
+#    "side_views": {"collection": "notes", "scanned": 40, "min_support": 2,
+#      "candidates": [{"fact": "Acme --OPERATES--> DataCloud", "support": 3,
+#                      "side_views": ["sv-12", "sv-19", "sv-31"]}],
+#      "skipped": [{"reason": "endpoints_connected", ...}, ...]}}
+```
+
+A pair of ontology entities that one side view names together (by name or
+alias, in its question or answer) becomes a candidate only when exactly one
+relation rule of the space type joins them, in one direction, and no fact
+edge of the space connects them either way. Everything else is reported with
+a reason: `no_matching_rule`, `ambiguous_relation` (the fitting facts are in
+`detail`), `endpoints_connected`, `below_min_support` or
+`over_max_candidates` (default cap 20, at most 100). Without `dry_run` the
+candidates go through the same proposal path as measured gaps, including the
+verbatim self-check, and each stored proposal records
+`"proposed_from": "side_views"` and `side_view_source` (collection, side view
+keys, support). `proposed_by` still names the caller. Side views stay a
+retrieval aid: the path reads `side_views` and `facts` and writes only
+proposals and refusal rows.
+
+A trigger-ablation measurement
+on two small public kits nominated every missing expected fact. It also
+nominated a negated, forbidden fact, which the proposer declined. The
+detector finds candidates; the proposer's checks and review keep restraint.
+
 The packaged `blind_eval` runner does the same offline (plus the
 answer-level scorecard):
 
@@ -400,8 +436,7 @@ fields. M25 does not pretend otherwise: its immutable signed candidate revision
 and independent final review provide separation and history at the exact
 candidate boundary, not a retroactive event log for every mutable neuron row.
 
-**At volume: the risk-tiered review policy**
-(decision_review_policy.md). For a pre-existing legacy
+**At volume: the risk-tiered review policy.** For a pre-existing legacy
 `review_policies/{space}` document, `POST /api/construct/review` (or
 `cognigraph neuron review SPACE`) judges pending proposals with the two-stage,
 schema-constrained LLM reviewer. The only automatic lane is now an eligible
@@ -465,7 +500,7 @@ mechanism. A keyed or persisted-unpredictable audit sampler remains open work.
 Optionally, an **agreement lane (Lane A+)** extends auto-accept to the
 direction-critical class Lane A excludes — hints on templated/gated
 EXISTING rules — when TWO judges with measured-disjoint blind spots
-concur (decision_agreement_lane.md). Add to `auto_accept`:
+concur. Add to `auto_accept`:
 
 ```json
 "agreement": { "kinds": ["relation_hint"],
@@ -605,6 +640,50 @@ Graduation is a leave-one-out analysis: a hint whose fact now grounds
 took over); a blocker whose forbidden fact no longer grounds even
 unvetoed is flagged inert. Flags are advisories — **retirement stays a
 human decision** (`cognigraph neuron retire KEY`).
+
+## 6b. Trace: what the gates refused
+
+Every rejection from `POST /api/construct/directed` and
+`POST /api/construct/propose` is recorded in the generated
+`construction_refusals` collection in the same request that produced it.
+Rows carry `origin` (`directed` or `propose`), `space_type`, `gate`, the
+nominated `source`/`relation`/`target`, `chunk_id` and `evidence` (directed
+only), the human-readable `reason`, `policy`, `attribution`, `actor` and
+`recorded_at`. Keys are deterministic, so re-submitting the same nomination
+records once. The collection is readable through generic reads, CGQL and
+`cognigraph export`, and publicly write-protected like `side_views`.
+
+Refusals per gate for one space:
+
+```text
+FOR r IN construction_refusals
+  FILTER r.space_type == "acme"
+  COLLECT gate = r.gate WITH COUNT INTO n
+  RETURN { gate, n }
+```
+
+The nominations one gate refused, with their evidence:
+
+```text
+FOR r IN construction_refusals
+  FILTER r.space_type == "acme" AND r.gate == "vocabulary_not_affirmed"
+  RETURN { fact: CONCAT(r.source, " --", r.relation, "--> ", r.target),
+           chunk: r.chunk_id, evidence: r.evidence, by: r.attribution }
+```
+
+Directed gate codes, in gate order: `relation_not_in_taxonomy`,
+`chunk_not_in_request`, `empty_endpoint`, `unusable_endpoint_identity`,
+`evidence_not_verbatim`, `source_not_in_sentence`, `target_not_in_sentence`,
+`vocabulary_not_affirmed`. Proposal codes: `proposal_rejected`,
+`forbidden_fact_not_grounded`, `blocker_rejected`, `blocker_round_failed`,
+`blocker_round_dry`, `validation_failed`, `duplicate_id`.
+
+Each tenant store keeps at most 10,000 rows. At the cap, new refusals are
+still returned in the response (`refusals[].stored: false`,
+`refusals_dropped`) but not written; there is no retention sweeper yet, so
+clearing the ledger is an operator action through snapshot tooling. A
+ledger write failure is reported as `refusals_error` and never fails the
+construction that already happened.
 
 ## 7. Answer-level checks
 

@@ -10,8 +10,8 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
 2. **Result cache**: Maps (collection, search_mode, parameters, normalized query)
    → search results. Similarity lookup requires exact parameter identity.
    Hybrid, semantic, and graph-augmented search use versioned JSON parameters,
-   preserving collection/view names, ordered field arrays, and optional values
-   (CG-31/CG-32). An omitted/null semantic model filter accepts every model;
+   preserving collection/view names, ordered field arrays, and optional values.
+   An omitted/null semantic model filter accepts every model;
    an empty string matches only that literal model name and has a distinct key.
 3. **Continuous influence**: Cache weight follows a cubic curve based on cosine similarity between query embeddings:
    - `weight = ((similarity - floor) / (1 - floor))³`

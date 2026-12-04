@@ -71,12 +71,13 @@ pub(crate) fn register_graph_bindings_with_control(
                     control
                         .block_on(
                             &handle,
-                            cognigraph_query::parse_and_execute_backend_with_options(
+                            cognigraph_query::parse_and_execute_backend_cancellable(
                                 &query,
                                 backend.as_ref(),
                                 &vars,
                                 mode,
                                 control.query_budget()?,
+                                control.query_cancellation(),
                             ),
                         )?
                         .map_err(|error| query_error("graph.query", error))?
@@ -199,6 +200,8 @@ pub(crate) fn register_graph_bindings_with_control(
                         .and_then(|t| t.get::<f64>("path_decay").ok())
                         .unwrap_or(0.8),
                 };
+                cognigraph_core::check_traversal_depth(traversal_opts.max_depth)
+                    .map_err(|error| backend_error("graph.traverse", error))?;
                 let paths = control
                     .block_on(&handle, backend.traverse(&start_vertex, &traversal_opts))?
                     .map_err(|error| backend_error("graph.traverse", error))?;

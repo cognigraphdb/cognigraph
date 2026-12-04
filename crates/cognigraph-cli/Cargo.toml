@@ -2,7 +2,7 @@
 name = "cognigraph-cli"
 version.workspace = true
 edition.workspace = true
-license = "FSL-1.1-Apache-2.0"
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
@@ -16,11 +16,17 @@ enterprise = ["dep:cognigraph-artifacts"]
 
 [dependencies]
 cognigraph-artifacts = { path = "../cognigraph-artifacts", optional = true }
+cognigraph-core = { path = "../cognigraph-core" }
+cognigraph-native = { path = "../cognigraph-native" }
+flate2 = "1.1.10"
 reqwest = { workspace = true, features = ["blocking"] }
 rustix = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-unicode-normalization = "0.1.25"
+tokio = { workspace = true }
+unicode-normalization = "0.1.26"
+uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -11,9 +11,10 @@ names the workaround.
 
 Scope: external ArangoDB 3.11/3.12 AQL compared with CogniGraph CGQL.
 CogniGraph uses Native storage in both editions. This guide covers query/API
-migration; it does not route queries to an external database. A
-[direct dump importer](../plans/arangodump-import-design.md) remains optional,
-unqualified backlog work.
+migration; it does not route queries to an external database. Bring the data with the offline
+[dump importer](arangodump-import.md): `cognigraph import --from-arangodump
+DUMP_DIR --output STORE` turns an ArangoDB 3.11 or 3.12 `arangodump`
+directory into a new Native store.
 
 ## Ten things to know before you start
 
@@ -22,7 +23,8 @@ unqualified backlog work.
    (`{ title: d.title }`), not quoted strings.
 2. **No `LIKE`, no `=~`, no `%`.** Use `CONTAINS`, `STARTS_WITH`, `REGEX_TEST`;
    there is no modulo operator.
-3. **`LIMIT` takes literal integers**, not bind variables or expressions.
+3. **`LIMIT` takes literal integers or bind variables**, not expressions:
+   `LIMIT @offset, @count` works (since v2.7.25); `LIMIT @n + 1` does not.
 4. **No `@@collection` bind variables.** Collection names are identifiers in
    the query text.
 5. **No bracket access.** `d.attr` and `d.a.b` work; `d["attr"]`, `d[@key]` and
@@ -47,14 +49,15 @@ unqualified backlog work.
 | `POST /_api/cursor` `{query, bindVars}` | `POST /api/query` `{query, bind_vars}` (read-write) or `POST /api/search/query` (read-only) | `bind_vars`, not `bindVars`. No `batchSize`, `count`, `ttl` or cursor follow-up calls. |
 | `PUT /_api/cursor/{id}` | none | Whole result returned; see item 8 above. |
 | `POST /_api/explain` | prefix the query with `EXPLAIN` / `EXPLAIN ANALYZE` | Static plan without bind values; `ANALYZE` executes reads. |
+| `POST /_api/index` (`ensureIndex`, `type: persistent, unique: true`) | `POST /api/collections/{name}/indexes` `{fields, unique, sparse, name}` | Unique `persistent`/`hash` constraints on document collections, enforced on documents, batch, CGQL `INSERT`/`UPSERT` and import (since v2.7.26). `sparse` supported; dotted field paths supported. No TTL, geo, fulltext, inverted or vector index types; non-unique declarations are recorded but not used for acceleration. Violations are 409 with `code: "unique_violation"`. |
 | `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces, same as Arango. |
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
 | `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native; not a general transaction with reads. |
 | ArangoSearch views, `SEARCH` clause | `/api/search/text` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | Full-text is an HTTP endpoint, not a CGQL clause. |
 | `/_api/database` | tenants (Enterprise) or one server per database | The Community build runs one tenant. |
-| `arangodump` / `arangorestore` | No direct dump import; [optional design deferred](../plans/arangodump-import-design.md) | Current `cognigraph export/import` and `/api/admin/export/import` use CogniGraph JSON snapshots, not Arango dumps. See [recovery](../operations/recovery.md). |
-| `arangojs` | HTTP + `fetch`; a TypeScript SDK is planned | Bind variables and result arrays map directly. |
+| `arangodump` / `arangorestore` | `cognigraph import --from-arangodump DIR --output STORE` imports a 3.11/3.12 JSON dump offline into a new store ([contract](arangodump-import.md)); unique indexes become constraints, other metadata is reported | Current `cognigraph export/import` and `/api/admin/export/import` use CogniGraph JSON snapshots, not Arango dumps. See [recovery](../operations/recovery.md). |
+| `arangojs` | The [TypeScript client](../../clients/typescript/README.md) (`@cognigraph/client`, Bun and Node): `query`, `mutate`, documents, `batch`, unique constraints, typed errors | Bind variables and result arrays map directly; `LIMIT @offset, @count` binds too. |
 
 ## Query structure
 
@@ -74,8 +77,8 @@ unqualified backlog work.
 | `SORT a ASC, b DESC` | same | Supported |
 | `SORT … ` locale-aware | `SORT d.name COLLATE "de"` | CogniGraph-only addition |
 | `SORT RAND()` | none | Not supported |
-| `LIMIT n`, `LIMIT offset, n` | same, literal integers only; `LIMIT 0` rejected | Supported |
-| `LIMIT @n` | not supported | Interpolate client-side |
+| `LIMIT n`, `LIMIT offset, n` | same; `LIMIT 0` rejected | Supported |
+| `LIMIT @n`, `LIMIT @offset, @n` | same; bound values must be non-negative integer JSON numbers, checked before execution | Supported (v2.7.25) |
 | `FILTER` after `SORT`/`LIMIT` | rejected | Wrap the sorted/limited part in a subquery, filter outside |
 | `COLLECT k = expr` | same | Supported |
 | `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `MIN`, `MAX`, `AVG` only | `COUNT`, `UNIQUE`, `SORTED_UNIQUE`, `LENGTH`, `COUNT_DISTINCT`, `VARIANCE`, `STDDEV` in `AGGREGATE`: collect `INTO g = x` and apply the function in `RETURN` |
@@ -196,8 +199,8 @@ Rewrites:
 | `FOR d IN coll FILTER … REMOVE d._key IN coll` (bulk) | same; one `FOR`, one mutation per query | Supported; atomicity is per document |
 | Bulk mutation driven by two `FOR`s | not supported | Compute the set in a `LET` subquery first |
 | `OPTIONS { ignoreErrors, waitForSync, overwrite, keepNull, mergeObjects, exclusive }` | none | `UPDATE` merges (like `mergeObjects: true`); nothing else is configurable |
-| `DOCUMENT()` inside a mutation query | rejected (CG-7) | Read first, pass the value as a bind variable |
-| Traversal from a row variable inside a mutation | rejected (CG-7) | Same workaround |
+| `DOCUMENT()` inside a mutation query | rejected | Read first, pass the value as a bind variable |
+| Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |
 | Stream transactions | none | `POST /api/batch` |
 | `_rev` / `If-Match` optimistic locking | none | Not supported |

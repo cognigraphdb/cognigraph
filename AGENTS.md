@@ -15,32 +15,69 @@ nested instructions before editing a component, including [ui/AGENTS.md](ui/AGEN
 - `.env.example` may be edited when documenting configuration.
 - Prefer `rg` for searching text and files.
 
-## Documentation And Evidence
+## Documentation And Records
 
-- Start with [the engineering index](docs/README.md) and
-  [the implementation plan](docs/implementation-plan.md). Update the plan when
-  project direction, feature status, or next work changes. Archived plans
-  describe their historical checkpoints, not the current backlog.
+This repository is public. `docs/` holds developer documentation only:
+reference, architecture, operations, DataOps, examples, published benchmarks
+and the verification harnesses. `scripts/policies/public-distribution.json`
+lists what may be tracked there and `scripts/check-public-distribution.py`
+refuses anything else.
+
+Internal records live in the private records repository, checked out at
+`docs/private/` and ignored here. It keeps the layout the public tree once had:
+
+| Path under `docs/private/` | Holds |
+|---|---|
+| `issues/` | The `CG-N.md` tickets, their registry, and dated review and remediation records |
+| `decisions/` | Decision records and their index |
+| `changelog/` | One detailed record per logical change, and their index |
+| `plans/`, `implementation-plan.md` | Current plans, status and archived delivery history |
+| `research/` | Experiments, pilots and ideas (published benchmarks stay public) |
+| `operations/` | Internal guides: push, CI, the develop gate, image publication, Docker cleanup, hosted QA, UI testing |
+| `evidence/`, `verification/` | The evidence catalog and dated acceptance records |
+| `architecture/design-notes/`, `ui/TODO.md` | Design proposals and the UI work tracker |
+
+- Start with `docs/private/README.md` and `docs/private/implementation-plan.md`.
+  Update the plan when project direction, feature status, or next work changes.
+  Archived plans describe their historical checkpoints, not the current backlog.
+- A public file never links into `docs/private/` and never quotes a private
+  record. Public documentation states the contract itself; the reasoning stays
+  in the decision record. `python3 scripts/check-docs.py` refuses such a link.
+- Public files do not name a ticket or a decision record either: no ticket
+  number or decision file name in a source comment, test string, report field,
+  documentation page, fixture or the changelog. State the behaviour and, where
+  it helps, the reason in a sentence. `scripts/check-public-distribution.py`
+  refuses both shapes outside the ticket tool and the script tests. Commit
+  messages and pull request text follow the same rule.
 - Use synthetic organizations in regression tests. Do not copy client-specific
   research or publishing assets into code fixtures; keep them outside this repository.
-- Keep runtime contracts, generic operational guides, decisions, issues and reviewed
-  research conclusions with the code. Raw captures, labelled research packages and
-  deployment inventories belong in the private optional sibling `../evidence/`
-  repository under the [evidence policy](docs/operations/evidence-policy.md).
-  Product strategy, sales, positioning, papers and publishing assets belong in
-  the optional sibling `../docs/` directory.
-- Keep [issue identifiers and statuses](docs/issues/README.md) stable. Create a
+- Raw captures, labelled research packages and deployment inventories belong in
+  the private optional sibling `../evidence/` repository. Product strategy,
+  sales, positioning, papers and publishing assets belong in the optional
+  sibling `../docs/` directory.
+- Keep issue identifiers and statuses stable. Create a
   new issue only with `python3 scripts/issue.py new "Title" --priority P2 --area "..."`,
-  which allocates the next identifier from the working tree, index, committed history and the
-  registry counter, refuses to overwrite an existing file, and adds the registry
-  row. Never write `docs/issues/CG-{number}.md` by hand or reuse an identifier:
-  `python3 scripts/issue.py check` (part of the CI suite) fails when a committed
-  issue's original title changes or a file and its registry row disagree. Retain
-  resolution evidence.
-- Use [decision records](docs/decisions/README.md) for rationale and contract
-  amendments. Add a logical change record under [docs/changelog/](docs/changelog/README.md)
-  and regenerate its index with `python3 scripts/check-docs.py --write-changelog-index`.
-  The root `CHANGELOG.md` remains a navigation pointer.
+  which allocates the next identifier from the records repository (working
+  tree, index, the history of every local and remote-tracking branch and the
+  registry counter), refuses to overwrite an existing file, and adds the
+  registry row. Never write `docs/private/issues/CG-{number}.md` by hand or
+  reuse an identifier: `python3 scripts/issue.py check` fails when a committed
+  issue's original title changes, when any branch holds the same identifier
+  under another title, or when a file and its registry row disagree. Retain
+  resolution evidence. Do not delete the registry lock file.
+- Use decision records for rationale and contract amendments, indexed in
+  `docs/private/decisions/README.md` and linked from the ticket. Add a change
+  record under `docs/private/changelog/` and regenerate its index with
+  `python3 scripts/check-docs.py --write-changelog-index`.
+- Every released version also gets a section in the public `CHANGELOG.md`:
+  `## vX.Y.Z - YYYY-MM-DD` and a line or two that a user of the product can
+  read. No ticket numbers, no client or prospect names, no unpublished figures.
+  The push and image gates require this section for the outgoing version.
+- Commit the records repository separately from this one. Its commits and
+  pushes follow the same owner authorization as any other repository here.
+- In a checkout without `docs/private/` (a public clone, CI), the ticket,
+  decision and change-record checks report that they were skipped; the public
+  checks still run in full.
 - Link to the owning guide rather than duplicating configuration, model choices,
   measurements or status lists in entry points and agent instructions.
 - Preserve sealed captures, manifests, source hashes and historical results.
@@ -53,15 +90,9 @@ nested instructions before editing a component, including [ui/AGENTS.md](ui/AGEN
 ## Query And Backend Direction
 
 - Native is the only runtime storage backend. Follow the
-  [storage decision](docs/decisions/decision_native_only.md) and
-  [batch plan](docs/plans/native-only-2026-09-12.md). The pre-deployment cleanup
-  is complete. [CG-68](docs/issues/CG-68.md) records local readiness and
-  [CG-71](docs/issues/CG-71.md) records the first hosted Community qualification.
-  The shared Railway database follows the [on-demand QA lifecycle](docs/decisions/decision_hosted_qa_lifecycle.md);
-  applications deploy their own instances.
-  Follow the [first-deployment guide](docs/operations/first-deployment.md)
-  and requalify changed runtime/build inputs before deployment. CG-64/CG-66
-  are optional deferred importer work.
+  [storage model](docs/architecture/native-storage.md) and the
+  [first-deployment guide](docs/operations/first-deployment.md), and requalify
+  changed runtime/build inputs before deployment.
   Preserve useful `GraphBackend` contracts, Native storage modes and explicit
   capabilities, including guarded and tenant-scoped wrappers.
 - Public HTTP and Lua query text uses parsed CGQL. Backend language declarations
@@ -79,8 +110,7 @@ nested instructions before editing a component, including [ui/AGENTS.md](ui/AGEN
 
 - Follow the existing crate layout and local patterns before adding new abstractions.
 - Keep changes scoped to the requested behavior.
-- Follow the [file modularity convention](docs/decisions/decision_file_modularity.md):
-  target coherent source/test modules of 300–400 lines, with the documented soft
+- Follow the file modularity convention: target coherent source/test modules of 300–400 lines, with the documented soft
   cap and exceptions. Avoid mechanical splits that obscure a logical unit.
 - For Rust changes, finish with:
 
@@ -92,8 +122,9 @@ cargo test --locked --all
 
 - If formatting fails because code needs rewriting, run `cargo fmt --all`, then rerun the validation commands.
 - When changing the governed server modules covered by the size guard, also run
-  `python3 scripts/check-server-modularity.py`. Its coverage and exception budgets
-  are documented in the modularity decision; it is not a whole-workspace size check.
+  `python3 scripts/check-server-modularity.py`. Its exception budgets are in
+  `scripts/policies/server-modularity-exceptions.json`; it is not a
+  whole-workspace size check.
 
 ## Documentation Validation
 
@@ -111,10 +142,11 @@ python3 scripts/check-public-distribution.py
 - When changing cross-repository links or product docs, also run
   `python3 scripts/check-docs.py --include-product` with the sibling checkout present.
   The default code checks must work without that checkout.
-- Archived reading-copy links are checked too. Preserve original bytes and add
-  provenance when amending navigation; do not rewrite historical migration hashes.
-  Only explicit hash-bound originals are exempt under the
-  [archive navigation policy](docs/plans/archive-navigation-2026-09-13.md).
+- With the records checkout present, the first two also check the private
+  tree, archived reading copies included. Preserve original bytes and add
+  provenance when amending navigation; do not rewrite historical migration
+  hashes. Only the hash-bound originals named in `docs/private/docs-links.json`
+  are exempt.
 - For documentation-only changes, use these checks and any relevant example,
   script or publishing validation. A changed runnable example needs a real run;
   a wording or navigation edit does not require the full Rust suite.
@@ -126,32 +158,40 @@ python3 scripts/check-public-distribution.py
   Preserve existing data unless the user has authorized the required reset or repair.
 - Run Railway tests only when the user explicitly requests them. Builds, CI,
   pushes and releases do not authorize hosted QA. The ordinary live verification
-  requirement is satisfied with local binaries and Docker; follow the
-  [hosted QA lifecycle](docs/decisions/decision_hosted_qa_lifecycle.md).
+  requirement is satisfied with local binaries and Docker; the hosted QA
+  lifecycle is in `docs/private/operations/railway.md`.
 - Finish each test session by removing its CogniGraph containers, temporary
   images, networks and disposable volumes, including after failures. Only
   explicitly identified reusable Evidence data volumes may be retained to avoid
-  reimporting data. Follow the [Docker cleanup guide](docs/operations/docker-cleanup.md)
+  reimporting data. Follow `docs/private/operations/docker-cleanup.md`
   for ownership checks; other projects' resources are outside this cleanup scope.
 - Distinguish unit/route tests, executed live integration checks, and checks that
   skipped or returned early because credentials or services were unavailable.
   An early-returning integration test is not executed backend coverage.
 - Report failures and untested boundaries honestly. Record verification in the
-  relevant issue report, decision or changelog record; distinguish local results
+  relevant ticket, decision or change record; distinguish local results
   from remote CI, release and deployment evidence.
 
 ## Push Workflow
 
 Use `develop` for integration and dependency PRs; `main` is the production release
-branch. Follow the [branch decision](docs/decisions/decision_develop_integration.md)
-and [CI guide](docs/operations/ci.md). Promote to main only when the user authorizes
+branch. Follow `docs/private/operations/ci.md`. Promote to main only when the user authorizes
 that release. Keep only main/develop as permanent branches; remove included topic
 branches after verifying their work is preserved.
+
+Every integration into develop follows the dependency and incoming-work gate
+(`docs/private/operations/develop-gate.md`). Review and
+account for incoming PRs, refresh direct Cargo/UI dependencies to their current
+release channels and compatible transitive resolutions, and close every fixable
+vulnerability before qualification. Breaking upgrades and deliberate pins require
+an explicit, dated decision; do not invent exceptions to get a passing gate.
+Checks are read-only and must not silently update a candidate. Recheck incoming
+heads and dependency/advisory state immediately before an authorized merge.
 
 Before every authorized push, complete these steps in order:
 
 Install the tracked hook once per checkout with `python3 scripts/install-hooks.py`.
-The [push guide](docs/operations/push.md) explains its checks and limitations.
+`docs/private/operations/push.md` explains its checks and limitations.
 Run `python3 scripts/verify.py --suite ci` for the same checks as CI and
 `python3 scripts/verify.py --suite docker` for its image build. Do not bypass a
 failing hook with `--no-verify` or disable it to publish an unchecked candidate.
@@ -162,22 +202,27 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    (included, needs changes, superseded or explicitly deferred); resolve outstanding
    inclusion decisions before proceeding. Verify the combined code after integration.
    An unavailable PR listing is an incomplete gate, not evidence of no incoming work.
+   Run `python3 scripts/verify.py --suite dependencies` and the advisory suite
+   before finalizing the candidate. Resolve reported updates and requalify the
+   combined code; the develop gate guide owns
+   exception scope, transitive-version limits and required post-merge checks.
+   Reviewed pins and PR dispositions are the gate inputs in
+   `scripts/policies/dependency-exceptions.json` and
+   `scripts/policies/pr-dispositions.json`.
 2. Bump the product version for every outgoing change set, including documentation
    and maintenance pushes. Use `[workspace.package].version` in `Cargo.toml`, keep
    inherited member versions/internal requirements consistent, refresh `Cargo.lock`
-   and record the version in `docs/changelog/`. Use a patch increment for routine
+   and record the version in `CHANGELOG.md` and in a change record under
+   `docs/private/changelog/`. Use a patch increment for routine
    compatible fixes/docs; features and breaking changes require the appropriate
    semantic version increment. Honor any exact version already chosen by the user.
-   The [pre-deployment Native-only decision](docs/decisions/decision_native_only.md)
-   explicitly permits breaking cleanup without a mandatory major jump solely
-   for Arango removal; the per-push version increment and verification still apply.
    Compare with the latest published product version, not only the last local tag.
    Branch and release-tag refs publishing the same candidate share one version;
    a retry of that unchanged candidate does not require another increment.
 3. Inspect the current [CI workflows](.github/workflows/) and run every applicable
    check locally against the final integrated, versioned candidate. This gate
    applies to PR branches and even to docs-only pushes. The shared runners below
-   are authoritative; [CI setup](docs/operations/ci.md) owns tool prerequisites. Currently:
+   are authoritative; CI setup owns tool prerequisites. Currently:
 
    ```sh
    cargo fmt --all -- --check
@@ -197,6 +242,7 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    python3 scripts/verify.py --suite native
    python3 scripts/verify.py --suite helm
    python3 scripts/verify.py --suite advisories
+   python3 scripts/verify.py --suite dependencies
    actionlint
    ```
 
@@ -207,23 +253,45 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    blocks the push; report intentional CI service skips separately from executed
    live coverage. Local success does not establish a remote CI result.
 
-   The shared CI suite includes both UI suites above on every run. Follow the
-   [UI testing guide](docs/operations/ui-testing.md) for Bun/Chromium setup and
+   The shared CI suite includes both UI suites above on every run.
+   `docs/private/operations/ui-testing.md` covers Bun/Chromium setup and
    the browser suite's disposable Community/Enterprise scope.
-4. Re-check incoming PRs and the target remote head immediately before pushing.
+4. Re-check incoming PRs and the target remote head immediately before pushing,
+   and repeat incoming/dependency/advisory checks immediately before merging to develop.
    If new incoming work changes the candidate, process it and repeat the checks
    affected by that change. Report the final version, commit, PR dispositions and
    validation results; push only the authorized refs. An uncertain push result
    requires checking remote state before retrying.
 
 For explicitly owner-authorized removal of private material from history, use
-the separate manifest-bound procedure in the [push guide](docs/operations/push.md#owner-authorized-data-removal).
+the separate manifest-bound procedure in `docs/private/operations/push.md`.
 It retains candidate verification and remote-drift checks; ordinary pushes
 remain subject to the fast-forward and immutable-tag rules.
 
 This is standing authorization to prepare the required version bump as part of
 an authorized push. Commit, remote merge, push, tagging and package publication
 still follow the user's requested scope; this rule does not initiate them by itself.
+
+## Cleanup After A Merge Or Push
+
+After every merge or push, clean up what the work created before reporting it
+done. This is part of the task, not an optional follow-up.
+
+- Run `cargo clean`, and remove any extra Cargo target directory that was
+  used. `target/` grows by tens of gigabytes in a day of CI and Docker runs
+  and has filled the disk.
+- Remove the session's test images and containers by name or ID under
+  `docs/private/operations/docker-cleanup.md`: `cognigraph:ci`,
+  `cognigraph:ci-enterprise` and anything pulled only for the tests. No
+  machine-wide pruning; other projects' resources and the shared builder cache
+  are out of scope unless the owner asks.
+- Remove Git worktrees created for the work and prune stale records. Keep
+  branches that still hold unmerged commits.
+- Remove temporary files and folders: scratch binaries, logs, disposable
+  stores, harness output and local servers left running.
+- Report what was removed, the space freed and anything kept on purpose.
+
+Check free disk space before starting the `ci` or `docker` suites.
 
 ## Shared Agent Workflows
 

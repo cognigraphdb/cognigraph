@@ -3,6 +3,8 @@
 `cognigraph import` accepts CogniGraph JSON snapshots. See the
 [recovery guide](recovery.md) for restore behavior and the
 [external migration guide](../reference/aql-to-cgql.md) for format differences.
+`cognigraph import --from-arangodump` turns an ArangoDB dump into a new store
+offline; see [ArangoDB dump import](#arangodb-dump-import).
 
 The default CLI is Community. Ordinary database, auth and snapshot commands work
 in both builds; neuron, construction, jobs, tenant and governance commands need
@@ -34,7 +36,37 @@ cognigraph token rotate alice TOKENKEY       # same key, fresh secret
 cognigraph neuron pending                    # review queue; `neuron show KEY` = evidence inline
 ```
 
+`export --out FILE` writes the snapshot only after the whole response has been
+received and parsed and is known to hold a `collections` object. The file is
+created with mode 0600, because a snapshot contains password hashes and every
+document, and it is published without replacing anything: if `FILE` already
+exists the command fails and the existing backup is left as it was. Use a new
+name per backup, for example a dated one. Any command fails with exit code 1
+when a success response cannot be read or is not JSON, such as an HTML page
+from a proxy.
+
 Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
 env; user/token commands accept usernames or raw user keys; exit code 0 on
 success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
-everything. For the offline CG-33 commands, see the [reference-repair procedure](reference-repair.md).
+everything. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md).
+
+## ArangoDB dump import
+
+Offline, in both editions, with no server, URL or token:
+
+```sh
+arangodump --server.database shop --output-directory ./shop-dump   # on the ArangoDB side
+cognigraph import --from-arangodump ./shop-dump --output ./shop.redb --dry-run --report check.json
+cognigraph import --from-arangodump ./shop-dump --output ./shop.redb --report import.json
+COGNIGRAPH_NATIVE_PATH=./shop.redb COGNIGRAPH_ADMIN_PASSWORD=... cognigraph-server
+```
+
+Run the dry run first: it validates everything and writes only the report.
+The import then builds a new store and publishes it only if every collection
+is accepted; it never writes into an existing store. The dump carries no
+CogniGraph users, so the server creates its administrator from
+`COGNIGRAPH_ADMIN_PASSWORD` on first start. Exit codes: 0 accepted or
+published, 2 usage (including an existing `--output`), 3 rejected by the
+contract, 4 I/O failure or a dump that changed during the run, 5 published
+but the report could not be written. The [contract](../reference/arangodump-import.md)
+lists supported dumps, error codes, limits and what is carried over.

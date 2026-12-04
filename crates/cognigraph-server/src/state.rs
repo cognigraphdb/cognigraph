@@ -30,7 +30,7 @@ pub struct AppState {
     pub completion: Option<Arc<dyn CompletionProvider>>,
     /// Provider for context-expansion side-view generation (POST
     /// /api/sideviews/generate), resolved SEPARATELY from `completion` so it can
-    /// run on a cheaper model (decision_sideviews_provider_and_benchmark.md, D2).
+    /// run on a cheaper model.
     /// Absent = side-view generation is disabled.
     #[cfg(feature = "enterprise")]
     pub sideviews_completion: Option<Arc<dyn CompletionProvider>>,
@@ -42,7 +42,7 @@ pub struct AppState {
     /// Second judge for the agreement lane (Lane A+,
     /// COGNIGRAPH_JUDGE_PARTNER_MODEL): concordance of two judges with
     /// measured-disjoint blind spots extends auto-accept to the
-    /// direction-critical hint class (decision_agreement_lane.md).
+    /// direction-critical hint class.
     /// Absent = Lane A+ degrades to queue; Lane A is unaffected.
     #[cfg(feature = "enterprise")]
     pub judge_partner: Option<Arc<dyn CompletionProvider>>,
@@ -59,6 +59,8 @@ pub struct AppState {
     /// (secret, ttl_secs) — JWT sessions enabled when set.
     pub jwt: Option<Arc<(String, u64)>>,
     pub cgql_budget: cognigraph_query::ExecutionBudget,
+    /// Bounds how many CGQL queries execute at once.
+    pub cgql_slots: crate::cgql_runner::CgqlSlots,
     pub lua_instruction_limit: u32,
     /// Default TTL for newly issued API tokens (0 = non-expiring).
     pub token_ttl_secs: u64,
@@ -163,6 +165,7 @@ impl AppState {
             tenant_lifecycle_lock: Arc::new(tokio::sync::Mutex::new(())),
             jwt: None,
             cgql_budget: cognigraph_query::ExecutionBudget::default(),
+            cgql_slots: crate::cgql_runner::CgqlSlots::default(),
             lua_instruction_limit: 0,
             token_ttl_secs: 0,
             #[cfg(feature = "enterprise")]

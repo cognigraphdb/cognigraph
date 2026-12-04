@@ -2,7 +2,7 @@
 name = "cognigraph-native"
 version.workspace = true
 edition.workspace = true
-license = "FSL-1.1-Apache-2.0"
+license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "Native CogniGraph backend"
@@ -15,12 +15,12 @@ async-trait = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 tracing = { workspace = true }
 rayon = { workspace = true }
-redb = "4.1.0"
+redb = "5.0.1"
 memmap2 = "0.9.11"
-tantivy = "0.26.1"
+tantivy = "0.27.0"
 
 [dev-dependencies]
 tokio = { workspace = true }

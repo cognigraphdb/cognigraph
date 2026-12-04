@@ -24,8 +24,8 @@ read-only unless fixes or repository updates are requested. Follow
 
 ## Verify behavior and rationale
 
-- Match changes to the [CG issue registry](../../../docs/issues/README.md),
-  [decisions](../../../docs/decisions/README.md) and linked PRs where available.
+- Match changes to the tickets and decisions under `docs/private/` and to
+  linked PRs where available.
   GitHub tooling can supply PR bodies and CI evidence; report unavailable remote
   evidence honestly. Verify descriptions against the implementation and tests.
 - Trace changed contracts through affected crates and consumers: `GraphBackend`,

@@ -7,9 +7,13 @@ mod artifact_consumption;
 #[cfg(feature = "enterprise")]
 mod artifact_custody;
 mod auth_middleware;
+mod cgql_errors;
+mod cgql_runner;
 #[cfg(all(test, not(feature = "enterprise")))]
 mod community_tests;
 mod config;
+mod container_init;
+mod dotenv_file;
 mod edition;
 mod error;
 #[cfg(feature = "enterprise")]
@@ -27,6 +31,8 @@ mod neuron_lifecycle;
 mod openapi_drift;
 #[cfg(feature = "enterprise")]
 mod promotions;
+#[cfg(feature = "enterprise")]
+mod refusals;
 mod routes;
 #[cfg(feature = "enterprise")]
 mod semantic_repairs;
@@ -46,22 +52,43 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
-use cognigraph_cache::{CacheConfig, InMemoryCache};
+use cognigraph_cache::InMemoryCache;
 use cognigraph_core::GraphBackend;
 use cognigraph_native::NativeBackend;
 
 use crate::config::Config;
 use crate::state::AppState;
 
-#[tokio::main]
-async fn main() {
-    // Load .env file if present (before reading config)
-    dotenvy::dotenv().ok();
+// Static (musl) builds only: see the allocator note in Cargo.toml.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-    let config = Config::from_env();
+fn main() {
+    // Root start-up in the container must finish while the process is still
+    // single-threaded, so it runs before the Tokio runtime exists.
+    container_init::apply_or_exit();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Tokio runtime")
+        .block_on(serve());
+}
+
+async fn serve() {
+    // Load .env if present, before reading config. A file that exists but
+    // cannot be read or parsed is refused (see `dotenv_file`).
+    if let Err(problem) = dotenv_file::load() {
+        config::refuse(&problem);
+    }
+
+    let config = Config::from_env().unwrap_or_else(|error| config::refuse(&error.to_string()));
+    // Read before `config` is taken apart below.
+    let cgql_budget = config.cgql_budget();
+    let cgql_slots = cgql_runner::CgqlSlots::new(config.cgql_max_concurrent_queries);
     config
         .validate()
-        .unwrap_or_else(|error| panic!("Invalid CogniGraph configuration: {error}"));
+        .unwrap_or_else(|error| config::refuse(&error));
 
     // Validate completion and judge lanes before opening stores or binding HTTP.
     // An unconfigured lane is optional; explicit configuration errors are fatal.
@@ -87,13 +114,13 @@ async fn main() {
     let subscriber = tracing_subscriber::fmt().with_env_filter(
         EnvFilter::from_default_env().add_directive("cognigraph=info".parse().unwrap()),
     );
-    if config.log_format == "json" {
+    if config.log_format == config::LogFormat::Json {
         subscriber.json().init();
     } else {
         subscriber.init();
     }
 
-    // Multi-tenant mode (decision_multi_tenancy.md M2): one store per
+    // Multi-tenant mode: one store per
     // tenant under COGNIGRAPH_DATA_DIR, control store separate, and the
     // RoutedBackend facade as the single structural choke point. Auth
     // over the control store is wired further below (it replaces the
@@ -103,19 +130,14 @@ async fn main() {
         config.data_dir.as_ref().map(|dir| {
             let dir = std::path::PathBuf::from(dir);
             std::fs::create_dir_all(&dir).expect("Failed to create COGNIGRAPH_DATA_DIR");
-            let mode = match config.vector_mode.as_str() {
-                "sidecar" => cognigraph_native::VectorMode::Sidecar,
-                _ => cognigraph_native::VectorMode::Embedded,
-            };
-            let storage = match config.storage_mode.as_str() {
-                "paged" => cognigraph_native::StorageMode::Paged,
-                _ => cognigraph_native::StorageMode::Resident,
-            };
+            let mode = config.vector_mode;
+            let storage = config.storage_mode;
             let cache_bytes = config.cache_bytes;
             let factory_dir = dir.clone();
             let cache_config = config
-                .cache_enabled
-                .then(cognigraph_cache::CacheConfig::from_env);
+                .query_cache
+                .enabled
+                .then(|| config.query_cache.clone());
             tracing::info!(dir = %dir.display(), "Multi-tenant mode: per-tenant stores");
             std::sync::Arc::new(
                 tenancy::TenantRegistry::new(
@@ -156,14 +178,8 @@ async fn main() {
     } else {
         let backend = match &config.native_path {
             Some(path) => {
-                let mode = match config.vector_mode.as_str() {
-                    "sidecar" => cognigraph_native::VectorMode::Sidecar,
-                    _ => cognigraph_native::VectorMode::Embedded,
-                };
-                let storage = match config.storage_mode.as_str() {
-                    "paged" => cognigraph_native::StorageMode::Paged,
-                    _ => cognigraph_native::StorageMode::Resident,
-                };
+                let mode = config.vector_mode;
+                let storage = config.storage_mode;
                 tracing::info!(path, vector_mode = ?mode, storage_mode = ?storage, "Opening native backend with persistent storage");
                 NativeBackend::open_with_modes(path, mode, storage, config.cache_bytes)
                     .unwrap_or_else(|e| panic!("Failed to open native storage at {path}: {e}"))
@@ -221,8 +237,8 @@ async fn main() {
     }
 
     // Configure embedding provider
-    match config.embedding_provider.as_str() {
-        "openai" => {
+    match config.embedding_provider {
+        config::EmbeddingProvider::OpenAi => {
             let api_key = config
                 .openai_api_key
                 .expect("OPENAI_API_KEY required when COGNIGRAPH_EMBEDDING_PROVIDER=openai");
@@ -235,7 +251,7 @@ async fn main() {
             tracing::info!("Embedding provider: OpenAI");
             state = state.with_embedder(provider);
         }
-        "ollama" => {
+        config::EmbeddingProvider::Ollama => {
             let provider = cognigraph_embeddings::ollama::OllamaProvider::new(
                 config.ollama_base_url,
                 config.embedding_model,
@@ -244,7 +260,7 @@ async fn main() {
             tracing::info!("Embedding provider: Ollama");
             state = state.with_embedder(provider);
         }
-        "gemini" => {
+        config::EmbeddingProvider::Gemini => {
             let api_key = config
                 .gemini_api_key
                 .expect("GEMINI_API_KEY required when COGNIGRAPH_EMBEDDING_PROVIDER=gemini");
@@ -258,14 +274,8 @@ async fn main() {
             tracing::info!("Embedding provider: Gemini");
             state = state.with_embedder(provider);
         }
-        "none" | "" => {
+        config::EmbeddingProvider::None => {
             tracing::info!("No embedding provider configured (semantic search disabled)");
-        }
-        other => {
-            tracing::warn!(
-                provider = other,
-                "Unknown COGNIGRAPH_EMBEDDING_PROVIDER, semantic search disabled"
-            );
         }
     }
 
@@ -296,26 +306,25 @@ async fn main() {
     }
 
     // Agreement-lane partner judge (Lane A+): a second model whose
-    // measured blind spots are disjoint from the primary's
-    // (decision_agreement_lane.md). Absent = Lane A+ degrades to queue.
+    // measured blind spots are disjoint from the primary's.
+    // Absent = Lane A+ degrades to queue.
     #[cfg(feature = "enterprise")]
     if let Some(provider) = judge_partner {
         tracing::info!("Agreement-lane partner judge: COGNIGRAPH_JUDGE_PARTNER_MODEL");
         state.judge_partner = Some(std::sync::Arc::from(provider));
     }
 
-    // Per-query CGQL budgets (0 = unlimited)
-    state.cgql_budget = cognigraph_query::ExecutionBudget {
-        max_source_rows: (config.cgql_max_source_rows > 0).then_some(config.cgql_max_source_rows),
-        time_budget_ms: (config.cgql_time_budget_ms > 0).then_some(config.cgql_time_budget_ms),
-    };
-    if state.cgql_budget.max_source_rows.is_some() || state.cgql_budget.time_budget_ms.is_some() {
-        tracing::info!(
-            max_source_rows = ?state.cgql_budget.max_source_rows,
-            time_budget_ms = ?state.cgql_budget.time_budget_ms,
-            "CGQL execution budgets enabled"
-        );
-    }
+    // Per-query CGQL budgets (0 = unlimited).
+    state.cgql_budget = cgql_budget;
+    state.cgql_slots = cgql_slots;
+    tracing::info!(
+        max_concurrent_queries = state.cgql_slots.limit(),
+        max_source_rows = ?state.cgql_budget.max_source_rows,
+        time_budget_ms = ?state.cgql_budget.time_budget_ms,
+        max_intermediate_rows = ?state.cgql_budget.max_intermediate_rows,
+        max_memory_bytes = ?state.cgql_budget.max_memory_bytes,
+        "CGQL execution budgets"
+    );
 
     state.lua_instruction_limit = config.lua_instruction_limit;
     state.token_ttl_secs = config.token_ttl_secs;
@@ -326,6 +335,15 @@ async fn main() {
             .promotions
             .configure_governance_root(config.governance_root_public_key.as_deref())
             .expect("invalid COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY");
+        state
+            .promotions
+            .configure_legacy_promotion_import(config.allow_legacy_promotion_import);
+        if config.allow_legacy_promotion_import {
+            tracing::warn!(
+                "COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT is on: snapshot import accepts \
+                 unsigned M18 promotion records; switch it off after the restore"
+            );
+        }
         state.jobs.set_batch_size(config.job_ingest_batch_size);
         state.jobs.configure_governance(
             config.job_max_active_total,
@@ -377,16 +395,16 @@ async fn main() {
     // the RoutedCache facade (D3 — a shared cache is a cross-tenant
     // side channel), always in-memory per tenant.
     #[cfg(feature = "enterprise")]
-    if config.cache_enabled && tenant_registry.is_some() {
-        let cache_config = CacheConfig::from_env();
+    if config.query_cache.enabled && tenant_registry.is_some() {
+        let cache_config = config.query_cache.clone();
         tracing::info!("Query cache enabled (per-tenant, in-memory)");
         state = state.with_cache(tenancy::RoutedCache::new(
             tenant_registry.clone().expect("registry present"),
             cache_config,
         ));
     }
-    if config.cache_enabled && state.cache.is_none() {
-        let cache_config = CacheConfig::from_env();
+    if config.query_cache.enabled && state.cache.is_none() {
+        let cache_config = config.query_cache.clone();
         tracing::info!(
             backend = %cache_config.backend,
             ttl_secs = cache_config.ttl_secs,
@@ -395,24 +413,17 @@ async fn main() {
             strong_threshold = cache_config.strong_threshold,
             "Query cache enabled"
         );
-        match cache_config.backend.as_str() {
-            "persistent" => {
+        match cache_config.backend {
+            cognigraph_cache::CacheStore::Persistent => {
                 let path = cache_config
                     .path
                     .clone()
-                    .expect("COGNIGRAPH_QUERY_CACHE_PATH required when COGNIGRAPH_QUERY_CACHE_BACKEND=persistent");
+                    .expect("configuration refuses a persistent query cache without a path");
                 let cache = cognigraph_cache::PersistentCache::open(cache_config, &path)
                     .unwrap_or_else(|e| panic!("{e}"));
                 state = state.with_cache(cache);
             }
-            "memory" => {
-                state = state.with_cache(InMemoryCache::new(cache_config));
-            }
-            other => {
-                tracing::warn!(
-                    backend = other,
-                    "Unknown COGNIGRAPH_QUERY_CACHE_BACKEND, using the in-memory cache"
-                );
+            cognigraph_cache::CacheStore::Memory => {
                 state = state.with_cache(InMemoryCache::new(cache_config));
             }
         }

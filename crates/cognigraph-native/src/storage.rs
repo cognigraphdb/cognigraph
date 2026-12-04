@@ -17,8 +17,14 @@ const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
 const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
 const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
 const IDENTITY: TableDefinition<'_, &str, &str> = TableDefinition::new("identity");
+/// `"{collection}\0{index}"` -> JSON `IndexDef`.
+pub(crate) const INDEXES: TableDefinition<'_, &str, &str> = TableDefinition::new("indexes");
+/// `"{collection}\0{index}\0{value key}"` -> document key.
+pub(crate) const INDEX_ENTRIES: TableDefinition<'_, &str, &str> =
+    TableDefinition::new("index_entries");
 
-const SCHEMA_VERSION: u32 = 2;
+/// Version 3 adds the two index tables; the upgrade is additive.
+const SCHEMA_VERSION: u32 = 3;
 const DATA_GENERATION_KEY: &str = "data_generation";
 
 /// Composite-key separator. Collection names and document keys must not
@@ -43,15 +49,76 @@ pub(crate) enum StoreOp<'a> {
         collection: &'a str,
         key: &'a str,
     },
+    PutIndex {
+        collection: &'a str,
+        name: &'a str,
+        def: &'a cognigraph_core::IndexDef,
+    },
+    /// Removes the definition and every entry under it.
+    DropIndex {
+        collection: &'a str,
+        name: &'a str,
+    },
+    PutIndexEntry {
+        collection: &'a str,
+        index: &'a str,
+        value_key: &'a str,
+        doc_key: &'a str,
+    },
+    DeleteIndexEntry {
+        collection: &'a str,
+        index: &'a str,
+        value_key: &'a str,
+    },
 }
 
 pub(crate) struct RedbStore {
-    db: Database,
+    pub(crate) db: Database,
     database_id: String,
 }
 
-fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
+pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("native storage: {e}"))
+}
+
+/// Deepest accepted nesting of arrays and objects in a stored document, the
+/// document object itself counting as level 1.
+///
+/// Stored rows are read back with a JSON parser that stops at 128 nested
+/// containers. A deeper document could be written but never read again, and
+/// in resident mode it stopped the store from opening. The limit leaves room
+/// for the envelopes that wrap a document in a snapshot or an API response.
+pub const MAX_DOCUMENT_DEPTH: usize = 100;
+
+/// Refuse a document that the store could not read back.
+pub(crate) fn check_document_depth(collection: &str, key: &str, doc: &Value) -> Result<()> {
+    // Iterative on purpose: the value comes from a caller and may be deeper
+    // than the stack allows a recursive walk to go.
+    let mut pending = vec![(doc, 1usize)];
+    while let Some((value, depth)) = pending.pop() {
+        let children: Box<dyn Iterator<Item = &Value>> = match value {
+            Value::Array(items) => Box::new(items.iter()),
+            Value::Object(fields) => Box::new(fields.values()),
+            _ => continue,
+        };
+        if depth > MAX_DOCUMENT_DEPTH {
+            return Err(CogniGraphError::ValidationError(format!(
+                "document `{collection}/{key}` nests arrays and objects deeper than the limit of {MAX_DOCUMENT_DEPTH}"
+            )));
+        }
+        pending.extend(children.map(|child| (child, depth + 1)));
+    }
+    Ok(())
+}
+
+/// Parse one stored row, naming the row when it cannot be read.
+fn parse_stored(composite: &str, json: &str) -> Result<Value> {
+    serde_json::from_str(json).map_err(|error| {
+        let (collection, key) = composite.split_once(SEP).unwrap_or((composite, ""));
+        store_err(format!(
+            "stored document `{collection}/{key}` cannot be read: {error}"
+        ))
+    })
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -63,8 +130,26 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn composite_key(collection: &str, key: &str) -> String {
+pub(crate) fn composite_key(collection: &str, key: &str) -> String {
     format!("{collection}{SEP}{key}")
+}
+
+/// Every key of `table` that starts with `prefix`. Prefixes end in the
+/// NUL separator, so the exclusive upper bound is the prefix with that
+/// final NUL replaced by the next byte: everything under the prefix sorts
+/// below it and nothing else sorts between.
+fn keys_with_prefix<T: ReadableTable<&'static str, &'static str>>(
+    table: &T,
+    prefix: &str,
+) -> Result<Vec<String>> {
+    let base = prefix.strip_suffix(SEP).unwrap_or(prefix);
+    let end = format!("{base}\u{1}");
+    table
+        .range(prefix..end.as_str())
+        .map_err(store_err)?
+        .map(|entry| entry.map(|(key, _)| key.value().to_string()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(store_err)
 }
 
 fn collection_type_to_u8(collection_type: CollectionType) -> u8 {
@@ -128,6 +213,8 @@ impl RedbStore {
             // missing tables.
             txn.open_table(COLLECTIONS).map_err(store_err)?;
             txn.open_table(DOCUMENTS).map_err(store_err)?;
+            txn.open_table(INDEXES).map_err(store_err)?;
+            txn.open_table(INDEX_ENTRIES).map_err(store_err)?;
         }
         txn.commit().map_err(store_err)?;
 
@@ -196,7 +283,7 @@ impl RedbStore {
             let Some((collection, doc_key)) = composite.split_once(SEP) else {
                 return Err(store_err(format!("malformed document key `{composite}`")));
             };
-            let doc: Value = serde_json::from_str(value.value()).map_err(store_err)?;
+            let doc = parse_stored(composite, value.value())?;
             collections
                 .entry(collection.to_string())
                 .or_default()
@@ -254,8 +341,8 @@ impl RedbStore {
             .skip(offset.unwrap_or(0))
             .take(limit.unwrap_or(usize::MAX))
             .map(|entry| {
-                let (_, value) = entry.map_err(store_err)?;
-                serde_json::from_str(value.value()).map_err(store_err)
+                let (key, value) = entry.map_err(store_err)?;
+                parse_stored(key.value(), value.value())
             })
             .collect()
     }
@@ -282,12 +369,12 @@ impl RedbStore {
             Bound::Included(start.as_str())
         };
         table
-            .range::<&str>((lower, Bound::Excluded(end.as_str())))
+            .range((lower, Bound::Excluded(end.as_str())))
             .map_err(store_err)?
             .take(limit)
             .map(|entry| {
-                let (_, value) = entry.map_err(store_err)?;
-                serde_json::from_str(value.value()).map_err(store_err)
+                let (key, value) = entry.map_err(store_err)?;
+                parse_stored(key.value(), value.value())
             })
             .collect()
     }
@@ -319,8 +406,8 @@ impl RedbStore {
             .range(start.as_str()..end.as_str())
             .map_err(store_err)?
         {
-            let (_, value) = entry.map_err(store_err)?;
-            let document: Value = serde_json::from_str(value.value()).map_err(store_err)?;
+            let (key, value) = entry.map_err(store_err)?;
+            let document = parse_stored(key.value(), value.value())?;
             if !predicates
                 .iter()
                 .all(|predicate| predicate.matches(&document))
@@ -383,10 +470,7 @@ impl RedbStore {
                     .split_once(SEP)
                     .map(|(_, k)| k.to_string())
                     .unwrap_or_default();
-                Ok((
-                    doc_key,
-                    serde_json::from_str(value.value()).map_err(store_err)?,
-                ))
+                Ok((doc_key, parse_stored(key.value(), value.value())?))
             })
             .collect()
     }
@@ -411,6 +495,8 @@ impl RedbStore {
         {
             let mut collections = txn.open_table(COLLECTIONS).map_err(store_err)?;
             let mut documents = txn.open_table(DOCUMENTS).map_err(store_err)?;
+            let mut indexes = txn.open_table(INDEXES).map_err(store_err)?;
+            let mut entries = txn.open_table(INDEX_ENTRIES).map_err(store_err)?;
 
             for op in ops {
                 match op {
@@ -425,16 +511,15 @@ impl RedbStore {
                     }
                     StoreOp::DropCollection { name } => {
                         collections.remove(*name).map_err(store_err)?;
-                        let start = format!("{name}{SEP}");
-                        let end = format!("{name}\u{1}");
-                        let keys = documents
-                            .range(start.as_str()..end.as_str())
-                            .map_err(store_err)?
-                            .map(|entry| entry.map(|(key, _)| key.value().to_string()))
-                            .collect::<std::result::Result<Vec<_>, _>>()
-                            .map_err(store_err)?;
-                        for key in keys {
+                        let prefix = format!("{name}{SEP}");
+                        for key in keys_with_prefix(&documents, &prefix)? {
                             documents.remove(key.as_str()).map_err(store_err)?;
+                        }
+                        for key in keys_with_prefix(&indexes, &prefix)? {
+                            indexes.remove(key.as_str()).map_err(store_err)?;
+                        }
+                        for key in keys_with_prefix(&entries, &prefix)? {
+                            entries.remove(key.as_str()).map_err(store_err)?;
                         }
                     }
                     StoreOp::PutDocument {
@@ -454,6 +539,49 @@ impl RedbStore {
                             .remove(composite_key(collection, key).as_str())
                             .map_err(store_err)?;
                     }
+                    StoreOp::PutIndex {
+                        collection,
+                        name,
+                        def,
+                    } => {
+                        check_name(collection)?;
+                        check_name(name)?;
+                        let json = serde_json::to_string(def).map_err(store_err)?;
+                        indexes
+                            .insert(composite_key(collection, name).as_str(), json.as_str())
+                            .map_err(store_err)?;
+                    }
+                    StoreOp::DropIndex { collection, name } => {
+                        indexes
+                            .remove(composite_key(collection, name).as_str())
+                            .map_err(store_err)?;
+                        let prefix = format!("{collection}{SEP}{name}{SEP}");
+                        for key in keys_with_prefix(&entries, &prefix)? {
+                            entries.remove(key.as_str()).map_err(store_err)?;
+                        }
+                    }
+                    StoreOp::PutIndexEntry {
+                        collection,
+                        index,
+                        value_key,
+                        doc_key,
+                    } => {
+                        entries
+                            .insert(
+                                format!("{collection}{SEP}{index}{SEP}{value_key}").as_str(),
+                                *doc_key,
+                            )
+                            .map_err(store_err)?;
+                    }
+                    StoreOp::DeleteIndexEntry {
+                        collection,
+                        index,
+                        value_key,
+                    } => {
+                        entries
+                            .remove(format!("{collection}{SEP}{index}{SEP}{value_key}").as_str())
+                            .map_err(store_err)?;
+                    }
                 }
             }
         }
@@ -465,3 +593,7 @@ impl RedbStore {
 #[cfg(test)]
 #[path = "storage_identity_tests.rs"]
 mod identity_tests;
+
+#[cfg(test)]
+#[path = "storage_depth_tests.rs"]
+mod depth_tests;

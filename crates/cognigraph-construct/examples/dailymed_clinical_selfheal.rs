@@ -1,4 +1,4 @@
-//! Pass-2 clinical self-healing demo (decision_dailymed_clinical.md D5):
+//! Pass-2 clinical self-healing demo:
 //! the capstone where the judge and self-healing loop are load-bearing
 //! because there is NO oracle to re-gate against.
 //!

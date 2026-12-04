@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// Exact, case-sensitive identifier for a document within a collection.
 /// Canonically equivalent Unicode strings may name distinct documents.
@@ -58,12 +58,20 @@ pub struct Document {
     pub metadata: HashMap<String, serde_json::Value>,
 
     /// Creation timestamp
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::timestamp::utc_option"
+    )]
+    pub created_at: Option<OffsetDateTime>,
 
     /// Last update timestamp
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::timestamp::utc_option"
+    )]
+    pub updated_at: Option<OffsetDateTime>,
 }
 
 impl Document {
@@ -110,8 +118,12 @@ pub struct Edge {
     pub created_by: Option<String>,
 
     /// Creation timestamp
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::timestamp::utc_option"
+    )]
+    pub created_at: Option<OffsetDateTime>,
 }
 
 fn default_confidence() -> f64 {

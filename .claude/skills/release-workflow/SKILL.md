@@ -48,18 +48,25 @@ using available GitHub tooling. Present which changes affect the release.
 **Gate — inclusion:** Resolve which PRs, if any, belong in the release before
 merging. If none are ready, confirm continuation unless already directed.
 Review included changes; review is not merge authorization. Re-check incoming
-PRs immediately before an authorized push and resolve new inclusion decisions.
+PRs immediately before an authorized push or develop merge and resolve new
+inclusion decisions. Use the shared develop gate
+(`docs/private/operations/develop-gate.md`) for exact-head accounting and fresh review/check snapshots; source CI repeats
+the incoming check, and the Docker job checks again after image qualification.
 
 ## 2. Dependency scope
 
-When dependency refresh is included in the request, run `cargo update` for
-compatible lockfile updates and inspect the diff. Use `cargo outdated --depth 1`
-and `cargo audit` when installed; report unavailable checks honestly.
-Do not broaden a targeted release into unrelated upgrades.
+Before every develop integration or release, run
+`python3 scripts/verify.py --suite dependencies` and the advisory suite.
+The develop gate owns freshness scope
+and exceptions. The checker resolves updates in a disposable copy, including
+local Cargo patches; it never changes the candidate. Apply authorized updates
+deliberately, inspect manifests/lockfiles and qualify the combined result.
 
 **Gate — major updates/advisories:** Present major-version drift or audit findings
 and resolve whether to fix or defer. Already-authorized fixes may proceed.
-Record accepted deferrals and implications; a failed audit is not a passing result.
+Record accepted deferrals with exact current/latest versions, rationale,
+decision reference and expiry. They cannot waive a fixable vulnerability or
+compatible resolver drift. A failed or unavailable audit is not a passing result.
 
 ## 3. Verify the candidate
 
@@ -95,10 +102,11 @@ do not request approval again for the required routine patch bump.
 
 Update the workspace version and relevant internal dependency requirements,
 then refresh Cargo.lock with a build. Assign selected
-[change records](../../../docs/changelog/README.md) to `vX.Y.Z` and add a dated
-release summary linking them. Preserve frozen measurement conclusions and keep
-the root CHANGELOG as a navigation pointer. Regenerate the index with
-`python3 scripts/check-docs.py --write-changelog-index`.
+change records under `docs/private/changelog/` to `vX.Y.Z`, add a dated
+release summary linking them, and regenerate the index with
+`python3 scripts/check-docs.py --write-changelog-index`. Add the version's
+section to the public `CHANGELOG.md` (`## vX.Y.Z - YYYY-MM-DD`, a line or two
+a user can read, no ticket numbers). Preserve frozen measurement conclusions.
 
 Read back resolved versions and inspect the exact manifest, lockfile and changelog
 diff. Validate the final candidate after version edits using Stage 3 and relevant

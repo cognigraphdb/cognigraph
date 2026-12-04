@@ -3,6 +3,8 @@
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::{
@@ -52,6 +54,7 @@ impl NativeBackend {
         };
 
         let mut paths = Vec::new();
+        let mut expanded = 0usize;
         let mut queue = VecDeque::from([(
             start_vertex.to_string(),
             vec![full_vertex_doc(&state, start_vertex)],
@@ -82,6 +85,12 @@ impl NativeBackend {
                     .any(|vertex| vertex.get("_id").and_then(Value::as_str) == Some(next.as_str()))
                 {
                     continue;
+                }
+                // Every expansion copies the documents along the path, so the
+                // budget is charged here, before the copy.
+                expanded += 1;
+                if expanded > cognigraph_core::MAX_TRAVERSAL_PATHS {
+                    return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
                 }
                 let mut next_vertices = vertices.clone();
                 next_vertices.push(full_vertex_doc(&state, &next));
@@ -137,7 +146,7 @@ impl NativeBackend {
             })
             .collect();
         candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
-        candidates.truncate((opts.limit * 4).max(32));
+        candidates.truncate(opts.limit.saturating_mul(4).max(32));
 
         // Stage 2: exact f64 re-rank of the candidates; thresholds and
         // returned scores use exact cosine only.
@@ -162,6 +171,62 @@ impl NativeBackend {
                 source: Some("native".into()),
             })
             .collect())
+    }
+
+    /// The text index for `version`: cached, opened from its saved
+    /// directory, or built. Searches that miss the cache together wait for
+    /// one of them to do the work and then share its result; a persistent
+    /// index has one directory per identity, and two builds in it destroy
+    /// each other's files.
+    pub(super) fn current_text_index(
+        &self,
+        cache_key: &str,
+        version: &str,
+        fields: &[String],
+        dir: Option<&Path>,
+        build: impl FnOnce() -> Result<TextIndex>,
+    ) -> Result<Arc<TextIndex>> {
+        if let Some(index) = self.cached_text_index(cache_key, version)? {
+            return Ok(index);
+        }
+        self.text_index_gates.exclusive(cache_key, || {
+            // Checked again: the thread that held the gate before this one
+            // has usually published the index this search needs.
+            if let Some(index) = self.cached_text_index(cache_key, version)? {
+                return Ok(index);
+            }
+            let warm =
+                dir.and_then(|dir| TextIndex::open_if_current(dir, fields, version, cache_key));
+            let index = Arc::new(match warm {
+                Some(index) => index,
+                None => {
+                    self.text_index_builds.fetch_add(1, AtomicOrdering::Relaxed);
+                    build()?
+                }
+            });
+            self.text_indexes
+                .write()
+                .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
+                .insert(cache_key.to_string(), index.clone());
+            Ok(index)
+        })
+    }
+
+    fn cached_text_index(&self, cache_key: &str, version: &str) -> Result<Option<Arc<TextIndex>>> {
+        Ok(self
+            .text_indexes
+            .read()
+            .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
+            .get(cache_key)
+            .filter(|index| index.version == version)
+            .cloned())
+    }
+
+    /// Number of text index builds — diagnostics. Searches that miss the
+    /// cache together share one build, and a warm start from a saved index
+    /// is not a build.
+    pub fn text_index_build_count(&self) -> u64 {
+        self.text_index_builds.load(AtomicOrdering::Relaxed)
     }
 
     /// BM25 via a lazily built in-RAM tantivy index (rebuilt when the
@@ -206,32 +271,10 @@ impl NativeBackend {
                 None,
             ),
         };
-        let cached = self
-            .text_indexes
-            .read()
-            .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
-            .get(&cache_key)
-            .filter(|index| index.version == version)
-            .cloned();
-        let index = match cached {
-            Some(index) => index,
-            None => {
-                let warm = index_dir
-                    .as_deref()
-                    .and_then(|dir| TextIndex::open_if_current(dir, fields, &version, &cache_key));
-                let index = std::sync::Arc::new(match warm {
-                    Some(index) => index,
-                    None => {
-                        TextIndex::build(docs, fields, &version, index_dir.as_deref(), &cache_key)?
-                    }
-                });
-                self.text_indexes
-                    .write()
-                    .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
-                    .insert(cache_key, index.clone());
-                index
-            }
-        };
+        let index =
+            self.current_text_index(&cache_key, &version, fields, index_dir.as_deref(), || {
+                TextIndex::build(docs, fields, &version, index_dir.as_deref(), &cache_key)
+            })?;
         Ok(index
             .search(query, limit)?
             .into_iter()

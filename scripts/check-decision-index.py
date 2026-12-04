@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check decision inventory coverage and local index links without dependencies."""
+"""Check decision inventory coverage and local index links without dependencies.
+
+Decision records are internal. They live in the private records repository at
+`docs/private/`; a checkout without it has no inventory to check.
+"""
 
 import collections
 import json
@@ -56,7 +60,9 @@ def anchors(path):
 
 
 def check_index(root):
-    index = root / "docs/decisions/README.md"
+    index = root / "docs/private/decisions/README.md"
+    if not index.is_file():
+        return {"skipped": "the private records repository is not checked out at docs/private/", "errors": []}
     content = index.read_text()
     errors = []
     inventory = collections.Counter()

@@ -1,4 +1,4 @@
-"""CG-67 Native runtime checks on disposable stores with a loopback embedding stub.
+"""Native runtime checks on disposable stores with a loopback embedding stub.
 
 Run once per release edition. Captures contain assertions and hashes, never
 passwords, bearer tokens or exported authentication records. Existing captures
@@ -14,6 +14,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
 
 REPO = Path(__file__).resolve().parents[3]
@@ -27,6 +29,17 @@ MODES = ("memory", "resident-embedded", "resident-sidecar", "paged-sidecar")
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def status_of(base, path, body, token):
+    """HTTP status of one write, for races where either 200 or 409 is expected."""
+    request = Request(base + path, data=json.dumps(body).encode(), method="POST",
+                      headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
+    try:
+        with urlopen(request, timeout=10) as response:
+            return response.status
+    except HTTPError as error:
+        return error.code
 
 
 def verify(binary, edition, mode, directory, provider_url):
@@ -77,7 +90,7 @@ def verify(binary, edition, mode, directory, provider_url):
         expect("Parsed query rows", call("/api/search/query", {"query": query}, actor="viewer")["results"] == ["a", "b"])
         for language in ("aql", "unknown"):
             call("/api/search/query", {"query": "RETURN 1", "language": language}, status=403)
-        denied = call("/api/search/query", {"query": 'INSERT { _key: "forbidden" } INTO notes'}, status=500)
+        denied = call("/api/search/query", {"query": 'INSERT { _key: "forbidden" } INTO notes'}, status=403)
         expect("Read endpoint rejects mutation before persistence", "mutations are not allowed" in denied["error"])
         call("/api/documents/notes/forbidden", status=404)
         call("/api/query", {"query": 'INSERT { _key: "q" } INTO work'})
@@ -93,8 +106,9 @@ def verify(binary, edition, mode, directory, provider_url):
         call("/api/lua/execute", {"script": "return graph.create_document('work', {_key='lua'})"})
         expect("Lua write persisted", call("/api/documents/work/lua")["_key"] == "lua")
         for path in ("/api/search/query", "/api/query"):
-            exhausted = call(path, {"query": "FOR n IN [1,2,3,4,5] RETURN n"}, status=500)
+            exhausted = call(path, {"query": "FOR n IN [1,2,3,4,5] RETURN n"}, status=422)
             expect("HTTP source-row budget enforced", "source row budget (4 rows)" in exhausted["error"])
+            expect("HTTP budget refusal is typed", (exhausted.get("code"), exhausted.get("budget"), exhausted.get("limit"), exhausted.get("unit")) == ("query_budget_exceeded", "source_rows", 4, "rows"))
         exhausted = call("/api/lua/execute", {"script": "return graph.query('FOR n IN [1,2,3,4,5] RETURN n')"}, status=500)
         expect("Lua source-row budget enforced", "source row budget (4 rows)" in exhausted["error"])
         call("/api/batch", {"ops": [
@@ -102,6 +116,40 @@ def verify(binary, edition, mode, directory, provider_url):
             {"op": "insert", "collection": "notes", "doc": {"_key": "a"}},
         ]}, status=409)
         call("/api/documents/notes/rollback", status=404)
+
+        # Unique constraints hold on every write path and under races.
+        declared = call("/api/collections/notes/indexes", {"fields": ["title"]})
+        expect("Unique index declared", declared["index"]["name"] == "title_unique" and declared["index"]["unique"] is True)
+        expect("Unique index listed", call("/api/collections/notes/indexes")["count"] == 1)
+        violation = call("/api/documents", {"collection": "notes", "_key": "dup", "title": "updated"}, status=409)
+        expect("Unique violation code", violation.get("code") == "unique_violation" and "title_unique" in violation["error"])
+        call("/api/documents/notes/dup", status=404)
+        cgql = call("/api/query", {"query": 'INSERT { _key: "dup", title: "updated" } INTO notes'}, status=409)
+        expect("CGQL unique violation is 409", cgql.get("code") == "unique_violation")
+        call("/api/batch", {"ops": [
+            {"op": "insert", "collection": "notes", "doc": {"_key": "batch1", "title": "batch"}},
+            {"op": "insert", "collection": "notes", "doc": {"_key": "batch2", "title": "batch"}},
+        ]}, status=409)
+        call("/api/documents/notes/batch1", status=404)
+        statuses = []
+        def race(key):
+            statuses.append(status_of(base, "/api/documents", {"collection": "notes", "_key": key, "title": "race"},
+                                      tokens["admin"]))
+        racers = [threading.Thread(target=race, args=(f"race{i}",)) for i in range(6)]
+        for racer in racers:
+            racer.start()
+        for racer in racers:
+            racer.join()
+        expect("Concurrent violating writes admit exactly one",
+               sorted(statuses) == [200] + [409] * 5)
+        events.append({"path": "/api/documents", "method": "POST", "actor": "admin",
+                       "expected_status": "one 200, five 409", "passed": True})
+        winners = call("/api/search/query", {"query": 'FOR d IN notes FILTER d.title == "race" RETURN d._key'})["results"]
+        expect("Exactly one race winner stored", len(winners) == 1)
+        call(f"/api/documents/notes/{winners[0]}", method="DELETE")
+        call("/api/collections/notes/indexes/title_unique", method="DELETE")
+        expect("Dropped index is gone", call("/api/collections/notes/indexes")["count"] == 0)
+        call("/api/collections/notes/indexes", {"fields": ["title"]})
 
         call("/api/graph/relationships", {"collection": "links", "from": "notes/a", "to": "notes/b",
              "relation_type": "RELATES", "confidence": 0.9})
@@ -143,6 +191,8 @@ def verify(binary, edition, mode, directory, provider_url):
             result = probe.http(base, "/api/search/query", {"query":
                    'FOR v IN 1..1 OUTBOUND "notes/a" links RETURN v._key'}, token)
             expect("Edges survive restart", result["results"] == ["b"])
+            expect("Unique index survives restart", probe.http(base, "/api/collections/notes/indexes", token=token)["count"] == 1)
+            probe.http(base, "/api/documents", {"collection": "notes", "_key": "dup2", "title": "updated"}, token, status=409)
     return {"mode": mode, "checks": len(events), "events": events}
 
 
@@ -158,7 +208,7 @@ def main():
     fixture = ThreadingHTTPServer(("127.0.0.1", 0), probe.Embeddings)
     thread = threading.Thread(target=fixture.serve_forever, daemon=True)
     thread.start()
-    report = {"issue": "CG-67", "edition": args.edition, "binary_sha256": digest(binary),
+    report = {"check": "native-runtime", "edition": args.edition, "binary_sha256": digest(binary),
               "harness_sha256": digest(Path(__file__)), "helper_sha256": digest(HELPER),
               "base_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
               "provider": "deterministic loopback embedding stub; no hosted model calls", "runs": []}

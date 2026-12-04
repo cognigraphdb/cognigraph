@@ -11,6 +11,17 @@ pub enum CogniGraphError {
     #[error("Document conflict: {0}")]
     DocumentConflict(String),
 
+    /// A write would give two documents the same value under a unique
+    /// index. `existing` is the key that already holds the value.
+    #[error(
+        "Unique constraint `{index}` on `{collection}` violated: {collection}/{existing} already holds the value"
+    )]
+    UniqueViolation {
+        collection: String,
+        index: String,
+        existing: String,
+    },
+
     #[error("Capacity exceeded: {0}")]
     CapacityExceeded(String),
 
@@ -19,6 +30,19 @@ pub enum CogniGraphError {
 
     #[error("Query execution error: {0}")]
     QueryError(String),
+
+    /// A query stopped at one of its execution budgets. The request was
+    /// understood and would fail the same way again, so API layers answer
+    /// 422 and name the budget.
+    #[error("Query budget exceeded: {message}")]
+    QueryBudgetExceeded {
+        /// `source_rows`, `intermediate_rows`, `memory` or `time`.
+        budget: String,
+        limit: u64,
+        /// `rows`, `bytes` or `ms`.
+        unit: String,
+        message: String,
+    },
 
     #[error("Authentication error: {0}")]
     AuthError(String),

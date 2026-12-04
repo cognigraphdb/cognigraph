@@ -1,6 +1,7 @@
 //! `cognigraph` — administration CLI for a running CogniGraph server.
 //! Connection via --url/--token or COGNIGRAPH_URL/COGNIGRAPH_TOKEN.
 
+mod arangodump;
 mod args;
 mod client;
 mod references;
@@ -29,6 +30,10 @@ fn main() {
         print!("{USAGE}");
         return;
     }
+    // Offline: no server, URL or token.
+    if let Command::ImportArangodump(options) = &invocation.command {
+        std::process::exit(arangodump::run_cli(options));
+    }
     let url = invocation
         .url
         .or_else(|| {
@@ -56,7 +61,7 @@ fn main() {
 
 fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
     match command {
-        Command::Help => unreachable!("handled in main"),
+        Command::Help | Command::ImportArangodump(_) => unreachable!("handled in main"),
         Command::ReferencesAudit { snapshot } => references::audit_file(&snapshot).map(Some),
         Command::ReferencesRepair {
             snapshot,
@@ -74,10 +79,20 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         Command::Export { out } => {
             let snapshot = api.get("/admin/export")?;
+            // Anything that parses as JSON is not yet a snapshot.
+            if !snapshot.get("collections").is_some_and(Value::is_object) {
+                return Err(
+                    "the server response is not a snapshot: it has no `collections` object".into(),
+                );
+            }
             match out {
                 Some(path) => {
-                    let body = serde_json::to_string_pretty(&snapshot).unwrap();
-                    std::fs::write(&path, body).map_err(|e| format!("write {path}: {e}"))?;
+                    let body = serde_json::to_vec_pretty(&snapshot)
+                        .map_err(|error| format!("serialize snapshot: {error}"))?;
+                    // A snapshot holds password hashes and every document. It is
+                    // staged privately, synced and published without replacing
+                    // an existing file, so an earlier backup is never lost.
+                    write_new_private_file(&path, &body)?;
                     eprintln!("snapshot written to {path}");
                     Ok(None)
                 }
@@ -144,6 +159,28 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         Command::DocDelete { collection, key } => {
             Ok(Some(api.delete(&format!("/documents/{collection}/{key}"))?))
         }
+        Command::IndexList { collection } => Ok(Some(
+            api.get(&format!("/collections/{collection}/indexes"))?,
+        )),
+        Command::IndexEnsure {
+            collection,
+            fields,
+            name,
+            unique,
+            sparse,
+        } => {
+            let mut body = json!({ "fields": fields, "unique": unique, "sparse": sparse });
+            if let Some(name) = name {
+                body["name"] = json!(name);
+            }
+            Ok(Some(api.post(
+                &format!("/collections/{collection}/indexes"),
+                &body,
+            )?))
+        }
+        Command::IndexDrop { collection, name } => Ok(Some(
+            api.delete(&format!("/collections/{collection}/indexes/{name}"))?,
+        )),
         Command::UserCreate {
             username,
             role,
