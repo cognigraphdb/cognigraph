@@ -4,7 +4,7 @@
 //! using synthetic data — no database required.
 
 use cognigraph_cache::{
-    CacheConfig, CacheKey, InMemoryCache, QueryCache, SearchMode, cache_weight,
+    CacheConfig, CacheKey, CacheStore, InMemoryCache, QueryCache, SearchMode, cache_weight,
 };
 use cognigraph_core::SearchHit;
 
@@ -16,7 +16,7 @@ fn test_cache(floor: f64, strong: f64) -> InMemoryCache {
         max_entries: 100,
         similarity_floor: floor,
         strong_threshold: strong,
-        backend: "memory".into(),
+        backend: CacheStore::Memory,
         path: None,
     })
 }
@@ -312,7 +312,7 @@ async fn test_lru_eviction() {
         max_entries: 3,
         similarity_floor: 0.7,
         strong_threshold: 0.97,
-        backend: "memory".into(),
+        backend: CacheStore::Memory,
         path: None,
     });
 

@@ -9,6 +9,7 @@ import sys
 import json
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import tempfile
 import time
@@ -92,7 +93,13 @@ negative = [{'replicaCount': 2}, {'replicaCount': 1.5}, {'auth': {'enabled': Tru
             {'podLabels': {'app.kubernetes.io/component': 'backup'}},
             {'edition': 'invalid'}, {'enterprise': {'multiTenant': True}},
             {'enterprise': {'governanceRootPublicKey': 'qa'}},
-            {'enterprise': {'artifactCas': {'existingClaim': 'qa-cas'}}}]
+            {'enterprise': {'artifactCas': {'existingClaim': 'qa-cas'}}},
+            # The server refuses what it cannot read (CG-115); the chart must
+            # not round, default or re-spell such a value on the way there.
+            {'server': {'cgql': {'maxSourceRows': 1.5}}}, {'server': {'rateLimitPerMinute': -1}},
+            {'server': {'requestTimeoutSecs': '30s'}},
+            {'storage': {'mode': 'paged', 'vectorMode': 'sidecar', 'cacheBytes': '256MiB'}},
+            {'server': {'queryCache': {'enabled': 'false'}}}, {'auth': {**auth, 'enabled': 'True'}}]
 for extra in negative:
     try: render({'auth': auth, **extra})
     except sp.CalledProcessError: pass
@@ -101,7 +108,29 @@ for edition in ('community', 'enterprise'):
     rendered = render({'auth': auth, 'edition': edition})
     image = next(o for o in rendered if o['kind'] == 'StatefulSet')['spec']['template']['spec']['containers'][0]['image']
     assert image.endswith('-enterprise') == (edition == 'enterprise'), image
-print('PASS: 10 Helm variants, 11 rejection cases, edition image tags, server/backup selectors', flush=True)
+def literal_env(rendered):
+    container = next(o for o in rendered if o['kind'] == 'StatefulSet')['spec']['template']['spec']['containers'][0]
+    return {item['name']: item['value'] for item in container['env'] if 'value' in item}
+
+WHOLE = ('COGNIGRAPH_PORT', 'COGNIGRAPH_REQUEST_TIMEOUT_SECS', 'COGNIGRAPH_RATE_LIMIT_PER_MINUTE',
+         'COGNIGRAPH_CGQL_MAX_SOURCE_ROWS', 'COGNIGRAPH_CGQL_TIME_BUDGET_MS',
+         'COGNIGRAPH_LUA_INSTRUCTION_LIMIT', 'COGNIGRAPH_JWT_TTL_SECS')
+FLAGS = ('COGNIGRAPH_AUTH_ENABLED', 'COGNIGRAPH_CGQL_MUTATIONS_ENABLED', 'COGNIGRAPH_QUERY_CACHE_ENABLED')
+# Numbers arrive from a values file as floats, which Helm prints as 1e+06.
+large = {'storage': {'mode': 'paged', 'vectorMode': 'sidecar', 'cacheBytes': 268435456},
+         'server': {'cgql': {'maxSourceRows': 5000000, 'timeBudgetMs': 120000}, 'lua': {'instructionLimit': 10000000}}}
+for extra, expected in (({}, {'COGNIGRAPH_CGQL_MAX_SOURCE_ROWS': '1000000'}),
+                        (large, {'COGNIGRAPH_CGQL_MAX_SOURCE_ROWS': '5000000', 'COGNIGRAPH_CACHE_BYTES': '268435456',
+                                 'COGNIGRAPH_CGQL_TIME_BUDGET_MS': '120000', 'COGNIGRAPH_LUA_INSTRUCTION_LIMIT': '10000000'})):
+    env = literal_env(render({'auth': auth, **extra}))
+    for name in WHOLE + tuple(expected):
+        assert isinstance(env[name], str) and re.fullmatch('[0-9]+', env[name]), (name, env[name])
+    for name in FLAGS:
+        assert env[name] in ('true', 'false'), (name, env[name])
+    for name, value in expected.items():
+        assert env[name] == value, (name, env[name])
+print(f'PASS: 11 Helm variants, {len(negative)} rejection cases, plain-digit and true/false environment values, '
+      'edition image tags, server/backup selectors', flush=True)
 
 if not options.live:
     sys.exit(0)

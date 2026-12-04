@@ -104,3 +104,42 @@ Validate the values that must not be wrong silently.
 {{- fail "cognigraph: backup.enabled=true requires auth.enabled=true (GET /api/admin/export is an admin route)." }}
 {{- end }}
 {{- end }}
+
+{{/*
+A whole number for the environment, in plain digits. Helm reads numbers from
+a values file as floats and prints 1000000 as "1e+06", which the server
+refuses (and used to read as "no limit"). Fails on anything that is not a
+non-negative whole number instead of rounding it. Call with (list name value).
+*/}}
+{{- define "cognigraph.whole" -}}
+{{- $name := index . 0 -}}
+{{- $value := index . 1 -}}
+{{- if kindIs "string" $value -}}
+{{- if not (regexMatch "^[0-9]+$" $value) -}}
+{{- fail (printf "cognigraph: %s must be a whole number in plain digits, got %q." $name $value) -}}
+{{- end -}}
+{{- $value -}}
+{{- else if or (kindIs "float64" $value) (kindIs "int64" $value) (kindIs "int" $value) -}}
+{{- $whole := int64 $value -}}
+{{- if or (lt $whole 0) (ne (float64 $whole) (float64 $value)) -}}
+{{- fail (printf "cognigraph: %s must be a whole number in plain digits, got %v." $name $value) -}}
+{{- end -}}
+{{- $whole -}}
+{{- else -}}
+{{- fail (printf "cognigraph: %s must be a whole number in plain digits." $name) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+A boolean for the environment: exactly true or false. A quoted "false" is a
+non-empty string, which a template condition reads as true while the server
+reads it as false. Call with (list name value).
+*/}}
+{{- define "cognigraph.flag" -}}
+{{- $name := index . 0 -}}
+{{- $value := index . 1 -}}
+{{- if not (kindIs "bool" $value) -}}
+{{- fail (printf "cognigraph: %s must be the boolean true or false, not a quoted string or a number." $name) -}}
+{{- end -}}
+{{- $value -}}
+{{- end }}

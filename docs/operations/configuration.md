@@ -9,17 +9,56 @@ configured multi-tenant storage, governance roots and artifact CAS. Enable the
 Cargo feature or select the corresponding Docker image as described in
 [build editions](running.md#build-editions).
 
+## How values are read
+
+The server reads its settings once, at startup. A value it cannot read stops
+the start: it never falls back to the default, because for most settings the
+default is the unprotected side (authentication off, no expiry, no limit).
+Every refused setting is printed to stderr on its own line, beginning with
+the variable's name, and the process exits with status 78 before any store is
+opened or any file written
+([decision](../decisions/decision_configuration_fails_closed.md)).
+
+| Kind of setting | Accepted | Refused |
+|---|---|---|
+| On or off | `true`, `false` | Every other spelling: `True`, `TRUE`, `1`, `yes`, `on` |
+| Whole number | Plain digits, from the setting's minimum to its maximum: `0`, `600`, `1000000` | Units, signs, separators, decimals and exponents: `90d`, `5s`, `10k`, `+5`, `1_000`, `1.0`, `1e6` |
+| Fraction | A number from 0 to 1: `0.7`, `1` | `nan`, `inf`, `70%`, `0,7`, anything outside the range |
+| One of a list | The lower-case names given in the tables below: `paged`, `json`, `gemini` | Every other spelling: `Paged`, `JSON` |
+| Text: paths, keys, model names, `COGNIGRAPH_HOST` | Taken as written, never trimmed | Bytes that are not UTF-8 |
+
+Whitespace around an on/off, number, fraction or list value is ignored. Such
+a setting that is set but empty (`COGNIGRAPH_AUTH_ENABLED=`) is refused; an
+empty text setting counts as unset. A refused value longer than 40 characters
+is reported by its length only, so a key pasted into the wrong variable does
+not reach the log.
+
+Zero means "off" or "unlimited" only where the tables say so. These settings
+have a minimum of 1: `COGNIGRAPH_REQUEST_TIMEOUT_SECS`,
+`COGNIGRAPH_JWT_TTL_SECS`, `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`,
+`COGNIGRAPH_QUERY_CACHE_TTL_SECS`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES`, the
+two artifact byte limits and, in Enterprise, the job batch sizes and active-job
+ceilings.
+
+A `.env` file in the working directory is loaded first. One that cannot be
+parsed also stops the start: the lines below the error would otherwise be
+skipped without notice.
+
+Not checked yet: a variable whose name is misspelt, or that has no effect in
+the mode the server runs in, is ignored ([CG-202](../issues/CG-202.md)).
+After changing settings, confirm the control from outside, for example that
+an unauthenticated request answers 401.
 
 ## Configuration reference
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `COGNIGRAPH_HOST` / `COGNIGRAPH_PORT` | `0.0.0.0` / `3000` | Listen address |
+| `COGNIGRAPH_HOST` / `COGNIGRAPH_PORT` | `0.0.0.0` / `3000` | Listen address. The host is an IP address, an IPv6 one in square brackets (`[::1]`); a host name is refused |
 | `COGNIGRAPH_NATIVE_PATH` | unset | redb file; unset = in-memory (no durability) |
-| `COGNIGRAPH_VECTOR_MODE` | `embedded` | `sidecar` = int8 mmap vectors, ~7x less RAM |
-| `COGNIGRAPH_STORAGE_MODE` | `resident` | `paged` = keys+LRU in RAM (requires sidecar) |
+| `COGNIGRAPH_VECTOR_MODE` | `embedded` | `embedded` or `sidecar`. `sidecar` = int8 mmap vectors, ~7x less RAM |
+| `COGNIGRAPH_STORAGE_MODE` | `resident` | `resident` or `paged`. `paged` = keys+LRU in RAM (requires sidecar) |
 | `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged-mode document cache budget |
-| `COGNIGRAPH_AUTH_ENABLED` | `false` | Bearer tokens + RBAC |
+| `COGNIGRAPH_AUTH_ENABLED` | `false` | `true` or `false`. Bearer tokens + RBAC |
 | `COGNIGRAPH_ADMIN_PASSWORD` | unset | Bootstraps the `admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_HOST_ADMIN_PASSWORD` | unset | Separately bootstraps the control-plane-only `host-admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_JWT_SECRET` / `COGNIGRAPH_JWT_TTL_SECS` | unset / 3600 | Enables `POST /api/auth/login` sessions |
@@ -38,13 +77,13 @@ Cargo feature or select the corresponding Docker image as described in
 | `COGNIGRAPH_CGQL_MUTATIONS_ENABLED` | `false` | Mounts read-write `POST /api/query` |
 | `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` | 0 (off) | Per-query cap on rows read from sources, for HTTP CGQL and Lua `graph.query()` |
 | `COGNIGRAPH_CGQL_TIME_BUDGET_MS` | nine tenths of the request timeout (27000) | Per-query wall-clock budget, counted from when the query starts to run; Lua shares it across the whole script. The margin lets the query's typed 422 arrive before the request timeout's 408. 0 = unlimited; the request timeout still cancels the query |
-| `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` | the number of CPUs | HTTP CGQL queries that execute at once, each on its own thread off the async workers. Further queries wait for a slot until their request times out. Zero or an unparsable value falls back to the default; there is no unlimited |
+| `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` | the number of CPUs | HTTP CGQL queries that execute at once, each on its own thread off the async workers. Further queries wait for a slot until their request times out. At least 1: there is no unlimited, and zero is refused |
 | `COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS` | 100000000 | Per-query cap on rows produced by `FOR` and read by `COLLECT` and `SORT`. 0 = unlimited |
 | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1073741824 (1 GiB) | Per-query cap on the estimated memory of what a query builds and keeps. 0 = unlimited |
 | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT` | 0 (use engine default) | Sandbox instruction cap; 0 keeps the 1,000,000-instruction engine default |
 | `COGNIGRAPH_QUERY_CACHE_ENABLED` | `false` | Semantic query cache (`COGNIGRAPH_QUERY_CACHE_*` tunables) |
-| `COGNIGRAPH_QUERY_CACHE_BACKEND` / `COGNIGRAPH_QUERY_CACHE_PATH` | `memory` / unset | `persistent` + a redb path makes cached embeddings survive restarts (results stay in-memory) |
-| `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `openai` / `ollama` / `gemini` + provider keys. Measured 2026-09-23 on five languages, `gemini` with `gemini-embedding-2` retrieved best; with `openai` use `COGNIGRAPH_EMBEDDING_MODEL=text-embedding-3-large` ([benchmark](../research/benchmarks/embedding-recall-2026-09-23.md)) |
+| `COGNIGRAPH_QUERY_CACHE_BACKEND` / `COGNIGRAPH_QUERY_CACHE_PATH` | `memory` / unset | `memory` or `persistent`. `persistent` requires the path, a redb file, and makes cached embeddings survive restarts (results stay in-memory) |
+| `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `none`, `openai`, `ollama` or `gemini`, with the provider's keys. An unknown name is refused; it used to disable semantic search with a warning. Measured 2026-09-23 on five languages, `gemini` with `gemini-embedding-2` retrieved best; with `openai` use `COGNIGRAPH_EMBEDDING_MODEL=text-embedding-3-large` ([benchmark](../research/benchmarks/embedding-recall-2026-09-23.md)) |
 | `COGNIGRAPH_COMPLETION_PROVIDER` | inferred | `openai` or `gemini`; unset selects a nonblank OpenAI key first, then Gemini. No key and no explicit provider disables the optional lane. Invalid explicit settings fail startup. |
 | `COGNIGRAPH_COMPLETION_MODEL` | `gpt-5.6-luna` / `gemini-3.8-flash` | Main provider's model for directed construction, drafting, proposal, answer evaluation, and fallback review. Luna uses the selected `reasoning_effort: low` baseline wherever it is resolved; other OpenAI model overrides keep their provider defaults. |
 | `COGNIGRAPH_SIDEVIEWS_PROVIDER` | inherits main provider | Optional separate `openai` / `gemini` lane; an explicit provider uses its own default model unless `COGNIGRAPH_SIDEVIEWS_MODEL` is set. |
@@ -55,8 +94,8 @@ Cargo feature or select the corresponding Docker image as described in
 | `COGNIGRAPH_JUDGE_PARTNER_MODEL` | unset | Dedicated OpenAI agreement-lane (Lane A+) partner with the same key/base validation. Unset/blank = A+ degrades to queue; explicit model without a nonempty key fails startup. Review-policy qualification and exact pair matching remain required |
 | `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Takes precedence over `COGNIGRAPH_NATIVE_PATH`; configure only the intended storage root |
 | `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |
-| `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it) |
-| `COGNIGRAPH_LOG_FORMAT` | `text` | `json` for log shippers |
+| `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it). At least 1 |
+| `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
 | `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Unset = API-only. |
 
 Production baseline: `COGNIGRAPH_AUTH_ENABLED=true`, separate
@@ -77,7 +116,7 @@ consumption and derivation are not in use.
 |---|---|---|
 | `COGNIGRAPH_EMBEDDING_MODEL` | Provider default | Model name override |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
-| `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries |
-| `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Maximum LRU cache size |
-| `COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR` | `0.7` | Minimum similarity for cache influence |
-| `COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD` | `0.97` | Similarity for direct return (fast path) |
+| `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries, at least 1 |
+| `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Maximum LRU cache size, at least 1 |
+| `COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR` | `0.7` | Minimum similarity for cache influence, from 0 to 1 |
+| `COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD` | `0.97` | Similarity for direct return (fast path), from 0 to 1 |
