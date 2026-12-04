@@ -41,3 +41,9 @@ worker cancellation, and post-timeout responsiveness. Formatting, Clippy, and
 the full Rust suite passed. See [validation and cancellation limits](lua-controls-2026-09-08.md).
 
 Run the repository Rust gates and a focused runtime regression before closing this issue. See [review evidence](review-2026-09-08.md).
+
+## Follow-up, 2026-12-04
+
+The statement above that the hook covers coroutines does not hold for
+`coroutine.resume`, and finalizers run outside the hook altogether. Both
+were reproduced and are tracked in [CG-204](CG-204.md).
