@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.77 - 2026-12-04
+
+- Semantic search with the query cache on: a cache-assisted response holds only documents that meet the request threshold for this query, `score` is cosine similarity on every path, and the fused rank moves to a new `fused_score` field. Before, a similar earlier query could add rows below the threshold and replace their scores.
+
 ## v2.7.76 - 2026-12-04
 
 - Helm chart README: with Enterprise multi-tenancy, `cognigraph export` covers the token user's tenant; a volume snapshot holds every tenant and the control store.
