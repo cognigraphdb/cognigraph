@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.92 - 2026-12-05
+
+- CGQL fix: `SORT` on a key whose values are of different kinds, such as a field that is missing or null in some documents and a number in others, had no defined order and could fail the query. Values of different kinds now sort null < bool < number < string < array < object, the order `SORTED()` uses; `DESC` reverses it, and equal keys keep their input order.
+
 ## v2.7.91 - 2026-12-05
 
 - CGQL memory: a `LET` bound to a subquery that does not read the row (a semi-join such as `LET allowed = (FOR …) FOR u IN users FILTER u.role IN allowed`) is held once for the query instead of being copied into every row, so it is charged once against the memory budget; such queries no longer fail with "query exceeded its memory budget" when their result fits.
