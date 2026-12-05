@@ -179,6 +179,24 @@ pub enum TenantStatus {
 pub struct AuthProvider {
     backend: Arc<dyn GraphBackend>,
     lifecycle_lock: tokio::sync::Mutex<()>,
+    /// Serialises password and session-epoch writes, which read the stored
+    /// epoch before writing the next one.
+    credentials_lock: tokio::sync::Mutex<()>,
+    /// Usernames whose password a configuration variable owns (username to
+    /// variable name), recorded by the bootstraps.
+    managed: std::sync::Mutex<HashMap<String, String>>,
+}
+
+/// What a bootstrap did with the configured password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootstrapOutcome {
+    /// The account did not exist and was created with the password.
+    Created,
+    /// The stored password already verifies against the configured one.
+    Unchanged,
+    /// The configured password differed; it replaced the stored one and
+    /// the account's sessions were revoked.
+    Applied,
 }
 
 fn auth_err(message: impl Into<String>) -> CogniGraphError {
@@ -238,27 +256,59 @@ impl AuthProvider {
         Ok(Self {
             backend,
             lifecycle_lock: tokio::sync::Mutex::new(()),
+            credentials_lock: tokio::sync::Mutex::new(()),
+            managed: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
     /// Ensure an `admin` user exists with the given password (bootstrap).
-    pub async fn bootstrap_admin(&self, password: &str) -> Result<()> {
-        if self.find_by_username("admin").await?.is_none() {
-            self.create_user("admin", password, Role::Admin).await?;
-            tracing::info!("bootstrap: created admin user");
+    ///
+    /// The configuration variable named by `variable` owns the password: a
+    /// value that does not verify against the stored hash replaces it and
+    /// revokes the account's sessions, and the API refuses to change it
+    /// while the provider runs. An `admin` account with another role or in
+    /// another tenant is left as it is.
+    pub async fn bootstrap_admin(
+        &self,
+        password: &str,
+        variable: &str,
+    ) -> Result<BootstrapOutcome> {
+        match self.find_by_username("admin").await? {
+            None => {
+                self.create_user("admin", password, Role::Admin).await?;
+                self.manage("admin", variable);
+                Ok(BootstrapOutcome::Created)
+            }
+            Some(document)
+                if user_from_doc(&document).is_some_and(|user| {
+                    user.role == Role::Admin && user.tenant == DEFAULT_TENANT
+                }) =>
+            {
+                let outcome = self.apply_bootstrap_password(&document, password).await?;
+                self.manage("admin", variable);
+                Ok(outcome)
+            }
+            Some(_) => Ok(BootstrapOutcome::Unchanged),
         }
-        Ok(())
     }
 
     /// Ensure the control-plane-only bootstrap HostAdmin exists. Its password
     /// is configured separately from the default tenant Admin so the two
-    /// authorities do not share credentials.
-    pub async fn bootstrap_host_admin(&self, password: &str) -> Result<()> {
+    /// authorities do not share credentials. The variable owns the password
+    /// as for [`Self::bootstrap_admin`]; changing it and restarting is the
+    /// host-level reset of the `host-admin` password.
+    pub async fn bootstrap_host_admin(
+        &self,
+        password: &str,
+        variable: &str,
+    ) -> Result<BootstrapOutcome> {
         match self.find_by_username("host-admin").await? {
             Some(document)
                 if user_from_doc(&document).is_some_and(|user| user.role == Role::HostAdmin) =>
             {
-                Ok(())
+                let outcome = self.apply_bootstrap_password(&document, password).await?;
+                self.manage("host-admin", variable);
+                Ok(outcome)
             }
             Some(_) => Err(CogniGraphError::DocumentConflict(
                 "bootstrap username `host-admin` exists with another role or is malformed".into(),
@@ -266,10 +316,120 @@ impl AuthProvider {
             None => {
                 self.create_user("host-admin", password, Role::HostAdmin)
                     .await?;
-                tracing::info!("bootstrap: created host-admin user");
-                Ok(())
+                self.manage("host-admin", variable);
+                Ok(BootstrapOutcome::Created)
             }
         }
+    }
+
+    fn manage(&self, username: &str, variable: &str) {
+        self.managed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(username.to_string(), variable.to_string());
+    }
+
+    /// The configuration variable that owns this user's password, if any.
+    pub fn password_managed_by(&self, username: &str) -> Option<String> {
+        self.managed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(username)
+            .cloned()
+    }
+
+    fn refuse_managed(&self, document: &Value) -> Result<()> {
+        let username = document.get("username").and_then(Value::as_str);
+        match username.and_then(|name| self.password_managed_by(name)) {
+            Some(variable) => Err(CogniGraphError::Forbidden(format!(
+                "the password of `{}` is set by {variable}; change {variable} and restart the server",
+                username.unwrap_or_default()
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    async fn apply_bootstrap_password(
+        &self,
+        document: &Value,
+        password: &str,
+    ) -> Result<BootstrapOutcome> {
+        if password_matches(document, password)? {
+            return Ok(BootstrapOutcome::Unchanged);
+        }
+        let key = document_key(document)?;
+        let _guard = self.credentials_lock.lock().await;
+        self.write_password(&key, password).await?;
+        Ok(BootstrapOutcome::Applied)
+    }
+
+    /// Change the caller's own password. The current password must verify;
+    /// the user's sessions are revoked, API tokens are kept.
+    pub async fn change_own_password(&self, key: &str, current: &str, new: &str) -> Result<()> {
+        let _guard = self.credentials_lock.lock().await;
+        let document = self.user_document(key).await?;
+        self.refuse_managed(&document)?;
+        if !password_matches(&document, current)? {
+            return Err(auth_err("the current password is not correct"));
+        }
+        self.write_password(key, new).await
+    }
+
+    /// Replace a user's password without the current one (Admin reset).
+    /// The user's sessions are revoked, API tokens are kept.
+    pub async fn reset_password(&self, key: &str, new: &str) -> Result<()> {
+        let _guard = self.credentials_lock.lock().await;
+        let document = self.user_document(key).await?;
+        self.refuse_managed(&document)?;
+        self.write_password(key, new).await
+    }
+
+    /// End every session issued to this user so far. API tokens are
+    /// separate credentials and are revoked one by one.
+    pub async fn revoke_sessions(&self, key: &str) -> Result<()> {
+        let _guard = self.credentials_lock.lock().await;
+        let document = self.user_document(key).await?;
+        self.backend
+            .update_document(
+                USERS_COLLECTION,
+                key,
+                json!({ "session_epoch": session_epoch(&document) + 1 }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn user_document(&self, key: &str) -> Result<Value> {
+        self.backend
+            .get_document(USERS_COLLECTION, key)
+            .await?
+            .ok_or_else(|| CogniGraphError::DocumentNotFound {
+                collection: USERS_COLLECTION.into(),
+                key: key.into(),
+            })
+    }
+
+    /// Store a new password hash and move the session epoch past every
+    /// session issued so far. Callers hold `credentials_lock`.
+    async fn write_password(&self, key: &str, password: &str) -> Result<()> {
+        if password.trim().is_empty() {
+            return Err(CogniGraphError::ValidationError(
+                "the new password must not be empty".into(),
+            ));
+        }
+        let document = self.user_document(key).await?;
+        let hash = hash_password(password)?;
+        self.backend
+            .update_document(
+                USERS_COLLECTION,
+                key,
+                json!({
+                    "password_hash": hash,
+                    "session_epoch": session_epoch(&document) + 1,
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Provision the first tenant-local Admin through HostAdmin control-plane
@@ -330,11 +490,7 @@ impl AuthProvider {
                 "user `{username}` already exists"
             )));
         }
-        // Argon2 generates a fresh salt with the OS RNG and retains PHC parameters.
-        let hash = Argon2::default()
-            .hash_password(password.as_bytes())
-            .map_err(|e| auth_err(format!("password hashing failed: {e}")))?
-            .to_string();
+        let hash = hash_password(password)?;
         let id = self
             .backend
             .create_document(
@@ -529,12 +685,19 @@ impl AuthProvider {
     /// current user state before acting. API-token authentication already does
     /// the same lookup as part of token validation.
     pub async fn get_user(&self, key: &str) -> Result<Option<User>> {
+        Ok(self.session_user(key).await?.map(|(user, _)| user))
+    }
+
+    /// Resolve a user and its current session epoch in one read. Session
+    /// admission refuses a JWT whose epoch is behind this one.
+    pub async fn session_user(&self, key: &str) -> Result<Option<(User, u64)>> {
         Ok(self
             .backend
             .get_document(USERS_COLLECTION, key)
             .await?
-            .as_ref()
-            .and_then(user_from_doc))
+            .and_then(|document| {
+                user_from_doc(&document).map(|user| (user, session_epoch(&document)))
+            }))
     }
 
     pub async fn delete_user(&self, key: &str) -> Result<bool> {
@@ -566,20 +729,21 @@ impl AuthProvider {
     }
 
     pub async fn verify_password(&self, username: &str, password: &str) -> Result<User> {
+        Ok(self.sign_in(username, password).await?.0)
+    }
+
+    /// Verify a username and password and return the user with the session
+    /// epoch a session issued now must carry.
+    pub async fn sign_in(&self, username: &str, password: &str) -> Result<(User, u64)> {
         let doc = self
             .find_by_username(username)
             .await?
             .ok_or_else(|| auth_err("invalid credentials"))?;
-        let stored = doc
-            .get("password_hash")
-            .and_then(Value::as_str)
-            .ok_or_else(|| auth_err("user record is corrupt"))?;
-        let parsed =
-            PasswordHash::new(stored).map_err(|e| auth_err(format!("stored hash invalid: {e}")))?;
-        Argon2::default()
-            .verify_password(password.as_bytes(), &parsed)
-            .map_err(|_| auth_err("invalid credentials"))?;
-        user_from_doc(&doc).ok_or_else(|| auth_err("user record is corrupt"))
+        if !password_matches(&doc, password)? {
+            return Err(auth_err("invalid credentials"));
+        }
+        let user = user_from_doc(&doc).ok_or_else(|| auth_err("user record is corrupt"))?;
+        Ok((user, session_epoch(&doc)))
     }
 
     /// Create an API token for a user. `ttl_secs` of `None` or `Some(0)`
@@ -743,6 +907,42 @@ impl AuthProvider {
     }
 }
 
+fn hash_password(password: &str) -> Result<String> {
+    // Argon2 generates a fresh salt with the OS RNG and retains PHC parameters.
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes())
+        .map_err(|e| auth_err(format!("password hashing failed: {e}")))?
+        .to_string())
+}
+
+/// Whether `password` verifies against the stored hash. A missing or
+/// unparsable hash is an error, not a mismatch.
+fn password_matches(doc: &Value, password: &str) -> Result<bool> {
+    let stored = doc
+        .get("password_hash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| auth_err("user record is corrupt"))?;
+    let parsed =
+        PasswordHash::new(stored).map_err(|e| auth_err(format!("stored hash invalid: {e}")))?;
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok())
+}
+
+/// The user's session epoch; records written before epochs existed are 0.
+fn session_epoch(doc: &Value) -> u64 {
+    doc.get("session_epoch")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+fn document_key(doc: &Value) -> Result<String> {
+    doc.get("_key")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| auth_err("user record is corrupt"))
+}
+
 fn user_from_doc(doc: &Value) -> Option<User> {
     Some(User {
         key: doc.get("_key")?.as_str()?.to_string(),
@@ -845,8 +1045,12 @@ mod tests {
     async fn separate_host_bootstrap_can_provision_exactly_one_initial_tenant_admin() {
         let backend = std::sync::Arc::new(cognigraph_native::NativeBackend::new());
         let auth = AuthProvider::new(backend).await.unwrap();
-        auth.bootstrap_admin("tenant-secret").await.unwrap();
-        auth.bootstrap_host_admin("host-secret").await.unwrap();
+        auth.bootstrap_admin("tenant-secret", "COGNIGRAPH_ADMIN_PASSWORD")
+            .await
+            .unwrap();
+        auth.bootstrap_host_admin("host-secret", "COGNIGRAPH_HOST_ADMIN_PASSWORD")
+            .await
+            .unwrap();
         let users = auth.list_users().await.unwrap();
         assert!(
             users

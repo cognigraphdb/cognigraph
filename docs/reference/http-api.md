@@ -390,7 +390,9 @@ trust boundary.
 ### Sessions (unauthenticated; requires `COGNIGRAPH_AUTH_ENABLED` + `COGNIGRAPH_JWT_SECRET`)
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/auth/login` | Exchange username/password for a short-lived HS256 JWT (stateless — no revocation; use API tokens for long-lived access) |
+| POST | `/api/auth/login` | Exchange username/password for a short-lived HS256 JWT; use API tokens for long-lived access |
+| POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password`); ends the caller's sessions, keeps API tokens |
+| DELETE | `/api/auth/sessions` | End every session issued to the caller so far; API tokens are not affected |
 
 ### Users & Auth (admin scope; active when `COGNIGRAPH_AUTH_ENABLED=true`)
 | Method | Path | Description |
@@ -398,6 +400,8 @@ trust boundary.
 | POST | `/api/users` | Create a same-tenant user (`admin`, `editor`, `viewer`, `script-runner`, `policy-author`, `policy-approver`, `promoter`, or `artifact-attestor`); tenant Admin cannot create `host-admin` |
 | GET | `/api/users` | List same-tenant users; host-level identities remain hidden |
 | DELETE | `/api/users/{key}` | Delete a same-tenant user (revokes their tokens) |
+| POST | `/api/users/{key}/password` | Reset a same-tenant user's password (`password`); ends the user's sessions, keeps API tokens |
+| DELETE | `/api/users/{key}/sessions` | End every session issued to a same-tenant user so far |
 | POST | `/api/users/{key}/tokens` | Create API token (plaintext returned once) |
 | GET | `/api/users/{key}/tokens` | List tokens (names only, never hashes) |
 | DELETE | `/api/users/{key}/tokens/{token_key}` | Revoke token |

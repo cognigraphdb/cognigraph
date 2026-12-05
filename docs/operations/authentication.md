@@ -15,6 +15,32 @@ TOKEN=$(curl -s -X POST :3000/api/auth/login \
 curl -H "Authorization: Bearer $TOKEN" ':3000/api/documents?collection=docs'
 ```
 
+### Passwords and sessions
+
+A JWT session is checked against the stored user on every request. Each user
+has a session epoch that every session carries; changing the password or
+revoking sessions moves the epoch on, and sessions issued before that are
+refused with 401. API tokens are separate credentials: a password change or a
+session revoke leaves them working, and they are revoked one by one.
+
+| Who | Change | How |
+|---|---|---|
+| Any user | Own password | `POST /api/auth/password` with `current_password` and `new_password` |
+| Any user | Sign out everywhere | `DELETE /api/auth/sessions` |
+| Tenant Admin | Reset a user's password in the tenant | `POST /api/users/{key}/password` with `password`, or `cognigraph user password KEY` (password from `COGNIGRAPH_PASSWORD` or stdin) |
+| Tenant Admin | End a user's sessions | `DELETE /api/users/{key}/sessions`, or `cognigraph user revoke-sessions KEY` |
+| Operator | `admin` or `host-admin` password | Change `COGNIGRAPH_ADMIN_PASSWORD` or `COGNIGRAPH_HOST_ADMIN_PASSWORD` and restart |
+
+While a bootstrap variable is set it owns that account's password. At start-up
+a value that no longer matches the stored password is applied, the account's
+sessions are revoked and the log says so, naming the variable. The API refuses
+to change that password with 403 and names the variable to change instead.
+Unset the variable to manage the account's password through the API; the last
+applied password stays. Changing `COGNIGRAPH_HOST_ADMIN_PASSWORD` and
+restarting is the host-level reset for a lost `host-admin` password. An
+`admin` account that exists with another role or in another tenant is left as
+it is.
+
 `GET /api/auth/session` reports the verified user, granted scopes (kebab-case
 wire names), server edition and `auth_enabled`. Every valid role can inspect
 its own identity without obtaining data or tenant-admin authority. The endpoint

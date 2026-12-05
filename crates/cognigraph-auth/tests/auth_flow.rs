@@ -8,9 +8,13 @@ use cognigraph_native::NativeBackend;
 async fn full_auth_lifecycle() {
     let backend = Arc::new(NativeBackend::new());
     let auth = AuthProvider::new(backend).await.unwrap();
-    auth.bootstrap_admin("s3cret").await.unwrap();
-    // Bootstrap is idempotent.
-    auth.bootstrap_admin("other").await.unwrap();
+    auth.bootstrap_admin("s3cret", "COGNIGRAPH_ADMIN_PASSWORD")
+        .await
+        .unwrap();
+    // Bootstrap with the same password is idempotent.
+    auth.bootstrap_admin("s3cret", "COGNIGRAPH_ADMIN_PASSWORD")
+        .await
+        .unwrap();
     assert_eq!(auth.list_users().await.unwrap().len(), 1);
 
     let admin = auth.verify_password("admin", "s3cret").await.unwrap();

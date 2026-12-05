@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.99 - 2026-12-05
+
+- Security: passwords can now be changed. `POST /api/auth/password` changes your own (the current password is required); `POST /api/users/{key}/password` and `cognigraph user password KEY` let a tenant Admin reset one. API tokens keep working after a change.
+- Security: JWT sessions can be revoked. A password change, `DELETE /api/auth/sessions` (sign out everywhere) or `DELETE /api/users/{key}/sessions` (Admin, also `cognigraph user revoke-sessions KEY`) ends every session issued before it; sessions from earlier versions count as issued at the start.
+- Security: a changed `COGNIGRAPH_ADMIN_PASSWORD` or `COGNIGRAPH_HOST_ADMIN_PASSWORD` is applied at the next start and revokes that account's sessions, with a log line naming the variable; before, the old password silently kept working. While set, the variable owns the password and the API refuses to change it. Changing `COGNIGRAPH_HOST_ADMIN_PASSWORD` is the host-level reset for `host-admin`.
+
 ## v2.7.98 - 2026-12-05
 
 - Export performance: `GET /api/admin/export` streams the snapshot instead of building it whole. With a redb store it reads one read transaction, so writers no longer wait for an export, and the server holds about one 64 KiB chunk at a time instead of several copies of the database. A failure part-way ends the response early; `cognigraph export` refuses an incomplete snapshot as before.

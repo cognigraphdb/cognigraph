@@ -64,7 +64,7 @@ async fn request(
         .uri(path)
         .header("content-type", "application/json");
     if let Some(user) = user {
-        let token = cognigraph_auth::jwt::issue(user, "test-secret", 3600);
+        let token = cognigraph_auth::jwt::issue(user, 0, "test-secret", 3600);
         request = request.header("authorization", format!("Bearer {token}"));
     }
     let response = app

@@ -31,6 +31,8 @@ cognigraph query 'EXPLAIN FOR d IN notes RETURN d'    # plan + pushdown
 cognigraph doc put notes '{"_key":"n1","title":"hello"}'
 cognigraph embed notes chunks.jsonl          # server-side embed + atomic store
 cognigraph user create alice viewer          # password: COGNIGRAPH_PASSWORD or stdin
+cognigraph user password alice              # reset; ends her sessions, keeps tokens
+cognigraph user revoke-sessions alice       # sign her out everywhere
 cognigraph token issue alice --ttl-secs 7776000   # secret printed once
 cognigraph token rotate alice TOKENKEY       # same key, fresh secret
 cognigraph neuron pending                    # review queue; `neuron show KEY` = evidence inline

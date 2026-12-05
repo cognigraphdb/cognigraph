@@ -24,6 +24,8 @@ COMMANDS
   user create USERNAME ROLE   password from COGNIGRAPH_PASSWORD or stdin
   user list
   user delete KEY
+  user password KEY               reset; new password from COGNIGRAPH_PASSWORD or stdin
+  user revoke-sessions KEY        end the user's sign-in sessions (API tokens stay)
   token issue USERKEY [--ttl-secs N]   secret printed once (0 = non-expiring)
   token list USERKEY
   token revoke USERKEY TOKENKEY

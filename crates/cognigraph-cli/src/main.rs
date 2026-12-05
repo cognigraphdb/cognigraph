@@ -225,6 +225,18 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             let key = resolve_user_key(api, &key)?;
             Ok(Some(api.delete(&format!("/users/{key}"))?))
         }
+        Command::UserPassword { key } => {
+            let key = resolve_user_key(api, &key)?;
+            let password = read_password()?;
+            Ok(Some(api.post(
+                &format!("/users/{key}/password"),
+                &json!({ "password": password }),
+            )?))
+        }
+        Command::UserRevokeSessions { key } => {
+            let key = resolve_user_key(api, &key)?;
+            Ok(Some(api.delete(&format!("/users/{key}/sessions"))?))
+        }
         Command::TokenIssue { user, ttl_secs } => {
             let key = resolve_user_key(api, &user)?;
             let mut body = json!({});

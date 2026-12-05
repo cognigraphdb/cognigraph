@@ -52,7 +52,7 @@ impl Fixture {
                 .create_user_in(name, "password", role, tenant)
                 .await
                 .unwrap();
-            tokens.push(cognigraph_auth::jwt::issue(&user, "test-secret", 3600));
+            tokens.push(cognigraph_auth::jwt::issue(&user, 0, "test-secret", 3600));
         }
         let registry = Arc::new(TenantRegistry::new(
             Box::new(|_| Ok(Arc::new(NativeBackend::new()) as Arc<dyn GraphBackend>)),
