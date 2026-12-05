@@ -17,7 +17,7 @@ use crate::text_index::TextIndex;
 
 use super::NativeState;
 use super::helpers::{collection, confidence, cosine_from_values, full_vertex_doc, next_vertex};
-use super::{NativeBackend, QuantizedEntry, VectorMode, quantize};
+use super::{NativeBackend, VectorMode, quantize};
 
 impl NativeBackend {
     pub(super) fn traverse_impl(
@@ -133,36 +133,41 @@ impl NativeBackend {
             return Ok(Vec::new());
         }
         let (q_values, q_scale, _) = quantize(query_vector);
-        let mut candidates: Vec<(f64, &QuantizedEntry)> = index
-            .entries
-            .par_iter()
-            .filter(|entry| {
-                entry.values.len() == query_vector.len()
-                    && opts
-                        .model_name
-                        .as_ref()
-                        .is_none_or(|model| entry.model.as_deref() == Some(model.as_str()))
-                    && entry.norm > 0.0
-            })
-            .map(|entry| {
-                let dot: i64 = q_values
-                    .iter()
-                    .zip(&entry.values)
-                    .map(|(a, b)| i64::from(*a) * i64::from(*b))
-                    .sum();
-                let approx = dot as f64 * q_scale * entry.scale / (query_norm * entry.norm);
-                (approx, entry)
-            })
-            .collect();
-        candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
-        candidates.truncate(opts.limit.saturating_mul(4).max(32));
+        // Only the best candidates are kept, by (score, entry position), the
+        // order a stable full sort of the scan used to give.
+        let candidates = crate::topk::best(
+            index
+                .entries
+                .par_iter()
+                .enumerate()
+                .with_min_len(crate::topk::split_len(index.entries.len()))
+                .filter(|(_, entry)| {
+                    entry.values.len() == query_vector.len()
+                        && opts
+                            .model_name
+                            .as_ref()
+                            .is_none_or(|model| entry.model.as_deref() == Some(model.as_str()))
+                        && entry.norm > 0.0
+                })
+                .map(|(position, entry)| {
+                    let dot: i64 = q_values
+                        .iter()
+                        .zip(&entry.values)
+                        .map(|(a, b)| i64::from(*a) * i64::from(*b))
+                        .sum();
+                    let approx = dot as f64 * q_scale * entry.scale / (query_norm * entry.norm);
+                    (approx, position)
+                }),
+            opts.limit.saturating_mul(4).max(32),
+            |a, b| crate::topk::score_descending(a.0, b.0).then(a.1.cmp(&b.1)),
+        );
 
         // Stage 2: exact f64 re-rank of the candidates; thresholds and
         // returned scores use exact cosine only.
         let mut scored: Vec<(f64, &Value)> = candidates
             .into_iter()
-            .filter_map(|(_, entry)| {
-                let doc = docs.get(&entry.key)?;
+            .filter_map(|(_, position)| {
+                let doc = docs.get(&index.entries[position].key)?;
                 let values = doc.get("embedding")?.as_array()?;
                 let score = cosine_from_values(query_vector, values)?;
                 opts.threshold

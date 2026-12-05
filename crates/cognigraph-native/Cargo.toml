@@ -61,3 +61,7 @@ harness = false
 [[bench]]
 name = "mutation_costs"
 harness = false
+
+[[bench]]
+name = "vector_candidates"
+harness = false

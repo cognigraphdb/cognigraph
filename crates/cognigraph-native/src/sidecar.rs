@@ -236,8 +236,14 @@ impl VectorSidecar {
             Ok(delta) => delta,
             Err(_) => return Vec::new(),
         };
-        let mut candidates = self.scan_base(query, query_norm, &delta, model);
-        // Delta entries (small) scanned serially.
+        // Keys are copied for the kept base candidates only.
+        let mut candidates: Vec<(f64, String)> = self
+            .scan_base(query, query_norm, &delta, model, take)
+            .into_iter()
+            .map(|(score, slot)| (score, self.keys[slot].clone()))
+            .collect();
+        // Delta entries (small) scanned serially. The best `take` of base
+        // and delta together are among the base's best `take` and the delta.
         let max_abs = query.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         let q_scale = if max_abs == 0.0 { 1.0 } else { max_abs / 127.0 };
         let q_values: Vec<i8> = query
@@ -262,22 +268,22 @@ impl VectorSidecar {
                 key.clone(),
             ));
         }
-        candidates.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.1.cmp(&b.1))
-        });
+        candidates
+            .sort_by(|a, b| crate::topk::score_descending(a.0, b.0).then_with(|| a.1.cmp(&b.1)));
         candidates.truncate(take);
         candidates
     }
 
+    /// The best `take` base slots as (approx_score, slot), best first, ties
+    /// broken by key.
     fn scan_base(
         &self,
         query: &[f64],
         query_norm: f64,
         delta: &HashMap<String, Option<DeltaSlot>>,
         model: Option<&str>,
-    ) -> Vec<(f64, String)> {
+        take: usize,
+    ) -> Vec<(f64, usize)> {
         let max_abs = query.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         let q_scale = if max_abs == 0.0 { 1.0 } else { max_abs / 127.0 };
         let q_values: Vec<i8> = query
@@ -286,8 +292,9 @@ impl VectorSidecar {
             .collect();
         let record = slot_len(self.dim);
         let model_id = model.and_then(|model| self.models.get(model));
-        (0..self.keys.len())
+        let scored = (0..self.keys.len())
             .into_par_iter()
+            .with_min_len(crate::topk::split_len(self.keys.len()))
             .filter_map(|slot| {
                 if delta.contains_key(&self.keys[slot]) {
                     return None; // shadowed by an incremental write
@@ -307,12 +314,12 @@ impl VectorSidecar {
                     .zip(&bytes[8..])
                     .map(|(a, b)| i64::from(*a) * i64::from(*b as i8))
                     .sum();
-                Some((
-                    dot as f64 * q_scale * scale / (query_norm * norm),
-                    self.keys[slot].clone(),
-                ))
-            })
-            .collect()
+                Some((dot as f64 * q_scale * scale / (query_norm * norm), slot))
+            });
+        crate::topk::best(scored, take, |a, b| {
+            crate::topk::score_descending(a.0, b.0)
+                .then_with(|| self.keys[a.1].cmp(&self.keys[b.1]))
+        })
     }
 }
 

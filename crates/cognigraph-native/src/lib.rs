@@ -8,6 +8,7 @@ mod storage;
 mod storage_export;
 mod storage_indexes;
 mod text_index;
+mod topk;
 
 pub use memory::{NativeBackend, StorageMode, VectorMode};
 pub use storage::MAX_DOCUMENT_DEPTH;

@@ -117,18 +117,19 @@ impl NativeBackend {
             let mut scored: Vec<(f64, Value)> = candidates
                 .into_iter()
                 .filter_map(|(_, key)| {
-                    let doc = self.fetch_paged(collection_name, &key).ok().flatten()?;
+                    // One read: the stored row gives the exact vector, and
+                    // the returned document is that row without it.
+                    let row = self.fetch_paged_row(collection_name, &key).ok().flatten()?;
                     if !opts.model_name.as_ref().is_none_or(|model| {
-                        doc.get("model_name").and_then(Value::as_str) == Some(model.as_str())
+                        row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
                     }) {
                         return None;
                     }
-                    let truth = store.get_document_raw(collection_name, &key).ok()??;
-                    let values = truth.get("embedding")?.as_array()?.to_vec();
-                    let score = cosine_from_values(query_vector, &values)?;
+                    let score =
+                        cosine_from_values(query_vector, row.get("embedding")?.as_array()?)?;
                     opts.threshold
                         .is_none_or(|t| score >= t)
-                        .then_some((score, doc))
+                        .then(|| (score, self.strip_embedding_if_sidecar(row)))
                 })
                 .collect();
             scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
@@ -154,8 +155,7 @@ impl NativeBackend {
                     return None;
                 }
                 let truth = store.get_document_raw(collection_name, &key).ok()??;
-                let values = truth.get("embedding")?.as_array()?.to_vec();
-                let score = cosine_from_values(query_vector, &values)?;
+                let score = cosine_from_values(query_vector, truth.get("embedding")?.as_array()?)?;
                 opts.threshold
                     .is_none_or(|t| score >= t)
                     .then_some((score, doc))
@@ -215,3 +215,7 @@ impl NativeBackend {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "vector_rerank_tests.rs"]
+mod rerank_tests;
