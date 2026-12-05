@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.114 - 2026-12-06
+
+- The console renders at most the first 1,000 lines of a JSON result. A longer result says how many lines are not shown and offers **Download full JSON** for the whole response, so a large query no longer freezes the tab while it mounts. A result on screen is no longer formatted and rendered again on every 15 s health or session check, which made the page stutter while a large result stayed open. The document inspector's JSON tab shows a stored embedding as its length instead of one number per line; editing still opens the full document.
+
 ## v2.7.113 - 2026-12-06
 
 - `cognigraph embed` now reads a JSONL file one line at a time and sends it in requests of at most 1 MiB and 1,000 items (`--request-bytes`, `--request-items`). Files larger than the embed route's 2 MiB body limit are therefore stored instead of being refused with 413. Each line is checked before anything is sent. Each request is stored on its own, so a run that fails partway reports which lines are already stored and the `--start-line` to resume from. An empty file now succeeds without contacting the server. Giving `--text-field` or `--batch-size` twice is now an error.

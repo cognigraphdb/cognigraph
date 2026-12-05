@@ -95,6 +95,38 @@
   color: #33403e;
   white-space: pre-wrap;
 }
+
+/* Shown under a result cut at the console's line budget. */
+.json-budget {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 24px 16px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.json-budget-download {
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent-dark);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.json-budget-download:hover,
+.json-budget-download:focus-visible {
+  border-color: var(--accent);
+}
 .json-key {
   color: #bd334a;
 }
