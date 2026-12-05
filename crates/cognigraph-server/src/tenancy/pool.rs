@@ -30,16 +30,23 @@ impl Default for PoolLimits {
     }
 }
 
-/// An open store and when it was last handed out (milliseconds since the
-/// registry was created).
+/// An open store, when it was last handed out (milliseconds since the
+/// registry was created, for the idle timeout) and the sequence number of
+/// that use (for eviction order, which a millisecond clock cannot settle).
 pub(super) struct OpenStore {
     pub(super) store: Arc<dyn GraphBackend>,
     last_used: AtomicU64,
+    last_use: AtomicU64,
 }
 
 impl OpenStore {
     fn unreferenced(&self) -> bool {
         Arc::strong_count(&self.store) == 1
+    }
+
+    fn touch(&self, now_ms: u64, sequence: u64) {
+        self.last_used.store(now_ms, Ordering::Relaxed);
+        self.last_use.fetch_max(sequence, Ordering::Relaxed);
     }
 }
 
@@ -56,21 +63,25 @@ impl TenantRegistry {
         self.started.elapsed().as_millis() as u64
     }
 
+    fn next_use(&self) -> u64 {
+        self.uses.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     pub fn store(&self, tenant: &str) -> Result<Arc<dyn GraphBackend>> {
         if let Some(open) = self.stores.read().expect("registry lock").get(tenant) {
-            open.last_used.store(self.now_ms(), Ordering::Relaxed);
+            open.touch(self.now_ms(), self.next_use());
             return Ok(open.store.clone());
         }
         let mut stores = self.stores.write().expect("registry lock");
         if let Some(open) = stores.get(tenant) {
-            open.last_used.store(self.now_ms(), Ordering::Relaxed);
+            open.touch(self.now_ms(), self.next_use());
             return Ok(open.store.clone());
         }
         while stores.len() >= self.limits.max_open {
             let oldest = stores
                 .iter()
                 .filter(|(_, open)| open.unreferenced())
-                .min_by_key(|(_, open)| open.last_used.load(Ordering::Relaxed))
+                .min_by_key(|(_, open)| open.last_use.load(Ordering::Relaxed))
                 .map(|(name, _)| name.clone());
             let Some(oldest) = oldest else {
                 return Err(CogniGraphError::CapacityExceeded(format!(
@@ -87,6 +98,7 @@ impl TenantRegistry {
             OpenStore {
                 store: store.clone(),
                 last_used: AtomicU64::new(self.now_ms()),
+                last_use: AtomicU64::new(self.next_use()),
             },
         );
         Ok(store)

@@ -68,6 +68,8 @@ pub struct TenantRegistry {
     stores: RwLock<HashMap<String, pool::OpenStore>>,
     limits: PoolLimits,
     started: std::time::Instant,
+    /// Counts store uses; orders eviction.
+    uses: std::sync::atomic::AtomicU64,
     caches: RwLock<HashMap<String, Arc<InMemoryCache>>>,
     cache_config: Option<CacheConfig>,
     /// Where the per-tenant files live; `None` = in-memory factories
@@ -83,6 +85,7 @@ impl TenantRegistry {
             stores: RwLock::new(HashMap::new()),
             limits: PoolLimits::default(),
             started: pool::new_clock(),
+            uses: std::sync::atomic::AtomicU64::new(0),
             caches: RwLock::new(HashMap::new()),
             cache_config,
             data_dir: None,
