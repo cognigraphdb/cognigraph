@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+use lru::LruCache;
 
 use cognigraph_core::{Direction, Result, SearchHit, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
@@ -8,71 +11,89 @@ use crate::text_index::TextIndex;
 use super::helpers::{confidence, next_vertex};
 use super::{NativeBackend, VectorMode};
 
-/// Bytes-bounded LRU cache for paged mode.
+/// Bytes-bounded LRU cache for paged mode. Recency is kept by `LruCache`, so
+/// a hit, an overwrite and a removal cost the same however many documents
+/// are cached; entries are shared, so a hit's copy is made by the caller,
+/// outside the cache's mutex.
 pub(super) struct DocCache {
-    map: HashMap<(String, String), (Value, usize)>,
-    order: VecDeque<(String, String)>,
+    entries: LruCache<String, (Arc<Value>, usize)>,
     bytes: usize,
     cap: usize,
+}
+
+/// `{collection}\0{key}`: the store's own composite key, so names cannot
+/// collide.
+fn entry_key(collection: &str, key: &str) -> String {
+    let mut entry = String::with_capacity(collection.len() + key.len() + 1);
+    entry.push_str(collection);
+    entry.push('\0');
+    entry.push_str(key);
+    entry
 }
 
 impl DocCache {
     pub(super) fn new(cap: usize) -> Self {
         Self {
-            map: HashMap::new(),
-            order: VecDeque::new(),
+            entries: LruCache::unbounded(),
             bytes: 0,
             cap,
         }
     }
 
-    fn get(&mut self, collection: &str, key: &str) -> Option<Value> {
-        let entry = (collection.to_string(), key.to_string());
-        let value = self.map.get(&entry)?.0.clone();
-        // Move to back (recently used).
-        if let Some(position) = self.order.iter().position(|e| *e == entry) {
-            self.order.remove(position);
-            self.order.push_back(entry);
-        }
-        Some(value)
+    fn get(&mut self, collection: &str, key: &str) -> Option<Arc<Value>> {
+        self.entries
+            .get(entry_key(collection, key).as_str())
+            .map(|(value, _)| Arc::clone(value))
     }
 
+    /// Insert or overwrite as the most recently used entry, then evict the
+    /// least recently used until the cache fits. An entry larger than the
+    /// whole cache is not kept and evicts nothing.
     fn put(&mut self, collection: &str, key: &str, value: Value, size: usize) {
-        let entry = (collection.to_string(), key.to_string());
         self.remove(collection, key);
-        self.map.insert(entry.clone(), (value, size));
-        self.order.push_back(entry);
+        if size > self.cap {
+            return;
+        }
+        self.entries
+            .put(entry_key(collection, key), (Arc::new(value), size));
         self.bytes += size;
         while self.bytes > self.cap {
-            let Some(oldest) = self.order.pop_front() else {
+            let Some((_, (_, size))) = self.entries.pop_lru() else {
                 break;
             };
-            if let Some((_, size)) = self.map.remove(&oldest) {
+            self.bytes -= size;
+        }
+    }
+
+    fn remove(&mut self, collection: &str, key: &str) {
+        if let Some((_, size)) = self.entries.pop(entry_key(collection, key).as_str()) {
+            self.bytes -= size;
+        }
+    }
+
+    fn remove_collection(&mut self, collection: &str) {
+        let prefix = entry_key(collection, "");
+        let doomed: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(entry, _)| entry.starts_with(&prefix))
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        for entry in doomed {
+            if let Some((_, size)) = self.entries.pop(entry.as_str()) {
                 self.bytes -= size;
             }
         }
     }
 
-    fn remove(&mut self, collection: &str, key: &str) {
-        let entry = (collection.to_string(), key.to_string());
-        if let Some((_, size)) = self.map.remove(&entry) {
-            self.bytes -= size;
-            if let Some(position) = self.order.iter().position(|e| *e == entry) {
-                self.order.remove(position);
-            }
-        }
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        self.bytes
     }
 
-    fn remove_collection(&mut self, collection: &str) {
-        self.map.retain(|(name, _), (_, size)| {
-            if name == collection {
-                self.bytes -= *size;
-                false
-            } else {
-                true
-            }
-        });
-        self.order.retain(|(name, _)| name != collection);
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -202,11 +223,14 @@ impl NativeBackend {
         {
             return Ok(None);
         }
-        if let Some(cache) = &self.doc_cache
-            && let Ok(mut cache) = cache.lock()
-            && let Some(doc) = cache.get(collection_name, key)
-        {
-            return Ok(Some(doc));
+        // The hit is a shared entry; its copy is made after the cache's
+        // mutex is released.
+        let hit = self
+            .doc_cache
+            .as_ref()
+            .and_then(|cache| cache.lock().ok()?.get(collection_name, key));
+        if let Some(doc) = hit {
+            return Ok(Some((*doc).clone()));
         }
         let Some(doc) = self
             .require_store()?
@@ -217,11 +241,11 @@ impl NativeBackend {
         let doc = self.strip_embedding_if_sidecar(doc);
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::ReadFill);
-        let size = doc.to_string().len();
-        if let Some(cache) = &self.doc_cache
-            && let Ok(mut cache) = cache.lock()
-        {
-            cache.put(collection_name, key, doc.clone(), size);
+        if let Some(cache) = &self.doc_cache {
+            let (entry, size) = (doc.clone(), doc.to_string().len());
+            if let Ok(mut cache) = cache.lock() {
+                cache.put(collection_name, key, entry, size);
+            }
         }
         Ok(Some(doc))
     }
@@ -229,11 +253,11 @@ impl NativeBackend {
     pub(super) fn cache_put(&self, collection_name: &str, key: &str, doc: &Value) {
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::WritePublication);
-        if let Some(cache) = &self.doc_cache
-            && let Ok(mut cache) = cache.lock()
-        {
-            let size = doc.to_string().len();
-            cache.put(collection_name, key, doc.clone(), size);
+        if let Some(cache) = &self.doc_cache {
+            let (entry, size) = (doc.clone(), doc.to_string().len());
+            if let Ok(mut cache) = cache.lock() {
+                cache.put(collection_name, key, entry, size);
+            }
         }
     }
 
@@ -267,26 +291,5 @@ impl NativeBackend {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::DocCache;
-    use serde_json::json;
-
-    #[test]
-    fn collection_purge_preserves_other_entries_and_lru_accounting() {
-        let mut cache = DocCache::new(30);
-        cache.put("drop", "a", json!(1), 10);
-        cache.put("keep", "a", json!(2), 10);
-        cache.put("drop", "b", json!(3), 10);
-        cache.remove_collection("drop");
-        cache.remove_collection("drop");
-        assert_eq!(cache.bytes, 10);
-        assert_eq!(cache.order.len(), 1);
-        assert_eq!(cache.map.len(), 1);
-        assert_eq!(cache.get("keep", "a"), Some(json!(2)));
-        assert_eq!(cache.get("drop", "a"), None);
-        cache.put("new", "b", json!(4), 25);
-        assert_eq!(cache.bytes, 25);
-        assert_eq!(cache.get("keep", "a"), None);
-        assert_eq!(cache.get("new", "b"), Some(json!(4)));
-    }
-}
+#[path = "paged_cache_tests.rs"]
+mod cache_tests;
