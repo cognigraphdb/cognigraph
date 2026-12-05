@@ -64,9 +64,10 @@ Internal records live in the private records repository, checked out at
   registry row. Never write `docs/private/issues/CG-{number}.md` by hand or
   reuse an identifier: `python3 scripts/issue.py check` fails when a committed
   issue's original title changes, when any branch holds the same identifier
-  under another title, or when a file and its registry row disagree. Record
-  each resolution and its measured result in the ticket itself. Do not delete
-  the registry lock file.
+  under another title, or when a file and its registry row disagree. The
+  registry lists only tickets in flight: to resolve or close one, set its
+  Status, record the resolution and its measured result in the ticket itself,
+  and delete its registry row. Do not delete the registry lock file.
 - Use decision records for rationale and contract amendments, indexed in
   `docs/private/decisions/README.md` and linked from the ticket. Add a change
   record under `docs/private/changelog/` and regenerate its index with

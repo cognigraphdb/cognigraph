@@ -15,10 +15,11 @@ REGISTRY = """## Issues
 
 | Issue | Priority | Status | Finding |
 |---|---|---|---|
-| [CG-1](CG-1.md) | P2 | Resolved | Original defect |
+| [CG-1](CG-1.md) | P2 | Open | Original defect |
 
 Next available identifier: **CG-2**.
 """
+ROW = '| [CG-1](CG-1.md) | P2 | Open | Original defect |\n'
 
 
 def run(root, *args):
@@ -39,7 +40,7 @@ class IssueRegistry(unittest.TestCase):
         self.root = Path(self._tmp.name) / 'code/docs/private'
         issues = self.root / 'issues'
         issues.mkdir(parents=True)
-        (issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Resolved\n- Priority: P2\n')
+        (issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Open\n- Priority: P2\n')
         (issues / 'README.md').write_text(REGISTRY)
         for cmd in (['git', 'init', '-q'], ['git', 'config', 'user.email', 't@t'],
                     ['git', 'config', 'user.name', 't'], ['git', 'add', '-A'],
@@ -65,6 +66,70 @@ class IssueRegistry(unittest.TestCase):
         code, out, _ = run(self.root, 'check')
         self.assertEqual(code, 1)
         self.assertTrue(any('no registry row' in e for e in errors(out)))
+
+    def set_status(self, status):
+        (self.root / 'issues/CG-1.md').write_text(
+            f'# CG-1: Original defect\n\n- Status: {status}\n- Priority: P2\n')
+
+    def test_a_finished_ticket_is_flagged_until_its_row_is_removed(self):
+        registry = self.root / 'issues/README.md'
+        for status in ('Resolved', 'Closed without change'):
+            registry.write_text(REGISTRY)
+            self.set_status(status)
+            code, out, _ = run(self.root, 'check')
+            self.assertEqual(code, 1)
+            self.assertEqual(errors(out), [f'CG-1: {status} tickets are not listed in the registry; remove its row'])
+            registry.write_text(REGISTRY.replace(ROW, ''))
+            code, out, err = run(self.root, 'check')
+            self.assertEqual(code, 0, out + err)
+            report = json.loads(out)
+            self.assertEqual((report['errors'], report['issues'], report['registry_rows']), ([], 1, 0))
+            # Leaving the registry frees neither the identifier nor the title.
+            self.assertEqual(run(self.root, 'next')[1].strip(), 'CG-2')
+
+    def test_a_finished_ticket_keeps_its_committed_title_without_a_row(self):
+        self.set_status('Resolved')
+        (self.root / 'issues/README.md').write_text(REGISTRY.replace(ROW, ''))
+        subprocess.run(['git', 'commit', '-qam', 'resolve'], cwd=self.root, check=True)
+        issue = self.root / 'issues/CG-1.md'
+        issue.write_text(issue.read_text().replace('Original defect', 'Reused identity'))
+        code, out, _ = run(self.root, 'check')
+        self.assertEqual(code, 1)
+        self.assertTrue(any('title changed from the committed record' in e for e in errors(out)))
+
+    def test_tickets_still_in_flight_keep_their_rows(self):
+        registry = self.root / 'issues/README.md'
+        for status in ('In progress', 'Blocked'):
+            self.set_status(status)
+            registry.write_text(REGISTRY.replace('| Open |', f'| {status} |'))
+            code, out, err = run(self.root, 'check')
+            self.assertEqual(code, 0, out + err)
+            registry.write_text(REGISTRY.replace(ROW, ''))
+            code, out, _ = run(self.root, 'check')
+            self.assertEqual(code, 1)
+            self.assertEqual(errors(out), ['CG-1.md: no registry row in issues/README.md'])
+
+    def test_new_works_once_every_ticket_is_finished(self):
+        self.set_status('Resolved')
+        (self.root / 'issues/README.md').write_text(REGISTRY.replace(ROW, ''))
+        code, out, err = run(self.root, 'new', 'After the last fix')
+        self.assertEqual(code, 0, out + err)
+        registry = (self.root / 'issues/README.md').read_text()
+        self.assertIn('|---|---|---|---|\n| [CG-2](CG-2.md) | P2 | Open | After the last fix |\n\nNext', registry)
+        self.assertIn('Next available identifier: **CG-3**.', registry)
+        code, out, err = run(self.root, 'check')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(errors(out), [])
+
+    def test_a_registry_without_a_table_is_refused_not_corrupted(self):
+        registry = self.root / 'issues/README.md'
+        text = 'Next available identifier: **CG-2**.\n'
+        registry.write_text(text)
+        code, out, err = run(self.root, 'new', 'Nowhere to go')
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('table', err)
+        self.assertEqual(registry.read_text(), text)
+        self.assertFalse((self.root / 'issues/CG-2.md').exists())
 
     def test_next_honours_registry_counter_and_untracked_files(self):
         readme = self.root / 'issues/README.md'
@@ -105,7 +170,7 @@ class IssueRegistry(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('title changed from the committed record', out)
         issue.unlink()
-        registry.write_text(REGISTRY.replace('| [CG-1](CG-1.md) | P2 | Resolved | Original defect |\n', '').replace('**CG-2**', '**CG-1**'))
+        registry.write_text(REGISTRY.replace(ROW, '').replace('**CG-2**', '**CG-1**'))
         subprocess.run(['git', 'add', '-A'], cwd=self.root, check=True)
         subprocess.run(['git', 'commit', '-qm', 'delete'], cwd=self.root, check=True)
         self.assertEqual(run(self.root, 'check')[0], 1)
@@ -168,7 +233,7 @@ class IssueRegistry(unittest.TestCase):
             checkout = Path(folder) / 'code'
             issues = checkout / 'docs/private/issues'
             issues.mkdir(parents=True)
-            (issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Resolved\n- Priority: P2\n')
+            (issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Open\n- Priority: P2\n')
             (issues / 'README.md').write_text(REGISTRY)
             (checkout / '.gitignore').write_text('/docs/private/\n')
             subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True, capture_output=True)
@@ -183,18 +248,18 @@ class IssueRegistry(unittest.TestCase):
             records = Path(folder) / 'code/docs/private'
             (records / 'issues').mkdir(parents=True)
             (records / 'issues/README.md').write_text(REGISTRY.replace(
-                '| [CG-1](CG-1.md) | P2 | Resolved | Original defect |\n', '').replace('CG-2', 'CG-1'))
+                '| [CG-1](CG-1.md) | P2 | Open | Original defect |\n', '').replace('CG-2', 'CG-1'))
             subprocess.run(['git', 'init', '-q'], cwd=records, check=True, capture_output=True)
             code, out, err = run(records, 'check')
             self.assertEqual(code, 0, out + err)
-            code, out, err = run(records, 'new', 'First finding')
-            # The registry needs one row to append after; an empty table is refused, not corrupted.
-            self.assertNotEqual(code, 0, out)
-            (records / 'issues/README.md').write_text(REGISTRY)
-            (records / 'issues/CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Resolved\n- Priority: P2\n')
-            code, out, err = run(records, 'new', 'Second finding')
-            self.assertEqual(code, 0, out + err)
-            self.assertIn('created docs/private/issues/CG-2.md', out)
+            # An empty table takes its first row under the header.
+            for n, title in ((1, 'First finding'), (2, 'Second finding')):
+                code, out, err = run(records, 'new', title)
+                self.assertEqual(code, 0, out + err)
+                self.assertIn(f'created docs/private/issues/CG-{n}.md', out)
+            self.assertIn('|---|---|---|---|\n| [CG-1](CG-1.md) | P2 | Open | First finding |\n'
+                          '| [CG-2](CG-2.md) | P2 | Open | Second finding |\n\nNext',
+                          (records / 'issues/README.md').read_text())
             code, out, err = run(records, 'check')
             self.assertEqual(code, 0, out + err)
             self.assertEqual(json.loads(out)['issues'], 2)

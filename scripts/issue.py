@@ -16,6 +16,10 @@ and the registry's "Next available identifier"), creates the file with O_EXCL
 so an existing file is never overwritten, appends the registry row and bumps
 the counter in one step.
 
+The registry lists the tickets still in flight (Open, In progress, Blocked).
+A Resolved or Closed ticket keeps its record in its own file and leaves the
+table: resolving one means setting its status and deleting its row.
+
 An identifier that only an unmerged branch holds is reserved here first:
 `new` copies that ticket's original record and row into this branch, so the
 registry stays contiguous and the two branches agree when they meet. When the
@@ -28,8 +32,9 @@ the checkout is behind and `new` refuses until it is brought up to date
 
 `check` fails when an issue file's title differs from the committed one
 (an identity was reused), when any branch holds the same identifier under
-another title, when a file and its registry row disagree, when a row or file
-is missing, when identifiers are not contiguous, or when the counter is stale.
+another title, when a file and its registry row disagree, when a ticket in
+flight has no row or a finished one still has one, when a row has no file,
+when identifiers are not contiguous, or when the counter is stale.
 """
 from __future__ import annotations
 
@@ -56,6 +61,9 @@ NEXT_RE = re.compile(r"^Next available identifier: \*\*CG-(\d+)\*\*\.\s*$", re.M
 STATUS_RE = re.compile(r"^- Status: (.+?)\s*$", re.M)
 PRIORITY_RE = re.compile(r"^- Priority: (P[0-3])\s*$", re.M)
 STATUSES = {"Open", "In progress", "Blocked", "Resolved", "Closed without change"}
+# Finished tickets keep their file but leave the registry table.
+FINISHED = {"Resolved", "Closed without change"}
+SEPARATOR_RE = re.compile(r"^\|(?:-+\|){4}\s*$")
 # Where an identifier can be held: this checkout (also when detached, as in
 # CI) and every local and remote-tracking branch.
 ALL_BRANCHES = ("HEAD", "--branches", "--remotes")
@@ -220,7 +228,8 @@ def reservations() -> list[tuple[int, str, str, str]]:
             raise SystemExit(
                 f"CG-{n} on {branches_holding(commit)} is not a well-formed issue record; "
                 "it cannot be reserved here")
-        row = f"| [CG-{n}](CG-{n}.md) | {priority.group(1)} | {status.group(1)} | {title} |\n"
+        row = "" if status.group(1) in FINISHED else \
+            f"| [CG-{n}](CG-{n}.md) | {priority.group(1)} | {status.group(1)} | {title} |\n"
         found.append((n, body, row, branches_holding(commit)))
     return found
 
@@ -258,7 +267,10 @@ def cmd_check(_: argparse.Namespace) -> int:
         errors.extend(errs)
         if fid is not None and fid != n:
             errors.append(f"{path.name}: heading says CG-{fid}")
-        if n not in rows:
+        if status in FINISHED:
+            if n in rows:
+                errors.append(f"CG-{n}: {status} tickets are not listed in the registry; remove its row")
+        elif n not in rows:
             errors.append(f"{path.name}: no registry row in issues/README.md")
         else:
             row_priority, row_status, row_title = rows[n]
@@ -332,8 +344,12 @@ def create_issue(args: argparse.Namespace) -> int:
     records = [*((number, record, record_row) for number, record, record_row, _ in reserved), (n, body, row)]
     text = registry_text()
     lines = text.splitlines(keepends=True)
-    last_row = max(i for i, line in enumerate(lines) if ROW_RE.match(line))
-    lines[last_row + 1:last_row + 1] = [record_row for _, _, record_row in records]
+    # New rows go after the last row, or under the header of an empty table.
+    anchors = [i for i, line in enumerate(lines) if ROW_RE.match(line)] or \
+        [i for i, line in enumerate(lines) if SEPARATOR_RE.match(line)]
+    if not anchors:
+        raise SystemExit("registry has no issue table to add the row to")
+    lines[anchors[-1] + 1:anchors[-1] + 1] = [record_row for _, _, record_row in records if record_row]
     text = "".join(lines)
     text = NEXT_RE.sub(f"Next available identifier: **CG-{n + 1}**.", text, count=1)
     path = ISSUES / f"CG-{n}.md"

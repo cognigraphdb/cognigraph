@@ -15,7 +15,7 @@ REGISTRY = """## Issues
 
 | Issue | Priority | Status | Finding |
 |---|---|---|---|
-| [CG-1](CG-1.md) | P2 | Resolved | Original defect |
+| [CG-1](CG-1.md) | P2 | Open | Original defect |
 
 Next available identifier: **CG-2**.
 """
@@ -39,7 +39,7 @@ class IssuesAcrossBranches(unittest.TestCase):
         self.root = Path(self._tmp.name) / 'code/docs/private'
         self.issues = self.root / 'issues'
         self.issues.mkdir(parents=True)
-        (self.issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Resolved\n- Priority: P2\n')
+        (self.issues / 'CG-1.md').write_text('# CG-1: Original defect\n\n- Status: Open\n- Priority: P2\n')
         (self.issues / 'README.md').write_text(REGISTRY)
         # As in the real repository: the allocator's lock file is not tracked.
         (self.root / '.gitignore').write_text('/issues/.registry.lock\n')
@@ -119,8 +119,8 @@ class IssuesAcrossBranches(unittest.TestCase):
         issue = self.issues / 'CG-2.md'
         original = issue.read_text()
         issue.write_text(original.replace('- Status: Open', '- Status: Resolved') + '\n## Resolution\n\nFixed.\n')
-        (self.issues / 'README.md').write_text(self.registry().replace('| P2 | Open | Found on a |',
-                                                                      '| P2 | Resolved | Found on a |'))
+        # Resolving a ticket takes it out of the registry.
+        (self.issues / 'README.md').write_text(self.registry().replace('| [CG-2](CG-2.md) | P2 | Open | Found on a |\n', ''))
         self.commit('a: resolve')
         self.assertEqual(self.check()['errors'], [])
         git(self.root, 'checkout', '-q', 'main')
@@ -139,9 +139,9 @@ class IssuesAcrossBranches(unittest.TestCase):
         git(self.root, 'checkout', '--theirs', 'issues/CG-2.md')
         git(self.root, 'checkout', '--ours', 'issues/README.md')
         self.assertEqual((self.issues / 'CG-2.md').read_text(), git(self.root, 'show', 'a:issues/CG-2.md'))
-        self.assertEqual(self.check()['errors'], ["CG-2: file status 'Resolved' but registry says 'Open'"])
-        (self.issues / 'README.md').write_text(self.registry().replace('| P2 | Open | Found on a |',
-                                                                      '| P2 | Resolved | Found on a |'))
+        self.assertEqual(self.check()['errors'],
+                         ["CG-2: Resolved tickets are not listed in the registry; remove its row"])
+        (self.issues / 'README.md').write_text(self.registry().replace('| [CG-2](CG-2.md) | P2 | Open | Found on a |\n', ''))
         self.commit('merge a')
         report = self.check()
         self.assertEqual((report['errors'], report['held_on_other_branches'], report['issues']), ([], {}, 3))
