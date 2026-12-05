@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.95 - 2026-12-05
+
+- CGQL fix: a join filter such as `FILTER b.k == (b.j == 1 ? "x" : "y")` or `FILTER b.k == FIRST([b]).k`, where the inner `FOR` variable appears on the right only inside a conditional or a field access, failed with "identifier not found" when the outer `FOR` had more than one row. It now answers.
+
 ## v2.7.94 - 2026-12-05
 
 - CGQL performance: `UNIQUE`, `INTERSECTION` and `MINUS` hash their values, so their time grows linearly with the input instead of with its square; a call on tens of thousands of values no longer holds a query past its time budget.

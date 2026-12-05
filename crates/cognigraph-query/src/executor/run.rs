@@ -806,37 +806,32 @@ fn scan_path(expr: &crate::ast::Expr, var: &str) -> Option<Vec<String>> {
     (parts.len() >= 2 && parts[0] == var).then(|| parts[1..].to_vec())
 }
 
-/// Conservative: any mention of `var` anywhere disqualifies the expression as a
-/// row-fixed key. Walking every variant would be exhaustive and brittle, so this
-/// checks the rendered form — a false positive only costs the optimization.
-fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
-    fn walk(expr: &crate::ast::Expr, var: &str, found: &mut bool) {
-        use crate::ast::Expr;
-        if *found {
-            return;
+/// Whether `expr` may read `var`. Conservative: a mention anywhere, or a
+/// subquery (which may close over anything), counts. A false positive only
+/// costs an optimization; a false negative would evaluate `expr` without
+/// `var` bound, so every variant is classified and none falls through.
+pub(super) fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
+    use crate::ast::Expr;
+    match expr {
+        Expr::Identifier(parts) => parts.first().is_some_and(|p| p == var),
+        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => false,
+        Expr::Array(items) => items.iter().any(|i| mentions_var(i, var)),
+        Expr::Object(fields) => fields.iter().any(|f| mentions_var(&f.value, var)),
+        Expr::Unary { expr, .. } => mentions_var(expr, var),
+        Expr::Binary { left, right, .. } => mentions_var(left, var) || mentions_var(right, var),
+        Expr::FunctionCall { args, .. } => args.iter().any(|a| mentions_var(a, var)),
+        Expr::Field { base, .. } => mentions_var(base, var),
+        Expr::Conditional {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            mentions_var(condition, var)
+                || mentions_var(then_branch, var)
+                || mentions_var(else_branch, var)
         }
-        match expr {
-            Expr::Identifier(parts) => {
-                if parts.first().is_some_and(|p| p == var) {
-                    *found = true;
-                }
-            }
-            Expr::Binary { left, right, .. } => {
-                walk(left, var, found);
-                walk(right, var, found);
-            }
-            Expr::Unary { expr, .. } => walk(expr, var, found),
-            Expr::FunctionCall { args, .. } => args.iter().for_each(|a| walk(a, var, found)),
-            Expr::Array(items) => items.iter().for_each(|i| walk(i, var, found)),
-            Expr::Object(fields) => fields.iter().for_each(|f| walk(&f.value, var, found)),
-            // A subquery may close over anything; never treat it as row-fixed.
-            Expr::Subquery(_) => *found = true,
-            _ => {}
-        }
+        Expr::Subquery(_) => true,
     }
-    let mut found = false;
-    walk(expr, var, &mut found);
-    found
 }
 
 /// How one `FOR` site may be expanded.
