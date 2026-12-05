@@ -1,6 +1,8 @@
 //! Edge write/read bodies for the `GraphBackend` impl — synchronous inherent
 //! methods; `backend.rs` delegates to them.
 
+use std::collections::BTreeSet;
+
 use cognigraph_core::{CogniGraphError, CollectionType, Direction, DocumentId, Result};
 use serde_json::{Value, json};
 use tracing::debug;
@@ -163,33 +165,56 @@ impl NativeBackend {
         Ok(edge)
     }
 
+    /// Edges touching `vertex_id`, in key order, answered from the adjacency
+    /// index so the cost follows the vertex's degree, not the collection's
+    /// size. Each candidate is re-checked against its stored endpoints, so a
+    /// result never depends on how current the index is.
     pub(super) fn get_edges_impl(
         &self,
         collection_name: &str,
         vertex_id: &str,
         direction: Direction,
     ) -> Result<Vec<Value>> {
+        let index = self.edge_adjacency(collection_name)?;
+        let mut keys: BTreeSet<&str> = BTreeSet::new();
+        if matches!(direction, Direction::Outbound | Direction::Any) {
+            keys.extend(
+                index
+                    .from
+                    .get(vertex_id)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            );
+        }
+        if matches!(direction, Direction::Inbound | Direction::Any) {
+            keys.extend(
+                index
+                    .to
+                    .get(vertex_id)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            );
+        }
+        let matching = |edge: &Value| edge_matches(edge, vertex_id, direction);
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
+            let mut edges = Vec::with_capacity(keys.len());
+            for key in keys {
+                if let Some(edge) = self.fetch_paged(collection_name, key)?
+                    && matching(&edge)
+                {
+                    edges.push(edge);
+                }
             }
-            drop(state);
-            return Ok(self
-                .require_store()?
-                .scan_collection(collection_name)?
-                .into_iter()
-                .map(|(_, edge)| edge)
-                .filter(|edge| edge_matches(edge, vertex_id, direction))
-                .collect());
+            return Ok(edges);
         }
         let state = self.read_state()?;
         let collection = collection(&state, collection_name)?;
-        Ok(collection
-            .values()
-            .filter(|edge| edge_matches(edge, vertex_id, direction))
+        Ok(keys
+            .into_iter()
+            .filter_map(|key| collection.get(key))
+            .filter(|edge| matching(edge))
             .cloned()
             .collect())
     }
