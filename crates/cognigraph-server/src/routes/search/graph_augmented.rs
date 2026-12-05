@@ -160,11 +160,6 @@ pub(super) async fn graph_augmented_search(
         model_name: None,
     };
 
-    let seeds = state
-        .backend
-        .vector_search(&req.collection, &query_vector, &opts)
-        .await?;
-
     let traversal_opts = TraversalOpts {
         max_depth: req.max_depth,
         min_depth: 1,
@@ -173,68 +168,83 @@ pub(super) async fn graph_augmented_search(
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
     };
+    // The seed scan, the seed lookups and one traversal per seed run
+    // together on the blocking pool.
+    let (seed_count, all_results, fact_edges, seed_ids) = {
+        let backend = state.backend.clone();
+        let collection = req.collection.clone();
+        let query_vector = query_vector.clone();
+        crate::offload::off_runtime(move || async move {
+            let seeds = backend
+                .vector_search(&collection, &query_vector, &opts)
+                .await?;
 
-    let mut all_results: HashMap<String, serde_json::Value> = HashMap::new();
-    let mut fact_edges: Vec<GraphEdge> = Vec::new();
-    let mut seed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut all_results: HashMap<String, serde_json::Value> = HashMap::new();
+            let mut fact_edges: Vec<GraphEdge> = Vec::new();
+            let mut seed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    // Every seed is entered before any traversal, so a seed that another seed
-    // also reaches keeps its own cosine score and `source: "semantic"`. Seeds
-    // arrive best first; two chunks of one source keep the better score.
-    let mut resolved_seeds: Vec<(String, f64)> = Vec::new();
-    for hit in &seeds {
-        let (Some(doc_id), document) = super::resolve_hit(&*state.backend, &hit.document).await
-        else {
-            continue;
-        };
-        if doc_id.is_empty() || all_results.contains_key(&doc_id) {
-            continue;
-        }
-        all_results.insert(
-            doc_id.clone(),
-            serde_json::json!({
-                "document_id": doc_id,
-                "score": hit.score,
-                "source": "semantic",
-                "document": document,
-            }),
-        );
-        resolved_seeds.push((doc_id, hit.score));
-    }
-
-    for (doc_id, seed_score) in &resolved_seeds {
-        let paths = match state.backend.traverse(doc_id, &traversal_opts).await {
-            Ok(paths) => paths,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    seed = %doc_id,
-                    "graph augmentation traversal failed; seed kept without expansion"
+            // Every seed is entered before any traversal, so a seed that another seed
+            // also reaches keeps its own cosine score and `source: "semantic"`. Seeds
+            // arrive best first; two chunks of one source keep the better score.
+            let mut resolved_seeds: Vec<(String, f64)> = Vec::new();
+            for hit in &seeds {
+                let (Some(doc_id), document) = super::resolve_hit(&*backend, &hit.document).await
+                else {
+                    continue;
+                };
+                if doc_id.is_empty() || all_results.contains_key(&doc_id) {
+                    continue;
+                }
+                all_results.insert(
+                    doc_id.clone(),
+                    serde_json::json!({
+                        "document_id": doc_id,
+                        "score": hit.score,
+                        "source": "semantic",
+                        "document": document,
+                    }),
                 );
-                Vec::new()
+                resolved_seeds.push((doc_id, hit.score));
             }
-        };
-        seed_ids.insert(doc_id.clone());
-        for path in paths {
-            fact_edges.extend(path.edges.iter().filter_map(GraphEdge::from_value));
-            // Traversal returns every path prefix from depth 1, so each reached
-            // vertex is the last vertex of a path of its own.
-            let Some(vertex) = path.vertices.last() else {
-                continue;
-            };
-            let vertex_id = vertex["_id"].as_str().unwrap_or_default().to_string();
-            if vertex_id.is_empty() {
-                continue;
+
+            for (doc_id, seed_score) in &resolved_seeds {
+                let paths = match backend.traverse(doc_id, &traversal_opts).await {
+                    Ok(paths) => paths,
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            seed = %doc_id,
+                            "graph augmentation traversal failed; seed kept without expansion"
+                        );
+                        Vec::new()
+                    }
+                };
+                seed_ids.insert(doc_id.clone());
+                for path in paths {
+                    fact_edges.extend(path.edges.iter().filter_map(GraphEdge::from_value));
+                    // Traversal returns every path prefix from depth 1, so each reached
+                    // vertex is the last vertex of a path of its own.
+                    let Some(vertex) = path.vertices.last() else {
+                        continue;
+                    };
+                    let vertex_id = vertex["_id"].as_str().unwrap_or_default().to_string();
+                    if vertex_id.is_empty() {
+                        continue;
+                    }
+                    merge_graph_hit(
+                        &mut all_results,
+                        vertex_id,
+                        path.score * seed_score,
+                        path.vertices.len() - 1,
+                        vertex,
+                    );
+                }
             }
-            merge_graph_hit(
-                &mut all_results,
-                vertex_id,
-                path.score * seed_score,
-                path.vertices.len() - 1,
-                vertex,
-            );
-        }
-    }
+
+            Ok((seeds.len(), all_results, fact_edges, seed_ids))
+        })
+        .await?
+    };
 
     let mut fresh_results: Vec<_> = all_results.into_values().collect();
     // Best score first; equal scores in document order, so the result does
@@ -286,7 +296,7 @@ pub(super) async fn graph_augmented_search(
     let mut response = serde_json::json!({
         "results": results,
         "count": results.len(),
-        "seeds": seeds.len(),
+        "seeds": seed_count,
         "graph_facts": graph_facts,
     });
     if let Some((cache_hit, weight)) = assisted_cache {
@@ -431,7 +441,13 @@ async fn ranked_graph_facts(
     {
         (HashMap::new(), Vec::new())
     } else {
-        let neurons = accepted_rank_hints(&*state.backend).await;
+        let backend = state.backend.clone();
+        let neurons =
+            crate::offload::off_runtime(
+                move || async move { Ok(accepted_rank_hints(&*backend).await) },
+            )
+            .await
+            .unwrap_or_default();
         let warnings =
             super::graph_warnings::inert_rank_hint_warning(&neurons, &req.edge_collection)
                 .into_iter()

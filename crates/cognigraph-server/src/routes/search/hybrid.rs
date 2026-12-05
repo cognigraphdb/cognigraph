@@ -140,18 +140,49 @@ pub(super) async fn hybrid_search(
 
     let fetch_limit = req.limit.saturating_mul(3);
 
-    // A failed text leg fails the request, as a failed vector leg does. A
-    // vector-only answer would look complete and would be stored in the
-    // result cache as the answer to this query.
-    let bm25_results: Vec<serde_json::Value> = state
-        .backend
-        .text_search(
-            &req.documents_collection,
-            &req.query,
-            &req.search_fields,
-            fetch_limit,
-        )
+    // The three scans run together on the blocking pool. A failed text leg
+    // fails the request, as a failed vector leg does. A vector-only answer
+    // would look complete and would be stored in the result cache as the
+    // answer to this query.
+    let vec_opts = VectorSearchOpts {
+        threshold: Some(req.threshold),
+        limit: fetch_limit,
+        model_name: None,
+    };
+    let (bm25_hits, vec_results, side_views) = {
+        let backend = state.backend.clone();
+        let documents = req.documents_collection.clone();
+        let embeddings = req.embeddings_collection.clone();
+        let side_views = req
+            .include_side_views
+            .then(|| req.side_views_collection.clone());
+        let query = req.query.clone();
+        let fields = req.search_fields.clone();
+        let vector = query_vector.clone();
+        crate::offload::off_runtime(move || async move {
+            let bm25 = backend
+                .text_search(&documents, &query, &fields, fetch_limit)
+                .await?;
+            let vectors = backend
+                .vector_search(&embeddings, &vector, &vec_opts)
+                .await?;
+            // Side-view leg (opt-in): generated Q&A vectors, each pointing
+            // at its source document via `document_id`. Best-effort and
+            // additive: a missing side_views collection (none generated yet)
+            // contributes nothing rather than failing the search, so the leg
+            // can be left on for collections that may or may not have
+            // side-views.
+            let side_views = match side_views {
+                Some(collection) => {
+                    Some(backend.vector_search(&collection, &vector, &vec_opts).await)
+                }
+                None => None,
+            };
+            Ok((bm25, vectors, side_views))
+        })
         .await?
+    };
+    let bm25_results: Vec<serde_json::Value> = bm25_hits
         .into_iter()
         .map(|hit| {
             serde_json::json!({
@@ -162,38 +193,15 @@ pub(super) async fn hybrid_search(
         })
         .collect();
 
-    // Vector search
-    let vec_opts = VectorSearchOpts {
-        threshold: Some(req.threshold),
-        limit: fetch_limit,
-        model_name: None,
-    };
-    let vec_results = state
-        .backend
-        .vector_search(&req.embeddings_collection, &query_vector, &vec_opts)
-        .await?;
-
-    // Side-view leg (opt-in): generated Q&A vectors, each pointing at its
-    // source document via `document_id`. Best-effort and additive — a missing
-    // side_views collection (none generated yet) contributes nothing rather than
-    // failing the search, so the leg can be left on for collections that may or
-    // may not have side-views.
     let mut side_views_skipped: Option<String> = None;
-    let side_view_results = if req.include_side_views {
-        match state
-            .backend
-            .vector_search(&req.side_views_collection, &query_vector, &vec_opts)
-            .await
-        {
-            Ok(hits) => hits,
-            Err(e) => {
-                tracing::debug!(error = %e, "hybrid search: side-view leg skipped");
-                side_views_skipped = Some(format!("skipped: {e}"));
-                Vec::new()
-            }
+    let side_view_results = match side_views {
+        Some(Ok(hits)) => hits,
+        Some(Err(e)) => {
+            tracing::debug!(error = %e, "hybrid search: side-view leg skipped");
+            side_views_skipped = Some(format!("skipped: {e}"));
+            Vec::new()
         }
-    } else {
-        Vec::new()
+        None => Vec::new(),
     };
 
     // RRF fusion

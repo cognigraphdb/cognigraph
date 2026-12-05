@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.106 - 2026-12-05
+
+- Vector, text, semantic, hybrid and graph-augmented search, `POST /api/graph/traverse`, `GET /api/graph/relationships`, `GET /api/documents` and the snapshot export now run their store work off the server's request workers, as CGQL already did. A few slow searches no longer hold up health probes and every other request, and a request past `COGNIGRAPH_REQUEST_TIMEOUT_SECS` answers 408 on time instead of when the scan ends.
+- The draft job's final grounding pass and artifact blob verification also run off the request workers; blob verification reads in 1 MiB pieces in one background task.
+
 ## v2.7.105 - 2026-12-05
 
 - Enterprise: `POST /api/construct/directed` no longer holds the server-wide promotion boundary while it waits for the model, so a slow completion stops delaying every tenant's ingestion, deployments, promotion reads, job transitions and tenant suspension. Admission is checked again before anything is written: a deployment of the space, a tenant suspension or a re-created tenant that lands during the call wins and the request writes nothing (409 or 403). A missing space is now created only after the model has answered.

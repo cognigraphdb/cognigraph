@@ -27,6 +27,7 @@ mod jobs;
 mod materialized_repairs;
 #[cfg(feature = "enterprise")]
 mod neuron_lifecycle;
+mod offload;
 #[cfg(test)]
 mod openapi_drift;
 #[cfg(feature = "enterprise")]

@@ -98,7 +98,7 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_MAX_OPEN_TENANT_STORES` | 64 | Enterprise, multi-tenant mode. Most tenant stores open at once, at least 1. A request for a tenant whose store is closed opens it, closing the least recently used store that no request is using; when every open store is in use the request answers 429 with `Retry-After`. Also divides `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` and `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` among the stores |
 | `COGNIGRAPH_TENANT_STORE_IDLE_SECS` | 300 | Enterprise, multi-tenant mode. A tenant store unused for this many seconds is closed and reopened on the next request; `0` keeps stores open until the cap needs the room |
 | `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |
-| `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it). At least 1 |
+| `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it, also while a search, traversal, listing or export is still reading the store; the read finishes on its own thread). At least 1 |
 | `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
 | `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Unset = API-only. |
 

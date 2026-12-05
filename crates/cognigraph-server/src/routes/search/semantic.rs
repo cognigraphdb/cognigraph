@@ -170,7 +170,17 @@ pub(super) async fn semantic_search(
     };
 
     // Always run the fresh search; a cache signal can only reorder its rows.
-    let mut results = fresh_rows(&*state.backend, &req.collection, &query_vector, &opts).await?;
+    let mut results = {
+        let backend = state.backend.clone();
+        let collection = req.collection.clone();
+        let vector = query_vector.clone();
+        crate::offload::off_runtime(move || async move {
+            fresh_rows(&*backend, &collection, &vector, &opts)
+                .await
+                .map_err(|error| error.0)
+        })
+        .await?
+    };
     if !req.include_embedding {
         super::drop_row_embeddings(&mut results);
     }

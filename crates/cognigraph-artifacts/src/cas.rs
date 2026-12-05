@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use cognigraph_core::CogniGraphError;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncReadExt;
 
 pub(crate) const HASH_BUFFER_BYTES: usize = 64 * 1024;
+/// Read size for one blob verification, which runs in one blocking task.
+const VERIFY_BUFFER_BYTES: usize = 1024 * 1024;
 pub(crate) const SHA256_PREFIX: &str = "sha256:";
 pub(crate) const SHA256_HEX_BYTES: usize = 64;
 
@@ -162,21 +163,53 @@ impl LocalArtifactCas {
         };
         budget.reserve(declared_byte_length)?;
 
-        let std_file = self.open_checked_blob_in_scope(
-            &budget.tenant_scope_hex,
-            digest_hex,
-            declared_byte_length,
-        )?;
-        let mut file = tokio::fs::File::from_std(std_file);
+        // The path checks, the open and the whole read are blocking
+        // filesystem calls: they run together in one blocking task.
+        let cas = self.clone();
+        let scope = budget.tenant_scope_hex.clone();
+        let digest_hex = digest_hex.to_string();
+        let blob_digest = blob_digest.to_string();
+        tokio::task::spawn_blocking(move || {
+            cas.verify_blob_blocking(
+                &scope,
+                &digest_hex,
+                &blob_digest,
+                declared_byte_length,
+                retained_capacity,
+            )
+        })
+        .await
+        .map_err(|error| {
+            CogniGraphError::BackendError(format!(
+                "artifact blob verification did not finish: {error}"
+            ))
+        })?
+    }
+
+    fn verify_blob_blocking(
+        &self,
+        tenant_scope_hex: &str,
+        digest_hex: &str,
+        blob_digest: &str,
+        declared_byte_length: u64,
+        retained_capacity: Option<usize>,
+    ) -> Result<VerifiedArtifactBlob, CogniGraphError> {
+        use std::io::Read as _;
+
+        let mut file =
+            self.open_checked_blob_in_scope(tenant_scope_hex, digest_hex, declared_byte_length)?;
         let mut hasher = Sha256::new();
-        let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
+        let mut buffer = vec![0_u8; VERIFY_BUFFER_BYTES];
         let mut seen = 0_u64;
         let mut retained = retained_capacity.map(Vec::with_capacity);
         loop {
-            let read = file
-                .read(&mut buffer)
-                .await
-                .map_err(|error| storage_error("cannot read staged artifact blob", error))?;
+            let read = match file.read(&mut buffer) {
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    return Err(storage_error("cannot read staged artifact blob", error));
+                }
+            };
             if read == 0 {
                 break;
             }
@@ -187,7 +220,7 @@ impl LocalArtifactCas {
             }
         }
         require_exact_stream(blob_digest, declared_byte_length, seen, hasher.finalize())?;
-        self.recheck_parent_chain(&budget.tenant_scope_hex, digest_hex)?;
+        self.recheck_parent_chain(tenant_scope_hex, digest_hex)?;
 
         Ok(VerifiedArtifactBlob {
             blob_digest: blob_digest.to_string(),

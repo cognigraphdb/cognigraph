@@ -222,7 +222,10 @@ async fn export_snapshot(
     use axum::response::IntoResponse as _;
 
     require_snapshot_admin(user)?;
-    let chunks = state.backend.export_snapshot_chunks().await?;
+    let backend = state.backend.clone();
+    let chunks =
+        crate::offload::off_runtime(move || async move { backend.export_snapshot_chunks().await })
+            .await?;
     let stream = futures_util::stream::unfold(Some(chunks), |chunks| async move {
         let mut chunks = chunks?;
         let (next, chunks) = tokio::task::spawn_blocking(move || (chunks.next(), chunks))
