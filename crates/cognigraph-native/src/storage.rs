@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound;
 use std::path::Path;
 
-use cognigraph_core::{CogniGraphError, CollectionType, FieldPredicate, Result};
+use cognigraph_core::{CogniGraphError, CollectionType, FieldPredicate, PredicateSet, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde_json::Value;
 use uuid::Uuid;
@@ -487,16 +487,14 @@ impl RedbStore {
         if limit == 0 {
             return Ok(rows);
         }
+        let prepared = PredicateSet::new(predicates);
         for entry in table
             .range(start.as_str()..end.as_str())
             .map_err(store_err)?
         {
             let (key, value) = entry.map_err(store_err)?;
             let document = parse_stored(key.value(), value.value())?;
-            if !predicates
-                .iter()
-                .all(|predicate| predicate.matches(&document))
-            {
+            if !prepared.matches(&document) {
                 continue;
             }
             if matched < offset {

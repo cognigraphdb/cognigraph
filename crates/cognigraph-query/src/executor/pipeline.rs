@@ -58,7 +58,7 @@ pub(super) fn apply_collect_sort_limit(
                         env.iter()
                             .collect::<std::collections::BTreeMap<_, _>>()
                             .into_iter()
-                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .map(|(k, v)| (k.clone(), Value::clone(v)))
                             .collect(),
                     ),
                 }),
@@ -105,7 +105,7 @@ pub(super) fn apply_collect_sort_limit(
             .map(|(keys, count, lists, captures)| {
                 let mut env = Env::new();
                 for (binding, key) in collect.bindings.iter().zip(keys) {
-                    env.insert(binding.name.clone(), key);
+                    env.insert(binding.name.clone(), key.into());
                 }
                 for (agg, list) in collect.aggregates.iter().zip(lists) {
                     // Aggregates are the array built-ins applied to the
@@ -113,13 +113,13 @@ pub(super) fn apply_collect_sort_limit(
                     let value = functions::lookup(&agg.function)
                         .map(|def| def.call(&[Value::Array(list)]))
                         .unwrap_or(Value::Null);
-                    env.insert(agg.name.clone(), value);
+                    env.insert(agg.name.clone(), value.into());
                 }
                 if let Some(into) = &collect.into {
-                    env.insert(into.name.clone(), Value::Array(captures));
+                    env.insert(into.name.clone(), Value::Array(captures).into());
                 }
                 if let Some(count_var) = &collect.count_into {
-                    env.insert(count_var.clone(), json!(count));
+                    env.insert(count_var.clone(), json!(count).into());
                 }
                 env
             })

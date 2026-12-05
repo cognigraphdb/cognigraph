@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.91 - 2026-12-05
+
+- CGQL memory: a `LET` bound to a subquery that does not read the row (a semi-join such as `LET allowed = (FOR …) FOR u IN users FILTER u.role IN allowed`) is held once for the query instead of being copied into every row, so it is charged once against the memory budget; such queries no longer fail with "query exceeded its memory budget" when their result fits.
+- CGQL performance: `x IN list` against a bind variable, an array of literals or such a `LET` builds a hash set once per query, both in the executor and in filters pushed to the scan, so its cost no longer grows with the list's length; the list is no longer copied per row. `REGEX_TEST` and `REGEX_REPLACE` reuse one compiled pattern across rows. Results are unchanged.
+
 ## v2.7.90 - 2026-12-05
 
 - Native read performance: an equality filter on `_key`, or on the field of a single-field unique constraint, now reads the matching document instead of scanning the collection, in every storage mode; results are unchanged, including numbers stored as integers or floats. `EXPLAIN` and `EXPLAIN ANALYZE` report the index used as `lookup` on the collection scan.

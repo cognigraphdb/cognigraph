@@ -1,5 +1,8 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
+use cognigraph_core::Membership;
 use serde_json::{Map, Value, json};
 
 use crate::ast::{BinaryOp, Expr, UnaryOp};
@@ -7,7 +10,7 @@ use crate::functions;
 
 use super::depth::check_depth;
 use super::memory::MemoryMeter;
-use super::{BindVars, Env, ExecutionError};
+use super::{BindVars, Binding, Env, ExecutionError};
 
 /// Documents `DOCUMENT()` may read.
 ///
@@ -32,6 +35,8 @@ pub(super) struct EvalCtx<'a> {
     pub documents: Option<&'a dyn DocumentSource>,
     /// The query's memory budget, when one applies.
     pub memory: Option<&'a MemoryMeter>,
+    /// `IN` lists prepared for the query, when the caller keeps them.
+    pub lists: Option<&'a ListCache>,
 }
 
 impl<'a> EvalCtx<'a> {
@@ -40,7 +45,134 @@ impl<'a> EvalCtx<'a> {
             bind_vars,
             documents: None,
             memory: None,
+            lists: None,
         }
+    }
+}
+
+/// `IN` lists that are the same for every row of a query, hashed once:
+/// a bind variable, an array of literals, or a variable holding a shared
+/// value (an uncorrelated subquery's result). Keyed by the address of the
+/// list expression, which lives as long as the query's plan.
+#[derive(Default)]
+pub(super) struct ListCache {
+    lists: Mutex<HashMap<usize, CachedList>>,
+}
+
+struct CachedList {
+    set: Arc<Membership>,
+    /// The shared value the set was built from; a later run of the
+    /// subquery binds a new one, and the set is rebuilt for it.
+    from: Option<Arc<Value>>,
+}
+
+static NULL: Value = Value::Null;
+
+fn is_literal(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null
+    )
+}
+
+/// The prepared set for `list`, if it is one the query can keep.
+fn cached_list(
+    cache: &ListCache,
+    list: &Expr,
+    env: &Env,
+    ctx: &EvalCtx<'_>,
+) -> Result<Option<Arc<Membership>>, ExecutionError> {
+    let shared = match list {
+        Expr::BindVar(_) => None,
+        Expr::Array(items) if items.iter().all(is_literal) => None,
+        Expr::Identifier(parts) if parts.len() == 1 => match env.get(&parts[0]) {
+            Some(Binding::Shared(value)) => Some(value),
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let key = list as *const Expr as usize;
+    let Ok(mut lists) = cache.lists.lock() else {
+        return Ok(None);
+    };
+    if let Some(found) = lists.get(&key) {
+        let current = match (&found.from, shared) {
+            (None, None) => true,
+            (Some(from), Some(value)) => Arc::ptr_eq(from, value),
+            _ => false,
+        };
+        if current {
+            return Ok(Some(found.set.clone()));
+        }
+    }
+    let set = match list {
+        Expr::BindVar(name) => {
+            let value = ctx
+                .bind_vars
+                .get(name)
+                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            check_depth(value)?;
+            membership_of(value)
+        }
+        Expr::Array(items) => {
+            let values = items
+                .iter()
+                .map(|item| eval_node(item, env, ctx))
+                .collect::<Result<Vec<_>, _>>()?;
+            Membership::new(&values)
+        }
+        _ => membership_of(shared.map_or(&NULL, |value| value.as_ref())),
+    };
+    let set = Arc::new(set);
+    lists.insert(
+        key,
+        CachedList {
+            set: set.clone(),
+            from: shared.cloned(),
+        },
+    );
+    Ok(Some(set))
+}
+
+/// A non-array list contains nothing.
+fn membership_of(value: &Value) -> Membership {
+    match value {
+        Value::Array(items) => Membership::new(items),
+        _ => Membership::default(),
+    }
+}
+
+/// `needle IN list`, reading the list in place rather than copying it.
+fn eval_in(
+    needle: &Value,
+    list: &Expr,
+    env: &Env,
+    ctx: &EvalCtx<'_>,
+) -> Result<bool, ExecutionError> {
+    if let Some(cache) = ctx.lists
+        && let Some(set) = cached_list(cache, list, env, ctx)?
+    {
+        return Ok(set.contains(needle));
+    }
+    let contains = |value: &Value| match value {
+        Value::Array(items) => items.iter().any(|item| values_equal(item, needle)),
+        _ => false,
+    };
+    match list {
+        Expr::BindVar(name) => {
+            let value = ctx
+                .bind_vars
+                .get(name)
+                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            check_depth(value)?;
+            Ok(contains(value))
+        }
+        Expr::Identifier(parts) => {
+            let value = identifier_ref(parts, env)?;
+            check_depth(value)?;
+            Ok(contains(value))
+        }
+        _ => Ok(contains(&eval_node(list, env, ctx)?)),
     }
 }
 
@@ -144,13 +276,10 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
     }
 }
 
-fn eval_identifier(
-    parts: &[String],
-    env: &Env,
-    ctx: &EvalCtx<'_>,
-) -> Result<Value, ExecutionError> {
+/// The value an identifier path names, in place.
+fn identifier_ref<'v>(parts: &[String], env: &'v Env) -> Result<&'v Value, ExecutionError> {
     let Some(root) = parts.first() else {
-        return Ok(Value::Null);
+        return Ok(&NULL);
     };
     // Walk by reference and clone only the accessed leaf — cloning the
     // root first would copy the whole document per identifier access
@@ -163,9 +292,18 @@ fn eval_identifier(
     for part in &parts[1..] {
         match value.get(part) {
             Some(next) => value = next,
-            None => return Ok(Value::Null),
+            None => return Ok(&NULL),
         }
     }
+    Ok(value)
+}
+
+fn eval_identifier(
+    parts: &[String],
+    env: &Env,
+    ctx: &EvalCtx<'_>,
+) -> Result<Value, ExecutionError> {
+    let value = identifier_ref(parts, env)?;
     // Checked and counted before the copy, so a value that is too deep or
     // over budget is never duplicated.
     check_depth(value)?;
@@ -208,6 +346,10 @@ fn eval_binary(
         return Ok(Value::Bool(bool_from(&eval_node(right, env, ctx)?)?));
     }
 
+    if op == BinaryOp::In {
+        let needle = eval_node(left, env, ctx)?;
+        return Ok(Value::Bool(eval_in(&needle, right, env, ctx)?));
+    }
     let left_value = eval_node(left, env, ctx)?;
     let right_value = eval_node(right, env, ctx)?;
     match op {
@@ -221,10 +363,9 @@ fn eval_binary(
         BinaryOp::Ge => compare_ordered(&left_value, &right_value, |ord| {
             ord == Ordering::Greater || ord == Ordering::Equal
         }),
-        BinaryOp::In => Ok(Value::Bool(match right_value {
-            Value::Array(items) => items.iter().any(|item| values_equal(item, &left_value)),
-            _ => false,
-        })),
+        BinaryOp::And | BinaryOp::Or | BinaryOp::In => {
+            unreachable!("handled before operand evaluation")
+        }
         BinaryOp::Add => Ok(json!(
             number_from_value(&left_value)? + number_from_value(&right_value)?
         )),
@@ -237,7 +378,6 @@ fn eval_binary(
         BinaryOp::Div => Ok(json!(
             number_from_value(&left_value)? / number_from_value(&right_value)?
         )),
-        BinaryOp::And | BinaryOp::Or => unreachable!("handled before operand evaluation"),
     }
 }
 

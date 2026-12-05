@@ -602,9 +602,9 @@ async fn materialize_backend_plan(
                                 let edge = path.edges.last().cloned().unwrap_or(Value::Null);
                                 let path_value = serde_json::to_value(path).unwrap_or(Value::Null);
                                 HashMap::from([
-                                    (var.clone(), vertex),
-                                    (edge_var.clone(), edge),
-                                    (path_var.clone(), path_value),
+                                    (var.clone(), vertex.into()),
+                                    (edge_var.clone(), edge.into()),
+                                    (path_var.clone(), path_value.into()),
                                 ])
                             })
                             .collect();
@@ -829,9 +829,9 @@ fn traversal_rows(
         .into_iter()
         .map(|hit| {
             let mut env = Env::new();
-            env.insert(plan.vertex_var.to_string(), hit.vertex);
-            env.insert(plan.edge_var.to_string(), hit.edge);
-            env.insert(plan.path_var.to_string(), hit.path);
+            env.insert(plan.vertex_var.to_string(), hit.vertex.into());
+            env.insert(plan.edge_var.to_string(), hit.edge.into());
+            env.insert(plan.path_var.to_string(), hit.path.into());
             env
         })
         .collect())
@@ -968,7 +968,7 @@ fn vertex_value(dataset: &InMemoryDataset, id: &str) -> Value {
 }
 
 fn env_with(var: &str, value: Value) -> Env {
-    HashMap::from([(var.to_string(), value)])
+    HashMap::from([(var.to_string(), value.into())])
 }
 
 fn value_to_vector(value: &Value) -> Result<Vec<f64>, ExecutionError> {

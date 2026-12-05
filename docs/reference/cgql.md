@@ -576,6 +576,14 @@ A join `FILTER a.x == b.y` is served from a hash index when the key is a
 string. Any other key type expands every inner row for that outer row and is
 charged for all of them.
 
+`x IN list` costs the same per row however long the list is when the list
+is a bind variable (`IN @ids`), an array of literals, or a variable bound to
+a subquery that does not read the row (the semi-join
+`LET allowed = (FOR …) FOR u IN users FILTER u.role IN allowed`): the query
+builds a hash set from it once. Any other list, such as an attribute of the
+row, is compared element by element. `REGEX_TEST` and `REGEX_REPLACE`
+compile a pattern once and reuse the compiled pattern for every row.
+
 ### Memory
 
 The budget counts an estimate of the memory a query builds, modelled on how
@@ -594,7 +602,9 @@ field map is allocated a node at a time.
 
 - Kept until the query ends: each `LET` value, each row a join produces
   (the outer row's variables are copied into it), what `COLLECT` keeps per
-  group, and each result.
+  group, and each result. A `LET` whose subquery does not read the row,
+  such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
+  shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the rows a subquery
   builds, which are returned when the subquery finishes, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
@@ -602,7 +612,8 @@ field map is allocated a node at a time.
   parameter and string literal it reads and every function result counts
   towards the same limit, before the value is copied. That is what stops
   `CONCAT(a, a, a, …)` chains, nested array literals and `REGEX_REPLACE`
-  with a large replacement before the oversized value exists.
+  with a large replacement before the oversized value exists. The list on
+  the right of `IN` is read where it is, not copied, and is not counted.
 
 Documents moved out of a scan by the first `FOR` are source rows and are not
 counted again as memory. Returning them is: `FOR d IN c RETURN d` counts

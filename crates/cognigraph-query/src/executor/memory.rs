@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-use super::{Env, ExecutionError};
+use super::{Binding, Env, ExecutionError};
 
 /// One JSON value: a scalar, or the fixed part of a string or container.
 const VALUE: u64 = 32;
@@ -175,13 +175,18 @@ pub(super) fn weight(value: &Value) -> u64 {
 }
 
 /// Approximate memory of one row: per variable 160 bytes, its name's length
-/// plus 16, and whatever the value holds beyond its 32 bytes. A row with no
-/// variables weighs nothing.
+/// plus 16, and whatever the value holds beyond its 32 bytes. A shared value
+/// is held once for every row and counted where it was made, not here. A
+/// row with no variables weighs nothing.
 pub(super) fn env_weight(env: &Env) -> u64 {
-    env.iter().fold(0, |total, (name, value)| {
+    env.iter().fold(0, |total, (name, binding)| {
+        let held = match binding {
+            Binding::Owned(value) => weight(value) - VALUE,
+            Binding::Shared(_) => 0,
+        };
         total
             .saturating_add(BINDING + ALLOCATION + name.len() as u64)
-            .saturating_add(weight(value) - VALUE)
+            .saturating_add(held)
     })
 }
 

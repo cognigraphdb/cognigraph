@@ -14,7 +14,7 @@ use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use super::eval::eval_expr;
 use super::memory::{MemoryMeter, env_weight, weight};
 use super::pipeline::{apply_collect_sort_limit, apply_projection};
-use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
+use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Materialized rows per For site.
 #[derive(Clone)]
@@ -146,6 +146,8 @@ pub(super) struct RunCx<'a> {
     pub used_intermediate_rows: std::sync::Arc<AtomicU64>,
     /// What the query has built and kept, against its memory budget.
     pub memory: MemoryMeter,
+    /// `IN` lists hashed once for the whole query.
+    pub lists: std::sync::Arc<super::eval::ListCache>,
     /// Present under EXPLAIN ANALYZE; None costs one branch per stage.
     pub analyze: Option<std::sync::Arc<std::sync::Mutex<AnalyzeState>>>,
 }
@@ -162,6 +164,7 @@ impl<'a> RunCx<'a> {
             max_intermediate_rows: budget.max_intermediate_rows,
             used_intermediate_rows: std::sync::Arc::new(AtomicU64::new(0)),
             memory: MemoryMeter::new(budget.max_memory_bytes),
+            lists: std::sync::Arc::default(),
             analyze: None,
         }
     }
@@ -182,6 +185,7 @@ impl<'a> RunCx<'a> {
             bind_vars: self.bind_vars,
             documents: self.documents,
             memory: self.memory.enabled().then_some(&self.memory),
+            lists: Some(&self.lists),
         }
     }
 
@@ -600,7 +604,7 @@ fn run_ops(
                     cx.deadline.check()?;
                     let value = eval_expr(&let_clause.expr, env, &cx.eval())?;
                     cx.memory.retain_value(&value)?;
-                    env.insert(let_clause.name.clone(), value);
+                    env.insert(let_clause.name.clone(), value.into());
                 }
                 cx.record_stage(*stage, rows.len());
                 *stage += 1;
@@ -635,7 +639,7 @@ fn run_ops(
                         )?);
                         cx.memory.release_to(mark);
                         cx.memory.retain_value(&value)?;
-                        env.insert(name.clone(), value);
+                        env.insert(name.clone(), value.into());
                     }
                 } else {
                     // Runs once per enclosing execution — single-pass iff
@@ -653,13 +657,13 @@ fn run_ops(
                         single_pass,
                     )?);
                     cx.memory.release_to(mark);
-                    // Every row gets its own copy of the result.
-                    if cx.memory.enabled() {
-                        cx.memory
-                            .retain(weight(&value).saturating_mul(rows.len() as u64))?;
+                    // One result, shared by every row and held once.
+                    if !rows.is_empty() {
+                        cx.memory.retain_value(&value)?;
                     }
+                    let shared = Binding::Shared(std::sync::Arc::new(value));
                     for env in rows.iter_mut() {
-                        env.insert(name.clone(), value.clone());
+                        env.insert(name.clone(), shared.clone());
                     }
                 }
                 cx.record_stage(let_stage, rows.len());
@@ -848,7 +852,7 @@ fn expand_for(
                     .into_iter()
                     .map(|doc| {
                         let mut next = base.clone();
-                        next.insert(var.to_string(), doc);
+                        next.insert(var.to_string(), doc.into());
                         next
                     })
                     .collect());
@@ -882,7 +886,7 @@ fn expand_for(
                             for &i in matches {
                                 cx.deadline.check_every(&mut ticks)?;
                                 let mut next = env.clone();
-                                next.insert(var.to_string(), docs[i].clone());
+                                next.insert(var.to_string(), docs[i].clone().into());
                                 out.push(next);
                             }
                         }
@@ -899,7 +903,7 @@ fn expand_for(
                             for doc in docs {
                                 cx.deadline.check_every(&mut ticks)?;
                                 let mut next = env.clone();
-                                next.insert(var.to_string(), doc.clone());
+                                next.insert(var.to_string(), doc.clone().into());
                                 out.push(next);
                             }
                         }
@@ -920,7 +924,7 @@ fn expand_for(
                 for doc in docs {
                     cx.deadline.check_every(&mut ticks)?;
                     let mut next = env.clone();
-                    next.insert(var.to_string(), doc.clone());
+                    next.insert(var.to_string(), doc.clone().into());
                     out.push(next);
                 }
             }
@@ -980,12 +984,12 @@ fn expand_for(
                 cx.charge_joined(env, hits.len(), bytes)?;
                 for hit in hits {
                     let mut next = env.clone();
-                    next.insert(var.to_string(), hit.vertex);
+                    next.insert(var.to_string(), hit.vertex.into());
                     if *bind_edge {
-                        next.insert(edge_var.to_string(), hit.edge);
+                        next.insert(edge_var.to_string(), hit.edge.into());
                     }
                     if *bind_path {
-                        next.insert(path_var.to_string(), hit.path);
+                        next.insert(path_var.to_string(), hit.path.into());
                     }
                     out.push(next);
                 }
@@ -1040,7 +1044,7 @@ fn expand_for(
             let mut out = Vec::new();
             for env in &rows {
                 cx.deadline.check()?;
-                let value = env.get(name).cloned().unwrap_or(Value::Null);
+                let value = env.get(name).map_or(Value::Null, |b| Value::clone(b));
                 expand_array(var, value, env, &mut out, cx)?;
             }
             Ok(out)
@@ -1080,7 +1084,7 @@ fn expand_array(
             cx.charge_joined(base, items.len(), bytes)?;
             for item in items {
                 let mut next = base.clone();
-                next.insert(var.to_string(), item);
+                next.insert(var.to_string(), item.into());
                 out.push(next);
             }
             Ok(())

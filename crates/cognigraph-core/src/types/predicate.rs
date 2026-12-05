@@ -5,6 +5,8 @@
 //! order, missing paths read as null) — the dual-engine corpus enforces
 //! agreement end to end.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -31,11 +33,17 @@ pub struct FieldPredicate {
 }
 
 impl FieldPredicate {
-    pub fn matches(&self, doc: &Value) -> bool {
+    /// The value at `path`; a missing segment reads null.
+    fn field<'v>(&self, doc: &'v Value) -> &'v Value {
         let mut field: &Value = doc;
         for part in &self.path {
             field = field.get(part).unwrap_or(&Value::Null);
         }
+        field
+    }
+
+    pub fn matches(&self, doc: &Value) -> bool {
+        let field = self.field(doc);
         match self.op {
             PredicateOp::Eq => values_equal(field, &self.value),
             PredicateOp::Ne => !values_equal(field, &self.value),
@@ -48,6 +56,92 @@ impl FieldPredicate {
                 _ => false,
             },
         }
+    }
+}
+
+/// A list prepared for many CGQL membership tests: scalars are hashed,
+/// arrays and objects compared one by one. `contains(v)` answers what
+/// `items.iter().any(|item| values_equal(v, item))` does, in time that does
+/// not grow with the number of scalars.
+#[derive(Debug, Clone, Default)]
+pub struct Membership {
+    strings: HashSet<String>,
+    /// Numbers by their f64 bits, zero's sign dropped: CGQL compares
+    /// numbers as f64, where `-0.0 == 0.0`.
+    numbers: HashSet<u64>,
+    bools: [bool; 2],
+    null: bool,
+    composites: Vec<Value>,
+}
+
+fn number_key(number: &serde_json::Number) -> Option<u64> {
+    let x = number.as_f64()?;
+    Some(if x == 0.0 { 0 } else { x.to_bits() })
+}
+
+impl Membership {
+    pub fn new(items: &[Value]) -> Self {
+        let mut set = Self::default();
+        for item in items {
+            match item {
+                Value::Null => set.null = true,
+                Value::Bool(b) => set.bools[usize::from(*b)] = true,
+                Value::Number(n) => {
+                    if let Some(key) = number_key(n) {
+                        set.numbers.insert(key);
+                    }
+                }
+                Value::String(text) => {
+                    set.strings.insert(text.clone());
+                }
+                Value::Array(_) | Value::Object(_) => set.composites.push(item.clone()),
+            }
+        }
+        set
+    }
+
+    pub fn contains(&self, value: &Value) -> bool {
+        match value {
+            Value::Null => self.null,
+            Value::Bool(b) => self.bools[usize::from(*b)],
+            Value::Number(n) => number_key(n).is_some_and(|key| self.numbers.contains(&key)),
+            Value::String(text) => self.strings.contains(text.as_str()),
+            Value::Array(_) | Value::Object(_) => {
+                self.composites.iter().any(|item| values_equal(value, item))
+            }
+        }
+    }
+}
+
+/// Predicates prepared once for a scan: each `IN` list is hashed instead of
+/// searched for every document. Matches exactly what the predicates match.
+pub struct PredicateSet<'a> {
+    predicates: &'a [FieldPredicate],
+    memberships: Vec<Option<Membership>>,
+}
+
+impl<'a> PredicateSet<'a> {
+    pub fn new(predicates: &'a [FieldPredicate]) -> Self {
+        let memberships = predicates
+            .iter()
+            .map(|p| match (&p.op, &p.value) {
+                (PredicateOp::In, Value::Array(items)) => Some(Membership::new(items)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            predicates,
+            memberships,
+        }
+    }
+
+    pub fn matches(&self, doc: &Value) -> bool {
+        self.predicates.iter().zip(&self.memberships).all(
+            |(predicate, membership)| match membership {
+                Some(set) => set.contains(predicate.field(doc)),
+                None => predicate.matches(doc),
+            },
+        )
     }
 }
 
@@ -99,6 +193,10 @@ pub fn project_fields(doc: &Value, fields: &[String]) -> Value {
     }
     Value::Object(projected)
 }
+
+#[cfg(test)]
+#[path = "membership_tests.rs"]
+mod membership_tests;
 
 #[cfg(test)]
 mod tests {
