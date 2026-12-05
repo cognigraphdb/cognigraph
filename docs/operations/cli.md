@@ -36,8 +36,12 @@ cognigraph token rotate alice TOKENKEY       # same key, fresh secret
 cognigraph neuron pending                    # review queue; `neuron show KEY` = evidence inline
 ```
 
-`export --out FILE` writes the snapshot only after the whole response has been
-received and parsed and is known to hold a `collections` object. The file is
+`export --out FILE` writes the server's bytes as they arrive into a private
+staging file next to `FILE`, checking in the same pass that they form a
+complete snapshot (one document at a time, never the whole snapshot in
+memory), and publishes the file only when they do. Without `--out` the bytes
+are staged in a private temporary file and printed only after the check. The
+output is the server's compact JSON, not re-indented. The file is
 created with mode 0600, because a snapshot contains password hashes and every
 document, and it is published without replacing anything: if `FILE` already
 exists the command fails and the existing backup is left as it was. Use a new

@@ -186,6 +186,10 @@ impl GraphBackend for NativeBackend {
         self.export_json().await
     }
 
+    async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.export_chunks()
+    }
+
     async fn import_snapshot(&self, data: &Value) -> Result<()> {
         self.import_json(data).await
     }

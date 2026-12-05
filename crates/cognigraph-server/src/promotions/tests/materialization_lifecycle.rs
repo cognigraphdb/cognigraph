@@ -1564,7 +1564,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 let wrong_type_error = wrong_type_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &wrong_existing_type)
+                    .import_snapshot(TENANT, INCARNATION, wrong_existing_type.clone())
                     .await
                     .unwrap_err();
                 assert!(
@@ -1612,7 +1612,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 assert!(matches!(
                     mismatched_key_state
                         .promotions
-                        .import_snapshot(TENANT, INCARNATION, &mismatched_target_key)
+                        .import_snapshot(TENANT, INCARNATION, mismatched_target_key.clone())
                         .await,
                     Err(CogniGraphError::DocumentConflict(_))
                 ));
@@ -1661,7 +1661,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 assert!(matches!(
                     duplicate_idempotency_state
                         .promotions
-                        .import_snapshot(TENANT, INCARNATION, &duplicate_idempotency)
+                        .import_snapshot(TENANT, INCARNATION, duplicate_idempotency.clone())
                         .await,
                     Err(CogniGraphError::DocumentConflict(_))
                 ));
@@ -1691,7 +1691,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 assert!(forged_field_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &forged_generation_field)
+                    .import_snapshot(TENANT, INCARNATION, forged_generation_field.clone())
                     .await
                     .is_err());
                 assert_eq!(
@@ -1731,7 +1731,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 let generation_tamper_error = generation_tamper_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &tampered_generation)
+                    .import_snapshot(TENANT, INCARNATION, tampered_generation.clone())
                     .await
                     .unwrap_err();
                 assert!(
@@ -1786,7 +1786,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 let decision_tamper_error = decision_tamper_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &tampered_decision)
+                    .import_snapshot(TENANT, INCARNATION, tampered_decision.clone())
                     .await
                     .unwrap_err();
                 assert!(
@@ -1864,7 +1864,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 restored_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &untrusted_head_snapshot)
+                    .import_snapshot(TENANT, INCARNATION, untrusted_head_snapshot.clone())
                     .await
                     .unwrap();
                 assert_eq!(

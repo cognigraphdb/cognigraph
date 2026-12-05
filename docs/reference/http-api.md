@@ -430,7 +430,7 @@ trust boundary.
 | GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) |
 | GET | `/openapi.yaml` | Current OpenAPI specification |
 | POST | `/api/lua/execute` | Execute Lua script |
-| GET | `/api/admin/export` | Export a hot JSON snapshot |
+| GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does) |
 | GET | `/api/admin/logs` | Recent non-2xx responses (ring buffer): method, path, status, latency, message, tenant. Scoped to the caller's tenant: a rejected request belongs to the tenant of the caller who made it. Requests with no identifiable caller are listed too; on a multi-tenant server their path is reduced to the route (`/api/documents/…`) |
 | POST | `/api/admin/import` | Import an additive JSON snapshot of at most 1 GiB per request (413 above it; `cognigraph import` sends a larger snapshot in parts). Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true` |
 

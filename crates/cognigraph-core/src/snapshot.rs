@@ -1,6 +1,10 @@
 //! Facts about the snapshot format that the server and its clients share:
-//! how large one import request may be, and which collections must arrive
-//! in the same request.
+//! how large one import request may be, which collections must arrive in
+//! the same request, and how an export is written out in chunks.
+
+use serde_json::Value;
+
+use crate::error::{CogniGraphError, Result};
 
 /// The largest snapshot body one import request may carry. A snapshot of
 /// any size is restored by sending it in parts below this limit; import is
@@ -39,6 +43,142 @@ pub fn imported_together(name: &str) -> bool {
     name.starts_with('_')
         || MANAGED_COLLECTIONS.contains(&name)
         || GENERATED_COLLECTIONS.contains(&name)
+}
+
+/// A snapshot as consecutive pieces of its JSON text. Joined, the pieces are
+/// one JSON document in the `export_snapshot` format; a backend can produce
+/// them without building the whole snapshot or holding a lock while they
+/// are consumed.
+pub type SnapshotChunks = Box<dyn Iterator<Item = Result<Vec<u8>>> + Send>;
+
+/// The size a chunk is filled to before it is handed out. A chunk is larger
+/// only by the one document that crossed this size.
+pub const CHUNK_BYTES: usize = 64 * 1024;
+
+/// Write an already built snapshot out in chunks, one document at a time,
+/// releasing each document as it is written. Within a collection, its
+/// settings (`type`, `indexes`) come before its documents. Anything that is
+/// not a snapshot of the usual shape is written whole.
+pub fn value_chunks(snapshot: Value) -> SnapshotChunks {
+    let Value::Object(mut root) = snapshot else {
+        return whole(snapshot);
+    };
+    let streamable = root
+        .get("collections")
+        .and_then(Value::as_object)
+        .is_some_and(|collections| {
+            collections.values().all(|entry| {
+                entry
+                    .as_object()
+                    .is_some_and(|entry| entry.get("documents").is_none_or(Value::is_object))
+            })
+        });
+    if !streamable {
+        return whole(Value::Object(root));
+    }
+    let Some(Value::Object(collections)) = root.remove("collections") else {
+        return whole(Value::Object(root));
+    };
+    let mut buf = vec![b'{'];
+    for (field, value) in &root {
+        write_json(&mut buf, field);
+        buf.push(b':');
+        write_json(&mut buf, value);
+        buf.push(b',');
+    }
+    buf.extend_from_slice(br#""collections":{"#);
+    Box::new(ValueChunks {
+        buf,
+        collections: collections.into_iter(),
+        documents: None,
+        first_collection: true,
+        first_document: true,
+        finished: false,
+    })
+}
+
+fn whole(value: Value) -> SnapshotChunks {
+    Box::new(std::iter::once(
+        serde_json::to_vec(&value).map_err(|e| CogniGraphError::BackendError(e.to_string())),
+    ))
+}
+
+fn write_json(buf: &mut Vec<u8>, value: &(impl serde::Serialize + ?Sized)) {
+    // Serializing a `Value` or a string into memory cannot fail.
+    let _ = serde_json::to_writer(&mut *buf, value);
+}
+
+struct ValueChunks {
+    buf: Vec<u8>,
+    collections: serde_json::map::IntoIter,
+    documents: Option<serde_json::map::IntoIter>,
+    first_collection: bool,
+    first_document: bool,
+    finished: bool,
+}
+
+impl Iterator for ValueChunks {
+    type Item = Result<Vec<u8>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.finished {
+            return None;
+        }
+        while self.buf.len() < CHUNK_BYTES {
+            if let Some(documents) = &mut self.documents {
+                match documents.next() {
+                    Some((key, document)) => {
+                        if !self.first_document {
+                            self.buf.push(b',');
+                        }
+                        self.first_document = false;
+                        write_json(&mut self.buf, &key);
+                        self.buf.push(b':');
+                        write_json(&mut self.buf, &document);
+                    }
+                    None => {
+                        self.documents = None;
+                        self.buf.extend_from_slice(b"}}");
+                    }
+                }
+                continue;
+            }
+            let Some((name, Value::Object(mut entry))) = self.collections.next() else {
+                self.buf.extend_from_slice(b"}}");
+                self.finished = true;
+                break;
+            };
+            if !self.first_collection {
+                self.buf.push(b',');
+            }
+            self.first_collection = false;
+            write_json(&mut self.buf, &name);
+            self.buf.extend_from_slice(b":{");
+            let documents = entry.remove("documents");
+            let mut first = true;
+            for (field, value) in &entry {
+                if !first {
+                    self.buf.push(b',');
+                }
+                first = false;
+                write_json(&mut self.buf, field);
+                self.buf.push(b':');
+                write_json(&mut self.buf, value);
+            }
+            match documents {
+                Some(Value::Object(documents)) => {
+                    if !first {
+                        self.buf.push(b',');
+                    }
+                    self.buf.extend_from_slice(br#""documents":{"#);
+                    self.documents = Some(documents.into_iter());
+                    self.first_document = true;
+                }
+                _ => self.buf.push(b'}'),
+            }
+        }
+        Some(Ok(std::mem::take(&mut self.buf)))
+    }
 }
 
 #[cfg(test)]

@@ -133,6 +133,7 @@ pub trait GraphBackend: Send + Sync {
     async fn list_documents_after_key(/* collection, exclusive key, projection, limit */) -> Result<Vec<serde_json::Value>>;
     async fn list_documents_filtered(/* ... */) -> Result<Vec<serde_json::Value>>;
     async fn export_snapshot(&self) -> Result<serde_json::Value>;
+    async fn export_snapshot_chunks(&self) -> Result<SnapshotChunks>; // default: export_snapshot, chunked
     async fn import_snapshot(&self, data: &serde_json::Value) -> Result<()>;
 
     // Edge operations

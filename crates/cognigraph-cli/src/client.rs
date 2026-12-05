@@ -82,12 +82,36 @@ impl Api {
             .json(body)
     }
 
-    fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<Value, String> {
-        let request = match &self.token {
+    /// GET an application endpoint and hand back the response, to read its
+    /// body as a stream. A non-success status is an error, as in `send`.
+    pub fn get_stream(&self, path: &str) -> Result<reqwest::blocking::Response, String> {
+        let response = self
+            .authorized(self.http.get(self.api_url(path)))
+            .send()
+            .map_err(|e| format!("request failed: {e}"))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let text = response.text().unwrap_or_default();
+        Err(format!("HTTP {status}: {}", error_detail(&text)))
+    }
+
+    fn authorized(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+    ) -> reqwest::blocking::RequestBuilder {
+        match &self.token {
             Some(token) => request.bearer_auth(token),
             None => request,
-        };
-        let response = request.send().map_err(|e| format!("request failed: {e}"))?;
+        }
+    }
+
+    fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<Value, String> {
+        let response = self
+            .authorized(request)
+            .send()
+            .map_err(|e| format!("request failed: {e}"))?;
         let status = response.status();
         // A success status proves nothing about the body: the connection can
         // drop half-way, and a proxy or the console fallback can answer 200
@@ -96,15 +120,7 @@ impl Api {
             format!("HTTP {status}: the response body could not be read: {error}")
         })?;
         if !status.is_success() {
-            let detail = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|body| {
-                    body.get("error")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| excerpt(&text));
-            return Err(format!("HTTP {status}: {detail}"));
+            return Err(format!("HTTP {status}: {}", error_detail(&text)));
         }
         if text.trim().is_empty() {
             return Ok(Value::Null);
@@ -116,6 +132,18 @@ impl Api {
             )
         })
     }
+}
+
+/// The `error` of a JSON error body, or the start of any other body.
+fn error_detail(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|body| {
+            body.get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| excerpt(text))
 }
 
 /// The start of a response body, for an error message.

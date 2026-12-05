@@ -150,7 +150,19 @@ the store fail closed, and the error names the row.
 }
 ```
 
-- `export_json()` produces the snapshot above from memory.
+- `export_chunks()` produces the snapshot above as pieces of JSON text
+  (`GraphBackend::export_snapshot_chunks`, which `GET /api/admin/export`
+  streams). With a redb file (resident, sidecar or paged) it reads one redb
+  read transaction: a consistent view of the moment the export starts, taken
+  without the state lock, so writers do not wait, and stored document text is
+  copied as it is, so memory is one chunk (about 64 KiB) plus one document.
+  Each collection's `type` and `indexes` come before its `documents`. The read
+  transaction keeps the pages it sees until the export ends, so a long export
+  during heavy writing lets the file grow until then. Without a file
+  (in-memory), the snapshot is built under the state lock and written out one
+  document at a time.
+- `export_json()` produces the same snapshot as one value (from the read
+  transaction when there is a file).
 - `import_json(value)` creates the collections and inserts the documents
   (write-through when persistent), overwriting existing keys.
 

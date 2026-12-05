@@ -23,6 +23,7 @@ cognigraph-lua = { path = "../cognigraph-lua" }
 cognigraph-query = { path = "../cognigraph-query" }
 cognigraph-native = { path = "../cognigraph-native" }
 axum = { version = "0.8", features = ["json"] }
+futures-util = { version = "0.3", default-features = false }
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "fs"] }
 tokio = { workspace = true }
 serde = { workspace = true }

@@ -5,6 +5,7 @@ mod arangodump;
 mod args;
 mod client;
 mod references;
+mod snapshot_export;
 mod snapshot_parts;
 
 use args::{Command, USAGE, parse};
@@ -79,25 +80,35 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             Ok(Some(json!({ "health": liveness, "database": database })))
         }
         Command::Export { out } => {
-            let snapshot = api.get("/admin/export")?;
-            // Anything that parses as JSON is not yet a snapshot.
-            if !snapshot.get("collections").is_some_and(Value::is_object) {
-                return Err(
-                    "the server response is not a snapshot: it has no `collections` object".into(),
-                );
-            }
+            // The server's bytes are written as they arrive and checked in
+            // the same pass; nothing is printed or published unless they
+            // form a complete snapshot.
+            let response = api.get_stream("/admin/export")?;
             match out {
                 Some(path) => {
-                    let body = serde_json::to_vec_pretty(&snapshot)
-                        .map_err(|error| format!("serialize snapshot: {error}"))?;
                     // A snapshot holds password hashes and every document. It is
                     // staged privately, synced and published without replacing
                     // an existing file, so an earlier backup is never lost.
-                    write_new_private_file(&path, &body)?;
+                    write_new_private_file_with(&path, |file| {
+                        snapshot_export::copy_checked_snapshot(response, file)
+                    })?;
                     eprintln!("snapshot written to {path}");
                     Ok(None)
                 }
-                None => Ok(Some(snapshot)),
+                None => {
+                    use std::io::{Seek as _, Write as _};
+                    let mut stage = tempfile::NamedTempFile::new()
+                        .map_err(|e| format!("create a temporary file for the snapshot: {e}"))?;
+                    snapshot_export::copy_checked_snapshot(response, stage.as_file_mut())?;
+                    let file = stage.as_file_mut();
+                    file.rewind()
+                        .map_err(|e| format!("read staged snapshot: {e}"))?;
+                    let mut stdout = std::io::stdout().lock();
+                    std::io::copy(file, &mut stdout)
+                        .and_then(|_| stdout.flush())
+                        .map_err(|e| format!("write snapshot to stdout: {e}"))?;
+                    Ok(None)
+                }
             }
         }
         Command::Import { file, part_bytes } => {
@@ -1002,8 +1013,40 @@ fn fetch_artifact_recovery_plan(
 }
 
 fn write_new_private_file(path: &str, bytes: &[u8]) -> Result<(), String> {
+    use sha2::Digest as _;
     use std::io::Write as _;
 
+    write_new_private_file_with(path, |file| {
+        file.write_all(bytes)
+            .map_err(|error| format!("write output stage: {error}"))?;
+        Ok(sha2::Sha256::digest(bytes).into())
+    })
+}
+
+/// SHA-256 of a file, read in pieces.
+fn file_digest(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+    let mut hasher = sha2::Sha256::new();
+    let mut file = std::fs::File::open(path)?;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().into())
+}
+
+/// Stage a new private file, let `fill` write it and return the SHA-256 of
+/// what it wrote, sync it, publish it without replacing anything, and check
+/// the published bytes against that digest.
+fn write_new_private_file_with(
+    path: &str,
+    fill: impl FnOnce(&mut std::fs::File) -> Result<[u8; 32], String>,
+) -> Result<(), String> {
     let (parent, destination) = checked_new_file_destination(path)?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1039,17 +1082,19 @@ fn write_new_private_file(path: &str, bytes: &[u8]) -> Result<(), String> {
     let (stage, mut file) =
         stage.ok_or_else(|| "could not allocate a unique output staging file".to_string())?;
     let prepared = (|| {
-        file.write_all(bytes)
-            .map_err(|error| format!("write output stage {}: {error}", stage.display()))?;
+        let digest = fill(&mut file)?;
         file.sync_all()
             .map_err(|error| format!("sync output stage {}: {error}", stage.display()))?;
-        Ok::<(), String>(())
+        Ok::<[u8; 32], String>(digest)
     })();
     drop(file);
-    if let Err(error) = prepared {
-        let _ = std::fs::remove_file(&stage);
-        return Err(error);
-    }
+    let digest = match prepared {
+        Ok(digest) => digest,
+        Err(error) => {
+            let _ = std::fs::remove_file(&stage);
+            return Err(error);
+        }
+    };
 
     if let Err(error) = atomic_publish_file_no_replace(&stage, &destination) {
         let _ = std::fs::remove_file(&stage);
@@ -1061,13 +1106,13 @@ fn write_new_private_file(path: &str, bytes: &[u8]) -> Result<(), String> {
             destination.display()
         ));
     }
-    let observed = std::fs::read(&destination).map_err(|error| {
+    let observed = file_digest(&destination).map_err(|error| {
         format!(
             "output was published at {}, but its final verification failed: {error}",
             destination.display()
         )
     })?;
-    if observed != bytes {
+    if observed != digest {
         return Err(format!(
             "output was published at {}, but its final bytes changed; inspect that path and do not overwrite it",
             destination.display()

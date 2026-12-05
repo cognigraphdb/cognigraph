@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.98 - 2026-12-05
+
+- Export performance: `GET /api/admin/export` streams the snapshot instead of building it whole. With a redb store it reads one read transaction, so writers no longer wait for an export, and the server holds about one 64 KiB chunk at a time instead of several copies of the database. A failure part-way ends the response early; `cognigraph export` refuses an incomplete snapshot as before.
+- `cognigraph export` writes the server's bytes as they arrive (compact JSON, no longer re-indented), checking in the same pass that they form a complete snapshot, instead of parsing and re-encoding the whole snapshot in memory.
+- Enterprise: snapshot import no longer copies the whole snapshot to remove the collections it rebuilds.
+
 ## v2.7.97 - 2026-12-05
 
 - `cognigraph import` restores a snapshot of any size: it sends the file in requests of at most 64 MiB (`--part-bytes N` to choose), reading it from disk twice instead of holding it in memory. A file that is not a complete snapshot, or that cannot be sent, is refused before anything is imported. Control, governed and generated records travel together in the last request.

@@ -125,7 +125,7 @@ async fn flow() {
     refused(
         fresh
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &snapshot)
+            .import_snapshot(TENANT, INCARNATION, snapshot.clone())
             .await,
         "evidence",
         "fresh store",
@@ -160,7 +160,7 @@ async fn flow() {
     refused(
         fresh
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &decision_only)
+            .import_snapshot(TENANT, INCARNATION, decision_only.clone())
             .await,
         "decision",
         "decision without its evidence",
@@ -171,7 +171,7 @@ async fn flow() {
     // nothing new is introduced.
     source
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
 
@@ -187,7 +187,7 @@ async fn flow() {
     let plain_state = AppState::new_shared(plain_raw.clone());
     plain_state
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &plain)
+        .import_snapshot(TENANT, INCARNATION, plain.clone())
         .await
         .unwrap();
     assert_eq!(stored(&plain_raw, "cg113_marker").await, 1);
@@ -199,7 +199,7 @@ async fn flow() {
     restored.promotions.configure_legacy_promotion_import(true);
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
     let restored_head = restored
@@ -221,7 +221,7 @@ async fn flow() {
         .unwrap();
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
 
