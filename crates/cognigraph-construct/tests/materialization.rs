@@ -1,6 +1,6 @@
 use cognigraph_construct::{
-    Chunk, DerivationOptions, MaterializationError, MaterializationOptions, SpaceType,
-    derive_fact_rows, derive_materialized_graph, ingest_chunks,
+    Chunk, DerivationOptions, GroundingRevision, MaterializationError, MaterializationOptions,
+    SpaceType, derive_fact_rows, derive_materialized_graph, ingest_chunks,
 };
 use cognigraph_core::GraphBackend;
 use cognigraph_native::NativeBackend;
@@ -52,6 +52,7 @@ fn options() -> MaterializationOptions {
         max_fact_occurrence_count: 20,
         max_semantic_fact_count: 20,
         yield_every_chunks: 1,
+        grounding: GroundingRevision::default(),
     }
 }
 
@@ -96,6 +97,7 @@ async fn projection_is_sorted_deterministic_and_matches_fact_derivation() {
         DerivationOptions {
             max_fact_count: 20,
             yield_every_chunks: 1,
+            grounding: GroundingRevision::default(),
         },
     )
     .await
@@ -283,6 +285,7 @@ async fn full_occurrences_remain_distinct_while_semantic_facts_collapse() {
             DerivationOptions {
                 max_fact_count: 1,
                 yield_every_chunks: 1,
+                grounding: GroundingRevision::default(),
             },
         )
         .await
@@ -406,4 +409,52 @@ async fn every_output_class_and_the_yield_interval_are_bounded() {
         derive_materialized_graph("target", &chunks, &config, &[], bounded).await,
         Err(MaterializationError::InvalidYieldInterval)
     );
+}
+
+#[tokio::test]
+async fn materialization_grounds_with_the_revision_of_the_derivation_it_reproduces() {
+    let config = config();
+    let chunks = vec![Chunk {
+        id: "negated-heading".into(),
+        title: String::new(),
+        text: "Not for external use\n\nAlpha connects Beta.".into(),
+    }];
+    let mut semantic = Vec::new();
+    for grounding in [GroundingRevision::V1, GroundingRevision::V2] {
+        let projection = derive_materialized_graph(
+            "target-space",
+            &chunks,
+            &config,
+            &[],
+            MaterializationOptions {
+                grounding,
+                ..options()
+            },
+        )
+        .await
+        .unwrap();
+        let derived = derive_fact_rows(
+            &chunks,
+            &config,
+            &[],
+            DerivationOptions {
+                max_fact_count: 20,
+                yield_every_chunks: 1,
+                grounding,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            projection.semantic_facts().unwrap(),
+            derived,
+            "{grounding:?}"
+        );
+        semantic.push(derived);
+    }
+    assert!(
+        semantic[0].is_empty(),
+        "version 1 keeps the heading's negation"
+    );
+    assert_eq!(semantic[1].len(), 1);
 }

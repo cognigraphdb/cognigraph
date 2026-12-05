@@ -25,10 +25,11 @@ pub(super) async fn stored_reproducible_context_variant(
     context.reproducibility.backend = "artifact-snapshot".into();
     context.reproducibility.backend_version = "1".into();
     context.reproducibility.executable_digest = current_executable_digest().await.unwrap();
-    context.consumption_plan = Some(Box::new(if prepare_from_raw {
-        ArtifactConsumptionPlan::supported_v3()
-    } else {
-        ArtifactConsumptionPlan::supported_v2()
+    context.consumption_plan = Some(Box::new(match (prepare_from_raw, variant.line_aware()) {
+        (true, false) => ArtifactConsumptionPlan::supported_v3(),
+        (true, true) => ArtifactConsumptionPlan::supported_v3_line_aware(),
+        (false, false) => ArtifactConsumptionPlan::supported_v2(),
+        (false, true) => ArtifactConsumptionPlan::supported_v2_line_aware(),
     }));
     if prepare_from_raw {
         context.effective_configuration.preprocessing_digest = context
@@ -143,7 +144,7 @@ pub(super) async fn stored_reproducible_context_variant(
             )
         } else {
             let (mut corpus_artifact, documents_bytes) = if prepare_from_raw {
-                let raw_bytes = b"\xef\xbb\xbfMeridian\r\nsupplies\tCompound X.".to_vec();
+                let raw_bytes = variant.raw_document();
                 let preparation = context
                     .consumption_plan
                     .as_ref()
@@ -183,6 +184,7 @@ pub(super) async fn stored_reproducible_context_variant(
                         max_total_prepared_bytes: preparation.max_total_prepared_text_bytes
                             as usize,
                         yield_every_documents: preparation.yield_every_documents as usize,
+                        revision: preparation.revision(),
                     },
                 )
                 .await

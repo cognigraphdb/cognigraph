@@ -150,6 +150,8 @@ mod artifact_lifecycle;
 
 mod raw_document_lifecycle;
 
+mod line_aware_lifecycle;
+
 mod derivation_lifecycle;
 
 mod consumption_lifecycle;

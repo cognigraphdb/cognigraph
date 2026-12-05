@@ -11,6 +11,14 @@ corpus and graph contracts for a new context generation:
    Job schema version 3 is selected automatically. Keep
    `reproducibility.backend = "artifact-snapshot"` and retain the complete M19
    governance and M20 five-attestation bindings.
+   The same generation also admits the line-aware plan in
+   [`docs/examples/m22-line-aware-derivation-plan.json`](../../examples/m22-line-aware-derivation-plan.json).
+   It differs only in the nested deriver: version 2 ends a negation clause at
+   a blank line (two line breaks with only whitespace between them), so a
+   negated heading does not suppress the paragraph after it. A single line
+   break does not end the clause, so a negation wrapped onto the next line
+   still applies. Version 1 is unchanged; existing receipts keep verifying.
+   The graph you attest must be the one the chosen deriver reproduces.
 2. Attest the corpus as `cognigraph.prepared-chunk-corpus.v1`, containing
    exactly one non-executable `application/json` entry named `corpus.json`.
    Its canonical schema-v1 object contains `space_type`,

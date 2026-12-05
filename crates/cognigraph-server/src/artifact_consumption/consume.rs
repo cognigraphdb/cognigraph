@@ -184,6 +184,7 @@ impl PromotionManager {
                         max_total_prepared_bytes: preparation_plan.max_total_prepared_text_bytes
                             as usize,
                         yield_every_documents: preparation_plan.yield_every_documents as usize,
+                        revision: preparation_plan.revision(),
                     },
                 )
                 .await
@@ -318,6 +319,7 @@ impl PromotionManager {
                 cognigraph_construct::DerivationOptions {
                     max_fact_count: derivation_plan.max_derived_facts as usize,
                     yield_every_chunks: 1,
+                    grounding: derivation_plan.grounding_revision(),
                 },
             )
             .await

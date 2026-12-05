@@ -13,7 +13,10 @@ use thiserror::Error;
 
 use crate::evidence::canonical_chunks;
 use crate::ingest::{chunk_key, content_hash, entity_key, occurrence_key, sanitize};
-use crate::{Chunk, DerivedFactRow, SpaceType, VetoRule, ground_chunk, mentions};
+use crate::{
+    Chunk, DerivedFactRow, GroundingRevision, SpaceType, VetoRule, ground_chunk_with_revision,
+    mentions,
+};
 
 const CONSTRUCTION_SCHEMA: &str = "occurrence-v1";
 const NARRATIVE_PROVENANCE: &str = "narrative";
@@ -31,6 +34,8 @@ pub struct MaterializationOptions {
     pub max_fact_occurrence_count: usize,
     pub max_semantic_fact_count: usize,
     pub yield_every_chunks: usize,
+    /// The grounding revision of the derivation being materialized.
+    pub grounding: GroundingRevision,
 }
 
 /// One logical `entities` document, before backend-generated metadata.
@@ -572,7 +577,13 @@ pub async fn derive_materialized_graph(
             }
         }
 
-        for grounded in ground_chunk(&chunk.chunk_id, &chunk.text, effective_space_type, vetoes) {
+        for grounded in ground_chunk_with_revision(
+            options.grounding,
+            &chunk.chunk_id,
+            &chunk.text,
+            effective_space_type,
+            vetoes,
+        ) {
             let source_key = entity_keys_by_name
                 .get(&grounded.fact.source)
                 .ok_or_else(|| MaterializationError::MissingEntityDefinition {

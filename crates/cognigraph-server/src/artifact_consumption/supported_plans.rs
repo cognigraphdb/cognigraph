@@ -60,7 +60,18 @@ impl ArtifactConsumptionPlan {
         plan
     }
 
+    /// Generation 2 with deriver version 1.
     pub fn supported_v2() -> Self {
+        Self::generation_2(CorpusGraphDerivationPlan::supported_v1())
+    }
+
+    /// Generation 2 with deriver version 2, which ends a negation clause at a
+    /// blank line in caller-prepared chunks.
+    pub fn supported_v2_line_aware() -> Self {
+        Self::generation_2(CorpusGraphDerivationPlan::supported_v2())
+    }
+
+    fn generation_2(derivation: CorpusGraphDerivationPlan) -> Self {
         let slot = |artifact_kind, artifact_format: &str, entrypoint: Option<&str>, mode| {
             ArtifactConsumptionSlotPlan {
                 artifact_kind,
@@ -110,7 +121,7 @@ impl ArtifactConsumptionPlan {
                 Some(EXECUTABLE_ENTRYPOINT),
                 ArtifactConsumptionMode::CurrentExecutable,
             ),
-            derivation: Some(Box::new(CorpusGraphDerivationPlan::supported_v1())),
+            derivation: Some(Box::new(derivation)),
             preparation: None,
             plan_digest: String::new(),
         };
@@ -119,7 +130,27 @@ impl ArtifactConsumptionPlan {
         plan
     }
 
+    /// Generation 3 with preparer version 1 and deriver version 1.
     pub fn supported_v3() -> Self {
+        Self::generation_3(
+            RawCorpusPreparationPlan::supported_v1(),
+            CorpusGraphDerivationPlan::supported_v1(),
+        )
+    }
+
+    /// Generation 3 with preparer version 2 (line structure kept) and deriver
+    /// version 2 (a blank line ends a negation clause).
+    pub fn supported_v3_line_aware() -> Self {
+        Self::generation_3(
+            RawCorpusPreparationPlan::supported_v2(),
+            CorpusGraphDerivationPlan::supported_v2(),
+        )
+    }
+
+    fn generation_3(
+        preparation: RawCorpusPreparationPlan,
+        derivation: CorpusGraphDerivationPlan,
+    ) -> Self {
         let slot = |artifact_kind, artifact_format: &str, entrypoint: Option<&str>, mode| {
             ArtifactConsumptionSlotPlan {
                 artifact_kind,
@@ -171,8 +202,8 @@ impl ArtifactConsumptionPlan {
                 Some(EXECUTABLE_ENTRYPOINT),
                 ArtifactConsumptionMode::CurrentExecutable,
             ),
-            derivation: Some(Box::new(CorpusGraphDerivationPlan::supported_v1())),
-            preparation: Some(Box::new(RawCorpusPreparationPlan::supported_v1())),
+            derivation: Some(Box::new(derivation)),
+            preparation: Some(Box::new(preparation)),
             plan_digest: String::new(),
         };
         plan.plan_digest = record_digest(&plan, "plan_digest")
@@ -183,12 +214,17 @@ impl ArtifactConsumptionPlan {
     pub fn validate(&self) -> Result<(), CogniGraphError> {
         match self.schema_version {
             M21_CONSUMPTION_PLAN_SCHEMA_VERSION if self == &Self::supported_v1() => Ok(()),
-            M22_CONSUMPTION_PLAN_SCHEMA_VERSION if self == &Self::supported_v2() => self
-                .derivation
-                .as_deref()
-                .expect("supported M22 plan carries derivation")
-                .validate(),
-            M23_CONSUMPTION_PLAN_SCHEMA_VERSION if self == &Self::supported_v3() => {
+            M22_CONSUMPTION_PLAN_SCHEMA_VERSION
+                if self == &Self::supported_v2() || self == &Self::supported_v2_line_aware() =>
+            {
+                self.derivation
+                    .as_deref()
+                    .expect("supported M22 plan carries derivation")
+                    .validate()
+            }
+            M23_CONSUMPTION_PLAN_SCHEMA_VERSION
+                if self == &Self::supported_v3() || self == &Self::supported_v3_line_aware() =>
+            {
                 self.derivation
                     .as_deref()
                     .expect("supported M23 plan carries derivation")

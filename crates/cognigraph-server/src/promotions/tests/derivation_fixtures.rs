@@ -35,8 +35,29 @@ pub(super) enum ReproducibleContextVariant {
     Supply,
     SupplyAndDistribute,
     SupplyAndManufacture,
+    /// A negated heading, a blank line, then the supply sentence. Version 1
+    /// preparation and grounding let the heading's negation suppress the
+    /// sentence; the line-aware plans keep the paragraph break and ground it.
+    NegatedHeading {
+        line_aware: bool,
+    },
 }
 impl ReproducibleContextVariant {
+    /// Whether the context pins the line-aware preparer and deriver.
+    pub(super) fn line_aware(self) -> bool {
+        matches!(self, Self::NegatedHeading { line_aware: true })
+    }
+
+    /// Exact raw document bytes for the raw-document (M23) corpus package.
+    pub(super) fn raw_document(self) -> Vec<u8> {
+        match self {
+            Self::NegatedHeading { .. } => {
+                b"Not for external use\r\n\r\nMeridian supplies\tCompound X.".to_vec()
+            }
+            _ => b"\xef\xbb\xbfMeridian\r\nsupplies\tCompound X.".to_vec(),
+        }
+    }
+
     pub(super) fn relation_rules(self) -> Vec<ConstructionRelationRule> {
         let mut rules = Vec::new();
         if matches!(self, Self::SupplyAndDistribute) {
@@ -50,7 +71,10 @@ impl ReproducibleContextVariant {
         }
         if matches!(
             self,
-            Self::Supply | Self::SupplyAndDistribute | Self::SupplyAndManufacture
+            Self::Supply
+                | Self::SupplyAndDistribute
+                | Self::SupplyAndManufacture
+                | Self::NegatedHeading { .. }
         ) {
             rules.push(ConstructionRelationRule {
                 source: "Meridian".into(),
@@ -92,6 +116,7 @@ impl ReproducibleContextVariant {
                 "Meridian supplies Compound X, distributes Compound X, and manufactures Compound X."
             }
             Self::Supply => "Meridian supplies Compound X.",
+            Self::NegatedHeading { .. } => "Not for external use\n\nMeridian supplies Compound X.",
             Self::SupplyAndDistribute => {
                 "Meridian supplies Compound X, distributes Compound X, and manufactures Compound X."
             }

@@ -106,6 +106,15 @@ end, then at whitespace, then the largest fitting UTF-8 boundary.
 Chunk ids have the exact form
 `d-<full lowercase sha256 of NFC document-id UTF-8>-c<zero-based eight-digit ordinal>`.
 
+That describes preparer version 1, which joins lines and paragraphs with a
+space. If your documents have headings, bullets or table lines without closing
+punctuation, use the
+[line-aware plan](../examples/m23-line-aware-preparation-plan.json) instead: it
+keeps one LF between lines and one blank line between paragraphs, so each such
+line stays its own sentence for the sentence gate, and its deriver lets a blank
+line end a negation clause. See
+[Line-aware preparation](../operations/governance/raw-documents.md#line-aware-preparation).
+
 Attest `corpus.json` and `documents.json` together, in that sorted logical-path
 order, as the two non-executable `application/json` entries of
 `cognigraph.reproducible-prepared-chunk-corpus.v1`, then stage both content

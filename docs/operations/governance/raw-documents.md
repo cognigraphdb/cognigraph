@@ -15,6 +15,11 @@ exact, already extracted UTF-8 plain-text bytes.
    `plan_digest`, retain the M19 governance and M20 five-attestation bindings,
    and keep `reproducibility.backend = "artifact-snapshot"`. Job schema version
    4 is selected automatically.
+   The same generation also admits the line-aware plan in
+   [`docs/examples/m23-line-aware-preparation-plan.json`](../../examples/m23-line-aware-preparation-plan.json),
+   which pairs preparer version 2 with deriver version 2; see
+   [Line-aware preparation](#line-aware-preparation). No other pairing is
+   accepted.
 2. Attest the corpus as
    `cognigraph.reproducible-prepared-chunk-corpus.v1`. The manifest contains
    exactly two sorted, non-executable `application/json` entries:
@@ -77,6 +82,31 @@ exact, already extracted UTF-8 plain-text bytes.
    `cognigraph.promotion-intent.v4`. Candidate/baseline original/replay evidence
    must carry one identical raw-document preparation authority in addition to
    M22's derivation constraints.
+
+### Line-aware preparation
+
+Preparer version 1 joins every line and every packed paragraph with one ASCII
+space, so prepared text has no line breaks. A heading, bullet or table line
+without closing punctuation then reads as part of the sentence after it: a
+`require_in_sentence` gate can be satisfied by an entity named only in the
+heading, and a negation cue in the heading can suppress the next sentence.
+
+Preparer version 2 runs the same pipeline and limits with three differences:
+
+- the lines of a paragraph are joined by one LF;
+- packed paragraphs are joined by one blank line (two LFs), which counts two
+  bytes against the 8 KiB chunk budget and the aggregate normalized-byte cap;
+- when an overlong paragraph is split and two of its pieces land in the same
+  chunk, they are rejoined by the whitespace character they were cut at (LF or
+  space), or one space after a cut inside a token.
+
+Chunks still never start or end with whitespace. Deriver version 2 ends a
+negation clause at a blank line. A single line break still ends a sentence for
+the sentence gate but not a negation clause: a negation wrapped onto the next
+line keeps applying, and a negated bullet directly above the next line still
+suppresses it. Version 1 plans, outputs and receipts are unchanged. The
+unsigned [`fixtures/m23/preparation-line-aware-golden.json`](../../../fixtures/m23/preparation-line-aware-golden.json)
+vector pins the version 2 output.
 
 Do not submit a receipt or derived authority. The server creates them only
 after raw-to-prepared equality, prepared-to-graph equality, scoring, and final

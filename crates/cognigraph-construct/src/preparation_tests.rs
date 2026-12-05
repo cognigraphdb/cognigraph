@@ -11,6 +11,7 @@ fn options(max_chunk_bytes: usize) -> PreparationOptions {
         max_chunk_count: 64,
         max_total_prepared_bytes: 16384,
         yield_every_documents: 1,
+        revision: PreparationRevision::V1,
     }
 }
 

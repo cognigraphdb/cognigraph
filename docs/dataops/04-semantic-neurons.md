@@ -43,8 +43,10 @@ Authoring rules that hold up in practice:
 
 - **Triggers are verbatim evidence phrases**, lowercase, matched
   casefolded and *negation-aware*: a trigger inside a negated clause
-  ("is **not** built on nimbus") does not ground. Write triggers you
-  expect to literally appear in the text.
+  ("is **not** built on nimbus") does not ground. A clause ends at
+  `.`, `;`, `!`, `?`, `,`, `:` or a blank line; a single line break does
+  not end it, so a negation wrapped onto the next line still applies.
+  Write triggers you expect to literally appear in the text.
 - A rule licenses exactly one `source --RELATION--> target` triple.
   There is no wildcard rule — that is deliberate.
 - Start naive. Missing triggers are what the repair loop is *for*;
