@@ -52,6 +52,9 @@ pub struct AppState {
     /// lifecycle/observability routes. Data access uses the RoutedBackend facade.
     #[cfg(feature = "enterprise")]
     pub tenant_registry: Option<Arc<crate::tenancy::TenantRegistry>>,
+    /// Tenants whose startup recovery was deferred to their first admission.
+    #[cfg(feature = "enterprise")]
+    pub tenant_recovery: Arc<crate::tenancy::RecoveryLedger>,
     /// Serializes control-plane tenant create/bootstrap/update/delete through
     /// store retirement and request admission so a recreated incarnation cannot
     /// race its predecessor. Never held while executing an admitted handler.
@@ -162,6 +165,8 @@ impl AppState {
             auth: None,
             #[cfg(feature = "enterprise")]
             tenant_registry: None,
+            #[cfg(feature = "enterprise")]
+            tenant_recovery: Arc::default(),
             tenant_lifecycle_lock: Arc::new(tokio::sync::Mutex::new(())),
             jwt: None,
             cgql_budget: cognigraph_query::ExecutionBudget::default(),

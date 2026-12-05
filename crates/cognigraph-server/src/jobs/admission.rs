@@ -168,6 +168,12 @@ impl JobManager {
             &job.id,
             final_tenant_limit,
         )?;
+        // Marked before the record exists: a crash leaves a stale marker,
+        // never queued work that startup would not look for.
+        if let Err(error) = crate::tenancy::mark_pending_work(&state, &tenant).await {
+            self.release_active(&tenant, &job.tenant_incarnation, &job.id);
+            return Err(error);
+        }
         let created = match self.create_raw(&tenant, &job).await {
             Ok(()) => {
                 self.metrics.submitted.fetch_add(1, Ordering::Relaxed);

@@ -270,12 +270,41 @@ impl NativeBackend {
         storage_mode: StorageMode,
         cache_bytes: usize,
     ) -> Result<Self> {
+        Self::open_store(path, vector_mode, storage_mode, cache_bytes, None)
+    }
+
+    /// Like [`Self::open_with_modes`], with an explicit redb page-cache size.
+    /// A process holding several stores gives each its share of one budget;
+    /// without it every store may grow the redb default page cache.
+    pub fn open_with_budget(
+        path: impl AsRef<std::path::Path>,
+        vector_mode: VectorMode,
+        storage_mode: StorageMode,
+        cache_bytes: usize,
+        page_cache_bytes: usize,
+    ) -> Result<Self> {
+        Self::open_store(
+            path,
+            vector_mode,
+            storage_mode,
+            cache_bytes,
+            Some(page_cache_bytes),
+        )
+    }
+
+    fn open_store(
+        path: impl AsRef<std::path::Path>,
+        vector_mode: VectorMode,
+        storage_mode: StorageMode,
+        cache_bytes: usize,
+        page_cache_bytes: Option<usize>,
+    ) -> Result<Self> {
         if storage_mode == StorageMode::Paged && vector_mode != VectorMode::Sidecar {
             return Err(CogniGraphError::ValidationError(
                 "paged storage mode requires COGNIGRAPH_VECTOR_MODE=sidecar".into(),
             ));
         }
-        let store = RedbStore::open(path.as_ref())?;
+        let store = RedbStore::open_with_page_cache(path.as_ref(), page_cache_bytes)?;
         let (indexes, unique) = store.load_indexes()?;
         let (collections, keys, collection_types) = if storage_mode == StorageMode::Paged {
             let (keys, collection_types) = store.load_keys()?;

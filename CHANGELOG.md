@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.100 - 2026-12-05
+
+- Enterprise, multi-tenant: tenant stores are now opened on demand and closed again. `COGNIGRAPH_MAX_OPEN_TENANT_STORES` (default 64) caps how many are open, closing the least recently used one that no request is using; when all are in use a request answers 429 with `Retry-After`. `COGNIGRAPH_TENANT_STORE_IDLE_SECS` (default 300) closes stores left unused. Before, every tenant store was opened at startup and stayed open.
+- Enterprise, multi-tenant: startup recovers durable work only for tenants that have some, recorded in the control store; other tenants are checked at their first request. The first start after the upgrade recovers every tenant once.
+- `COGNIGRAPH_CACHE_BYTES`, the new `COGNIGRAPH_PAGE_CACHE_BYTES` (redb page cache, default 1 GiB) and `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` are process-wide budgets in multi-tenant mode, divided among the open tenant stores; before, each tenant store had the full amount.
+
 ## v2.7.99 - 2026-12-05
 
 - Security: passwords can now be changed. `POST /api/auth/password` changes your own (the current password is required); `POST /api/users/{key}/password` and `cognigraph user password KEY` let a tenant Admin reset one. API tokens keep working after a change.

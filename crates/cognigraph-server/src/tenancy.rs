@@ -31,9 +31,17 @@ use serde_json::Value;
 #[cfg(test)]
 mod equality_index_tests;
 mod lifecycle;
+mod pool;
+#[cfg(test)]
+mod pool_tests;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 mod request;
 pub use lifecycle::complete_interrupted_deletions;
 pub(crate) use lifecycle::{check_store_files, delete_tenant_durably};
+pub use pool::PoolLimits;
+pub use recovery::{RecoveryLedger, ensure_recovered, mark_pending_work, recover_at_startup};
 pub use request::{TenantContext, request_incarnation};
 
 tokio::task_local! {
@@ -54,10 +62,12 @@ type StoreFactory = Box<dyn Fn(&str) -> Result<Arc<dyn GraphBackend>> + Send + S
 
 /// Lazily opened per-tenant stores and caches. Stores are opened on
 /// first touch via the factory main.rs builds from the deployment's
-/// durability configuration.
+/// durability configuration, and closed again under [`PoolLimits`].
 pub struct TenantRegistry {
     factory: StoreFactory,
-    stores: RwLock<HashMap<String, Arc<dyn GraphBackend>>>,
+    stores: RwLock<HashMap<String, pool::OpenStore>>,
+    limits: PoolLimits,
+    started: std::time::Instant,
     caches: RwLock<HashMap<String, Arc<InMemoryCache>>>,
     cache_config: Option<CacheConfig>,
     /// Where the per-tenant files live; `None` = in-memory factories
@@ -71,6 +81,8 @@ impl TenantRegistry {
         Self {
             factory,
             stores: RwLock::new(HashMap::new()),
+            limits: PoolLimits::default(),
+            started: pool::new_clock(),
             caches: RwLock::new(HashMap::new()),
             cache_config,
             data_dir: None,
@@ -81,19 +93,6 @@ impl TenantRegistry {
     pub fn with_data_dir(mut self, dir: std::path::PathBuf) -> Self {
         self.data_dir = Some(dir);
         self
-    }
-
-    pub fn store(&self, tenant: &str) -> Result<Arc<dyn GraphBackend>> {
-        if let Some(store) = self.stores.read().expect("registry lock").get(tenant) {
-            return Ok(store.clone());
-        }
-        let mut stores = self.stores.write().expect("registry lock");
-        if let Some(store) = stores.get(tenant) {
-            return Ok(store.clone());
-        }
-        let store = (self.factory)(tenant)?;
-        stores.insert(tenant.to_string(), store.clone());
-        Ok(store)
     }
 
     fn cache(&self, tenant: &str) -> Option<Arc<InMemoryCache>> {

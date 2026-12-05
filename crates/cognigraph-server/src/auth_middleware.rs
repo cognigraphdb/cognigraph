@@ -165,6 +165,9 @@ async fn admit_caller(
         crate::tenancy::TenantContext::capture(tenant.clone())
     } else {
         let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
+        // A tenant whose recovery startup deferred is recovered before its
+        // first request, under the admission lock.
+        crate::tenancy::ensure_recovered(&state, &tenant, &incarnation).await?;
         crate::tenancy::TenantContext::admitted(
             tenant.clone(),
             incarnation,

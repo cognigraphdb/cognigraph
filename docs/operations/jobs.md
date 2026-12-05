@@ -219,7 +219,11 @@ evaluation cancellation is observed before its terminal result checkpoint.
 Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and
-unscheduled. Startup aborts before binding HTTP if tenant enumeration or
+unscheduled. In multi-tenant mode the control store records which tenants have
+durable work that is not finished; startup opens and recovers only those
+tenants, and any other tenant is checked when its first request arrives. The
+first start after an upgrade, before that record exists, recovers every tenant
+once. Startup aborts before binding HTTP if tenant enumeration or
 authoritative job recovery cannot complete. A worker error or panic clears stale
 running/scheduler state and attempts a durable failed transition; its slot is
 released only when that terminal write succeeds.

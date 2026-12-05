@@ -23,6 +23,13 @@ pub const TOKENS_COLLECTION: &str = "_tokens";
 /// Tenant records. Lives beside users and
 /// tokens in the CONTROL store — never inside tenant data.
 pub const TENANTS_COLLECTION: &str = "_tenants";
+/// Tenants that may hold recoverable work (queued or running durable jobs),
+/// one document per tenant name, beside the tenant records in the control
+/// store. Created on first use, so a single-store deployment never has it.
+pub const TENANT_WORK_COLLECTION: &str = "_tenant_work";
+/// The marker document that says the tenant markers are complete. Tenant
+/// names cannot contain `_`, so it never collides with a tenant.
+const WORK_MARKERS_COMPLETE: &str = "_complete";
 /// The implicit tenant: deployments that never create tenant records
 /// behave exactly as before tenancy existed.
 pub const DEFAULT_TENANT: &str = "default";
@@ -185,6 +192,10 @@ pub struct AuthProvider {
     /// Usernames whose password a configuration variable owns (username to
     /// variable name), recorded by the bootstraps.
     managed: std::sync::Mutex<HashMap<String, String>>,
+    /// Serialises work-marker writes.
+    work_lock: tokio::sync::Mutex<()>,
+    /// Tenants this provider has durably marked; skips repeated writes.
+    marked: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// What a bootstrap did with the configured password.
@@ -258,6 +269,8 @@ impl AuthProvider {
             lifecycle_lock: tokio::sync::Mutex::new(()),
             credentials_lock: tokio::sync::Mutex::new(()),
             managed: std::sync::Mutex::new(HashMap::new()),
+            work_lock: tokio::sync::Mutex::new(()),
+            marked: std::sync::Mutex::new(std::collections::HashSet::new()),
         })
     }
 
@@ -509,6 +522,117 @@ impl AuthProvider {
             role,
             tenant: tenant.to_string(),
         })
+    }
+
+    // ---- Recoverable-work markers (control store) ----
+
+    /// Record that `tenant` may hold recoverable work. Callers mark before
+    /// writing the work, so a crash leaves at most a stale marker, never a
+    /// missing one.
+    pub async fn mark_pending_work(&self, tenant: &str) -> Result<()> {
+        if self.is_marked(tenant) {
+            return Ok(());
+        }
+        let _guard = self.work_lock.lock().await;
+        self.ensure_work_collection().await?;
+        if self
+            .backend
+            .get_document(TENANT_WORK_COLLECTION, tenant)
+            .await?
+            .is_none()
+        {
+            self.backend
+                .create_document(
+                    TENANT_WORK_COLLECTION,
+                    json!({ "_key": tenant, "marked_at": now_secs() }),
+                )
+                .await?;
+        }
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(tenant.to_string());
+        Ok(())
+    }
+
+    fn is_marked(&self, tenant: &str) -> bool {
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(tenant)
+    }
+
+    /// Remove the marker of a tenant that holds no recoverable work. Only
+    /// call this when no work for the tenant can be written concurrently
+    /// (startup, or recovery under admission).
+    pub async fn clear_pending_work(&self, tenant: &str) -> Result<()> {
+        let _guard = self.work_lock.lock().await;
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(tenant);
+        match self
+            .backend
+            .delete_document(TENANT_WORK_COLLECTION, tenant)
+            .await
+        {
+            Ok(_) | Err(CogniGraphError::CollectionNotFound(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Declare the markers complete: every tenant with recoverable work is
+    /// marked. Until then [`Self::pending_work`] returns `None`.
+    pub async fn pending_work_complete(&self) -> Result<()> {
+        let _guard = self.work_lock.lock().await;
+        self.ensure_work_collection().await?;
+        if self
+            .backend
+            .get_document(TENANT_WORK_COLLECTION, WORK_MARKERS_COMPLETE)
+            .await?
+            .is_none()
+        {
+            self.backend
+                .create_document(
+                    TENANT_WORK_COLLECTION,
+                    json!({ "_key": WORK_MARKERS_COMPLETE, "at": now_secs() }),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The marked tenants, or `None` when the markers are not known to be
+    /// complete (never declared, as in a store written by an older version).
+    pub async fn pending_work(&self) -> Result<Option<std::collections::BTreeSet<String>>> {
+        let documents = match self
+            .backend
+            .list_documents(TENANT_WORK_COLLECTION, None, None)
+            .await
+        {
+            Ok(documents) => documents,
+            Err(CogniGraphError::CollectionNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let keys: std::collections::BTreeSet<String> = documents
+            .iter()
+            .filter_map(|document| document.get("_key").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        if !keys.contains(WORK_MARKERS_COMPLETE) {
+            return Ok(None);
+        }
+        Ok(Some(
+            keys.into_iter()
+                .filter(|key| key != WORK_MARKERS_COMPLETE)
+                .collect(),
+        ))
+    }
+
+    async fn ensure_work_collection(&self) -> Result<()> {
+        self.backend
+            .ensure_collection(TENANT_WORK_COLLECTION, CollectionType::Document)
+            .await
     }
 
     // ---- Tenant lifecycle (control-store records; TenantAdmin scope) ----
