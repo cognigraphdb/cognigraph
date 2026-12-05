@@ -4,6 +4,7 @@
 mod arangodump;
 mod args;
 mod client;
+mod embed;
 mod references;
 mod snapshot_export;
 mod snapshot_parts;
@@ -253,30 +254,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             let key = resolve_user_key(api, &user)?;
             Ok(Some(api.delete(&format!("/users/{key}/tokens/{token}"))?))
         }
-        Command::Embed {
-            collection,
-            file,
-            text_field,
-            batch_size,
-        } => {
-            let raw = std::fs::read_to_string(&file).map_err(|e| format!("read {file}: {e}"))?;
-            let items: Vec<Value> = raw
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .enumerate()
-                .map(|(i, line)| {
-                    serde_json::from_str(line).map_err(|e| format!("{file} line {}: {e}", i + 1))
-                })
-                .collect::<Result<_, _>>()?;
-            let mut body = json!({ "collection": collection, "items": items });
-            if let Some(field) = text_field {
-                body["text_field"] = json!(field);
-            }
-            if let Some(size) = batch_size {
-                body["batch_size"] = json!(size);
-            }
-            Ok(Some(api.post("/documents/embed", &body)?))
-        }
+        Command::Embed(options) => embed::run(api, &options).map(Some),
         Command::TokenRotate {
             user,
             token,

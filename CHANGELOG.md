@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.113 - 2026-12-06
+
+- `cognigraph embed` now reads a JSONL file one line at a time and sends it in requests of at most 1 MiB and 1,000 items (`--request-bytes`, `--request-items`). Files larger than the embed route's 2 MiB body limit are therefore stored instead of being refused with 413. Each line is checked before anything is sent. Each request is stored on its own, so a run that fails partway reports which lines are already stored and the `--start-line` to resume from. An empty file now succeeds without contacting the server. Giving `--text-field` or `--batch-size` twice is now an error.
+
 ## v2.7.112 - 2026-12-05
 
 - Verified artifact evaluation (Enterprise) parses, canonicalises and hashes its artifacts in stages on worker threads set aside for blocking work, instead of on the threads that serve requests. A cancel or pause of a large evaluation job now takes effect within about a second. Before, it waited for the parsing or hashing then under way to finish, which could take several seconds. The authority lock is now held only while the final attestation check runs, not while the receipt is built. Each artifact's bytes are kept once instead of being copied for every check, and an evaluation hashes each verified artifact once, so it finishes slightly faster. Receipts and repair generation records are unchanged.

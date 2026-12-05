@@ -29,7 +29,7 @@ cognigraph import snapshot.json              # restore, in parts of 64 MiB (--pa
 cognigraph query --bind min=3 'FOR d IN notes FILTER d.score >= @min RETURN d.title'
 cognigraph query 'EXPLAIN FOR d IN notes RETURN d'    # plan + pushdown
 cognigraph doc put notes '{"_key":"n1","title":"hello"}'
-cognigraph embed notes chunks.jsonl          # server-side embed + atomic store
+cognigraph embed notes chunks.jsonl          # server-side embed and store, in bounded requests
 cognigraph user create alice viewer          # password: COGNIGRAPH_PASSWORD or stdin
 cognigraph user password alice              # reset; ends her sessions, keeps tokens
 cognigraph user revoke-sessions alice       # sign her out everywhere
@@ -50,6 +50,19 @@ exists the command fails and the existing backup is left as it was. Use a new
 name per backup, for example a dated one. Any command fails with exit code 1
 when a success response cannot be read or is not JSON, such as an HTML page
 from a proxy.
+
+`embed COLLECTION FILE.jsonl` reads the file a line at a time and sends it
+to `POST /api/documents/embed` in requests of at most 1 MiB and 1,000 items
+(`--request-bytes N`, up to the route's 2 MiB body limit, and
+`--request-items N`, up to 10,000). It reads the file twice. The first pass
+checks that every non-blank line is a JSON object small enough for one
+request, so a file with a bad line sends nothing. The second pass sends.
+Each request is stored atomically, and the file as a whole is not. If a
+request fails, the error names the lines already stored and the line to
+resume from: rerun with `--start-line N` to send the rest. Line numbers
+count blank lines. On success the command prints the totals: `stored`,
+`requests`, `first_line`, `last_line`, `keys`, `model` and `batches`. An
+empty file sends nothing and reports `stored: 0`.
 
 Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
 env; user/token commands accept usernames or raw user keys; exit code 0 on

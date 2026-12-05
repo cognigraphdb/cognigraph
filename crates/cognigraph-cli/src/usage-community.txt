@@ -31,7 +31,10 @@ COMMANDS
   token revoke USERKEY TOKENKEY
   token rotate USERKEY TOKENKEY [--ttl-secs N]   same key, fresh secret
   embed COLLECTION FILE.jsonl [--text-field F] [--batch-size N]
-                                  server-side embed + atomic store (H8)
+        [--request-bytes N] [--request-items N] [--start-line N]
+                                  server-side embed and store, sent in requests of
+                                  at most N bytes (default 1 MiB) and N items
+                                  (default 1000); each request is atomic
   cache stats | cache clear
   login USERNAME                  password from COGNIGRAPH_PASSWORD or stdin
   help
