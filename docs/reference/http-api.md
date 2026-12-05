@@ -104,7 +104,8 @@ with `include_side_views: true`.
 | GET | `/api/jobs/{id}` | Read immutable input, result/error, and transition history; successful M21-M23 results include a durable `artifact_consumption` receipt, with a derivation receipt for M22/M23 and a nested preparation receipt for M23 |
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
 | POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |
-| GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, and catalog reconciliation health |
+| GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, stranded job count, and catalog reconciliation health |
+| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker |
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |

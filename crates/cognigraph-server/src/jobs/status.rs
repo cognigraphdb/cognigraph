@@ -56,6 +56,9 @@ impl JobManager {
                 "running": running,
                 "global_active": global_active,
             },
+            // Jobs this process could not move out of Running or
+            // CancelRequested; POST /api/admin/jobs/recover finishes them.
+            "stranded_jobs": self.stranded_count(tenant),
             "limits": {
                 "max_active_total": self.max_active_total.load(Ordering::Relaxed),
                 "max_active_per_tenant": self.max_active_per_tenant.load(Ordering::Relaxed),

@@ -381,6 +381,10 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             &job_reconcile_body(dry_run, limit, cursor),
         )?)),
         #[cfg(feature = "enterprise")]
+        Command::JobRecover { dry_run } => Ok(Some(
+            api.post("/admin/jobs/recover", &json!({ "dry_run": dry_run }))?,
+        )),
+        #[cfg(feature = "enterprise")]
         Command::JobArchive {
             before_ms,
             limit,

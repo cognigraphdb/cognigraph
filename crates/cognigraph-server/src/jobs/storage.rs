@@ -62,6 +62,14 @@ impl JobManager {
         tenant: &str,
         job: &JobRecord,
     ) -> Result<(), CogniGraphError> {
+        #[cfg(test)]
+        if self.take_injected_write_fault(job.status) {
+            let result = Err(CogniGraphError::BackendError(
+                "injected job record write failure".into(),
+            ));
+            self.record_data_error(tenant, &result);
+            return result;
+        }
         let mut document = serde_json::to_value(job)?;
         document["_key"] = json!(job.id);
         let result = CURRENT_TENANT

@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.82 - 2026-12-05
+
+- Enterprise jobs: when a worker error or panic could not be recorded because the store refused the write, the job stayed `Running` with its concurrency slot held until a restart. The failure write is now retried, a write that still fails is logged as an error, and `/api/admin/jobs/status` counts such jobs as `stranded_jobs`.
+- New Admin route `POST /api/admin/jobs/recover` (CLI `cognigraph job recover [--dry-run]`) finishes jobs left `Running` or `CancelRequested` with no worker: a recorded failure becomes `Failed`, a pending cancellation `Canceled`, and any other running record is requeued, as a restart would. Jobs a worker still holds are never touched.
+
 ## v2.7.81 - 2026-12-05
 
 - Data-integrity fix, multi-tenant mode: a tenant deletion that failed part way (for example on a data directory the server cannot write) could remove the tenant record but leave its store file, and creating the same name again attached the old data. Deletion now quarantines the files before it removes the record; a failed deletion stays suspended and is finished by a repeated DELETE or at the next start.

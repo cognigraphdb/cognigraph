@@ -168,6 +168,9 @@ pub enum Command {
         limit: Option<u64>,
         cursor: Option<String>,
     },
+    JobRecover {
+        dry_run: bool,
+    },
     JobArchive {
         before_ms: u64,
         limit: Option<u64>,
@@ -441,6 +444,7 @@ COMMANDS
            [--archived exclude|include|only] [--offset N]
                                   cursor pagination is preferred; --offset is deprecated
   job queue-status                tenant queue, quota, catalog, and archive status (Admin)
+  job recover [--dry-run]         finish jobs left Running or CancelRequested with no worker (Admin)
   job reconcile [--dry-run] [--limit N] [--cursor C]
                                   inspect or repair tenant job catalog drift (Admin)
   job archive --before-ms N [--limit N] [--dry-run] [--reason TEXT]
@@ -951,6 +955,8 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             })
         }
         ["job", "queue-status"] => Ok(Command::JobQueueStatus),
+        ["job", "recover"] => Ok(Command::JobRecover { dry_run: false }),
+        ["job", "recover", "--dry-run"] => Ok(Command::JobRecover { dry_run: true }),
         ["job", "reconcile", tail @ ..] => {
             let mut dry_run = false;
             let mut limit = None;
@@ -2726,3 +2732,7 @@ mod index_tests;
 #[cfg(test)]
 #[path = "args_tenant_tests.rs"]
 mod tenant_tests;
+
+#[cfg(test)]
+#[path = "args_job_tests.rs"]
+mod job_tests;
