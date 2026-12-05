@@ -57,3 +57,7 @@ harness = false
 [[bench]]
 name = "tail_costs"
 harness = false
+
+[[bench]]
+name = "mutation_costs"
+harness = false
