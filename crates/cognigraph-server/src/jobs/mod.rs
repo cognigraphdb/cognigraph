@@ -97,6 +97,7 @@ pub use manager::*;
 mod admission;
 
 mod evaluation_source;
+pub(crate) use evaluation_source::EvaluationSourceError;
 
 mod listing;
 

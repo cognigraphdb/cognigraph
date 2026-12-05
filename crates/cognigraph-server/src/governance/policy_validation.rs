@@ -23,7 +23,7 @@ impl PromotionManager {
     ) -> Result<(), CogniGraphError> {
         self.validate_policy_record(record, tenant, incarnation)
             .await
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_policy_record_against(
@@ -121,7 +121,7 @@ impl PromotionManager {
     ) -> Result<(), CogniGraphError> {
         self.validate_approval_record(record, tenant, incarnation)
             .await
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_approval_record_against(

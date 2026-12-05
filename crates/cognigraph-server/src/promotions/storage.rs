@@ -17,7 +17,7 @@ impl PromotionManager {
             let error = conflict(format!(
                 "immutable promotion record `{collection}/{key}` already differs"
             ));
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         self.backend
@@ -50,7 +50,7 @@ impl PromotionManager {
             .map(|value| serde_json::from_value(without_backend_metadata(&value)))
             .transpose()
             .map_err(CogniGraphError::from)
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -102,7 +102,7 @@ impl PromotionManager {
             }
             let record: T = serde_json::from_value(value).map_err(|error| {
                 let error = CogniGraphError::from(error);
-                self.record_error(tenant, error.to_string());
+                self.record_integrity_error(tenant, &error);
                 error
             })?;
             validate(&record)?;
@@ -152,7 +152,7 @@ impl PromotionManager {
                 let record = serde_json::from_value(value).map_err(|error| {
                     let error = CogniGraphError::from(error);
                     if collection != HEADS_COLLECTION {
-                        self.record_error(tenant, error.to_string());
+                        self.record_integrity_error(tenant, &error);
                     }
                     error
                 })?;

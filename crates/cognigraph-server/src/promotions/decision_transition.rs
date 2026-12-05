@@ -306,10 +306,14 @@ impl PromotionManager {
             && let Err(error) = self.ensure_head_from_decision(&decision, selection).await
         {
             let committed = conflict(format!(
-                "promotion decision {} committed but its head projection failed: {error}; replay the same idempotent request or run reconciliation",
+                "promotion decision {} committed but its head projection failed: {error}; replay the same idempotent request or reconcile the target to write the head, which also lifts this block; if promotion mutations stay blocked, run POST /api/admin/promotions/recover",
                 decision.id
             ));
-            self.record_error(tenant, committed.to_string());
+            self.record_head_projection_failure(
+                tenant,
+                head_key(tenant, incarnation, &decision.target)?,
+                committed.to_string(),
+            );
             return Err(committed);
         }
         if action == PromotionAction::Blocked {

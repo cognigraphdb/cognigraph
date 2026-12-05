@@ -168,6 +168,8 @@ mod governed_lifecycle;
 
 mod durable_lifecycle;
 
+mod mutation_latch;
+
 mod idempotency_fixtures;
 use idempotency_fixtures::*;
 

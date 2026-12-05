@@ -20,7 +20,7 @@ impl PromotionManager {
             .all_scoped_records::<PromotionHead>(HEADS_COLLECTION, tenant, incarnation, "h")
             .await;
         if let Err(error) = &heads_result {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, error);
         }
         let heads = heads_result?;
         let evidence_by_id = evidence
@@ -36,11 +36,12 @@ impl PromotionManager {
         let mut integrity_error = self
             .validate_decision_set(tenant, incarnation, &evidence_by_id, &decisions_by_id)
             .err()
-            .map(|error| error.to_string());
+            .map(store_error_first)
+            .transpose()?;
         if integrity_error.is_none()
             && let Err(error) = self.recover_governance_locked(tenant, incarnation).await
         {
-            integrity_error = Some(error.to_string());
+            integrity_error = Some(store_error_first(error)?);
         }
         let (artifact_attestations, artifact_attestations_by_kind) = match self
             .artifact_attestation_counts_locked(tenant, incarnation)
@@ -49,7 +50,7 @@ impl PromotionManager {
             Ok(counts) => counts,
             Err(error) => {
                 if integrity_error.is_none() {
-                    integrity_error = Some(error.to_string());
+                    integrity_error = Some(store_error_first(error)?);
                 }
                 (
                     0,
@@ -73,14 +74,14 @@ impl PromotionManager {
                 )
                 .await
         {
-            integrity_error = Some(error.to_string());
+            integrity_error = Some(store_error_first(error)?);
         }
         if integrity_error.is_none()
             && let Err(error) = self
                 .validate_stored_evidence_provenance(tenant, incarnation, &evidence_by_id)
                 .await
         {
-            integrity_error = Some(error.to_string());
+            integrity_error = Some(store_error_first(error)?);
         }
         let mut targets = decisions
             .iter()
@@ -116,7 +117,7 @@ impl PromotionManager {
                 {
                     Ok(result) => repair_required |= result.head_changed,
                     Err(error) => {
-                        integrity_error = Some(error.to_string());
+                        integrity_error = Some(store_error_first(error)?);
                         break;
                     }
                 }
@@ -137,7 +138,7 @@ impl PromotionManager {
                     repair_required |= status.repair_required;
                     materialized_repair_status = serde_json::to_value(status)?;
                 }
-                Err(error) => integrity_error = Some(error.to_string()),
+                Err(error) => integrity_error = Some(store_error_first(error)?),
             }
         }
         if repair_required && integrity_error.is_none() {
@@ -186,5 +187,15 @@ impl PromotionManager {
             "singleton_writer": true,
             "high_availability": false,
         }))
+    }
+}
+
+/// The message a failed status check records, or the error itself when the
+/// store could not be read: that is returned to the caller, not recorded.
+fn store_error_first(error: CogniGraphError) -> Result<String, CogniGraphError> {
+    if super::target_history::is_store_access_error(&error) {
+        Err(error)
+    } else {
+        Ok(error.to_string())
     }
 }

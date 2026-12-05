@@ -38,6 +38,10 @@ pub struct PromotionManager {
     pub(crate) transition_lock: tokio::sync::Mutex<()>,
     pub(crate) paused_tenants: Mutex<HashSet<String>>,
     pub(crate) errors: Mutex<HashMap<String, String>>,
+    /// Tenants whose latch entry in `errors` was set by a committed decision
+    /// whose head could not be written, with that head's key. A successful
+    /// reconciliation of the same head clears the entry.
+    pub(crate) head_projection_failures: Mutex<HashMap<String, String>>,
     pub(crate) governance_root: std::sync::RwLock<Option<cognigraph_governance::VerificationKey>>,
     /// Whether snapshot import may introduce unsigned M18 promotion records.
     /// Off unless the operator switches legacy restore on.
@@ -53,6 +57,7 @@ impl PromotionManager {
             transition_lock: tokio::sync::Mutex::new(()),
             paused_tenants: Mutex::new(HashSet::new()),
             errors: Mutex::new(HashMap::new()),
+            head_projection_failures: Mutex::new(HashMap::new()),
             governance_root: std::sync::RwLock::new(None),
             legacy_promotion_import: std::sync::atomic::AtomicBool::new(false),
             metrics: PromotionMetrics::default(),
@@ -85,10 +90,7 @@ impl PromotionManager {
     }
 
     pub fn retire_tenant(&self, tenant: &str) {
-        self.errors
-            .lock()
-            .expect("promotion health lock")
-            .remove(tenant);
+        self.clear_latch(tenant);
     }
 
     /// Fence new promotion mutations and drain any request that entered before

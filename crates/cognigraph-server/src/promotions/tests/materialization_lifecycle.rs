@@ -18,6 +18,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 let raw: Arc<dyn GraphBackend> = Arc::new(FailNextBatchBackend {
                     inner: Arc::new(NativeBackend::new()),
                     fail_next_batch: fail_next_batch.clone(),
+                    faults: Default::default(),
                 });
                 let mut state = AppState::new_shared(raw.clone());
                 let live_auth = AuthProvider::new(raw.clone()).await.unwrap();

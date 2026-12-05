@@ -42,7 +42,7 @@ impl PromotionManager {
             )
         }
         .await;
-        result.inspect_err(|error| self.record_error(tenant, error.to_string()))
+        result.inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_semantic_repair_generation_against(

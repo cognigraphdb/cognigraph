@@ -15,7 +15,7 @@ impl PromotionManager {
             .validate_target_authority_locked(tenant, incarnation, target, &decisions)
             .await
         {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         let mut actionable = decisions
@@ -52,7 +52,7 @@ impl PromotionManager {
                 || selection.prior_evidence_id != prior_evidence
             {
                 let error = conflict("promotion decision chain is forked or non-contiguous");
-                self.record_error(tenant, error.to_string());
+                self.record_integrity_error(tenant, &error);
                 return Err(error);
             }
             let evidence = self
@@ -68,7 +68,7 @@ impl PromotionManager {
                 || decision.gate_assessment_digest != canonical_digest(&evidence.gates)?
             {
                 let error = conflict("promotion decision selection does not match its evidence");
-                self.record_error(tenant, error.to_string());
+                self.record_integrity_error(tenant, &error);
                 return Err(error);
             }
             predecessor = Some(decision.id.clone());
@@ -102,6 +102,9 @@ impl PromotionManager {
                 }
             }
             self.metrics.repairs.fetch_add(1, Ordering::Relaxed);
+        }
+        if !dry_run {
+            self.clear_head_projection_failure(tenant, &head_key(tenant, incarnation, target)?);
         }
         self.metrics.reconciliations.fetch_add(1, Ordering::Relaxed);
         Ok(ReconcileResult {

@@ -26,13 +26,13 @@ impl PromotionManager {
             .map(|record| (record.id.clone(), record))
             .collect::<BTreeMap<_, _>>();
         if let Err(error) = self.recover_governance_locked(tenant, incarnation).await {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         if let Err(error) =
             self.validate_decision_set(tenant, incarnation, &evidence_by_id, &decisions_by_id)
         {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         if let Err(error) = self
@@ -44,14 +44,14 @@ impl PromotionManager {
             )
             .await
         {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         if let Err(error) = self
             .validate_stored_evidence_provenance(tenant, incarnation, &evidence_by_id)
             .await
         {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         let mut targets = BTreeSet::new();
@@ -81,14 +81,11 @@ impl PromotionManager {
         match Box::pin(self.recover_materialized_repairs_locked(tenant, incarnation)).await {
             Ok(materialized_repairs) => repaired = repaired.saturating_add(materialized_repairs),
             Err(error) => {
-                self.record_error(tenant, error.to_string());
+                self.record_integrity_error(tenant, &error);
                 return Err(error);
             }
         }
-        self.errors
-            .lock()
-            .expect("promotion health lock")
-            .remove(tenant);
+        self.clear_latch(tenant);
         Ok(repaired)
     }
 }

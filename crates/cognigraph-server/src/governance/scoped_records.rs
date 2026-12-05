@@ -33,7 +33,7 @@ impl PromotionManager {
             .take(limit)
             .map(|value| {
                 deserialize_stored(value)
-                    .inspect_err(|error| self.record_error(tenant, error.to_string()))
+                    .inspect_err(|error| self.record_integrity_error(tenant, error))
             })
             .collect()
     }
@@ -122,6 +122,6 @@ impl PromotionManager {
                 ));
             }
         }
-        deserialize_stored(value).inspect_err(|error| self.record_error(tenant, error.to_string()))
+        deserialize_stored(value).inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 }
