@@ -111,8 +111,33 @@ impl PromotionManager {
         tenant: &str,
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
-        self.validate_key_record(record, tenant, incarnation)
+        self.validate_key_record_once(record, tenant, incarnation)
             .inspect_err(|error| self.record_integrity_error(tenant, error))
+    }
+
+    /// [`Self::validate_key_record`], unless this exact record already passed
+    /// it in this process under the configured trust root.
+    pub(super) fn validate_key_record_once(
+        &self,
+        record: &GovernanceKeyRecord,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<(), CogniGraphError> {
+        // The answer depends on the configured trust root as well.
+        self.verified.verify_once(
+            Fingerprint::new("governance_key", tenant, incarnation)
+                .with(record)?
+                .with(&self.root_snapshot())?,
+            || self.validate_key_record(record, tenant, incarnation),
+        )
+    }
+
+    /// The configured trust root, as a verification's fingerprint input.
+    pub(super) fn root_snapshot(&self) -> Option<cognigraph_governance::VerificationKey> {
+        self.governance_root
+            .read()
+            .expect("governance root lock")
+            .clone()
     }
 
     pub(super) fn validate_revocation_record(

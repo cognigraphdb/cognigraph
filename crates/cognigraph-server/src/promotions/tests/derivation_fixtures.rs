@@ -41,6 +41,10 @@ pub(super) enum ReproducibleContextVariant {
     NegatedHeading {
         line_aware: bool,
     },
+    /// The supply sentence in `chunks` chunks: one derived fact per chunk.
+    Repeated {
+        chunks: u32,
+    },
 }
 impl ReproducibleContextVariant {
     /// Whether the context pins the line-aware preparer and deriver.
@@ -75,6 +79,7 @@ impl ReproducibleContextVariant {
                 | Self::SupplyAndDistribute
                 | Self::SupplyAndManufacture
                 | Self::NegatedHeading { .. }
+                | Self::Repeated { .. }
         ) {
             rules.push(ConstructionRelationRule {
                 source: "Meridian".into(),
@@ -98,13 +103,43 @@ impl ReproducibleContextVariant {
     }
 
     pub(super) fn facts(self, evidence_chunk_id: &str) -> Vec<VerifiedGraphFact> {
-        self.relation_rules()
+        let chunk_ids = match self {
+            Self::Repeated { .. } => self.chunk_ids(),
+            _ => vec![evidence_chunk_id.to_string()],
+        };
+        chunk_ids
+            .iter()
+            .flat_map(|chunk_id| {
+                self.relation_rules()
+                    .into_iter()
+                    .map(|rule| VerifiedGraphFact {
+                        source: rule.source,
+                        relation: rule.relation,
+                        target: rule.target,
+                        evidence_chunk_id: chunk_id.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    /// Identifiers of the prepared corpus chunks, in corpus order.
+    pub(super) fn chunk_ids(self) -> Vec<String> {
+        match self {
+            Self::Repeated { chunks } => (0..chunks)
+                .map(|chunk| format!("m22-corpus-chunk-{chunk:06}"))
+                .collect(),
+            _ => vec!["m22-corpus-chunk".into()],
+        }
+    }
+
+    /// The prepared corpus chunks, one per chunk id, each with the corpus text.
+    pub(super) fn prepared_chunks(self) -> Vec<PreparedChunkArtifact> {
+        self.chunk_ids()
             .into_iter()
-            .map(|rule| VerifiedGraphFact {
-                source: rule.source,
-                relation: rule.relation,
-                target: rule.target,
-                evidence_chunk_id: evidence_chunk_id.into(),
+            .map(|id| PreparedChunkArtifact {
+                id,
+                title: "Meridian supply".into(),
+                text: self.corpus_text().into(),
             })
             .collect()
     }
@@ -115,7 +150,7 @@ impl ReproducibleContextVariant {
             Self::EmptyWithAll => {
                 "Meridian supplies Compound X, distributes Compound X, and manufactures Compound X."
             }
-            Self::Supply => "Meridian supplies Compound X.",
+            Self::Supply | Self::Repeated { .. } => "Meridian supplies Compound X.",
             Self::NegatedHeading { .. } => "Not for external use\n\nMeridian supplies Compound X.",
             Self::SupplyAndDistribute => {
                 "Meridian supplies Compound X, distributes Compound X, and manufactures Compound X."

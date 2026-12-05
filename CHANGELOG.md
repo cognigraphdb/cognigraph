@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.111 - 2026-12-05
+
+- Faster signed-governance reads (Enterprise). A stored promotion evidence record, artifact attestation, repair revision, policy, approval or key is checked in full the first time a server process reads it and is then remembered, so reading it again, listing attestations and the governance checks behind promotions and repairs no longer re-verify every signature and digest. A record changed in the store since it was checked is checked again and still refused. Creating an attestation or a repair revision serializes its manifest or candidate once for its size limit and digest, and no longer re-measures every stored manifest or candidate for the tenant's storage limit.
+
 ## v2.7.110 - 2026-12-05
 
 - Faster construction grounding: each chunk is lowercased and negation-scanned once however many rules, triggers and gate variants are checked against it, and a space type's triggers, vetoes and entity surfaces are prepared once per run instead of once per chunk. The draft job's final cross-document trigger check and gate advice (`POST /api/construct/advise`) are several times faster on large corpora. Grounded facts, trigger spans and attribution are unchanged.

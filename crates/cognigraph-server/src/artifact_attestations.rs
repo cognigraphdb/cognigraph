@@ -5,7 +5,7 @@
 //! authority, and promotion bindings, but deliberately does not fetch signed
 //! locations or claim that an evaluation consumed those bytes.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cognigraph_auth::Role;
 use cognigraph_core::CogniGraphError;
@@ -18,8 +18,8 @@ use crate::governance::{
     GovernanceActor, GovernanceKeyRecord, GovernanceMutation, validate_historical_key_use,
 };
 use crate::promotions::{
-    DIGEST_ALGORITHM, PromotionContext, PromotionManager, PromotionPage, RevisionAttestation,
-    canonical_digest, digest_bytes, now_millis, record_digest, scoped_key,
+    DIGEST_ALGORITHM, Fingerprint, PromotionContext, PromotionManager, PromotionPage, Remembered,
+    RevisionAttestation, canonical_digest, digest_bytes, now_millis, record_digest, scoped_key,
     validate_idempotency_key,
 };
 
@@ -74,7 +74,8 @@ pub struct ArtifactManifest {
 }
 
 impl ArtifactManifest {
-    fn validate(&self) -> Result<(), CogniGraphError> {
+    /// Shape and bounds; returns the canonical form it measured.
+    fn validate(&self) -> Result<CanonicalManifest, CogniGraphError> {
         if self.schema_version != ARTIFACT_MANIFEST_SCHEMA_VERSION {
             return Err(validation(format!(
                 "unsupported artifact manifest schema version {}",
@@ -119,19 +120,35 @@ impl ArtifactManifest {
                 "artifact manifest total_bytes must equal a positive checked sum no larger than {MAX_ARTIFACT_TOTAL_BYTES}"
             )));
         }
-        if self.canonical_size_bytes()? > MAX_MANIFEST_BYTES {
+        let canonical = self.canonical()?;
+        if canonical.size_bytes > MAX_MANIFEST_BYTES {
             return Err(validation(format!(
                 "artifact manifest canonical form exceeds {MAX_MANIFEST_BYTES} bytes"
             )));
         }
-        Ok(())
+        Ok(canonical)
+    }
+
+    /// One canonical pass: the size and the digest of the same bytes.
+    fn canonical(&self) -> Result<CanonicalManifest, CogniGraphError> {
+        let bytes = cognigraph_governance::canonical_json_bytes(self)
+            .map_err(|error| validation(format!("artifact manifest is not canonical: {error}")))?;
+        Ok(CanonicalManifest {
+            size_bytes: bytes.len(),
+            digest: digest_bytes(&bytes),
+        })
     }
 
     pub(crate) fn canonical_size_bytes(&self) -> Result<usize, CogniGraphError> {
-        cognigraph_governance::canonical_json_bytes(self)
-            .map(|bytes| bytes.len())
-            .map_err(|error| validation(format!("artifact manifest is not canonical: {error}")))
+        self.canonical().map(|canonical| canonical.size_bytes)
     }
+}
+
+/// What a manifest's canonical form gives: its size, for the storage
+/// bounds, and its digest.
+pub(crate) struct CanonicalManifest {
+    pub(crate) size_bytes: usize,
+    pub(crate) digest: String,
 }
 
 /// Closed usage claim for the bytes in an artifact manifest.
@@ -417,6 +434,75 @@ impl ArtifactAttestationRecord {
     }
 }
 
+/// Record fields an attestation summary repeats verbatim; its
+/// `entry_count` and `total_bytes` come from the manifest.
+const SUMMARY_RECORD_FIELDS: [&str; 17] = [
+    "schema_version",
+    "digest_algorithm",
+    "tenant",
+    "tenant_incarnation",
+    "attestation_id",
+    "artifact_kind",
+    "manifest_digest",
+    "subject_digest",
+    "attestor_registration_id",
+    "attestor_registration_digest",
+    "attestor_principal_id",
+    "root_key_id",
+    "hash_completed_at_ms",
+    "signed_at_ms",
+    "accepted_by",
+    "accepted_at_ms",
+    "attestation_digest",
+];
+
+/// Summaries of attestations verified in this process, with the canonical
+/// size of each manifest, by record key.
+#[derive(Default)]
+pub(crate) struct VerifiedAttestationSummaries {
+    keys: Remembered<String>,
+    summaries: HashMap<String, (ArtifactAttestationSummary, usize)>,
+}
+
+impl VerifiedAttestationSummaries {
+    fn remember(&mut self, key: &str, summary: ArtifactAttestationSummary, size_bytes: usize) {
+        for forgotten in self.keys.insert(key.to_string()) {
+            self.summaries.remove(&forgotten);
+        }
+        if self.keys.contains(&key.to_string()) {
+            self.summaries
+                .insert(key.to_string(), (summary, size_bytes));
+        }
+    }
+
+    /// The canonical manifest size verified for `record`'s key, if the
+    /// record still names the manifest that was verified.
+    fn manifest_size(&self, record: &ArtifactAttestationRecord) -> Option<usize> {
+        let (summary, size_bytes) = self.summaries.get(&record.key)?;
+        (summary.manifest_digest == record.manifest_digest
+            && summary.entry_count == record.manifest.entry_count
+            && summary.total_bytes == record.manifest.total_bytes)
+            .then_some(*size_bytes)
+    }
+
+    /// The verified summary of `key`, if the stored summary fields in `row`
+    /// are still the ones verified.
+    fn matching(
+        &self,
+        key: &str,
+        row: &Value,
+    ) -> Result<Option<ArtifactAttestationSummary>, CogniGraphError> {
+        let Some((summary, _)) = self.summaries.get(key) else {
+            return Ok(None);
+        };
+        let verified = serde_json::to_value(summary)?;
+        Ok(SUMMARY_RECORD_FIELDS
+            .iter()
+            .all(|field| verified.get(field) == row.get(field))
+            .then(|| summary.clone()))
+    }
+}
+
 /// Bounded list representation. The complete manifest, subject, locations,
 /// and detached signature remain available from the detail endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -624,7 +710,7 @@ impl PromotionManager {
         let mut manifest_bytes = 0_usize;
         for record in &records {
             manifest_bytes = manifest_bytes
-                .checked_add(record.manifest.canonical_size_bytes()?)
+                .checked_add(self.stored_manifest_size(record)?)
                 .ok_or_else(|| conflict("artifact manifest storage accounting overflowed"))?;
             let label = match record.artifact_kind {
                 ArtifactKind::Corpus => "corpus",
@@ -659,7 +745,7 @@ impl PromotionManager {
         let now = now_millis();
         validate_statement_scope(&request.statement, tenant, incarnation)?;
         let payload = &request.statement.payload;
-        validate_payload(payload, tenant, incarnation, now)?;
+        let (manifest, subject_digest) = validate_payload(payload, tenant, incarnation, now)?;
 
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let request_digest = canonical_digest(&request)?;
@@ -728,12 +814,11 @@ impl PromotionManager {
         }
         let existing_manifest_bytes = existing.iter().try_fold(0_usize, |total, record| {
             total
-                .checked_add(record.manifest.canonical_size_bytes()?)
+                .checked_add(self.stored_manifest_size(record)?)
                 .ok_or_else(|| conflict("artifact manifest storage accounting overflowed"))
         })?;
-        let requested_manifest_bytes = payload.manifest.canonical_size_bytes()?;
         if existing_manifest_bytes
-            .checked_add(requested_manifest_bytes)
+            .checked_add(manifest.size_bytes)
             .is_none_or(|total| total > MAX_ARTIFACT_MANIFEST_BYTES_PER_TENANT)
         {
             return Err(conflict(format!(
@@ -741,7 +826,6 @@ impl PromotionManager {
             )));
         }
 
-        let subject_digest = canonical_digest(&payload.subject)?;
         let mut record = ArtifactAttestationRecord {
             key,
             schema_version: ARTIFACT_ATTESTATION_SCHEMA_VERSION,
@@ -769,7 +853,6 @@ impl PromotionManager {
             attestation_digest: String::new(),
         };
         record.attestation_digest = record_digest(&record, "attestation_digest")?;
-        self.validate_artifact_record_against(&record, &attestor, tenant, incarnation)?;
         validate_historical_key_use(
             &attestor,
             KeyPurpose::ArtifactAttestor,
@@ -784,6 +867,10 @@ impl PromotionManager {
             &record,
         )
         .await?;
+        // Every field the stored-record check derives was checked above on
+        // the signed payload it was built from; the record is remembered as
+        // verified rather than canonicalised again.
+        self.remember_verified_artifact(&record, &attestor, tenant, incarnation, manifest)?;
         Ok(GovernanceMutation {
             record,
             replayed: false,
@@ -810,12 +897,18 @@ impl PromotionManager {
             ));
         }
         let after = cursor.unwrap_or(&prefix);
+        // Only the summary fields: a summary verified in this process is
+        // answered without loading its manifest; any other is verified whole.
+        let fields: Vec<String> = SUMMARY_RECORD_FIELDS
+            .iter()
+            .map(|field| field.to_string())
+            .collect();
         let rows = self
             .backend
             .list_documents_after_key(
                 ARTIFACT_ATTESTATIONS_COLLECTION,
                 Some(after),
-                &[],
+                &fields,
                 limit.saturating_add(1),
             )
             .await?;
@@ -828,14 +921,32 @@ impl PromotionManager {
             if !key.starts_with(&prefix) {
                 break;
             }
-            keys.push(key.to_string());
+            keys.push((key.to_string(), value));
         }
         let has_more = keys.len() > limit;
         if has_more {
             keys.truncate(limit);
         }
         let mut records = Vec::with_capacity(keys.len());
-        for key in &keys {
+        for (key, row) in &keys {
+            let known = self.summaries().matching(key, row)?;
+            if let Some(summary) = known {
+                let attestor = self
+                    .get_key_locked(tenant, incarnation, &summary.attestor_registration_id)
+                    .await?;
+                if attestor.registration_digest == summary.attestor_registration_digest {
+                    self.validate_attestor_history(
+                        tenant,
+                        incarnation,
+                        &attestor,
+                        summary.signed_at_ms,
+                        summary.accepted_at_ms,
+                    )
+                    .await?;
+                    records.push(summary);
+                    continue;
+                }
+            }
             let record = self
                 .get_authority_raw::<ArtifactAttestationRecord>(
                     tenant,
@@ -849,7 +960,9 @@ impl PromotionManager {
             records.push(record.summary());
         }
         Ok(PromotionPage {
-            next_cursor: has_more.then(|| keys.last().cloned()).flatten(),
+            next_cursor: has_more
+                .then(|| keys.last().map(|(key, _)| key.clone()))
+                .flatten(),
             records,
         })
     }
@@ -968,7 +1081,8 @@ impl PromotionManager {
         attestor: &GovernanceKeyRecord,
         tenant: &str,
         incarnation: &str,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<CanonicalManifest, CogniGraphError> {
+        let manifest = record.manifest.validate()?;
         if record.schema_version != ARTIFACT_ATTESTATION_SCHEMA_VERSION
             || record.digest_algorithm != DIGEST_ALGORITHM
             || record.tenant != tenant
@@ -976,7 +1090,7 @@ impl PromotionManager {
             || record.key != scoped_key(tenant, incarnation, "aa", &record.attestation_id)
             || record.artifact_kind != record.manifest.artifact_kind
             || record.artifact_kind != record.subject.kind()
-            || record.manifest_digest != canonical_digest(&record.manifest)?
+            || record.manifest_digest != manifest.digest
             || record.subject_digest != canonical_digest(&record.subject)?
             || record.attestation_digest != record_digest(record, "attestation_digest")?
             || record.attestor_registration_id != attestor.registration_id
@@ -988,7 +1102,6 @@ impl PromotionManager {
         }
         record.accepted_by.require_role(Role::ArtifactAttestor)?;
         require_attestor(attestor, &record.accepted_by, &record.attestor_principal_id)?;
-        record.manifest.validate()?;
         record.subject.validate()?;
         for location in &record.locations {
             location.validate()?;
@@ -1067,7 +1180,8 @@ impl PromotionManager {
                 incarnation,
                 KeyPurpose::ArtifactAttestor,
             )
-            .map_err(stored_signature_error)
+            .map_err(stored_signature_error)?;
+        Ok(manifest)
     }
 
     pub(crate) async fn validate_stored_artifact_attestation(
@@ -1079,12 +1193,111 @@ impl PromotionManager {
         let attestor = self
             .get_key_locked(tenant, incarnation, &record.attestor_registration_id)
             .await?;
-        self.validate_artifact_record_against(record, &attestor, tenant, incarnation)?;
-        let revocation_id = crate::governance::key_revocation_id(
+        self.validate_artifact_record_once(record, &attestor, tenant, incarnation)?;
+        self.validate_attestor_history(
             tenant,
             incarnation,
-            &record.attestor_registration_id,
-        );
+            &attestor,
+            record.signed_at_ms,
+            record.accepted_at_ms,
+        )
+        .await
+    }
+
+    /// [`Self::validate_artifact_record_against`], unless this exact record
+    /// and attestor already passed it in this process; a pass remembers the
+    /// record's summary for listings. Returns the manifest's canonical size.
+    pub(crate) fn validate_artifact_record_once(
+        &self,
+        record: &ArtifactAttestationRecord,
+        attestor: &GovernanceKeyRecord,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<usize, CogniGraphError> {
+        let mut measured = None;
+        self.verified.verify_once(
+            Self::artifact_fingerprint(record, attestor, tenant, incarnation)?,
+            || {
+                let manifest =
+                    self.validate_artifact_record_against(record, attestor, tenant, incarnation)?;
+                measured = Some(manifest.size_bytes);
+                Ok::<_, CogniGraphError>(())
+            },
+        )?;
+        let size_bytes = match measured {
+            Some(size_bytes) => size_bytes,
+            None => match self.summaries().manifest_size(record) {
+                Some(size_bytes) => return Ok(size_bytes),
+                None => record.manifest.canonical_size_bytes()?,
+            },
+        };
+        self.summaries()
+            .remember(&record.key, record.summary(), size_bytes);
+        Ok(size_bytes)
+    }
+
+    /// Remember a record built here from a payload checked here.
+    fn remember_verified_artifact(
+        &self,
+        record: &ArtifactAttestationRecord,
+        attestor: &GovernanceKeyRecord,
+        tenant: &str,
+        incarnation: &str,
+        manifest: CanonicalManifest,
+    ) -> Result<(), CogniGraphError> {
+        self.verified.remember(Self::artifact_fingerprint(
+            record,
+            attestor,
+            tenant,
+            incarnation,
+        )?);
+        self.summaries()
+            .remember(&record.key, record.summary(), manifest.size_bytes);
+        Ok(())
+    }
+
+    fn artifact_fingerprint(
+        record: &ArtifactAttestationRecord,
+        attestor: &GovernanceKeyRecord,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<Fingerprint, CogniGraphError> {
+        Fingerprint::new("artifact_attestation", tenant, incarnation)
+            .with(record)?
+            .with(attestor)
+    }
+
+    /// A stored manifest's canonical size for the tenant's storage
+    /// accounting: the size verified in this process when the record still
+    /// names that manifest, otherwise measured.
+    fn stored_manifest_size(
+        &self,
+        record: &ArtifactAttestationRecord,
+    ) -> Result<usize, CogniGraphError> {
+        match self.summaries().manifest_size(record) {
+            Some(size_bytes) => Ok(size_bytes),
+            None => record.manifest.canonical_size_bytes(),
+        }
+    }
+
+    fn summaries(&self) -> std::sync::MutexGuard<'_, VerifiedAttestationSummaries> {
+        self.attestation_summaries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The attestor's key was usable when the attestation was signed and
+    /// accepted, given any stored revocation.
+    async fn validate_attestor_history(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        attestor: &GovernanceKeyRecord,
+        signed_at_ms: u64,
+        accepted_at_ms: u64,
+    ) -> Result<(), CogniGraphError> {
+        let revocation_id =
+            crate::governance::key_revocation_id(tenant, incarnation, &attestor.registration_id);
         let revocation_key = scoped_key(tenant, incarnation, "gkr", &revocation_id);
         let revocation = self
             .get_authority_raw::<crate::governance::GovernanceKeyRevocation>(
@@ -1094,10 +1307,10 @@ impl PromotionManager {
             )
             .await?;
         validate_historical_key_use(
-            &attestor,
+            attestor,
             KeyPurpose::ArtifactAttestor,
-            record.signed_at_ms,
-            record.accepted_at_ms,
+            signed_at_ms,
+            accepted_at_ms,
             revocation.as_ref(),
         )
     }
@@ -1223,20 +1436,22 @@ pub(crate) fn validate_context_subject_bindings(
     Ok(())
 }
 
+/// Checks a signed payload; returns its manifest's canonical form and its
+/// subject digest for the record.
 fn validate_payload(
     payload: &ArtifactAttestationPayload,
     tenant: &str,
     incarnation: &str,
     now: u64,
-) -> Result<(), CogniGraphError> {
-    payload.manifest.validate()?;
+) -> Result<(CanonicalManifest, String), CogniGraphError> {
+    let manifest = payload.manifest.validate()?;
     payload.subject.validate()?;
     if payload.manifest.artifact_kind != payload.subject.kind() {
         return Err(validation(
             "artifact manifest kind and subject kind do not match",
         ));
     }
-    if payload.manifest_digest != canonical_digest(&payload.manifest)? {
+    if payload.manifest_digest != manifest.digest {
         return Err(validation("artifact manifest digest mismatch"));
     }
     validate_record_id(
@@ -1278,7 +1493,7 @@ fn validate_payload(
             "artifact attestation id does not match its natural identity",
         ));
     }
-    Ok(())
+    Ok((manifest, subject_digest))
 }
 
 fn validate_statement_scope<T>(

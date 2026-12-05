@@ -47,6 +47,14 @@ pub struct PromotionManager {
     /// Off unless the operator switches legacy restore on.
     pub(crate) legacy_promotion_import: std::sync::atomic::AtomicBool,
     pub(super) metrics: PromotionMetrics,
+    /// Signed payloads verified in this process (see `verified.rs`).
+    pub(crate) verified: VerifiedPayloads,
+    /// Summaries of attestations verified in this process, by record key,
+    /// so a listing need not load their manifests.
+    pub(crate) attestation_summaries:
+        Mutex<crate::artifact_attestations::VerifiedAttestationSummaries>,
+    /// Canonical sizes of repair candidates verified in this process.
+    pub(crate) candidate_sizes: Mutex<VerifiedSizes>,
 }
 
 impl PromotionManager {
@@ -61,6 +69,9 @@ impl PromotionManager {
             governance_root: std::sync::RwLock::new(None),
             legacy_promotion_import: std::sync::atomic::AtomicBool::new(false),
             metrics: PromotionMetrics::default(),
+            verified: VerifiedPayloads::default(),
+            attestation_summaries: Mutex::default(),
+            candidate_sizes: Mutex::default(),
         }
     }
 

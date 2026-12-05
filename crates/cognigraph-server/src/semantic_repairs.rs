@@ -20,9 +20,10 @@ use crate::governance::{
     GovernanceActor, GovernanceKeyRecord, GovernanceMutation, validate_historical_key_use,
 };
 use crate::promotions::{
-    DIGEST_ALGORITHM, EvidenceRunRole, PromotionAction, PromotionDecision, PromotionHead,
-    PromotionManager, PromotionPage, PromotionTarget, canonical_digest, canonical_json_bytes,
-    digest_bytes, now_millis, record_digest, scoped_key, validate_idempotency_key, validate_reason,
+    DIGEST_ALGORITHM, EvidenceRunRole, Fingerprint, PromotionAction, PromotionDecision,
+    PromotionHead, PromotionManager, PromotionPage, PromotionTarget, VerifiedSizes,
+    canonical_digest, canonical_json_bytes, digest_bytes, now_millis, record_digest, scoped_key,
+    validate_idempotency_key, validate_reason,
 };
 
 pub const SEMANTIC_REPAIR_REVISIONS_COLLECTION: &str = "_cognigraph_semantic_repair_revisions";
@@ -233,7 +234,7 @@ impl PromotionManager {
             incarnation,
         )?;
         let payload = &request.statement.payload;
-        validate_revision_payload(payload, tenant, incarnation, now)?;
+        let candidate_bytes = validate_revision_payload(payload, tenant, incarnation, now)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let request_digest = canonical_digest(&request)?;
         let key = scoped_key(
@@ -312,7 +313,7 @@ impl PromotionManager {
         }
         ensure_semantic_repair_candidate_capacity([
             Ok(existing_candidate_bytes),
-            canonical_json_bytes(&payload.candidate).map(|bytes| bytes.len()),
+            Ok(candidate_bytes),
         ])?;
 
         let mut record = SemanticRepairRevisionRecord {
@@ -339,8 +340,13 @@ impl PromotionManager {
         };
         record.semantic_repair_revision_digest =
             record_digest(&record, "semantic_repair_revision_digest")?;
-        self.validate_semantic_repair_revision_record(&record, tenant, incarnation)
-            .await?;
+        validate_historical_key_use(
+            &author,
+            KeyPurpose::PolicyAuthor,
+            record.signed_at_ms,
+            record.created_at_ms,
+            None,
+        )?;
         self.insert_immutable(
             tenant,
             SEMANTIC_REPAIR_REVISIONS_COLLECTION,
@@ -348,6 +354,16 @@ impl PromotionManager {
             &record,
         )
         .await?;
+        // Every field the stored-record check derives was checked above on
+        // the signed payload it was built from; the record is remembered as
+        // verified rather than canonicalised again.
+        self.verified.remember(Self::revision_fingerprint(
+            &record,
+            &author,
+            tenant,
+            incarnation,
+        )?);
+        self.remember_candidate_size(&record, candidate_bytes);
         Ok(GovernanceMutation {
             record,
             replayed: false,
@@ -913,7 +929,99 @@ impl PromotionManager {
         let author = self
             .get_key_locked(tenant, incarnation, &record.author_registration_id)
             .await?;
-        self.validate_semantic_repair_revision_record_against(record, &author, tenant, incarnation)
+        self.validate_semantic_repair_revision_record_once(record, &author, tenant, incarnation)
+            .map(|_| ())
+    }
+
+    /// [`Self::validate_semantic_repair_revision_record_against`], unless
+    /// this exact record and author already passed it in this process.
+    /// Returns the canonical size of the record's candidate.
+    pub(crate) fn validate_semantic_repair_revision_record_once(
+        &self,
+        record: &SemanticRepairRevisionRecord,
+        author: &GovernanceKeyRecord,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<usize, CogniGraphError> {
+        let mut measured = None;
+        self.verified.verify_once(
+            Self::revision_fingerprint(record, author, tenant, incarnation)?,
+            || {
+                measured = Some(self.validate_semantic_repair_revision_record_against(
+                    record,
+                    author,
+                    tenant,
+                    incarnation,
+                )?);
+                Ok::<_, CogniGraphError>(())
+            },
+        )?;
+        let size_bytes = match measured {
+            Some(size_bytes) => size_bytes,
+            None => return self.stored_candidate_size(record),
+        };
+        self.remember_candidate_size(record, size_bytes);
+        Ok(size_bytes)
+    }
+
+    fn revision_fingerprint(
+        record: &SemanticRepairRevisionRecord,
+        author: &GovernanceKeyRecord,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<Fingerprint, CogniGraphError> {
+        Fingerprint::new("semantic_repair_revision", tenant, incarnation)
+            .with(record)?
+            .with(author)
+    }
+
+    fn remember_candidate_size(&self, record: &SemanticRepairRevisionRecord, size_bytes: usize) {
+        self.candidate_sizes()
+            .remember(&record.key, &record.candidate_digest, size_bytes);
+    }
+
+    /// A stored candidate's canonical size for the tenant's storage
+    /// accounting: the size verified in this process when the record still
+    /// names that candidate, otherwise measured.
+    fn stored_candidate_size(
+        &self,
+        record: &SemanticRepairRevisionRecord,
+    ) -> Result<usize, CogniGraphError> {
+        match self
+            .candidate_sizes()
+            .size(&record.key, &record.candidate_digest)
+        {
+            Some(size_bytes) => Ok(size_bytes),
+            None => Ok(canonical_json_bytes(&record.candidate)?.len()),
+        }
+    }
+
+    /// [`Self::stored_candidate_size`] for a stored revision row that holds
+    /// at least its `candidate_digest` and `candidate`.
+    pub(crate) fn stored_candidate_value_size(
+        &self,
+        key: &str,
+        row: &Value,
+    ) -> Result<usize, CogniGraphError> {
+        let verified = row
+            .get("candidate_digest")
+            .and_then(Value::as_str)
+            .and_then(|digest| self.candidate_sizes().size(key, digest));
+        match verified {
+            Some(size_bytes) => Ok(size_bytes),
+            None => {
+                let candidate = row
+                    .get("candidate")
+                    .ok_or_else(|| conflict("semantic repair revision is missing its candidate"))?;
+                Ok(canonical_json_bytes(candidate)?.len())
+            }
+        }
+    }
+
+    fn candidate_sizes(&self) -> std::sync::MutexGuard<'_, VerifiedSizes> {
+        self.candidate_sizes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     async fn validate_stored_semantic_repair_revision(
@@ -933,7 +1041,7 @@ impl PromotionManager {
         author: &GovernanceKeyRecord,
         tenant: &str,
         incarnation: &str,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<usize, CogniGraphError> {
         if record.schema_version != SEMANTIC_REPAIR_RECORD_SCHEMA_VERSION
             || record.digest_algorithm != DIGEST_ALGORITHM
             || record.tenant != tenant
@@ -952,7 +1060,7 @@ impl PromotionManager {
                 "malformed or foreign signed semantic repair revision",
             ));
         }
-        validate_revision_payload(
+        let candidate_bytes = validate_revision_payload(
             &SemanticRepairRevisionPayload {
                 semantic_repair_revision_id: record.semantic_repair_revision_id.clone(),
                 target: record.target.clone(),
@@ -1021,7 +1129,7 @@ impl PromotionManager {
                 "signed semantic repair revision request authority mismatch",
             ));
         }
-        Ok(())
+        Ok(candidate_bytes)
     }
 
     async fn validate_semantic_repair_review_record(
@@ -1233,7 +1341,11 @@ impl PromotionManager {
         incarnation: &str,
     ) -> Result<(usize, usize), CogniGraphError> {
         let prefix = scoped_key(tenant, incarnation, "srr", "");
-        let fields = vec!["_key".to_string(), "candidate".to_string()];
+        let fields = vec![
+            "_key".to_string(),
+            "candidate_digest".to_string(),
+            "candidate".to_string(),
+        ];
         let mut after = prefix.clone();
         let mut count = 0_usize;
         let mut candidate_bytes = 0_usize;
@@ -1265,11 +1377,8 @@ impl PromotionManager {
                 if count > MAX_SEMANTIC_REPAIR_REVISIONS_PER_TENANT {
                     return Err(conflict("semantic repair revision capacity exceeded"));
                 }
-                let candidate = record
-                    .get("candidate")
-                    .ok_or_else(|| conflict("semantic repair revision is missing its candidate"))?;
                 candidate_bytes = candidate_bytes
-                    .checked_add(canonical_json_bytes(candidate)?.len())
+                    .checked_add(self.stored_candidate_value_size(key, &record)?)
                     .ok_or_else(|| {
                         conflict("semantic repair candidate storage accounting overflowed")
                     })?;
@@ -1364,7 +1473,7 @@ fn validate_revision_payload(
     tenant: &str,
     incarnation: &str,
     now: u64,
-) -> Result<(), CogniGraphError> {
+) -> Result<usize, CogniGraphError> {
     payload.target.validate()?;
     validate_record_id(
         "semantic_repair_revision_id",
@@ -1376,10 +1485,12 @@ fn validate_revision_payload(
     validate_identifier("author_registration_id", &payload.author_registration_id)?;
     validate_identifier("author_principal_id", &payload.author_principal_id)?;
     validate_signed_at(payload.signed_at_ms, now)?;
+    // One canonical pass: the size bound and the digest of the same bytes.
+    let canonical = canonical_json_bytes(&payload.candidate)?;
     payload
         .candidate
-        .validate_semantic_repair_candidate(&payload.target)?;
-    let candidate_digest = canonical_digest(&payload.candidate)?;
+        .validate_semantic_repair_candidate_measured(&payload.target, canonical.len())?;
+    let candidate_digest = digest_bytes(&canonical);
     if payload.candidate_digest != candidate_digest
         || payload.semantic_repair_revision_id
             != semantic_repair_revision_id(
@@ -1394,7 +1505,7 @@ fn validate_revision_payload(
             "semantic repair revision identity or canonical candidate digest mismatch",
         ));
     }
-    Ok(())
+    Ok(canonical.len())
 }
 
 fn validate_review_payload(
