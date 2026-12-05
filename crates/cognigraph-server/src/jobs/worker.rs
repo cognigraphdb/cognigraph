@@ -569,13 +569,11 @@ impl JobManager {
 
                     // The cross-document specificity check and the gate advisor
                     // both need the WHOLE corpus in hand, so they run once, on
-                    // the last pass — never per batch.
+                    // the last pass — never per batch — and on the blocking pool.
                     let final_pass = end >= documents.len();
-                    let advisor = final_pass.then(|| {
-                        cognigraph_construct::finalize_draft(&mut space, &documents, &mut skips);
-                        let corpus: Vec<Chunk> = documents.iter().flatten().cloned().collect();
-                        cognigraph_construct::advise_gates(&space, &[], &corpus)
-                    });
+                    let advisor;
+                    (space, skips, advisor) =
+                        finish_draft_off_runtime(space, skips, &documents, final_pass).await?;
 
                     let drafted_by = format!(
                         "draft:{}@{}",

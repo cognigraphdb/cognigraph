@@ -123,6 +123,9 @@ mod scheduled_work;
 
 mod worker;
 
+mod draft_final_pass;
+use draft_final_pass::*;
+
 mod worker_transitions;
 
 mod stranded;

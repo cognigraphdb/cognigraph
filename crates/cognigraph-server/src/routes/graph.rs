@@ -81,10 +81,13 @@ async fn get_relationships(
     State(state): State<AppState>,
     Query(q): Query<RelationshipsQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let edges = state
-        .backend
-        .get_edges(&q.collection, &q.vertex_id, q.direction)
-        .await?;
+    let backend = state.backend.clone();
+    let edges = crate::offload::off_runtime(move || async move {
+        backend
+            .get_edges(&q.collection, &q.vertex_id, q.direction)
+            .await
+    })
+    .await?;
 
     Ok(Json(serde_json::json!({
         "results": edges,
@@ -133,7 +136,11 @@ async fn traverse(
         path_decay: req.path_decay,
     };
 
-    let paths = state.backend.traverse(&req.start_vertex, &opts).await?;
+    let backend = state.backend.clone();
+    let start = req.start_vertex;
+    let paths =
+        crate::offload::off_runtime(move || async move { backend.traverse(&start, &opts).await })
+            .await?;
 
     Ok(Json(serde_json::json!({
         "results": paths,

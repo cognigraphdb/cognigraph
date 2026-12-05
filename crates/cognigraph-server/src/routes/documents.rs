@@ -62,10 +62,13 @@ async fn list_documents(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let docs = state
-        .backend
-        .list_documents(&q.collection, q.limit, q.offset)
-        .await?;
+    let backend = state.backend.clone();
+    let docs = crate::offload::off_runtime(move || async move {
+        backend
+            .list_documents(&q.collection, q.limit, q.offset)
+            .await
+    })
+    .await?;
 
     Ok(Json(serde_json::json!({
         "results": docs,
