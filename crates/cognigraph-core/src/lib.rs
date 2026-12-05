@@ -2,6 +2,7 @@ pub mod contract;
 pub mod error;
 pub mod graph_ranking;
 pub mod settings;
+pub mod snapshot;
 pub mod timestamp;
 pub mod traits;
 pub mod types;

@@ -6139,6 +6139,10 @@ paths:
   /api/admin/import:
     post:
       summary: Restore a snapshot (admin); additive — overwrites matching keys
+      description: >-
+        One request carries at most 1 GiB (1073741824 bytes). A larger
+        snapshot is sent in parts (`cognigraph import` does this); parts
+        apply one after another.
       requestBody:
         required: true
         content:
@@ -6146,6 +6150,7 @@ paths:
             schema: { type: object }
       responses:
         '200': { description: '{status: imported, collections: n}' }
+        '413': { description: The body is larger than 1 GiB; nothing was written }
   /api/admin/logs:
     get:
       summary: >-

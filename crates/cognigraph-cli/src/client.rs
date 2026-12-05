@@ -33,6 +33,16 @@ impl Api {
         self.send(self.http.post(self.api_url(path)).json(body))
     }
 
+    /// POST a body that is already JSON text, without parsing it again.
+    pub fn post_bytes(&self, path: &str, body: Vec<u8>) -> Result<Value, String> {
+        self.send(
+            self.http
+                .post(self.api_url(path))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body),
+        )
+    }
+
     /// POST a durable operation with the caller-provided replay key.
     #[cfg(feature = "enterprise")]
     pub fn post_idempotent(

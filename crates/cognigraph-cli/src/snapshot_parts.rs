@@ -1,0 +1,498 @@
+//! `cognigraph import` sends a snapshot file in parts, so a snapshot larger
+//! than the server's request limit can still be restored and no request
+//! carries more than the chosen part size.
+//!
+//! The file is read twice and never held whole. The first pass checks that
+//! the file is a complete snapshot, records each collection's settings
+//! (`type`, `indexes`), measures the largest document of every application
+//! collection and keeps the documents of the collections that must be
+//! imported together (control `_` collections, governed and generated
+//! records: an Enterprise server validates governance after each import,
+//! so they cannot arrive in pieces). Anything that cannot be sent is
+//! refused there, before the first request. The second pass streams the
+//! application documents into requests that stay within the part size,
+//! repeating a collection's settings in each request that carries its
+//! documents; the collections imported together follow in one last request.
+//!
+//! Import is additive and overwrites documents with the same key, so the
+//! parts rebuild what the whole snapshot builds, and running an
+//! interrupted import again is safe.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
+
+use cognigraph_core::snapshot::imported_together;
+use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde_json::{Map, Value};
+
+/// The part size used when `--part-bytes` is not given.
+pub const DEFAULT_PART_BYTES: usize = 64 * 1024 * 1024;
+/// The smallest part size `--part-bytes` accepts.
+pub const MIN_PART_BYTES: usize = 1024;
+
+const ROOT_OPEN: &[u8] = br#"{"collections":{"#;
+/// Closes the open collection (`documents`, then the entry) and the root.
+const CLOSE_ALL: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    pub collections: usize,
+    pub requests: usize,
+}
+
+/// Send the snapshot at `path` as import request bodies of at most `budget`
+/// bytes (a single document larger than the budget goes alone), none over
+/// `limit`. Nothing is sent unless the whole file can be.
+pub fn send_in_parts(
+    path: &Path,
+    budget: usize,
+    limit: usize,
+    send: impl FnMut(Vec<u8>) -> Result<(), String>,
+) -> Result<Summary, String> {
+    let budget = budget.min(limit);
+    let mut survey = Survey::default();
+    walk(path, &mut survey)?;
+    let together = survey.together_body(limit)?;
+    survey.check_documents(limit)?;
+
+    let mut parts = Parts {
+        survey: &survey,
+        budget,
+        limit,
+        send,
+        body: ROOT_OPEN.to_vec(),
+        open: None,
+        sections: 0,
+        docs_in_body: 0,
+        docs_in_section: 0,
+        had_documents: false,
+        requests: 0,
+    };
+    if let Err(error) = walk(path, &mut parts) {
+        return Err(match parts.requests {
+            0 => error,
+            sent => format!(
+                "{error}; {sent} request(s) were already applied, and importing is additive, \
+                 so running the same import again is safe"
+            ),
+        });
+    }
+    parts.finish()?;
+    if let Some(body) = together {
+        parts.send(body)?;
+    }
+    Ok(Summary {
+        collections: survey.seen.len(),
+        requests: parts.requests,
+    })
+}
+
+/// What the two passes do with the parts of the snapshot they meet.
+trait Sink {
+    fn begin(&mut self, name: &str) -> Result<(), String>;
+    fn setting(&mut self, name: &str, field: String, value: Value);
+    fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String>;
+    fn end(&mut self, name: &str) -> Result<(), String>;
+}
+
+/// First pass: settings, the largest application document of each
+/// collection, and the documents imported together.
+#[derive(Default)]
+struct Survey {
+    seen: BTreeSet<String>,
+    settings: BTreeMap<String, Map<String, Value>>,
+    largest: BTreeMap<String, (usize, String)>,
+    together: BTreeMap<String, Map<String, Value>>,
+}
+
+impl Survey {
+    /// The last request: every collection imported together, whole.
+    fn together_body(&self, limit: usize) -> Result<Option<Vec<u8>>, String> {
+        if self.together.is_empty() {
+            return Ok(None);
+        }
+        let mut collections = Map::new();
+        for (name, documents) in &self.together {
+            let mut entry = self.settings.get(name).cloned().unwrap_or_default();
+            entry.insert("documents".into(), Value::Object(documents.clone()));
+            collections.insert(name.clone(), Value::Object(entry));
+        }
+        let body = serde_json::to_vec(&serde_json::json!({ "collections": collections }))
+            .map_err(|e| e.to_string())?;
+        if body.len() > limit {
+            let names: Vec<&str> = self.together.keys().map(String::as_str).collect();
+            return Err(format!(
+                "the control, governed and generated collections ({}) must be imported in one \
+                 request; together they take {} bytes, over the server's limit of {limit} bytes. \
+                 Nothing was imported.",
+                names.join(", "),
+                body.len()
+            ));
+        }
+        Ok(Some(body))
+    }
+
+    /// Every application document fits one request on its own.
+    fn check_documents(&self, limit: usize) -> Result<(), String> {
+        for (name, (size, key)) in &self.largest {
+            let alone =
+                ROOT_OPEN.len() + header(name, self.settings.get(name)).len() + size + CLOSE_ALL;
+            if alone > limit {
+                return Err(format!(
+                    "document {name}/{key} takes {alone} bytes as an import request, over the \
+                     server's limit of {limit} bytes, so it cannot be imported. Nothing was \
+                     imported."
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Sink for Survey {
+    fn begin(&mut self, name: &str) -> Result<(), String> {
+        if !self.seen.insert(name.to_string()) {
+            return Err(format!("collection `{name}` appears twice in the snapshot"));
+        }
+        self.settings.entry(name.to_string()).or_default();
+        if imported_together(name) {
+            self.together.entry(name.to_string()).or_default();
+        }
+        Ok(())
+    }
+
+    fn setting(&mut self, name: &str, field: String, value: Value) {
+        self.settings
+            .entry(name.to_string())
+            .or_default()
+            .insert(field, value);
+    }
+
+    fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
+        if let Some(documents) = self.together.get_mut(name) {
+            documents.insert(key, doc);
+            return Ok(());
+        }
+        let size = entry(&key, &doc)?.len();
+        let largest = self.largest.entry(name.to_string()).or_default();
+        if size > largest.0 {
+            *largest = (size, key);
+        }
+        Ok(())
+    }
+
+    fn end(&mut self, _name: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Second pass: application documents, streamed into request bodies.
+struct Parts<'a, F> {
+    survey: &'a Survey,
+    budget: usize,
+    limit: usize,
+    send: F,
+    body: Vec<u8>,
+    /// The collection whose section is open at the end of `body`.
+    open: Option<String>,
+    sections: usize,
+    docs_in_body: usize,
+    docs_in_section: usize,
+    had_documents: bool,
+    requests: usize,
+}
+
+impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
+    /// Add `name`'s section if it is not open, then the document entry if
+    /// any, starting a new request first when the body would pass the budget.
+    fn add(&mut self, name: &str, entry: Option<&[u8]>) -> Result<(), String> {
+        let header = header(name, self.survey.settings.get(name));
+        let projected = |parts: &Self| {
+            let same = parts.open.as_deref() == Some(name);
+            let opening = if same {
+                0
+            } else {
+                header.len() + if parts.open.is_some() { 3 } else { 0 }
+            };
+            let entry = entry.map_or(0, |e| {
+                e.len() + usize::from(same && parts.docs_in_section > 0)
+            });
+            parts.body.len() + opening + entry + CLOSE_ALL
+        };
+        if projected(self) > self.budget && self.docs_in_body > 0 {
+            self.flush()?;
+        }
+        if self.open.as_deref() != Some(name) {
+            if self.open.is_some() {
+                self.body.extend_from_slice(b"}},");
+            }
+            self.body.extend_from_slice(&header);
+            self.open = Some(name.to_string());
+            self.sections += 1;
+            self.docs_in_section = 0;
+        }
+        if let Some(entry) = entry {
+            if self.docs_in_section > 0 {
+                self.body.push(b',');
+            }
+            self.body.extend_from_slice(entry);
+            self.docs_in_section += 1;
+            self.docs_in_body += 1;
+        }
+        if self.body.len() + CLOSE_ALL > self.limit {
+            return Err(format!(
+                "an import request for `{name}` would exceed the server's limit of {} bytes",
+                self.limit
+            ));
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        let mut body = std::mem::replace(&mut self.body, ROOT_OPEN.to_vec());
+        if self.open.take().is_some() {
+            body.extend_from_slice(b"}}");
+        }
+        body.extend_from_slice(b"}}");
+        self.sections = 0;
+        self.docs_in_body = 0;
+        self.docs_in_section = 0;
+        self.send(body)
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        if self.sections > 0 {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, body: Vec<u8>) -> Result<(), String> {
+        self.requests += 1;
+        let request = self.requests;
+        (self.send)(body).map_err(|error| {
+            let applied = match request {
+                1 => "nothing was imported".to_string(),
+                2 => "request 1 was applied".to_string(),
+                n => format!("requests 1-{} were applied", n - 1),
+            };
+            format!(
+                "import stopped at request {request}: {error}. {applied}; importing is \
+                 additive, so running the same import again is safe"
+            )
+        })
+    }
+}
+
+impl<F: FnMut(Vec<u8>) -> Result<(), String>> Sink for Parts<'_, F> {
+    fn begin(&mut self, _name: &str) -> Result<(), String> {
+        self.had_documents = false;
+        Ok(())
+    }
+
+    fn setting(&mut self, _name: &str, _field: String, _value: Value) {}
+
+    fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
+        if imported_together(name) {
+            return Ok(());
+        }
+        self.had_documents = true;
+        self.add(name, Some(&entry(&key, &doc)?))
+    }
+
+    fn end(&mut self, name: &str) -> Result<(), String> {
+        if imported_together(name) || self.had_documents {
+            return Ok(());
+        }
+        // An empty collection is still created by the import.
+        self.add(name, None)
+    }
+}
+
+/// `"name":{<settings>,"documents":{`
+fn header(name: &str, settings: Option<&Map<String, Value>>) -> Vec<u8> {
+    let mut out = json_bytes(name);
+    out.extend_from_slice(b":{");
+    for (field, value) in settings.into_iter().flatten() {
+        out.extend_from_slice(&json_bytes(field));
+        out.push(b':');
+        out.extend_from_slice(&serde_json::to_vec(value).unwrap_or_default());
+        out.push(b',');
+    }
+    out.extend_from_slice(br#""documents":{"#);
+    out
+}
+
+/// `"key":<document>`
+fn entry(key: &str, doc: &Value) -> Result<Vec<u8>, String> {
+    let mut out = json_bytes(key);
+    out.push(b':');
+    serde_json::to_writer(&mut out, doc).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn json_bytes(text: &str) -> Vec<u8> {
+    serde_json::to_vec(text).unwrap_or_default()
+}
+
+/// Read the snapshot at `path` once, feeding `sink`. A sink's own error is
+/// returned as it is; anything else means the file is not a snapshot.
+fn walk<S: Sink>(path: &Path, sink: &mut S) -> Result<(), String> {
+    let file = File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let mut walk = Walk {
+        sink,
+        failure: None,
+    };
+    let mut reader = serde_json::Deserializer::from_reader(BufReader::new(file));
+    let parsed = Root(&mut walk)
+        .deserialize(&mut reader)
+        .and_then(|()| reader.end());
+    match (parsed, walk.failure) {
+        (_, Some(failure)) => Err(failure),
+        (Err(error), None) => Err(format!(
+            "the file is not a complete snapshot ({error}); nothing was imported"
+        )),
+        (Ok(()), None) => Ok(()),
+    }
+}
+
+struct Walk<'a, S> {
+    sink: &'a mut S,
+    failure: Option<String>,
+}
+
+impl<S: Sink> Walk<'_, S> {
+    fn check<E: de::Error>(&mut self, result: Result<(), String>) -> Result<(), E> {
+        result.map_err(|failure| {
+            self.failure = Some(failure);
+            E::custom("stopped")
+        })
+    }
+}
+
+struct Root<'w, 'a, S>(&'w mut Walk<'a, S>);
+struct Collections<'w, 'a, S>(&'w mut Walk<'a, S>);
+struct Collection<'w, 'a, S>(&'w mut Walk<'a, S>, &'w str);
+struct Documents<'w, 'a, S>(&'w mut Walk<'a, S>, &'w str);
+
+impl<'de, S: Sink> DeserializeSeed<'de> for Root<'_, '_, S> {
+    type Value = ();
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, S: Sink> Visitor<'de> for Root<'_, '_, S> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a snapshot object with a `collections` object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut found = false;
+        while let Some(field) = map.next_key::<String>()? {
+            if field != "collections" {
+                map.next_value::<IgnoredAny>()?;
+            } else if found {
+                return Err(de::Error::custom("`collections` appears twice"));
+            } else {
+                found = true;
+                map.next_value_seed(Collections(&mut *self.0))?;
+            }
+        }
+        if !found {
+            return Err(de::Error::custom(
+                "the snapshot has no `collections` object",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<'de, S: Sink> DeserializeSeed<'de> for Collections<'_, '_, S> {
+    type Value = ();
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, S: Sink> Visitor<'de> for Collections<'_, '_, S> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a `collections` object keyed by collection name")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(name) = map.next_key::<String>()? {
+            let begun = self.0.sink.begin(&name);
+            self.0.check(begun)?;
+            map.next_value_seed(Collection(&mut *self.0, &name))?;
+            let ended = self.0.sink.end(&name);
+            self.0.check(ended)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'de, S: Sink> DeserializeSeed<'de> for Collection<'_, '_, S> {
+    type Value = ();
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, S: Sink> Visitor<'de> for Collection<'_, '_, S> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "collection `{}` as an object", self.1)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let name = self.1;
+        let mut documents = false;
+        while let Some(field) = map.next_key::<String>()? {
+            if field != "documents" {
+                let value: Value = map.next_value()?;
+                self.0.sink.setting(name, field, value);
+            } else if documents {
+                return Err(de::Error::custom(format!(
+                    "`documents` appears twice in collection `{name}`"
+                )));
+            } else {
+                documents = true;
+                map.next_value_seed(Documents(&mut *self.0, name))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'de, S: Sink> DeserializeSeed<'de> for Documents<'_, '_, S> {
+    type Value = ();
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, S: Sink> Visitor<'de> for Documents<'_, '_, S> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "the documents of `{}` as an object keyed by _key",
+            self.1
+        )
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            let doc: Value = map.next_value()?;
+            let added = self.0.sink.document(self.1, key, doc);
+            self.0.check(added)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "snapshot_parts_tests.rs"]
+mod tests;

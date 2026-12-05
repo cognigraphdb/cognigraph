@@ -25,7 +25,7 @@ export COGNIGRAPH_TOKEN=$(COGNIGRAPH_PASSWORD=... cognigraph login admin | jq -r
 
 cognigraph health
 cognigraph export --out snapshot.json        # hot backup
-cognigraph import snapshot.json              # restore
+cognigraph import snapshot.json              # restore, in parts of 64 MiB (--part-bytes N)
 cognigraph query --bind min=3 'FOR d IN notes FILTER d.score >= @min RETURN d.title'
 cognigraph query 'EXPLAIN FOR d IN notes RETURN d'    # plan + pushdown
 cognigraph doc put notes '{"_key":"n1","title":"hello"}'

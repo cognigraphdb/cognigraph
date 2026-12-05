@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.97 - 2026-12-05
+
+- `cognigraph import` restores a snapshot of any size: it sends the file in requests of at most 64 MiB (`--part-bytes N` to choose), reading it from disk twice instead of holding it in memory. A file that is not a complete snapshot, or that cannot be sent, is refused before anything is imported. Control, governed and generated records travel together in the last request.
+- Documented: one `POST /api/admin/import` request carries at most 1 GiB; a larger body is refused with 413 and nothing is written.
+
 ## v2.7.96 - 2026-12-05
 
 - CGQL performance: an `UPSERT` without `_key` reads only the documents its search fields match, and uses a unique index on a search field as a lookup, instead of listing the whole collection for every row. Each search counts as one source row (`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`). Mutations read `OLD` and `NEW` back only when `RETURN` uses them.

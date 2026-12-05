@@ -23,6 +23,30 @@ Two complementary mechanisms:
    trusted-root operator input and has no built-in signature verification;
    authenticate/sign the backup in the surrounding storage workflow.
 
+   One import request carries at most 1 GiB (1,073,741,824 bytes); a larger
+   body is refused with 413 and nothing is written. `cognigraph import FILE`
+   restores a snapshot of any size by sending it in parts:
+
+   ```sh
+   cognigraph export --out snapshot.json
+   cognigraph import snapshot.json                       # parts of 64 MiB
+   cognigraph import snapshot.json --part-bytes 8388608  # parts of 8 MiB
+   ```
+
+   The CLI reads the file twice and never holds it whole (standard input is
+   first copied to a private temporary file). The first pass checks that the
+   file is a complete snapshot and that every part can be sent; a malformed
+   file, a document that cannot fit one request, or records that must travel
+   together but exceed the limit are refused before the first request. The
+   second pass sends application collections in requests of at most
+   `--part-bytes` (a single larger document goes alone), repeating each
+   collection's type and index definitions. Control (`_`), managed and
+   generated collections follow in one last request, because Enterprise
+   validates them against each other and against the store after each
+   import. The output reports `collections` and `requests`. If a request
+   fails, the CLI stops and says how many were applied; since import is
+   additive, running the same command again is safe.
+
    Enterprise: signed promotion and governance records in a snapshot are
    verified before anything is written. Unsigned M18 promotion evidence and
    decisions carry nothing to verify, so import refuses them with 403 unless

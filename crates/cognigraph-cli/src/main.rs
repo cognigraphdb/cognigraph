@@ -5,6 +5,7 @@ mod arangodump;
 mod args;
 mod client;
 mod references;
+mod snapshot_parts;
 
 use args::{Command, USAGE, parse};
 use client::{Api, read_password};
@@ -99,17 +100,32 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 None => Ok(Some(snapshot)),
             }
         }
-        Command::Import { file } => {
-            let raw = match file {
-                Some(path) => {
-                    std::fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))?
+        Command::Import { file, part_bytes } => {
+            // The file is read twice and never held whole; standard input
+            // is copied to a private temporary file first.
+            let stdin_copy;
+            let path = match &file {
+                Some(path) => std::path::PathBuf::from(path),
+                None => {
+                    let mut copy = tempfile::NamedTempFile::new()
+                        .map_err(|e| format!("create a temporary file for stdin: {e}"))?;
+                    std::io::copy(&mut std::io::stdin().lock(), &mut copy)
+                        .map_err(|e| format!("read stdin: {e}"))?;
+                    stdin_copy = copy;
+                    stdin_copy.path().to_path_buf()
                 }
-                None => std::io::read_to_string(std::io::stdin())
-                    .map_err(|e| format!("read stdin: {e}"))?,
             };
-            let snapshot: Value =
-                serde_json::from_str(&raw).map_err(|e| format!("snapshot is not JSON: {e}"))?;
-            Ok(Some(api.post("/admin/import", &snapshot)?))
+            let summary = snapshot_parts::send_in_parts(
+                &path,
+                part_bytes.unwrap_or(snapshot_parts::DEFAULT_PART_BYTES),
+                cognigraph_core::snapshot::IMPORT_BODY_LIMIT,
+                |body| api.post_bytes("/admin/import", body).map(|_| ()),
+            )?;
+            Ok(Some(json!({
+                "status": "imported",
+                "collections": summary.collections,
+                "requests": summary.requests,
+            })))
         }
         Command::Query {
             query,

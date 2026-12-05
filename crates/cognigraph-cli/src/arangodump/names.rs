@@ -37,19 +37,12 @@ pub(crate) const RESERVED_WORDS: [&str; 28] = [
     "with",
 ];
 
-pub(crate) const SERVER_OWNED: [&str; 11] = [
-    "chunks",
-    "construction_refusals",
-    "entities",
-    "eval_specs",
-    "fact_semantics",
-    "facts",
-    "mentions",
-    "neurons",
-    "review_policies",
-    "side_views",
-    "space_types",
-];
+/// Collections the server owns: managed and generated records. An
+/// ArangoDB collection with one of these names would be taken for them.
+fn server_owned(name: &str) -> bool {
+    use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
+    MANAGED_COLLECTIONS.contains(&name) || GENERATED_COLLECTIONS.contains(&name)
+}
 
 fn identifier(name: &str) -> bool {
     let mut chars = name.chars();
@@ -63,7 +56,7 @@ pub(crate) fn check(name: &str) -> Option<Problem> {
         return Some(Problem::new("incompatible_collection_name").collection(name));
     }
     let lower = name.to_ascii_lowercase();
-    if RESERVED_WORDS.contains(&lower.as_str()) || SERVER_OWNED.contains(&name) {
+    if RESERVED_WORDS.contains(&lower.as_str()) || server_owned(name) {
         return Some(Problem::new("reserved_collection_name").collection(name));
     }
     None
