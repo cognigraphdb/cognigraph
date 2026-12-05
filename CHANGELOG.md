@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.96 - 2026-12-05
+
+- CGQL performance: an `UPSERT` without `_key` reads only the documents its search fields match, and uses a unique index on a search field as a lookup, instead of listing the whole collection for every row. Each search counts as one source row (`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`). Mutations read `OLD` and `NEW` back only when `RETURN` uses them.
+- CGQL fix: `UPSERT {}` matched an arbitrary document. An empty search object is now refused before any read or write.
+- Documented: two concurrent `UPSERT`s with the same search can both insert unless a unique index covers a search field, and a many-row mutation commits once per row.
+
 ## v2.7.95 - 2026-12-05
 
 - CGQL fix: a join filter such as `FILTER b.k == (b.j == 1 ? "x" : "y")` or `FILTER b.k == FIRST([b]).k`, where the inner `FOR` variable appears on the right only inside a conditional or a field access, failed with "identifier not found" when the outer `FOR` had more than one row. It now answers.

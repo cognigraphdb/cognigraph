@@ -650,6 +650,8 @@ query-head and deferred-tail passes, and nested plans. Its units are:
   With a cap set, a collection scan asks the backend for no more than the
   rows the cap has left plus one, so a scan over the cap fails after
   fetching that many, not the whole collection.
+- Each `UPSERT` search counts once, found or not, plus any further candidate
+  it reads (only when a search field is `null`).
 - Each distinct backend `DOCUMENT()` lookup counts once, including a missing
   document. Duplicate IDs share the lookup. Non-string values and strings
   without a collection/key separator cause no backend lookup and cost no
@@ -834,9 +836,23 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   selects a candidate by `_key` when present, then checks every search field.
   Otherwise it selects the first document (key order) whose fields all equal
   the search fields. Both paths use numeric-aware equality; an absent field
-  does not match an explicit null.
+  does not match an explicit null. The search object must name at least one
+  field: `UPSERT {}` is a validation error, and an empty object from a bind
+  variable fails the statement before it writes.
   Found → partial UPDATE merge (`OLD` = prior document); absent → the
   INSERT document is created as-is (`OLD` = null).
+- An `UPSERT` without `_key` passes its search fields to the storage scan,
+  which reads only matching documents and stops at the first; a unique index
+  on a search field turns it into a lookup. A field searched for `null` is
+  checked after the scan, so such a search reads every document matching its
+  other fields.
+- The search and the write are separate steps. Two statements running at
+  the same time with the same search can both find nothing and both insert.
+  A unique index on a search field makes the second insert fail with a
+  conflict (409) instead.
+- `OLD` and `NEW` are read only when the statement's `RETURN` uses them; a
+  mutation without `RETURN` issues only its writes (and an `UPSERT` its
+  search).
 - Keys accept a plain `_key` or a full `collection/key` id of the mutation's
   own collection. An id is split once from the left, as `PARSE_IDENTIFIER`
   does. An id that names another collection is an error (HTTP 400), so
@@ -871,7 +887,9 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   variable when appropriate; separate queries do not guarantee a shared
   transactional snapshot. No committed mutation is replayed to resolve reads.
 - **CGQL bulk-mutation atomicity is per document**: a FOR-driven mutation that
-  fails midway leaves earlier operations applied. For explicitly atomic groups
+  fails midway leaves earlier operations applied. Each row is written and
+  committed on its own, so a many-row mutation costs one storage commit per
+  row. For explicitly atomic groups
   of heterogeneous writes, use `GraphBackend::execute_batch`, `POST /api/batch`,
   or `graph.batch`; the native backend commits the whole group in one redb
   transaction.

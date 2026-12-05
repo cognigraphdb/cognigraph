@@ -2,16 +2,17 @@ use serde_json::Value;
 
 use crate::ast::MutationClause;
 use crate::planner::LogicalPlan;
-use cognigraph_core::GraphBackend;
+use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp};
 
 use super::eval::{eval_expr, values_equal};
 use super::materialize::materialize_backend;
-use super::run::{RunCx, run_body};
+use super::run::{RunCx, mentions_var, run_body};
 use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Execute a mutation plan: the positional body produces the row set (or
 /// one synthetic row for standalone mutations), then one backend operation
-/// runs per row. Atomicity is per document.
+/// runs per row. Atomicity is per document. `OLD` and `NEW` are read from
+/// the backend only when `RETURN` may use them.
 pub(super) async fn execute_mutation(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
@@ -29,6 +30,12 @@ pub(super) async fn execute_mutation(
     let kept = run_body(plan, Env::new(), &mut materialized, &mut site, &cx, true)?;
 
     let backend_err = super::backend_execution_error;
+    let returns = |var: &str| {
+        plan.projection
+            .as_ref()
+            .is_some_and(|projection| mentions_var(projection, var))
+    };
+    let (wants_old, wants_new) = (returns("OLD"), returns("NEW"));
     let mut out = Vec::new();
     for mut env in kept {
         deadline.check()?;
@@ -39,11 +46,11 @@ pub(super) async fn execute_mutation(
                     .create_document(collection, doc_value)
                     .await
                     .map_err(backend_err)?;
-                let new = backend
-                    .get_document(collection, &id.key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
+                let new = if wants_new {
+                    read(backend, collection, &id.key).await?
+                } else {
+                    Value::Null
+                };
                 (Value::Null, new)
             }
             MutationClause::Update {
@@ -52,11 +59,11 @@ pub(super) async fn execute_mutation(
                 collection,
             } => {
                 let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                let old = backend
-                    .get_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
+                let old = if wants_old {
+                    read(backend, collection, &key).await?
+                } else {
+                    Value::Null
+                };
                 let new = backend
                     .update_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
                     .await
@@ -69,11 +76,11 @@ pub(super) async fn execute_mutation(
                 collection,
             } => {
                 let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                let old = backend
-                    .get_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
+                let old = if wants_old {
+                    read(backend, collection, &key).await?
+                } else {
+                    Value::Null
+                };
                 let new = backend
                     .replace_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
                     .await
@@ -82,11 +89,11 @@ pub(super) async fn execute_mutation(
             }
             MutationClause::Remove { key, collection } => {
                 let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                let old = backend
-                    .get_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
+                let old = if wants_old {
+                    read(backend, collection, &key).await?
+                } else {
+                    Value::Null
+                };
                 backend
                     .delete_document(collection, &key)
                     .await
@@ -105,6 +112,11 @@ pub(super) async fn execute_mutation(
                         "UPSERT search expression must be an object".into(),
                     ));
                 };
+                if search_fields.is_empty() {
+                    return Err(ExecutionError::InvalidInput(
+                        "UPSERT search object must name at least one field".into(),
+                    ));
+                }
                 let matches_search = |doc: &Value| {
                     search_fields.iter().all(|(field, expected)| {
                         doc.get(field)
@@ -113,18 +125,45 @@ pub(super) async fn execute_mutation(
                 };
                 // _key narrows the candidates; every search predicate
                 // still applies, using the same equality as the scan.
+                // Each search counts as one source row, plus any further
+                // candidate it reads.
                 let existing = match search_fields.get("_key").and_then(Value::as_str) {
-                    Some(key) => backend
-                        .get_document(collection, key)
-                        .await
-                        .map_err(backend_err)?
-                        .filter(matches_search),
-                    None => backend
-                        .list_documents(collection, None, None)
-                        .await
-                        .map_err(backend_err)?
-                        .into_iter()
-                        .find(matches_search),
+                    Some(key) => {
+                        cx.charge(1)?;
+                        backend
+                            .get_document(collection, key)
+                            .await
+                            .map_err(backend_err)?
+                            .filter(matches_search)
+                    }
+                    None => {
+                        // A pushed `== null` also matches a missing field,
+                        // which the search does not: null fields are checked
+                        // only here, and then the first candidate may not be
+                        // the match, so the listing is not cut to one.
+                        let predicates: Vec<FieldPredicate> = search_fields
+                            .iter()
+                            .filter(|(_, value)| !value.is_null())
+                            .map(|(field, value)| FieldPredicate {
+                                path: vec![field.clone()],
+                                op: PredicateOp::Eq,
+                                value: value.clone(),
+                            })
+                            .collect();
+                        let exact = predicates.len() == search_fields.len();
+                        let candidates = backend
+                            .list_documents_filtered(
+                                collection,
+                                &predicates,
+                                None,
+                                exact.then_some(1),
+                                None,
+                            )
+                            .await
+                            .map_err(backend_err)?;
+                        cx.charge(candidates.len().max(1))?;
+                        candidates.into_iter().find(matches_search)
+                    }
                 };
                 match existing {
                     Some(old) => {
@@ -144,11 +183,11 @@ pub(super) async fn execute_mutation(
                             .create_document(collection, eval_expr(insert, &env, &cx.eval())?)
                             .await
                             .map_err(backend_err)?;
-                        let new = backend
-                            .get_document(collection, &id.key)
-                            .await
-                            .map_err(backend_err)?
-                            .unwrap_or(Value::Null);
+                        let new = if wants_new {
+                            read(backend, collection, &id.key).await?
+                        } else {
+                            Value::Null
+                        };
                         (Value::Null, new)
                     }
                 }
@@ -161,6 +200,19 @@ pub(super) async fn execute_mutation(
         }
     }
     Ok(out)
+}
+
+/// The stored document, or null when there is none.
+async fn read(
+    backend: &dyn GraphBackend,
+    collection: &str,
+    key: &str,
+) -> Result<Value, ExecutionError> {
+    Ok(backend
+        .get_document(collection, key)
+        .await
+        .map_err(super::backend_execution_error)?
+        .unwrap_or(Value::Null))
 }
 
 /// Accepts a plain key or a full `collection/key` id of the mutation's own

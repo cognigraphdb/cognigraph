@@ -67,6 +67,9 @@ pub enum ValidationError {
     #[error("mutations cannot be combined with COLLECT")]
     MutationWithCollect,
 
+    #[error("UPSERT search object must name at least one field")]
+    EmptyUpsertSearch,
+
     #[error("DOCUMENT() is not supported in mutation queries")]
     DocumentInMutation,
 
@@ -189,6 +192,9 @@ fn validate_query_tail(
                 update,
                 ..
             } => {
+                if matches!(search, Expr::Object(fields) if fields.is_empty()) {
+                    return Err(ValidationError::EmptyUpsertSearch);
+                }
                 validate_expr(search, &scope)?;
                 validate_expr(insert, &scope)?;
                 validate_expr(update, &scope)?;
