@@ -1,14 +1,13 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lru::LruCache;
 
-use cognigraph_core::{Direction, Result, SearchHit, TraversalOpts, TraversalPath};
+use cognigraph_core::{Result, SearchHit, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
 
 use crate::text_index::TextIndex;
 
-use super::helpers::{confidence, next_vertex};
 use super::{NativeBackend, VectorMode};
 
 /// Bytes-bounded LRU cache for paged mode. Recency is kept by `LruCache`, so
@@ -140,73 +139,12 @@ impl NativeBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         let index = self.adjacency_index(&opts.edge_collection)?;
-
-        let fetch_vertex = |vertex_id: &str| -> Value {
-            vertex_id
-                .split_once('/')
-                .and_then(|(collection, key)| self.fetch_paged(collection, key).ok().flatten())
-                .unwrap_or_else(|| json!({ "_id": vertex_id }))
+        let source = PagedSource {
+            backend: self,
+            index: &index,
+            opts,
         };
-        let empty: Vec<String> = Vec::new();
-        let mut paths = Vec::new();
-        let mut expanded = 0usize;
-        let mut queue = VecDeque::from([(
-            start_vertex.to_string(),
-            vec![fetch_vertex(start_vertex)],
-            Vec::<Value>::new(),
-        )]);
-        while let Some((current, vertices, path_edges)) = queue.pop_front() {
-            let depth = path_edges.len();
-            if depth >= opts.min_depth as usize && depth <= opts.max_depth as usize {
-                paths.push(TraversalPath {
-                    vertices: vertices.clone(),
-                    edges: path_edges.clone(),
-                    depth,
-                    score: path_edges.iter().map(confidence).product::<f64>()
-                        * opts.path_decay.powi(depth as i32),
-                });
-            }
-            if depth >= opts.max_depth as usize {
-                continue;
-            }
-            let mut edge_keys: Vec<&String> = Vec::new();
-            if matches!(opts.direction, Direction::Outbound | Direction::Any) {
-                edge_keys.extend(index.from.get(&current).unwrap_or(&empty));
-            }
-            if matches!(opts.direction, Direction::Inbound | Direction::Any) {
-                edge_keys.extend(index.to.get(&current).unwrap_or(&empty));
-            }
-            for edge_key in edge_keys {
-                let Some(edge) = self.fetch_paged(&opts.edge_collection, edge_key)? else {
-                    continue;
-                };
-                if opts
-                    .min_confidence
-                    .is_some_and(|min_confidence| confidence(&edge) < min_confidence)
-                {
-                    continue;
-                }
-                let Some(next) = next_vertex(&edge, &current, opts.direction) else {
-                    continue;
-                };
-                if vertices
-                    .iter()
-                    .any(|vertex| vertex.get("_id").and_then(Value::as_str) == Some(next.as_str()))
-                {
-                    continue;
-                }
-                expanded += 1;
-                if expanded > cognigraph_core::MAX_TRAVERSAL_PATHS {
-                    return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
-                }
-                let mut next_vertices = vertices.clone();
-                next_vertices.push(fetch_vertex(&next));
-                let mut next_edges = path_edges.clone();
-                next_edges.push(edge);
-                queue.push_back((next, next_vertices, next_edges));
-            }
-        }
-        Ok(paths)
+        super::traversal::walk(&source, start_vertex, opts)
     }
 
     /// Read one document in paged mode: LRU cache, then redb (embedding
@@ -317,3 +255,27 @@ impl NativeBackend {
 #[cfg(test)]
 #[path = "paged_cache_tests.rs"]
 mod cache_tests;
+
+/// Paged documents for the shared traversal walk.
+struct PagedSource<'a> {
+    backend: &'a NativeBackend,
+    index: &'a super::AdjacencyIndex,
+    opts: &'a TraversalOpts,
+}
+
+impl super::traversal::TraversalSource for PagedSource<'_> {
+    fn vertex(&self, vertex_id: &str) -> Value {
+        vertex_id
+            .split_once('/')
+            .and_then(|(collection, key)| self.backend.fetch_paged(collection, key).ok().flatten())
+            .unwrap_or_else(|| json!({ "_id": vertex_id }))
+    }
+
+    fn edge_keys(&self, vertex_id: &str) -> Vec<String> {
+        super::traversal::adjacent_keys(self.index, vertex_id, self.opts.direction)
+    }
+
+    fn edge(&self, key: &str) -> Result<Option<Value>> {
+        self.backend.fetch_paged(&self.opts.edge_collection, key)
+    }
+}

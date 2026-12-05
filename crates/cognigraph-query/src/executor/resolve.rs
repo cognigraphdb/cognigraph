@@ -256,8 +256,16 @@ async fn fetch_unresolved(
 /// edge along the way — so it is skipped entirely when the query named no path
 /// variable, which is the majority of traversals.
 fn hit_of_path(path: cognigraph_core::TraversalPath, bind_path: bool) -> run::TraversalHit {
-    let vertex = path.vertices.last().cloned().unwrap_or(Value::Null);
-    let edge = path.edges.last().cloned().unwrap_or(Value::Null);
+    let vertex = path
+        .vertices
+        .last()
+        .map(|vertex| (**vertex).clone())
+        .unwrap_or(Value::Null);
+    let edge = path
+        .edges
+        .last()
+        .map(|edge| (**edge).clone())
+        .unwrap_or(Value::Null);
     let path_value = if bind_path {
         serde_json::to_value(path).unwrap_or(Value::Null)
     } else {

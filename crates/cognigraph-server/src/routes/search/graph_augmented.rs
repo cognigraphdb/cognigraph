@@ -7,7 +7,7 @@ use cognigraph_cache::{CacheHit, CacheKey, SearchMode, cache_weight, normalize_q
 #[cfg(feature = "enterprise")]
 use cognigraph_construct::{Neuron, rank_boosts};
 use cognigraph_core::graph_ranking::{EdgeSelectOpts, GraphEdge, select_graph_edges};
-use cognigraph_core::{Direction, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{CogniGraphError, Direction, TraversalOpts, VectorSearchOpts};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -170,7 +170,7 @@ pub(super) async fn graph_augmented_search(
     };
     // The seed scan, the seed lookups and one traversal per seed run
     // together on the blocking pool.
-    let (seed_count, all_results, fact_edges, seed_ids) = {
+    let (seed_count, all_results, fact_edges, seed_ids, seed_budget) = {
         let backend = state.backend.clone();
         let collection = req.collection.clone();
         let query_vector = query_vector.clone();
@@ -181,6 +181,11 @@ pub(super) async fn graph_augmented_search(
 
             let mut all_results: HashMap<String, serde_json::Value> = HashMap::new();
             let mut fact_edges: Vec<GraphEdge> = Vec::new();
+            // Paths repeat their prefixes; the ranking keeps the first of
+            // identical edges, so later copies are dropped here.
+            let mut seen_edges: std::collections::HashSet<GraphEdge> =
+                std::collections::HashSet::new();
+            let mut seed_budget = super::graph_seeds::SeedBudget::default();
             let mut seed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
             // Every seed is entered before any traversal, so a seed that another seed
@@ -208,20 +213,37 @@ pub(super) async fn graph_augmented_search(
             }
 
             for (doc_id, seed_score) in &resolved_seeds {
+                seed_ids.insert(doc_id.clone());
+                if !seed_budget.admits(doc_id) {
+                    continue;
+                }
                 let paths = match backend.traverse(doc_id, &traversal_opts).await {
                     Ok(paths) => paths,
+                    // No edge collection is an empty graph, not a failure.
+                    Err(CogniGraphError::CollectionNotFound(_)) => continue,
                     Err(e) => {
                         tracing::warn!(
                             error = %e,
                             seed = %doc_id,
                             "graph augmentation traversal failed; seed kept without expansion"
                         );
-                        Vec::new()
+                        seed_budget.failed(doc_id, &e);
+                        continue;
                     }
                 };
-                seed_ids.insert(doc_id.clone());
+                if !seed_budget.charge(doc_id, &paths) {
+                    continue;
+                }
                 for path in paths {
-                    fact_edges.extend(path.edges.iter().filter_map(GraphEdge::from_value));
+                    for edge in path
+                        .edges
+                        .iter()
+                        .filter_map(|edge| GraphEdge::from_value(edge))
+                    {
+                        if seen_edges.insert(edge.clone()) {
+                            fact_edges.push(edge);
+                        }
+                    }
                     // Traversal returns every path prefix from depth 1, so each reached
                     // vertex is the last vertex of a path of its own.
                     let Some(vertex) = path.vertices.last() else {
@@ -241,7 +263,7 @@ pub(super) async fn graph_augmented_search(
                 }
             }
 
-            Ok((seeds.len(), all_results, fact_edges, seed_ids))
+            Ok((seeds.len(), all_results, fact_edges, seed_ids, seed_budget))
         })
         .await?
     };
@@ -270,7 +292,9 @@ pub(super) async fn graph_augmented_search(
     // configured relations beat MENTIONS beat other low-signal, reweighted
     // by ACCEPTED relation_rank_hint neurons (see the /neurons routes;
     // proposed/rejected hints are inert).
-    let (graph_facts, warnings) = ranked_graph_facts(&state, &req, &fact_edges, &seed_ids).await;
+    let (graph_facts, mut warnings) =
+        ranked_graph_facts(&state, &req, &fact_edges, &seed_ids).await;
+    warnings.extend(seed_budget.warning());
 
     // Store in cache — graph_facts ride along as entry meta so cached
     // responses keep the trace.
@@ -518,3 +542,7 @@ mod warning_tests;
 #[cfg(test)]
 #[path = "graph_seed_tests.rs"]
 mod seed_tests;
+
+#[cfg(test)]
+#[path = "graph_seed_budget_tests.rs"]
+mod seed_budget_tests;

@@ -4067,6 +4067,7 @@ paths:
                 min_confidence: { type: number, nullable: true }
       responses:
         '200': { description: 'Traversal paths (vertices, edges, depth, score)' }
+        '400': { description: 'max_depth above 10, more than 10,000 expanded paths, or more than 64 MiB of vertex and edge documents along the paths' }
   /api/search/vector:
     post:
       summary: Vector similarity search (raw vector)
@@ -4191,7 +4192,11 @@ paths:
         (fresh or cache-assisted) carry `warnings` with code
         `inert_rank_hints` when accepted relation_rank_hint neurons exist but
         `edge_collection` is not exactly `facts`; strong cache hits omit
-        `warnings` because they perform no neurons read.
+        `warnings` because they perform no neurons read. One traversal
+        budget (10,000 paths and 64 MiB of path documents) covers all seeds
+        of a request; seeds left unexpanded, for that or because their own
+        traversal was refused, are listed in a `warnings` entry with code
+        `unexpanded_seeds` (both editions).
       requestBody:
         required: true
         content:
@@ -4214,7 +4219,7 @@ paths:
                 graph_facts_limit: { type: integer, default: 12 }
                 include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
-        '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
+        '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; warnings [{code: unexpanded_seeds, message, seeds: [{document_id, reason}]}] when a seed was not expanded; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
   /api/query:
     post:
       summary: Parsed read-write CGQL for ordinary collections (mutations; mounted only when COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true)

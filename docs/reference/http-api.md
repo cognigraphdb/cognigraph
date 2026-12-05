@@ -41,7 +41,7 @@ both reads and writes.
 | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
 | `/api/search/semantic` | Text → embed → vector search → fetch docs |
 | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
-| `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Enterprise responses computed in the request (fresh or cache-assisted) add `warnings` with code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
+| `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
 
 The vector, semantic, hybrid and graph-augmented routes leave each returned
 document's stored vector (its top-level `embedding` field) out of the rows.
@@ -57,8 +57,21 @@ names must not be empty or start with `-`.
 
 Traversal is bounded the same way. `max_depth` on `/api/graph/traverse` and
 on the graph-augmented route may not exceed 10, and a traversal that expands
-more than 10,000 paths stops with HTTP 400 whatever depth was asked for. The
-path budget also applies to traversals in CGQL and to Lua `graph.traverse`.
+more than 10,000 paths stops with HTTP 400 whatever depth was asked for. A
+traversal whose paths carry more than 64 MiB of vertex and edge documents
+(their JSON text, counted once per path a document is on) also stops with
+HTTP 400: every path repeats its prefix, so large vertices, such as ones with
+embeddings, reach that limit with far fewer paths. Both budgets also apply
+to traversals in CGQL and to Lua `graph.traverse`.
+
+The graph-augmented route spends one such budget for the whole request: the
+paths and document bytes of every seed's traversal are added up, and once a
+seed's paths do not fit, that seed and every later one are not expanded.
+Seeds are expanded best first. A seed left unexpanded, because the budget
+was spent or because its own traversal was refused, keeps its own row, and
+the response's `warnings` carries one entry with code `unexpanded_seeds`
+listing each such seed with a `reason`. A missing edge collection is an
+empty graph and is not reported.
 
 ### Graph
 | Method | Path | Description |

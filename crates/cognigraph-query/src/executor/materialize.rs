@@ -603,8 +603,16 @@ async fn materialize_backend_plan(
                         let envs = paths
                             .into_iter()
                             .map(|path| {
-                                let vertex = path.vertices.last().cloned().unwrap_or(Value::Null);
-                                let edge = path.edges.last().cloned().unwrap_or(Value::Null);
+                                let vertex = path
+                                    .vertices
+                                    .last()
+                                    .map(|vertex| (**vertex).clone())
+                                    .unwrap_or(Value::Null);
+                                let edge = path
+                                    .edges
+                                    .last()
+                                    .map(|edge| (**edge).clone())
+                                    .unwrap_or(Value::Null);
                                 let path_value = serde_json::to_value(path).unwrap_or(Value::Null);
                                 HashMap::from([
                                     (var.clone(), vertex.into()),

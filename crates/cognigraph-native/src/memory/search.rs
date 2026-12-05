@@ -2,7 +2,6 @@
 //! impl — synchronous inherent methods; `backend.rs` delegates to them.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering as AtomicOrdering;
@@ -16,7 +15,7 @@ use serde_json::Value;
 use crate::text_index::TextIndex;
 
 use super::NativeState;
-use super::helpers::{collection, confidence, cosine_from_values, full_vertex_doc, next_vertex};
+use super::helpers::{collection, cosine_from_values, full_vertex_doc};
 use super::{NativeBackend, VectorMode, quantize};
 
 impl NativeBackend {
@@ -39,73 +38,13 @@ impl NativeBackend {
             Some(index) => index,
             None => self.adjacency_index_locked(edges, &opts.edge_collection)?,
         };
-        let empty: Vec<String> = Vec::new();
-        let neighbors = |vertex: &str| -> Vec<&Value> {
-            let mut keys: Vec<&String> = Vec::new();
-            if matches!(opts.direction, Direction::Outbound | Direction::Any) {
-                keys.extend(index.from.get(vertex).unwrap_or(&empty));
-            }
-            if matches!(opts.direction, Direction::Inbound | Direction::Any) {
-                keys.extend(index.to.get(vertex).unwrap_or(&empty));
-            }
-            keys.into_iter()
-                .filter_map(|key| edges.get(key))
-                .filter(|edge| {
-                    !opts
-                        .min_confidence
-                        .is_some_and(|min_confidence| confidence(edge) < min_confidence)
-                })
-                .collect()
+        let source = ResidentSource {
+            state: &state,
+            index: &index,
+            edges,
+            direction: opts.direction,
         };
-
-        let mut paths = Vec::new();
-        let mut expanded = 0usize;
-        let mut queue = VecDeque::from([(
-            start_vertex.to_string(),
-            vec![full_vertex_doc(&state, start_vertex)],
-            Vec::<Value>::new(),
-        )]);
-
-        while let Some((current, vertices, path_edges)) = queue.pop_front() {
-            let depth = path_edges.len();
-            if depth >= opts.min_depth as usize && depth <= opts.max_depth as usize {
-                paths.push(TraversalPath {
-                    vertices: vertices.clone(),
-                    edges: path_edges.clone(),
-                    depth,
-                    score: path_edges.iter().map(confidence).product::<f64>()
-                        * opts.path_decay.powi(depth as i32),
-                });
-            }
-            if depth >= opts.max_depth as usize {
-                continue;
-            }
-
-            for edge in neighbors(current.as_str()) {
-                let Some(next) = next_vertex(edge, &current, opts.direction) else {
-                    continue;
-                };
-                if vertices
-                    .iter()
-                    .any(|vertex| vertex.get("_id").and_then(Value::as_str) == Some(next.as_str()))
-                {
-                    continue;
-                }
-                // Every expansion copies the documents along the path, so the
-                // budget is charged here, before the copy.
-                expanded += 1;
-                if expanded > cognigraph_core::MAX_TRAVERSAL_PATHS {
-                    return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
-                }
-                let mut next_vertices = vertices.clone();
-                next_vertices.push(full_vertex_doc(&state, &next));
-                let mut next_edges = path_edges.clone();
-                next_edges.push((*edge).clone());
-                queue.push_back((next, next_vertices, next_edges));
-            }
-        }
-
-        Ok(paths)
+        super::traversal::walk(&source, start_vertex, opts)
     }
 
     pub(super) fn vector_search_impl(
@@ -406,4 +345,26 @@ fn text_hits(
         })
         .take(limit)
         .collect())
+}
+
+/// Resident documents for the shared traversal walk.
+struct ResidentSource<'a> {
+    state: &'a NativeState,
+    index: &'a super::AdjacencyIndex,
+    edges: &'a std::collections::BTreeMap<String, Value>,
+    direction: Direction,
+}
+
+impl super::traversal::TraversalSource for ResidentSource<'_> {
+    fn vertex(&self, vertex_id: &str) -> Value {
+        full_vertex_doc(self.state, vertex_id)
+    }
+
+    fn edge_keys(&self, vertex_id: &str) -> Vec<String> {
+        super::traversal::adjacent_keys(self.index, vertex_id, self.direction)
+    }
+
+    fn edge(&self, key: &str) -> Result<Option<Value>> {
+        Ok(self.edges.get(key).cloned())
+    }
 }
