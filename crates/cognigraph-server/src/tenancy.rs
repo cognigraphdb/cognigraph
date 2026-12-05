@@ -28,6 +28,8 @@ use cognigraph_core::{
 };
 use serde_json::Value;
 
+#[cfg(test)]
+mod equality_index_tests;
 mod lifecycle;
 mod request;
 pub use lifecycle::complete_interrupted_deletions;
@@ -364,6 +366,15 @@ impl GraphBackend for RoutedBackend {
         self.store()?.list_indexes(collection).await
     }
 
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        self.store()?.equality_index(collection, path, value).await
+    }
+
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
         self.store()?.drop_index(collection, name).await
     }
@@ -587,6 +598,15 @@ impl GraphBackend for TenantScoped {
 
     async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
         scoped!(self, self.inner.list_indexes(collection))
+    }
+
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        scoped!(self, self.inner.equality_index(collection, path, value))
     }
 
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {

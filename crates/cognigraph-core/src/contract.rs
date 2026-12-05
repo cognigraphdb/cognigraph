@@ -22,6 +22,9 @@ pub use traversal::traversal_confidence_contract;
 mod edge_lookup;
 pub use edge_lookup::edge_lookup_contract;
 
+mod equality_lookup;
+pub use equality_lookup::equality_lookup_contract;
+
 mod no_access;
 #[doc(hidden)]
 pub use no_access::NoAccessBackend;
@@ -841,4 +844,5 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     filtered_scan_contract(backend, prefix).await;
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;
+    equality_lookup_contract(backend, prefix).await;
 }

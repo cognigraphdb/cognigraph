@@ -504,7 +504,16 @@ impl NativeBackend {
         // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
         // collection the scan cost ~49 ms per outer row against ~3 ms for the
         // indexed lookup.
-        if let Some(candidates) = self.adjacency_candidates(collection_name, predicates)? {
+        // An equality on `_key` or on a single-field unique index reads the
+        // holders the index names, the same way.
+        let candidates = match self.adjacency_candidates(collection_name, predicates)? {
+            Some(candidates) => Some(candidates),
+            None => {
+                let state = self.read_state()?;
+                super::indexes::equality_candidates(&state, collection_name, predicates)
+            }
+        };
+        if let Some(candidates) = candidates {
             let mut rows = Vec::new();
             let mut skipped = 0usize;
             let offset = offset.unwrap_or(0);
@@ -513,8 +522,8 @@ impl NativeBackend {
                 let Some(doc) = self.get_document_impl(collection_name, &key)? else {
                     continue;
                 };
-                // The index narrows by endpoint only; every predicate is still
-                // applied, so results are identical to the scan path.
+                // An index narrows by one predicate only; every predicate is
+                // still applied, so results are identical to the scan path.
                 if !predicates.iter().all(|p| p.matches(&doc)) {
                     continue;
                 }
@@ -529,6 +538,9 @@ impl NativeBackend {
             }
             return Ok(rows);
         }
+        #[cfg(test)]
+        self.filtered_scans
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.paged() {
             let state = self.read_state()?;
             if !state.keys.contains_key(collection_name) {

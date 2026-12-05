@@ -36,18 +36,27 @@ async fn analyze_backend(
     let results = resolve::execute_read(plan, backend, &cx).await?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
     let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
-    let state = cx
-        .analyze
-        .as_ref()
-        .and_then(|a| a.lock().ok())
-        .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
-    Ok(explain::analyze_report(
-        plan,
-        &state,
-        total_ms,
-        source_rows,
-        results.len(),
-    ))
+    let mut report = {
+        let state = cx
+            .analyze
+            .as_ref()
+            .and_then(|a| a.lock().ok())
+            .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
+        explain::analyze_report(plan, &state, total_ms, source_rows, results.len())
+    };
+    explain::annotate_lookups(plan, backend, Some(bind_vars), &mut report).await?;
+    Ok(report)
+}
+
+/// Plain EXPLAIN against a backend: the static plan plus the index each
+/// pushed equality reads.
+async fn explain_backend(
+    plan: &LogicalPlan,
+    backend: &dyn GraphBackend,
+) -> Result<Vec<Value>, ExecutionError> {
+    let mut report = explain::explain_plan(plan);
+    explain::annotate_lookups(plan, backend, None, &mut report).await?;
+    Ok(report)
 }
 
 /// Execute under EXPLAIN ANALYZE (in-memory).
@@ -472,7 +481,7 @@ async fn execute_backend(
     // EXPLAIN ANALYZE executes (validation already rejected mutations),
     // so bind variables and budgets apply as usual.
     if plan.explain && !plan.analyze {
-        return Ok(explain::explain_plan(&plan));
+        return explain_backend(&plan, backend).await;
     }
     if plan.analyze {
         check_bind_vars(&plan.bind_vars, bind_vars)?;
@@ -500,7 +509,7 @@ pub async fn execute_backend_plan(
     bind_vars: &BindVars,
 ) -> Result<Vec<Value>, ExecutionError> {
     if plan.explain && !plan.analyze {
-        return Ok(explain::explain_plan(plan));
+        return explain_backend(plan, backend).await;
     }
     if plan.mutation.is_some() {
         return Err(ExecutionError::MutationNotAllowed);

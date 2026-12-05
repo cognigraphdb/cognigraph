@@ -60,16 +60,35 @@ fn validated_name(name: &str) -> Result<(), AppError> {
 }
 
 /// GET /{name}/indexes — declared indexes; unknown collections list nothing.
+/// `used_for_reads` says whether the backend answers an equality on the
+/// index's field from it; other declarations are constraints or records.
 pub(super) async fn list_indexes(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     validated_name(&name)?;
     let indexes = state.backend.list_indexes(&name).await?;
+    let mut listed = Vec::with_capacity(indexes.len());
+    for index in &indexes {
+        let used_for_reads = match index.fields.as_slice() {
+            [field] => {
+                let path: Vec<String> = field.split('.').map(str::to_string).collect();
+                let used = state.backend.equality_index(&name, &path, None).await?;
+                used.is_some() && used == index.name
+            }
+            _ => false,
+        };
+        let mut entry = serde_json::to_value(index)
+            .map_err(|e| AppError(CogniGraphError::BackendError(format!("index listing: {e}"))))?;
+        if let Some(object) = entry.as_object_mut() {
+            object.insert("used_for_reads".into(), json!(used_for_reads));
+        }
+        listed.push(entry);
+    }
     Ok(Json(json!({
         "collection": name,
-        "count": indexes.len(),
-        "indexes": indexes,
+        "count": listed.len(),
+        "indexes": listed,
     })))
 }
 

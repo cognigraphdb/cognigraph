@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.90 - 2026-12-05
+
+- Native read performance: an equality filter on `_key`, or on the field of a single-field unique constraint, now reads the matching document instead of scanning the collection, in every storage mode; results are unchanged, including numbers stored as integers or floats. `EXPLAIN` and `EXPLAIN ANALYZE` report the index used as `lookup` on the collection scan.
+- The index listing (`GET /api/collections/{name}/indexes`) marks each declaration with `used_for_reads`. Compound unique constraints and non-unique declarations are not used for reads.
+
 ## v2.7.89 - 2026-12-05
 
 - Native write concurrency: each single-document write held the database's state lock while it synced to disk, so every read, including reads of other collections that never touch the disk, waited for the sync. A write now commits to storage without holding that lock and takes it only to make the already durable change visible; writers still run one at a time and a write is never visible before it is durable. A create in an existing collection no longer rewrites the collection's catalog entry.

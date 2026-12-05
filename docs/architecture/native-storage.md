@@ -244,3 +244,14 @@ self-loop once), reads those edges in key order and keeps each one whose stored
 not the collection's size. In paged mode the edges are read like any other
 document, through the document cache, so an `embedding` field on an edge is
 left out as it is from `get_document`.
+
+A filtered listing with an equality on `_key`, or on the one field of a
+unique constraint, reads only the documents named by the key or by the
+constraint's entries (`unique` in `NativeState`, mirrored from
+`index_entries`), then applies every predicate to them, so the result is
+the scan's. A number has several stored spellings that CGQL calls equal
+(`7`, `7.0`; `0`, `0.0`, `-0.0`), so the lookup tries each of them; numbers
+of magnitude 2^53 or more, `null`, arrays and objects are scanned, since
+their equal values cannot be listed. `equality_index` answers which index
+a lookup uses, for EXPLAIN and the index listing. Compound constraints and
+non-unique declarations are not read.

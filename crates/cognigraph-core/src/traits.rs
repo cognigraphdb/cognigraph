@@ -299,6 +299,21 @@ pub trait GraphBackend: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The index `list_documents_filtered` reads instead of scanning when a
+    /// predicate is `path == value`: `"primary"` for `_key`, otherwise an
+    /// index name from `list_indexes`. `value` is `None` when it is not yet
+    /// known (EXPLAIN over a bind variable); the answer then covers the
+    /// values the backend can look up. Results never depend on it — it
+    /// describes the access path, nothing more. The default is a scan.
+    async fn equality_index(
+        &self,
+        _collection: &str,
+        _path: &[String],
+        _value: Option<&serde_json::Value>,
+    ) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Drop an index by name; `Ok(false)` when it did not exist.
     async fn drop_index(&self, _collection: &str, _name: &str) -> Result<bool> {
         Err(crate::error::CogniGraphError::BackendError(format!(
