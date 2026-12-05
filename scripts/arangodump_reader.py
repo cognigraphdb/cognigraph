@@ -32,7 +32,12 @@ def reserved_names():
     validation = (ROOT / 'crates/cognigraph-query/src/validation.rs').read_text()
     body = validation.split('fn is_reserved_word', 1)[1].split('\n}', 1)[0]
     words = {word.lower() for word in re.findall(r'"([A-Z_]+)"', body)}
-    system = (ROOT / 'crates/cognigraph-server/src/system_collections.rs').read_text()
+    # The collection lists live in the core snapshot module; the server's
+    # guard re-exports them.
+    system = '\n'.join(
+        (ROOT / path).read_text()
+        for path in ('crates/cognigraph-core/src/snapshot.rs',
+                     'crates/cognigraph-server/src/system_collections.rs'))
     owned = set()
     for block in re.findall(r'const (?:MANAGED|GENERATED)_COLLECTIONS[^=]*=\s*\[(.*?)\];', system, re.S):
         owned |= set(re.findall(r'"([a-z_]+)"', block))
