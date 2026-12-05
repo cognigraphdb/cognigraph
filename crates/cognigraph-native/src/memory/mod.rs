@@ -3,6 +3,9 @@ mod batch;
 mod bulk;
 #[cfg(test)]
 mod collection_tests;
+#[cfg(test)]
+mod derivative_tests;
+mod derived;
 mod documents;
 mod edges;
 mod helpers;
@@ -15,7 +18,7 @@ mod vector;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::AtomicU64;
 
 use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, Result};
 use serde_json::{Map, Value, json};
@@ -24,7 +27,6 @@ use crate::sidecar::VectorSidecar;
 use crate::storage::{RedbStore, StoreOp};
 use crate::text_index::TextIndex;
 
-use helpers::collection;
 use paged::DocCache;
 
 /// Native backend: memory-primary with optional redb durability.
@@ -61,8 +63,13 @@ pub struct NativeBackend {
     store: Option<RedbStore>,
     vector_mode: VectorMode,
     db_path: Option<std::path::PathBuf>,
-    /// Bumped on every write; invalidates the quantized vector indexes.
+    /// Bumped on every write. Its value at a write stamps the collections
+    /// that write names (`collection_versions`), and the resident derived
+    /// indexes of a collection are current while their stamp matches.
     write_version: AtomicU64,
+    collection_versions: RwLock<HashMap<String, u64>>,
+    quantized_gates: crate::build_gate::BuildGates,
+    adjacency_gates: crate::build_gate::BuildGates,
     quantized: RwLock<HashMap<String, std::sync::Arc<QuantizedIndex>>>,
     sidecars: RwLock<HashMap<String, std::sync::Arc<VectorSidecar>>>,
     sidecar_rebuilds: AtomicU64,
@@ -73,6 +80,10 @@ pub struct NativeBackend {
     text_index_builds: AtomicU64,
     /// Lazily built adjacency indexes per edge collection.
     adjacency: RwLock<HashMap<String, std::sync::Arc<AdjacencyIndex>>>,
+    /// Builds of the resident quantized vector and adjacency indexes —
+    /// diagnostics and tests.
+    quantized_builds: AtomicU64,
+    adjacency_builds: AtomicU64,
     /// (from, to, relation_type) -> edge key per edge collection: the
     /// upsert lookup in O(1). Unlike the version-stamped derivatives this
     /// uses per-collection invalidation and `upsert_edge` maintains it
@@ -208,6 +219,9 @@ impl NativeBackend {
             vector_mode,
             db_path: Some(path.as_ref().to_path_buf()),
             write_version: AtomicU64::new(0),
+            collection_versions: RwLock::new(HashMap::new()),
+            quantized_gates: crate::build_gate::BuildGates::default(),
+            adjacency_gates: crate::build_gate::BuildGates::default(),
             quantized: RwLock::new(HashMap::new()),
             sidecars: RwLock::new(HashMap::new()),
             sidecar_rebuilds: AtomicU64::new(0),
@@ -215,42 +229,10 @@ impl NativeBackend {
             text_index_gates: crate::build_gate::BuildGates::default(),
             text_index_builds: AtomicU64::new(0),
             adjacency: RwLock::new(HashMap::new()),
+            quantized_builds: AtomicU64::new(0),
+            adjacency_builds: AtomicU64::new(0),
             triples: RwLock::new(HashMap::new()),
         })
-    }
-
-    fn adjacency_index(
-        &self,
-        state: &NativeState,
-        edge_collection: &str,
-    ) -> Result<std::sync::Arc<AdjacencyIndex>> {
-        let version = self.write_version.load(AtomicOrdering::Relaxed);
-        if let Some(index) = self
-            .adjacency
-            .read()
-            .map_err(|_| CogniGraphError::BackendError("adjacency lock poisoned".into()))?
-            .get(edge_collection)
-            .filter(|index| index.version == version)
-        {
-            return Ok(index.clone());
-        }
-        let edges = collection(state, edge_collection)?;
-        let mut from: HashMap<String, Vec<String>> = HashMap::new();
-        let mut to: HashMap<String, Vec<String>> = HashMap::new();
-        for (key, edge) in edges {
-            if let Some(v) = edge.get("_from").and_then(Value::as_str) {
-                from.entry(v.to_string()).or_default().push(key.clone());
-            }
-            if let Some(v) = edge.get("_to").and_then(Value::as_str) {
-                to.entry(v.to_string()).or_default().push(key.clone());
-            }
-        }
-        let index = std::sync::Arc::new(AdjacencyIndex { version, from, to });
-        self.adjacency
-            .write()
-            .map_err(|_| CogniGraphError::BackendError("adjacency lock poisoned".into()))?
-            .insert(edge_collection.to_string(), index.clone());
-        Ok(index)
     }
 
     /// Adjacency for an edge collection in EITHER storage mode.
@@ -260,45 +242,7 @@ impl NativeBackend {
     /// collection scan while the equivalent traversal was ~16x faster on the
     /// same rows. Both now come through here.
     fn edge_adjacency(&self, edge_collection: &str) -> Result<std::sync::Arc<AdjacencyIndex>> {
-        if !self.paged() {
-            let state = self.read_state()?;
-            return self.adjacency_index(&state, edge_collection);
-        }
-        {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(edge_collection) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    edge_collection.to_string(),
-                ));
-            }
-        }
-        let store = self.require_store()?;
-        let version = u64::from(store.data_generation()?);
-        if let Some(index) = self
-            .adjacency
-            .read()
-            .map_err(|_| CogniGraphError::BackendError("adjacency lock poisoned".into()))?
-            .get(edge_collection)
-            .filter(|index| index.version == version)
-        {
-            return Ok(index.clone());
-        }
-        let mut from: HashMap<String, Vec<String>> = HashMap::new();
-        let mut to: HashMap<String, Vec<String>> = HashMap::new();
-        for (key, edge) in store.scan_collection(edge_collection)? {
-            if let Some(v) = edge.get("_from").and_then(Value::as_str) {
-                from.entry(v.to_string()).or_default().push(key.clone());
-            }
-            if let Some(v) = edge.get("_to").and_then(Value::as_str) {
-                to.entry(v.to_string()).or_default().push(key);
-            }
-        }
-        let index = std::sync::Arc::new(AdjacencyIndex { version, from, to });
-        self.adjacency
-            .write()
-            .map_err(|_| CogniGraphError::BackendError("adjacency lock poisoned".into()))?
-            .insert(edge_collection.to_string(), index.clone());
-        Ok(index)
+        self.adjacency_index(edge_collection)
     }
 
     fn paged(&self) -> bool {
@@ -549,8 +493,9 @@ impl NativeBackend {
     }
 
     /// Write-through: commit to durable storage (when present) before the
-    /// caller mutates memory. Called on every write path, so it also
-    /// invalidates the quantized vector indexes.
+    /// caller mutates memory. Called on every write path, under the state
+    /// write lock, so it also stamps the written collections and with that
+    /// invalidates their derived indexes.
     fn persist(&self, ops: &[StoreOp<'_>]) -> Result<()> {
         // Every write path ends here, with or without a store behind it, so
         // this is where a document that could not be read back is refused.
@@ -565,7 +510,7 @@ impl NativeBackend {
                 crate::storage::check_document_depth(collection, key, doc)?;
             }
         }
-        self.write_version.fetch_add(1, AtomicOrdering::Relaxed);
+        self.record_collection_writes(ops);
         match &self.store {
             Some(store) => store.apply(ops),
             None => Ok(()),

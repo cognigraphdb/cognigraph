@@ -51,7 +51,7 @@ Four data tables plus metadata and identity:
 | Table | Key | Value |
 |-------|-----|-------|
 | `meta` | `&str` (`"schema_version"`, `"data_generation"`) | `u32` — schema `3`, numeric mutation generation |
-| `identity` | `&str` (`"database_id"`, `"data_revision"`) | UUID strings — immutable database identity and unique token for the latest commit |
+| `identity` | `&str` (`"database_id"`, `"data_revision"`, `"collection_revision\0{collection}"`, `"collection_revisions_through"`) | UUID strings — immutable database identity, unique token for the latest commit, the latest commit that changed each collection, and the latest commit that maintained the per-collection revisions |
 | `collections` | `&str` collection name | `u8` — `0` = Document, `1` = Edge |
 | `documents` | `&str` composite `"{collection}\u{0}{key}"` | `&str` — the document as compact JSON |
 | `indexes` | `&str` composite `"{collection}\u{0}{index}"` | `&str` — the `IndexDef` as JSON, name resolved |
@@ -80,9 +80,15 @@ Notes:
 - Every successful mutation updates `data_revision` in that same transaction.
   Failed mutations leave it unchanged. Unlike a numeric generation, this UUID
   does not repeat when a backup is restored and different writes follow.
+- The same transaction sets `collection_revision` of every collection it
+  names to that UUID (dropping a collection removes its entry) and records it
+  as `collection_revisions_through`. A database last written by a binary that
+  does not keep collection revisions has a `data_revision` past that marker;
+  the next open then sets every collection's revision to the current
+  `data_revision`, so no saved derivative survives such a write.
 - Persistent derivative filenames include the database identity in their
-  hashed input. Warm text/vector loading additionally validates the exact
-  committed revision. Reopening an unchanged database preserves both IDs.
+  hashed input. Warm text loading additionally validates the collection's
+  committed revision, warm vector loading the database's. Reopening an unchanged database preserves both IDs.
 
 ### Collection ensure idempotency
 
@@ -95,7 +101,8 @@ still advances the version and revision before publishing its catalog entry.
 
 This allows authenticated startup to ensure its existing control collections
 without invalidating current vector files and Tantivy indexes. Ordinary writes
-and real collection creation still invalidate derivatives. Vector warm loading
+and real collection creation still invalidate the derivatives of the
+collections they name (vector sidecar files: of every collection). Vector warm loading
 still scans redb to reconstruct key/model metadata before checking and opening
 the existing mmap file; this fix avoids its unnecessary rewrite, not that scan.
 
@@ -157,7 +164,7 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    upsert_edge so ingest loops keep it warm (see benchmarks.md). O(1)
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
-   adjacency index** (generation-invalidated derivative; traversal is
+   adjacency index** (derivative stamped per edge collection; traversal is
    O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
    where they become load-bearing.
 2. **redb-primary reads — delivered** (`COGNIGRAPH_STORAGE_MODE=paged`):
@@ -168,13 +175,15 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    (the in-memory quantized index from the Phase 10 work is exactly this
    shape), memory-mapped for zero-copy scanning — this is also where the
    4× memory saving and mmap land together.
-4. **Full-text (tantivy)** — delivered: persistent generation-stamped index
-   directories beside the redb file, warm-started on reopen.
+4. **Full-text (tantivy)** — delivered: persistent index directories
+   stamped with their collection's revision, beside the redb file,
+   warm-started on reopen.
 
 Derivative filenames use SHA-256 identities under the database directory;
 collection names are opaque data and never become path components. Text-index
 identity encodes the collection and ordered field list as a JSON tuple. A warm
-open requires matching identity, exact Tantivy schema, and data generation.
+open requires matching identity, exact Tantivy schema, and the collection's
+committed revision.
 Vector sidecars use the same safe filename helper. Previously named derivatives
 are left untouched and rebuilt under the new names on demand; this can temporarily
 increase disk usage and make the first search slower. The redb truth is unchanged.
@@ -185,9 +194,31 @@ A text index is built by the first search that finds it stale. Searches that
 find it stale together wait for one of them: opening the saved index and
 building it both happen inside a gate keyed by the index identity, and each
 search checks the cache again once it is inside. One write therefore costs one
-build per index that is searched afterwards, and indexes of different
-collections or field sets build side by side. A built index is never written
+build per index of a collection it changed that is searched afterwards; the
+indexes of other collections stay current. Indexes of different collections or
+field sets build side by side. A built index is never written
 again and its reader does not follow the directory, so a search that still
 holds the previous revision's index keeps reading that revision while the next
 one replaces the directory. `NativeBackend::text_index_build_count` counts
 builds; a warm open is not one.
+
+### Derived index stamps and builds
+
+Every write stamps the collections it names, in the write path and under the
+exclusive state lock, with a fresh value of a process-wide counter. The
+in-memory derived indexes (the quantized vector index of embedded mode and the
+adjacency index of an edge collection, in both storage modes) and in-memory
+text indexes are current while their stamp equals their collection's stamp;
+persistent text indexes use the collection's committed revision instead. A
+write to one collection therefore leaves every other collection's indexes in
+place.
+
+A stale index is rebuilt by the first read that needs it. Reads of the same
+collection that miss together wait for that build and use its result. The build
+holds the shared state lock only while it copies what the index needs (the
+embeddings, the edge endpoints, the indexed text fields); the index itself is
+assembled without it, so writes commit during the build. The read then takes
+the lock again and uses the index only if its collection's stamp has not moved;
+after three builds overtaken by writes to the same collection it builds and
+searches under one hold of the lock, so it always finishes. Lock order is
+build gate, then state lock.

@@ -10,18 +10,21 @@ use serde_json::{Value, json};
 
 use super::{NativeBackend, StorageMode, VectorMode, paged::DocCache};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PausePoint {
     ReadFill,
     WritePublication,
     DeletePublication,
     SidecarPublication,
+    QuantizedBuild,
+    AdjacencyBuild,
+    TextBuild,
 }
 
 pub(super) struct Pause {
-    point: PausePoint,
-    arrived: mpsc::Sender<()>,
-    resume: mpsc::Receiver<()>,
+    pub(super) point: PausePoint,
+    pub(super) arrived: mpsc::Sender<()>,
+    pub(super) resume: mpsc::Receiver<()>,
 }
 
 impl NativeBackend {

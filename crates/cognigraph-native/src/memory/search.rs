@@ -27,13 +27,17 @@ impl NativeBackend {
         if self.paged() {
             return self.traverse_paged(start_vertex, opts);
         }
-        let state = self.read_state()?;
-        let edges = collection(&state, &opts.edge_collection)?;
-
-        // Cached adjacency index (generation-invalidated): traversals are
-        // O(degree) per vertex instead of O(E) per call. Confidence and
+        // Cached adjacency index (stamped per edge collection): traversals
+        // are O(degree) per vertex instead of O(E) per call. Confidence and
         // direction filters apply at expansion time.
-        let index = self.adjacency_index(&state, &opts.edge_collection)?;
+        let (state, index) = self.read_with_current(&opts.edge_collection, || {
+            self.adjacency_index(&opts.edge_collection)
+        })?;
+        let edges = collection(&state, &opts.edge_collection)?;
+        let index = match index {
+            Some(index) => index,
+            None => self.adjacency_index_locked(edges, &opts.edge_collection)?,
+        };
         let empty: Vec<String> = Vec::new();
         let neighbors = |vertex: &str| -> Vec<&Value> {
             let mut keys: Vec<&String> = Vec::new();
@@ -112,9 +116,13 @@ impl NativeBackend {
         if self.vector_mode == VectorMode::Sidecar {
             return self.vector_search_sidecar(collection_name, query_vector, opts);
         }
-        let state = self.read_state()?;
+        let (state, index) =
+            self.read_with_current(collection_name, || self.quantized_index(collection_name))?;
         let docs = collection(&state, collection_name)?;
-        let index = self.quantized_index(&state, collection_name)?;
+        let index = match index {
+            Some(index) => index,
+            None => self.quantized_index_locked(docs, collection_name)?,
+        };
 
         // Stage 1: int8 scan — approximate cosine via integer dot products,
         // oversampled 4x (min 32) so quantization error cannot evict true
@@ -201,6 +209,8 @@ impl NativeBackend {
                 Some(index) => index,
                 None => {
                     self.text_index_builds.fetch_add(1, AtomicOrdering::Relaxed);
+                    #[cfg(test)]
+                    self.pause_paged_test(super::paged_tests::PausePoint::TextBuild);
                     build()?
                 }
             });
@@ -254,38 +264,130 @@ impl NativeBackend {
             drop(state);
             return self.text_search_paged(collection_name, query, fields, limit);
         }
-        let state = self.read_state()?;
-        let docs = collection(&state, collection_name)?;
-        if docs.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Persistent revisions remain unique across divergent backup restores;
-        // in-memory indexes only need the process-local write version.
-        let (version, index_dir) = match (&self.store, &self.db_path) {
-            (Some(store), Some(db_path)) => {
-                let dir = crate::derivative::derivative_path(db_path, &cache_key, "tantivy");
-                (store.data_revision()?.to_string(), Some(dir))
+        let index_dir = self
+            .db_path
+            .as_ref()
+            .filter(|_| self.store.is_some())
+            .map(|db_path| crate::derivative::derivative_path(db_path, &cache_key, "tantivy"));
+        // The index is built from a copy of the indexed fields taken under
+        // the read lock and used only if the collection has not been written
+        // since. Lock order everywhere: build gate, then state lock.
+        for _ in 0..super::derived::UNLOCKED_BUILD_ATTEMPTS {
+            let version = {
+                let state = self.read_state()?;
+                if collection(&state, collection_name)?.is_empty() {
+                    return Ok(Vec::new());
+                }
+                self.text_version(collection_name)?
+            };
+            let index = self.current_text_index(
+                &cache_key,
+                &version,
+                fields,
+                index_dir.as_deref(),
+                || {
+                    let fields_only = {
+                        let state = self.read_state()?;
+                        text_fields_of(collection(&state, collection_name)?, fields)
+                    };
+                    TextIndex::build(
+                        &fields_only,
+                        fields,
+                        &version,
+                        index_dir.as_deref(),
+                        &cache_key,
+                    )
+                },
+            )?;
+            let state = self.read_state()?;
+            if self.text_version(collection_name)? == version {
+                return text_hits(&index, collection(&state, collection_name)?, query, limit);
             }
-            _ => (
-                self.write_version.load(AtomicOrdering::Relaxed).to_string(),
-                None,
-            ),
-        };
-        let index =
-            self.current_text_index(&cache_key, &version, fields, index_dir.as_deref(), || {
-                TextIndex::build(docs, fields, &version, index_dir.as_deref(), &cache_key)
-            })?;
-        Ok(index
-            .search(query, limit)?
-            .into_iter()
-            .filter_map(|(score, key)| {
-                Some(SearchHit {
-                    document: docs.get(&key)?.clone(),
-                    score,
-                    source: Some("text".into()),
-                })
-            })
-            .take(limit)
-            .collect())
+        }
+        // Writes to the collection kept outrunning the build: build and
+        // search under one hold of the read lock, inside the gate.
+        self.text_index_gates.exclusive(&cache_key, || {
+            let state = self.read_state()?;
+            let docs = collection(&state, collection_name)?;
+            if docs.is_empty() {
+                return Ok(Vec::new());
+            }
+            let version = self.text_version(collection_name)?;
+            let index = match self.cached_text_index(&cache_key, &version)? {
+                Some(index) => index,
+                None => {
+                    self.text_index_builds.fetch_add(1, AtomicOrdering::Relaxed);
+                    let index = Arc::new(TextIndex::build(
+                        docs,
+                        fields,
+                        &version,
+                        index_dir.as_deref(),
+                        &cache_key,
+                    )?);
+                    self.text_indexes
+                        .write()
+                        .map_err(|_| {
+                            CogniGraphError::BackendError("text index lock poisoned".into())
+                        })?
+                        .insert(cache_key.clone(), index.clone());
+                    index
+                }
+            };
+            text_hits(&index, docs, query, limit)
+        })
     }
+}
+
+impl NativeBackend {
+    /// The stamp text indexes of `collection` are built for: the
+    /// collection's last committed revision in a persistent store (unique
+    /// across divergent backup restores, and saved with the index for warm
+    /// starts), otherwise its process-local write stamp. Read it under the
+    /// state read lock when it must match the data.
+    pub(super) fn text_version(&self, collection_name: &str) -> Result<String> {
+        Ok(match &self.store {
+            Some(store) => store.collection_revision(collection_name)?.to_string(),
+            None => self.collection_version(collection_name).to_string(),
+        })
+    }
+}
+
+/// The documents with only the string fields a text index reads.
+fn text_fields_of(
+    docs: &std::collections::BTreeMap<String, Value>,
+    fields: &[String],
+) -> std::collections::BTreeMap<String, Value> {
+    docs.iter()
+        .map(|(key, doc)| {
+            let kept: serde_json::Map<String, Value> = fields
+                .iter()
+                .filter_map(|name| {
+                    doc.get(name)
+                        .filter(|value| value.is_string())
+                        .map(|value| (name.clone(), value.clone()))
+                })
+                .collect();
+            (key.clone(), Value::Object(kept))
+        })
+        .collect()
+}
+
+fn text_hits(
+    index: &TextIndex,
+    docs: &std::collections::BTreeMap<String, Value>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<SearchHit>> {
+    Ok(index
+        .search(query, limit)?
+        .into_iter()
+        .filter_map(|(score, key)| {
+            Some(SearchHit {
+                document: docs.get(&key)?.clone(),
+                score,
+                source: Some("text".into()),
+            })
+        })
+        .take(limit)
+        .collect())
 }

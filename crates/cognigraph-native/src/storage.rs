@@ -26,6 +26,14 @@ pub(crate) const INDEX_ENTRIES: TableDefinition<'_, &str, &str> =
 /// Version 3 adds the two index tables; the upgrade is additive.
 const SCHEMA_VERSION: u32 = 3;
 const DATA_GENERATION_KEY: &str = "data_generation";
+/// `IDENTITY` key prefix of a collection's last committed revision:
+/// `"collection_revision\0{collection}"`.
+const COLLECTION_REVISION_PREFIX: &str = "collection_revision";
+/// `IDENTITY` key: the `data_revision` of the last commit that also wrote
+/// collection revisions. A commit by a binary that does not maintain them
+/// moves `data_revision` past it, and the next open resets every collection
+/// revision.
+const COLLECTION_REVISIONS_THROUGH: &str = "collection_revisions_through";
 
 /// Composite-key separator. Collection names and document keys must not
 /// contain it; `apply` rejects offenders.
@@ -72,9 +80,28 @@ pub(crate) enum StoreOp<'a> {
     },
 }
 
+impl StoreOp<'_> {
+    /// The collection this operation changes.
+    pub(crate) fn collection(&self) -> &str {
+        match self {
+            StoreOp::PutCollection { name, .. } | StoreOp::DropCollection { name } => name,
+            StoreOp::PutDocument { collection, .. }
+            | StoreOp::DeleteDocument { collection, .. }
+            | StoreOp::PutIndex { collection, .. }
+            | StoreOp::DropIndex { collection, .. }
+            | StoreOp::PutIndexEntry { collection, .. }
+            | StoreOp::DeleteIndexEntry { collection, .. } => collection,
+        }
+    }
+}
+
 pub(crate) struct RedbStore {
     pub(crate) db: Database,
     database_id: String,
+}
+
+fn collection_revision_key(collection: &str) -> String {
+    format!("{COLLECTION_REVISION_PREFIX}{SEP}{collection}")
 }
 
 pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
@@ -208,7 +235,32 @@ impl RedbStore {
                 Uuid::parse_str(value.value()).map_err(store_err)
             };
             database_id = read_id("database_id")?.to_string();
-            read_id("data_revision")?;
+            let revision = read_id("data_revision")?.to_string();
+            let through = identity
+                .get(COLLECTION_REVISIONS_THROUGH)
+                .map_err(store_err)?
+                .map(|value| value.value().to_string());
+            if through.as_deref() != Some(revision.as_str()) {
+                // First open by a binary that keeps collection revisions, or
+                // a commit by one that does not: every collection starts from
+                // the store-wide revision, which changed with that commit.
+                let names: Vec<String> = txn
+                    .open_table(COLLECTIONS)
+                    .map_err(store_err)?
+                    .iter()
+                    .map_err(store_err)?
+                    .map(|entry| entry.map(|(name, _)| name.value().to_string()))
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(store_err)?;
+                for name in names {
+                    identity
+                        .insert(collection_revision_key(&name).as_str(), revision.as_str())
+                        .map_err(store_err)?;
+                }
+                identity
+                    .insert(COLLECTION_REVISIONS_THROUGH, revision.as_str())
+                    .map_err(store_err)?;
+            }
             // Ensure the data tables exist so load() never has to handle
             // missing tables.
             txn.open_table(COLLECTIONS).map_err(store_err)?;
@@ -235,6 +287,28 @@ impl RedbStore {
             .map_err(store_err)?
             .ok_or_else(|| store_err("missing data_revision"))?;
         Uuid::parse_str(value.value()).map_err(store_err)
+    }
+
+    /// The revision of the last commit that changed `collection`: what the
+    /// collection's saved text indexes are stamped with, so writes to other
+    /// collections leave them current. Falls back to the store-wide revision
+    /// for a collection the store does not hold.
+    pub(crate) fn collection_revision(&self, collection: &str) -> Result<Uuid> {
+        let txn = self.db.begin_read().map_err(store_err)?;
+        let identity = txn.open_table(IDENTITY).map_err(store_err)?;
+        let value = match identity
+            .get(collection_revision_key(collection).as_str())
+            .map_err(store_err)?
+        {
+            Some(value) => value.value().to_string(),
+            None => identity
+                .get("data_revision")
+                .map_err(store_err)?
+                .ok_or_else(|| store_err("missing data_revision"))?
+                .value()
+                .to_string(),
+        };
+        Uuid::parse_str(&value).map_err(store_err)
     }
 
     /// Cheap readiness probe for the durable native store.
@@ -487,9 +561,23 @@ impl RedbStore {
                 .unwrap_or(0);
             meta.insert(DATA_GENERATION_KEY, generation.wrapping_add(1))
                 .map_err(store_err)?;
-            txn.open_table(IDENTITY)
-                .map_err(store_err)?
-                .insert("data_revision", Uuid::new_v4().to_string().as_str())
+            let revision = Uuid::new_v4().to_string();
+            let mut identity = txn.open_table(IDENTITY).map_err(store_err)?;
+            identity
+                .insert("data_revision", revision.as_str())
+                .map_err(store_err)?;
+            for op in ops {
+                let key = collection_revision_key(op.collection());
+                if matches!(op, StoreOp::DropCollection { .. }) {
+                    identity.remove(key.as_str()).map_err(store_err)?;
+                } else {
+                    identity
+                        .insert(key.as_str(), revision.as_str())
+                        .map_err(store_err)?;
+                }
+            }
+            identity
+                .insert(COLLECTION_REVISIONS_THROUGH, revision.as_str())
                 .map_err(store_err)?;
         }
         {
@@ -597,3 +685,7 @@ mod identity_tests;
 #[cfg(test)]
 #[path = "storage_depth_tests.rs"]
 mod depth_tests;
+
+#[cfg(test)]
+#[path = "storage_revision_tests.rs"]
+mod revision_tests;
