@@ -540,7 +540,7 @@ deterministic error and no partial result. Over HTTP the answer is 422 with
 |---|---|---|---|
 | Source rows | `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` | unlimited | Rows materialized from sources; units below |
 | Intermediate rows | `COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS` | 100,000,000 | Rows every `FOR` produces and rows `COLLECT` and `SORT` read |
-| Memory | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1,073,741,824 (1 GiB) | Approximate bytes of what the query builds and keeps |
+| Memory | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1,073,741,824 (1 GiB) | Approximate bytes of what the query fetches, builds and keeps |
 | Time | `COGNIGRAPH_CGQL_TIME_BUDGET_MS` | nine tenths of the request timeout | Wall-clock time of the execution, from when the query starts to run |
 
 `0` switches a budget off. The settings apply to both HTTP query routes and
@@ -607,9 +607,11 @@ the engine holds JSON. It is not an allocator measurement.
 A small object costs about 700 bytes however few fields it has, because its
 field map is allocated a node at a time.
 
-- Kept until the query ends: each `LET` value, each row a join produces
-  (the outer row's variables are copied into it), what `COLLECT` keeps per
-  group, and each result. A `LET` whose subquery does not read the row,
+- Kept until the query ends: what each scan, vector search and traversal
+  fetched, each `LET` value, each row a join produces (the outer row's
+  variables are copied into it), what `COLLECT` keeps per group (its keys,
+  one running value per aggregate, and the values `INTO` captures), and
+  each result. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the rows a subquery
@@ -622,9 +624,15 @@ field map is allocated a node at a time.
   with a large replacement before the oversized value exists. The list on
   the right of `IN` is read where it is, not copied, and is not counted.
 
-Documents moved out of a scan by the first `FOR` are source rows and are not
-counted again as memory. Returning them is: `FOR d IN c RETURN d` counts
-every returned document.
+The documents a scan fetches are counted when they arrive, whether the
+query keeps them or filters them out afterwards, so a large collection read
+in full stops at the budget even when the result is small. A filter the
+scan applies itself, and the fields the query reads (projection), reduce
+what arrives. Returning a document counts the copy as well:
+`FOR d IN c RETURN d` counts every document twice.
+
+`SORT` followed by `LIMIT` picks the rows the limit keeps and sorts only
+those; the others are dropped before the sort.
 
 ### Source rows
 
@@ -633,6 +641,9 @@ query-head and deferred-tail passes, and nested plans. Its units are:
 
 - Collection-scan, vector-search, and static-traversal rows count when
   materialized. Reusing these cached sites does not count as another fetch.
+  With a cap set, a collection scan asks the backend for no more than the
+  rows the cap has left plus one, so a scan over the cap fails after
+  fetching that many, not the whole collection.
 - Each distinct backend `DOCUMENT()` lookup counts once, including a missing
   document. Duplicate IDs share the lookup. Non-string values and strings
   without a collection/key separator cause no backend lookup and cost no

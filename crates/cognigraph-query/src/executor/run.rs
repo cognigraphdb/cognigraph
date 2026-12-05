@@ -263,6 +263,30 @@ impl<'a> RunCx<'a> {
         Ok(())
     }
 
+    /// How many rows a scan may fetch: what the source-row cap has left
+    /// plus one, the row that shows the cap was exceeded. `None` uncapped.
+    pub fn fetch_allowance(&self) -> Option<usize> {
+        let max = self.max_source_rows?;
+        let left = max.saturating_sub(self.used_rows.load(Ordering::Relaxed));
+        Some(usize::try_from(left.saturating_add(1)).unwrap_or(usize::MAX))
+    }
+
+    /// Count a materialized source against the memory budget: its rows are
+    /// held until the query ends.
+    pub fn retain_site(&self, rows: &SiteRows) -> Result<(), ExecutionError> {
+        if !self.memory.enabled() {
+            return Ok(());
+        }
+        let bytes = match rows {
+            SiteRows::Docs(docs) | SiteRows::IndexedDocs { docs, .. } => docs_weight(docs),
+            SiteRows::Envs(envs) => envs
+                .iter()
+                .fold(0u64, |total, env| total.saturating_add(env_weight(env))),
+            SiteRows::CorrelatedTraversal { .. } => 0,
+        };
+        self.memory.retain(bytes)
+    }
+
     /// Charge rows a `FOR` is about to produce, or rows `COLLECT`/`SORT` are
     /// about to read, against the intermediate row budget. Called before the
     /// rows exist, so an over-budget join allocates nothing.
@@ -325,7 +349,7 @@ impl<'a> RunCx<'a> {
 /// Rows reserved up front for a join result; the rest grows as it fills.
 const JOIN_RESERVE_ROWS: usize = 1 << 16;
 
-fn docs_weight(docs: &[Value]) -> u64 {
+pub(super) fn docs_weight(docs: &[Value]) -> u64 {
     docs.iter()
         .fold(0u64, |total, doc| total.saturating_add(weight(doc)))
 }

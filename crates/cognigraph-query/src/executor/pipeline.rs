@@ -3,13 +3,16 @@ use std::cmp::Ordering;
 use serde_json::{Value, json};
 
 use crate::ast::{SortClause, SortDirection};
-use crate::functions;
+use crate::functions::Running;
 use crate::planner::LogicalPlan;
 
 use super::eval::{eval_expr, number_from_value};
 use super::memory::weight;
 use super::run::RunCx;
 use super::{Deadline, Env, ExecutionError};
+
+/// What one running aggregate is charged: a number and its state.
+const RUNNING_BYTES: u64 = 48;
 
 /// Apply the tail clauses — COLLECT, SORT, LIMIT, RETURN [DISTINCT] — to
 /// the rows the body pipeline produced (see `run.rs`; v2 moved LET/FILTER
@@ -25,7 +28,8 @@ pub(super) fn apply_collect_sort_limit(
 ) -> Result<(), ExecutionError> {
     let eval_ctx = cx.eval();
     if let Some(collect) = &plan.collect {
-        type Group = (Vec<Value>, usize, Vec<Vec<Value>>, Vec<Value>);
+        // Keys, row count, one running value per aggregate, captured values.
+        type Group = (Vec<Value>, usize, Vec<Option<Running>>, Vec<Value>);
         let mut groups: Vec<Group> = Vec::new();
         // Hash grouping over a canonical key encoding that mirrors
         // `values_equal` exactly (numbers by value, objects key-order
@@ -70,49 +74,48 @@ pub(super) fn apply_collect_sort_limit(
             }
             let known = group_index.get(&canonical).copied();
             if metered {
-                // A group keeps its first keys and every aggregate input and
-                // captured value.
-                let kept = agg_values.iter().chain(captured.iter());
-                let kept = if known.is_none() {
-                    keys.iter().chain(kept).map(weight).sum::<u64>()
-                } else {
-                    kept.map(weight).sum::<u64>()
-                };
+                // A group keeps its first keys, one running value per
+                // aggregate and every captured value.
+                let mut kept = captured.as_ref().map_or(0, weight);
+                if known.is_none() {
+                    kept += keys.iter().map(weight).sum::<u64>()
+                        + RUNNING_BYTES * collect.aggregates.len() as u64;
+                }
                 cx.memory.retain(kept)?;
             }
-            match known {
-                Some(at) => {
-                    let (_, count, lists, captures) = &mut groups[at];
-                    *count += 1;
-                    for (list, value) in lists.iter_mut().zip(agg_values) {
-                        list.push(value);
-                    }
-                    captures.extend(captured);
-                }
+            let at = match known {
+                Some(at) => at,
                 None => {
                     group_index.insert(canonical.clone(), groups.len());
-                    groups.push((
-                        keys,
-                        1,
-                        agg_values.into_iter().map(|v| vec![v]).collect(),
-                        captured.into_iter().collect(),
-                    ));
+                    let running = collect
+                        .aggregates
+                        .iter()
+                        .map(|agg| Running::new(&agg.function))
+                        .collect();
+                    groups.push((keys, 0, running, Vec::new()));
+                    groups.len() - 1
+                }
+            };
+            let (_, count, running, captures) = &mut groups[at];
+            *count += 1;
+            for (aggregate, value) in running.iter_mut().zip(&agg_values) {
+                if let Some(aggregate) = aggregate {
+                    aggregate.push(value);
                 }
             }
+            captures.extend(captured);
         }
         *rows = groups
             .into_iter()
-            .map(|(keys, count, lists, captures)| {
+            .map(|(keys, count, running, captures)| {
                 let mut env = Env::new();
                 for (binding, key) in collect.bindings.iter().zip(keys) {
                     env.insert(binding.name.clone(), key.into());
                 }
-                for (agg, list) in collect.aggregates.iter().zip(lists) {
-                    // Aggregates are the array built-ins applied to the
-                    // group's collected values, so null handling matches.
-                    let value = functions::lookup(&agg.function)
-                        .map(|def| def.call(&[Value::Array(list)]))
-                        .unwrap_or(Value::Null);
+                for (agg, running) in collect.aggregates.iter().zip(running) {
+                    // The array built-ins are the same accumulators, so a
+                    // group's value equals the function over its values.
+                    let value = running.map_or(Value::Null, Running::finish);
                     env.insert(agg.name.clone(), value.into());
                 }
                 if let Some(into) = &collect.into {
@@ -129,7 +132,14 @@ pub(super) fn apply_collect_sort_limit(
     }
 
     if let Some(sort) = &plan.sort {
-        sort_rows(rows, sort, cx)?;
+        // The rows LIMIT keeps; an unresolvable limit is reported below,
+        // after the sort, as before.
+        let keep = plan.limit.as_ref().and_then(|limit| {
+            super::limit::resolve_limit(limit, cx.bind_vars, plan.max_limit)
+                .ok()
+                .map(super::limit::ResolvedLimit::fetch_len)
+        });
+        sort_rows(rows, sort, keep, cx)?;
         cx.record_stage(*stage, rows.len());
         *stage += 1;
     }
@@ -234,7 +244,14 @@ fn write_canonical(value: &Value, out: &mut Vec<u8>) {
     }
 }
 
-fn sort_rows(rows: &mut Vec<Env>, sort: &SortClause, cx: &RunCx<'_>) -> Result<(), ExecutionError> {
+/// Order `rows` by `sort`. With `keep`, only the first `keep` rows of that
+/// order are needed: they are selected and only they are sorted.
+fn sort_rows(
+    rows: &mut Vec<Env>,
+    sort: &SortClause,
+    keep: Option<usize>,
+    cx: &RunCx<'_>,
+) -> Result<(), ExecutionError> {
     let eval_ctx = cx.eval();
     let ctx = &eval_ctx;
     // SORT reads every row: charged and timed like the stages before it.
@@ -274,7 +291,7 @@ fn sort_rows(rows: &mut Vec<Env>, sort: &SortClause, cx: &RunCx<'_>) -> Result<(
             Ok((values, env))
         })
         .collect::<Result<Vec<_>, ExecutionError>>()?;
-    let keyed = sort_within_deadline(keyed, &cx.deadline, |(left, _), (right, _)| {
+    let compare = |(left, _): &(Vec<Value>, Env), (right, _): &(Vec<Value>, Env)| {
         for (position, key) in sort.keys.iter().enumerate() {
             let ord = compare_sort_key(
                 &left[position],
@@ -287,11 +304,38 @@ fn sort_rows(rows: &mut Vec<Env>, sort: &SortClause, cx: &RunCx<'_>) -> Result<(
             }
         }
         Ordering::Equal
-    })?;
+    };
+    let keyed = match keep {
+        Some(keep) if keep < keyed.len() => first_sorted(keyed, keep, &cx.deadline, compare)?,
+        _ => sort_within_deadline(keyed, &cx.deadline, compare)?,
+    };
     *rows = keyed.into_iter().map(|(_, env)| env).collect();
     // The keys are dropped with the sort.
     cx.memory.release(key_bytes);
     Ok(())
+}
+
+/// The first `keep` items in stable `compare` order, sorted: the input
+/// position breaks ties, so selecting them and sorting only them matches
+/// the stable sort of everything.
+fn first_sorted<T>(
+    items: Vec<T>,
+    keep: usize,
+    deadline: &Deadline,
+    compare: impl Fn(&T, &T) -> Ordering,
+) -> Result<Vec<T>, ExecutionError> {
+    if keep == 0 {
+        return Ok(Vec::new());
+    }
+    let order = |(left_at, left): &(usize, T), (right_at, right): &(usize, T)| {
+        compare(left, right).then(left_at.cmp(right_at))
+    };
+    let mut indexed: Vec<(usize, T)> = items.into_iter().enumerate().collect();
+    indexed.select_nth_unstable_by(keep - 1, order);
+    indexed.truncate(keep);
+    deadline.check()?;
+    let sorted = sort_within_deadline(indexed, deadline, order)?;
+    Ok(sorted.into_iter().map(|(_, item)| item).collect())
 }
 
 /// Rows per sorted run when a deadline applies.

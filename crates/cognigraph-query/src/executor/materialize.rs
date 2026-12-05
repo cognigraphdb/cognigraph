@@ -465,6 +465,11 @@ async fn materialize_backend_plan(
                             .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
                             .transpose()?
                             .map(super::limit::ResolvedLimit::fetch_len);
+                        // Never fetch more than the source-row cap can admit.
+                        let fetch_limit = match (fetch_limit, cx.fetch_allowance()) {
+                            (Some(limit), Some(allowed)) => Some(limit.min(allowed)),
+                            (limit, allowed) => limit.or(allowed),
+                        };
                         let fetch_started = std::time::Instant::now();
                         let rows = if pushdown.predicates.is_empty() {
                             match &pushdown.fields {
@@ -497,7 +502,7 @@ async fn materialize_backend_plan(
                             rows.len(),
                             fetch_started.elapsed().as_secs_f64() * 1000.0,
                         );
-                        sites.insert(this_site, SiteRows::Docs(rows));
+                        keep_site(cx, sites, this_site, SiteRows::Docs(rows))?;
                     }
                     PlanSource::VectorSearch { collection, vector } => {
                         let fetch_started = std::time::Instant::now();
@@ -538,7 +543,7 @@ async fn materialize_backend_plan(
                                 env_with(var, document)
                             })
                             .collect();
-                        sites.insert(this_site, SiteRows::Envs(envs));
+                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }
                     PlanSource::Traversal {
                         edge_var,
@@ -608,7 +613,7 @@ async fn materialize_backend_plan(
                                 ])
                             })
                             .collect();
-                        sites.insert(this_site, SiteRows::Envs(envs));
+                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }
                     // Runtime-only sources: nothing to materialize.
                     PlanSource::VarRef(_) | PlanSource::Expression(_) => {}
@@ -653,8 +658,14 @@ fn materialize_memory_plan(
                 match source {
                     PlanSource::CollectionScan { collection } => {
                         let fetch_started = std::time::Instant::now();
-                        let rows: Vec<Value> = dataset.collection(collection)?.to_vec();
-                        cx.charge(rows.len())?;
+                        let all = dataset.collection(collection)?;
+                        // Never copy more than the source-row cap can admit,
+                        // and count the copy before making it.
+                        let source =
+                            &all[..all.len().min(cx.fetch_allowance().unwrap_or(usize::MAX))];
+                        cx.charge(source.len())?;
+                        cx.memory.retain(super::run::docs_weight(source))?;
+                        let rows: Vec<Value> = source.to_vec();
                         cx.record_site(
                             this_site,
                             rows.len(),
@@ -682,10 +693,12 @@ fn materialize_memory_plan(
                         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
                         cx.charge(scored.len())?;
                         cx.record_site(this_site, scored.len(), 0.0);
-                        sites.insert(
+                        keep_site(
+                            cx,
+                            sites,
                             this_site,
                             SiteRows::Envs(scored.into_iter().map(|(_, env)| env).collect()),
-                        );
+                        )?;
                     }
                     PlanSource::Traversal {
                         edge_var,
@@ -730,7 +743,7 @@ fn materialize_memory_plan(
                         )?;
                         cx.charge(envs.len())?;
                         cx.record_site(this_site, envs.len(), 0.0);
-                        sites.insert(this_site, SiteRows::Envs(envs));
+                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }
                     PlanSource::VarRef(_) | PlanSource::Expression(_) => {}
                 }
@@ -994,4 +1007,16 @@ fn cosine_similarity(left: &[f64], right: &[f64]) -> Option<f64> {
         return None;
     }
     Some(dot / (left_norm * right_norm))
+}
+
+/// Store a materialized source, counting it against the memory budget.
+fn keep_site(
+    cx: &RunCx<'_>,
+    sites: &mut Materialized,
+    site: usize,
+    rows: SiteRows,
+) -> Result<(), ExecutionError> {
+    cx.retain_site(&rows)?;
+    sites.insert(site, rows);
+    Ok(())
 }

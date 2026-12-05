@@ -53,3 +53,7 @@ harness = false
 [[bench]]
 name = "cgql_costs"
 harness = false
+
+[[bench]]
+name = "tail_costs"
+harness = false
