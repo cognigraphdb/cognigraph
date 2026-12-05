@@ -28,6 +28,7 @@ pub struct OpenAiCompletion {
     api_key: String,
     base_url: String,
     model: String,
+    retry: crate::RetryPolicy,
 }
 
 impl OpenAiCompletion {
@@ -40,7 +41,14 @@ impl OpenAiCompletion {
             api_key,
             base_url: base_url.unwrap_or_else(|| "https://api.openai.com/v1".into()),
             model: openai_completion_model(model),
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 }
 
@@ -120,12 +128,15 @@ impl CompletionProvider for OpenAiCompletion {
         if self.model == DEFAULT_OPENAI_COMPLETION_MODEL {
             body["reasoning_effort"] = json!("low");
         }
+        let url = format!("{}/chat/completions", self.base_url);
         let response = self
-            .client
-            .post(format!("{}/chat/completions", self.base_url))
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&body)
-            .send()
+            .retry
+            .send(|| {
+                self.client
+                    .post(&url)
+                    .header("Authorization", format!("Bearer {}", self.api_key))
+                    .json(&body)
+            })
             .await
             .context("OpenAI completion request")?;
         let status = response.status();
@@ -164,6 +175,7 @@ pub struct GeminiCompletion {
     api_key: String,
     base_url: String,
     model: String,
+    retry: crate::RetryPolicy,
 }
 
 impl GeminiCompletion {
@@ -177,7 +189,14 @@ impl GeminiCompletion {
             base_url: base_url
                 .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".into()),
             model: model.unwrap_or_else(|| DEFAULT_GEMINI_COMPLETION_MODEL.into()),
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 }
 
@@ -201,15 +220,15 @@ impl CompletionProvider for GeminiCompletion {
                 "responseJsonSchema": schema
             }
         });
+        let url = format!("{}/models/{}:generateContent", self.base_url, self.model);
         let response = self
-            .client
-            .post(format!(
-                "{}/models/{}:generateContent",
-                self.base_url, self.model
-            ))
-            .header("x-goog-api-key", &self.api_key)
-            .json(&body)
-            .send()
+            .retry
+            .send(|| {
+                self.client
+                    .post(&url)
+                    .header("x-goog-api-key", &self.api_key)
+                    .json(&body)
+            })
             .await
             .context("Gemini completion request")?;
         let status = response.status();

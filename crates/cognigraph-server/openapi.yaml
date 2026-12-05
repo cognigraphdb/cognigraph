@@ -3963,7 +3963,9 @@ paths:
         Batch embedding pipeline: embeds each item's text server-side
         (provider batches, bounded concurrency) and stores everything in
         one atomic backend batch. All-or-nothing; requires
-        COGNIGRAPH_EMBEDDING_PROVIDER. Items arrive pre-chunked.
+        COGNIGRAPH_EMBEDDING_PROVIDER. Items arrive pre-chunked. At most
+        four provider calls run at once; once a batch fails for good or the
+        request is dropped, no further provider call starts.
       requestBody:
         required: true
         content:
@@ -3979,10 +3981,10 @@ paths:
                 text_field: { type: string, default: text }
                 embedding_field: { type: string, default: embedding }
                 batch_size: { type: integer, default: 64 }
-                upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert' }
+                upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert. Decided inside the atomic batch; a key repeated in one request merges into the earlier item' }
       responses:
         '200': { description: '{stored, keys, model, batches}' }
-        '400': { description: An item lacks text at text_field }
+        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; refused before any provider call" }
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
         '409': { description: Key conflict (upsert false) — nothing stored }
   /api/documents/{collection}/{key}:
@@ -4252,7 +4254,7 @@ paths:
                   type: array
                   items:
                     type: object
-                    description: 'insert {collection, doc} | update {collection, key, merge} | replace {collection, key, doc} | delete {collection, key}'
+                    description: 'insert {collection, doc} | update {collection, key, merge} | replace {collection, key, doc} | delete {collection, key} | upsert {collection, doc}: merge into the document with the same _key if one exists (earlier ops of the batch count), else insert'
                 invalidate:
                   type: array
                   items: { type: string }

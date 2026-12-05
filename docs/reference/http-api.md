@@ -19,7 +19,7 @@ document, batch, index, auth and health routes.
 | DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List documents |
-| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction |
+| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
 | PUT | `/api/documents/{collection}/{key}` | Replace document |
@@ -424,7 +424,7 @@ trust boundary.
 ### Batch (documents:write scope)
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches |
+| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert) |
 
 ### Cache
 | Method | Path | Description |

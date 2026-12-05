@@ -13,6 +13,7 @@ pub struct OpenAiProvider {
     api_key: String,
     base_url: String,
     model: String,
+    retry: crate::RetryPolicy,
 }
 
 impl OpenAiProvider {
@@ -31,7 +32,14 @@ impl OpenAiProvider {
             api_key,
             base_url: base_url.unwrap_or_else(|| "https://api.openai.com/v1".to_string()),
             model: model.unwrap_or_else(|| "text-embedding-3-small".to_string()),
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 }
 
@@ -80,11 +88,13 @@ impl EmbeddingProvider for OpenAiProvider {
         };
 
         let response = self
-            .client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&request)
-            .send()
+            .retry
+            .send(|| {
+                self.client
+                    .post(&url)
+                    .header("Authorization", format!("Bearer {}", self.api_key))
+                    .json(&request)
+            })
             .await
             .context("Failed to send request to OpenAI embeddings API")?;
 

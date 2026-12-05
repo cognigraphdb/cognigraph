@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.102 - 2026-12-05
+
+- Embedding and completion provider calls are retried twice after a 408, 429 or transient 5xx answer, a timeout or a refused connection, waiting for the provider's `Retry-After` of up to 30 seconds or a short jittered backoff. Before, one throttled answer failed the request.
+- `POST /api/documents/embed`: when a batch fails for good, or the client goes away, no further provider call starts for that request; before, the queued batches were still sent and their results discarded.
+- `POST /api/documents/embed`: with `upsert: true` the choice between insert and merge is made inside the store transaction, and a key repeated in one request merges instead of failing with 409. An `embedding_field` equal to `text_field`, empty, starting with `_` or naming `created_at` or `updated_at` is refused with 400 before any provider call.
+- `POST /api/batch` accepts an `upsert` operation: merge into the document with the same `_key` if one exists, otherwise insert.
+
 ## v2.7.101 - 2026-12-05
 
 - The vector, semantic, hybrid and graph-augmented search routes no longer return each document's stored `embedding` field; send `include_embedding: true` to keep it. Cached results leave it out too.

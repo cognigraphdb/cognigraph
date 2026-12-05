@@ -10,6 +10,7 @@ pub struct OllamaProvider {
     client: reqwest::Client,
     base_url: String,
     model: String,
+    retry: crate::RetryPolicy,
 }
 
 impl OllamaProvider {
@@ -23,7 +24,14 @@ impl OllamaProvider {
             client,
             base_url: base_url.unwrap_or_else(|| "http://localhost:11434".to_string()),
             model: model.unwrap_or_else(|| "nomic-embed-text".to_string()),
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 }
 
@@ -62,10 +70,8 @@ impl EmbeddingProvider for OllamaProvider {
         };
 
         let response = self
-            .client
-            .post(&url)
-            .json(&request)
-            .send()
+            .retry
+            .send(|| self.client.post(&url).json(&request))
             .await
             .context("Failed to connect to Ollama. Is it running?")?;
 

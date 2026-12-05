@@ -512,6 +512,12 @@ curl -X POST http://localhost:3000/api/batch \
   }'
 ```
 
+The operations are `insert {collection, doc}`, `update {collection, key,
+merge}`, `replace {collection, key, doc}`, `delete {collection, key}` and
+`upsert {collection, doc}`. An upsert merges `doc` into the document with the
+same `_key` when one exists, counting earlier operations of the batch, and
+inserts it otherwise (under a generated key when `_key` is absent).
+
 ### Session login (JWT)
 
 With `COGNIGRAPH_AUTH_ENABLED=true` and `COGNIGRAPH_JWT_SECRET` set, exchange credentials for a

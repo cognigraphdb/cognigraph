@@ -16,6 +16,7 @@ pub struct GeminiProvider {
     model: String,
     /// Optional embedding size (Gemini supports Matryoshka truncation).
     output_dimensionality: Option<usize>,
+    retry: crate::RetryPolicy,
 }
 
 impl GeminiProvider {
@@ -37,7 +38,14 @@ impl GeminiProvider {
                 .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_string()),
             model: model.unwrap_or_else(|| "gemini-embedding-2".to_string()),
             output_dimensionality,
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 }
 
@@ -116,11 +124,13 @@ impl EmbeddingProvider for GeminiProvider {
         };
 
         let response = self
-            .client
-            .post(&url)
-            .header("x-goog-api-key", &self.api_key)
-            .json(&request)
-            .send()
+            .retry
+            .send(|| {
+                self.client
+                    .post(&url)
+                    .header("x-goog-api-key", &self.api_key)
+                    .json(&request)
+            })
             .await
             .context("Failed to send request to Gemini embeddings API")?;
 

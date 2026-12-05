@@ -158,7 +158,9 @@ curl -s -X POST $COGNIGRAPH_URL/api/batch -H "content-type: application/json" -d
 ```
 
 A key conflict anywhere in the batch stores **nothing** — there are no
-partial ingest states to clean up.
+partial ingest states to clean up. To insert-or-merge by key inside the same
+transaction, use `{"op": "upsert", "collection": "docs", "doc": {"_key":
+"a1", ...}}`.
 
 ## 4. Embed server-side (the batch pipeline)
 
@@ -191,8 +193,19 @@ Semantics worth relying on:
 - **All-or-nothing.** An item without non-empty text fails the whole
   request *before* the first provider call (no spend on a doomed batch);
   a key conflict stores nothing.
+- A provider answer of 408, 429 or a transient 5xx, a timeout or a refused
+  connection is retried twice, waiting for the provider's `Retry-After` (up
+  to 30 seconds) or a backoff of about 0.5 then 1 second. When a batch still
+  fails, or the client goes away, no further provider call starts for that
+  request.
 - `text_field` defaults to `text`, `embedding_field` to `embedding` —
-  which is the field every vector search reads.
+  which is the field every vector search reads. An `embedding_field` equal
+  to `text_field`, empty, starting with `_` or naming `created_at` or
+  `updated_at` is refused with 400 before any provider call.
+- With `"upsert": true` an item whose `_key` exists merges into that
+  document and any other item inserts; the choice is made inside the same
+  transaction, and a key repeated in one request merges into the earlier
+  item.
 - Chunking stays your job; the pipeline will not split text for you.
 
 If you compute embeddings yourself, just store them as a JSON array in

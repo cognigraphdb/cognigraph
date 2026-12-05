@@ -441,6 +441,7 @@ impl GraphBackend for GuardedBackend {
                 BatchOp::Replace {
                     collection, doc, ..
                 } => (collection, Some(doc)),
+                BatchOp::Upsert { collection, doc } => (collection, Some(doc)),
                 BatchOp::Delete { collection, .. } => (collection, None),
             };
             deny_public_collection_mutation(collection)?;
@@ -847,9 +848,20 @@ mod tests {
                 key: "n1".into(),
                 doc: json!({"_from": "notes/n1", "_to": "_users/admin"}),
             },
+            BatchOp::Upsert {
+                collection: "notes".into(),
+                doc: json!({"_key": "n1", "_to": "_users/admin"}),
+            },
+            BatchOp::Upsert {
+                collection: "_users".into(),
+                doc: json!({"_key": "admin", "role": "Admin"}),
+            },
         ] {
             assert_forbidden(backend.execute_batch(vec![op]).await);
         }
+        // Refused before any write: n1 still reads, untouched.
+        let n1 = backend.get_document("notes", "n1").await.unwrap().unwrap();
+        assert!(n1.get("_to").is_none(), "{n1}");
         assert_forbidden(
             backend
                 .create_document("rels", json!({"_from": "notes/n1", "_to": "_users/admin"}))
