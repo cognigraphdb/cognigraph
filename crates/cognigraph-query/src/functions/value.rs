@@ -117,9 +117,8 @@ pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
 ///
 /// Same-type comparison is exactly the SORT clause's — numbers by f64 value,
 /// strings byte-wise, `false < true` — so `FOR x IN SORTED(a)` and
-/// `FOR x IN a SORT x ASC` agree wherever the clause defines an order. The
-/// clause leaves mixed types unordered (it compares them Equal); a function
-/// returning an array cannot, so mixed types take AQL's ladder:
+/// `FOR x IN a SORT x ASC` agree wherever the clause defines an order. Mixed
+/// types take the ladder both use:
 /// null < bool < number < string < array < object. Arrays compare
 /// element-wise then by length, objects by sorted key list then per-key
 /// value, which makes `same_value`-equal elements compare Equal — the sort
