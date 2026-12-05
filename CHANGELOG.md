@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.108 - 2026-12-05
+
+- Graph traversal keeps one copy of each vertex and edge document however many paths pass through it, so traversals over large documents, such as vertices with embeddings, use far less memory. Paths and scores are unchanged.
+- A traversal whose paths carry more than 64 MiB of vertex and edge documents is refused with 400, beside the existing 10,000-path limit, on `/api/graph/traverse`, in CGQL and in Lua `graph.traverse`.
+- `POST /api/search/graph-augmented` spends one traversal budget for all of its seeds, and lists every seed it did not expand, with the reason, in a `warnings` entry with code `unexpanded_seeds`. Before, a seed whose traversal failed was silently left without graph context.
+
 ## v2.7.107 - 2026-12-05
 
 - Faster vector, semantic, hybrid and graph-augmented search on large collections: the first, approximate pass keeps only the candidates it needs instead of building and sorting a list as long as the collection, so the memory a search uses no longer grows with the number of stored vectors. Results and their order are unchanged. Paged stores read each candidate once instead of twice.

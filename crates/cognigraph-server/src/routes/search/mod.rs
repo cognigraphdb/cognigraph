@@ -9,6 +9,7 @@ use crate::state::AppState;
 
 mod basic;
 mod graph_augmented;
+mod graph_seeds;
 #[cfg(feature = "enterprise")]
 mod graph_warnings;
 mod hybrid;

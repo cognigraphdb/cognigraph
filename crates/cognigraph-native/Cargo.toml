@@ -65,3 +65,7 @@ harness = false
 [[bench]]
 name = "vector_candidates"
 harness = false
+
+[[bench]]
+name = "traversal_memory"
+harness = false

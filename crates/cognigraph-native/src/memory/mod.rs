@@ -20,6 +20,7 @@ mod paged;
 #[cfg(test)]
 mod paged_tests;
 mod search;
+mod traversal;
 mod vector;
 
 use std::collections::{BTreeMap, HashMap};

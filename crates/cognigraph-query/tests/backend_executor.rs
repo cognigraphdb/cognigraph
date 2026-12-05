@@ -172,12 +172,18 @@ impl GraphBackend for MockBackend {
         assert_eq!(start_vertex, "documents/a");
         assert_eq!(opts.edge_collection, "relationships");
         Ok(vec![TraversalPath {
-            vertices: vec![json!({"_id": "documents/a"}), json!({"_id": "documents/b"})],
-            edges: vec![json!({
-                "_from": "documents/a",
-                "_to": "documents/b",
-                "relation_type": "links"
-            })],
+            vertices: vec![
+                json!({"_id": "documents/a"}).into(),
+                json!({"_id": "documents/b"}).into(),
+            ],
+            edges: vec![
+                json!({
+                    "_from": "documents/a",
+                    "_to": "documents/b",
+                    "relation_type": "links"
+                })
+                .into(),
+            ],
             depth: 1,
             score: 0.8,
         }])
@@ -522,8 +528,8 @@ impl GraphBackend for DocumentLookupBackend {
                 .await?
                 .unwrap_or(Value::Null);
             paths.push(TraversalPath {
-                vertices: vec![vertex],
-                edges: vec![edge],
+                vertices: vec![vertex.into()],
+                edges: vec![edge.into()],
                 depth: 1,
                 score: 1.0,
             });
