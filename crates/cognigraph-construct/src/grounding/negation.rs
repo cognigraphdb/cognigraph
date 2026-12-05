@@ -22,31 +22,22 @@ pub(super) const CLAUSE_BOUNDARIES: &[char] = &['.', ';', '!', '?', ',', ':'];
 /// Casefolded fast path: `ground_chunk` folds the chunk text once and
 /// reuses it across every rule trigger and veto phrase (measured 2.5x on
 /// the grounding benchmark — see docs/benchmarks.md).
-pub(super) fn affirms_phrase_cf(text_cf: &str, phrase_cf: &str) -> bool {
-    affirming_offset_cf(text_cf, phrase_cf).is_some()
+pub(super) fn affirms_phrase_cf(
+    text_cf: &str,
+    phrase_cf: &str,
+    revision: super::GroundingRevision,
+) -> bool {
+    let negated_at = clause_negation_index(text_cf, revision);
+    affirming_offset_where_indexed(text_cf, phrase_cf, &negated_at, |_| true).is_some()
 }
 
 /// Byte offset (in the CASEFOLDED text) of the first occurrence of
-/// `phrase_cf` that is not negated within its clause — the occurrence
-/// that licenses grounding. `map_cf_offset` translates it back to the
-/// original text for provenance.
-pub(super) fn affirming_offset_cf(text_cf: &str, phrase_cf: &str) -> Option<usize> {
-    affirming_offset_where(text_cf, phrase_cf, |_| true)
-}
-
-/// Like `affirming_offset_cf`, but the occurrence must also satisfy
-/// `accept` (the sentence-scoped endpoint gate) — a later occurrence in a
-/// satisfying sentence still grounds when an earlier one fails the gate,
-/// mirroring how negation lookback is per-occurrence.
-pub(super) fn affirming_offset_where(
-    text_cf: &str,
-    phrase_cf: &str,
-    accept: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    let negated_at = clause_negation_index(text_cf);
-    affirming_offset_where_indexed(text_cf, phrase_cf, &negated_at, accept)
-}
-
+/// `phrase_cf` that is not negated within its clause (`negated_at` from
+/// [`clause_negation_index`]) and satisfies `accept` (the sentence-scoped
+/// endpoint gate) — the occurrence that licenses grounding. A later
+/// occurrence in a satisfying sentence still grounds when an earlier one
+/// fails the gate, mirroring how negation lookback is per-occurrence.
+/// `map_cf_offset` translates it back to the original text for provenance.
 pub(super) fn affirming_offset_where_indexed(
     text_cf: &str,
     phrase_cf: &str,
@@ -98,17 +89,33 @@ pub(super) fn token_is_negation(token: &str) -> bool {
 /// Whether each UTF-8 byte boundary has a negation cue earlier in its current
 /// clause. This exactly preserves the prefix semantics of `negated_before`
 /// while replacing repeated reverse clause scans with one linear chunk pass.
-pub(super) fn clause_negation_index(text_cf: &str) -> Vec<bool> {
+///
+/// Under [`super::GroundingRevision::V2`] a line break that follows another
+/// line break with only whitespace between them (a blank line) is also a
+/// boundary.
+pub(super) fn clause_negation_index(
+    text_cf: &str,
+    revision: super::GroundingRevision,
+) -> Vec<bool> {
+    let blank_line_ends_clause = revision == super::GroundingRevision::V2;
     let mut negated_at = vec![false; text_cf.len() + 1];
     let mut completed_negation = false;
     let mut token_start = None;
+    // A line break has been seen and only whitespace has followed it.
+    let mut open_line_break = false;
     for (index, character) in text_cf.char_indices() {
         let partial_negation = token_start
             .map(|start| token_is_negation(&text_cf[start..index]))
             .unwrap_or(false);
         negated_at[index] = completed_negation || partial_negation;
 
-        if CLAUSE_BOUNDARIES.contains(&character) {
+        let blank_line = blank_line_ends_clause && character == '\n' && open_line_break;
+        if character == '\n' {
+            open_line_break = true;
+        } else if !character.is_whitespace() {
+            open_line_break = false;
+        }
+        if blank_line || CLAUSE_BOUNDARIES.contains(&character) {
             completed_negation = false;
             token_start = None;
         } else if character.is_ascii_alphanumeric() || character == '\'' {

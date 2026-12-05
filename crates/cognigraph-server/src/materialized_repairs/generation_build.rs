@@ -128,12 +128,20 @@ impl PromotionManager {
                 "M26 resolved configuration differs from the M22/M23 authority",
             ));
         }
+        if candidate_replay_derivation.deriver_version != candidate_derivation.deriver_version {
+            return Err(conflict(
+                "M26 candidate receipts name different deriver versions",
+            ));
+        }
+        let grounding = crate::artifact_consumption::grounding_revision_for_deriver(
+            &candidate_derivation.deriver_version,
+        )?;
         let derived = derive_materialized_graph(
             &request.target.space_type,
             &chunks,
             &effective,
             &vetoes,
-            materialization_options(),
+            materialization_options(grounding),
         )
         .await
         .map_err(|error| match error {

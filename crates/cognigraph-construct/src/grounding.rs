@@ -10,12 +10,32 @@ use crate::types::{
     TriggerProvenance,
 };
 
+/// Which clause boundaries limit a negation cue. Governed derivation plans
+/// name it by deriver version, so each revision's behaviour is frozen once
+/// released; live construction uses the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GroundingRevision {
+    /// Deriver version 1: a negation cue reaches until the next `.`, `;`,
+    /// `!`, `?`, `,` or `:`, across any line breaks.
+    V1,
+    /// Deriver version 2: a blank line (two line breaks with only whitespace
+    /// between them) also ends the clause, so a negated heading does not
+    /// suppress the next paragraph. A single line break does not: hard-wrapped
+    /// prose keeps its negation on the next line.
+    #[default]
+    V2,
+}
+
 /// True if `phrase` appears in `text` at least once without a preceding
 /// negation cue in the same clause. Casefold substring match; the lookback
 /// is bounded to the occurrence's own clause, so an earlier negated clause
 /// does not suppress a later affirmative one.
 pub fn affirms_phrase(text: &str, phrase: &str) -> bool {
-    affirms_phrase_cf(&text.to_lowercase(), &phrase.to_lowercase())
+    affirms_phrase_cf(
+        &text.to_lowercase(),
+        &phrase.to_lowercase(),
+        GroundingRevision::default(),
+    )
 }
 
 pub(crate) fn sentence_bounds(text: &str, offset: usize) -> (usize, usize) {
@@ -210,8 +230,20 @@ pub fn ground_chunk(
     config: &SpaceType,
     vetoes: &[VetoRule],
 ) -> Vec<GroundedFact> {
+    ground_chunk_with_revision(GroundingRevision::default(), chunk_id, text, config, vetoes)
+}
+
+/// [`ground_chunk`] under a named [`GroundingRevision`], for callers that
+/// must reproduce a pinned derivation.
+pub fn ground_chunk_with_revision(
+    revision: GroundingRevision,
+    chunk_id: &str,
+    text: &str,
+    config: &SpaceType,
+    vetoes: &[VetoRule],
+) -> Vec<GroundedFact> {
     let text_cf = text.to_lowercase();
-    let negated_at = clause_negation_index(&text_cf);
+    let negated_at = clause_negation_index(&text_cf, revision);
     let entity_surfaces = indexed_entity_surfaces(config);
     let mut vetoes_by_triple = HashMap::<(&str, &str, &str), Vec<&VetoRule>>::new();
     for veto in vetoes {
@@ -339,3 +371,7 @@ use triggers::*;
 #[cfg(test)]
 #[path = "grounding_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "grounding_revision_tests.rs"]
+mod revision_tests;

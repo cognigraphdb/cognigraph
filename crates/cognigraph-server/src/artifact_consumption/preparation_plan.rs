@@ -24,12 +24,24 @@ pub struct RawCorpusPreparationPlan {
     pub plan_digest: String,
 }
 impl RawCorpusPreparationPlan {
+    /// The pinned preparer version 1 plan: every line and paragraph join is
+    /// one ASCII space.
     pub(super) fn supported_v1() -> Self {
+        Self::pinned(M23_PREPARER_VERSION, M23_PREPARER_SEMANTICS)
+    }
+
+    /// The pinned preparer version 2 plan: lines joined by one LF and packed
+    /// paragraphs by one blank line. Same ABI and limits as version 1.
+    pub(super) fn supported_v2() -> Self {
+        Self::pinned(M23_PREPARER_V2_VERSION, M23_PREPARER_V2_SEMANTICS)
+    }
+
+    fn pinned(version: &str, semantics: &str) -> Self {
         let mut plan = Self {
             schema_version: M23_PREPARATION_PLAN_SCHEMA_VERSION,
             preparer_id: M23_PREPARER_ID.into(),
-            preparer_version: M23_PREPARER_VERSION.into(),
-            preparer_semantics_digest: digest_bytes(M23_PREPARER_SEMANTICS.as_bytes()),
+            preparer_version: version.into(),
+            preparer_semantics_digest: digest_bytes(semantics.as_bytes()),
             preparation_abi_digest: digest_bytes(M23_PREPARATION_ABI.as_bytes()),
             documents_retention_bytes: MAX_M23_DOCUMENTS_ARTIFACT_BYTES,
             prepared_corpus_retention_bytes: MAX_M22_CORPUS_ARTIFACT_BYTES,
@@ -49,10 +61,19 @@ impl RawCorpusPreparationPlan {
         plan
     }
 
+    /// The preparation function this plan pins. Call only on a validated plan.
+    pub(crate) fn revision(&self) -> PreparationRevision {
+        if self.preparer_version == M23_PREPARER_V2_VERSION {
+            PreparationRevision::V2
+        } else {
+            PreparationRevision::V1
+        }
+    }
+
     pub(super) fn validate(&self) -> Result<(), CogniGraphError> {
-        if self != &Self::supported_v1() {
+        if self != &Self::supported_v1() && self != &Self::supported_v2() {
             return Err(validation(
-                "M23 preparation plan does not match the pinned UTF-8 document preparer",
+                "M23 preparation plan does not match a pinned UTF-8 document preparer",
             ));
         }
         Ok(())

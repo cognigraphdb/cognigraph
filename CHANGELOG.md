@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.80 - 2026-12-05
+
+- Construction grounding: a blank line now ends a negation clause, so a negated heading such as "Not for external use" no longer suppresses the paragraph after it. A single line break does not end the clause, so a negation wrapped onto the next line still applies.
+- Governed raw-document evaluation: a line-aware preparation plan keeps one line break between lines and a blank line between paragraphs, so a heading, bullet or table line stays its own sentence for `require_in_sentence` gates. It pairs with a deriver version that applies the blank-line rule; a matching plan exists for caller-prepared corpora. The existing plans, their outputs and their receipts are unchanged.
+
 ## v2.7.79 - 2026-12-05
 
 - Construction evaluation: `/api/construct/evaluate`, `/api/construct/answer-eval` and `/api/construct/propose` answer 400, naming the question and the line, when an expected or forbidden fact is not `source --RELATION--> target` with non-empty parts. Before, such a line was skipped, so a mistyped forbidden fact could report restraint as passing over a smaller total. A name containing `--` is refused as ambiguous.

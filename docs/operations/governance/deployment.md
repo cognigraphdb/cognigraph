@@ -140,13 +140,16 @@ already exist in the tenant-incarnation CAS scope. Do not submit a receipt: the
 server creates `artifact_consumption` only after a successful verified
 evaluation.
 For M22, use a fresh context-v5 target, plan schema version 2 from
-[`docs/examples/m22-derivation-plan.json`](../../examples/m22-derivation-plan.json),
+[`docs/examples/m22-derivation-plan.json`](../../examples/m22-derivation-plan.json)
+(or [`docs/examples/m22-line-aware-derivation-plan.json`](../../examples/m22-line-aware-derivation-plan.json)),
 the singleton prepared `corpus.json`, and the exact two-entry candidate/graph
 package described above. The public authoring boundary and strict wire-shape
 examples live in [`fixtures/m22/`](../../../fixtures/m22). They are explanatory
 templates, not signed authority or a complete attestable package.
 For M23, use another fresh context-v6 target and plan schema version 3 from
-[`docs/examples/m23-preparation-plan.json`](../../examples/m23-preparation-plan.json).
+[`docs/examples/m23-preparation-plan.json`](../../examples/m23-preparation-plan.json)
+(or its line-aware counterpart,
+[`docs/examples/m23-line-aware-preparation-plan.json`](../../examples/m23-line-aware-preparation-plan.json)).
 Replace the M22 singleton corpus artifact with the exact canonical two-entry
 `corpus.json`/`documents.json` package described above; retain the M22 graph
 package and the M21 oracle/scorer/verifier contracts. Stage all exact bytes in

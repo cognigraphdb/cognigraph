@@ -12,6 +12,19 @@ unpadded base64url plus their exact SHA-256 digests, so tests detect preparer or
 canonical-envelope drift without regenerating expected output through the
 function under test.
 
+[`preparation-line-aware-golden.json`](preparation-line-aware-golden.json) is
+the same kind of vector for the line-aware preparer version 2: a negated
+heading, a blank line and a two-line paragraph prepare to
+`Suppliers: Meridian\n\nNot for external use\nMeridian supplies Compound X.`.
+Its expected output was written from the version 2 rules, not produced by the
+preparer. Use it with the
+[line-aware plan](../../docs/examples/m23-line-aware-preparation-plan.json),
+whose nested preparation-plan digest is
+`sha256:a32aaefb6603e8807b55701856185df5732302cfa851eb4010848bbb09740a4b`.
+Everything below describes version 1; version 2 differs only in how lines,
+paragraphs and rejoined split pieces are joined (see
+[Line-aware preparation](../../docs/operations/governance/raw-documents.md#line-aware-preparation)).
+
 Use the server's exact checked plan from
 [`docs/examples/m23-preparation-plan.json`](../../docs/examples/m23-preparation-plan.json).
 Do not edit or independently substitute plan fields. Context v6 accepts only

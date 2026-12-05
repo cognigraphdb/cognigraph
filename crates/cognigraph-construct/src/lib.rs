@@ -44,8 +44,9 @@ pub use draft::{
 };
 pub use eval::{EvalOutcome, evaluate, evaluate_facts};
 pub use grounding::{
-    GroundedFact, SEMANTICS_REV, VetoRule, affirms_phrase, effective_config, effective_vetoes,
-    ground_chunk, mentions, relation_semantics_signals,
+    GroundedFact, GroundingRevision, SEMANTICS_REV, VetoRule, affirms_phrase, effective_config,
+    effective_vetoes, ground_chunk, ground_chunk_with_revision, mentions,
+    relation_semantics_signals,
 };
 pub use ingest::{FACT_SEMANTICS_COLLECTION, ingest_chunks};
 pub use judge::{
@@ -58,8 +59,8 @@ pub use materialization::{
     derive_materialized_graph,
 };
 pub use preparation::{
-    PREPARATION_UNICODE_VERSION, PreparationError, PreparationOptions, PreparedChunkRow,
-    RawDocumentBytes, prepare_documents,
+    PREPARATION_UNICODE_VERSION, PreparationError, PreparationOptions, PreparationRevision,
+    PreparedChunkRow, RawDocumentBytes, prepare_documents,
 };
 pub use preparation_unicode::{PREPARATION_TABLES_UNICODE_VERSION, UNICODE_17_DIVERGENT};
 pub use propose::{
