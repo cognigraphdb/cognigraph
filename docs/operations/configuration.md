@@ -60,8 +60,8 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_STORAGE_MODE` | `resident` | `resident` or `paged`. `paged` = keys+LRU in RAM (requires sidecar) |
 | `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged-mode document cache budget in bytes of document JSON; least recently used documents are evicted first, a document larger than the budget is not cached, `0` disables the cache |
 | `COGNIGRAPH_AUTH_ENABLED` | `false` | `true` or `false`. Bearer tokens + RBAC |
-| `COGNIGRAPH_ADMIN_PASSWORD` | unset | Bootstraps the `admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
-| `COGNIGRAPH_HOST_ADMIN_PASSWORD` | unset | Separately bootstraps the control-plane-only `host-admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
+| `COGNIGRAPH_ADMIN_PASSWORD` | unset | Bootstraps the `admin` user at startup and owns its password while set: a changed value is applied at the next start and ends the account's sessions; requires auth and `COGNIGRAPH_JWT_SECRET` |
+| `COGNIGRAPH_HOST_ADMIN_PASSWORD` | unset | Separately bootstraps the control-plane-only `host-admin` user and owns its password the same way; changing it and restarting is the host-level password reset; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_JWT_SECRET` / `COGNIGRAPH_JWT_TTL_SECS` | unset / 3600 | Enables `POST /api/auth/login` sessions |
 | `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` | unset | M19-M26 trust anchor: canonical unpadded base64url encoding of exactly 32 Ed25519 root public-key bytes. Signed-governance mutations fail closed when absent or invalid; never configure a private key. |
 | `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT` | `false` | Enterprise. Lets `POST /api/admin/import` introduce unsigned M18 promotion evidence and decisions that the store does not hold. For a disaster restore of pre-M19 history only: with it on, a tenant Admin can import a promotion chain nobody signed. Switch it off after the restore |

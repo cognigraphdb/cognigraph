@@ -2,7 +2,7 @@
 //! Unauthenticated by necessity; requires COGNIGRAPH_AUTH_ENABLED and COGNIGRAPH_JWT_SECRET.
 
 use axum::extract::{Extension, State};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 
@@ -15,13 +15,63 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router<AppState> {
-    Router::new().route("/login", post(login)).route(
-        "/session",
-        get(session).route_layer(axum::middleware::from_fn_with_state(
-            state,
-            crate::auth_middleware::identify,
-        )),
-    )
+    let identify =
+        || axum::middleware::from_fn_with_state(state.clone(), crate::auth_middleware::identify);
+    Router::new()
+        .route("/login", post(login))
+        .route("/session", get(session).route_layer(identify()))
+        .route("/password", post(change_password).route_layer(identify()))
+        .route("/sessions", delete(revoke_sessions).route_layer(identify()))
+}
+
+fn verified(state: &AppState, user: Option<Extension<User>>) -> Result<User, AppError> {
+    if state.auth.is_none() {
+        return Err(AppError(CogniGraphError::AuthError(
+            "auth is disabled (set COGNIGRAPH_AUTH_ENABLED=true)".into(),
+        )));
+    }
+    user.map(|Extension(user)| user).ok_or_else(|| {
+        AppError(CogniGraphError::AuthError(
+            "missing verified identity".into(),
+        ))
+    })
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    current_password: String,
+    new_password: String,
+}
+
+/// Change the caller's own password. The current password is required even
+/// for a session, so a stolen session alone cannot take the account over.
+/// Every session of the caller issued so far ends; API tokens are kept.
+async fn change_password(
+    State(state): State<AppState>,
+    user: Option<Extension<User>>,
+    Json(req): Json<ChangePasswordRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let user = verified(&state, user)?;
+    let auth = state.auth.as_deref().expect("checked by verified");
+    let _lifecycle = state.tenant_lifecycle_lock.lock().await;
+    auth.change_own_password(&user.key, &req.current_password, &req.new_password)
+        .await?;
+    Ok(Json(
+        serde_json::json!({ "status": "changed", "sessions_revoked": true }),
+    ))
+}
+
+/// End every session the caller has been issued so far ("sign out
+/// everywhere"). API tokens are revoked one by one through user management.
+async fn revoke_sessions(
+    State(state): State<AppState>,
+    user: Option<Extension<User>>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let user = verified(&state, user)?;
+    let auth = state.auth.as_deref().expect("checked by verified");
+    let _lifecycle = state.tenant_lifecycle_lock.lock().await;
+    auth.revoke_sessions(&user.key).await?;
+    Ok(Json(serde_json::json!({ "status": "revoked" })))
 }
 
 async fn session(
@@ -67,8 +117,8 @@ async fn login(
         ))
     })?;
     let (secret, ttl) = (&jwt.0, jwt.1);
-    let user = auth
-        .verify_password(&req.username, &req.password)
+    let (user, epoch) = auth
+        .sign_in(&req.username, &req.password)
         .await
         .map_err(AppError)?;
     // A suspended (or deleted) tenant's users must not receive sessions:
@@ -85,7 +135,7 @@ async fn login(
         }
         auth.tenant_allowed(&user.tenant).await.map_err(AppError)?;
     }
-    let token = cognigraph_auth::jwt::issue(&user, secret, ttl);
+    let token = cognigraph_auth::jwt::issue(&user, epoch, secret, ttl);
     Ok(Json(serde_json::json!({
         "token": token,
         "token_type": "Bearer",
@@ -100,6 +150,10 @@ async fn login(
 #[cfg(test)]
 #[path = "auth_session_tests.rs"]
 mod session_tests;
+
+#[cfg(test)]
+#[path = "auth_password_tests.rs"]
+mod password_tests;
 
 #[cfg(test)]
 mod tests {

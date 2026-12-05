@@ -96,15 +96,23 @@ async fn admit_caller(
     let user: User = if token.starts_with("cg_") {
         auth.validate_token(token).await.map_err(AppError)?
     } else if let Some(jwt) = &state.jwt {
-        let claimed = cognigraph_auth::jwt::verify(token, &jwt.0).map_err(AppError)?;
+        let session = cognigraph_auth::jwt::verify(token, &jwt.0).map_err(AppError)?;
+        let claimed = session.user;
         // The signature is verified, so the claimed tenant is who is asking
         // even if the identity turns out to be stale below.
         *caller_tenant = Some(claimed.tenant.clone());
-        let current = auth.get_user(&claimed.key).await?.ok_or_else(|| {
+        let (current, epoch) = auth.session_user(&claimed.key).await?.ok_or_else(|| {
             AppError(CogniGraphError::AuthError(
                 "JWT identity is no longer active".into(),
             ))
         })?;
+        // A password change or an explicit revoke moves the user's epoch
+        // past every session issued before it.
+        if session.epoch < epoch {
+            return Err(AppError(CogniGraphError::AuthError(
+                "session was revoked; sign in again".into(),
+            )));
+        }
         if current.username != claimed.username
             || current.role != claimed.role
             || current.tenant != claimed.tenant
@@ -210,7 +218,7 @@ mod tests {
             .create_user_in("acme-admin", "password", Role::Admin, "acme")
             .await
             .unwrap();
-        let token = cognigraph_auth::jwt::issue(&user, "test-secret", 3600);
+        let token = cognigraph_auth::jwt::issue(&user, 0, "test-secret", 3600);
         let mut state = AppState::new_shared(backend);
         state.auth = Some(auth.clone());
         state.tenant_registry = Some(Arc::new(crate::tenancy::TenantRegistry::new(
@@ -260,7 +268,7 @@ mod tests {
         auth.set_tenant_status(DEFAULT_TENANT, cognigraph_auth::TenantStatus::Suspended)
             .await
             .unwrap();
-        let host_token = cognigraph_auth::jwt::issue(&host, "test-secret", 3600);
+        let host_token = cognigraph_auth::jwt::issue(&host, 0, "test-secret", 3600);
         let mut state = AppState::new_shared(backend.clone());
         state.auth = Some(auth.clone());
         state = state.with_jwt("test-secret".into(), 3600);
@@ -295,7 +303,7 @@ mod tests {
             .create_user_in("acme-admin", "password", Role::Admin, "acme")
             .await
             .unwrap();
-        let acme_token = cognigraph_auth::jwt::issue(&acme, "test-secret", 3600);
+        let acme_token = cognigraph_auth::jwt::issue(&acme, 0, "test-secret", 3600);
         let data_app = Router::new()
             .route("/", get(|| async { StatusCode::OK }))
             .route_layer(middleware::from_fn_with_state(

@@ -77,6 +77,12 @@ pub enum Command {
     UserDelete {
         key: String,
     },
+    UserPassword {
+        key: String,
+    },
+    UserRevokeSessions {
+        key: String,
+    },
     TokenIssue {
         user: String,
         ttl_secs: Option<u64>,
@@ -418,6 +424,8 @@ COMMANDS
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
   user delete KEY
+  user password KEY               reset; new password from COGNIGRAPH_PASSWORD or stdin
+  user revoke-sessions KEY        end the user's sign-in sessions (API tokens stay)
   token issue USERKEY [--ttl-secs N]   secret printed once (0 = non-expiring)
   token list USERKEY
   token revoke USERKEY TOKENKEY
@@ -733,6 +741,12 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             })
         }
         ["user", "list"] => Ok(Command::UserList),
+        ["user", "password", key] => Ok(Command::UserPassword {
+            key: key.to_string(),
+        }),
+        ["user", "revoke-sessions", key] => Ok(Command::UserRevokeSessions {
+            key: key.to_string(),
+        }),
         ["user", "delete", key] => Ok(Command::UserDelete {
             key: key.to_string(),
         }),
@@ -2776,3 +2790,7 @@ fn parse_import(tail: &[&str]) -> Result<Command, String> {
 #[cfg(test)]
 #[path = "args_import_tests.rs"]
 mod import_tests;
+
+#[cfg(test)]
+#[path = "args_user_tests.rs"]
+mod user_tests;

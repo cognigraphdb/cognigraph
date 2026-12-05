@@ -64,6 +64,22 @@ use crate::state::AppState;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Report what a bootstrap did with its configured password. A changed
+/// variable is never applied silently.
+fn log_bootstrap(username: &str, variable: &str, outcome: cognigraph_auth::BootstrapOutcome) {
+    use cognigraph_auth::BootstrapOutcome;
+    match outcome {
+        BootstrapOutcome::Created => {
+            tracing::info!("bootstrap: created `{username}` with the password from {variable}")
+        }
+        BootstrapOutcome::Unchanged => {}
+        BootstrapOutcome::Applied => tracing::warn!(
+            "bootstrap: {variable} differs from the stored password of `{username}`; \
+             applied it and revoked the account's sessions"
+        ),
+    }
+}
+
 fn main() {
     // Root start-up in the container must finish while the process is still
     // single-threaded, so it runs before the Tokio runtime exists.
@@ -374,14 +390,18 @@ async fn serve() {
             .await
             .expect("Failed to initialize auth collections");
         if let Some(password) = &config.admin_password {
-            auth.bootstrap_admin(password)
+            let outcome = auth
+                .bootstrap_admin(password, "COGNIGRAPH_ADMIN_PASSWORD")
                 .await
                 .expect("Failed to bootstrap admin user");
+            log_bootstrap("admin", "COGNIGRAPH_ADMIN_PASSWORD", outcome);
         }
         if let Some(password) = &config.host_admin_password {
-            auth.bootstrap_host_admin(password)
+            let outcome = auth
+                .bootstrap_host_admin(password, "COGNIGRAPH_HOST_ADMIN_PASSWORD")
                 .await
                 .expect("Failed to bootstrap host-admin user");
+            log_bootstrap("host-admin", "COGNIGRAPH_HOST_ADMIN_PASSWORD", outcome);
         }
         tracing::info!("Auth enabled (bearer tokens + RBAC)");
         state = state.with_auth(auth);
