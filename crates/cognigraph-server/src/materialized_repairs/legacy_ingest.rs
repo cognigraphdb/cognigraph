@@ -76,8 +76,10 @@ impl PromotionManager {
     }
 
     /// Admission for every server-side occurrence writer. The caller must hold
-    /// `transition_lock` through reconciliation, including any provider calls,
-    /// so deployment and tenant retirement cannot overtake an admitted write.
+    /// `transition_lock` from this check through reconciliation, so deployment
+    /// and tenant retirement cannot overtake an admitted write. A provider call
+    /// is not made under the lock: directed construction checks admission,
+    /// releases the lock for the completion, and checks again before writing.
     pub(crate) async fn ensure_unmaterialized_ingest_allowed_locked(
         &self,
         tenant: &str,

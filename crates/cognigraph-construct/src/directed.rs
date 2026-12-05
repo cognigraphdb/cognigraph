@@ -90,6 +90,18 @@ struct DirectedResponse {
     facts: Vec<DirectedProposal>,
 }
 
+/// A directed completion's validated proposals, not yet gated or written.
+/// Produced by [`directed_extract`] without touching the store, so a caller
+/// can run the model call outside its write boundary and hand the result to
+/// [`directed_apply`] once admission has been checked again.
+#[derive(Debug, Clone)]
+pub struct DirectedExtraction {
+    taxonomy: Vec<DirectedRelation>,
+    chunks: Vec<Chunk>,
+    proposals: Vec<DirectedProposal>,
+    extracted_by: String,
+}
+
 /// Extract directed facts from `chunks` and write the survivors.
 ///
 /// One completion call over the given chunks — callers submit bounded
@@ -103,6 +115,18 @@ pub async fn directed_ingest(
     chunks: &[Chunk],
     provider: &dyn CompletionProvider,
 ) -> Result<DirectedOutcome> {
+    let extraction = directed_extract(taxonomy, chunks, provider).await?;
+    directed_apply(backend, space_id, &extraction).await
+}
+
+/// The completion half of [`directed_ingest`]: validate the request, make
+/// the one model call and validate its whole envelope. Reads and writes
+/// nothing in the store.
+pub async fn directed_extract(
+    taxonomy: &[DirectedRelation],
+    chunks: &[Chunk],
+    provider: &dyn CompletionProvider,
+) -> Result<DirectedExtraction> {
     validate_taxonomy(taxonomy)?;
     if chunks.is_empty() {
         return Err(CogniGraphError::ValidationError("chunks is empty".into()));
@@ -141,9 +165,30 @@ pub async fn directed_ingest(
         })?
         .facts;
 
-    let extracted_by = format!("directed:{}@{}", provider.model_name(), DIRECTED_POLICY);
+    Ok(DirectedExtraction {
+        taxonomy: taxonomy.to_vec(),
+        chunks: chunks.to_vec(),
+        proposals,
+        extracted_by: format!("directed:{}@{}", provider.model_name(), DIRECTED_POLICY),
+    })
+}
+
+/// The write half of [`directed_ingest`]: gate the extracted proposals and
+/// write the survivors into `space_id`.
+pub async fn directed_apply(
+    backend: &dyn GraphBackend,
+    space_id: &str,
+    extraction: &DirectedExtraction,
+) -> Result<DirectedOutcome> {
+    let DirectedExtraction {
+        taxonomy,
+        chunks,
+        proposals,
+        extracted_by,
+    } = extraction;
+    let chunks = chunks.as_slice();
     let (grounded, mut entities, refusals) =
-        gate_directed_proposals(chunks, taxonomy, &proposals, &extracted_by);
+        gate_directed_proposals(chunks, taxonomy, proposals, extracted_by);
 
     // Entity identity is first-writer-wins across the store: when a key
     // already exists, adopt the stored name and type so a later document's
@@ -187,7 +232,7 @@ pub async fn directed_ingest(
         facts_grounded,
         skips: refusals.iter().map(|r| r.reason.clone()).collect(),
         refusals,
-        extracted_by,
+        extracted_by: extracted_by.clone(),
     })
 }
 

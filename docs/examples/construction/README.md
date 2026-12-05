@@ -27,8 +27,13 @@ timeout (30 seconds by default); there is no directed job kind. Successful
 reconciliation replaces all earlier occurrences for every supplied chunk,
 preserving other chunks. Valid empty output or all-rejected proposals replaces
 with zero. A malformed model envelope or provider failure preserves occurrence
-data, although a newly auto-created rule-less space can remain. Active governed
-deployments reject this legacy route before model calls.
+data and creates no space: a missing space is auto-created only after the model
+has answered. Active governed deployments reject this legacy route before model
+calls. The model call does not hold up other governed writes: deployments,
+ingestion, promotion reads and tenant suspension proceed while it runs.
+Admission is checked again before anything is written, so a deployment of the
+space (409), a suspended tenant (403) or a tenant re-created meanwhile (409)
+that lands during the call wins, and the request writes nothing.
 
 Response fields are `space_type`, `chunks`, `proposed`, `facts_grounded`, `skips`,
 and `extracted_by`. Text is NFC before evidence hashes and spans. These gates

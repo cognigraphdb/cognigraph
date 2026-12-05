@@ -37,7 +37,10 @@ pub use advisor::{
 };
 pub use answers::{AnswerOpts, AnswerOutcome, QuestionScore, answer_eval, answer_eval_with};
 pub use derivation::{DerivationError, DerivationOptions, DerivedFactRow, derive_fact_rows};
-pub use directed::{DirectedOutcome, DirectedRelation, directed_ingest};
+pub use directed::{
+    DirectedExtraction, DirectedOutcome, DirectedRelation, directed_apply, directed_extract,
+    directed_ingest,
+};
 pub use draft::{
     DRAFT_REV, DraftReport, draft_space_type, draft_space_type_per_document,
     empty_per_document_draft, finalize_draft, merge_drafted,

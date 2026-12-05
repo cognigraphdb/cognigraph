@@ -924,7 +924,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     "failed M26 activation partially inserted a generation-only entity"
                 );
 
-                let deployment_a = crate::routes::construct::directed_tests::deploy_after_directed(
+                let deployment_a = crate::routes::construct::directed_tests::deploy_during_directed(
                     &state,
                     SPACE,
                     manager.deploy_semantic_repair_generation(
