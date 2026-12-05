@@ -99,12 +99,7 @@ pub enum Command {
         token: String,
         ttl_secs: Option<u64>,
     },
-    Embed {
-        collection: String,
-        file: String,
-        text_field: Option<String>,
-        batch_size: Option<u64>,
-    },
+    Embed(crate::embed::Options),
     CacheStats,
     CacheClear,
     NeuronList {
@@ -431,7 +426,10 @@ COMMANDS
   token revoke USERKEY TOKENKEY
   token rotate USERKEY TOKENKEY [--ttl-secs N]   same key, fresh secret
   embed COLLECTION FILE.jsonl [--text-field F] [--batch-size N]
-                                  server-side embed + atomic store (H8)
+        [--request-bytes N] [--request-items N] [--start-line N]
+                                  server-side embed and store, sent in requests of
+                                  at most N bytes (default 1 MiB) and N items
+                                  (default 1000); each request is atomic
   cache stats | cache clear
   neuron list [--space S] [--status proposed|accepted|rejected|retired]
   neuron propose JSON|@FILE       validated authoring (stored as proposed)
@@ -767,29 +765,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             ttl_secs: parse_ttl_flag(tail)?,
         }),
         ["embed", collection, file, tail @ ..] => {
-            let mut text_field = None;
-            let mut batch_size = None;
-            let mut iter = tail.iter();
-            while let Some(flag) = iter.next() {
-                let value = iter
-                    .next()
-                    .ok_or_else(|| format!("{flag} requires a value"))?;
-                match *flag {
-                    "--text-field" => text_field = Some(value.to_string()),
-                    "--batch-size" => {
-                        batch_size = Some(value.parse().map_err(|_| {
-                            format!("--batch-size expects a number, got `{value}`")
-                        })?);
-                    }
-                    other => return Err(format!("unknown flag `{other}`")),
-                }
-            }
-            Ok(Command::Embed {
-                collection: collection.to_string(),
-                file: file.to_string(),
-                text_field,
-                batch_size,
-            })
+            crate::embed::parse(collection, file, tail).map(Command::Embed)
         }
         ["neuron", "list", tail @ ..] => {
             let mut space = None;
@@ -2794,3 +2770,7 @@ mod import_tests;
 #[cfg(test)]
 #[path = "args_user_tests.rs"]
 mod user_tests;
+
+#[cfg(test)]
+#[path = "args_embed_tests.rs"]
+mod embed_tests;

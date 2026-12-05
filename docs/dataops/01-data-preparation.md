@@ -188,6 +188,11 @@ Or from a JSONL file via the CLI:
 cognigraph embed chunks_raw chunks.jsonl --batch-size 64
 ```
 
+The CLI sends the file in requests of at most 1 MiB and 1,000 items. Each
+request is all-or-nothing, and the file as a whole is not: after a failure,
+rerun from the line it reports with `--start-line N`. See the
+[CLI guide](../operations/cli.md).
+
 Semantics worth relying on:
 
 - **All-or-nothing.** An item without non-empty text fails the whole
