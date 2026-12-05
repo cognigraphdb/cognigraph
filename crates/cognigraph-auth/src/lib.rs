@@ -160,6 +160,12 @@ pub struct Tenant {
     /// keys are stored verbatim until their owning subsystem adopts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quotas: Option<Value>,
+    /// Set (seconds since the epoch) when a deletion begins, before any of
+    /// the tenant's files move. A record carrying it is suspended, cannot be
+    /// reactivated or recreated, and is finished by the next DELETE or the
+    /// next start. Absent on every live tenant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleting_since: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +197,12 @@ fn hash_token(token: &str) -> String {
             let _ = write!(hex, "{byte:02x}");
             hex
         })
+}
+
+fn being_deleted(name: &str) -> CogniGraphError {
+    CogniGraphError::DocumentConflict(format!(
+        "tenant `{name}` is being deleted; repeat DELETE /api/tenants/{name} to finish"
+    ))
 }
 
 fn now_secs() -> u64 {
@@ -359,6 +371,11 @@ impl AuthProvider {
                 "tenant name must be 1-63 chars of [a-z0-9-], not starting with '-'",
             ));
         }
+        if let Some(existing) = self.get_tenant(name).await?
+            && existing.deleting_since.is_some()
+        {
+            return Err(being_deleted(name));
+        }
         let tenant = Tenant {
             name: name.to_string(),
             incarnation: if name == DEFAULT_TENANT {
@@ -369,6 +386,7 @@ impl AuthProvider {
             status: TenantStatus::Active,
             created_at: now_secs(),
             quotas,
+            deleting_since: None,
         };
         let mut doc = serde_json::to_value(&tenant)?;
         doc["_key"] = json!(name);
@@ -402,6 +420,9 @@ impl AuthProvider {
             .get_tenant(name)
             .await?
             .ok_or_else(|| auth_err(format!("no tenant `{name}`")))?;
+        if tenant.deleting_since.is_some() && status == TenantStatus::Active {
+            return Err(being_deleted(name));
+        }
         tenant.status = status;
         self.backend
             .update_document(
@@ -435,6 +456,34 @@ impl AuthProvider {
     /// name is recreated. The tenant's
     /// data store is the server's to retire — the control store knows
     /// nothing about files.
+    /// Record the intent to delete `name` and suspend it, in one write,
+    /// before any of its files move. Returns `None` when there is no record.
+    /// A repeated call keeps the first intent.
+    pub async fn begin_tenant_deletion(&self, name: &str) -> Result<Option<Tenant>> {
+        let _guard = self.lifecycle_lock.lock().await;
+        if name == DEFAULT_TENANT {
+            return Err(auth_err(
+                "the default tenant cannot be deleted — suspend it instead",
+            ));
+        }
+        let Some(mut tenant) = self.get_tenant(name).await? else {
+            return Ok(None);
+        };
+        tenant.status = TenantStatus::Suspended;
+        let since = *tenant.deleting_since.get_or_insert_with(now_secs);
+        self.backend
+            .update_document(
+                TENANTS_COLLECTION,
+                name,
+                json!({
+                    "status": serde_json::to_value(TenantStatus::Suspended)?,
+                    "deleting_since": since,
+                }),
+            )
+            .await?;
+        Ok(Some(tenant))
+    }
+
     pub async fn delete_tenant(&self, name: &str) -> Result<bool> {
         let _guard = self.lifecycle_lock.lock().await;
         if name == DEFAULT_TENANT {

@@ -434,6 +434,32 @@ async fn serve() {
     // before its terminal checkpoint and are returned to queued here.
     #[cfg(feature = "enterprise")]
     {
+        // A tenant deletion that a previous process began but did not finish
+        // is completed before recovery, so its store is never reopened as a
+        // live tenant. One that still fails stays suspended and marked.
+        if state.tenant_registry.is_some() {
+            match tenancy::complete_interrupted_deletions(&state).await {
+                Ok(outcomes) => {
+                    for (tenant, outcome) in outcomes {
+                        match outcome {
+                            Ok(quarantined) => tracing::info!(
+                                tenant = %tenant,
+                                quarantined = ?quarantined,
+                                "finished an interrupted tenant deletion"
+                            ),
+                            Err(error) => tracing::error!(
+                                tenant = %tenant,
+                                error = %error,
+                                "could not finish an interrupted tenant deletion; the tenant stays suspended until DELETE /api/tenants/{{name}} succeeds"
+                            ),
+                        }
+                    }
+                }
+                Err(error) => {
+                    panic!("failed to enumerate tenants for interrupted deletions: {error}")
+                }
+            }
+        }
         let mut recovery_targets = Vec::new();
         if let Some(auth) = &state.auth {
             match auth.list_tenants().await {

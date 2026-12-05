@@ -319,7 +319,10 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         #[cfg(feature = "enterprise")]
         Command::TenantList => Ok(Some(api.get("/tenants")?)),
         #[cfg(feature = "enterprise")]
-        Command::TenantCreate { name } => Ok(Some(api.post("/tenants", &json!({ "name": name }))?)),
+        Command::TenantCreate { name, adopt } => Ok(Some(api.post(
+            "/tenants",
+            &json!({ "name": name, "adopt_existing_store": adopt }),
+        )?)),
         #[cfg(feature = "enterprise")]
         Command::TenantBootstrapAdmin { name, username } => {
             let password = read_password()?;

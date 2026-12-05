@@ -28,7 +28,10 @@ use cognigraph_core::{
 };
 use serde_json::Value;
 
+mod lifecycle;
 mod request;
+pub use lifecycle::complete_interrupted_deletions;
+pub(crate) use lifecycle::{check_store_files, delete_tenant_durably};
 pub use request::{TenantContext, request_incarnation};
 
 tokio::task_local! {
@@ -58,6 +61,7 @@ pub struct TenantRegistry {
     /// Where the per-tenant files live; `None` = in-memory factories
     /// (tests) with nothing on disk to retire.
     data_dir: Option<std::path::PathBuf>,
+    mover: lifecycle::Mover,
 }
 
 impl TenantRegistry {
@@ -68,6 +72,7 @@ impl TenantRegistry {
             caches: RwLock::new(HashMap::new()),
             cache_config,
             data_dir: None,
+            mover: lifecycle::rename_in_place(),
         }
     }
 
@@ -118,7 +123,7 @@ impl TenantRegistry {
     /// writes land in the quarantined file and the handle closes when
     /// the last Arc drops.
     pub fn retire_store(&self, tenant: &str) -> Result<Vec<String>> {
-        let live_name = safe_tenant_file(tenant)?;
+        safe_tenant_file(tenant)?;
         let mut stores = self.stores.write().expect("registry lock");
         stores.remove(tenant);
         self.caches.write().expect("registry lock").remove(tenant);
@@ -130,26 +135,17 @@ impl TenantRegistry {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock before epoch")
             .as_millis();
-        let derivative_prefix = format!("{tenant}.");
+        // Derivatives first, the database last: a failure part way leaves
+        // the authoritative database in place, and indexes rebuild from it.
         let mut quarantined = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(io_err)? {
-            let entry = entry.map_err(io_err)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_tenant_file = name == live_name
-                || (name.starts_with(&derivative_prefix)
-                    && (name.ends_with(".vectors")
-                        || name.ends_with(".vectors.tmp")
-                        || name.ends_with(".tantivy")));
-            if !is_tenant_file {
-                continue;
-            }
+        for name in self.live_store_files(tenant)? {
             let mut target = format!("{name}.deleted-{millis}");
             let mut n = 0;
             while dir.join(&target).exists() {
                 n += 1;
                 target = format!("{name}.deleted-{millis}-{n}");
             }
-            std::fs::rename(entry.path(), dir.join(&target)).map_err(io_err)?;
+            (self.mover)(&dir.join(&name), &dir.join(&target)).map_err(io_err)?;
             quarantined.push(target);
         }
         Ok(quarantined)

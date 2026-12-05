@@ -158,7 +158,15 @@ cognigraph-server
     sidecars, and unfinished `.vectors.tmp` builds, including legacy names.
     They are renamed to `<entry>.deleted-{millis}` in `COGNIGRAPH_DATA_DIR`. Recreating the
     name starts empty — it never reattaches to quarantined data. The
-    default tenant cannot be deleted (suspend it instead). Admitted requests are
+    default tenant cannot be deleted (suspend it instead).
+    The steps run in a fixed order: the record is suspended and marked with
+    `deleting_since`, the files move (the database last), and only then do
+    the record, users and tokens go. If a step fails (the data directory is
+    not writable, an I/O error) DELETE answers 500 and the tenant stays
+    suspended and marked: it cannot be reactivated or recreated, and
+    repeating DELETE finishes it. A deletion interrupted by a stop is
+    finished at the next start, before job recovery; one that still fails
+    there is logged and stays suspended. Admitted requests are
     pinned to the original incarnation/store/cache, so a delayed provider or
     Lua result cannot write into a replacement tenant or reopen an absent name.
     Such requests may still write the quarantined database until they drain;
@@ -168,7 +176,11 @@ cognigraph-server
     administrator after any lifecycle wait.
   - **Recover a deleted tenant**: before recreating the name, rename
     the quarantined files back (`mv acme.redb.deleted-1752… acme.redb`)
-    and `cognigraph tenant create acme` — users must be recreated.
+    and `cognigraph tenant create acme --adopt` (HTTP:
+    `"adopt_existing_store": true`) — users must be recreated. Without the
+    flag, creation refuses a name whose store files are already in the data
+    directory, so leftover files are never attached by accident; with it,
+    creation refuses when there is no `{name}.redb` to adopt.
     **Purge** (actual data removal) is deliberately manual: inspect the
     quarantined entries and remove the selected files and directories under
     your retention policy. Tantivy quarantines are directories.
@@ -190,7 +202,7 @@ cognigraph-server
   supported in multi-tenant mode.
 - **Migration of an existing single-store deployment**: stop the
   server, `mv store.redb $DATA_DIR/mytenant.redb`, start with
-  `COGNIGRAPH_DATA_DIR`, `cognigraph tenant create mytenant`, and
+  `COGNIGRAPH_DATA_DIR`, `cognigraph tenant create mytenant --adopt`, and
   point its users at the tenant (`--tenant mytenant` on creation, or
   patch the user documents). Reversible by moving the file back.
 - **Overhead** (measured): ~30 ms one-time lazy open per tenant store;
