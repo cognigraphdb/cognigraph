@@ -324,19 +324,21 @@ pub struct TenantStoreShare {
     pub document_cache_bytes: usize,
     pub page_cache_bytes: usize,
     pub query_cache_entries: usize,
+    pub query_cache_bytes: usize,
 }
 
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 impl Config {
     /// Each of at most `max_open_tenant_stores` stores gets an equal share,
     /// so the open stores together stay within each budget (a query cache
-    /// keeps at least one entry).
+    /// keeps at least one entry and a budget of at least one byte).
     pub fn tenant_store_share(&self) -> TenantStoreShare {
         let stores = self.max_open_tenant_stores.max(1);
         TenantStoreShare {
             document_cache_bytes: self.cache_bytes / stores,
             page_cache_bytes: self.page_cache_bytes / stores,
             query_cache_entries: (self.query_cache.max_entries / stores).max(1),
+            query_cache_bytes: (self.query_cache.max_bytes / stores).max(1),
         }
     }
 }

@@ -99,6 +99,9 @@ pub(super) struct SemanticSearchRequest {
     limit: usize,
     #[serde(default)]
     model_name: Option<String>,
+    /// Keep each document's stored `embedding` field in the rows.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 impl SemanticSearchRequest {
@@ -168,6 +171,9 @@ pub(super) async fn semantic_search(
 
     // Always run the fresh search; a cache signal can only reorder its rows.
     let mut results = fresh_rows(&*state.backend, &req.collection, &query_vector, &opts).await?;
+    if !req.include_embedding {
+        super::drop_row_embeddings(&mut results);
+    }
     let assisted = weight > 0.0;
     if let Some(hit) = cache_hit.as_ref().filter(|_| assisted) {
         results = assist_order(results, &hit.results, weight);
@@ -253,6 +259,7 @@ mod tests {
             threshold: 0.0,
             limit: 10,
             model_name: None,
+            include_embedding: false,
         };
         let cached_key = request.cache_key().unwrap();
         cache
@@ -321,6 +328,7 @@ mod tests {
             threshold,
             limit: 10,
             model_name: None,
+            include_embedding: false,
         };
 
         // Warm the cache at a loose threshold: both docs return.
@@ -365,6 +373,7 @@ mod tests {
                 threshold: 0.0,
                 limit: 5,
                 model_name: None,
+                include_embedding: false,
             }),
         )
         .await

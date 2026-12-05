@@ -127,6 +127,7 @@ async fn system_collections_answer_forbidden() {
             #[cfg(feature = "enterprise")]
             neurons_collection: default_neurons_collection(),
             graph_facts_limit: 10,
+            include_embedding: false,
         }),
     )
     .await

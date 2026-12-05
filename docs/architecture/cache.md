@@ -20,7 +20,18 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
    - At or below the configured floor → weight 0, fresh retrieval only
    - Per-document rank decay ensures top cached results influence more than tail results
 4. **Continuous when enabled**: The cache participates between the configured floor and strong-hit threshold instead of acting only as a binary hit/miss layer. The cache itself is disabled by default.
-5. **Invalidation**: Managed document, relationship, construction,
+5. **Bounds**: The result cache holds at most
+   `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` lists (at most 100,000) within
+   `COGNIGRAPH_QUERY_CACHE_MAX_BYTES`, estimated over the rows, route
+   metadata, keys and query vectors; the least recently used lists are
+   evicted first. Rows are cached as returned, without the documents'
+   stored `embedding` field unless the request set `include_embedding`.
+   Query vectors are kept at length one, so a similarity lookup is one dot
+   product per entry of the bucket. A lookup that finds no entry at or above
+   the strong threshold or above the floor copies nothing and leaves the
+   eviction order as it was; a hit shares the cached list rather than
+   copying it.
+6. **Invalidation**: Managed document, relationship, construction,
    neuron-transition, batch, read-write CGQL, and write-capable Lua routes
    invalidate result caches conservatively. An
    invalidation generation prevents an older in-flight search from repopulating

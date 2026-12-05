@@ -28,6 +28,9 @@ pub(super) struct VectorSearchRequest {
     limit: usize,
     #[serde(default)]
     model_name: Option<String>,
+    /// Keep each document's stored `embedding` field in the rows.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 pub(super) async fn vector_search(
@@ -41,10 +44,15 @@ pub(super) async fn vector_search(
         model_name: req.model_name,
     };
 
-    let hits = state
+    let mut hits = state
         .backend
         .vector_search(&req.collection, &req.vector, &opts)
         .await?;
+    if !req.include_embedding {
+        for hit in &mut hits {
+            super::drop_embedding(&mut hit.document);
+        }
+    }
 
     Ok(Json(serde_json::json!({
         "results": hits,
@@ -226,6 +234,7 @@ mod tests {
                     threshold: 0.0,
                     limit: 5,
                     model_name: None,
+                    include_embedding: false,
                 }),
             )
             .await

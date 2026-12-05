@@ -14,6 +14,9 @@ mod graph_warnings;
 mod hybrid;
 mod semantic;
 
+#[cfg(test)]
+mod embedding_field_tests;
+
 use basic::{raw_query, text_search, vector_search};
 use graph_augmented::graph_augmented_search;
 use hybrid::hybrid_search;
@@ -43,6 +46,26 @@ fn row_doc_id(row: &serde_json::Value) -> Option<&str> {
     row.get("document_id")
         .and_then(|v| v.as_str())
         .or_else(|| row.pointer("/document/_id").and_then(|v| v.as_str()))
+}
+
+/// Search rows leave out each document's stored vector (its top-level
+/// `embedding` field) unless the request sets `include_embedding`: the
+/// vector is usually most of a document's size and rarely what a search
+/// caller reads. The field is removed before a row is cached, so a cache
+/// entry holds no vectors either; the flag is part of the cache key.
+fn drop_embedding(document: &mut serde_json::Value) {
+    if let Some(fields) = document.as_object_mut() {
+        fields.remove("embedding");
+    }
+}
+
+/// [`drop_embedding`] on the `document` of every response row.
+fn drop_row_embeddings(rows: &mut [serde_json::Value]) {
+    for row in rows {
+        if let Some(document) = row.get_mut("document") {
+            drop_embedding(document);
+        }
+    }
 }
 
 /// The id and document a vector hit stands for.

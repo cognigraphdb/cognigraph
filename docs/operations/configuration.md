@@ -35,7 +35,7 @@ not reach the log.
 Zero means "off" or "unlimited" only where the tables say so. These settings
 have a minimum of 1: `COGNIGRAPH_REQUEST_TIMEOUT_SECS`,
 `COGNIGRAPH_JWT_TTL_SECS`, `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`,
-`COGNIGRAPH_QUERY_CACHE_TTL_SECS`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES`, the
+`COGNIGRAPH_QUERY_CACHE_TTL_SECS`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES`, `COGNIGRAPH_QUERY_CACHE_MAX_BYTES`, the
 two artifact byte limits and, in Enterprise, the job batch sizes and active-job
 ceilings.
 
@@ -95,7 +95,7 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_JUDGE_MODEL` | unset | Dedicated OpenAI review-judge model for `/api/construct/review`, independent of the main provider/model; uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`. Unset/blank falls back to completion. A nonempty model requires a nonempty OpenAI key; invalid selected judge configuration fails startup before storage opens |
 | `COGNIGRAPH_JUDGE_PARTNER_MODEL` | unset | Dedicated OpenAI agreement-lane (Lane A+) partner with the same key/base validation. Unset/blank = A+ degrades to queue; explicit model without a nonempty key fails startup. Review-policy qualification and exact pair matching remain required |
 | `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Takes precedence over `COGNIGRAPH_NATIVE_PATH`; configure only the intended storage root |
-| `COGNIGRAPH_MAX_OPEN_TENANT_STORES` | 64 | Enterprise, multi-tenant mode. Most tenant stores open at once, at least 1. A request for a tenant whose store is closed opens it, closing the least recently used store that no request is using; when every open store is in use the request answers 429 with `Retry-After`. Also divides `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES` and `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` among the stores |
+| `COGNIGRAPH_MAX_OPEN_TENANT_STORES` | 64 | Enterprise, multi-tenant mode. Most tenant stores open at once, at least 1. A request for a tenant whose store is closed opens it, closing the least recently used store that no request is using; when every open store is in use the request answers 429 with `Retry-After`. Also divides `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` and `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` among the stores |
 | `COGNIGRAPH_TENANT_STORE_IDLE_SECS` | 300 | Enterprise, multi-tenant mode. A tenant store unused for this many seconds is closed and reopened on the next request; `0` keeps stores open until the cap needs the room |
 | `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |
 | `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it). At least 1 |
@@ -121,6 +121,7 @@ consumption and derivation are not in use.
 | `COGNIGRAPH_EMBEDDING_MODEL` | Provider default | Model name override |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
 | `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries, at least 1 |
-| `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Maximum LRU cache size, at least 1. In multi-tenant mode it is shared among open tenant stores (at least 1 entry each) |
+| `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Most cached result lists, and most cached query embeddings, from 1 to 100000. Nothing is reserved up front. In multi-tenant mode it is shared among open tenant stores (at least 1 entry each) |
+| `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` | 128 MiB | Byte budget of the cached result lists (rows, route metadata, keys and query vectors, estimated in memory), at least 1. The least recently used lists are evicted to make room, and a list larger than the whole budget is not cached. In multi-tenant mode it is shared among open tenant stores like `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` |
 | `COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR` | `0.7` | Minimum similarity for cache influence, from 0 to 1 |
 | `COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD` | `0.97` | Similarity for direct return (fast path), from 0 to 1 |

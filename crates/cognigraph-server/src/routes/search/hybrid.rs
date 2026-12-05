@@ -54,6 +54,9 @@ pub(super) struct HybridSearchRequest {
     side_views_collection: String,
     #[serde(default = "default_weight")]
     side_view_weight: f64,
+    /// Keep each document's stored `embedding` field in the rows.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 impl HybridSearchRequest {
@@ -283,6 +286,10 @@ pub(super) async fn hybrid_search(
         }
     }
 
+    if !req.include_embedding {
+        super::drop_row_embeddings(&mut results);
+    }
+
     // Store in cache
     if let (Some(c), Some(generation)) = (cache, result_generation) {
         let cache_hits: Vec<cognigraph_core::SearchHit> = results
@@ -368,6 +375,7 @@ mod tests {
                 include_side_views: false,
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
+                include_embedding: false,
             }),
         )
         .await
@@ -420,6 +428,7 @@ mod tests {
             include_side_views: false,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
         old_key.normalized_query = normalize_query("old question");
@@ -488,6 +497,7 @@ mod tests {
                 include_side_views: false,
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
+                include_embedding: false,
             }),
         )
         .await
@@ -530,6 +540,7 @@ mod tests {
             include_side_views: false,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
         old_key.normalized_query = normalize_query("old question");
@@ -628,6 +639,7 @@ mod tests {
             include_side_views,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            include_embedding: false,
         };
 
         // Opted out: the parent is never surfaced (its text does not match).
