@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.94 - 2026-12-05
+
+- CGQL performance: `UNIQUE`, `INTERSECTION` and `MINUS` hash their values, so their time grows linearly with the input instead of with its square; a call on tens of thousands of values no longer holds a query past its time budget.
+- CGQL fix: `UNIQUE`, `SORTED_UNIQUE`, `INTERSECTION` and `MINUS` now treat values exactly as `==` does inside arrays and objects, as documented: a stored `[1]` and `[1.0]`, or `{"a": 1}` and `{"a": 1.0}`, are one value. Before, these were kept apart, and `SORTED_UNIQUE` could return such a value twice.
+
 ## v2.7.93 - 2026-12-05
 
 - CGQL resource bounds: with a source-row cap (`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`) a collection scan now fetches at most one row more than the cap has left, so a query over the cap fails without reading the whole collection. The documents a scan fetches now count against the memory budget (`COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`) when they arrive, so the budget bounds what a query holds; a query that reads a large collection in full may need a larger budget than before.

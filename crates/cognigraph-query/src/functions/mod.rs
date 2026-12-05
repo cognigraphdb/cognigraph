@@ -11,6 +11,7 @@ mod string;
 mod value;
 
 pub(crate) use numeric::Running;
+pub(crate) use value::write_canonical;
 
 use serde_json::Value;
 
