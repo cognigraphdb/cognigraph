@@ -37,18 +37,40 @@ fn default_embeddings_collection() -> String {
     "embeddings".into()
 }
 
-/// The id a search hit's payload is fetched by: the `document_id` pointer
-/// when the hit is an embeddings-collection chunk (the chunk→source
-/// convention), else the hit's own `_id` — self-contained documents that
-/// carry their embedding inline (e.g. stored via POST /api/documents/embed)
-/// are their own payload. Also handles cached response rows, where the id
-/// sits under `document._id`.
-fn result_doc_id(value: &serde_json::Value) -> Option<&str> {
-    value
-        .get("document_id")
+/// The id of a search response row, fresh or cached: its resolved
+/// `document_id`, else the `_id` of the document it carries.
+fn row_doc_id(row: &serde_json::Value) -> Option<&str> {
+    row.get("document_id")
         .and_then(|v| v.as_str())
-        .or_else(|| value.get("_id").and_then(|v| v.as_str()))
-        .or_else(|| value.pointer("/document/_id").and_then(|v| v.as_str()))
+        .or_else(|| row.pointer("/document/_id").and_then(|v| v.as_str()))
+}
+
+/// The id and document a vector hit stands for.
+///
+/// A hit whose `document_id` names an existing document in another
+/// collection is a chunk→source pointer and resolves to that document. Every
+/// other hit is its own document under its own `_id`: a `document_id` without
+/// `/`, one naming the hit's own collection, or one naming no existing
+/// document is ordinary application data (documents stored with an inline
+/// embedding often carry an external id in that field). A chunk whose source
+/// is gone is therefore returned as itself.
+async fn resolve_hit(
+    backend: &dyn cognigraph_core::GraphBackend,
+    hit: &serde_json::Value,
+) -> (Option<String>, Option<serde_json::Value>) {
+    let own_id = hit.get("_id").and_then(|v| v.as_str());
+    let own_collection = own_id.and_then(|id| id.split_once('/')).map(|(c, _)| c);
+    if let Some(pointer) = hit.get("document_id").and_then(|v| v.as_str())
+        && let Some((collection, key)) = pointer.split_once('/')
+        && Some(collection) != own_collection
+        && let Some(source) = backend.get_document(collection, key).await.ok().flatten()
+    {
+        return (Some(pointer.to_string()), Some(source));
+    }
+    match own_id {
+        Some(id) => (Some(id.to_string()), Some(hit.clone())),
+        None => (None, None),
+    }
 }
 fn default_threshold() -> f64 {
     0.7
@@ -131,3 +153,7 @@ async fn embed_query_cached(
 #[cfg(test)]
 #[path = "limit_tests.rs"]
 mod limit_tests;
+
+#[cfg(test)]
+#[path = "hit_resolution_tests.rs"]
+mod hit_resolution_tests;
