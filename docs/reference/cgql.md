@@ -1070,8 +1070,10 @@ The executor delegates work to the backend when semantics allow:
   of magnitude below 2^53 (stored integers and floats that equal it are
   all found); `null`, arrays, objects and larger numbers scan. A path
   segment that itself contains `.` names a literal key and never uses an
-  index. Compound unique constraints and non-unique declarations are not
-  used for reads. EXPLAIN reports the index as `lookup`.
+  index. Pushed `==` predicates on every field of a non-unique index read
+  the documents it names the same way. Compound unique constraints are not
+  used for reads. EXPLAIN reports a single-field index as `lookup`; a
+  lookup through a compound non-unique index is not shown there.
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.

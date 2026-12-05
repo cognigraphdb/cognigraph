@@ -1,5 +1,6 @@
 //! An equality filter returns exactly what a scan would, whether a backend
-//! answers it from a unique index, from the primary key or by scanning:
+//! answers it from a unique index, a non-unique index, the primary key or by
+//! scanning:
 //! present, absent, null, sparse-exempt and integer-versus-float values,
 //! nested paths, literal dotted keys, paging and writes after a lookup.
 
@@ -68,6 +69,26 @@ async fn same_as_scan(backend: &dyn GraphBackend, col: &str, predicates: &[Field
         expected,
         "{predicates:?}"
     );
+}
+
+/// Every probe on `code`, alone and paired with each `mail`, and the sparse
+/// nested `p.h`, equal to the scan.
+async fn non_unique_same_as_scan(backend: &dyn GraphBackend, col: &str, probes: &[Value]) {
+    let mails = [json!("m0"), json!("m1"), json!(null), json!("none")];
+    for probe in probes {
+        same_as_scan(backend, col, &[eq(&["code"], probe.clone())]).await;
+        for mail in &mails {
+            same_as_scan(
+                backend,
+                col,
+                &[eq(&["mail"], mail.clone()), eq(&["code"], probe.clone())],
+            )
+            .await;
+        }
+    }
+    for h in [json!(0), json!(1), json!(1.0), json!(null), json!("1")] {
+        same_as_scan(backend, col, &[eq(&["p", "h"], h)]).await;
+    }
 }
 
 pub async fn equality_lookup_contract(backend: &dyn GraphBackend, prefix: &str) {
@@ -247,6 +268,85 @@ pub async fn equality_lookup_contract(backend: &dyn GraphBackend, prefix: &str) 
     );
     assert!(backend.drop_index(&col, "code_unique").await.unwrap());
     same_as_scan(backend, &col, &[eq(&["code"], json!("a"))]).await;
+
+    // Non-unique declarations: one field, a pair, and a sparse nested field,
+    // over rows that share values. Every probe still equals the scan, before
+    // and after writes, and after the declarations are dropped.
+    let multi = format!("{prefix}_eq_lookup_multi");
+    backend.drop_collection(&multi).await.ok();
+    backend
+        .ensure_collection(&multi, CollectionType::Document)
+        .await
+        .unwrap();
+    for (fields, sparse) in [
+        (&["code"][..], false),
+        (&["code", "mail"][..], false),
+        (&["p.h"][..], true),
+    ] {
+        let def = IndexDef {
+            unique: false,
+            ..unique(fields, sparse)
+        };
+        backend.ensure_index(&multi, &def).await.unwrap();
+    }
+    let codes = [
+        json!("a"),
+        json!(7),
+        json!(7.0),
+        json!(0),
+        json!(-0.0),
+        json!(true),
+        json!(null),
+        json!([1, 2]),
+        json!(big),
+    ];
+    for (n, code) in codes.iter().enumerate() {
+        for copy in 0..3 {
+            backend
+                .create_document(
+                    &multi,
+                    json!({"_key": format!("m{n}-{copy}"), "code": code,
+                           "mail": format!("m{}", copy % 2), "p": {"h": copy}}),
+                )
+                .await
+                .unwrap();
+        }
+    }
+    backend
+        .create_document(&multi, json!({"_key": "bare"}))
+        .await
+        .unwrap();
+    non_unique_same_as_scan(backend, &multi, &probes).await;
+    let sevens = scanned(backend, &multi, &[eq(&["code"], json!(7))]).await;
+    assert_eq!(sevens.len(), 6, "7 and 7.0, three rows each");
+    for (limit, offset) in [(Some(2), None), (Some(2), Some(3)), (None, Some(5))] {
+        let start = offset.unwrap_or(0).min(sevens.len());
+        let end = limit.map_or(sevens.len(), |l| (start + l).min(sevens.len()));
+        assert_eq!(
+            filtered(backend, &multi, &[eq(&["code"], json!(7))], limit, offset).await,
+            sevens[start..end].to_vec(),
+            "limit {limit:?} offset {offset:?}"
+        );
+    }
+    backend
+        .update_document(&multi, "m0-1", json!({"code": 7, "mail": "m0"}))
+        .await
+        .unwrap();
+    backend
+        .replace_document(&multi, "m1-0", json!({"code": "a", "mail": "m1"}))
+        .await
+        .unwrap();
+    assert!(backend.delete_document(&multi, "m2-2").await.unwrap());
+    backend
+        .create_document(&multi, json!({"_key": "late", "code": 7, "mail": "m0"}))
+        .await
+        .unwrap();
+    non_unique_same_as_scan(backend, &multi, &probes).await;
+    for name in ["code_idx", "code_mail_idx", "p.h_idx"] {
+        assert!(backend.drop_index(&multi, name).await.unwrap(), "{name}");
+    }
+    non_unique_same_as_scan(backend, &multi, &probes).await;
+    backend.drop_collection(&multi).await.unwrap();
 
     // A missing collection is an error on every path.
     let missing = format!("{prefix}_eq_lookup_missing");

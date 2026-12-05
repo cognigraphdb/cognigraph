@@ -146,6 +146,9 @@ impl GraphBackend for NoAccessBackend {
     async fn list_indexes(&self, _: &str) -> Result<Vec<IndexDef>> {
         self.unexpected("list_indexes")
     }
+    async fn index_answers_equality(&self, _: &str, _: &str) -> Result<bool> {
+        self.unexpected("index_answers_equality")
+    }
     async fn drop_index(&self, _: &str, _: &str) -> Result<bool> {
         self.unexpected("drop_index")
     }

@@ -46,7 +46,7 @@ export interface IndexDescription {
   unique: boolean;
   sparse: boolean;
   name: string | null;
-  /** Listings only: whether equality filters on the field read this index instead of scanning. */
+  /** Listings only: whether equality filters on the index's fields read it instead of scanning. */
   used_for_reads?: boolean;
 }
 

@@ -14,8 +14,8 @@ document, batch, index, auth and health routes.
 | GET | `/api/collections` | Collection catalog: names, types ("document"/"edge"), counts; system (`_`-prefixed) collections hidden |
 | POST | `/api/collections` | Idempotently create an empty document or edge collection |
 | DELETE | `/api/collections/{name}` | Drop a non-system collection and all of its contents |
-| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing). Each carries `used_for_reads`: `true` for a single-field unique constraint, which answers equality filters without a scan; `false` for compound constraints and non-unique declarations |
-| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; non-unique declarations are recorded only and not used for reads. |
+| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing). Each carries `used_for_reads`: `true` for a single-field unique constraint and for every non-unique declaration, which answer equality filters (on all of their fields) without a scan; `false` for compound unique constraints |
+| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; `unique: false` declares a non-unique index, which is not a constraint but answers equality filters on all of its fields. |
 | DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List documents |

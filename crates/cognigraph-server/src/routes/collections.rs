@@ -60,8 +60,8 @@ fn validated_name(name: &str) -> Result<(), AppError> {
 }
 
 /// GET /{name}/indexes — declared indexes; unknown collections list nothing.
-/// `used_for_reads` says whether the backend answers an equality on the
-/// index's field from it; other declarations are constraints or records.
+/// `used_for_reads` says whether the backend answers equality filters on the
+/// index's fields from it; a compound unique constraint is enforced only.
 pub(super) async fn list_indexes(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -70,13 +70,14 @@ pub(super) async fn list_indexes(
     let indexes = state.backend.list_indexes(&name).await?;
     let mut listed = Vec::with_capacity(indexes.len());
     for index in &indexes {
-        let used_for_reads = match index.fields.as_slice() {
-            [field] => {
-                let path: Vec<String> = field.split('.').map(str::to_string).collect();
-                let used = state.backend.equality_index(&name, &path, None).await?;
-                used.is_some() && used == index.name
+        let used_for_reads = match &index.name {
+            Some(index_name) => {
+                state
+                    .backend
+                    .index_answers_equality(&name, index_name)
+                    .await?
             }
-            _ => false,
+            None => false,
         };
         let mut entry = serde_json::to_value(index)
             .map_err(|e| AppError(CogniGraphError::BackendError(format!("index listing: {e}"))))?;

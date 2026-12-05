@@ -1,5 +1,7 @@
 //! Equality filters on `_key` or on a single-field unique index read the
-//! matching document only, in every storage mode; everything else scans.
+//! matching document only, in every storage mode; a compound unique
+//! constraint, unlistable values and unindexed fields scan. Non-unique
+//! indexes are covered in `secondary_lookup_tests.rs`.
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -142,7 +144,6 @@ fn values_and_paths_an_index_cannot_answer_fall_back_to_the_scan() {
     for (mode, backend) in backends(&dir) {
         seed(&backend);
         for (label, predicates) in [
-            ("non-unique declaration", vec![eq(&["team"], json!(1))]),
             ("compound constraint", vec![eq(&["a"], json!(4))]),
             ("null value", vec![eq(&["email"], json!(null))]),
             ("object value", vec![eq(&["email"], json!({"x": 1}))]),
@@ -190,10 +191,14 @@ fn the_backend_names_the_index_an_equality_uses() {
             Some("primary"),
             "{mode}"
         );
+        assert_eq!(
+            name("people", &["team"], Some(json!(1))).as_deref(),
+            Some("team_idx"),
+            "{mode}: non-unique single field"
+        );
         for (label, collection, p, value) in [
             ("null", "people", &["email"][..], Some(json!(null))),
             ("array", "people", &["email"][..], Some(json!([1]))),
-            ("non-unique", "people", &["team"][..], None),
             ("compound", "people", &["a"][..], None),
             ("unindexed", "people", &["n"][..], None),
             ("key as number", "people", &["_key"][..], Some(json!(1))),

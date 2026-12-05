@@ -1,12 +1,17 @@
-//! Unique constraints on document collections.
+//! Unique constraints on document collections, and equality lookups.
 //!
 //! A unique index maps a canonical value key to the document key that holds
 //! it. Definitions and entries persist in redb (`storage_indexes.rs`) and are
 //! mirrored in `NativeState` for O(1) checks under the write lock, in every
 //! storage mode. Checks run before the store transaction; entries are
 //! written in the same transaction as the document.
+//!
+//! A non-unique index maps a value key to every document key holding it.
+//! Only its definition persists: its entries are built from the documents
+//! the first time an equality filter can use it, and from then on every
+//! write keeps them current, in the same places it keeps unique entries.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use cognigraph_core::{
     CogniGraphError, CollectionType, FieldPredicate, IndexDef, IndexType, PredicateOp, Result,
@@ -17,8 +22,19 @@ use crate::storage::StoreOp;
 
 use super::{NativeBackend, NativeState};
 
-/// `(index name, value key)` pairs one document contributes.
-pub(super) type Entries = Vec<(String, String)>;
+/// One `(index, value key)` pair a document contributes.
+#[derive(Debug, Clone)]
+pub(super) struct Entry {
+    index: String,
+    value_key: String,
+    unique: bool,
+}
+
+/// The entries one document contributes.
+pub(super) type Entries = Vec<Entry>;
+
+/// Built non-unique entries: collection -> index -> value key -> doc keys.
+pub(super) type Lookups = HashMap<String, HashMap<String, HashMap<String, BTreeSet<String>>>>;
 
 /// The empty delta, for call sites that only add or only remove.
 pub(super) static NONE: Entries = Vec::new();
@@ -66,44 +82,109 @@ const EXACT_INTEGERS: f64 = 9_007_199_254_740_992.0;
 /// null (absent fields read null), arrays and objects (compared element by
 /// element) and numbers at or beyond 2^53 (several integers share a double).
 fn equal_value_keys(value: &Value) -> Option<Vec<String>> {
-    let key = |v: Value| serde_json::to_string(&[v]).ok();
+    equal_values(value)?
+        .into_iter()
+        .map(|v| serde_json::to_string(&[v]).ok())
+        .collect()
+}
+
+/// The stored values CGQL equality calls equal to `value`, under the same
+/// rule as [`equal_value_keys`].
+fn equal_values(value: &Value) -> Option<Vec<Value>> {
     match value {
-        Value::String(_) | Value::Bool(_) => Some(vec![key(value.clone())?]),
+        Value::String(_) | Value::Bool(_) => Some(vec![value.clone()]),
         Value::Number(number) => {
             let x = number.as_f64()?;
             if !x.is_finite() || x.abs() >= EXACT_INTEGERS {
                 return None;
             }
-            let mut keys = vec![key(json!(x))?];
+            let mut values = vec![json!(x)];
             if x.fract() == 0.0 {
                 // Bounded above, so the cast is exact.
-                keys.push(key(json!(x as i64))?);
+                values.push(json!(x as i64));
                 if x == 0.0 {
-                    keys.push(key(json!(-x))?);
+                    values.push(json!(-x));
                 }
             }
-            Some(keys)
+            Some(values)
         }
         _ => None,
     }
 }
 
-/// The single-field unique index whose field is `path`. A path segment
+/// Whether a predicate path names an index field. A path segment
 /// containing `.` names a literal key, which an index field cannot.
-fn unique_index_on<'a>(
+fn names_field(path: &[String], field: &str) -> bool {
+    !path.is_empty() && !path.iter().any(|segment| segment.contains('.')) && path.join(".") == field
+}
+
+/// Every value key of `def` a document matching `predicates` can store, or
+/// `None` when some field of `def` has no `==` predicate whose equal values
+/// can be listed.
+fn covered_value_keys(def: &IndexDef, predicates: &[FieldPredicate]) -> Option<Vec<String>> {
+    let mut combinations: Vec<Vec<Value>> = vec![Vec::new()];
+    for field in &def.fields {
+        let values = predicates
+            .iter()
+            .filter(|p| p.op == PredicateOp::Eq && names_field(&p.path, field))
+            .find_map(|p| equal_values(&p.value))?;
+        combinations = combinations
+            .into_iter()
+            .flat_map(|prefix| {
+                values.iter().map(move |value| {
+                    let mut combination = prefix.clone();
+                    combination.push(value.clone());
+                    combination
+                })
+            })
+            .collect();
+    }
+    combinations
+        .iter()
+        .map(|values| serde_json::to_string(values).ok())
+        .collect()
+}
+
+/// The non-unique indexes of `collection` that can answer `predicates`,
+/// most fields first (the narrowest candidate set).
+pub(super) fn covering_secondary<'a>(
+    state: &'a NativeState,
+    collection: &str,
+    predicates: &[FieldPredicate],
+) -> Vec<&'a IndexDef> {
+    let mut defs: Vec<&IndexDef> = state
+        .indexes
+        .get(collection)
+        .map(|defs| {
+            defs.iter()
+                .filter(|def| !def.unique && covered_value_keys(def, predicates).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    defs.sort_by_key(|def| std::cmp::Reverse(def.fields.len()));
+    defs
+}
+
+fn lookup_built(state: &NativeState, collection: &str, name: &str) -> bool {
+    state
+        .lookups
+        .get(collection)
+        .is_some_and(|per_index| per_index.contains_key(name))
+}
+
+/// The single-field index whose field is `path`: a unique one when there is
+/// one, else a non-unique one.
+fn single_field_index_on<'a>(
     state: &'a NativeState,
     collection: &str,
     path: &[String],
 ) -> Option<&'a IndexDef> {
-    if path.is_empty() || path.iter().any(|segment| segment.contains('.')) {
-        return None;
-    }
-    let field = path.join(".");
-    state
-        .indexes
-        .get(collection)?
-        .iter()
-        .find(|def| def.unique && def.fields.len() == 1 && def.fields[0] == field)
+    let defs = state.indexes.get(collection)?;
+    let on_path = |def: &&IndexDef| def.fields.len() == 1 && names_field(path, &def.fields[0]);
+    defs.iter()
+        .filter(on_path)
+        .find(|def| def.unique)
+        .or_else(|| defs.iter().find(on_path))
 }
 
 /// The index an equality on `path` reads, for `value` when it is known.
@@ -121,17 +202,27 @@ pub(super) fn equality_index(
             .is_none_or(Value::is_string)
             .then(|| PRIMARY.to_string());
     }
-    let def = unique_index_on(state, collection, path)?;
+    let def = single_field_index_on(state, collection, path)?;
     if let Some(value) = value {
         equal_value_keys(value)?;
     }
     Some(index_name(def))
 }
 
+/// Whether the named index of `collection` answers equality filters: a
+/// single-field unique constraint and every non-unique index do.
+pub(super) fn answers_equality(state: &NativeState, collection: &str, name: &str) -> bool {
+    state.indexes.get(collection).is_some_and(|defs| {
+        defs.iter()
+            .any(|def| def.name.as_deref() == Some(name) && (!def.unique || def.fields.len() == 1))
+    })
+}
+
 /// Keys of the documents that can satisfy `predicates`, read from the
-/// primary key or a unique index, in key order; `None` when no equality
-/// can be answered that way and the caller must scan. Candidates are not
-/// re-checked here.
+/// primary key, a single-field unique index or a built non-unique index
+/// whose every field has an `==` predicate, in key order; `None` when no
+/// equality can be answered that way and the caller must scan. Candidates
+/// are not re-checked here.
 pub(super) fn equality_candidates(
     state: &NativeState,
     collection: &str,
@@ -141,14 +232,20 @@ pub(super) fn equality_candidates(
         .iter()
         .filter(|p| p.op == PredicateOp::Eq)
         .find_map(|p| {
-            let name = equality_index(state, collection, &p.path, Some(&p.value))?;
-            if name == PRIMARY {
+            if !state.collection_types.contains_key(collection) {
+                return None;
+            }
+            if p.path.len() == 1 && p.path[0] == "_key" {
                 return Some(vec![p.value.as_str()?.to_string()]);
+            }
+            let def = single_field_index_on(state, collection, &p.path)?;
+            if !def.unique {
+                return None;
             }
             let entries = state
                 .unique
                 .get(collection)
-                .and_then(|per_index| per_index.get(&name));
+                .and_then(|per_index| per_index.get(&index_name(def)));
             let mut keys: Vec<String> = equal_value_keys(&p.value)?
                 .iter()
                 .filter_map(|vk| entries.and_then(|map| map.get(vk)).cloned())
@@ -156,6 +253,26 @@ pub(super) fn equality_candidates(
             keys.sort();
             keys.dedup();
             Some(keys)
+        })
+        .or_else(|| secondary_candidates(state, collection, predicates))
+}
+
+fn secondary_candidates(
+    state: &NativeState,
+    collection: &str,
+    predicates: &[FieldPredicate],
+) -> Option<Vec<String>> {
+    covering_secondary(state, collection, predicates)
+        .into_iter()
+        .find_map(|def| {
+            let entries = state.lookups.get(collection)?.get(&index_name(def))?;
+            let mut keys = BTreeSet::new();
+            for vk in covered_value_keys(def, predicates)? {
+                if let Some(holders) = entries.get(&vk) {
+                    keys.extend(holders.iter().cloned());
+                }
+            }
+            Some(keys.into_iter().collect())
         })
 }
 
@@ -189,14 +306,24 @@ fn violation(collection: &str, index: &str, existing: &str) -> CogniGraphError {
     }
 }
 
-/// Entries a document contributes to every unique index of `collection`.
+/// Entries a document contributes to every unique index of `collection`
+/// and to every non-unique one whose entries are built.
 pub(super) fn entries_of(state: &NativeState, collection: &str, doc: &Value) -> Entries {
     let Some(defs) = state.indexes.get(collection) else {
         return Vec::new();
     };
     defs.iter()
-        .filter(|def| def.unique)
-        .filter_map(|def| value_key(def, doc).map(|vk| (index_name(def), vk)))
+        .filter_map(|def| {
+            let index = index_name(def);
+            if !def.unique && !lookup_built(state, collection, &index) {
+                return None;
+            }
+            Some(Entry {
+                index,
+                value_key: value_key(def, doc)?,
+                unique: def.unique,
+            })
+        })
         .collect()
 }
 
@@ -214,7 +341,12 @@ pub(super) fn check(
     doc: &Value,
 ) -> Result<Entries> {
     let entries = entries_of(state, collection, doc);
-    for (index, vk) in &entries {
+    for Entry {
+        index,
+        value_key: vk,
+        ..
+    } in entries.iter().filter(|entry| entry.unique)
+    {
         let shadowed = shadow.get(&(collection.to_string(), index.clone(), vk.clone()));
         let holder = match shadowed {
             Some(pending) => pending.clone(),
@@ -242,19 +374,31 @@ pub(super) fn shadow_write(
     removed: &Entries,
     added: &Entries,
 ) {
-    for (index, vk) in removed {
-        shadow.insert((collection.into(), index.clone(), vk.clone()), None);
-    }
-    for (index, vk) in added {
+    for entry in removed.iter().filter(|entry| entry.unique) {
         shadow.insert(
-            (collection.into(), index.clone(), vk.clone()),
+            (
+                collection.into(),
+                entry.index.clone(),
+                entry.value_key.clone(),
+            ),
+            None,
+        );
+    }
+    for entry in added.iter().filter(|entry| entry.unique) {
+        shadow.insert(
+            (
+                collection.into(),
+                entry.index.clone(),
+                entry.value_key.clone(),
+            ),
             Some(key.to_string()),
         );
     }
 }
 
-/// Store operations for one document's entry delta: deletes before puts so
-/// an unchanged value nets to a put.
+/// Store operations for one document's unique entry delta: deletes before
+/// puts so an unchanged value nets to a put. Non-unique entries are not
+/// stored.
 pub(super) fn ops<'a>(
     collection: &'a str,
     key: &'a str,
@@ -262,18 +406,18 @@ pub(super) fn ops<'a>(
     added: &'a Entries,
 ) -> Vec<StoreOp<'a>> {
     let mut ops = Vec::with_capacity(removed.len() + added.len());
-    for (index, vk) in removed {
+    for entry in removed.iter().filter(|entry| entry.unique) {
         ops.push(StoreOp::DeleteIndexEntry {
             collection,
-            index,
-            value_key: vk,
+            index: &entry.index,
+            value_key: &entry.value_key,
         });
     }
-    for (index, vk) in added {
+    for entry in added.iter().filter(|entry| entry.unique) {
         ops.push(StoreOp::PutIndexEntry {
             collection,
-            index,
-            value_key: vk,
+            index: &entry.index,
+            value_key: &entry.value_key,
             doc_key: key,
         });
     }
@@ -289,18 +433,51 @@ pub(super) fn apply(
     added: &Entries,
 ) {
     let per_collection = state.unique.entry(collection.to_string()).or_default();
-    for (index, vk) in removed {
+    for Entry {
+        index,
+        value_key: vk,
+        ..
+    } in removed.iter().filter(|entry| entry.unique)
+    {
         if let Some(map) = per_collection.get_mut(index)
             && map.get(vk).is_some_and(|holder| holder == key)
         {
             map.remove(vk);
         }
     }
-    for (index, vk) in added {
+    for Entry {
+        index,
+        value_key: vk,
+        ..
+    } in added.iter().filter(|entry| entry.unique)
+    {
         per_collection
             .entry(index.clone())
             .or_default()
             .insert(vk.clone(), key.to_string());
+    }
+    let Some(per_collection) = state.lookups.get_mut(collection) else {
+        return;
+    };
+    for entry in removed.iter().filter(|entry| !entry.unique) {
+        if let Some(holders) = per_collection
+            .get_mut(&entry.index)
+            .and_then(|map| map.get_mut(&entry.value_key))
+        {
+            holders.remove(key);
+            if holders.is_empty() {
+                per_collection
+                    .get_mut(&entry.index)
+                    .map(|map| map.remove(&entry.value_key));
+            }
+        }
+    }
+    for entry in added.iter().filter(|entry| !entry.unique) {
+        if let Some(map) = per_collection.get_mut(&entry.index) {
+            map.entry(entry.value_key.clone())
+                .or_default()
+                .insert(key.to_string());
+        }
     }
 }
 
@@ -429,6 +606,69 @@ impl NativeBackend {
         if let Some(per_collection) = state.unique.get_mut(collection) {
             per_collection.remove(name);
         }
+        if let Some(per_collection) = state.lookups.get_mut(collection) {
+            per_collection.remove(name);
+        }
+        Ok(true)
+    }
+
+    /// Build the entries of the non-unique indexes of `collection` that can
+    /// answer `predicates` and are not built yet, from the documents, under
+    /// the write lock so no write is missed. Returns whether one can answer.
+    pub(super) fn build_lookups(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<bool> {
+        let pending = |state: &NativeState| -> (bool, Vec<IndexDef>) {
+            let covering = covering_secondary(state, collection, predicates);
+            let unbuilt = covering
+                .iter()
+                .filter(|def| !lookup_built(state, collection, &index_name(def)))
+                .map(|def| (*def).clone())
+                .collect();
+            (!covering.is_empty(), unbuilt)
+        };
+        {
+            let state = self.read_state()?;
+            let (covered, unbuilt) = pending(&state);
+            if !covered || unbuilt.is_empty() {
+                return Ok(covered);
+            }
+        }
+        let mut state = self.write_state()?;
+        let (covered, unbuilt) = pending(&state);
+        if unbuilt.is_empty() {
+            return Ok(covered);
+        }
+        let mut built: Vec<(String, HashMap<String, BTreeSet<String>>)> = unbuilt
+            .iter()
+            .map(|def| (index_name(def), HashMap::new()))
+            .collect();
+        let mut add = |key: &str, doc: &Value| {
+            for (def, (_, map)) in unbuilt.iter().zip(built.iter_mut()) {
+                if let Some(vk) = value_key(def, doc) {
+                    map.entry(vk).or_default().insert(key.to_string());
+                }
+            }
+        };
+        if self.paged() {
+            if let Some(store) = &self.store
+                && state.keys.contains_key(collection)
+            {
+                for (key, doc) in store.scan_collection(collection)? {
+                    add(&key, &doc);
+                }
+            }
+        } else if let Some(docs) = state.collections.get(collection) {
+            for (key, doc) in docs {
+                add(key, doc);
+            }
+        }
+        let per_collection = state.lookups.entry(collection.to_string()).or_default();
+        for (name, map) in built {
+            per_collection.insert(name, map);
+        }
         Ok(true)
     }
 
@@ -436,6 +676,7 @@ impl NativeBackend {
     pub(super) fn indexes_forget_collection(&self, state: &mut NativeState, collection: &str) {
         state.indexes.remove(collection);
         state.unique.remove(collection);
+        state.lookups.remove(collection);
     }
 }
 

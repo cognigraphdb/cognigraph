@@ -171,8 +171,8 @@ async fn refusals_happen_before_any_constraint_is_stored() {
 }
 
 /// The listing says which declarations answer equality reads: a
-/// single-field unique constraint does; a compound constraint and a
-/// non-unique declaration are recorded but never read.
+/// single-field unique constraint and every non-unique index do; a compound
+/// unique constraint is enforced but never read.
 #[tokio::test]
 async fn listing_reports_which_indexes_serve_reads() {
     let state = AppState::new(NativeBackend::new());
@@ -181,6 +181,7 @@ async fn listing_reports_which_indexes_serve_reads() {
         json!({ "fields": ["first", "last"] }),
         json!({ "fields": ["team"], "unique": false }),
         json!({ "fields": ["profile.handle"], "sparse": true }),
+        json!({ "fields": ["org", "role"], "unique": false }),
     ] {
         let Json(_) = ensure_index(
             State(state.clone()),
@@ -209,8 +210,9 @@ async fn listing_reports_which_indexes_serve_reads() {
         [
             ("email_unique".to_string(), true),
             ("first_last_unique".to_string(), false),
-            ("team_idx".to_string(), false),
+            ("team_idx".to_string(), true),
             ("profile.handle_unique".to_string(), true),
+            ("org_role_idx".to_string(), true),
         ]
     );
 }

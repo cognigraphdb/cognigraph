@@ -381,6 +381,10 @@ impl GraphBackend for RoutedBackend {
         self.store()?.equality_index(collection, path, value).await
     }
 
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        self.store()?.index_answers_equality(collection, name).await
+    }
+
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
         self.store()?.drop_index(collection, name).await
     }
@@ -617,6 +621,10 @@ impl GraphBackend for TenantScoped {
         value: Option<&Value>,
     ) -> Result<Option<String>> {
         scoped!(self, self.inner.equality_index(collection, path, value))
+    }
+
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        scoped!(self, self.inner.index_answers_equality(collection, name))
     }
 
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
