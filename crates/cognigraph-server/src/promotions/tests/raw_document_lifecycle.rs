@@ -436,7 +436,7 @@ async fn flow() {
     });
     assert!(
         manager
-            .import_snapshot(TENANT, INCARNATION, &null_count_import)
+            .import_snapshot(TENANT, INCARNATION, null_count_import.clone())
             .await
             .is_err(),
         "M23 snapshot import accepted an explicit null forbidden chunk_count"
@@ -478,7 +478,7 @@ async fn flow() {
         "documents": {"marker": {"_key": "marker", "value": 1}}
     });
     let count_tamper_error = manager
-        .import_snapshot(TENANT, INCARNATION, &count_tampered_import)
+        .import_snapshot(TENANT, INCARNATION, count_tampered_import.clone())
         .await
         .unwrap_err();
     assert!(
@@ -542,7 +542,7 @@ async fn flow() {
         "documents": {"marker": {"_key": "marker", "value": 1}}
     });
     let tamper_error = manager
-        .import_snapshot(TENANT, INCARNATION, &tampered_import)
+        .import_snapshot(TENANT, INCARNATION, tampered_import.clone())
         .await
         .unwrap_err();
     assert!(

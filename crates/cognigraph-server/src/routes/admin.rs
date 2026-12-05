@@ -210,12 +210,37 @@ async fn recent_logs(
     }))
 }
 
+/// Stream the backend's snapshot chunks as the response body. Each chunk is
+/// produced on a blocking thread; a store-backed Native backend reads them
+/// from one read transaction, so writers do not wait and memory stays at a
+/// chunk. A failure after the first byte ends the body early: clients must
+/// check that the snapshot is complete (`cognigraph export` does).
 async fn export_snapshot(
     State(state): State<AppState>,
     user: Option<Extension<User>>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse as _;
+
     require_snapshot_admin(user)?;
-    Ok(Json(state.backend.export_snapshot().await?))
+    let chunks = state.backend.export_snapshot_chunks().await?;
+    let stream = futures_util::stream::unfold(Some(chunks), |chunks| async move {
+        let mut chunks = chunks?;
+        let (next, chunks) = tokio::task::spawn_blocking(move || (chunks.next(), chunks))
+            .await
+            .ok()?;
+        match next? {
+            Ok(bytes) => Some((Ok(bytes), Some(chunks))),
+            Err(error) => {
+                tracing::error!(%error, "snapshot export stopped");
+                Some((Err(std::io::Error::other(error.to_string())), None))
+            }
+        }
+    });
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response())
 }
 
 #[cfg(feature = "enterprise")]
@@ -248,9 +273,14 @@ async fn import_snapshot(
             ),
         ));
     }
+    let collections = snapshot
+        .get("collections")
+        .and_then(|c| c.as_object())
+        .map(|c| c.len())
+        .unwrap_or(0);
     let import_result = state
         .promotions
-        .import_snapshot(&tenant, &incarnation, &snapshot)
+        .import_snapshot(&tenant, &incarnation, snapshot)
         .await;
     // Native snapshot import is additive and can have durable effects before
     // a later backend or post-import validation error. Clear cached reads
@@ -268,11 +298,6 @@ async fn import_snapshot(
         .jobs
         .resume_and_recover(state.clone(), tenant.clone(), incarnation)
         .await?;
-    let collections = snapshot
-        .get("collections")
-        .and_then(|c| c.as_object())
-        .map(|c| c.len())
-        .unwrap_or(0);
     Ok(Json(serde_json::json!({
         "status": "imported",
         "collections": collections,
@@ -322,7 +347,7 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
             return true;
         };
         if documents.values().any(|document| {
-            serde_json::from_value::<crate::jobs::JobRecord>(document.clone()).map_or(true, |job| {
+            crate::jobs::JobRecord::deserialize(document).map_or(true, |job| {
                 !job.status.terminal()
                     || if archived {
                         crate::jobs::validate_archive_record(&job).is_err()
@@ -340,6 +365,10 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
 #[cfg(test)]
 #[path = "admin_import_limit_tests.rs"]
 mod import_limit_tests;
+
+#[cfg(test)]
+#[path = "admin_export_tests.rs"]
+mod export_tests;
 
 #[cfg(test)]
 mod tests {
@@ -430,10 +459,13 @@ mod tests {
             .unwrap();
         let state = AppState::new(source);
         assert!(export_snapshot(State(state.clone()), None).await.is_err());
-        let snapshot = export_snapshot(State(state), admin())
+        let response = export_snapshot(State(state), admin())
             .await
-            .unwrap_or_else(|_| panic!("export failed"))
-            .0;
+            .unwrap_or_else(|_| panic!("export failed"));
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
 
         let target_state = AppState::new(NativeBackend::new());
         assert!(

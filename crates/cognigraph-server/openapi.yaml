@@ -6133,6 +6133,11 @@ paths:
   /api/admin/export:
     get:
       summary: Full JSON snapshot of the database (hot backup, admin)
+      description: >-
+        Streamed without a Content-Length. With a redb store it is read from
+        one read transaction (the store as of the start of the export), and
+        writers do not wait for it. A failure part-way ends the body early;
+        check that the snapshot is complete before keeping it.
       responses:
         '200':
           description: '{collections: {name: {type, documents: {key: doc}}}}'

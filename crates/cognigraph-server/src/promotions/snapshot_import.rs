@@ -64,16 +64,17 @@ impl PromotionManager {
         &self,
         tenant: &str,
         incarnation: &str,
-        snapshot: &Value,
+        mut snapshot: Value,
     ) -> Result<(), CogniGraphError> {
         self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock().await;
         self.ensure_tenant_active(tenant)?;
-        self.preflight_snapshot_locked(tenant, incarnation, snapshot)
+        self.preflight_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
-        self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, snapshot)
+        self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
-        let mut sanitized = snapshot.clone();
+        // Sanitized in place: the snapshot is owned, so no copy is made.
+        let sanitized = &mut snapshot;
         if let Some(collections) = sanitized
             .get_mut("collections")
             .and_then(Value::as_object_mut)
@@ -82,7 +83,7 @@ impl PromotionManager {
             collections
                 .remove(crate::materialized_repairs::SEMANTIC_REPAIR_DEPLOYMENT_HEADS_COLLECTION);
         }
-        if let Err(error) = self.backend.import_snapshot(&sanitized).await {
+        if let Err(error) = self.backend.import_snapshot(sanitized).await {
             self.record_integrity_error(tenant, &error);
             return Err(error);
         }

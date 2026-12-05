@@ -187,3 +187,19 @@ fn an_unreachable_server_is_an_error() {
     assert_eq!(result.status.code(), Some(1));
     assert!(!out.exists());
 }
+
+#[test]
+fn the_servers_bytes_are_kept_as_they_are_in_a_file_and_on_stdout() {
+    // Spacing, key order and number spelling are the server's, not re-encoded.
+    let served = r#"{ "collections" : {"notes":{"type":"document","documents":{"b":{"n":1.50,"_key":"b"},"a":{"_key":"a"}}}} }"#;
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("snapshot.json");
+    let result = export(&serve_once(json_ok(served)), Some(&out));
+    assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), served);
+    assert_eq!(leftovers(temp.path()), ["snapshot.json"]);
+
+    let result = export(&serve_once(json_ok(served)), None);
+    assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim_end(), served);
+}

@@ -14,8 +14,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
-const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
-const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
+pub(crate) const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
+pub(crate) const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
 const IDENTITY: TableDefinition<'_, &str, &str> = TableDefinition::new("identity");
 /// `"{collection}\0{index}"` -> JSON `IndexDef`.
 pub(crate) const INDEXES: TableDefinition<'_, &str, &str> = TableDefinition::new("indexes");
@@ -37,7 +37,7 @@ const COLLECTION_REVISIONS_THROUGH: &str = "collection_revisions_through";
 
 /// Composite-key separator. Collection names and document keys must not
 /// contain it; `apply` rejects offenders.
-const SEP: char = '\u{0}';
+pub(crate) const SEP: char = '\u{0}';
 
 /// A single mutation to persist. One `apply` call = one transaction.
 pub(crate) enum StoreOp<'a> {
@@ -197,7 +197,7 @@ fn collection_type_to_u8(collection_type: CollectionType) -> u8 {
     }
 }
 
-fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
+pub(crate) fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
     match raw {
         0 => Ok(CollectionType::Document),
         1 => Ok(CollectionType::Edge),

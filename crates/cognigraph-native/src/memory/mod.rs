@@ -356,33 +356,24 @@ impl NativeBackend {
     }
 
     /// Snapshot the entire backend as a JSON document (see
-    /// `docs/native-storage-model.md` for the shape).
+    /// `docs/native-storage-model.md` for the shape). A store-backed backend
+    /// reads it from one store read transaction, so it is consistent without
+    /// the state lock; see `export_chunks`.
     pub async fn export_json(&self) -> Result<Value> {
-        if (self.vector_mode == VectorMode::Sidecar || self.paged())
-            && let Some(store) = &self.store
-        {
-            // Export the redb truth so embeddings survive the roundtrip.
-            let state = self.read_state()?;
-            let names: Vec<String> = if self.paged() {
-                state.keys.keys().cloned().collect()
-            } else {
-                state.collections.keys().cloned().collect()
-            };
-            let mut collections = Map::new();
-            for name in &names {
-                let collection_type = match state.collection_types.get(name) {
-                    Some(CollectionType::Edge) => "edge",
-                    _ => "document",
-                };
-                let documents: Map<String, Value> =
-                    store.scan_collection(name)?.into_iter().collect();
-                collections.insert(
-                    name.clone(),
-                    Self::snapshot_entry(&state, name, collection_type, documents),
-                );
+        if self.store.is_some() {
+            let mut text = Vec::new();
+            for chunk in self.export_chunks()? {
+                text.extend_from_slice(&chunk?);
             }
-            return Ok(json!({ "collections": collections }));
+            return serde_json::from_slice(&text).map_err(|e| {
+                CogniGraphError::BackendError(format!("snapshot export is not valid JSON: {e}"))
+            });
         }
+        self.memory_snapshot()
+    }
+
+    /// The in-memory snapshot, built under the state lock.
+    fn memory_snapshot(&self) -> Result<Value> {
         let state = self.read_state()?;
         let mut collections = Map::new();
         for (name, docs) in &state.collections {
@@ -398,6 +389,20 @@ impl NativeBackend {
             );
         }
         Ok(json!({ "collections": collections }))
+    }
+
+    /// The snapshot as chunks of JSON text. With a store (resident, sidecar
+    /// or paged) they are read from one redb read transaction, taking no
+    /// state lock and copying stored document text as it is; in-memory, the
+    /// snapshot is built under the state lock and written out one document
+    /// at a time.
+    pub fn export_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        if let Some(store) = &self.store {
+            return Ok(Box::new(store.export_chunks()?));
+        }
+        Ok(cognigraph_core::snapshot::value_chunks(
+            self.memory_snapshot()?,
+        ))
     }
 
     /// One snapshot collection; `indexes` is present only when declared.

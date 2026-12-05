@@ -250,7 +250,7 @@ async fn flow() {
     });
     assert!(
         manager
-            .import_snapshot(TENANT, INCARNATION, &null_plan_import)
+            .import_snapshot(TENANT, INCARNATION, null_plan_import.clone())
             .await
             .is_err(),
         "M22 snapshot import accepted an explicit null forbidden preparation plan"
@@ -277,7 +277,7 @@ async fn flow() {
     });
     assert!(
         manager
-            .import_snapshot(TENANT, INCARNATION, &null_preparation_import)
+            .import_snapshot(TENANT, INCARNATION, null_preparation_import.clone())
             .await
             .is_err(),
         "M22 snapshot import accepted an explicit null forbidden preparation receipt"
@@ -332,7 +332,7 @@ async fn flow() {
         "documents": {"marker": {"_key": "marker", "value": 1}}
     });
     let tamper_error = manager
-        .import_snapshot(TENANT, INCARNATION, &tampered_import)
+        .import_snapshot(TENANT, INCARNATION, tampered_import.clone())
         .await
         .unwrap_err();
     assert!(

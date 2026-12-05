@@ -187,6 +187,15 @@ pub trait GraphBackend: Send + Sync {
         )))
     }
 
+    /// The same snapshot as `export_snapshot`, as consecutive pieces of its
+    /// JSON text, for streaming it out. Default: the built snapshot, written
+    /// one document at a time. A backend that can read a consistent view of
+    /// its data without building it opts in to bound the memory an export
+    /// takes and to keep writers from waiting while it is read.
+    async fn export_snapshot_chunks(&self) -> Result<crate::snapshot::SnapshotChunks> {
+        Ok(crate::snapshot::value_chunks(self.export_snapshot().await?))
+    }
+
     /// Restore a snapshot produced by `export_snapshot`: creates collections
     /// and overwrites documents with matching keys (additive, not a wipe).
     async fn import_snapshot(&self, _data: &serde_json::Value) -> Result<()> {

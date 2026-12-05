@@ -209,7 +209,7 @@ async fn flow() {
         .unwrap();
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
 

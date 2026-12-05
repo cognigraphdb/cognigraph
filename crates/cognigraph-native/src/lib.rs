@@ -5,6 +5,7 @@ mod derivative;
 mod memory;
 mod sidecar;
 mod storage;
+mod storage_export;
 mod storage_indexes;
 mod text_index;
 

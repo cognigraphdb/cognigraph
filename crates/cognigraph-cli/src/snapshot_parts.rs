@@ -342,20 +342,59 @@ fn json_bytes(text: &str) -> Vec<u8> {
 /// returned as it is; anything else means the file is not a snapshot.
 fn walk<S: Sink>(path: &Path, sink: &mut S) -> Result<(), String> {
     let file = File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    walk_reader(BufReader::new(file), sink, |error| {
+        format!("the file is not a complete snapshot ({error}); nothing was imported")
+    })
+}
+
+fn walk_reader<S: Sink>(
+    reader: impl std::io::Read,
+    sink: &mut S,
+    describe: impl FnOnce(serde_json::Error) -> String,
+) -> Result<(), String> {
     let mut walk = Walk {
         sink,
         failure: None,
     };
-    let mut reader = serde_json::Deserializer::from_reader(BufReader::new(file));
+    let mut reader = serde_json::Deserializer::from_reader(reader);
     let parsed = Root(&mut walk)
         .deserialize(&mut reader)
         .and_then(|()| reader.end());
     match (parsed, walk.failure) {
         (_, Some(failure)) => Err(failure),
-        (Err(error), None) => Err(format!(
-            "the file is not a complete snapshot ({error}); nothing was imported"
-        )),
+        (Err(error), None) => Err(describe(error)),
         (Ok(()), None) => Ok(()),
+    }
+}
+
+/// Read a whole snapshot from `reader`, one document at a time, and check
+/// that it is complete, with the same rules as an import. Returns the
+/// number of collections.
+pub fn check_snapshot(reader: impl std::io::Read) -> Result<usize, String> {
+    let mut names = Names::default();
+    walk_reader(reader, &mut names, |error| {
+        format!("the server response is not a complete snapshot ({error})")
+    })?;
+    Ok(names.0.len())
+}
+
+/// A sink that only checks collection names.
+#[derive(Default)]
+struct Names(BTreeSet<String>);
+
+impl Sink for Names {
+    fn begin(&mut self, name: &str) -> Result<(), String> {
+        if !self.0.insert(name.to_string()) {
+            return Err(format!("collection `{name}` appears twice in the snapshot"));
+        }
+        Ok(())
+    }
+    fn setting(&mut self, _: &str, _: String, _: Value) {}
+    fn document(&mut self, _: &str, _: String, _: Value) -> Result<(), String> {
+        Ok(())
+    }
+    fn end(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
     }
 }
 

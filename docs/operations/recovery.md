@@ -16,6 +16,13 @@ Two complementary mechanisms:
         -H 'content-type: application/json' --data-binary @snapshot.json
    ```
 
+   The export is streamed from one store read transaction: it is the store
+   as of the moment the export starts, writers do not wait for it, and the
+   server holds about one 64 KiB chunk of it at a time. A failure part-way
+   ends the response early, so check the snapshot is complete before keeping
+   it; `cognigraph export --out FILE` does this and never publishes an
+   incomplete file.
+
    This is the Native application snapshot surface. Import is additive: it creates collections and overwrites matching keys,
    and clears the query cache. It does not delete documents absent from the
    snapshot. An exact copy requires a fresh Native instance and removal of its

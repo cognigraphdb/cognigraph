@@ -2511,7 +2511,7 @@ mod tests {
             .unwrap();
         restored
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &valid_snapshot)
+            .import_snapshot(TENANT, INCARNATION, valid_snapshot.clone())
             .await
             .unwrap();
         assert_eq!(
@@ -2543,7 +2543,7 @@ mod tests {
         assert!(
             tampered_target
                 .promotions
-                .import_snapshot(TENANT, INCARNATION, &tampered)
+                .import_snapshot(TENANT, INCARNATION, tampered.clone())
                 .await
                 .is_err()
         );
@@ -2566,7 +2566,7 @@ mod tests {
         assert!(
             restored
                 .promotions
-                .import_snapshot(TENANT, INCARNATION, &divergent)
+                .import_snapshot(TENANT, INCARNATION, divergent.clone())
                 .await
                 .is_err()
         );
