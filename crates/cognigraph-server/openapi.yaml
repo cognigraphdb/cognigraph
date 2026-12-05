@@ -4081,6 +4081,7 @@ paths:
                 threshold: { type: number }
                 limit: { type: integer, default: 10 }
                 model_name: { type: string, nullable: true }
+                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
   /api/search/text:
@@ -4141,6 +4142,7 @@ paths:
                 threshold: { type: number }
                 limit: { type: integer }
                 model_name: { type: string, nullable: true, description: 'Optional exact stored model-name filter; empty string is distinct from omitted/null.' }
+                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: Hits; may be cache-direct or cache-assisted }
   /api/search/hybrid:
@@ -4163,6 +4165,7 @@ paths:
                 rrf_k: { type: number, default: 60 }
                 bm25_weight: { type: number, default: 0.5 }
                 vector_weight: { type: number, default: 0.5 }
+                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: Fused hits }
   /api/search/graph-augmented:
@@ -4205,6 +4208,7 @@ paths:
                 limit: { type: integer }
                 neurons_collection: { type: string, default: neurons }
                 graph_facts_limit: { type: integer, default: 12 }
+                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
   /api/query:

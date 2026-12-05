@@ -77,6 +77,26 @@ fn the_least_recently_used_store_makes_room() {
     assert_eq!(opened.load(Ordering::SeqCst), 4);
 }
 
+/// Uses within one clock tick still keep their order: eviction follows the
+/// sequence of uses, not a timestamp that can tie.
+#[test]
+fn uses_within_one_millisecond_keep_their_order() {
+    for _ in 0..20 {
+        let (registry, _) = counting_registry(PoolLimits {
+            max_open: 3,
+            idle: None,
+        });
+        for tenant in ["a", "b", "c", "a", "c"] {
+            drop(registry.store(tenant).unwrap());
+        }
+        // `b` is the least recently used, then `a`.
+        drop(registry.store("d").unwrap());
+        assert_eq!(open(&registry), ["a", "c", "d"]);
+        drop(registry.store("e").unwrap());
+        assert_eq!(open(&registry), ["c", "d", "e"]);
+    }
+}
+
 #[test]
 fn idle_stores_close_but_stores_in_use_stay_open() {
     let (registry, _) = counting_registry(PoolLimits {

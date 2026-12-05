@@ -155,6 +155,7 @@ async fn serve() {
                 .enabled
                 .then(|| cognigraph_cache::CacheConfig {
                     max_entries: share.query_cache_entries,
+                    max_bytes: share.query_cache_bytes,
                     ..config.query_cache.clone()
                 });
             let limits = tenancy::PoolLimits {
@@ -452,6 +453,7 @@ async fn serve() {
             backend = %cache_config.backend,
             ttl_secs = cache_config.ttl_secs,
             max_entries = cache_config.max_entries,
+            max_bytes = cache_config.max_bytes,
             similarity_floor = cache_config.similarity_floor,
             strong_threshold = cache_config.strong_threshold,
             "Query cache enabled"

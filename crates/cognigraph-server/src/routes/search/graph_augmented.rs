@@ -52,6 +52,9 @@ pub(super) struct GraphAugmentedRequest {
     neurons_collection: String,
     #[serde(default = "default_graph_facts_limit")]
     graph_facts_limit: usize,
+    /// Keep each document's stored `embedding` field in the rows.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 impl GraphAugmentedRequest {
@@ -227,13 +230,16 @@ pub(super) async fn graph_augmented_search(
         sb.total_cmp(&sa)
             .then_with(|| a["document_id"].as_str().cmp(&b["document_id"].as_str()))
     });
-    let results = merge_assisted_results(
+    let mut results = merge_assisted_results(
         &*state.backend,
         fresh_results,
         assisted_cache.as_ref(),
         req.limit,
     )
     .await;
+    if !req.include_embedding {
+        super::drop_row_embeddings(&mut results);
+    }
 
     // Graph facts: the traversed edges ranked for a retrieval trace —
     // configured relations beat MENTIONS beat other low-signal, reweighted

@@ -18,21 +18,23 @@ fn the_defaults_bound_open_stores_and_caches() {
     assert_eq!(share.document_cache_bytes, 268_435_456 / 64);
     assert_eq!(share.page_cache_bytes, 1_073_741_824 / 64);
     assert_eq!(share.query_cache_entries, 1000 / 64);
+    assert_eq!(share.query_cache_bytes, 134_217_728 / 64);
 }
 
 #[test]
 fn the_shares_never_add_up_to_more_than_the_budget() {
-    for (max_open, cache, page, entries) in [
-        ("1", "1000", "1000", "10"),
-        ("3", "1000", "1000", "10"),
-        ("7", "100", "1", "1"),
-        ("1000", "268435456", "1073741824", "5"),
+    for (max_open, cache, page, entries, result_bytes) in [
+        ("1", "1000", "1000", "10", "1000"),
+        ("3", "1000", "1000", "10", "1000"),
+        ("7", "100", "1", "1", "1"),
+        ("1000", "268435456", "1073741824", "5", "134217728"),
     ] {
         let config = load(&[
             ("COGNIGRAPH_MAX_OPEN_TENANT_STORES", max_open),
             ("COGNIGRAPH_CACHE_BYTES", cache),
             ("COGNIGRAPH_PAGE_CACHE_BYTES", page),
             ("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", entries),
+            ("COGNIGRAPH_QUERY_CACHE_MAX_BYTES", result_bytes),
         ]);
         let share = config.tenant_store_share();
         let stores = config.max_open_tenant_stores;
@@ -42,6 +44,11 @@ fn the_shares_never_add_up_to_more_than_the_budget() {
         assert!(
             share.query_cache_entries == 1
                 || share.query_cache_entries * stores <= config.query_cache.max_entries
+        );
+        // A result cache keeps a budget of at least one byte (nothing fits).
+        assert!(
+            share.query_cache_bytes == 1
+                || share.query_cache_bytes * stores <= config.query_cache.max_bytes
         );
     }
 }

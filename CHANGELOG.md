@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.101 - 2026-12-05
+
+- The vector, semantic, hybrid and graph-augmented search routes no longer return each document's stored `embedding` field; send `include_embedding: true` to keep it. Cached results leave it out too.
+- The query result cache is bounded in bytes as well as entries: `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` (default 128 MiB) evicts the least recently used results, and `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` now accepts at most 100000 and reserves nothing up front.
+- Query cache performance: a lookup that finds nothing similar enough no longer copies keys or results or changes which entries are evicted next, and a hit shares the cached results instead of copying them. Lookup allocations no longer grow with the number of cached entries.
+- Enterprise, multi-tenant: when the tenant store cap is reached, the store closed is now always the least recently used one; stores used within the same millisecond could be closed in the wrong order.
+
 ## v2.7.100 - 2026-12-05
 
 - Enterprise, multi-tenant: tenant stores are now opened on demand and closed again. `COGNIGRAPH_MAX_OPEN_TENANT_STORES` (default 64) caps how many are open, closing the least recently used one that no request is using; when all are in use a request answers 429 with `Retry-After`. `COGNIGRAPH_TENANT_STORE_IDLE_SECS` (default 300) closes stores left unused. Before, every tenant store was opened at startup and stayed open.
