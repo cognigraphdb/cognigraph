@@ -4317,15 +4317,15 @@ paths:
     get:
       summary: Declared indexes of a document collection (DocumentsRead scope; unknown collections list nothing)
       responses:
-        '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name}]}' }
+        '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name, used_for_reads}]}' }
     post:
       summary: Declare a unique constraint (idempotent ensure; DocumentsWrite scope)
       description: >-
         Unique persistent/hash definitions on document collections are enforced
         constraints on every write path (documents, batch, CGQL INSERT/UPSERT,
         import), inside the same store transaction as the document. `unique`
-        defaults to true on this route; non-unique definitions are recorded but
-        not used for acceleration. `sparse: true` exempts documents where any
+        defaults to true on this route; a non-unique definition is no constraint
+        but answers equality filters that cover all of its fields. `sparse: true` exempts documents where any
         indexed field is absent or null; otherwise absent fields index as null.
         Field paths may be dotted. Declaring over existing duplicates is refused
         with 409 and stores nothing; the same definition again succeeds; a

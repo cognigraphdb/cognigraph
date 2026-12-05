@@ -1,8 +1,12 @@
 //! Ingestion: chunks → backend, with grounded, evidence-bound fact edges.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
-use cognigraph_core::{BatchOp, CogniGraphError, CollectionType, GraphBackend, Result};
+use cognigraph_core::{
+    BatchOp, CogniGraphError, CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexType,
+    PredicateOp, Result,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -11,7 +15,7 @@ use crate::grounding::{
     GroundedFact, SEMANTICS_REV, VetoRule, ground_chunk, mentions, relation_semantics_signals,
     sentence_bounds,
 };
-use crate::types::{Chunk, SpaceType};
+use crate::types::{Chunk, EntityDef, SpaceType};
 
 /// Advisory review verdicts about grounded facts, keyed by the fact's own key.
 ///
@@ -29,12 +33,78 @@ use crate::types::{Chunk, SpaceType};
 /// analyzed".
 pub const FACT_SEMANTICS_COLLECTION: &str = "fact_semantics";
 
-// The native product has one writer process. Serializing construction here
-// keeps the read-current-occurrences -> atomic replacement sequence isolated
-// from another concurrent ingest in that process; otherwise two revisions of
-// the same chunk could both read the same predecessor and leave one revision's
-// occurrence edges behind.
-static INGEST_SERIALIZER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The index each occurrence collection is read through: a chunk's rows are
+/// the rows with its space and its raw chunk id. Declared by ingest itself, so
+/// a store gets it the first time it is ingested into.
+pub const OCCURRENCE_INDEX: &str = "space_evidence_chunk";
+
+const OCCURRENCE_COLLECTIONS: [&str; 3] = ["mentions", "facts", FACT_SEMANTICS_COLLECTION];
+
+// The native product has one writer process. Within it, ingests of one space
+// are serialized: the read-current-occurrences -> atomic replacement sequence
+// of a chunk must not interleave with another revision of the same chunk, or
+// both could read the same predecessor and leave one revision's occurrence
+// edges behind. Rows are keyed by space, so ingests of different spaces
+// share nothing but the global `entities`; the lock is per sanitized space id
+// (chunk keys use it, so spaces whose ids sanitize alike share one), and only
+// the entity check and the batch commit are serialized across spaces.
+static SPACE_LOCKS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+// Entities are shared by every space and inserted when absent; two spaces
+// inserting the same new entity at once would make one batch fail. The
+// existence check and the commit run under this lock, after everything else
+// is prepared.
+static ENTITY_COMMIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The lock of one space, created on first use. Locks no task holds or waits
+/// for are dropped as new ones are made, so the map stays as large as the
+/// number of spaces being ingested at once.
+fn space_lock(space_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = SPACE_LOCKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    locks
+        .entry(sanitize(space_id))
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+fn occurrence_index() -> IndexDef {
+    IndexDef {
+        index_type: IndexType::Persistent,
+        fields: vec!["space_id".into(), "evidence_chunk_id".into()],
+        unique: false,
+        sparse: false,
+        name: Some(OCCURRENCE_INDEX.into()),
+    }
+}
+
+/// The rows of `collection` that one chunk of one space produced.
+async fn chunk_rows(
+    backend: &dyn GraphBackend,
+    collection: &str,
+    space_id: &str,
+    chunk_id: &str,
+) -> Result<Vec<serde_json::Value>> {
+    let predicates = [
+        FieldPredicate {
+            path: vec!["space_id".into()],
+            op: PredicateOp::Eq,
+            value: json!(space_id),
+        },
+        FieldPredicate {
+            path: vec!["evidence_chunk_id".into()],
+            op: PredicateOp::Eq,
+            value: json!(chunk_id),
+        },
+    ];
+    backend
+        .list_documents_filtered(collection, &predicates, None, None, None)
+        .await
+}
 
 /// Ingest chunks for one space: chunk documents, global entities,
 /// MENTIONS edges, and grounded semantic fact occurrences — each occurrence
@@ -132,7 +202,8 @@ pub async fn ingest_chunks_grounded_by(
     // Hold this through the snapshot reads and the replacement transaction.
     // Unsupported backends and malformed requests fail before entering the
     // critical section or creating collections.
-    let _ingest_guard = INGEST_SERIALIZER.lock().await;
+    let space_lock = space_lock(space_id);
+    let _space_guard = space_lock.lock().await;
 
     backend
         .ensure_collection("chunks", CollectionType::Document)
@@ -149,6 +220,11 @@ pub async fn ingest_chunks_grounded_by(
     backend
         .ensure_collection(FACT_SEMANTICS_COLLECTION, CollectionType::Document)
         .await?;
+    for collection in OCCURRENCE_COLLECTIONS {
+        backend
+            .ensure_index(collection, &occurrence_index())
+            .await?;
+    }
 
     // A readable sanitized key is not collision-free. New occurrence-v1
     // chunks carry both raw identifiers, so validate the stored identity
@@ -177,82 +253,18 @@ pub async fn ingest_chunks_grounded_by(
         existing_chunk_keys.insert(key.clone());
     }
 
-    let target_chunk_ids: HashSet<&str> = chunks.iter().map(|chunk| chunk.id.as_str()).collect();
-    let target_chunk_vertices: HashSet<String> = chunk_by_key
-        .keys()
-        .map(|key| format!("chunks/{key}"))
-        .collect();
-
-    // Read the current occurrence set before constructing one all-or-nothing
-    // replacement batch. Legacy upserted edges are selected by provenance
-    // fields too, so the first revision under this model cleans them up.
-    let old_mentions = backend.list_documents("mentions", None, None).await?;
-    let old_facts = backend.list_documents("facts", None, None).await?;
-    let old_semantics = backend
-        .list_documents(FACT_SEMANTICS_COLLECTION, None, None)
-        .await?;
-
+    // Select the current occurrence rows of each chunk before constructing
+    // one all-or-nothing replacement batch: by space and raw chunk id, through
+    // the occurrence index, so another space's rows are never read. Legacy
+    // upserted edges carry the same provenance fields and are selected too,
+    // so the first revision under this model cleans them up.
     let mut ops = Vec::new();
-
-    // Global entities retain first-definition-wins aliases, but canonical
-    // name/type identity must agree across spaces; a sanitized-key collision
-    // is an error rather than a silent semantic merge.
-    for (key, entity) in entities_by_key {
-        match backend.get_document("entities", &key).await? {
-            Some(stored)
-                if stored.get("name").and_then(serde_json::Value::as_str)
-                    != Some(entity.name.as_str())
-                    || stored
-                        .get("entity_type")
-                        .and_then(serde_json::Value::as_str)
-                        != Some(entity.entity_type.as_str()) =>
-            {
-                return Err(CogniGraphError::ValidationError(format!(
-                    "entity key collision at `{key}`: stored identity does not match `{}` ({})",
-                    entity.name, entity.entity_type
-                )));
+    for chunk in chunk_by_key.values() {
+        for collection in OCCURRENCE_COLLECTIONS {
+            for row in chunk_rows(backend, collection, space_id, &chunk.id).await? {
+                ops.push(delete_stored(collection, &row)?);
             }
-            Some(_) => {}
-            None => ops.push(BatchOp::Insert {
-                collection: "entities".into(),
-                doc: json!({
-                    "_key": key,
-                    "name": entity.name,
-                    "entity_type": entity.entity_type,
-                    "aliases": entity.aliases,
-                }),
-            }),
         }
-    }
-
-    for edge in old_mentions.iter().filter(|edge| {
-        edge.get("space_id").and_then(|v| v.as_str()) == Some(space_id)
-            && edge
-                .get("_from")
-                .and_then(|v| v.as_str())
-                .is_some_and(|from| target_chunk_vertices.contains(from))
-    }) {
-        ops.push(delete_stored("mentions", edge)?);
-    }
-    for edge in old_facts.iter().filter(|edge| {
-        edge.get("space_id").and_then(|v| v.as_str()) == Some(space_id)
-            && edge
-                .get("evidence_chunk_id")
-                .and_then(|v| v.as_str())
-                .is_some_and(|chunk_id| target_chunk_ids.contains(chunk_id))
-    }) {
-        ops.push(delete_stored("facts", edge)?);
-    }
-    // The sidecar is rebuilt with the facts it describes: same space, same
-    // chunks, same atomic batch, so a verdict can never outlive its fact.
-    for row in old_semantics.iter().filter(|row| {
-        row.get("space_id").and_then(|v| v.as_str()) == Some(space_id)
-            && row
-                .get("evidence_chunk_id")
-                .and_then(|v| v.as_str())
-                .is_some_and(|chunk_id| target_chunk_ids.contains(chunk_id))
-    }) {
-        ops.push(delete_stored(FACT_SEMANTICS_COLLECTION, row)?);
     }
 
     let mut grounded_edges = 0usize;
@@ -387,8 +399,52 @@ pub async fn ingest_chunks_grounded_by(
         }
     }
 
-    backend.execute_batch(ops).await?;
+    // Everything above read only this space's rows. The entities are shared:
+    // check and insert them, and commit, under the one cross-space lock.
+    let _commit_guard = ENTITY_COMMIT.lock().await;
+    let mut batch = entity_ops(backend, entities_by_key).await?;
+    batch.extend(ops);
+    backend.execute_batch(batch).await?;
     Ok(grounded_edges)
+}
+
+/// Inserts for the configured entities not stored yet. Global entities retain
+/// first-definition-wins aliases, but canonical name/type identity must agree
+/// across spaces; a sanitized-key collision is an error rather than a silent
+/// semantic merge.
+async fn entity_ops(
+    backend: &dyn GraphBackend,
+    entities_by_key: BTreeMap<String, &EntityDef>,
+) -> Result<Vec<BatchOp>> {
+    let mut ops = Vec::new();
+    for (key, entity) in entities_by_key {
+        match backend.get_document("entities", &key).await? {
+            Some(stored)
+                if stored.get("name").and_then(serde_json::Value::as_str)
+                    != Some(entity.name.as_str())
+                    || stored
+                        .get("entity_type")
+                        .and_then(serde_json::Value::as_str)
+                        != Some(entity.entity_type.as_str()) =>
+            {
+                return Err(CogniGraphError::ValidationError(format!(
+                    "entity key collision at `{key}`: stored identity does not match `{}` ({})",
+                    entity.name, entity.entity_type
+                )));
+            }
+            Some(_) => {}
+            None => ops.push(BatchOp::Insert {
+                collection: "entities".into(),
+                doc: json!({
+                    "_key": key,
+                    "name": entity.name,
+                    "entity_type": entity.entity_type,
+                    "aliases": entity.aliases,
+                }),
+            }),
+        }
+    }
+    Ok(ops)
 }
 
 fn delete_stored(collection: &str, value: &serde_json::Value) -> Result<BatchOp> {

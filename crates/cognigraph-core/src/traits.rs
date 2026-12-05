@@ -324,6 +324,13 @@ pub trait GraphBackend: Send + Sync {
         Ok(None)
     }
 
+    /// Whether the named index answers equality filters (the index
+    /// listing's `used_for_reads`). It describes the access path only;
+    /// results never depend on it. The default is a backend that reads none.
+    async fn index_answers_equality(&self, _collection: &str, _name: &str) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Drop an index by name; `Ok(false)` when it did not exist.
     async fn drop_index(&self, _collection: &str, _name: &str) -> Result<bool> {
         Err(crate::error::CogniGraphError::BackendError(format!(

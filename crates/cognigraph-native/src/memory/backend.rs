@@ -282,6 +282,11 @@ impl GraphBackend for NativeBackend {
         ))
     }
 
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        let state = self.read_state()?;
+        Ok(super::indexes::answers_equality(&state, collection, name))
+    }
+
     async fn drop_collection(&self, name: &str) -> Result<()> {
         let mut state = self.write_state()?;
         self.persist(&mut state, &[StoreOp::DropCollection { name }])?;

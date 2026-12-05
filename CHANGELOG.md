@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.109 - 2026-12-05
+
+- Construction ingest replaces a chunk's mentions, facts and fact verdicts by selecting only that chunk's rows, instead of reading those three collections whole for every call. A long ingest job no longer slows down batch by batch, and a small ingest into a store that already holds many spaces stays fast.
+- Ingests into different spaces no longer wait for each other: each space is serialized on its own, and only the short final commit is shared.
+- Non-unique indexes now answer equality filters: `POST /api/collections/{name}/indexes` with `unique: false` declares an index that reads the matching documents instead of scanning when a CGQL `FILTER` has `==` on all of its fields. The index listing's `used_for_reads` reports it. Ingest declares one, `space_evidence_chunk`, on `mentions`, `facts` and `fact_semantics`.
+
 ## v2.7.108 - 2026-12-05
 
 - Graph traversal keeps one copy of each vertex and edge document however many paths pass through it, so traversals over large documents, such as vertices with embeddings, use far less memory. Paths and scores are unchanged.

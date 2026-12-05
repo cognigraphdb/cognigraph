@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use crate::storage::StoreOp;
 
-use super::NativeBackend;
+use super::indexes::{self, Entries};
+use super::{NativeBackend, NativeState};
+
 use super::helpers::{
     check_collection_type, collection, collection_mut, edge_key, edge_matches, stamp_edge,
 };
@@ -35,6 +37,7 @@ impl NativeBackend {
         let edge = stamp_edge(collection_name, &key, edge);
         let mut state = self.write_state()?;
         check_collection_type(&state, collection_name, CollectionType::Edge)?;
+        let added = indexes::entries_of(&state, collection_name, &edge);
         if self.paged() {
             if state
                 .keys
@@ -68,6 +71,7 @@ impl NativeBackend {
                 .entry(collection_name.to_string())
                 .or_default()
                 .insert(key.clone());
+            indexes::apply(&mut state, collection_name, &key, &indexes::NONE, &added);
             self.cache_put(collection_name, &key, &edge);
             self.triples_invalidate(collection_name);
             return Ok(DocumentId::new(collection_name, key));
@@ -96,6 +100,7 @@ impl NativeBackend {
             ],
         )?;
         collection_mut(&mut state, collection_name, CollectionType::Edge).insert(key.clone(), edge);
+        indexes::apply(&mut state, collection_name, &key, &indexes::NONE, &added);
         self.triples_invalidate(collection_name);
         debug!(
             collection = collection_name,
@@ -123,6 +128,7 @@ impl NativeBackend {
             }
             let key = existing_key.unwrap_or_else(|| Uuid::new_v4().to_string());
             let edge = stamp_edge(collection_name, &key, data);
+            let (removed, added) = self.edge_index_delta(&state, collection_name, &key, &edge)?;
             self.persist(
                 &mut state,
                 &[
@@ -146,6 +152,7 @@ impl NativeBackend {
                 .entry(collection_name.to_string())
                 .or_default()
                 .insert(key.clone());
+            indexes::apply(&mut state, collection_name, &key, &removed, &added);
             self.cache_put(collection_name, &key, &edge);
             self.triple_record(collection_name, from, to, relation_type, &key);
             return Ok(edge);
@@ -157,6 +164,7 @@ impl NativeBackend {
         }
         let key = existing_key.unwrap_or_else(|| Uuid::new_v4().to_string());
         let edge = stamp_edge(collection_name, &key, data);
+        let (removed, added) = self.edge_index_delta(&state, collection_name, &key, &edge)?;
         self.persist(
             &mut state,
             &[
@@ -173,8 +181,30 @@ impl NativeBackend {
         )?;
         collection_mut(&mut state, collection_name, CollectionType::Edge)
             .insert(key.clone(), edge.clone());
+        indexes::apply(&mut state, collection_name, &key, &removed, &added);
         self.triple_record(collection_name, from, to, relation_type, &key);
         Ok(edge)
+    }
+
+    /// The built index entries an upsert removes and adds. Edge collections
+    /// carry no unique entries, so the stored edge is read only when one of
+    /// the collection's non-unique indexes is built.
+    fn edge_index_delta(
+        &self,
+        state: &NativeState,
+        collection_name: &str,
+        key: &str,
+        edge: &Value,
+    ) -> Result<(Entries, Entries)> {
+        let added = indexes::entries_of(state, collection_name, edge);
+        if !state.lookups.contains_key(collection_name) {
+            return Ok((Vec::new(), added));
+        }
+        let removed = self
+            .stored_document(state, collection_name, key)?
+            .map(|old| indexes::entries_of(state, collection_name, &old))
+            .unwrap_or_default();
+        Ok((removed, added))
     }
 
     /// Edges touching `vertex_id`, in key order, answered from the adjacency

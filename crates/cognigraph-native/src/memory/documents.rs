@@ -504,13 +504,25 @@ impl NativeBackend {
         // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
         // collection the scan cost ~49 ms per outer row against ~3 ms for the
         // indexed lookup.
-        // An equality on `_key` or on a single-field unique index reads the
-        // holders the index names, the same way.
+        // An equality on `_key`, on a single-field unique index or on every
+        // field of a non-unique index reads the holders the index names, the
+        // same way.
         let candidates = match self.adjacency_candidates(collection_name, predicates)? {
             Some(candidates) => Some(candidates),
             None => {
-                let state = self.read_state()?;
-                super::indexes::equality_candidates(&state, collection_name, predicates)
+                let found = {
+                    let state = self.read_state()?;
+                    super::indexes::equality_candidates(&state, collection_name, predicates)
+                };
+                match found {
+                    Some(candidates) => Some(candidates),
+                    // A non-unique index that can answer is built on first use.
+                    None if self.build_lookups(collection_name, predicates)? => {
+                        let state = self.read_state()?;
+                        super::indexes::equality_candidates(&state, collection_name, predicates)
+                    }
+                    None => None,
+                }
             }
         };
         let prepared = PredicateSet::new(predicates);

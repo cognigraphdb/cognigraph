@@ -265,5 +265,21 @@ the scan's. A number has several stored spellings that CGQL calls equal
 (`7`, `7.0`; `0`, `0.0`, `-0.0`), so the lookup tries each of them; numbers
 of magnitude 2^53 or more, `null`, arrays and objects are scanned, since
 their equal values cannot be listed. `equality_index` answers which index
-a lookup uses, for EXPLAIN and the index listing. Compound constraints and
-non-unique declarations are not read.
+a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
+serves reads, for the index listing. Compound unique constraints are
+enforced only, never read.
+
+A non-unique index answers a filtered listing when every one of its fields
+has such an equality; the candidates are the union over every combination
+of equal values, in key order, and every predicate is applied to them. Its
+entries (value key to the set of document keys, `lookups` in
+`NativeState`) are not stored: only the definition persists. They are
+built from the documents under the write lock the first time a filter can
+use the index, and from then on every write path that keeps unique entries
+keeps them too, edge creation and edge upserts included. Dropping the index
+or the collection forgets them; a reopened store builds them again on first
+use. Among the indexes that can answer, a non-unique one with more fields
+is preferred; `_key` and a single-field unique constraint come first.
+Construction ingest declares one, `space_evidence_chunk` on `space_id` and
+`evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
+the rows of the chunks it replaces through it.

@@ -1,5 +1,5 @@
 //! EXPLAIN and EXPLAIN ANALYZE name the index an equality reads instead
-//! of scanning, and say nothing when the backend scans.
+//! of scanning (unique or not), and say nothing when the backend scans.
 
 use std::collections::HashMap;
 
@@ -85,8 +85,20 @@ async fn explain_names_the_index_an_equality_reads() {
         Some(json!({"index": "email_unique", "field": "email"}))
     );
 
-    for scan in [
+    // A single-field non-unique index answers an equality too.
+    let by_team = sources(
+        &backend,
         "EXPLAIN FOR p IN people FILTER p.team == 1 RETURN p",
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        lookup(&by_team),
+        Some(json!({"index": "team_idx", "field": "team"}))
+    );
+
+    for scan in [
+        "EXPLAIN FOR p IN people FILTER p.team > 1 RETURN p",
         "EXPLAIN FOR p IN people FILTER p.email == null RETURN p",
         r#"EXPLAIN FOR p IN people FILTER p.email > "p" RETURN p"#,
         "EXPLAIN FOR p IN people RETURN p",

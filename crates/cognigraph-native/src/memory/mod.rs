@@ -20,6 +20,8 @@ mod paged;
 #[cfg(test)]
 mod paged_tests;
 mod search;
+#[cfg(test)]
+mod secondary_lookup_tests;
 mod traversal;
 mod vector;
 
@@ -169,6 +171,8 @@ struct NativeState {
     indexes: crate::storage_indexes::IndexDefs,
     /// Unique index entries mirrored from redb: collection -> index -> value key -> doc key.
     unique: crate::storage_indexes::UniqueEntries,
+    /// Built non-unique index entries; see `indexes.rs`.
+    lookups: indexes::Lookups,
     /// The store identity of the last published commit. Readers compare
     /// derived structures against this, never against the store directly,
     /// because a commit becomes durable before its memory change is
@@ -332,6 +336,7 @@ impl NativeBackend {
                 collection_types,
                 indexes,
                 unique,
+                lookups: Default::default(),
                 published,
             }),
             storage_mode,
