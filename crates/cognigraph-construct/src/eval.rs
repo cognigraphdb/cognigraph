@@ -39,6 +39,7 @@ pub async fn evaluate(
     space_id: &str,
     spec: &EvalSpec,
 ) -> Result<EvalOutcome> {
+    spec.check_fact_lines()?;
     let (expected, forbidden) = distinct_eval_facts(spec);
 
     // Keep the two observed sets separate. The legacy backend evaluator reads
@@ -72,8 +73,11 @@ pub async fn evaluate(
 ///
 /// The caller is responsible for scoping the supplied facts to `space_id` and
 /// admitting only facts with the required evidence provenance. Expected and
-/// forbidden facts are parsed and deduplicated exactly as in [`evaluate`], and
-/// result lists retain their first occurrence order from the `EvalSpec`.
+/// forbidden facts are parsed leniently and deduplicated, and result lists
+/// retain their first occurrence order from the `EvalSpec`. Unlike
+/// [`evaluate`], a line that does not parse is dropped, not refused: signed
+/// oracle receipts were scored this way and must reproduce. Callers pass specs
+/// that promotion validation already admitted.
 pub fn evaluate_facts(space_id: &str, spec: &EvalSpec, facts: &HashSet<Fact>) -> EvalOutcome {
     let (expected, forbidden) = distinct_eval_facts(spec);
     score_distinct_facts(space_id, expected, forbidden, facts, facts)

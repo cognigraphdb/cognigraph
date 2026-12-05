@@ -59,6 +59,12 @@ fn immutable_fact_scoring_deduplicates_and_preserves_spec_order() {
 
 #[tokio::test]
 async fn immutable_fact_scoring_matches_backend_scoring() {
+    // The backend evaluator refuses unparsed lines; the immutable scorer keeps
+    // dropping them so signed receipts reproduce. Compare on a valid spec.
+    let mut valid = spec();
+    valid.questions[0]
+        .expected_facts
+        .retain(|line| line != "malformed");
     let backend = NativeBackend::new();
     let facts = HashSet::from([
         fact("Alpha --REL--> Beta"),
@@ -81,8 +87,32 @@ async fn immutable_fact_scoring_matches_backend_scoring() {
             .unwrap();
     }
 
-    let from_backend = evaluate(&backend, "verified-space", &spec()).await.unwrap();
-    let from_facts = evaluate_facts("verified-space", &spec(), &facts);
+    let from_backend = evaluate(&backend, "verified-space", &valid).await.unwrap();
+    let from_facts = evaluate_facts("verified-space", &valid, &facts);
 
     assert_eq!(from_facts, from_backend);
+}
+
+/// A forbidden fact with a missing hyphen used to vanish from the spec, so
+/// restraint reported 0 of 0 and passed. It is refused instead.
+#[tokio::test]
+async fn evaluate_refuses_a_line_that_does_not_parse_instead_of_dropping_it() {
+    let backend = NativeBackend::new();
+    let mut typo = spec();
+    typo.questions[0]
+        .expected_facts
+        .retain(|line| line != "malformed");
+    typo.questions[1].forbidden_facts = vec!["Eta -BLOCKED-> Theta".into()];
+    let error = evaluate(&backend, "verified-space", &typo)
+        .await
+        .expect_err("a malformed forbidden fact is refused");
+    let message = error.to_string();
+    assert!(
+        matches!(error, cognigraph_core::CogniGraphError::ValidationError(_)),
+        "{message}"
+    );
+    assert!(
+        message.contains("`q2`") && message.contains("`Eta -BLOCKED-> Theta`"),
+        "{message}"
+    );
 }

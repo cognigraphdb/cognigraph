@@ -35,12 +35,7 @@ pub(super) fn validate_promotion_eval_spec(
             ("forbidden", &question.forbidden_facts, &mut forbidden),
         ] {
             for fact in raw {
-                let parsed = cognigraph_construct::Fact::parse(fact).filter(|parsed| {
-                    !parsed.source.trim().is_empty()
-                        && !parsed.relation.trim().is_empty()
-                        && !parsed.target.trim().is_empty()
-                });
-                let Some(parsed) = parsed else {
+                let Ok(parsed) = cognigraph_construct::Fact::parse_strict(fact) else {
                     return Err(CogniGraphError::ValidationError(format!(
                         "promotion evaluation question `{id}` has malformed {kind} fact `{fact}`"
                     )));
