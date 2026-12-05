@@ -100,7 +100,7 @@ impl NativeBackend {
         for (key, _, added) in &planned {
             ops.extend(indexes::ops(collection, key, &indexes::NONE, added));
         }
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
 
         self.triples_invalidate(collection);
         for (key, doc, added) in &planned {

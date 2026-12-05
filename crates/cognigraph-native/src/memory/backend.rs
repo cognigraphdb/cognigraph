@@ -235,10 +235,13 @@ impl GraphBackend for NativeBackend {
         if state.collection_types.contains_key(name) {
             return Ok(());
         }
-        self.persist(&[StoreOp::PutCollection {
-            name,
-            collection_type,
-        }])?;
+        self.persist(
+            &mut state,
+            &[StoreOp::PutCollection {
+                name,
+                collection_type,
+            }],
+        )?;
         if self.paged() {
             state
                 .collection_types
@@ -265,7 +268,7 @@ impl GraphBackend for NativeBackend {
 
     async fn drop_collection(&self, name: &str) -> Result<()> {
         let mut state = self.write_state()?;
-        self.persist(&[StoreOp::DropCollection { name }])?;
+        self.persist(&mut state, &[StoreOp::DropCollection { name }])?;
         self.triples_invalidate(name);
         state.collections.remove(name);
         state.keys.remove(name);

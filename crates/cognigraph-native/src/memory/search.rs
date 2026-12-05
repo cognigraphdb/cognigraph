@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::text_index::TextIndex;
 
+use super::NativeState;
 use super::helpers::{collection, confidence, cosine_from_values, full_vertex_doc, next_vertex};
 use super::{NativeBackend, QuantizedEntry, VectorMode, quantize};
 
@@ -278,7 +279,7 @@ impl NativeBackend {
                 if collection(&state, collection_name)?.is_empty() {
                     return Ok(Vec::new());
                 }
-                self.text_version(collection_name)?
+                self.text_version(&state, collection_name)?
             };
             let index = self.current_text_index(
                 &cache_key,
@@ -300,7 +301,7 @@ impl NativeBackend {
                 },
             )?;
             let state = self.read_state()?;
-            if self.text_version(collection_name)? == version {
+            if self.text_version(&state, collection_name)? == version {
                 return text_hits(&index, collection(&state, collection_name)?, query, limit);
             }
         }
@@ -312,7 +313,7 @@ impl NativeBackend {
             if docs.is_empty() {
                 return Ok(Vec::new());
             }
-            let version = self.text_version(collection_name)?;
+            let version = self.text_version(&state, collection_name)?;
             let index = match self.cached_text_index(&cache_key, &version)? {
                 Some(index) => index,
                 None => {
@@ -340,15 +341,25 @@ impl NativeBackend {
 
 impl NativeBackend {
     /// The stamp text indexes of `collection` are built for: the
-    /// collection's last committed revision in a persistent store (unique
+    /// collection's last published revision in a persistent store (unique
     /// across divergent backup restores, and saved with the index for warm
-    /// starts), otherwise its process-local write stamp. Read it under the
-    /// state read lock when it must match the data.
-    pub(super) fn text_version(&self, collection_name: &str) -> Result<String> {
-        Ok(match &self.store {
-            Some(store) => store.collection_revision(collection_name)?.to_string(),
-            None => self.collection_version(collection_name).to_string(),
-        })
+    /// starts), otherwise its process-local write stamp. Taken from the
+    /// state, not the store: a commit is durable before its memory change is
+    /// published, and an index built from memory must carry the revision of
+    /// the memory it read.
+    pub(super) fn text_version(
+        &self,
+        state: &NativeState,
+        collection_name: &str,
+    ) -> Result<String> {
+        if self.store.is_none() {
+            return Ok(self.collection_version(collection_name).to_string());
+        }
+        state
+            .published
+            .collection_revision(collection_name)
+            .map(|revision| revision.to_string())
+            .ok_or_else(|| CogniGraphError::BackendError("no published store revision".into()))
     }
 }
 

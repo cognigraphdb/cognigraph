@@ -24,20 +24,30 @@ loaded through a bytes-bounded LRU, vectors use the mmap sidecar, and BM25 uses
 generation-stamped Tantivy directories. Both modes implement the same
 `GraphBackend` contract.
 
-Paged point reads validate the resident key/catalog state and hold its read
-lock through any redb fetch and cache fill. Writes hold the exclusive lock
-through durable commit and cache/sidecar publication. Collection drop clears
-its cached documents and loaded sidecar before releasing that lock, preventing
-stale fills and reads across drop/recreate. Cold vector-sidecar builds use
-the same state boundary and serialize publication.
+Writers are serialized by a writer mutex held from validation to
+publication. A write validates against memory under the exclusive state lock,
+releases that lock for the durable commit, then takes it back to publish: the
+memory change, the collection stamps, the published store identity (generation
+and revisions) and cache/sidecar updates all change together. Readers keep the
+previously published state during the commit instead of waiting for it, and
+never see a write before it is durable. Paged point reads validate the
+resident key/catalog state and hold the read lock through any redb fetch and
+cache fill, so a fill that read the store before a publication finishes before
+that publication replaces it. Collection drop clears its cached documents and
+loaded sidecar at publication, preventing stale fills and reads across
+drop/recreate. Cold vector-sidecar builds hold the read lock from their
+generation check to their publication. Derived structures (text indexes,
+vector sidecars) compare against the published identity, never the store's
+own, because the store moves at commit and memory only at publication.
 
 Why this shape first:
 
 - The `GraphBackend` contract and shared conformance/corpus tests keep passing
   unchanged; persistence is an additive property, not a rewrite.
 - Correctness is easy to reason about: one write transaction per backend
-  operation, committed under the same write lock that guards memory, so disk
-  and memory can never reorder relative to each other.
+  operation, writers serialized from validation to publication, and memory
+  published only after its commit, so disk and memory never reorder relative
+  to each other.
 - redb is a pure-Rust embedded library (MIT/Apache, pinned) — a dependency in
   a different risk class from a third-party database server.
 
@@ -76,7 +86,8 @@ Notes:
   Version 2 files upgrade additively; the metadata-only upgrade path
   re-stamps the identity UUIDs once.
 - Durability: redb's default commit durability (fsync per commit). One
-  backend write operation = one transaction.
+  backend write operation = one transaction. A create in an existing
+  collection does not rewrite its catalog row.
 - Every successful mutation updates `data_revision` in that same transaction.
   Failed mutations leave it unchanged. Unlike a numeric generation, this UUID
   does not repeat when a backup is restored and different writes follow.
@@ -92,7 +103,7 @@ Notes:
 
 ### Collection ensure idempotency
 
-`ensure_collection` checks the catalog under the same exclusive state lock as
+`ensure_collection` checks the catalog in the same write session as
 creation. An existing collection is a true no-op: its original type, documents,
 process write version, durable generation, and revision are preserved. As
 before, requesting a different type does not convert an existing collection.
@@ -206,12 +217,13 @@ builds; a warm open is not one.
 
 ### Derived index stamps and builds
 
-Every write stamps the collections it names, in the write path and under the
-exclusive state lock, with a fresh value of a process-wide counter. The
+Every write stamps the collections it names, when it publishes (after its
+commit, under the exclusive state lock), with a fresh value of a process-wide
+counter. The
 in-memory derived indexes (the quantized vector index of embedded mode and the
 adjacency index of an edge collection, in both storage modes) and in-memory
 text indexes are current while their stamp equals their collection's stamp;
-persistent text indexes use the collection's committed revision instead. A
+persistent text indexes use the collection's published revision instead. A
 write to one collection therefore leaves every other collection's indexes in
 place.
 

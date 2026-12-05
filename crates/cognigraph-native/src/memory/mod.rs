@@ -4,6 +4,8 @@ mod bulk;
 #[cfg(test)]
 mod collection_tests;
 #[cfg(test)]
+mod commit_tests;
+#[cfg(test)]
 mod derivative_tests;
 mod derived;
 mod documents;
@@ -58,9 +60,14 @@ pub enum StorageMode {
 
 #[derive(Default)]
 pub struct NativeBackend {
-    /// Commit/publication boundary: writers hold this through derivative
-    /// updates; paged point reads hold it through catalog checks and fills.
-    /// Lock order is state, then document cache / derivative locks.
+    /// Serializes writers from validation through publication. A writer
+    /// commits to storage holding only this, so readers are not blocked for
+    /// the length of a commit. Lock order is writer, then state.
+    writer: std::sync::Mutex<()>,
+    /// Publication boundary: writers take it exclusively to apply an already
+    /// committed change to memory and derivative state; paged point reads
+    /// hold it through catalog checks and fills. Lock order is state, then
+    /// document cache / derivative locks.
     state: RwLock<NativeState>,
     store: Option<RedbStore>,
     vector_mode: VectorMode,
@@ -97,6 +104,12 @@ pub struct NativeBackend {
     doc_cache: Option<std::sync::Mutex<DocCache>>,
     #[cfg(test)]
     paged_pause: std::sync::Mutex<Option<paged_tests::Pause>>,
+    /// Tests: make the next storage commit fail before it writes anything.
+    #[cfg(test)]
+    fail_next_commit: std::sync::atomic::AtomicBool,
+    /// Tests: whether the last commit wrote a collection catalog row.
+    #[cfg(test)]
+    last_commit_wrote_catalog: std::sync::atomic::AtomicBool,
 }
 
 /// (from, to, relation_type) → edge key for one edge collection.
@@ -150,6 +163,77 @@ struct NativeState {
     indexes: crate::storage_indexes::IndexDefs,
     /// Unique index entries mirrored from redb: collection -> index -> value key -> doc key.
     unique: crate::storage_indexes::UniqueEntries,
+    /// The store identity of the last published commit. Readers compare
+    /// derived structures against this, never against the store directly,
+    /// because a commit becomes durable before its memory change is
+    /// published.
+    published: Published,
+}
+
+/// Store identity as of the last publication (persistent backends only).
+#[derive(Debug, Default)]
+struct Published {
+    generation: u32,
+    revision: Option<uuid::Uuid>,
+    collections: HashMap<String, uuid::Uuid>,
+}
+
+impl Published {
+    fn load(store: &RedbStore, names: impl Iterator<Item = String>) -> Result<Self> {
+        let mut collections = HashMap::new();
+        for name in names {
+            let revision = store.collection_revision(&name)?;
+            collections.insert(name, revision);
+        }
+        Ok(Self {
+            generation: store.data_generation()?,
+            revision: Some(store.data_revision()?),
+            collections,
+        })
+    }
+
+    fn record(&mut self, ops: &[StoreOp<'_>], committed: crate::storage::Committed) {
+        self.generation = committed.generation;
+        self.revision = Some(committed.revision);
+        for op in ops {
+            if matches!(op, StoreOp::DropCollection { .. }) {
+                self.collections.remove(op.collection());
+            } else {
+                self.collections
+                    .insert(op.collection().to_string(), committed.revision);
+            }
+        }
+    }
+
+    /// Mirrors `RedbStore::collection_revision`: the store-wide revision for
+    /// a collection without its own.
+    fn collection_revision(&self, collection: &str) -> Option<uuid::Uuid> {
+        self.collections.get(collection).copied().or(self.revision)
+    }
+}
+
+/// The exclusive write session: the writer mutex for its whole length and
+/// the state write lock except while `persist` commits.
+struct StateWriter<'a> {
+    _writer: std::sync::MutexGuard<'a, ()>,
+    state: Option<std::sync::RwLockWriteGuard<'a, NativeState>>,
+}
+
+impl std::ops::Deref for StateWriter<'_> {
+    type Target = NativeState;
+    fn deref(&self) -> &NativeState {
+        self.state
+            .as_ref()
+            .expect("state lock held outside a commit")
+    }
+}
+
+impl std::ops::DerefMut for StateWriter<'_> {
+    fn deref_mut(&mut self) -> &mut NativeState {
+        self.state
+            .as_mut()
+            .expect("state lock held outside a commit")
+    }
 }
 
 impl NativeBackend {
@@ -204,19 +288,26 @@ impl NativeBackend {
             }
             (collections, HashMap::new(), collection_types)
         };
+        let published = Published::load(&store, collection_types.keys().cloned())?;
         Ok(Self {
+            writer: Default::default(),
             state: RwLock::new(NativeState {
                 collections,
                 keys,
                 collection_types,
                 indexes,
                 unique,
+                published,
             }),
             storage_mode,
             doc_cache: (storage_mode == StorageMode::Paged)
                 .then(|| std::sync::Mutex::new(DocCache::new(cache_bytes))),
             #[cfg(test)]
             paged_pause: Default::default(),
+            #[cfg(test)]
+            fail_next_commit: Default::default(),
+            #[cfg(test)]
+            last_commit_wrote_catalog: Default::default(),
             store: Some(store),
             vector_mode,
             db_path: Some(path.as_ref().to_path_buf()),
@@ -361,7 +452,7 @@ impl NativeBackend {
                     doc,
                 }];
                 ops.extend(indexes::ops(name, key, &removed, &added));
-                self.persist(&ops)?;
+                self.persist(&mut state, &ops)?;
                 indexes::apply(&mut state, name, key, &removed, &added);
                 if self.paged() {
                     state
@@ -495,10 +586,14 @@ impl NativeBackend {
     }
 
     /// Write-through: commit to durable storage (when present) before the
-    /// caller mutates memory. Called on every write path, under the state
-    /// write lock, so it also stamps the written collections and with that
-    /// invalidates their derived indexes.
-    fn persist(&self, ops: &[StoreOp<'_>]) -> Result<()> {
+    /// caller mutates memory. Every write path calls it once, inside its
+    /// write session. The state lock is released for the commit itself, so
+    /// readers keep the published state meanwhile; the writer mutex keeps
+    /// other writers out, so the state the caller validated is unchanged when
+    /// the lock is taken back. Stamps and the published store identity change
+    /// only after a successful commit, under the lock, together with the
+    /// caller's memory change. A failed commit leaves all of them untouched.
+    fn persist<'a>(&'a self, session: &mut StateWriter<'a>, ops: &[StoreOp<'_>]) -> Result<()> {
         // Every write path ends here, with or without a store behind it, so
         // this is where a document that could not be read back is refused.
         // Nothing has been committed or counted yet.
@@ -512,11 +607,46 @@ impl NativeBackend {
                 crate::storage::check_document_depth(collection, key, doc)?;
             }
         }
+        let Some(store) = &self.store else {
+            self.record_collection_writes(ops);
+            return Ok(());
+        };
+        session.state = None;
+        let committed = self.commit(store, ops);
+        session.state =
+            Some(self.state.write().map_err(|_| {
+                CogniGraphError::BackendError("native backend lock poisoned".into())
+            })?);
+        let committed = committed?;
         self.record_collection_writes(ops);
-        match &self.store {
-            Some(store) => store.apply(ops),
-            None => Ok(()),
+        session.published.record(ops, committed);
+        Ok(())
+    }
+
+    /// The storage commit, run without the state lock.
+    fn commit(&self, store: &RedbStore, ops: &[StoreOp<'_>]) -> Result<crate::storage::Committed> {
+        #[cfg(test)]
+        {
+            self.pause_paged_test(paged_tests::PausePoint::Commit);
+            if self
+                .fail_next_commit
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(CogniGraphError::BackendError(
+                    "injected commit failure".into(),
+                ));
+            }
         }
+        let committed = store.apply(ops)?;
+        #[cfg(test)]
+        {
+            self.last_commit_wrote_catalog.store(
+                committed.catalog_rows > 0,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            self.pause_paged_test(paged_tests::PausePoint::Committed);
+        }
+        Ok(committed)
     }
 
     fn read_state(&self) -> Result<std::sync::RwLockReadGuard<'_, NativeState>> {
@@ -525,9 +655,14 @@ impl NativeBackend {
             .map_err(|_| CogniGraphError::BackendError("native backend lock poisoned".into()))
     }
 
-    fn write_state(&self) -> Result<std::sync::RwLockWriteGuard<'_, NativeState>> {
-        self.state
-            .write()
-            .map_err(|_| CogniGraphError::BackendError("native backend lock poisoned".into()))
+    /// Open a write session: the writer mutex, then the state write lock.
+    fn write_state(&self) -> Result<StateWriter<'_>> {
+        let poisoned = || CogniGraphError::BackendError("native backend lock poisoned".into());
+        let writer = self.writer.lock().map_err(|_| poisoned())?;
+        let state = self.state.write().map_err(|_| poisoned())?;
+        Ok(StateWriter {
+            _writer: writer,
+            state: Some(state),
+        })
     }
 }

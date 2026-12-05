@@ -41,3 +41,7 @@ harness = false
 [[bench]]
 name = "paged_cache"
 harness = false
+
+[[bench]]
+name = "write_contention"
+harness = false

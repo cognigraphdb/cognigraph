@@ -49,7 +49,7 @@ impl NativeBackend {
                 },
             ];
             ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
-            self.persist(&ops)?;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection, &key, &indexes::NONE, &added);
             state
                 .collection_types
@@ -94,7 +94,7 @@ impl NativeBackend {
             },
         ];
         ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection, &key, &indexes::NONE, &added);
         collection_mut(&mut state, collection, CollectionType::Document)
             .insert(key.clone(), self.strip_embedding_if_sidecar(doc.clone()));
@@ -154,7 +154,7 @@ impl NativeBackend {
                 doc: &updated,
             }];
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
-            self.persist(&ops)?;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
             let stored = self.strip_embedding_if_sidecar(updated.clone());
             self.cache_put(collection_name, key, &stored);
@@ -194,7 +194,7 @@ impl NativeBackend {
             doc: &updated,
         }];
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
         let stored = self.strip_embedding_if_sidecar(updated.clone());
         state
@@ -214,7 +214,7 @@ impl NativeBackend {
         doc: Value,
     ) -> Result<Value> {
         if self.paged() {
-            let state = self.write_state()?;
+            let mut state = self.write_state()?;
             let Some(keys) = state.keys.get(collection_name) else {
                 return Err(CogniGraphError::CollectionNotFound(
                     collection_name.to_string(),
@@ -239,8 +239,7 @@ impl NativeBackend {
                 doc: &doc,
             }];
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
-            self.persist(&ops)?;
-            let mut state = state;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
             let stored = self.strip_embedding_if_sidecar(doc.clone());
             self.cache_put(collection_name, key, &stored);
@@ -274,7 +273,7 @@ impl NativeBackend {
             doc: &doc,
         }];
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
         let stored = self.strip_embedding_if_sidecar(doc.clone());
         state
@@ -306,7 +305,7 @@ impl NativeBackend {
                 key,
             }];
             ops.extend(indexes::ops(collection_name, key, &removed, &indexes::NONE));
-            self.persist(&ops)?;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &indexes::NONE);
             state
                 .keys
@@ -336,7 +335,7 @@ impl NativeBackend {
             key,
         }];
         ops.extend(indexes::ops(collection_name, key, &freed, &indexes::NONE));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &freed, &indexes::NONE);
         let removed = state
             .collections
