@@ -164,8 +164,8 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    upsert_edge so ingest loops keep it warm (see benchmarks.md). O(1)
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
-   adjacency index** (derivative stamped per edge collection; traversal is
-   O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
+   adjacency index** (derivative stamped per edge collection; traversal,
+   `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
    where they become load-bearing.
 2. **redb-primary reads — delivered** (`COGNIGRAPH_STORAGE_MODE=paged`):
    RAM holds key sets + a bytes-bounded LRU cache; documents page in from
@@ -222,3 +222,11 @@ the lock again and uses the index only if its collection's stamp has not moved;
 after three builds overtaken by writes to the same collection it builds and
 searches under one hold of the lock, so it always finishes. Lock order is
 build gate, then state lock.
+
+`get_edges` reads the adjacency index of its edge collection: it takes the
+edge keys listed for the vertex on the asked side (both sides for `any`, a
+self-loop once), reads those edges in key order and keeps each one whose stored
+`_from` or `_to` still names the vertex. Its cost follows the vertex's degree,
+not the collection's size. In paged mode the edges are read like any other
+document, through the document cache, so an `embedding` field on an edge is
+left out as it is from `get_document`.

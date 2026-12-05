@@ -8,6 +8,8 @@ mod derivative_tests;
 mod derived;
 mod documents;
 mod edges;
+#[cfg(test)]
+mod edges_tests;
 mod helpers;
 mod indexes;
 mod paged;

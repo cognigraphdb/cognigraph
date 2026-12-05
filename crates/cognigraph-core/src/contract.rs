@@ -19,6 +19,9 @@ use crate::types::{
 mod traversal;
 pub use traversal::traversal_confidence_contract;
 
+mod edge_lookup;
+pub use edge_lookup::edge_lookup_contract;
+
 mod no_access;
 #[doc(hidden)]
 pub use no_access::NoAccessBackend;
@@ -832,6 +835,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     create_conflict_contract(backend, prefix).await;
     missing_collection_update_contract(backend, prefix).await;
     edges_and_traversal_contract(backend, prefix).await;
+    edge_lookup_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
     filtered_scan_contract(backend, prefix).await;

@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.87 - 2026-12-05
+
+- Native graph performance: looking up the edges of one vertex read the whole edge collection on every call; it now uses the adjacency index that traversal already keeps, so its cost follows the vertex's number of edges. Evaluation, side views, the relationships endpoint and the Lua binding all use this lookup. Results and their order are unchanged; in paged mode an `embedding` field on an edge is now left out, as it already is when the edge is read as a document.
+- Graph-augmented search ranks its candidate edges with each edge's ranking key computed once instead of on every comparison; the selected edges are unchanged.
+
 ## v2.7.86 - 2026-12-05
 
 - Native search performance: a write to any collection used to invalidate the quantized vector, adjacency and text indexes of every collection, and the next search rebuilt them while writes waited. Indexes are now stamped per collection, so writes to one collection leave the others' indexes in place, and a saved text index stays valid across a restart while only other collections were written.
