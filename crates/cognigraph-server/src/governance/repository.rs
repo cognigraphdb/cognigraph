@@ -67,8 +67,9 @@ impl PromotionManager {
                 .ensure_collection(collection, CollectionType::Document)
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("governance repository initialization failed: {error}"),
                 );
                 return Err(error);

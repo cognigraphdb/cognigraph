@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.83 - 2026-12-05
+
+- Enterprise promotions: a single failed store read while a head was reconciled (including on `GET /api/promotions/current/...`) or while promotion status was computed blocked every promotion, governance and ingest mutation for the tenant until `POST /api/admin/promotions/recover`. A failed store read or write is now returned to the caller without blocking; only a stored record that fails validation does.
+- When a committed promotion or rollback cannot write its head, replaying the same request or an applied `POST /api/admin/promotions/reconcile` for that target now also lifts the mutation block it set, as the error text says. The text also names recovery for a block with another cause.
+
 ## v2.7.82 - 2026-12-05
 
 - Enterprise jobs: when a worker error or panic could not be recorded because the store refused the write, the job stayed `Running` with its concurrency slot held until a restart. The failure write is now retried, a write that still fails is logged as an error, and `/api/admin/jobs/status` counts such jobs as `stranded_jobs`.

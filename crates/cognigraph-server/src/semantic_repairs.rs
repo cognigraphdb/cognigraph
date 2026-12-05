@@ -197,8 +197,9 @@ impl PromotionManager {
                 .ensure_collection(collection, CollectionType::Document)
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("semantic repair repository initialization failed: {error}"),
                 );
                 return Err(error);
@@ -923,7 +924,7 @@ impl PromotionManager {
     ) -> Result<(), CogniGraphError> {
         self.validate_semantic_repair_revision_record(record, tenant, incarnation)
             .await
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(crate) fn validate_semantic_repair_revision_record_against(
@@ -1072,7 +1073,7 @@ impl PromotionManager {
     ) -> Result<(), CogniGraphError> {
         self.validate_semantic_repair_review_record(record, tenant, incarnation)
             .await
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(crate) fn validate_semantic_repair_review_record_against(

@@ -42,7 +42,7 @@ impl PromotionManager {
         for value in rows {
             let Some(key) = value.get("_key").and_then(Value::as_str) else {
                 let error = conflict("governance record is missing `_key`");
-                self.record_error(tenant, error.to_string());
+                self.record_integrity_error(tenant, &error);
                 return Err(error);
             };
             let key = key.to_string();
@@ -51,7 +51,7 @@ impl PromotionManager {
             }
             after.clone_from(&key);
             let record: T = deserialize_stored(value)
-                .inspect_err(|error| self.record_error(tenant, error.to_string()))?;
+                .inspect_err(|error| self.record_integrity_error(tenant, error))?;
             keys.push(key);
             records.push(record);
             if records.len() > limit {

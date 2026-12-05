@@ -305,10 +305,14 @@ impl PromotionManager {
             .await
         {
             let committed = conflict(format!(
-                "rollback decision {} committed but its head projection failed: {error}; replay the same idempotent request or run reconciliation",
+                "rollback decision {} committed but its head projection failed: {error}; replay the same idempotent request or reconcile the target to write the head, which also lifts this block; if promotion mutations stay blocked, run POST /api/admin/promotions/recover",
                 decision.id
             ));
-            self.record_error(tenant, committed.to_string());
+            self.record_head_projection_failure(
+                tenant,
+                head_key(tenant, incarnation, &decision.target)?,
+                committed.to_string(),
+            );
             return Err(committed);
         }
         Ok(PromotionMutation {

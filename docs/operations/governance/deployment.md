@@ -398,10 +398,18 @@ Promotion promote/rollback writes its decision first, then its head; startup,
 reads, idempotent replay, and Admin reconciliation repair a missing or stale
 promotion head from the contiguous decision chain. M26 deployment commits its
 target projection, immutable decision, and derived deployment head in one
-Native transaction. A malformed or forked authoritative chain latches tenant
-promotion health. New evidence, promote/reject, and rollback mutations are then fenced;
-an exact idempotent replay remains available so it can repair a committed
-decision's head. `POST /api/admin/promotions/recover` fully validates tenant
+Native transaction. A stored record that is read and fails validation (a
+malformed or forked authoritative chain, tampered evidence, a job record that
+contradicts itself) latches tenant promotion health. A store read or write
+that fails is returned to the caller and does not latch: it says nothing about
+the records, and a lasting store fault fails the next read the same way. While
+the latch is set, new evidence, promote/reject, rollback, governance and
+Semantic Repair writes, and construct ingest are fenced; an exact idempotent
+replay remains available. A committed decision whose head could not be
+written also latches. An exact idempotent replay of that request, or an
+applied (not dry-run) Admin reconcile of the same target, writes the head and
+lifts that latch, unless another failure has latched the tenant since; the
+error text names both steps and recovery. `POST /api/admin/promotions/recover` fully validates tenant
 authority including registrations, prospective revocations, policies,
 approvals, artifact attestations, v2/v3/v4/v5/v6 context bindings, artifact,
 M21 consumption, M22 derivation, and M23 preparation receipts/authority digests,

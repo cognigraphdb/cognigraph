@@ -112,7 +112,7 @@ impl PromotionManager {
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
         self.validate_key_record(record, tenant, incarnation)
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_revocation_record(
@@ -192,6 +192,6 @@ impl PromotionManager {
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
         self.validate_revocation_record(record, tenant, incarnation)
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 }

@@ -5,10 +5,58 @@ use super::*;
 /// Delegates every operation to a real backend, except for one explicitly
 /// armed `execute_batch` call. This keeps the lifecycle fixture on the
 /// production atomic path while proving a backend error cannot expose a
-/// partial M26 graph, decision, or head.
+/// partial M26 graph, decision, or head. `faults` arms one failed document
+/// read or write on a named collection, as a store error would report it.
 pub(super) struct FailNextBatchBackend {
     pub(super) inner: Arc<dyn GraphBackend>,
     pub(super) fail_next_batch: Arc<AtomicBool>,
+    pub(super) faults: Arc<StoreFaults>,
+}
+
+#[derive(Default)]
+pub(super) struct StoreFaults {
+    next_read: std::sync::Mutex<Option<String>>,
+    next_write: std::sync::Mutex<Option<String>>,
+}
+
+impl StoreFaults {
+    /// Fail the next `get_document` on `collection`.
+    pub(super) fn fail_next_read(&self, collection: &str) {
+        *self.next_read.lock().unwrap() = Some(collection.into());
+    }
+
+    /// Fail the next `create_document` or `replace_document` on `collection`.
+    pub(super) fn fail_next_write(&self, collection: &str) {
+        *self.next_write.lock().unwrap() = Some(collection.into());
+    }
+
+    fn take(slot: &std::sync::Mutex<Option<String>>, collection: &str) -> bool {
+        let mut armed = slot.lock().unwrap();
+        if armed.as_deref() == Some(collection) {
+            *armed = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn read(&self, collection: &str) -> BackendResult<()> {
+        if Self::take(&self.next_read, collection) {
+            return Err(CogniGraphError::BackendError(format!(
+                "injected store read failure on `{collection}`"
+            )));
+        }
+        Ok(())
+    }
+
+    fn write(&self, collection: &str) -> BackendResult<()> {
+        if Self::take(&self.next_write, collection) {
+            return Err(CogniGraphError::BackendError(format!(
+                "injected store write failure on `{collection}`"
+            )));
+        }
+        Ok(())
+    }
 }
 #[async_trait]
 impl GraphBackend for FailNextBatchBackend {
@@ -29,10 +77,12 @@ impl GraphBackend for FailNextBatchBackend {
     }
 
     async fn create_document(&self, collection: &str, doc: Value) -> BackendResult<DocumentId> {
+        self.faults.write(collection)?;
         self.inner.create_document(collection, doc).await
     }
 
     async fn get_document(&self, collection: &str, key: &str) -> BackendResult<Option<Value>> {
+        self.faults.read(collection)?;
         self.inner.get_document(collection, key).await
     }
 
@@ -51,6 +101,7 @@ impl GraphBackend for FailNextBatchBackend {
         key: &str,
         doc: Value,
     ) -> BackendResult<Value> {
+        self.faults.write(collection)?;
         self.inner.replace_document(collection, key, doc).await
     }
 

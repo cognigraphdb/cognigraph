@@ -83,7 +83,7 @@ impl PromotionManager {
                 .remove(crate::materialized_repairs::SEMANTIC_REPAIR_DEPLOYMENT_HEADS_COLLECTION);
         }
         if let Err(error) = self.backend.import_snapshot(&sanitized).await {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
 
@@ -150,7 +150,7 @@ impl PromotionManager {
         }
         .await;
         if let Err(error) = &post_import {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, error);
         }
         post_import
     }

@@ -10,7 +10,7 @@ impl PromotionManager {
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
         self.validate_evidence(record, tenant, incarnation)
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_stored_decision(
@@ -20,7 +20,7 @@ impl PromotionManager {
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
         self.validate_decision(record, tenant, incarnation)
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) async fn get_evidence_locked(
@@ -53,7 +53,7 @@ impl PromotionManager {
         };
         if !valid_head(&record, tenant, incarnation, target, &key)? {
             let error = conflict("promotion head projection is malformed");
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
         Ok(Some(record))

@@ -48,8 +48,9 @@ impl PromotionManager {
                 .ensure_collection(collection, CollectionType::Document)
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("M26 materialization repository initialization failed: {error}"),
                 );
                 return Err(error);
@@ -73,8 +74,9 @@ impl PromotionManager {
             )
             .await
         {
-            self.record_error(
+            self.record_integrity_failure(
                 tenant,
+                &error,
                 format!("M26 materialization repository index initialization failed: {error}"),
             );
             return Err(error);
@@ -109,8 +111,9 @@ impl PromotionManager {
         ];
         for (collection, kind) in expected {
             if let Err(error) = self.backend.ensure_collection(collection, kind).await {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("M26 target collection initialization failed: {error}"),
                 );
                 return Err(error);
@@ -131,8 +134,9 @@ impl PromotionManager {
                 )
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("M26 target index initialization failed: {error}"),
                 );
                 return Err(error);

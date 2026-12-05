@@ -6085,8 +6085,11 @@ paths:
         Rebuilds the repairable head strictly from the immutable attributed
         decision chain. It never chooses a winner by timestamp and fails closed
         on forks, cycles, missing predecessors, or divergent generations.
-        Authentication remains mandatory and fails closed when server-wide
-        auth is disabled.
+        An applied (not dry-run) reconcile lifts the tenant mutation fence
+        when that fence was set by this target's failed head write after a
+        committed decision. A store read or write that fails is returned
+        without fencing the tenant. Authentication remains mandatory and fails
+        closed when server-wide auth is disabled.
       requestBody:
         required: true
         content:
