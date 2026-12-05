@@ -14,6 +14,8 @@ mod edges;
 mod edges_tests;
 mod helpers;
 mod indexes;
+#[cfg(test)]
+mod lookup_tests;
 mod paged;
 #[cfg(test)]
 mod paged_tests;
@@ -110,6 +112,9 @@ pub struct NativeBackend {
     /// Tests: whether the last commit wrote a collection catalog row.
     #[cfg(test)]
     last_commit_wrote_catalog: std::sync::atomic::AtomicBool,
+    /// Tests: filtered listings answered by scanning the collection.
+    #[cfg(test)]
+    filtered_scans: AtomicU64,
 }
 
 /// (from, to, relation_type) → edge key for one edge collection.
@@ -308,6 +313,8 @@ impl NativeBackend {
             fail_next_commit: Default::default(),
             #[cfg(test)]
             last_commit_wrote_catalog: Default::default(),
+            #[cfg(test)]
+            filtered_scans: Default::default(),
             store: Some(store),
             vector_mode,
             db_path: Some(path.as_ref().to_path_buf()),

@@ -46,6 +46,8 @@ export interface IndexDescription {
   unique: boolean;
   sparse: boolean;
   name: string | null;
+  /** Listings only: whether equality filters on the field read this index instead of scanning. */
+  used_for_reads?: boolean;
 }
 
 export interface LoginResult {

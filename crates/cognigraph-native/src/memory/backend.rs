@@ -266,6 +266,18 @@ impl GraphBackend for NativeBackend {
         self.drop_index_impl(collection, name)
     }
 
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        let state = self.read_state()?;
+        Ok(super::indexes::equality_index(
+            &state, collection, path, value,
+        ))
+    }
+
     async fn drop_collection(&self, name: &str) -> Result<()> {
         let mut state = self.write_state()?;
         self.persist(&mut state, &[StoreOp::DropCollection { name }])?;

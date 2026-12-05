@@ -45,3 +45,7 @@ harness = false
 [[bench]]
 name = "write_contention"
 harness = false
+
+[[bench]]
+name = "equality_lookup"
+harness = false

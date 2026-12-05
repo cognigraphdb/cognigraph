@@ -562,6 +562,19 @@ impl GraphBackend for GuardedBackend {
         self.inner.list_indexes(collection).await
     }
 
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&serde_json::Value>,
+    ) -> Result<Option<String>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.equality_index(collection, path, value).await
+    }
+
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
         deny_public_collection_mutation(collection)?;
         self.inner.drop_index(collection, name).await

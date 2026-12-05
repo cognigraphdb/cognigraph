@@ -939,8 +939,14 @@ returns a single row:
 `collection_scan`, `var_ref`, `expression`, `vector_search`, `traversal`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
-Both executors return the identical document. `EXPLAIN` and `ANALYZE` are
-reserved words.
+Both executors return the identical document, except that a storage
+backend adds `lookup` to a `collection_scan` whose pushed equality it reads
+from an index instead of scanning:
+`"lookup": {"index": "email_unique", "field": "email"}`, or
+`{"index": "primary", "field": "_key"}` for the primary key (see
+[index lookups](#pushdown-collection-scans)). Plain `EXPLAIN` decides it
+from the path, without the bind value; `EXPLAIN ANALYZE` decides it for the
+bound value. `EXPLAIN` and `ANALYZE` are reserved words.
 
 ### EXPLAIN ANALYZE
 
@@ -999,6 +1005,16 @@ The executor delegates work to the backend when semantics allow:
   missing paths read null); the engine re-applies filters after the fetch
   as a correctness belt. Anything else (OR, functions, LET references)
   stays in-engine as a residual filter.
+- **Index lookups** — a pushed `var._key == value` reads that one
+  document, and a pushed `var.field == value` on a single-field unique
+  index reads the documents the index names, instead of scanning; the
+  other pushed predicates are then checked on what was read, so results
+  are those of the scan. The value must be a string, a boolean or a number
+  of magnitude below 2^53 (stored integers and floats that equal it are
+  all found); `null`, arrays, objects and larger numbers scan. A path
+  segment that itself contains `.` names a literal key and never uses an
+  index. Compound unique constraints and non-unique declarations are not
+  used for reads. EXPLAIN reports the index as `lookup`.
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.

@@ -8,8 +8,10 @@
 
 use std::collections::HashMap;
 
-use cognigraph_core::{CogniGraphError, CollectionType, IndexDef, IndexType, Result};
-use serde_json::Value;
+use cognigraph_core::{
+    CogniGraphError, CollectionType, FieldPredicate, IndexDef, IndexType, PredicateOp, Result,
+};
+use serde_json::{Value, json};
 
 use crate::storage::StoreOp;
 
@@ -50,6 +52,111 @@ pub(super) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
         values.push(value);
     }
     serde_json::to_string(&values).ok()
+}
+
+/// The name `equality_index` reports for a `_key` lookup.
+pub(super) const PRIMARY: &str = "primary";
+
+/// 2^53: below it every integer has an exact double, so the numbers CGQL
+/// calls equal to a probe are a few known texts.
+const EXACT_INTEGERS: f64 = 9_007_199_254_740_992.0;
+
+/// Every value key a single-field index can store for a value CGQL
+/// equality calls equal to `value`, or `None` when they cannot be listed:
+/// null (absent fields read null), arrays and objects (compared element by
+/// element) and numbers at or beyond 2^53 (several integers share a double).
+fn equal_value_keys(value: &Value) -> Option<Vec<String>> {
+    let key = |v: Value| serde_json::to_string(&[v]).ok();
+    match value {
+        Value::String(_) | Value::Bool(_) => Some(vec![key(value.clone())?]),
+        Value::Number(number) => {
+            let x = number.as_f64()?;
+            if !x.is_finite() || x.abs() >= EXACT_INTEGERS {
+                return None;
+            }
+            let mut keys = vec![key(json!(x))?];
+            if x.fract() == 0.0 {
+                // Bounded above, so the cast is exact.
+                keys.push(key(json!(x as i64))?);
+                if x == 0.0 {
+                    keys.push(key(json!(-x))?);
+                }
+            }
+            Some(keys)
+        }
+        _ => None,
+    }
+}
+
+/// The single-field unique index whose field is `path`. A path segment
+/// containing `.` names a literal key, which an index field cannot.
+fn unique_index_on<'a>(
+    state: &'a NativeState,
+    collection: &str,
+    path: &[String],
+) -> Option<&'a IndexDef> {
+    if path.is_empty() || path.iter().any(|segment| segment.contains('.')) {
+        return None;
+    }
+    let field = path.join(".");
+    state
+        .indexes
+        .get(collection)?
+        .iter()
+        .find(|def| def.unique && def.fields.len() == 1 && def.fields[0] == field)
+}
+
+/// The index an equality on `path` reads, for `value` when it is known.
+pub(super) fn equality_index(
+    state: &NativeState,
+    collection: &str,
+    path: &[String],
+    value: Option<&Value>,
+) -> Option<String> {
+    if !state.collection_types.contains_key(collection) {
+        return None;
+    }
+    if path.len() == 1 && path[0] == "_key" {
+        return value
+            .is_none_or(Value::is_string)
+            .then(|| PRIMARY.to_string());
+    }
+    let def = unique_index_on(state, collection, path)?;
+    if let Some(value) = value {
+        equal_value_keys(value)?;
+    }
+    Some(index_name(def))
+}
+
+/// Keys of the documents that can satisfy `predicates`, read from the
+/// primary key or a unique index, in key order; `None` when no equality
+/// can be answered that way and the caller must scan. Candidates are not
+/// re-checked here.
+pub(super) fn equality_candidates(
+    state: &NativeState,
+    collection: &str,
+    predicates: &[FieldPredicate],
+) -> Option<Vec<String>> {
+    predicates
+        .iter()
+        .filter(|p| p.op == PredicateOp::Eq)
+        .find_map(|p| {
+            let name = equality_index(state, collection, &p.path, Some(&p.value))?;
+            if name == PRIMARY {
+                return Some(vec![p.value.as_str()?.to_string()]);
+            }
+            let entries = state
+                .unique
+                .get(collection)
+                .and_then(|per_index| per_index.get(&name));
+            let mut keys: Vec<String> = equal_value_keys(&p.value)?
+                .iter()
+                .filter_map(|vk| entries.and_then(|map| map.get(vk)).cloned())
+                .collect();
+            keys.sort();
+            keys.dedup();
+            Some(keys)
+        })
 }
 
 pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
