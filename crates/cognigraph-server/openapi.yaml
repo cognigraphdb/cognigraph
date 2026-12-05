@@ -4175,14 +4175,16 @@ paths:
       summary: Semantic seeds + multi-hop expansion + ranked graph facts
       description: |
         `graph_facts` in the response is the traversed edge set ranked for a
-        retrieval trace; accepted relation_rank_hint neurons in
-        `neurons_collection` reweight it (proposed/rejected are inert).
+        retrieval trace; accepted relation_rank_hint neurons in the managed
+        `neurons` collection reweight it (proposed/rejected are inert). Only
+        those neurons are read, and none when the trace is empty and no
+        warning applies.
         Strong cached responses keep `graph_facts` from cache-entry metadata.
         An above-floor weak match is only a weighted ranking signal: the route
         reruns fresh vector retrieval and live graph traversal and ignores the
         cached trace metadata. At or below the cache floor, retrieval is fresh.
         All cache paths require identical result parameters, including the
-        complete edge and neuron collection names and optional confidence.
+        complete edge collection name and optional confidence.
         Neuron-built facts live in the managed `facts` edge collection; the
         default `edge_collection` is the application-written
         `document_relations`. Enterprise responses computed in the request
@@ -4208,7 +4210,7 @@ paths:
                 min_confidence: { type: number, nullable: true }
                 path_decay: { type: number, default: 0.8 }
                 limit: { type: integer }
-                neurons_collection: { type: string, default: neurons }
+                neurons_collection: { type: string, default: neurons, description: 'Enterprise. Only "neurons" is accepted; any other name is refused with 400' }
                 graph_facts_limit: { type: integer, default: 12 }
                 include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:

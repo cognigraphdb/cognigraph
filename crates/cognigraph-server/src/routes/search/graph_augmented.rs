@@ -45,8 +45,10 @@ pub(super) struct GraphAugmentedRequest {
     min_confidence: Option<f64>,
     #[serde(default = "default_path_decay")]
     path_decay: f64,
-    /// Collection holding neuron documents (accepted `relation_rank_hint`
-    /// neurons reweight the graph-facts ranking; everything else is inert).
+    /// Kept for clients that send it: neurons live only in the managed
+    /// `neurons` collection, so any other name is refused. Accepted
+    /// `relation_rank_hint` neurons reweight the graph-facts ranking;
+    /// everything else is inert.
     #[cfg(feature = "enterprise")]
     #[serde(default = "default_neurons_collection")]
     neurons_collection: String,
@@ -80,9 +82,14 @@ fn default_max_depth() -> u32 {
 fn default_path_decay() -> f64 {
     0.8
 }
+/// The managed collection the neuron routes write; the only one rank
+/// boosts are read from.
+#[cfg(feature = "enterprise")]
+const NEURONS_COLLECTION: &str = "neurons";
+
 #[cfg(feature = "enterprise")]
 fn default_neurons_collection() -> String {
-    "neurons".into()
+    NEURONS_COLLECTION.into()
 }
 fn default_graph_facts_limit() -> usize {
     EdgeSelectOpts::default().limit
@@ -100,6 +107,14 @@ pub(super) async fn graph_augmented_search(
         super::MAX_GRAPH_FACTS_LIMIT,
     )?;
     cognigraph_core::check_traversal_depth(req.max_depth)?;
+    #[cfg(feature = "enterprise")]
+    if req.neurons_collection != NEURONS_COLLECTION {
+        return Err(cognigraph_core::CogniGraphError::ValidationError(format!(
+            "neurons_collection must be `{NEURONS_COLLECTION}`: neurons live only in the \
+             managed `{NEURONS_COLLECTION}` collection"
+        ))
+        .into());
+    }
     let embedder = require_embedder(&state)?;
     let cache = state.cache.as_deref();
     let result_generation = cache.map(cognigraph_cache::QueryCache::result_generation);
@@ -396,7 +411,9 @@ async fn merge_assisted_results(
 
 /// The ranked retrieval trace plus response warnings. Absent
 /// collection or malformed neuron documents mean "no boosts, no warning",
-/// never an error: ranking must not break search.
+/// never an error: ranking must not break search. Only accepted rank hints
+/// are read, and nothing is read when there is neither a trace to rank nor
+/// a warning to give.
 async fn ranked_graph_facts(
     state: &AppState,
     req: &GraphAugmentedRequest,
@@ -409,18 +426,12 @@ async fn ranked_graph_facts(
         (HashMap::new(), Vec::new())
     };
     #[cfg(feature = "enterprise")]
-    let (boosts, warnings) = {
-        let neurons: Vec<Neuron> = match state
-            .backend
-            .list_documents(&req.neurons_collection, None, None)
-            .await
-        {
-            Ok(docs) => docs
-                .into_iter()
-                .filter_map(|doc| serde_json::from_value(doc).ok())
-                .collect(),
-            Err(_) => Vec::new(),
-        };
+    let (boosts, warnings) = if fact_edges.is_empty()
+        && !super::graph_warnings::rank_hints_inert_on(&req.edge_collection)
+    {
+        (HashMap::new(), Vec::new())
+    } else {
+        let neurons = accepted_rank_hints(&*state.backend).await;
         let warnings =
             super::graph_warnings::inert_rank_hint_warning(&neurons, &req.edge_collection)
                 .into_iter()
@@ -446,9 +457,39 @@ async fn ranked_graph_facts(
     (facts, warnings)
 }
 
+/// The accepted `relation_rank_hint` neurons, read with a filter so the
+/// store hands back only those rows whatever else the collection holds.
+#[cfg(feature = "enterprise")]
+async fn accepted_rank_hints(backend: &dyn cognigraph_core::GraphBackend) -> Vec<Neuron> {
+    use cognigraph_core::{FieldPredicate, PredicateOp};
+    let equals = |field: &str, value: &str| FieldPredicate {
+        path: vec![field.to_string()],
+        op: PredicateOp::Eq,
+        value: serde_json::json!(value),
+    };
+    let predicates = [
+        equals("type", "relation_rank_hint"),
+        equals("status", "accepted"),
+    ];
+    match backend
+        .list_documents_filtered(NEURONS_COLLECTION, &predicates, None, None, None)
+        .await
+    {
+        Ok(docs) => docs
+            .into_iter()
+            .filter_map(|doc| serde_json::from_value(doc).ok())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 #[path = "graph_cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "graph_neuron_read_tests.rs"]
+mod neuron_read_tests;
 
 #[cfg(test)]
 #[path = "graph_augmented_tests.rs"]

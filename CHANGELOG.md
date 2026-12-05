@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.104 - 2026-12-05
+
+- Enterprise: graph-augmented search reads only accepted `relation_rank_hint` neurons to reweight its graph facts, and none when the trace is empty and no warning applies; before, it loaded the whole named collection on every uncached request. `neurons_collection` accepts only `"neurons"`, the one collection neurons live in; any other name is refused with 400.
+
 ## v2.7.103 - 2026-12-05
 
 - Security, Enterprise: `POST /api/construct/answer-eval` now needs write scope (`GraphWrite`), like the other routes that call the completion provider; a Viewer or ScriptRunner token gets 403. `/api/construct/evaluate` and `/api/construct/advise` stay at read scope.
