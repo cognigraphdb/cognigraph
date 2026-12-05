@@ -3,9 +3,9 @@
 //! (gates are opt-in per rule because global
 //! gating was rejected by measurement — it collapsed an honest kit's
 //! recall). For every rule the advisor grounds the corpus under each
-//! candidate gate — none, source, target, both — using `ground_chunk`
-//! itself, so the numbers come from the exact production gate semantics,
-//! never a reimplementation. No LLM, no writes; the author decides.
+//! candidate gate — none, source, target, both — through the same
+//! grounding plan `ground_chunk` uses, so the numbers come from the exact
+//! production gate semantics, never a reimplementation. No LLM, no writes; the author decides.
 //!
 //! Reading the numbers: a chunk that grounds ungated but not under a gate
 //! is a grounding whose licensing sentence does not name the endpoint —
@@ -19,7 +19,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 use crate::grounding::{
-    effective_config, effective_vetoes, ground_chunk, relation_semantics_signals, sentence_bounds,
+    GroundingPlan, GroundingRevision, PreparedText, effective_config, effective_vetoes,
+    relation_semantics_signals, sentence_bounds,
 };
 use crate::types::{Chunk, EndpointRef, Neuron, SpaceType};
 
@@ -138,17 +139,24 @@ pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> 
     }
     let mut per_fact: HashMap<String, PerFact> = HashMap::new();
 
+    // Each variant is compiled once and each chunk prepared once for all four.
+    let revision = GroundingRevision::default();
+    let plan_ungated = GroundingPlan::new(revision, &ungated, &vetoes);
+    let plan_source = GroundingPlan::new(revision, &gated_source, &vetoes);
+    let plan_target = GroundingPlan::new(revision, &gated_target, &vetoes);
+    let plan_both = GroundingPlan::new(revision, &gated_both, &vetoes);
     for chunk in chunks {
-        let grounded = ground_chunk(&chunk.id, &chunk.text, &ungated, &vetoes);
-        let with = |variant: &SpaceType| -> Vec<String> {
-            ground_chunk(&chunk.id, &chunk.text, variant, &vetoes)
+        let text = PreparedText::new(&chunk.text);
+        let grounded = plan_ungated.ground(&chunk.id, &text);
+        let with = |plan: &GroundingPlan| -> Vec<String> {
+            plan.ground(&chunk.id, &text)
                 .into_iter()
                 .map(|g| fact_line(&g.fact))
                 .collect()
         };
-        let source_facts = with(&gated_source);
-        let target_facts = with(&gated_target);
-        let both_facts = with(&gated_both);
+        let source_facts = with(&plan_source);
+        let target_facts = with(&plan_target);
+        let both_facts = with(&plan_both);
 
         for g in grounded {
             let fact = fact_line(&g.fact);

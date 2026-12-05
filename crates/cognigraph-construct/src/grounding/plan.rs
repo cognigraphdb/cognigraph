@@ -1,0 +1,267 @@
+//! Grounding state derived once and reused: a chunk folded and
+//! negation-indexed once for every phrase checked against it, and a space
+//! type's triggers, vetoes, gate surfaces and template expansions folded once
+//! for every chunk grounded under it.
+
+use std::cell::{OnceCell, RefCell};
+
+use super::*;
+
+/// A chunk's text folded to lower case once, with its clause-negation index
+/// (per [`GroundingRevision`]) and sentence ranges built on first use. Check
+/// any number of phrases, rules and gate variants against one of these.
+pub struct PreparedText<'t> {
+    text: &'t str,
+    folded: String,
+    negated: [OnceCell<Vec<bool>>; 2],
+    sentences: OnceCell<Vec<(usize, usize)>>,
+}
+
+impl<'t> PreparedText<'t> {
+    pub fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            folded: fold_text(text),
+            negated: Default::default(),
+            sentences: OnceCell::new(),
+        }
+    }
+
+    /// The original text.
+    pub fn text(&self) -> &'t str {
+        self.text
+    }
+
+    /// The text folded to lower case (`str::to_lowercase`).
+    pub fn folded(&self) -> &str {
+        &self.folded
+    }
+
+    /// [`affirms_phrase`] against this text.
+    pub fn affirms(&self, phrase: &str) -> bool {
+        self.affirming_offset(
+            &phrase.to_lowercase(),
+            GroundingRevision::default(),
+            &|_| true,
+        )
+        .is_some()
+    }
+
+    /// Byte offset in the folded text of the first occurrence of `phrase_cf`
+    /// outside a negated clause that `accept` admits. The negation index is
+    /// built only when the phrase occurs at all.
+    fn affirming_offset(
+        &self,
+        phrase_cf: &str,
+        revision: GroundingRevision,
+        accept: &dyn Fn(usize) -> bool,
+    ) -> Option<usize> {
+        if phrase_cf.is_empty() || !self.folded.contains(phrase_cf) {
+            return None;
+        }
+        affirming_offset_where_indexed(&self.folded, phrase_cf, self.negated_at(revision), accept)
+    }
+
+    fn negated_at(&self, revision: GroundingRevision) -> &[bool] {
+        let slot = match revision {
+            GroundingRevision::V1 => &self.negated[0],
+            GroundingRevision::V2 => &self.negated[1],
+        };
+        slot.get_or_init(|| clause_negation_index(&self.folded, revision))
+    }
+
+    fn sentence_ranges(&self) -> &[(usize, usize)] {
+        self.sentences
+            .get_or_init(|| sentence_ranges_cf(&self.folded))
+    }
+}
+
+/// A space type and its vetoes compiled for grounding under one revision:
+/// trigger phrases, veto phrases and gate surfaces folded, template triggers
+/// expanded, once. [`GroundingPlan::ground`] gives what [`ground_chunk_with_revision`]
+/// gives for the same inputs.
+pub struct GroundingPlan<'c> {
+    revision: GroundingRevision,
+    rules: Vec<PlannedRule<'c>>,
+}
+
+struct PlannedRule<'c> {
+    rule: &'c RelationRule,
+    /// Folded, non-blank veto phrases for this rule's triple.
+    vetoes: Vec<String>,
+    /// Folded surfaces of each endpoint the sentence gate requires.
+    required: Vec<Vec<String>>,
+    triggers: Vec<PlannedTrigger<'c>>,
+}
+
+struct PlannedTrigger<'c> {
+    /// The phrase as written in the rule; attribution is keyed by it.
+    authored: &'c str,
+    /// What may match, in order, as written and folded: the phrase itself, or
+    /// every expansion of a template (source surfaces outer, target inner).
+    candidates: Vec<(String, String)>,
+}
+
+impl<'c> GroundingPlan<'c> {
+    pub fn new(revision: GroundingRevision, config: &'c SpaceType, vetoes: &[VetoRule]) -> Self {
+        // Surfaces as written, by entity name; folded only for gated endpoints.
+        let mut raw = HashMap::<&str, Vec<&str>>::new();
+        for entity in &config.entities {
+            raw.entry(entity.name.as_str()).or_default().extend(
+                std::iter::once(entity.name.as_str())
+                    .chain(entity.aliases.iter().map(String::as_str)),
+            );
+        }
+        let mut folded = HashMap::<&str, Vec<String>>::new();
+        let mut folded_surfaces = |name: &'c str| -> Vec<String> {
+            folded
+                .entry(name)
+                .or_insert_with(|| {
+                    raw.get(name)
+                        .into_iter()
+                        .flatten()
+                        .map(|surface| fold_surface(surface))
+                        .collect()
+                })
+                .clone()
+        };
+        let rules = config
+            .relation_rules
+            .iter()
+            .map(|rule| PlannedRule {
+                rule,
+                vetoes: vetoes
+                    .iter()
+                    .filter(|veto| {
+                        veto.source == rule.source
+                            && veto.relation == rule.relation
+                            && veto.target == rule.target
+                    })
+                    .flat_map(|veto| veto.when_any.iter())
+                    .filter(|phrase| !phrase.trim().is_empty())
+                    .map(|phrase| phrase.to_lowercase())
+                    .collect(),
+                required: rule
+                    .require_in_sentence
+                    .iter()
+                    .map(|endpoint| match endpoint {
+                        EndpointRef::Source => folded_surfaces(rule.source.as_str()),
+                        EndpointRef::Target => folded_surfaces(rule.target.as_str()),
+                    })
+                    .collect(),
+                triggers: rule
+                    .when_any
+                    .iter()
+                    .map(|phrase| PlannedTrigger {
+                        authored: phrase.as_str(),
+                        candidates: if phrase.contains("{source}") || phrase.contains("{target}") {
+                            template_expansions(phrase, rule, &raw)
+                        } else {
+                            vec![(phrase.clone(), phrase.to_lowercase())]
+                        },
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self { revision, rules }
+    }
+
+    /// Ground every rule whose trigger is affirmed in `text`, unless a veto
+    /// phrase for its triple is present; see [`ground_chunk`].
+    pub fn ground(&self, chunk_id: &str, text: &PreparedText<'_>) -> Vec<GroundedFact> {
+        let folded = text.folded();
+        self.rules
+            .iter()
+            .filter_map(|planned| {
+                if planned
+                    .vetoes
+                    .iter()
+                    .any(|phrase| folded.contains(phrase.as_str()))
+                {
+                    return None;
+                }
+                // D1: sentence-scoped endpoint gate, checked per occurrence.
+                let required: Vec<&[String]> = planned.required.iter().map(Vec::as_slice).collect();
+                let cache = RefCell::new(HashMap::new());
+                let passes_gate = |cf_start: usize| {
+                    required.is_empty()
+                        || sentence_gate_accepts(
+                            folded,
+                            &required,
+                            text.sentence_ranges(),
+                            &cache,
+                            cf_start,
+                        )
+                };
+                // D2: the first trigger, in authored order, with an affirmed
+                // candidate; a template's candidates are its expansions.
+                let (matched, span, authored) = planned.triggers.iter().find_map(|trigger| {
+                    trigger.candidates.iter().find_map(|(matched, phrase_cf)| {
+                        text.affirming_offset(phrase_cf, self.revision, &passes_gate)
+                            .map(|offset| {
+                                (
+                                    matched,
+                                    (offset, offset + phrase_cf.len()),
+                                    trigger.authored,
+                                )
+                            })
+                    })
+                })?;
+                let rule = planned.rule;
+                let attribution = rule.trigger_provenance.get(authored);
+                Some(GroundedFact {
+                    fact: Fact {
+                        source: rule.source.clone(),
+                        relation: rule.relation.clone(),
+                        target: rule.target.clone(),
+                    },
+                    trigger: matched.clone(),
+                    chunk_id: chunk_id.to_string(),
+                    trigger_span: (
+                        map_cf_offset(text.text(), span.0),
+                        map_cf_offset(text.text(), span.1),
+                    ),
+                    licensed_by_neuron: attribution.map(|a| a.neuron_id.clone()),
+                    reviewed_by: attribution.and_then(|a| a.reviewed_by.clone()),
+                })
+            })
+            .collect()
+    }
+}
+
+/// Entities with every surface (name and aliases) folded once, for finding
+/// which of them a text mentions.
+pub struct MentionMatcher<'e> {
+    entities: Vec<(&'e EntityDef, Vec<String>)>,
+}
+
+impl<'e> MentionMatcher<'e> {
+    pub fn new(entities: &'e [EntityDef]) -> Self {
+        Self {
+            entities: entities
+                .iter()
+                .map(|entity| {
+                    let surfaces = std::iter::once(&entity.name)
+                        .chain(entity.aliases.iter())
+                        .map(|surface| fold_surface(surface))
+                        .collect();
+                    (entity, surfaces)
+                })
+                .collect(),
+        }
+    }
+
+    /// The entities `text` names by name or alias, in definition order.
+    pub fn mentioned(&self, text: &PreparedText<'_>) -> Vec<&'e EntityDef> {
+        let folded = text.folded();
+        self.entities
+            .iter()
+            .filter(|(_, surfaces)| {
+                surfaces
+                    .iter()
+                    .any(|surface| folded.contains(surface.as_str()))
+            })
+            .map(|(entity, _)| *entity)
+            .collect()
+    }
+}

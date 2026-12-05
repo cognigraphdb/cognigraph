@@ -14,8 +14,8 @@ use thiserror::Error;
 use crate::evidence::canonical_chunks;
 use crate::ingest::{chunk_key, content_hash, entity_key, occurrence_key, sanitize};
 use crate::{
-    Chunk, DerivedFactRow, GroundingRevision, SpaceType, VetoRule, ground_chunk_with_revision,
-    mentions,
+    Chunk, DerivedFactRow, GroundingPlan, GroundingRevision, MentionMatcher, PreparedText,
+    SpaceType, VetoRule,
 };
 
 const CONSTRUCTION_SCHEMA: &str = "occurrence-v1";
@@ -544,8 +544,11 @@ pub async fn derive_materialized_graph(
     let mut fact_rows = BTreeMap::<String, MaterializedFactOccurrenceRow>::new();
     let mut semantic_facts = BTreeSet::<DerivedFactRow>::new();
 
+    let plan = GroundingPlan::new(options.grounding, effective_space_type, vetoes);
+    let mention_matcher = MentionMatcher::new(&effective_space_type.entities);
     for (index, chunk) in chunk_rows.values().enumerate() {
-        for entity in mentions(&chunk.text, &effective_space_type.entities) {
+        let text = PreparedText::new(&chunk.text);
+        for entity in mention_matcher.mentioned(&text) {
             let entity_key = entity_keys_by_name.get(&entity.name).ok_or_else(|| {
                 MaterializationError::MissingEntityDefinition {
                     name: entity.name.clone(),
@@ -577,13 +580,7 @@ pub async fn derive_materialized_graph(
             }
         }
 
-        for grounded in ground_chunk_with_revision(
-            options.grounding,
-            &chunk.chunk_id,
-            &chunk.text,
-            effective_space_type,
-            vetoes,
-        ) {
+        for grounded in plan.ground(&chunk.chunk_id, &text) {
             let source_key = entity_keys_by_name
                 .get(&grounded.fact.source)
                 .ok_or_else(|| MaterializationError::MissingEntityDefinition {

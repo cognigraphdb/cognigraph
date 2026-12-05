@@ -1,79 +1,44 @@
 //! Trigger expansion over entity surfaces, authored placeholders and the sentence gate.
 
+use std::cell::RefCell;
+
 use super::*;
 
-pub(super) struct EntitySurfaces<'a> {
-    pub(super) raw: Vec<&'a str>,
-    pub(super) casefolded: Vec<String>,
-}
-
-pub(super) fn indexed_entity_surfaces(config: &SpaceType) -> HashMap<&str, EntitySurfaces<'_>> {
-    let mut indexed = HashMap::new();
-    for entity in &config.entities {
-        let surfaces = indexed
-            .entry(entity.name.as_str())
-            .or_insert_with(|| EntitySurfaces {
-                raw: Vec::new(),
-                casefolded: Vec::new(),
-            });
-        for surface in
-            std::iter::once(entity.name.as_str()).chain(entity.aliases.iter().map(String::as_str))
-        {
-            surfaces.raw.push(surface);
-            surfaces.casefolded.push(surface.to_lowercase());
-        }
-    }
-    indexed
-}
-
-/// Expand a trigger's `{source}`/`{target}` placeholders against the
-/// endpoints' surfaces (as authored, one expansion per combination), in
-/// deterministic order. Plain triggers pass through unchanged. The
-/// expansion is what actually matches — and what gets recorded as the
-/// grounded trigger, so provenance stays verbatim.
-pub(super) fn find_expanded_trigger(
+/// Every expansion of a template trigger's `{source}`/`{target}`
+/// placeholders against the endpoints' surfaces as written (`surfaces`, by
+/// entity name), source surfaces outer and target surfaces inner, each with
+/// its folded form. The expansion is what matches and what is recorded as
+/// the grounded trigger, so provenance stays verbatim. An endpoint without
+/// surfaces gives no expansion.
+pub(super) fn template_expansions(
     phrase: &str,
     rule: &RelationRule,
-    surfaces: &HashMap<&str, EntitySurfaces<'_>>,
-    text_cf: &str,
-    negated_at: &[bool],
-    accept: &impl Fn(usize) -> bool,
-) -> Option<(String, (usize, usize))> {
-    let needs_source = phrase.contains("{source}");
-    let needs_target = phrase.contains("{target}");
-    debug_assert!(needs_source || needs_target);
-    let source_options: Vec<Option<&str>> = if needs_source {
-        surfaces
-            .get(rule.source.as_str())
-            .into_iter()
-            .flat_map(|surfaces| surfaces.raw.iter().copied())
-            .map(Some)
-            .collect()
-    } else {
-        vec![None]
+    surfaces: &HashMap<&str, Vec<&str>>,
+) -> Vec<(String, String)> {
+    let options = |needed: bool, entity: &str| -> Vec<Option<&str>> {
+        if needed {
+            surfaces
+                .get(entity)
+                .into_iter()
+                .flatten()
+                .copied()
+                .map(Some)
+                .collect()
+        } else {
+            vec![None]
+        }
     };
-    let target_options: Vec<Option<&str>> = if needs_target {
-        surfaces
-            .get(rule.target.as_str())
-            .into_iter()
-            .flat_map(|surfaces| surfaces.raw.iter().copied())
-            .map(Some)
-            .collect()
-    } else {
-        vec![None]
-    };
+    let source_options = options(phrase.contains("{source}"), rule.source.as_str());
+    let target_options = options(phrase.contains("{target}"), rule.target.as_str());
+    let mut expansions = Vec::with_capacity(source_options.len() * target_options.len());
     for source in &source_options {
         for target in &target_options {
             let expanded = substitute_authored_placeholders(phrase, *source, *target);
-            let expanded_cf = expanded.to_lowercase();
-            if let Some(offset) =
-                affirming_offset_where_indexed(text_cf, &expanded_cf, negated_at, accept)
-            {
-                return Some((expanded, (offset, offset + expanded_cf.len())));
-            }
+            let folded = expanded.to_lowercase();
+            expansions.push((expanded, folded));
         }
     }
-    None
+    expansions
 }
 
 /// Substitute placeholders found in the authored trigger exactly once.

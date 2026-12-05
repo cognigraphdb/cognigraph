@@ -11,7 +11,7 @@ use thiserror::Error;
 
 use crate::evidence::canonical_chunks;
 use crate::{Chunk, SpaceType};
-use crate::{GroundedFact, GroundingRevision, VetoRule, ground_chunk_with_revision};
+use crate::{GroundedFact, GroundingPlan, GroundingRevision, PreparedText, VetoRule};
 
 /// One graph fact bound to the chunk that licensed it.
 ///
@@ -82,14 +82,9 @@ pub async fn derive_fact_rows(
 
     let chunks = canonical_chunks(chunks);
     let mut rows = BTreeSet::new();
+    let plan = GroundingPlan::new(options.grounding, effective_space_type, vetoes);
     for (index, chunk) in chunks.iter().enumerate() {
-        for grounded in ground_chunk_with_revision(
-            options.grounding,
-            &chunk.id,
-            &chunk.text,
-            effective_space_type,
-            vetoes,
-        ) {
+        for grounded in plan.ground(&chunk.id, &PreparedText::new(&chunk.text)) {
             if rows.insert(DerivedFactRow::from(grounded)) && rows.len() > options.max_fact_count {
                 return Err(DerivationError::FactLimitExceeded {
                     max_fact_count: options.max_fact_count,

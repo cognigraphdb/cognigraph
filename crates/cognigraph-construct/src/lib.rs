@@ -47,9 +47,9 @@ pub use draft::{
 };
 pub use eval::{EvalOutcome, evaluate, evaluate_facts};
 pub use grounding::{
-    GroundedFact, GroundingRevision, SEMANTICS_REV, VetoRule, affirms_phrase, effective_config,
-    effective_vetoes, ground_chunk, ground_chunk_with_revision, mentions,
-    relation_semantics_signals,
+    GroundedFact, GroundingPlan, GroundingRevision, MentionMatcher, PreparedText, SEMANTICS_REV,
+    VetoRule, affirms_phrase, effective_config, effective_vetoes, ground_chunk,
+    ground_chunk_with_revision, mentions, relation_semantics_signals,
 };
 pub use ingest::{FACT_SEMANTICS_COLLECTION, ingest_chunks};
 pub use judge::{

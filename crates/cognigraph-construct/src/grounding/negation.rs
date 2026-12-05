@@ -19,18 +19,6 @@ pub(super) const NEGATION_CUES: &[&str] = &[
 
 pub(super) const CLAUSE_BOUNDARIES: &[char] = &['.', ';', '!', '?', ',', ':'];
 
-/// Casefolded fast path: `ground_chunk` folds the chunk text once and
-/// reuses it across every rule trigger and veto phrase (measured 2.5x on
-/// the grounding benchmark — see docs/benchmarks.md).
-pub(super) fn affirms_phrase_cf(
-    text_cf: &str,
-    phrase_cf: &str,
-    revision: super::GroundingRevision,
-) -> bool {
-    let negated_at = clause_negation_index(text_cf, revision);
-    affirming_offset_where_indexed(text_cf, phrase_cf, &negated_at, |_| true).is_some()
-}
-
 /// Byte offset (in the CASEFOLDED text) of the first occurrence of
 /// `phrase_cf` that is not negated within its clause (`negated_at` from
 /// [`clause_negation_index`]) and satisfies `accept` (the sentence-scoped
@@ -97,6 +85,8 @@ pub(super) fn clause_negation_index(
     text_cf: &str,
     revision: super::GroundingRevision,
 ) -> Vec<bool> {
+    #[cfg(test)]
+    super::cost::NEGATION_INDEXES.with(|n| n.set(n.get() + 1));
     let blank_line_ends_clause = revision == super::GroundingRevision::V2;
     let mut negated_at = vec![false; text_cf.len() + 1];
     let mut completed_negation = false;

@@ -217,11 +217,20 @@ pub(super) fn drop_non_specific_triggers(
 ) {
     // Document-level scope (not chunk): a label that names its drug in the title
     // section still legitimately licenses triggers in later sections.
-    let doc_text_cf: Vec<String> = documents
+    // Each chunk is folded and negation-indexed once, for every trigger.
+    let prepared: Vec<Vec<PreparedText>> = documents
         .iter()
         .map(|doc| {
             doc.iter()
-                .map(|chunk| chunk.text.to_lowercase())
+                .map(|chunk| PreparedText::new(&chunk.text))
+                .collect()
+        })
+        .collect();
+    let doc_text_cf: Vec<String> = prepared
+        .iter()
+        .map(|doc| {
+            doc.iter()
+                .map(PreparedText::folded)
                 .collect::<Vec<_>>()
                 .join("\n")
         })
@@ -249,8 +258,8 @@ pub(super) fn drop_non_specific_triggers(
             .collect();
 
         rule.when_any.retain(|trigger| {
-            let fires_in_foreign_document = documents.iter().enumerate().any(|(index, doc)| {
-                !names_source[index] && doc.iter().any(|chunk| affirms_phrase(&chunk.text, trigger))
+            let fires_in_foreign_document = prepared.iter().enumerate().any(|(index, doc)| {
+                !names_source[index] && doc.iter().any(|chunk| chunk.affirms(trigger))
             });
             if fires_in_foreign_document {
                 skips.push(format!(
