@@ -25,6 +25,8 @@ mod draft;
 
 mod answer_and_advice;
 
+mod answer_eval_scope;
+
 mod review_queue;
 use review_queue::*;
 

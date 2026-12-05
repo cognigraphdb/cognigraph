@@ -615,17 +615,7 @@ async fn serve() {
                 "/neurons",
                 routes::neurons::router().route_layer(guard(Scope::GraphRead, Scope::GraphWrite)),
             )
-            .nest(
-                "/construct",
-                routes::construct::router()
-                    .route_layer(guard(Scope::GraphRead, Scope::GraphWrite))
-                    // evaluate is a POST (spec in the body) but read-only in
-                    // effect — viewers may measure.
-                    .merge(
-                        routes::construct::eval_router()
-                            .route_layer(guard(Scope::GraphRead, Scope::GraphRead)),
-                    ),
-            )
+            .nest("/construct", routes::construct::guarded_router(&state))
             .nest(
                 "/sideviews",
                 routes::sideviews::router().route_layer(guard(Scope::GraphRead, Scope::GraphWrite)),
