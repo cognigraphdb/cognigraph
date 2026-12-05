@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.107 - 2026-12-05
+
+- Faster vector, semantic, hybrid and graph-augmented search on large collections: the first, approximate pass keeps only the candidates it needs instead of building and sorting a list as long as the collection, so the memory a search uses no longer grows with the number of stored vectors. Results and their order are unchanged. Paged stores read each candidate once instead of twice.
+
 ## v2.7.106 - 2026-12-05
 
 - Vector, text, semantic, hybrid and graph-augmented search, `POST /api/graph/traverse`, `GET /api/graph/relationships`, `GET /api/documents` and the snapshot export now run their store work off the server's request workers, as CGQL already did. A few slow searches no longer hold up health probes and every other request, and a request past `COGNIGRAPH_REQUEST_TIMEOUT_SECS` answers 408 on time instead of when the scan ends.

@@ -250,6 +250,30 @@ impl NativeBackend {
         Ok(Some(doc))
     }
 
+    /// One paged document row exactly as stored, `embedding` included, under
+    /// the same catalog check as [`Self::fetch_paged`] and without touching
+    /// the document cache. Sidecar re-rank needs the stored vector, which
+    /// cached documents do not carry, so it reads each candidate here once.
+    pub(super) fn fetch_paged_row(
+        &self,
+        collection_name: &str,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        let state = self.read_state()?;
+        if !state
+            .keys
+            .get(collection_name)
+            .is_some_and(|keys| keys.contains(key))
+        {
+            return Ok(None);
+        }
+        let row = self
+            .require_store()?
+            .get_document_raw(collection_name, key)?;
+        drop(state);
+        Ok(row)
+    }
+
     pub(super) fn cache_put(&self, collection_name: &str, key: &str, doc: &Value) {
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::WritePublication);

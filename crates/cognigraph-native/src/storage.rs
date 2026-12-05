@@ -109,6 +109,9 @@ pub(crate) struct Committed {
 pub(crate) struct RedbStore {
     pub(crate) db: Database,
     database_id: String,
+    /// Tests: document rows read through `get_document_raw`.
+    #[cfg(test)]
+    pub(crate) row_reads: std::sync::atomic::AtomicU64,
 }
 
 fn collection_revision_key(collection: &str) -> String {
@@ -297,7 +300,12 @@ impl RedbStore {
         }
         txn.commit().map_err(store_err)?;
 
-        Ok(Self { db, database_id })
+        Ok(Self {
+            db,
+            database_id,
+            #[cfg(test)]
+            row_reads: std::sync::atomic::AtomicU64::new(0),
+        })
     }
 
     pub(crate) fn database_id(&self) -> &str {
@@ -540,6 +548,9 @@ impl RedbStore {
     /// Read one document's full JSON (the source of truth, including
     /// fields stripped from memory in sidecar mode).
     pub(crate) fn get_document_raw(&self, collection: &str, key: &str) -> Result<Option<Value>> {
+        #[cfg(test)]
+        self.row_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let txn = self.db.begin_read().map_err(store_err)?;
         let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
         match table
