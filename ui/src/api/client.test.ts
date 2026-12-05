@@ -99,3 +99,36 @@ describe("verified session context", () => {
     await expect(api().sessionContext()).rejects.toThrow("Probe timed out");
   });
 });
+
+describe("raw download", () => {
+  // Integers past 2^53, a negative one, a float with a zero fraction and
+  // spacing that JSON.stringify would not reproduce.
+  const served = '{\n  "big": 9007199254740993, "negative": -9007199254740993,\n  "ratio": 1.0 }';
+  test("returns the served bytes unchanged, under /api, with the bearer token", async () => {
+    const fetchMock = respond(200, served);
+    const blob = await api("synthetic-token").download("/admin/export");
+    expect(await blob.text()).toBe(served);
+    expect(blob.size).toBe(new TextEncoder().encode(served).length);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:38471/api/admin/export");
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer synthetic-token");
+  });
+  test("an empty body is an empty file, not an error", async () => {
+    respond(200, "");
+    expect((await api().download("/admin/export")).size).toBe(0);
+  });
+  test("errors carry the server's message and status, and 401 ends the session", async () => {
+    respond(403, { error: "Admin required" });
+    const denied = api().download("/admin/export");
+    await expect(denied).rejects.toThrow("Admin required");
+    await expect(denied).rejects.toMatchObject({ status: 403 });
+    respond(401, { error: "Authentication required" });
+    const client = api("synthetic-token");
+    const expired = mock(() => {});
+    client.onUnauthorized = expired;
+    await expect(client.download("/admin/export")).rejects.toThrow("Authentication required");
+    expect(expired).toHaveBeenCalledTimes(1);
+    respond(502, "<html>bad gateway</html>", "text/html");
+    await expect(api().download("/admin/export")).rejects.toMatchObject({ status: 502 });
+  });
+});

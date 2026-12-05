@@ -26,23 +26,38 @@ export class CogniGraphApi {
   }
 
   private async fetchAt<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await this.send(path, init);
+    const text = await response.text();
+    const payload = text ? safeJson(text) : undefined;
+    if (!response.ok) this.fail(response, payload);
+    return payload as T;
+  }
+
+  // The response body exactly as served, never parsed. A JSON parse turns
+  // integers past 2^53 into nearby doubles and `1.0` into `1`, so anything
+  // saved for a later restore (the snapshot export) must not go through it.
+  async download(path: string): Promise<Blob> {
+    const response = await this.send(`/api${path}`);
+    if (!response.ok) {
+      const text = await response.text();
+      this.fail(response, text ? safeJson(text) : undefined);
+    }
+    return response.blob();
+  }
+
+  private send(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     if (init.body) headers.set("Content-Type", "application/json");
     if (this.config.token) headers.set("Authorization", `Bearer ${this.config.token}`);
-    const response = await fetch(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
-      ...init,
-      headers,
-    });
-    const text = await response.text();
-    const payload = text ? safeJson(text) : undefined;
-    if (!response.ok) {
-      if (response.status === 401 && this.config.token) this.onUnauthorized?.();
-      const detail = isObject(payload)
-        ? String(payload.error ?? payload.message ?? response.statusText)
-        : response.statusText;
-      throw new ApiError(detail || `Request failed with ${response.status}`, response.status);
-    }
-    return payload as T;
+    return fetch(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, { ...init, headers });
+  }
+
+  private fail(response: Response, payload: unknown): never {
+    if (response.status === 401 && this.config.token) this.onUnauthorized?.();
+    const detail = isObject(payload)
+      ? String(payload.error ?? payload.message ?? response.statusText)
+      : response.statusText;
+    throw new ApiError(detail || `Request failed with ${response.status}`, response.status);
   }
 
   get<T>(path: string) {

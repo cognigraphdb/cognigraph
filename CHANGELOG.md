@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.84 - 2026-12-05
+
+- Data-integrity fix, console: the Operations snapshot export saved the snapshot after a JavaScript parse and re-serialisation, so integers beyond 2^53 were rounded (`9007199254740993` became `9007199254740992`) and `1.0` became `1`, and importing that file restored different values. The console now saves the server's response bytes unchanged; the result panel reports the file size instead of a collection count.
+
 ## v2.7.83 - 2026-12-05
 
 - Enterprise promotions: a single failed store read while a head was reconciled (including on `GET /api/promotions/current/...`) or while promotion status was computed blocked every promotion, governance and ingest mutation for the tenant until `POST /api/admin/promotions/recover`. A failed store read or write is now returned to the caller without blocking; only a stored record that fails validation does.
