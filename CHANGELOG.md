@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.105 - 2026-12-05
+
+- Enterprise: `POST /api/construct/directed` no longer holds the server-wide promotion boundary while it waits for the model, so a slow completion stops delaying every tenant's ingestion, deployments, promotion reads, job transitions and tenant suspension. Admission is checked again before anything is written: a deployment of the space, a tenant suspension or a re-created tenant that lands during the call wins and the request writes nothing (409 or 403). A missing space is now created only after the model has answered.
+
 ## v2.7.104 - 2026-12-05
 
 - Enterprise: graph-augmented search reads only accepted `relation_rank_hint` neurons to reweight its graph facts, and none when the trace is empty and no warning applies; before, it loaded the whole named collection on every uncached request. `neurons_collection` accepts only `"neurons"`, the one collection neurons live in; any other name is refused with 400.
