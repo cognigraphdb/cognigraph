@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.88 - 2026-12-05
+
+- Native paged-mode performance: every read served from the document cache searched the cache's whole recency list while holding its lock, so a full cache made cached reads slower than reading the store, and traversals and edge lookups slowed down as the cache filled. Cache hits, overwrites and removals now take constant time, and a cached document is copied after the lock is released.
+- A document larger than the whole cache budget (`COGNIGRAPH_CACHE_BYTES`) is no longer cached; previously caching it evicted every other cached document.
+
 ## v2.7.87 - 2026-12-05
 
 - Native graph performance: looking up the edges of one vertex read the whole edge collection on every call; it now uses the adjacency index that traversal already keeps, so its cost follows the vertex's number of edges. Evaluation, side views, the relationships endpoint and the Lua binding all use this lookup. Results and their order are unchanged; in paged mode an `embedding` field on an edge is now left out, as it already is when the edge is read as a document.

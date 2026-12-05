@@ -58,7 +58,7 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_NATIVE_PATH` | unset | redb file; unset = in-memory (no durability) |
 | `COGNIGRAPH_VECTOR_MODE` | `embedded` | `embedded` or `sidecar`. `sidecar` = int8 mmap vectors, ~7x less RAM |
 | `COGNIGRAPH_STORAGE_MODE` | `resident` | `resident` or `paged`. `paged` = keys+LRU in RAM (requires sidecar) |
-| `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged-mode document cache budget |
+| `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged-mode document cache budget in bytes of document JSON; least recently used documents are evicted first, a document larger than the budget is not cached, `0` disables the cache |
 | `COGNIGRAPH_AUTH_ENABLED` | `false` | `true` or `false`. Bearer tokens + RBAC |
 | `COGNIGRAPH_ADMIN_PASSWORD` | unset | Bootstraps the `admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_HOST_ADMIN_PASSWORD` | unset | Separately bootstraps the control-plane-only `host-admin` user at startup; requires auth and `COGNIGRAPH_JWT_SECRET` |

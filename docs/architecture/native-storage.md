@@ -168,7 +168,9 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
    where they become load-bearing.
 2. **redb-primary reads — delivered** (`COGNIGRAPH_STORAGE_MODE=paged`):
-   RAM holds key sets + a bytes-bounded LRU cache; documents page in from
+   RAM holds key sets + a bytes-bounded LRU cache (constant-time hits,
+   overwrites and removals; a document larger than the budget is not
+   cached); documents page in from
    redb via the ordered composite-key range scans. Requires sidecar
    vectors. The migration path is complete.
 3. **Vector storage** as fixed-width int8 arrays in a dedicated sidecar
