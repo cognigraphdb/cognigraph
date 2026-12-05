@@ -260,6 +260,13 @@ text (an org mentioned near a product it doesn't supply, a denied
 allegation, a competitor comparison). A trap no rule licenses is only
 structurally safe; the valuable traps are ones the text nearly supports.
 
+Every fact line must read `source --RELATION--> target`: one `--` before
+the relation, `-->` before the target, and no empty part. A name may not
+contain `--`. The evaluate, answer-eval and propose routes answer 400 for a
+spec with any other line, naming the question and the line, whether the spec
+is inline or stored; a line is never skipped, because a skipped forbidden
+fact would report restraint as passing over a smaller total.
+
 Measure over HTTP by passing the spec inline. The call is a POST but read-only
 in effect (read scope), so it is suitable for a periodic degradation check:
 

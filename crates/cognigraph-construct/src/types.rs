@@ -181,6 +181,39 @@ impl Fact {
             target: target.trim().to_string(),
         })
     }
+
+    /// Read a fact line from an evaluation spec, refusing what [`Fact::parse`]
+    /// would drop or misread: no `-->`, no `--` before the relation, more than
+    /// one `--` before `-->` (a name containing `--`, which the lenient parser
+    /// splits at the first one), or an empty component. Every line it accepts
+    /// reads exactly as [`Fact::parse`] reads it. The error is the reason.
+    pub fn parse_strict(raw: &str) -> std::result::Result<Self, String> {
+        let Some(arrow) = raw.find("-->") else {
+            return Err("no `-->` before the target".into());
+        };
+        let head = &raw[..arrow];
+        let Some((source, relation)) = head.split_once("--") else {
+            return Err("no `--` before the relation".into());
+        };
+        if relation.contains("--") {
+            return Err("more than one `--` before `-->`; a name may not contain `--`".into());
+        }
+        let fact = Self {
+            source: source.trim().to_string(),
+            relation: relation.trim().to_string(),
+            target: raw[arrow + 3..].trim().to_string(),
+        };
+        for (part, value) in [
+            ("source", &fact.source),
+            ("relation", &fact.relation),
+            ("target", &fact.target),
+        ] {
+            if value.is_empty() {
+                return Err(format!("empty {part}"));
+            }
+        }
+        Ok(fact)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -188,6 +221,31 @@ pub struct EvalSpec {
     pub space_id: String,
     #[serde(default)]
     pub questions: Vec<EvalQuestion>,
+}
+
+impl EvalSpec {
+    /// Refuse the spec if any expected or forbidden line is not a strict
+    /// `A --REL--> B` fact ([`Fact::parse_strict`]), naming the question, the
+    /// kind, the line and the reason. A dropped line would shrink a recall or
+    /// restraint denominator without notice.
+    pub fn check_fact_lines(&self) -> cognigraph_core::Result<()> {
+        for question in &self.questions {
+            for (kind, lines) in [
+                ("expected", &question.expected_facts),
+                ("forbidden", &question.forbidden_facts),
+            ] {
+                for line in lines {
+                    if let Err(reason) = Fact::parse_strict(line) {
+                        return Err(cognigraph_core::CogniGraphError::ValidationError(format!(
+                            "evaluation question `{}`: `{kind}_facts` line `{line}` is not `A --REL--> B` ({reason})",
+                            question.id
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,3 +268,7 @@ pub struct Chunk {
     /// grounding; persisted hashes and UTF-8 spans refer to that representation.
     pub text: String,
 }
+
+#[cfg(test)]
+#[path = "fact_line_tests.rs"]
+mod fact_line_tests;

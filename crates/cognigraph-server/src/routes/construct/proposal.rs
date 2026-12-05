@@ -68,9 +68,9 @@ pub(super) async fn propose(
         Some(lines) => lines
             .iter()
             .map(|line| {
-                Fact::parse(line).ok_or_else(|| {
+                Fact::parse_strict(line).map_err(|reason| {
                     AppError(CogniGraphError::ValidationError(format!(
-                        "gap `{line}` is not `A --REL--> B`"
+                        "gap `{line}` is not `A --REL--> B` ({reason})"
                     )))
                 })
             })

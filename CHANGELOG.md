@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.79 - 2026-12-05
+
+- Construction evaluation: `/api/construct/evaluate`, `/api/construct/answer-eval` and `/api/construct/propose` answer 400, naming the question and the line, when an expected or forbidden fact is not `source --RELATION--> target` with non-empty parts. Before, such a line was skipped, so a mistyped forbidden fact could report restraint as passing over a smaller total. A name containing `--` is refused as ambiguous.
+
 ## v2.7.78 - 2026-12-05
 
 - Semantic, hybrid and graph-augmented search: a document that carries its own embedding is returned under its own `_id` with its body even when it has a `document_id` field; that field is followed only when it names an existing document in another collection. Hybrid search now fuses both legs of such a document into one row, and a chunk whose source was deleted is returned as itself.

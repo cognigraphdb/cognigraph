@@ -106,6 +106,8 @@ pub async fn answer_eval_with(
     provider: &dyn CompletionProvider,
     opts: AnswerOpts,
 ) -> Result<AnswerOutcome> {
+    // Refuse a malformed spec before any provider spend.
+    spec.check_fact_lines()?;
     use cognigraph_core::{FieldPredicate, PredicateOp};
     let predicate = [FieldPredicate {
         path: vec!["space_id".into()],

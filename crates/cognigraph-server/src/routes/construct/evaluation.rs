@@ -20,15 +20,23 @@ pub(super) fn fact_lines(facts: &[Fact]) -> Vec<String> {
         .collect()
 }
 /// Resolve an eval spec: inline when given, else the stored
-/// `eval_specs/{space_type}` document.
+/// `eval_specs/{space_type}` document, refused with a validation error when
+/// any fact line is not a strict `A --REL--> B` fact: a dropped line would
+/// shrink a recall or restraint denominator without notice.
 pub(crate) async fn resolve_spec(
     state: &AppState,
     space_type: &str,
     inline: Option<EvalSpec>,
 ) -> Result<EvalSpec, AppError> {
-    if let Some(spec) = inline {
-        return Ok(spec);
-    }
+    let spec = match inline {
+        Some(spec) => spec,
+        None => stored_spec(state, space_type).await?,
+    };
+    spec.check_fact_lines()?;
+    Ok(spec)
+}
+
+async fn stored_spec(state: &AppState, space_type: &str) -> Result<EvalSpec, AppError> {
     let doc = state
         .backend
         .get_document(EVAL_SPECS, space_type)
