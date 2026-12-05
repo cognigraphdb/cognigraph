@@ -27,6 +27,8 @@ pub enum Command {
     },
     Import {
         file: Option<String>,
+        /// Largest import request to send; `None` is the default part size.
+        part_bytes: Option<usize>,
     },
     /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
     ImportArangodump(crate::arangodump::Options),
@@ -396,7 +398,8 @@ Connection (flags override env):
 COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
-  import [FILE]                   restore a snapshot (stdin if no FILE)
+  import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
+                                  requests of at most N bytes (default 64 MiB)
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
                                   offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
@@ -636,10 +639,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         ["import", tail @ ..] if tail.contains(&"--from-arangodump") => Ok(
             Command::ImportArangodump(crate::arangodump::options::parse(tail)?),
         ),
-        ["import"] => Ok(Command::Import { file: None }),
-        ["import", file] => Ok(Command::Import {
-            file: Some(file.to_string()),
-        }),
+        ["import", tail @ ..] => parse_import(tail),
         ["query", tail @ ..] => parse_query(tail),
         ["doc", "get", collection, key] => Ok(Command::DocGet {
             collection: collection.to_string(),
@@ -2736,3 +2736,43 @@ mod tenant_tests;
 #[cfg(test)]
 #[path = "args_job_tests.rs"]
 mod job_tests;
+
+/// `import [FILE] [--part-bytes N]`, the options in either order.
+fn parse_import(tail: &[&str]) -> Result<Command, String> {
+    let mut file = None;
+    let mut part_bytes = None;
+    let mut rest = tail;
+    while let Some((word, after)) = rest.split_first() {
+        rest = after;
+        if *word == "--part-bytes" {
+            let Some((value, after)) = rest.split_first() else {
+                return Err("--part-bytes needs a size in bytes".into());
+            };
+            rest = after;
+            if part_bytes.is_some() {
+                return Err("--part-bytes is given twice".into());
+            }
+            let (min, max) = (
+                crate::snapshot_parts::MIN_PART_BYTES,
+                cognigraph_core::snapshot::IMPORT_BODY_LIMIT,
+            );
+            match value.parse::<usize>() {
+                Ok(bytes) if (min..=max).contains(&bytes) => part_bytes = Some(bytes),
+                _ => {
+                    return Err(format!(
+                        "--part-bytes must be a whole number of bytes from {min} to {max}, not `{value}`"
+                    ));
+                }
+            }
+        } else if word.starts_with("--") || file.is_some() {
+            return Err(format!("unexpected arguments: import {}", tail.join(" ")));
+        } else {
+            file = Some(word.to_string());
+        }
+    }
+    Ok(Command::Import { file, part_bytes })
+}
+
+#[cfg(test)]
+#[path = "args_import_tests.rs"]
+mod import_tests;

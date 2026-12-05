@@ -23,46 +23,36 @@ use cognigraph_core::{
     IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
 };
 
-/// Semantic authority and deterministically derived graph collections.
-///
-/// These deliberately remain ordinary (non-underscore) collection names so
-/// generic document/search reads keep working. Public mutation is denied;
-/// only typed internal construction and governance workflows may write them.
-const MANAGED_COLLECTIONS: [&str; 8] = [
-    "space_types",
-    "neurons",
-    "review_policies",
-    "eval_specs",
-    "entities",
-    "chunks",
-    "mentions",
-    "facts",
-];
+use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
+
+// Managed collections are the semantic authority and deterministically
+// derived graph collections. They deliberately remain ordinary
+// (non-underscore) names so generic document/search reads keep working.
+// Public mutation is denied; only typed internal construction and governance
+// workflows may write them.
+//
+// Generated collections are machine-generated and non-authoritative. Like
+// the managed ones they keep ordinary names and deny public mutation, but
+// they are deliberately kept SEPARATE: a side-view is a search aid and a
+// semantics verdict is a review aid, not governed facts, so neither is ever
+// swept into the promotion / attestation / materialization machinery. Only
+// the generating job or construction itself writes them (through the trusted
+// internal backend handle). `fact_semantics` exists as a sidecar precisely so
+// that improving the detector never invalidates a signed M26 projection.
+//
+// Both lists live in `cognigraph_core::snapshot`, which the CLI shares to
+// send these records in one import request.
 
 /// The single tenant-scoped collection holding machine-generated retrieval
 /// "side-views" (context-expansion Q&A). Exported so the generation job and the
 /// search/cascade routes all name it from one place.
-pub const SIDE_VIEWS_COLLECTION: &str = "side_views";
+pub const SIDE_VIEWS_COLLECTION: &str = cognigraph_core::snapshot::SIDE_VIEWS_COLLECTION;
 
 /// Ledger of what the construction gates refused. Generated, not
 /// governed: readable and exportable, publicly write-protected, never part of
 /// promotion or attestation.
-pub const REFUSALS_COLLECTION: &str = "construction_refusals";
-
-/// Machine-generated, non-authoritative collections. Like the managed
-/// collections these keep an ordinary (non-underscore) name so generic reads and
-/// vector search keep working, and public mutation is denied on every surface —
-/// but they are deliberately kept SEPARATE from [`MANAGED_COLLECTIONS`]: a
-/// side-view is a search aid and a semantics verdict is a review aid, not
-/// governed facts, so neither is ever swept into the promotion / attestation /
-/// materialization machinery. Only the generating job or construction itself
-/// writes them (through the trusted internal backend handle), exactly as
-/// construction writes the derived graph collections.
-///
-/// `fact_semantics` in particular exists as a sidecar precisely so that
-/// improving the detector never invalidates a signed M26 projection.
-const GENERATED_COLLECTIONS: [&str; 3] =
-    [SIDE_VIEWS_COLLECTION, "fact_semantics", REFUSALS_COLLECTION];
+#[cfg(feature = "enterprise")]
+pub use cognigraph_core::snapshot::REFUSALS_COLLECTION;
 
 pub fn is_system_collection(name: &str) -> bool {
     name.starts_with('_')

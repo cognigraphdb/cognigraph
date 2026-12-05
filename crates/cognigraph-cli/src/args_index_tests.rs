@@ -89,7 +89,8 @@ fn import_with_the_dump_flag_is_the_offline_importer_and_plain_import_is_unchang
     assert_eq!(
         parse(&words).unwrap().command,
         Command::Import {
-            file: Some("snapshot.json".into())
+            file: Some("snapshot.json".into()),
+            part_bytes: None,
         }
     );
     let words: Vec<String> = ["import", "--from-arangodump", "d"]

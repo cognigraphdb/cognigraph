@@ -18,14 +18,18 @@ use crate::state::AppState;
 #[cfg(feature = "enterprise")]
 use crate::tenancy::current_tenant;
 
-/// Imports carry whole databases; lift axum's 2 MB default body cap.
-const IMPORT_BODY_LIMIT: usize = 1024 * 1024 * 1024;
-
 pub fn router() -> Router<AppState> {
+    router_with_import_limit(cognigraph_core::snapshot::IMPORT_BODY_LIMIT)
+}
+
+/// The admin routes with an import body limit. Imports carry databases, so
+/// the limit lifts axum's 2 MB default; a larger snapshot is sent in parts
+/// (`cognigraph import` does so), since import is additive.
+fn router_with_import_limit(import_limit: usize) -> Router<AppState> {
     let router = Router::new()
         .route("/export", get(export_snapshot))
         .route("/import", post(import_snapshot))
-        .layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT))
+        .layer(DefaultBodyLimit::max(import_limit))
         // Body limit only wraps the routes above it; logs takes no body.
         .route("/logs", get(recent_logs));
     #[cfg(feature = "enterprise")]
@@ -332,6 +336,10 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+#[path = "admin_import_limit_tests.rs"]
+mod import_limit_tests;
 
 #[cfg(test)]
 mod tests {
