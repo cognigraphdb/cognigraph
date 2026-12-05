@@ -37,6 +37,7 @@ GET  /api/jobs/{id}                  detail, result/error, and audit events
 POST /api/jobs/{id}/cancel           cooperatively cancel live work
 POST /api/jobs/{id}/retry            resume or restart eligible live work
 GET  /api/admin/jobs/status          tenant queue, limits, and catalog state
+POST /api/admin/jobs/recover         finish jobs stranded Running with no worker
 POST /api/admin/jobs/reconcile       inspect or repair catalog/archive drift
 POST /api/admin/jobs/archive         copy terminal records out of the hot queue
 POST /api/tenants/{name}/admin       HostAdmin provisions the first tenant Admin
@@ -164,7 +165,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{"before_ms":1780000000000,"dry_run":true,"limit":100,"reason":"retention review"}'
 ```
 
-`job queue-status`, `job reconcile`, and `job archive` call tenant-local Admin
+`job queue-status`, `job recover`, `job reconcile`, and `job archive` call tenant-local Admin
 endpoints. A HostAdmin deliberately cannot inspect tenant jobs; it can manage
 admission policy through the separate TenantAdmin endpoint. For example:
 
@@ -219,10 +220,36 @@ Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and
 unscheduled. Startup aborts before binding HTTP if tenant enumeration or
-authoritative job recovery cannot complete. A worker panic clears stale
+authoritative job recovery cannot complete. A worker error or panic clears stale
 running/scheduler state and attempts a durable failed transition; its slot is
-released only when that terminal write succeeds, otherwise health degrades and
-capacity remains conservatively occupied.
+released only when that terminal write succeeds.
+
+### Stranded jobs
+
+When the store refuses the failed transition, the write is retried twice
+(after 50 ms and 250 ms). If it still fails, the server logs an error naming
+the job, health degrades, and the record keeps saying `Running` with its slot
+held, so capacity stays conservatively occupied. `GET /api/admin/jobs/status`
+counts these jobs as `stranded_jobs`. A failed requeue at a pause or shutdown
+boundary is counted the same way.
+
+Once the store accepts writes again, an Admin finishes them without a
+restart:
+
+```sh
+cognigraph job recover --dry-run
+cognigraph job recover
+```
+
+or `POST /api/admin/jobs/recover` with `{"dry_run": true}` to inspect and `{}`
+to apply. Recovery considers only records of the current tenant incarnation
+that say `Running` or `CancelRequested` while no worker holds or has scheduled
+them. A remembered failure is written as `Failed` (retryable as usual), a
+pending cancellation is finished as `Canceled`, and any other `Running` record
+is requeued and scheduled, as a restart would. Each recovered job reports its
+`id`, `from` and `to`. If the store still refuses the write, the request
+fails and the remaining jobs stay as they were. A restart requeues stranded
+`Running` records as before; the remembered failure is held in memory only.
 
 ### Catalog reconciliation and archival
 

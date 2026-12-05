@@ -3,6 +3,38 @@
 use super::*;
 
 impl JobManager {
+    /// Fail the next `count` job-record writes whose new status is one of
+    /// `statuses` (`usize::MAX`: until stopped).
+    #[cfg(test)]
+    pub(super) fn fail_job_record_writes(&self, statuses: &[JobStatus], count: usize) {
+        *self.injected_write_faults.lock().expect("write fault lock") =
+            Some((statuses.to_vec(), count));
+    }
+
+    #[cfg(test)]
+    pub(super) fn stop_failing_job_record_writes(&self) {
+        *self.injected_write_faults.lock().expect("write fault lock") = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_injected_write_fault(&self, status: JobStatus) -> bool {
+        let mut faults = self.injected_write_faults.lock().expect("write fault lock");
+        match faults.as_mut() {
+            Some((statuses, remaining)) if *remaining > 0 && statuses.contains(&status) => {
+                if *remaining != usize::MAX {
+                    *remaining -= 1;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn failure_write_attempts(&self) -> usize {
+        self.failure_write_attempts.load(Ordering::Acquire)
+    }
+
     #[cfg(test)]
     pub(super) fn pause_worker_claims(&self) {
         self.worker_claims_paused.store(true, Ordering::Release);

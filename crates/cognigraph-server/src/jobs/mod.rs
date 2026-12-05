@@ -124,6 +124,8 @@ mod worker;
 
 mod worker_transitions;
 
+mod stranded;
+
 mod capacity;
 
 mod storage;

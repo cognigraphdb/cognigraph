@@ -90,13 +90,12 @@ impl JobManager {
                         %error,
                         "durable job worker panicked"
                     );
-                    let _ = self
-                        .fail_job(
-                            &work.tenant,
-                            &work.id,
-                            format!("worker task failed: {error}"),
-                        )
-                        .await;
+                    self.record_failure(
+                        &work.tenant,
+                        &work.id,
+                        format!("worker task failed: {error}"),
+                    )
+                    .await;
                     DispatchOutcome::Complete
                 }
             };
@@ -128,7 +127,7 @@ impl JobManager {
             Ok(outcome) => outcome,
             Err(error) => {
                 tracing::warn!(tenant, job_id = id, error = %error, "durable job failed");
-                let _ = self.fail_job(&tenant, &id, error.to_string()).await;
+                self.record_failure(&tenant, &id, error.to_string()).await;
                 DispatchOutcome::Complete
             }
         }
@@ -144,8 +143,15 @@ impl JobManager {
                 {
                     if let Ok(Some(mut job)) = self.get_raw(&work.tenant, &work.id).await
                         && job.status == JobStatus::Running
+                        && let Err(error) = self.requeue_interrupted(&work.tenant, &mut job).await
                     {
-                        let _ = self.requeue_interrupted(&work.tenant, &mut job).await;
+                        tracing::error!(
+                            tenant = work.tenant,
+                            job_id = work.id,
+                            %error,
+                            "durable job requeue could not be recorded; the job stays Running until POST /api/admin/jobs/recover or a restart"
+                        );
+                        self.remember_stranded(&work.tenant, &work.id, None);
                     }
                     DispatchOutcome::Parked
                 }

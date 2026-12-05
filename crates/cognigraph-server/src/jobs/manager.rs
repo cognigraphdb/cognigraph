@@ -21,6 +21,13 @@ pub struct JobManager {
     pub(super) data_errors: Mutex<HashMap<String, String>>,
     pub(super) catalog_errors: Mutex<HashMap<String, String>>,
     pub(super) last_reconciliation: Mutex<HashMap<String, ReconcileResult>>,
+    /// Jobs whose failure or requeue could not be written, keyed by tenant
+    /// and id; `Some` carries the failure message to record.
+    pub(super) stranded: Mutex<HashMap<(String, String), Option<String>>>,
+    #[cfg(test)]
+    pub(super) injected_write_faults: Mutex<Option<(Vec<JobStatus>, usize)>>,
+    #[cfg(test)]
+    pub(super) failure_write_attempts: AtomicUsize,
     #[cfg(test)]
     pub(super) worker_claims_paused: AtomicBool,
     #[cfg(test)]
@@ -58,6 +65,11 @@ impl JobManager {
             data_errors: Mutex::new(HashMap::new()),
             catalog_errors: Mutex::new(HashMap::new()),
             last_reconciliation: Mutex::new(HashMap::new()),
+            stranded: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            injected_write_faults: Mutex::new(None),
+            #[cfg(test)]
+            failure_write_attempts: AtomicUsize::new(0),
             #[cfg(test)]
             worker_claims_paused: AtomicBool::new(false),
             #[cfg(test)]

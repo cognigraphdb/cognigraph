@@ -5976,7 +5976,30 @@ paths:
     get:
       summary: Tenant-local durable queue, admission, scheduler, retention, and catalog status (Admin)
       responses:
-        '200': { description: '{tenant, tenant_incarnation, paused, shutting_down, queue, limits, catalog}' }
+        '200': { description: '{tenant, tenant_incarnation, paused, shutting_down, queue, stranded_jobs, limits, catalog}; stranded_jobs counts jobs this process could not move out of Running or CancelRequested because the store refused the write' }
+  /api/admin/jobs/recover:
+    post:
+      summary: Finish jobs left Running or CancelRequested with no worker (Admin)
+      description: >-
+        A job whose worker failure could not be written keeps its Running
+        record and its concurrency slot. Recovery writes the remembered
+        failure as Failed, finishes a pending cancellation as Canceled, and
+        requeues any other Running record no worker holds, as a restart
+        would. Jobs a worker holds or has scheduled are never touched. With
+        dry_run the jobs are reported and nothing is written.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                dry_run: { type: boolean, default: false }
+      responses:
+        '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
+        '422': { description: Unknown request field }
+        '500': { description: The store still refuses the write; nothing after the failing job is changed }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)

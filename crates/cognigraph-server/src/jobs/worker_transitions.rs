@@ -113,6 +113,16 @@ impl JobManager {
         message: String,
     ) -> Result<(), CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
+        self.fail_job_locked(tenant, id, message).await
+    }
+
+    /// `fail_job` for a caller that already holds the transition lock.
+    pub(super) async fn fail_job_locked(
+        &self,
+        tenant: &str,
+        id: &str,
+        message: String,
+    ) -> Result<(), CogniGraphError> {
         let Some(mut job) = self.get_raw(tenant, id).await? else {
             return Ok(());
         };

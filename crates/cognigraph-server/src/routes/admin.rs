@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/jobs/status", get(job_status))
         .route("/jobs/reconcile", post(reconcile_jobs))
+        .route("/jobs/recover", post(recover_jobs))
         .route("/jobs/archive", post(archive_jobs))
         .route(
             "/promotions/status",
@@ -114,6 +115,35 @@ async fn reconcile_jobs(
     Ok(Json(
         serde_json::to_value(result).map_err(cognigraph_core::CogniGraphError::from)?,
     ))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg(feature = "enterprise")]
+struct RecoverJobsRequest {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Finish this tenant's stranded jobs: records left `Running` or
+/// `CancelRequested` with no worker, typically because the failure
+/// transition could not be written. Works in single-tenant mode too.
+#[cfg(feature = "enterprise")]
+async fn recover_jobs(
+    State(state): State<AppState>,
+    Json(request): Json<RecoverJobsRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let tenant = current_tenant();
+    let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
+    let result = state
+        .jobs
+        .recover_stranded(&state, &tenant, &incarnation, request.dry_run)
+        .await?;
+    Ok(Json(serde_json::json!({
+        "dry_run": result.dry_run,
+        "count": result.jobs.len(),
+        "jobs": result.jobs,
+    })))
 }
 
 #[derive(Default, Deserialize)]
@@ -563,3 +593,7 @@ mod tests {
         assert_eq!(all["count"], 3);
     }
 }
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_job_recovery_tests.rs"]
+mod job_recovery_tests;
