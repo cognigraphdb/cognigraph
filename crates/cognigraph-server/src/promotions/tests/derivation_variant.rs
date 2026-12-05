@@ -216,11 +216,7 @@ pub(super) async fn stored_reproducible_context_variant(
                             .effective_configuration
                             .preprocessing_digest
                             .clone(),
-                        chunks: vec![PreparedChunkArtifact {
-                            id: "m22-corpus-chunk".into(),
-                            title: "Meridian supply".into(),
-                            text: variant.corpus_text().into(),
-                        }],
+                        chunks: variant.prepared_chunks(),
                     },
                     None,
                 )

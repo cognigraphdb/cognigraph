@@ -11,7 +11,17 @@ impl ConstructionCandidateArtifact {
         &self,
         target: &PromotionTarget,
     ) -> Result<(SpaceType, Vec<Neuron>), CogniGraphError> {
-        if canonical_json_bytes(self)?.len() as u64 > MAX_M22_CANDIDATE_ARTIFACT_BYTES {
+        self.validate_semantic_repair_candidate_measured(target, canonical_json_bytes(self)?.len())
+    }
+
+    /// [`Self::validate_semantic_repair_candidate`] given the length of this
+    /// candidate's canonical form, measured by the caller.
+    pub(crate) fn validate_semantic_repair_candidate_measured(
+        &self,
+        target: &PromotionTarget,
+        canonical_len: usize,
+    ) -> Result<(SpaceType, Vec<Neuron>), CogniGraphError> {
+        if canonical_len as u64 > MAX_M22_CANDIDATE_ARTIFACT_BYTES {
             return Err(CogniGraphError::CapacityExceeded(format!(
                 "canonical construction candidate exceeds {MAX_M22_CANDIDATE_ARTIFACT_BYTES} bytes"
             )));

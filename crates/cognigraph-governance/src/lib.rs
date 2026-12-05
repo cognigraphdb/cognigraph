@@ -320,6 +320,8 @@ impl SigningKeyMaterial {
 /// accepted integer-only subset. Object keys are NFC-normalized and sorted;
 /// strings are NFC-normalized; array order is retained. Floats are rejected.
 pub fn canonical_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    #[cfg(feature = "pass-counters")]
+    pass_counters::CANONICAL_PASSES.with(|n| n.set(n.get() + 1));
     let value = serde_json::to_value(value)?;
     Ok(serde_json::to_vec(&canonicalize(&value)?)?)
 }
@@ -332,6 +334,25 @@ pub fn key_id_from_public_key(public_key: &str) -> Result<String> {
     Ok(key_id_for_bytes(
         &decode_verifying_key(public_key)?.to_bytes(),
     ))
+}
+
+/// Canonical passes made on the current thread (feature `pass-counters`).
+#[cfg(feature = "pass-counters")]
+pub mod pass_counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(crate) static CANONICAL_PASSES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Canonical passes on this thread since the last [`reset`].
+    pub fn canonical_passes() -> u64 {
+        CANONICAL_PASSES.with(Cell::get)
+    }
+
+    pub fn reset() {
+        CANONICAL_PASSES.with(|n| n.set(0));
+    }
 }
 
 fn canonicalize(value: &Value) -> Result<Value> {

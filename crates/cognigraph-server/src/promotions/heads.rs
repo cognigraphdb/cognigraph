@@ -9,8 +9,22 @@ impl PromotionManager {
         tenant: &str,
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
-        self.validate_evidence(record, tenant, incarnation)
+        self.validate_evidence_once(record, tenant, incarnation)
             .inspect_err(|error| self.record_integrity_error(tenant, error))
+    }
+
+    /// [`Self::validate_evidence`], unless this exact record already passed
+    /// it in this process.
+    pub(super) fn validate_evidence_once(
+        &self,
+        record: &PromotionEvidence,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<(), CogniGraphError> {
+        self.verified.verify_once(
+            Fingerprint::new("promotion_evidence", tenant, incarnation).with(record)?,
+            || self.validate_evidence(record, tenant, incarnation),
+        )
     }
 
     pub(super) fn validate_stored_decision(

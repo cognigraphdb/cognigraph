@@ -11,7 +11,7 @@ impl PromotionManager {
         decisions: &BTreeMap<String, PromotionDecision>,
     ) -> Result<(), CogniGraphError> {
         for record in evidence.values() {
-            self.validate_evidence(record, tenant, incarnation)?;
+            self.validate_evidence_once(record, tenant, incarnation)?;
         }
         validate_evidence_generation_boundaries(evidence.values())?;
 

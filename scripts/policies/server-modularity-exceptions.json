@@ -15,10 +15,6 @@
     "max_lines": 494,
     "reason": "One existing M21 verified-consumption lifecycle scenario with replay, signed authority, revocation and tamper checks; kept whole rather than replacing assertions with abstraction. Four lines added by the wide-stack entry point."
   },
-  "crates/cognigraph-server/src/promotions/tests/derivation_variant.rs": {
-    "max_lines": 454,
-    "reason": "One existing fixture factory builds and signs the complete M22/M23 variant. Its 454 lines are just over the soft cap; splitting its shared digest/manifest locals adds indirection. Two lines added to choose the line-aware plans and pass the preparer revision."
-  },
   "crates/cognigraph-server/src/jobs/worker.rs": {
     "max_lines": 680,
     "reason": "The existing run_job method owns one lease/checkpoint/cancellation/error boundary across all four payload variants. Extracting branches requires an explicit behavior-reviewed worker redesign, beyond mechanical movement."

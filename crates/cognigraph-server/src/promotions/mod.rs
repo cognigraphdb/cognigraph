@@ -170,6 +170,9 @@ use comparison::*;
 mod canonical;
 pub use canonical::*;
 
+mod verified;
+pub(crate) use verified::{Fingerprint, Remembered, VerifiedPayloads, VerifiedSizes};
+
 mod validation;
 pub use validation::*;
 

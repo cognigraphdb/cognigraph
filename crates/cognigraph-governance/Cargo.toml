@@ -6,6 +6,11 @@ license-file = "LICENSE"
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+# Count canonical passes per thread, for tests that assert how often a
+# payload is canonicalised. Never enabled by a release build.
+pass-counters = []
+
 [dependencies]
 base64 = { workspace = true }
 ed25519-dalek = { workspace = true }

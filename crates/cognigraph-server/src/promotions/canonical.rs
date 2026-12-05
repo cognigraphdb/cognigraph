@@ -6,10 +6,18 @@ pub fn canonical_digest<T: Serialize>(value: &T) -> Result<String, CogniGraphErr
     Ok(digest_bytes(&canonical_json_bytes(value)?))
 }
 pub(crate) fn canonical_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, CogniGraphError> {
+    #[cfg(test)]
+    CANONICAL_PASSES.with(|n| n.set(n.get() + 1));
     let value = serde_json::to_value(value)?;
     let canonical = canonicalize(&value)?;
     serde_json::to_vec(&canonical).map_err(CogniGraphError::from)
 }
+#[cfg(test)]
+thread_local! {
+    /// Canonical passes made by this module on the current thread.
+    pub(crate) static CANONICAL_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 pub fn digest_bytes(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let hex = digest

@@ -253,7 +253,7 @@ impl PromotionManager {
             gates,
         };
         evidence.evidence_digest = record_digest(&evidence, "evidence_digest")?;
-        self.validate_evidence(&evidence, tenant, incarnation)?;
+        self.validate_evidence_once(&evidence, tenant, incarnation)?;
         self.insert_immutable(tenant, EVIDENCE_COLLECTION, &evidence.key, &evidence)
             .await?;
         self.metrics
