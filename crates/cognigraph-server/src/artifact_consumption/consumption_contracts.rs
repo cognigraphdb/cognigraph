@@ -18,13 +18,16 @@ pub(crate) struct ConsumptionJobBinding<'a> {
 }
 pub(super) struct ConsumedManifest {
     pub(super) receipt: ConsumedArtifactReceipt,
-    pub(super) retained_bytes: HashMap<String, Vec<u8>>,
+    pub(super) retained_bytes: HashMap<String, SharedBytes>,
 }
+/// Verified blob bytes, shared between the per-evaluation cache, the
+/// manifests that name them and the CPU stages that read them.
+pub(super) type SharedBytes = Arc<Vec<u8>>;
 impl ConsumedManifest {
-    pub(super) fn retained(&self, logical_path: &str) -> Result<&[u8], CogniGraphError> {
+    pub(super) fn retained(&self, logical_path: &str) -> Result<SharedBytes, CogniGraphError> {
         self.retained_bytes
             .get(logical_path)
-            .map(Vec::as_slice)
+            .cloned()
             .ok_or_else(|| {
                 validation(format!(
                     "verified `{logical_path}` entrypoint bytes were not retained"

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.112 - 2026-12-05
+
+- Verified artifact evaluation (Enterprise) parses, canonicalises and hashes its artifacts in stages on worker threads set aside for blocking work, instead of on the threads that serve requests. A cancel or pause of a large evaluation job now takes effect within about a second. Before, it waited for the parsing or hashing then under way to finish, which could take several seconds. The authority lock is now held only while the final attestation check runs, not while the receipt is built. Each artifact's bytes are kept once instead of being copied for every check, and an evaluation hashes each verified artifact once, so it finishes slightly faster. Receipts and repair generation records are unchanged.
+
 ## v2.7.111 - 2026-12-05
 
 - Faster signed-governance reads (Enterprise). A stored promotion evidence record, artifact attestation, repair revision, policy, approval or key is checked in full the first time a server process reads it and is then remembered, so reading it again, listing attestations and the governance checks behind promotions and repairs no longer re-verify every signature and digest. A record changed in the store since it was checked is checked again and still refused. Creating an attestation or a repair revision serializes its manifest or candidate once for its size limit and digest, and no longer re-measures every stored manifest or candidate for the tenant's storage limit.

@@ -327,7 +327,7 @@ pub(super) async fn stored_reproducible_context_variant(
                 schema_version: 1,
                 case_manifest_digest: context.case_manifest.digest.clone(),
                 corpus_manifest_digest: corpus_manifest_digest.clone(),
-                eval_spec: eval_spec(),
+                eval_spec: attested_oracle_spec(),
             };
             let oracle_bytes = serde_json::to_vec(&oracle_artifact).unwrap();
             let oracle = store_signed_manifest_attestation(

@@ -22,7 +22,7 @@ use crate::artifact_consumption::{
     M23_PREPARATION_RECEIPT_SCHEMA_VERSION, ORACLE_ARTIFACT_FORMAT, ORACLE_ENTRYPOINT,
     PreparedChunkArtifact, PreparedChunkCorpusArtifact, PromotionOracleArtifact,
     RawDocumentArtifact, RawDocumentSetArtifact, ReproducibleEvaluationGraphArtifact,
-    ResolvedConstructionConfig, VerifiedGraphFact, current_executable_digest,
+    ResolvedConstructionConfig, VerifiedGraphFact,
 };
 use crate::governance::{
     ApprovePolicyRevisionRequest, CreatePolicyRevisionRequest, GOVERNANCE_KEYS_COLLECTION,
@@ -127,6 +127,9 @@ use attestation_fixtures::*;
 mod cas_fixtures;
 use cas_fixtures::*;
 
+mod executable_fixtures;
+use executable_fixtures::*;
+
 mod consumption_fixtures;
 use consumption_fixtures::*;
 
@@ -178,5 +181,8 @@ mod idempotency_namespace;
 mod legacy_import;
 
 mod creation_passes;
+mod evaluation_export;
+mod evaluation_off_runtime;
 mod evidence_read_time;
+mod oracle_binding;
 mod verified_reads;
