@@ -213,3 +213,12 @@ A saved session can retain an older API target. If verification fails,
 **Use default server** removes that target and its token/session together before
 returning to the current production origin (or explicitly configured dev port).
 A fresh session on an authentication-disabled server is labelled accordingly.
+
+JSON results in the console (Query, Lua, Graph, Construct, Operations, search
+and the inspectors) show at most the first 1,000 pretty-printed lines. A
+longer result says how many lines are not shown and offers **Download full
+JSON**, which saves the whole response as `result.json`. The document
+inspector's JSON tab shows a stored embedding vector as its length, for
+example `"[1536 numbers, not shown]"`; **Edit** still opens the full stored
+document. To keep a large read fast end to end, bound it in CGQL with
+`LIMIT` or set `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`.

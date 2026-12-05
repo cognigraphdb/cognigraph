@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeDocument } from "./api-documents.ts";
-import { filterDocuments } from "./documents.ts";
+import { documentDisplayJson, documentJson, filterDocuments } from "./documents.ts";
 
 // Synthetic documents: one per combination the filters must tell apart.
 const initialDocuments = [
@@ -56,5 +56,35 @@ describe("filterDocuments", () => {
 
     expect(result).toHaveLength(1);
     expect(result[0]?.category).toBe("postmortem");
+  });
+});
+
+describe("documentDisplayJson", () => {
+  const stored = {
+    _key: "vectored",
+    title: "Has a vector",
+    embedding: Array.from({ length: 1536 }, (_, index) => index / 1536),
+    content: { body: "text" },
+  };
+
+  test("prints a stored embedding as one line, not one number per line", () => {
+    const text = documentDisplayJson(normalizeDocument(stored));
+    expect(text.split("\n").length).toBeLessThan(12);
+    expect(JSON.parse(text).embedding).toBe("[1536 numbers, not shown]");
+    expect(JSON.parse(text).content).toEqual({ body: "text" });
+  });
+
+  test("leaves the editable JSON and the stored document untouched", () => {
+    const document = normalizeDocument(stored);
+    documentDisplayJson(document);
+    expect(JSON.parse(documentJson(document)).embedding).toHaveLength(1536);
+    expect(document.raw.embedding).toHaveLength(1536);
+  });
+
+  test("prints an embedding that is not a list of numbers as stored", () => {
+    for (const embedding of ["pending", null, [], ["a", "b"], { model: "m" }]) {
+      const document = normalizeDocument({ _key: "other", embedding });
+      expect(JSON.parse(documentDisplayJson(document)).embedding).toEqual(embedding);
+    }
   });
 });

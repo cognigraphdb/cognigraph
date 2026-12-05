@@ -7,8 +7,10 @@ import { AccessBoundary, AccessContext } from "./components/AccessBoundary.tsx";
 import { ConnectionGate } from "./components/ConnectionGate.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { TopBar } from "./components/TopBar.tsx";
+import { useHealthPoll } from "./hooks/useHealthPoll.ts";
 import { consoleAccess, landingRoute, type SessionContext } from "./lib/access.ts";
 import { defaultApiOrigin } from "./lib/api-origin.ts";
+import { settledSession } from "./lib/poll-state.ts";
 import { CollectionsIndexScreen } from "./screens/CollectionsIndexScreen.tsx";
 import { CollectionsScreen } from "./screens/CollectionsScreen.tsx";
 import { ConstructScreen } from "./screens/ConstructScreen.tsx";
@@ -22,7 +24,7 @@ import { ReviewScreen } from "./screens/ReviewScreen.tsx";
 import { TenantsScreen } from "./screens/TenantsScreen.tsx";
 import { UserDetailScreen } from "./screens/UserDetailScreen.tsx";
 import { UsersScreen } from "./screens/UsersScreen.tsx";
-import type { ApiConfig, AuthSession, HealthSnapshot, Notify } from "./types.ts";
+import type { ApiConfig, AuthSession, Notify } from "./types.ts";
 
 type AuthGate = "checking" | "login" | "ready" | "unavailable";
 
@@ -43,9 +45,9 @@ export function App() {
   const [verified, setVerified] = useState<{ api: CogniGraphApi; value: SessionContext }>();
   const [gateError, setGateError] = useState("");
   const [gate, setGate] = useState<AuthGate>("checking");
-  const [health, setHealth] = useState<HealthSnapshot>({ status: "checking" });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const api = useMemo(() => new CogniGraphApi(config), [config]);
+  const { health, refresh: refreshHealth } = useHealthPoll(api);
   const context = verified?.api === api ? verified.value : undefined;
   const session = context?.user ?? null;
   const access = context ? consoleAccess(context) : undefined;
@@ -87,17 +89,6 @@ export function App() {
     };
   }, [api, notify]);
 
-  const refreshHealth = useCallback(async () => {
-    setHealth((current) => ({ ...current, status: "checking" }));
-    setHealth(await api.health());
-  }, [api]);
-
-  useEffect(() => {
-    void refreshHealth();
-    const timer = window.setInterval(refreshHealth, 15_000);
-    return () => window.clearInterval(timer);
-  }, [refreshHealth]);
-
   // Decide whether to show the login screen: if the server enforces auth and the
   // current token can't satisfy it, gate on login. Re-runs whenever the client
   // (URL or token) changes, so a successful sign-in flips straight to ready and
@@ -113,7 +104,7 @@ export function App() {
         .then((value) => {
           if (!cancelled) {
             established = true;
-            setVerified({ api, value });
+            setVerified((current) => settledSession(current, api, value));
             if (value.user)
               sessionStorage.setItem("cognigraph-session", JSON.stringify(value.user));
             else {

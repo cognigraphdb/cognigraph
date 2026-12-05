@@ -9,10 +9,10 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Button, Input, Tabs, Tooltip } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { embeddingSourceText } from "../lib/api-documents.ts";
 import { type DocumentEdit, editedDocument } from "../lib/document-edit.ts";
-import { documentJson } from "../lib/documents.ts";
+import { documentDisplayJson, documentJson } from "../lib/documents.ts";
 import type { GraphDocument, InspectorTab } from "../types.ts";
 import { useAccess } from "./AccessBoundary.tsx";
 import { ErrorAlert } from "./ErrorAlert.tsx";
@@ -39,7 +39,8 @@ export function DocumentInspector({
   const [tab, setTab] = useState<InspectorTab>("json");
   const [editing, setEditing] = useState(false);
   const [editBase, setEditBase] = useState(document);
-  const [draft, setDraft] = useState(documentJson(document));
+  const [draft, setDraft] = useState(() => documentJson(document));
+  const displayJson = useMemo(() => documentDisplayJson(document), [document]);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [embedding, setEmbedding] = useState(false);
@@ -91,7 +92,7 @@ export function DocumentInspector({
   };
 
   const jsonContent = !editing ? (
-    <JsonCode value={documentJson(document)} />
+    <JsonCode value={displayJson} />
   ) : (
     <div className="editor-wrap">
       <p className="editor-guidance">
