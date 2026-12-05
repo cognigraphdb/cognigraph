@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.110 - 2026-12-05
+
+- Faster construction grounding: each chunk is lowercased and negation-scanned once however many rules, triggers and gate variants are checked against it, and a space type's triggers, vetoes and entity surfaces are prepared once per run instead of once per chunk. The draft job's final cross-document trigger check and gate advice (`POST /api/construct/advise`) are several times faster on large corpora. Grounded facts, trigger spans and attribution are unchanged.
+
 ## v2.7.109 - 2026-12-05
 
 - Construction ingest replaces a chunk's mentions, facts and fact verdicts by selecting only that chunk's rows, instead of reading those three collections whole for every call. A long ingest job no longer slows down batch by batch, and a small ingest into a store that already holds many spaces stays fast.

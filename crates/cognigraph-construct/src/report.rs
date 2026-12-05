@@ -2,7 +2,9 @@
 //! ontology? Redundant neurons are graduation candidates (success, not
 //! waste — the research lifecycle's key insight).
 
-use crate::grounding::{VetoRule, effective_config, effective_vetoes, ground_chunk};
+use crate::grounding::{
+    GroundingPlan, GroundingRevision, PreparedText, VetoRule, effective_config, effective_vetoes,
+};
 use crate::types::{Chunk, Fact, Neuron, NeuronKind, NeuronStatus, SpaceType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +66,10 @@ pub fn ablation_report(
 }
 
 fn ground_all(config: &SpaceType, chunks: &[Chunk], vetoes: &[VetoRule]) -> Vec<Fact> {
+    let plan = GroundingPlan::new(GroundingRevision::default(), config, vetoes);
     chunks
         .iter()
-        .flat_map(|chunk| ground_chunk(&chunk.id, &chunk.text, config, vetoes))
+        .flat_map(|chunk| plan.ground(&chunk.id, &PreparedText::new(&chunk.text)))
         .map(|g| g.fact)
         .collect()
 }
@@ -240,11 +243,9 @@ pub fn degradation_report(
     neurons: &[Neuron],
     chunks: &[Chunk],
 ) -> Vec<DegradedPathway> {
-    let fires = |phrase: &str| {
-        chunks
-            .iter()
-            .any(|chunk| crate::grounding::affirms_phrase(&chunk.text, phrase))
-    };
+    // Each chunk is folded and negation-indexed once, for every phrase.
+    let prepared: Vec<PreparedText> = chunks.iter().map(|c| PreparedText::new(&c.text)).collect();
+    let fires = |phrase: &str| prepared.iter().any(|chunk| chunk.affirms(phrase));
     let mut degraded = Vec::new();
     for (index, rule) in space.relation_rules.iter().enumerate() {
         if !rule.when_any.is_empty() && !rule.when_any.iter().any(|p| fires(p)) {

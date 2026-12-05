@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 
 use crate::evidence::{canonical_chunks, canonical_text};
 use crate::grounding::{
-    GroundedFact, SEMANTICS_REV, VetoRule, ground_chunk, mentions, relation_semantics_signals,
-    sentence_bounds,
+    GroundedFact, GroundingPlan, GroundingRevision, MentionMatcher, PreparedText, SEMANTICS_REV,
+    VetoRule, relation_semantics_signals, sentence_bounds,
 };
 use crate::types::{Chunk, EntityDef, SpaceType};
 
@@ -128,8 +128,9 @@ pub async fn ingest_chunks(
     chunks: &[Chunk],
     vetoes: &[VetoRule],
 ) -> Result<usize> {
+    let plan = GroundingPlan::new(GroundingRevision::default(), config, vetoes);
     ingest_chunks_grounded_by(backend, space_id, config, chunks, &|chunk| {
-        ground_chunk(&chunk.id, &chunk.text, config, vetoes)
+        plan.ground(&chunk.id, &PreparedText::new(&chunk.text))
     })
     .await
 }
@@ -259,6 +260,7 @@ pub async fn ingest_chunks_grounded_by(
     // upserted edges carry the same provenance fields and are selected too,
     // so the first revision under this model cleans them up.
     let mut ops = Vec::new();
+    let mention_matcher = MentionMatcher::new(&config.entities);
     for chunk in chunk_by_key.values() {
         for collection in OCCURRENCE_COLLECTIONS {
             for row in chunk_rows(backend, collection, space_id, &chunk.id).await? {
@@ -293,7 +295,7 @@ pub async fn ingest_chunks_grounded_by(
             });
         }
 
-        for entity in mentions(&chunk.text, &config.entities) {
+        for entity in mention_matcher.mentioned(&PreparedText::new(&chunk.text)) {
             let entity_key = entity_key(&entity.name);
             let key = occurrence_key("mention", &[space_id, &chunk.id, &entity_key]);
             if !new_mention_keys.insert(key.clone()) {

@@ -15,7 +15,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::advisor::{GateAdvisorReport, advise_gates};
-use crate::grounding::affirms_phrase;
+use crate::grounding::PreparedText;
 use crate::ingest::entity_key;
 use crate::types::{Chunk, EntityDef, RelationRule, SpaceType};
 use cognigraph_embeddings::completion::CompletionProvider;
@@ -147,6 +147,8 @@ pub async fn draft_space_type(
         )
         .await?;
     let mut rules: Vec<RelationRule> = Vec::new();
+    // Each chunk is folded and negation-indexed once, for every phrase.
+    let prepared: Vec<PreparedText> = chunks.iter().map(|c| PreparedText::new(&c.text)).collect();
     for item in stage2["rules"].as_array().cloned().unwrap_or_default() {
         let source = item["source"]
             .as_str()
@@ -198,7 +200,7 @@ pub async fn draft_space_type(
                 ));
                 continue;
             }
-            if chunks.iter().any(|c| affirms_phrase(&c.text, &phrase)) {
+            if prepared.iter().any(|c| c.affirms(&phrase)) {
                 triggers.push(phrase);
             } else {
                 skips.push(format!(
