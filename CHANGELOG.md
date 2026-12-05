@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.85 - 2026-12-05
+
+- Data-integrity fix, console: creating a document from a collection page also wrote fields the user never entered: a fixed `owner` of `admin@cognigraph.local` whoever was signed in, `tags`, `createdAt`, `updatedAt`, `embedding_status: "missing"` and `content: {"status": "draft"}`. The console now sends only the title, category and summary from the dialog; the server adds its own key and timestamps as before. Documents created earlier keep those fields.
+
 ## v2.7.84 - 2026-12-05
 
 - Data-integrity fix, console: the Operations snapshot export saved the snapshot after a JavaScript parse and re-serialisation, so integers beyond 2^53 were rounded (`9007199254740993` became `9007199254740992`) and `1.0` became `1`, and importing that file restored different values. The console now saves the server's response bytes unchanged; the result panel reports the file size instead of a collection count.

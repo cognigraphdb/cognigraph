@@ -11,6 +11,7 @@ import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
+import { documentCreateBody } from "../lib/document-create.ts";
 import type { DocumentEdit } from "../lib/document-edit.ts";
 import type {
   ConnectionStatus,
@@ -171,18 +172,10 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
 
   const createDocument = async (draft: DocumentDraft) => {
     try {
-      const now = new Date().toISOString();
-      const payload = {
-        collection,
-        ...draft,
-        owner: "admin@cognigraph.local",
-        tags: [],
-        createdAt: now,
-        updatedAt: now,
-        embedding_status: "missing",
-        content: { status: "draft" },
-      };
-      const created = await api.post<JsonObject>("/documents", payload);
+      const created = await api.post<JsonObject>(
+        "/documents",
+        documentCreateBody(collection, draft),
+      );
       // POST returns an identity receipt, not the stored JSON. Read it back
       // before exposing the inspector; request metadata is not document data.
       setTotalCount((current) => (current === undefined ? undefined : current + 1));
