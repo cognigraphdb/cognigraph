@@ -1,8 +1,8 @@
 //! Tenant lifecycle: control-store records
 //! managed under the dedicated `TenantAdmin` scope — host-admin manages
-//! tenants, it does not read their graphs. On deletion the
-//! record + users go, the store handle is
-//! evicted and the data files quarantined.
+//! tenants, it does not read their graphs. Deletion records its intent on
+//! the tenant record, quarantines the data files, then removes the record
+//! and users; creation attaches existing store files only when asked to.
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
@@ -87,19 +87,30 @@ async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
 }
 
 #[derive(Deserialize)]
-struct CreateRequest {
-    name: String,
+pub(crate) struct CreateRequest {
+    pub(crate) name: String,
     /// Extensible quota schema; M17 enforces `max_active_jobs`.
-    quotas: Option<Value>,
+    pub(crate) quotas: Option<Value>,
+    #[serde(default)]
+    pub(crate) adopt_existing_store: bool,
 }
 
-async fn create(
+pub(crate) async fn create(
     State(state): State<AppState>,
     Json(req): Json<CreateRequest>,
 ) -> Result<Json<Value>, AppError> {
     let _guard = state.tenant_lifecycle_lock.lock().await;
     require_isolated_tenant_storage(&state, &req.name)?;
     validate_quotas(&state, req.quotas.as_ref())?;
+    // An existing record (live or being deleted) is refused by creation
+    // itself; only a name without a record can meet unowned store files.
+    if provider(&state)?.get_tenant(&req.name).await?.is_none() {
+        crate::tenancy::check_store_files(
+            state.tenant_registry.as_deref(),
+            &req.name,
+            req.adopt_existing_store,
+        )?;
+    }
     let tenant = provider(&state)?
         .create_tenant(&req.name, req.quotas)
         .await?;
@@ -243,7 +254,7 @@ fn validate_quotas(state: &AppState, quotas: Option<&Value>) -> Result<(), AppEr
     Ok(())
 }
 
-async fn remove(
+pub(crate) async fn remove(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -254,24 +265,8 @@ async fn remove(
             "the default tenant cannot be deleted — suspend it instead".into(),
         )));
     }
-    // Fence new requests first, then wait until the worker has checkpointed
-    // and released this tenant. Only then may the store be quarantined.
-    if provider(&state)?.get_tenant(&name).await?.is_some() {
-        provider(&state)?
-            .set_tenant_status(&name, TenantStatus::Suspended)
-            .await?;
-    }
-    state.jobs.pause_tenant(&name).await;
-    state.promotions.pause_tenant(&name).await;
-    let deleted = provider(&state)?.delete_tenant(&name).await?;
-    let quarantined = match &state.tenant_registry {
-        Some(registry) => registry.retire_store(&name)?,
-        None => Vec::new(),
-    };
-    if deleted {
-        state.jobs.retire_tenant(&name);
-        state.promotions.retire_tenant(&name);
-    }
+    let (deleted, quarantined) =
+        crate::tenancy::delete_tenant_durably(&state, provider(&state)?, &name).await?;
     Ok(Json(
         json!({ "deleted": deleted, "quarantined": quarantined }),
     ))
@@ -307,6 +302,7 @@ mod tests {
             Json(CreateRequest {
                 name: "acme".into(),
                 quotas: Some(serde_json::json!({ "max_documents": 100000 })),
+                adopt_existing_store: false,
             }),
         )
         .await
@@ -396,6 +392,7 @@ mod tests {
                 Json(CreateRequest {
                     name: "acme".into(),
                     quotas: None,
+                    adopt_existing_store: false,
                 }),
             )
             .await
@@ -441,6 +438,7 @@ mod tests {
             Json(CreateRequest {
                 name: "acme".into(),
                 quotas: None,
+                adopt_existing_store: false,
             }),
         )
         .await
@@ -467,6 +465,7 @@ mod tests {
             Json(CreateRequest {
                 name: "acme".into(),
                 quotas: None,
+                adopt_existing_store: false,
             }),
         )
         .await

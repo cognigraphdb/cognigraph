@@ -406,9 +406,9 @@ trust boundary.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/tenants` | List tenant records and store-open state |
-| POST | `/api/tenants` | Create a tenant record |
+| POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant |
-| DELETE | `/api/tenants/{name}` | Delete credentials and tenant record, evict the store, and quarantine its redb/vector files; the default tenant cannot be deleted |
+| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion that fails stays suspended and is finished by the next DELETE or the next start; the default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
 | Method | Path | Description |

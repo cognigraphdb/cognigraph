@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.81 - 2026-12-05
+
+- Data-integrity fix, multi-tenant mode: a tenant deletion that failed part way (for example on a data directory the server cannot write) could remove the tenant record but leave its store file, and creating the same name again attached the old data. Deletion now quarantines the files before it removes the record; a failed deletion stays suspended and is finished by a repeated DELETE or at the next start.
+- Creating a tenant whose store files are already in the data directory is refused unless the request sets `adopt_existing_store` (`cognigraph tenant create NAME --adopt`). Recovering a deleted tenant and migrating a single-store deployment now use that flag.
+
 ## v2.7.80 - 2026-12-05
 
 - Construction grounding: a blank line now ends a negation clause, so a negated heading such as "Not for external use" no longer suppresses the paragraph after it. A single line break does not end the clause, so a negation wrapped onto the next line still applies.

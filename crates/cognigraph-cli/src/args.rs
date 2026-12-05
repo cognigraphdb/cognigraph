@@ -134,6 +134,9 @@ pub enum Command {
     TenantList,
     TenantCreate {
         name: String,
+        /// Attach store files already in the data directory (recovery or
+        /// migration); without it the server refuses a name that has them.
+        adopt: bool,
     },
     TenantBootstrapAdmin {
         name: String,
@@ -429,6 +432,7 @@ COMMANDS
   draft accept SPACE              accept a reviewed draft into space_types (attributed)
   tenant list|create NAME|suspend NAME|activate NAME|delete NAME
                                   tenant lifecycle (host-admin / TenantAdmin scope)
+  tenant create NAME --adopt      attach NAME's store files already in COGNIGRAPH_DATA_DIR
   tenant bootstrap-admin NAME USERNAME
                                   provision first tenant Admin; password from COGNIGRAPH_PASSWORD or stdin
   job submit KIND JSON|@FILE --idempotency-key KEY
@@ -843,9 +847,17 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             space: space.to_string(),
         }),
         ["tenant", "list"] => Ok(Command::TenantList),
-        ["tenant", "create", name] => Ok(Command::TenantCreate {
+        // Tenant names never start with '-', so a flag is not a name.
+        ["tenant", "create", name] if !name.starts_with('-') => Ok(Command::TenantCreate {
             name: name.to_string(),
+            adopt: false,
         }),
+        ["tenant", "create", name, "--adopt"] if !name.starts_with('-') => {
+            Ok(Command::TenantCreate {
+                name: name.to_string(),
+                adopt: true,
+            })
+        }
         ["tenant", "bootstrap-admin", name, username] => Ok(Command::TenantBootstrapAdmin {
             name: name.to_string(),
             username: username.to_string(),
@@ -2710,3 +2722,7 @@ mod tests {
 #[cfg(test)]
 #[path = "args_index_tests.rs"]
 mod index_tests;
+
+#[cfg(test)]
+#[path = "args_tenant_tests.rs"]
+mod tenant_tests;
