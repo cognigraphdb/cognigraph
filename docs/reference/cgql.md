@@ -911,9 +911,13 @@ any other non-array is an error.
 
 Execution: every collection-scan site is **materialized once** per query
 with its own projection/filter pushdown; nested loops run in memory.
-Correlated join predicates are evaluated in-engine (no hash joins yet —
-EXPLAIN shows each source's strategy). LIMIT pushdown applies only to
-single-FOR bodies.
+Correlated join predicates are evaluated in-engine. A top-level `FILTER`
+conjunct `b.path == expr` on a collection `FOR b`, where `expr` does not read
+`b`, groups that collection by `b.path` once and answers each outer row by
+hash lookup; the whole `FILTER` still applies to what the lookup returns.
+When `expr` reads `b` anywhere (inside a conditional, a function argument,
+a field of a call), the pair is evaluated row by row instead. EXPLAIN shows
+each source's strategy. LIMIT pushdown applies only to single-FOR bodies.
 
 ### Subqueries (LET and expression positions)
 
