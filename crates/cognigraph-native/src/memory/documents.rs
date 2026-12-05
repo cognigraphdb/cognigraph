@@ -10,7 +10,7 @@ use tracing::debug;
 
 use crate::storage::StoreOp;
 
-use cognigraph_core::project_fields;
+use cognigraph_core::{PredicateSet, project_fields};
 
 use super::helpers::{
     check_collection_type, collection, collection_mut, document_key, merge_json, stamp_document,
@@ -513,6 +513,7 @@ impl NativeBackend {
                 super::indexes::equality_candidates(&state, collection_name, predicates)
             }
         };
+        let prepared = PredicateSet::new(predicates);
         if let Some(candidates) = candidates {
             let mut rows = Vec::new();
             let mut skipped = 0usize;
@@ -524,7 +525,7 @@ impl NativeBackend {
                 };
                 // An index narrows by one predicate only; every predicate is
                 // still applied, so results are identical to the scan path.
-                if !predicates.iter().all(|p| p.matches(&doc)) {
+                if !prepared.matches(&doc) {
                     continue;
                 }
                 if skipped < offset {
@@ -566,7 +567,7 @@ impl NativeBackend {
         let collection = collection(&state, collection_name)?;
         Ok(collection
             .values()
-            .filter(|doc| predicates.iter().all(|p| p.matches(doc)))
+            .filter(|doc| prepared.matches(doc))
             .skip(offset.unwrap_or(0))
             .take(limit.unwrap_or(usize::MAX))
             .map(select)

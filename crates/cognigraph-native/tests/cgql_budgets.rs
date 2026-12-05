@@ -386,3 +386,54 @@ async fn a_round_repeated_for_document_lookups_is_not_charged_twice() {
     // for `big` would nearly double it.
     assert!(repeated < once + once / 3, "{repeated} against {once}");
 }
+
+fn semi_join_data(roles: usize, users: usize) -> (Vec<Value>, Vec<Value>) {
+    let role_docs = (0..roles)
+        .map(|n| json!({"_key": format!("role-{n:06}-of-the-catalogue"), "active": n % 2 == 0}))
+        .collect();
+    let user_docs = (0..users)
+        .map(|n| {
+            json!({"_key": format!("u{n}"), "name": format!("user {n}"),
+                   "role": format!("role-{:06}-of-the-catalogue", n % roles)})
+        })
+        .collect();
+    (role_docs, user_docs)
+}
+
+const SEMI_JOIN: &str = "LET allowed = (FOR r IN roles FILTER r.active == true RETURN r._key) \
+                         FOR u IN users FILTER u.role IN allowed RETURN u.name";
+
+#[tokio::test]
+async fn a_query_level_let_is_held_once_not_once_per_row() {
+    let budgets = {
+        let mut out = Vec::new();
+        for users in [200, 800] {
+            let backend = NativeBackend::new();
+            let (roles, people) = semi_join_data(1_000, users);
+            collection(&backend, "roles", roles).await;
+            collection(&backend, "users", people).await;
+            out.push(smallest_passing_budget(&backend, SEMI_JOIN).await);
+        }
+        out
+    };
+    // The list of 500 role keys weighs about 37 KB. Copied into every row,
+    // 600 more rows would need about 22 MB more; held once, the extra rows
+    // cost what the rows themselves weigh.
+    let per_extra_row = (budgets[1] - budgets[0]) / 600;
+    assert!(
+        per_extra_row < 4_096,
+        "{per_extra_row} bytes per extra row ({budgets:?})"
+    );
+}
+
+#[tokio::test]
+async fn a_semi_join_whose_result_fits_runs_within_the_default_budget() {
+    let backend = NativeBackend::new();
+    let (roles, people) = semi_join_data(10_000, 6_000);
+    collection(&backend, "roles", roles).await;
+    collection(&backend, "users", people).await;
+    let names = run(&backend, SEMI_JOIN, ExecutionBudget::default())
+        .await
+        .unwrap();
+    assert_eq!(names.len(), 3_000);
+}

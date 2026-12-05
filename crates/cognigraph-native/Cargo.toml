@@ -49,3 +49,7 @@ harness = false
 [[bench]]
 name = "equality_lookup"
 harness = false
+
+[[bench]]
+name = "cgql_costs"
+harness = false

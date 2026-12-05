@@ -153,9 +153,10 @@ pub trait GraphBackend: Send + Sync {
         offset: Option<usize>,
     ) -> Result<Vec<serde_json::Value>> {
         let rows = self.list_documents(collection, None, None).await?;
+        let prepared = crate::types::PredicateSet::new(predicates);
         Ok(rows
             .into_iter()
-            .filter(|doc| predicates.iter().all(|p| p.matches(doc)))
+            .filter(|doc| prepared.matches(doc))
             .skip(offset.unwrap_or(0))
             .take(limit.unwrap_or(usize::MAX))
             .map(|doc| match fields {

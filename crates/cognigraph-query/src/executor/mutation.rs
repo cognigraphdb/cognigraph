@@ -155,8 +155,8 @@ pub(super) async fn execute_mutation(
             }
         };
         if let Some(projection) = &plan.projection {
-            env.insert("OLD".to_string(), old);
-            env.insert("NEW".to_string(), new);
+            env.insert("OLD".to_string(), old.into());
+            env.insert("NEW".to_string(), new.into());
             out.push(eval_expr(projection, &env, &cx.eval())?);
         }
     }

@@ -369,7 +369,33 @@ impl Deadline {
 }
 
 type BindVars = HashMap<String, Value>;
-type Env = HashMap<String, Value>;
+type Env = HashMap<String, Binding>;
+
+/// One variable of a row. A value that is the same for every row, such as
+/// the result of an uncorrelated subquery, is shared by the rows instead of
+/// copied into each, and the memory budget holds it once.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Binding {
+    Owned(Value),
+    Shared(std::sync::Arc<Value>),
+}
+
+impl std::ops::Deref for Binding {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        match self {
+            Binding::Owned(value) => value,
+            Binding::Shared(value) => value,
+        }
+    }
+}
+
+impl From<Value> for Binding {
+    fn from(value: Value) -> Self {
+        Binding::Owned(value)
+    }
+}
 
 pub(super) fn backend_execution_error(error: CogniGraphError) -> ExecutionError {
     match error {
