@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -172,6 +173,12 @@ mod consumption_contracts;
 pub(crate) use consumption_contracts::*;
 
 mod consume;
+
+mod cpu;
+pub(crate) use cpu::*;
+
+mod derivation_stages;
+use derivation_stages::*;
 
 mod result;
 use result::*;

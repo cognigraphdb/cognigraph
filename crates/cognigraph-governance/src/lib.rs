@@ -353,6 +353,11 @@ pub mod pass_counters {
     pub fn reset() {
         CANONICAL_PASSES.with(|n| n.set(0));
     }
+
+    /// Credit passes made on another thread to this one.
+    pub fn add(passes: u64) {
+        CANONICAL_PASSES.with(|n| n.set(n.get() + passes));
+    }
 }
 
 fn canonicalize(value: &Value) -> Result<Value> {

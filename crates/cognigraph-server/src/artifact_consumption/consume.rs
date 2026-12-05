@@ -132,314 +132,87 @@ impl PromotionManager {
         )
         .await?;
 
-        let oracle_artifact: PromotionOracleArtifact =
-            serde_json::from_slice(oracle.retained(ORACLE_ENTRYPOINT)?).map_err(|error| {
-                validation(format!("invalid verified oracle artifact JSON: {error}"))
-            })?;
-        oracle_artifact.validate(context, &active.corpus.manifest_digest, resolved_eval_spec)?;
-        oracle.receipt.semantic_digest = canonical_digest(&oracle_artifact)?;
+        drop(verified_blobs);
 
-        let (facts, derivation) = if let Some(derivation_plan) = derivation_plan {
-            let corpus_bytes = corpus.retained(CORPUS_ENTRYPOINT)?;
-            let claimed_corpus: PreparedChunkCorpusArtifact = serde_json::from_slice(corpus_bytes)
-                .map_err(|error| {
-                    validation(format!("invalid prepared corpus artifact JSON: {error}"))
-                })?;
-            require_canonical_json("prepared corpus artifact", corpus_bytes, &claimed_corpus)?;
-            let (corpus_artifact, preparation_receipt) = if let Some(preparation_plan) =
-                preparation_plan
-            {
-                let documents_bytes = corpus.retained(DOCUMENTS_ENTRYPOINT)?;
-                let raw_artifact: RawDocumentSetArtifact = serde_json::from_slice(documents_bytes)
+        // Everything below is CPU work over the verified bytes, on the
+        // blocking pool one stage at a time, or a cooperative derivation.
+        let active = Arc::new(active);
+        let context_shared = Arc::new(context.clone());
+        let plan_shared = Arc::new(ArtifactConsumptionPlan::clone(plan));
+        let [corpus_set, graph_set, oracle_set, scorer_set, verifier_set] = {
+            let active = active.clone();
+            cpu_stage("manifests", move || {
+                Ok([
+                    canonical_digest(&active.corpus.manifest.entries)?,
+                    canonical_digest(&active.graph.manifest.entries)?,
+                    canonical_digest(&active.oracle.manifest.entries)?,
+                    canonical_digest(&active.scorer.manifest.entries)?,
+                    canonical_digest(&active.verifier.manifest.entries)?,
+                ])
+            })
+            .await?
+        };
+        corpus.receipt.verified_blob_set_digest = corpus_set;
+        graph.receipt.verified_blob_set_digest = graph_set;
+        oracle.receipt.verified_blob_set_digest = oracle_set;
+        scorer.receipt.verified_blob_set_digest = scorer_set;
+        verifier.receipt.verified_blob_set_digest = verifier_set;
+
+        let oracle_bytes = oracle.retained(ORACLE_ENTRYPOINT)?;
+        let (oracle_artifact, oracle_semantic_digest) = {
+            let (bytes, context, active) =
+                (oracle_bytes.clone(), context_shared.clone(), active.clone());
+            let eval = resolved_eval_spec.clone();
+            cpu_stage("oracle", move || {
+                let oracle_artifact: PromotionOracleArtifact = serde_json::from_slice(&bytes)
                     .map_err(|error| {
-                        validation(format!("invalid raw document set JSON: {error}"))
+                        validation(format!("invalid verified oracle artifact JSON: {error}"))
                     })?;
-                require_canonical_json(
-                    "raw document set artifact",
-                    documents_bytes,
-                    &raw_artifact,
-                )?;
-                let documents_entry = require_manifest_entry(&active.corpus, DOCUMENTS_ENTRYPOINT)?;
-                let documents_semantic_digest = canonical_digest(&raw_artifact)?;
-                if documents_semantic_digest != documents_entry.blob_digest {
-                    return Err(validation(
-                        "canonical raw document set digest does not match its exact-byte content address",
-                    ));
-                }
-                let decoded = raw_artifact.decode(context, preparation_plan)?;
-                let prepared = prepare_documents(
-                    &decoded.documents,
-                    PreparationOptions {
-                        max_document_count: preparation_plan.max_documents as usize,
-                        max_document_bytes: preparation_plan.max_raw_document_bytes as usize,
-                        max_total_document_bytes: preparation_plan.max_total_raw_document_bytes
-                            as usize,
-                        max_normalized_document_bytes: preparation_plan
-                            .max_normalized_document_bytes
-                            as usize,
-                        max_total_normalized_bytes: preparation_plan.max_total_normalized_bytes
-                            as usize,
-                        max_chunk_bytes: preparation_plan.max_chunk_bytes as usize,
-                        max_chunk_count: preparation_plan.max_chunks as usize,
-                        max_total_prepared_bytes: preparation_plan.max_total_prepared_text_bytes
-                            as usize,
-                        yield_every_documents: preparation_plan.yield_every_documents as usize,
-                        revision: preparation_plan.revision(),
-                    },
-                )
-                .await
-                .map_err(|error| validation(format!("M23 corpus preparation failed: {error}")))?;
-                let reproduced = PreparedChunkCorpusArtifact {
-                    schema_version: 1,
-                    space_type: context.target.space_type.clone(),
-                    corpus_revision_id: context.revisions.corpus.revision_id.clone(),
-                    preprocessing_digest: preparation_plan.plan_digest.clone(),
-                    chunks: prepared
-                        .into_iter()
-                        .map(|chunk| PreparedChunkArtifact {
-                            id: chunk.id,
-                            title: chunk.title,
-                            text: chunk.text,
-                        })
-                        .collect(),
-                };
-                reproduced.validate(context, derivation_plan)?;
-                let reproduced_bytes = cognigraph_governance::canonical_json_bytes(&reproduced)
-                    .map_err(|error| {
-                        validation(format!(
-                            "cannot canonicalize reproduced prepared corpus: {error}"
-                        ))
-                    })?;
-                let corpus_entry = require_manifest_entry(&active.corpus, CORPUS_ENTRYPOINT)?;
-                let reproduced_digest = digest_bytes(&reproduced_bytes);
-                if reproduced != claimed_corpus
-                    || reproduced_bytes != corpus_bytes
-                    || reproduced_digest != corpus_entry.blob_digest
-                    || reproduced_bytes.len() as u64 != corpus_entry.byte_length
-                {
-                    return Err(validation(
-                        "attested prepared corpus does not exactly reproduce from the verified raw document bytes",
-                    ));
-                }
-                // The signed canonical documents.json content address is the
-                // durable raw-document-set authority. Do not persist derived
-                // counts or inventories that cannot be re-proven without the
-                // external CAS bytes during offline snapshot preflight.
-                let raw_document_set_digest = documents_semantic_digest.clone();
-                let preparation_read_set_digest = canonical_digest(&json!({
-                    "corpus_manifest_digest": active.corpus.manifest_digest,
-                    "documents_blob_digest": documents_entry.blob_digest,
-                    "documents_semantic_digest": documents_semantic_digest,
-                    "raw_document_set_digest": raw_document_set_digest,
-                    "preparation_plan_digest": preparation_plan.plan_digest,
-                }))?;
-                let mut receipt = RawCorpusPreparationReceipt {
-                    schema_version: M23_PREPARATION_RECEIPT_SCHEMA_VERSION,
-                    preparer_id: preparation_plan.preparer_id.clone(),
-                    preparer_version: preparation_plan.preparer_version.clone(),
-                    preparer_semantics_digest: preparation_plan.preparer_semantics_digest.clone(),
-                    preparation_abi_digest: preparation_plan.preparation_abi_digest.clone(),
-                    preparation_plan_digest: preparation_plan.plan_digest.clone(),
-                    corpus_manifest_digest: active.corpus.manifest_digest.clone(),
-                    documents_blob_digest: documents_entry.blob_digest.clone(),
-                    documents_semantic_digest,
-                    raw_document_set_digest,
-                    prepared_corpus_blob_digest: corpus_entry.blob_digest.clone(),
-                    prepared_corpus_semantic_digest: reproduced_digest,
-                    preparation_read_set_digest,
-                    preparation_material_digest: String::new(),
-                };
-                receipt.preparation_material_digest =
-                    record_digest(&receipt, "preparation_material_digest")?;
-                receipt.validate(
-                    context,
-                    preparation_plan,
-                    &active.corpus.manifest_digest,
-                    documents_entry,
-                    corpus_entry,
-                )?;
-                (reproduced, Some(Box::new(receipt)))
-            } else {
-                claimed_corpus.validate(context, derivation_plan)?;
-                (claimed_corpus, None)
-            };
-            let corpus_semantic_digest = canonical_digest(&corpus_artifact)?;
-            corpus.receipt.semantic_digest = corpus_semantic_digest.clone();
+                oracle_artifact.validate(&context, &active.corpus.manifest_digest, &eval)?;
+                let digest = canonical_digest(&oracle_artifact)?;
+                Ok((oracle_artifact, digest))
+            })
+            .await?
+        };
+        oracle.receipt.semantic_digest = oracle_semantic_digest;
 
-            let candidate_bytes = graph.retained(CANDIDATE_ENTRYPOINT)?;
-            let candidate_artifact: ConstructionCandidateArtifact =
-                serde_json::from_slice(candidate_bytes).map_err(|error| {
-                    validation(format!("invalid construction candidate JSON: {error}"))
-                })?;
-            let candidate_entry = require_manifest_entry(&active.graph, CANDIDATE_ENTRYPOINT)?;
-            if candidate_entry.blob_digest != context.candidate.candidate_digest
-                || candidate_entry.byte_length != context.candidate.artifact.bytes
-                || context.candidate.artifact.media_type != "application/json"
-            {
-                return Err(validation(
-                    "verified construction candidate bytes do not match the M22 candidate identity",
-                ));
-            }
-            require_canonical_json(
-                "construction candidate artifact",
-                candidate_bytes,
-                &candidate_artifact,
-            )?;
-            let candidate_semantic_digest = canonical_digest(&candidate_artifact)?;
-            if candidate_semantic_digest != candidate_entry.blob_digest {
-                return Err(validation(
-                    "canonical construction candidate digest does not match its exact-byte content address",
-                ));
-            }
-            let chunks = corpus_artifact.chunks();
-            let (effective, vetoes, resolved_config_digest) =
-                candidate_artifact.resolve(context, derivation_plan, &chunks)?;
-
-            let graph_bytes = graph.retained(GRAPH_ENTRYPOINT)?;
-            let graph_artifact: ReproducibleEvaluationGraphArtifact =
-                serde_json::from_slice(graph_bytes).map_err(|error| {
-                    validation(format!("invalid reproducible graph artifact JSON: {error}"))
-                })?;
-            graph_artifact.validate_claim(
-                context,
-                &active.corpus.manifest_digest,
-                &corpus_semantic_digest,
-                &derivation_plan.plan_digest,
-            )?;
-            require_canonical_json(
-                "reproducible evaluation graph artifact",
-                graph_bytes,
-                &graph_artifact,
-            )?;
-
-            let rows = cognigraph_construct::derive_fact_rows(
-                &chunks,
-                &effective,
-                &vetoes,
-                cognigraph_construct::DerivationOptions {
-                    max_fact_count: derivation_plan.max_derived_facts as usize,
-                    yield_every_chunks: 1,
-                    grounding: derivation_plan.grounding_revision(),
-                },
-            )
-            .await
-            .map_err(|error| validation(format!("M22 graph derivation failed: {error}")))?;
-            let derived_facts = rows
-                .into_iter()
-                .map(|row| VerifiedGraphFact {
-                    source: row.source,
-                    relation: row.relation,
-                    target: row.target,
-                    evidence_chunk_id: row.evidence_chunk_id,
-                })
-                .collect::<Vec<_>>();
-            let facts_digest = canonical_digest(&derived_facts)?;
-            let derived_graph = ReproducibleEvaluationGraphArtifact {
-                schema_version: 1,
-                space_type: context.target.space_type.clone(),
-                graph_revision_id: context.revisions.graph.revision_id.clone(),
-                corpus_manifest_digest: active.corpus.manifest_digest.clone(),
-                corpus_semantic_digest: corpus_semantic_digest.clone(),
-                candidate_digest: context.candidate.candidate_digest.clone(),
-                construction_config_digest: resolved_config_digest.clone(),
-                derivation_plan_digest: derivation_plan.plan_digest.clone(),
-                facts_digest: facts_digest.clone(),
-                facts: derived_facts,
-            };
-            derived_graph.validate_claim(
-                context,
-                &active.corpus.manifest_digest,
-                &corpus_semantic_digest,
-                &derivation_plan.plan_digest,
-            )?;
-            let derived_graph_bytes = cognigraph_governance::canonical_json_bytes(&derived_graph)
-                .map_err(|error| {
-                validation(format!("cannot canonicalize derived graph: {error}"))
-            })?;
-            let derived_graph_blob_digest = digest_bytes(&derived_graph_bytes);
-            let graph_entry = require_manifest_entry(&active.graph, GRAPH_ENTRYPOINT)?;
-            if derived_graph != graph_artifact
-                || derived_graph_bytes != graph_bytes
-                || derived_graph_blob_digest != graph_entry.blob_digest
-            {
-                return Err(validation(
-                    "attested graph does not exactly reproduce from the verified corpus and construction candidate",
-                ));
-            }
-            let graph_semantic_digest = canonical_digest(&derived_graph)?;
-            graph.receipt.semantic_digest = graph_semantic_digest.clone();
-            let mut construction_read_set = json!({
-                "corpus_manifest_digest": active.corpus.manifest_digest,
-                "corpus_blob_digest": require_manifest_entry(&active.corpus, CORPUS_ENTRYPOINT)?.blob_digest,
-                "corpus_semantic_digest": corpus_semantic_digest,
-                "candidate_blob_digest": candidate_entry.blob_digest,
-                "candidate_semantic_digest": candidate_semantic_digest,
-                "resolved_config_digest": resolved_config_digest,
-                "derivation_plan_digest": derivation_plan.plan_digest,
-            });
-            if let Some(preparation) = &preparation_receipt {
-                construction_read_set
-                    .as_object_mut()
-                    .expect("construction read set is an object")
-                    .insert(
-                        "preparation_material_digest".into(),
-                        json!(preparation.preparation_material_digest),
-                    );
-            }
-            let construction_read_set_digest = canonical_digest(&construction_read_set)?;
-            let mut derivation = CorpusGraphDerivationReceipt {
-                schema_version: if preparation_receipt.is_some() {
-                    M23_DERIVATION_RECEIPT_SCHEMA_VERSION
+        let (facts, derivation) = if plan.derivation.is_some() {
+            let inputs = DerivationInputs {
+                context: context_shared.clone(),
+                active: active.clone(),
+                plan: plan_shared.clone(),
+                corpus: corpus.retained(CORPUS_ENTRYPOINT)?,
+                documents: if plan.preparation.is_some() {
+                    Some(corpus.retained(DOCUMENTS_ENTRYPOINT)?)
                 } else {
-                    M22_DERIVATION_RECEIPT_SCHEMA_VERSION
-                },
-                deriver_id: derivation_plan.deriver_id.clone(),
-                deriver_version: derivation_plan.deriver_version.clone(),
-                deriver_semantics_digest: derivation_plan.deriver_semantics_digest.clone(),
-                derivation_abi_digest: derivation_plan.derivation_abi_digest.clone(),
-                derivation_plan_digest: derivation_plan.plan_digest.clone(),
-                corpus_manifest: active.corpus.manifest.clone(),
-                graph_manifest: active.graph.manifest.clone(),
-                oracle_manifest: active.oracle.manifest.clone(),
-                corpus_manifest_digest: active.corpus.manifest_digest.clone(),
-                corpus_blob_digest: require_manifest_entry(&active.corpus, CORPUS_ENTRYPOINT)?
-                    .blob_digest
-                    .clone(),
-                corpus_semantic_digest,
-                chunk_count: if preparation_receipt.is_some() {
                     None
-                } else {
-                    Some(chunks.len() as u64)
                 },
-                preparation: preparation_receipt,
-                candidate_blob_digest: candidate_entry.blob_digest.clone(),
-                candidate_semantic_digest,
-                resolved_config_digest,
-                claimed_graph_blob_digest: graph_entry.blob_digest.clone(),
-                claimed_graph_semantic_digest: graph_semantic_digest.clone(),
-                derived_graph_blob_digest,
-                derived_graph_semantic_digest: graph_semantic_digest,
-                facts_digest,
-                fact_count: derived_graph.facts.len() as u64,
-                facts: derived_graph.facts.clone(),
-                oracle_json: String::from_utf8(oracle.retained(ORACLE_ENTRYPOINT)?.to_vec())
-                    .map_err(|error| {
-                        validation(format!("oracle artifact is not UTF-8: {error}"))
-                    })?,
-                construction_read_set_digest,
-                derivation_material_digest: String::new(),
+                candidate: graph.retained(CANDIDATE_ENTRYPOINT)?,
+                graph: graph.retained(GRAPH_ENTRYPOINT)?,
+                oracle: oracle_bytes,
             };
-            derivation.derivation_material_digest =
-                record_digest(&derivation, "derivation_material_digest")?;
-            (derived_graph.scoring_facts(), Some(Box::new(derivation)))
+            let verified = derive_verified_graph(inputs).await?;
+            corpus.receipt.semantic_digest = verified.corpus_semantic_digest;
+            graph.receipt.semantic_digest = verified.graph_semantic_digest;
+            (verified.facts, Some(verified.receipt))
         } else {
-            let graph_artifact: EvaluationGraphArtifact =
-                serde_json::from_slice(graph.retained(GRAPH_ENTRYPOINT)?).map_err(|error| {
-                    validation(format!("invalid verified graph artifact JSON: {error}"))
-                })?;
-            graph_artifact.validate(context, &active.corpus.manifest_digest)?;
-            graph.receipt.semantic_digest = canonical_digest(&graph_artifact)?;
-            (graph_artifact.scoring_facts(), None)
+            let (bytes, context, active) = (
+                graph.retained(GRAPH_ENTRYPOINT)?,
+                context_shared.clone(),
+                active.clone(),
+            );
+            let (facts, digest) = cpu_stage("graph", move || {
+                let graph_artifact: EvaluationGraphArtifact = serde_json::from_slice(&bytes)
+                    .map_err(|error| {
+                        validation(format!("invalid verified graph artifact JSON: {error}"))
+                    })?;
+                graph_artifact.validate(&context, &active.corpus.manifest_digest)?;
+                let digest = canonical_digest(&graph_artifact)?;
+                Ok((graph_artifact.scoring_facts(), digest))
+            })
+            .await?;
+            graph.receipt.semantic_digest = digest;
+            (facts, None)
         };
 
         let scorer_entry = active
@@ -464,34 +237,42 @@ impl PromotionManager {
         scorer.receipt.semantic_digest = pinned_executable_digest.into();
         verifier.receipt.semantic_digest = pinned_executable_digest.into();
 
-        let outcome = evaluate_facts(
-            &oracle_artifact.eval_spec.space_id,
-            &oracle_artifact.eval_spec,
-            &facts,
-        );
-        let result = evaluation_result_value(&outcome);
-        let evaluation_result_digest = canonical_digest(&result)?;
+        let (result, evaluation_result_digest) = cpu_stage("evaluation", move || {
+            let outcome = evaluate_facts(
+                &oracle_artifact.eval_spec.space_id,
+                &oracle_artifact.eval_spec,
+                &facts,
+            );
+            let result = evaluation_result_value(&outcome);
+            let digest = canonical_digest(&result)?;
+            Ok((result, digest))
+        })
+        .await?;
 
         // A revocation that lands while bytes are being consumed blocks this
         // execution, including the in-process scoring step. A later revocation
         // preserves the historical receipt but prevents fresh use.
         // Key revocation and every other authority mutation use this same
-        // transition lock. Hold it across the final active read and receipt
-        // cutoff so a revocation cannot commit in between them.
-        let authority_guard = self.transition_lock.lock().await;
-        let completed_at_ms = now_millis();
-        let final_active = self
-            .active_artifact_attestations(
-                job.tenant,
-                job.tenant_incarnation,
-                context,
-                set,
-                completed_at_ms,
-            )
-            .await?;
-        ensure_same_active_bindings(&active, &final_active)?;
+        // transition lock. It is held across the final active read and the
+        // receipt cutoff, so a revocation cannot commit between them, and
+        // released before the receipt is built.
+        let completed_at_ms = {
+            let _authority_guard = self.transition_lock.lock().await;
+            let completed_at_ms = now_millis();
+            let final_active = self
+                .active_artifact_attestations(
+                    job.tenant,
+                    job.tenant_incarnation,
+                    context,
+                    set,
+                    completed_at_ms,
+                )
+                .await?;
+            ensure_same_active_bindings(&active, &final_active)?;
+            completed_at_ms
+        };
 
-        let mut receipt = ArtifactConsumptionReceipt {
+        let receipt = ArtifactConsumptionReceipt {
             schema_version: if plan.preparation.is_some() {
                 M23_CONSUMPTION_RECEIPT_SCHEMA_VERSION
             } else if derivation.is_some() {
@@ -524,13 +305,87 @@ impl PromotionManager {
             material_digest: String::new(),
             receipt_digest: String::new(),
         };
-        receipt.material_digest = receipt.expected_material_digest()?;
-        receipt.receipt_digest = record_digest(&receipt, "receipt_digest")?;
-        receipt.validate(context)?;
         receipt.validate_job_binding(job)?;
-        receipt.validate_evaluation_result(&result)?;
-        drop(authority_guard);
+        let (result, receipt) = cpu_stage("receipt", move || {
+            let mut receipt = receipt;
+            receipt.material_digest = receipt.expected_material_digest()?;
+            receipt.receipt_digest = record_digest(&receipt, "receipt_digest")?;
+            receipt.validate(&context_shared)?;
+            receipt.validate_evaluation_result(&result)?;
+            Ok((result, receipt))
+        })
+        .await?;
 
         Ok(ConsumedEvaluationOutcome { result, receipt })
     }
+}
+
+/// Reproduce the attested graph: prepare the raw documents (M23), resolve
+/// the construction over the corpus and derive its facts. Preparation and
+/// derivation are cooperative; the checks around them are CPU stages.
+async fn derive_verified_graph(
+    inputs: DerivationInputs,
+) -> Result<VerifiedDerivation, CogniGraphError> {
+    let derivation_plan = inputs.derivation_plan()?.clone();
+    let loaded = {
+        let inputs = inputs.clone();
+        cpu_stage("corpus", move || load_corpus(&inputs)).await?
+    };
+    let (corpus, preparation) = match (loaded.documents, inputs.plan.preparation.as_deref()) {
+        (Some((decoded, documents_semantic_digest)), Some(preparation_plan)) => {
+            let prepared = prepare_documents(
+                &decoded.documents,
+                PreparationOptions {
+                    max_document_count: preparation_plan.max_documents as usize,
+                    max_document_bytes: preparation_plan.max_raw_document_bytes as usize,
+                    max_total_document_bytes: preparation_plan.max_total_raw_document_bytes
+                        as usize,
+                    max_normalized_document_bytes: preparation_plan.max_normalized_document_bytes
+                        as usize,
+                    max_total_normalized_bytes: preparation_plan.max_total_normalized_bytes
+                        as usize,
+                    max_chunk_bytes: preparation_plan.max_chunk_bytes as usize,
+                    max_chunk_count: preparation_plan.max_chunks as usize,
+                    max_total_prepared_bytes: preparation_plan.max_total_prepared_text_bytes
+                        as usize,
+                    yield_every_documents: preparation_plan.yield_every_documents as usize,
+                    revision: preparation_plan.revision(),
+                },
+            )
+            .await
+            .map_err(|error| validation(format!("M23 corpus preparation failed: {error}")))?;
+            drop(decoded);
+            let inputs = inputs.clone();
+            let claimed = loaded.claimed;
+            let (corpus, receipt) = cpu_stage("preparation", move || {
+                reproduce_corpus(&inputs, claimed, prepared, documents_semantic_digest)
+            })
+            .await?;
+            (corpus, Some(receipt))
+        }
+        _ => (loaded.claimed, None),
+    };
+    let resolved = {
+        let inputs = inputs.clone();
+        cpu_stage("construction", move || {
+            resolve_construction(&inputs, corpus)
+        })
+        .await?
+    };
+    let rows = cognigraph_construct::derive_fact_rows(
+        &resolved.chunks,
+        &resolved.effective,
+        &resolved.vetoes,
+        cognigraph_construct::DerivationOptions {
+            max_fact_count: derivation_plan.max_derived_facts as usize,
+            yield_every_chunks: 1,
+            grounding: derivation_plan.grounding_revision(),
+        },
+    )
+    .await
+    .map_err(|error| validation(format!("M22 graph derivation failed: {error}")))?;
+    cpu_stage("derivation", move || {
+        bind_derivation(&inputs, resolved, rows, preparation)
+    })
+    .await
 }

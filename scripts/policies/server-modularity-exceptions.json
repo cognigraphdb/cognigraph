@@ -18,9 +18,5 @@
   "crates/cognigraph-server/src/jobs/worker.rs": {
     "max_lines": 680,
     "reason": "The existing run_job method owns one lease/checkpoint/cancellation/error boundary across all four payload variants. Extracting branches requires an explicit behavior-reviewed worker redesign, beyond mechanical movement."
-  },
-  "crates/cognigraph-server/src/artifact_consumption/consume.rs": {
-    "max_lines": 536,
-    "reason": "The existing consume_verified_evaluation_inputs method holds the verified artifact read set, derivation/preparation checks and receipt construction across one execution. Its local state and authority checks remain one reviewed unit. Two lines added to pass the plan's preparer and grounding revisions."
   }
 }
