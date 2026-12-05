@@ -28,13 +28,14 @@ Internal records live in the private records repository, checked out at
 
 | Path under `docs/private/` | Holds |
 |---|---|
-| `issues/` | The `CG-N.md` tickets, their registry, and dated review and remediation records |
+| `issues/` | Only the `CG-N.md` tickets, their registry table and its lock |
+| `reviews/` | Whole-product review reports |
 | `decisions/` | Decision records and their index |
 | `changelog/` | One detailed record per logical change, and their index |
 | `plans/`, `implementation-plan.md` | Current plans, status and archived delivery history |
 | `research/` | Experiments, pilots and ideas (published benchmarks stay public) |
 | `operations/` | Internal guides: push, CI, the develop gate, image publication, Docker cleanup, hosted QA, UI testing |
-| `evidence/`, `verification/` | The evidence catalog and dated acceptance records |
+| `evidence/`, `verification/` | The evidence catalog, dated acceptance records, and the live checks of fixes not yet pushed (`verification/YYYY-MM-DD-cg-N/`, deleted once pushed) |
 | `architecture/design-notes/`, `ui/TODO.md` | Design proposals and the UI work tracker |
 
 - Start with `docs/private/README.md` and `docs/private/implementation-plan.md`.
@@ -63,8 +64,9 @@ Internal records live in the private records repository, checked out at
   registry row. Never write `docs/private/issues/CG-{number}.md` by hand or
   reuse an identifier: `python3 scripts/issue.py check` fails when a committed
   issue's original title changes, when any branch holds the same identifier
-  under another title, or when a file and its registry row disagree. Retain
-  resolution evidence. Do not delete the registry lock file.
+  under another title, or when a file and its registry row disagree. Record
+  each resolution and its measured result in the ticket itself. Do not delete
+  the registry lock file.
 - Use decision records for rationale and contract amendments, indexed in
   `docs/private/decisions/README.md` and linked from the ticket. Add a change
   record under `docs/private/changelog/` and regenerate its index with
@@ -277,6 +279,10 @@ done. This is part of the task, not an optional follow-up.
   are out of scope unless the owner asks.
 - Remove Git worktrees created for the work and prune stale records. Keep
   branches that still hold unmerged commits.
+- Delete the live-check folders (`docs/private/verification/YYYY-MM-DD-cg-N/`)
+  of the tickets the push or merge carried, with `git rm` in the records
+  repository, and unlink them from their tickets and change records. The
+  ticket keeps the result in words; git history keeps the files.
 - Remove temporary files and folders: scratch binaries, logs, disposable
   stores, harness output and local servers left running.
 - Report what was removed, the space freed and anything kept on purpose.
