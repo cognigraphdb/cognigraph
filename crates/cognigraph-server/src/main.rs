@@ -148,28 +148,45 @@ async fn serve() {
             std::fs::create_dir_all(&dir).expect("Failed to create COGNIGRAPH_DATA_DIR");
             let mode = config.vector_mode;
             let storage = config.storage_mode;
-            let cache_bytes = config.cache_bytes;
+            let share = config.tenant_store_share();
             let factory_dir = dir.clone();
             let cache_config = config
                 .query_cache
                 .enabled
-                .then(|| config.query_cache.clone());
-            tracing::info!(dir = %dir.display(), "Multi-tenant mode: per-tenant stores");
+                .then(|| cognigraph_cache::CacheConfig {
+                    max_entries: share.query_cache_entries,
+                    ..config.query_cache.clone()
+                });
+            let limits = tenancy::PoolLimits {
+                max_open: config.max_open_tenant_stores,
+                idle: (config.tenant_store_idle_secs > 0)
+                    .then(|| std::time::Duration::from_secs(config.tenant_store_idle_secs)),
+            };
+            tracing::info!(
+                dir = %dir.display(),
+                max_open = limits.max_open,
+                idle_secs = config.tenant_store_idle_secs,
+                document_cache_bytes = share.document_cache_bytes,
+                page_cache_bytes = share.page_cache_bytes,
+                "Multi-tenant mode: per-tenant stores, each with its share of the cache budgets"
+            );
             std::sync::Arc::new(
                 tenancy::TenantRegistry::new(
                     Box::new(move |tenant| {
                         let file = tenancy::safe_tenant_file(tenant)?;
                         let path = factory_dir.join(file);
-                        let backend = cognigraph_native::NativeBackend::open_with_modes(
+                        let backend = cognigraph_native::NativeBackend::open_with_budget(
                             path.to_string_lossy().as_ref(),
                             mode,
                             storage,
-                            cache_bytes,
+                            share.document_cache_bytes,
+                            share.page_cache_bytes,
                         )?;
                         Ok(std::sync::Arc::new(backend) as std::sync::Arc<dyn GraphBackend>)
                     }),
                     cache_config,
                 )
+                .with_limits(limits)
                 .with_data_dir(dir),
             )
         });
@@ -197,8 +214,14 @@ async fn serve() {
                 let mode = config.vector_mode;
                 let storage = config.storage_mode;
                 tracing::info!(path, vector_mode = ?mode, storage_mode = ?storage, "Opening native backend with persistent storage");
-                NativeBackend::open_with_modes(path, mode, storage, config.cache_bytes)
-                    .unwrap_or_else(|e| panic!("Failed to open native storage at {path}: {e}"))
+                NativeBackend::open_with_budget(
+                    path,
+                    mode,
+                    storage,
+                    config.cache_bytes,
+                    config.page_cache_bytes,
+                )
+                .unwrap_or_else(|e| panic!("Failed to open native storage at {path}: {e}"))
             }
             None => {
                 tracing::info!("Opening native in-memory backend");
@@ -480,79 +503,29 @@ async fn serve() {
                 }
             }
         }
-        let mut recovery_targets = Vec::new();
-        if let Some(auth) = &state.auth {
-            match auth.list_tenants().await {
-                Ok(tenants) => {
-                    let mut saw_default = false;
-                    for tenant in tenants {
-                        if tenant.name == cognigraph_auth::DEFAULT_TENANT {
-                            saw_default = true;
-                        }
-                        let paused = tenant.status == cognigraph_auth::TenantStatus::Suspended;
-                        let incarnation = if tenant.name == cognigraph_auth::DEFAULT_TENANT {
-                            cognigraph_auth::DEFAULT_TENANT.to_string()
-                        } else if tenant.incarnation.is_empty() {
-                            format!("legacy:{}", tenant.created_at)
-                        } else {
-                            tenant.incarnation
-                        };
-                        recovery_targets.push((tenant.name, incarnation, paused));
-                    }
-                    if !saw_default {
-                        recovery_targets.push((
-                            cognigraph_auth::DEFAULT_TENANT.to_string(),
-                            cognigraph_auth::DEFAULT_TENANT.to_string(),
-                            false,
-                        ));
-                    }
-                }
-                Err(error) => {
-                    panic!("failed to enumerate tenants for durable job recovery: {error}")
-                }
-            }
-        } else {
-            recovery_targets.push((
-                cognigraph_auth::DEFAULT_TENANT.to_string(),
-                cognigraph_auth::DEFAULT_TENANT.to_string(),
-                false,
-            ));
+        // Only tenants marked as holding recoverable work are opened here;
+        // the rest are recovered on their first admitted request.
+        match tenancy::recover_at_startup(&state).await {
+            Ok(recovered) => tracing::info!(
+                recovered = recovered.len(),
+                deferred = state.tenant_recovery.deferred().len(),
+                "tenant recovery at startup"
+            ),
+            Err(error) => panic!("{error}"),
         }
-        for (tenant, incarnation, paused) in recovery_targets {
-            if paused {
-                // Suspended work still consumes global admission capacity. Fence
-                // it before rebuilding the authoritative active set so a later
-                // activation cannot create an admission window.
-                state.jobs.pause_tenant(&tenant).await;
-            }
-            match state
-                .jobs
-                .recover_tenant(state.clone(), tenant.clone(), incarnation.clone())
-                .await
-            {
-                Ok(count) if count > 0 => {
-                    tracing::info!(tenant, count, paused, "recovered durable jobs")
+        if let Some(registry) = state.tenant_registry.clone()
+            && let Some(every) = registry.sweep_interval()
+        {
+            tokio::spawn(async move {
+                let mut ticks = tokio::time::interval(every);
+                loop {
+                    ticks.tick().await;
+                    let closed = registry.evict_idle();
+                    if !closed.is_empty() {
+                        tracing::debug!(?closed, "closed idle tenant stores");
+                    }
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    panic!("durable job recovery failed for tenant `{tenant}`: {error}")
-                }
-            }
-            match tenancy::CURRENT_TENANT
-                .scope(
-                    tenant.clone(),
-                    state.promotions.recover_tenant(&tenant, &incarnation),
-                )
-                .await
-            {
-                Ok(count) if count > 0 => {
-                    tracing::info!(tenant, count, "repaired derived promotion heads")
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    panic!("promotion recovery failed for tenant `{tenant}`: {error}")
-                }
-            }
+            });
         }
     }
 

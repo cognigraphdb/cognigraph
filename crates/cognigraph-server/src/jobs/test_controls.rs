@@ -36,7 +36,7 @@ impl JobManager {
     }
 
     #[cfg(test)]
-    pub(super) fn pause_worker_claims(&self) {
+    pub(crate) fn pause_worker_claims(&self) {
         self.worker_claims_paused.store(true, Ordering::Release);
     }
 

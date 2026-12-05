@@ -3,7 +3,7 @@
 use super::*;
 
 impl JobManager {
-    pub(super) fn tenant_paused(&self, tenant: &str) -> bool {
+    pub(crate) fn tenant_paused(&self, tenant: &str) -> bool {
         self.paused_tenants
             .lock()
             .expect("paused tenants lock")

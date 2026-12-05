@@ -57,8 +57,18 @@ pub struct Config {
     pub vector_mode: VectorMode,
     /// Resident (default) or paged — see docs/redb-primary-design.md.
     pub storage_mode: StorageMode,
-    /// Paged-mode document cache bound in bytes.
+    /// Paged-mode document cache bound in bytes. With COGNIGRAPH_DATA_DIR it
+    /// is the budget for all open tenant stores together.
     pub cache_bytes: usize,
+    /// redb page-cache bound in bytes; with COGNIGRAPH_DATA_DIR, the budget
+    /// for all open tenant stores together.
+    pub page_cache_bytes: usize,
+    /// Most tenant stores open at once (COGNIGRAPH_DATA_DIR, Enterprise).
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub max_open_tenant_stores: usize,
+    /// Close a tenant store nothing has used for this long; 0 = never.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub tenant_store_idle_secs: u64,
     /// Enables the read-write CGQL endpoint (POST /api/query).
     pub cgql_mutations_enabled: bool,
     /// Bearer-token auth + RBAC; open access when false.
@@ -203,6 +213,9 @@ impl Config {
                 ],
             ),
             cache_bytes: s.whole("COGNIGRAPH_CACHE_BYTES", 268_435_456, 0),
+            page_cache_bytes: s.whole("COGNIGRAPH_PAGE_CACHE_BYTES", 1_073_741_824, 0),
+            max_open_tenant_stores: s.whole("COGNIGRAPH_MAX_OPEN_TENANT_STORES", 64, 1),
+            tenant_store_idle_secs: s.whole("COGNIGRAPH_TENANT_STORE_IDLE_SECS", 300, 0),
             cgql_mutations_enabled: s.flag("COGNIGRAPH_CGQL_MUTATIONS_ENABLED", false),
             auth_enabled: s.flag("COGNIGRAPH_AUTH_ENABLED", false),
             admin_password: s.text("COGNIGRAPH_ADMIN_PASSWORD"),
@@ -301,6 +314,30 @@ impl Config {
             self.artifact_max_evaluation_bytes,
             self.artifact_max_custody_bytes,
         )
+    }
+}
+
+/// One open tenant store's share of the process-wide cache budgets.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TenantStoreShare {
+    pub document_cache_bytes: usize,
+    pub page_cache_bytes: usize,
+    pub query_cache_entries: usize,
+}
+
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+impl Config {
+    /// Each of at most `max_open_tenant_stores` stores gets an equal share,
+    /// so the open stores together stay within each budget (a query cache
+    /// keeps at least one entry).
+    pub fn tenant_store_share(&self) -> TenantStoreShare {
+        let stores = self.max_open_tenant_stores.max(1);
+        TenantStoreShare {
+            document_cache_bytes: self.cache_bytes / stores,
+            page_cache_bytes: self.page_cache_bytes / stores,
+            query_cache_entries: (self.query_cache.max_entries / stores).max(1),
+        }
     }
 }
 
@@ -436,6 +473,10 @@ mod cgql_budget_tests;
 #[cfg(test)]
 #[path = "config_settings_tests.rs"]
 mod settings_tests;
+
+#[cfg(test)]
+#[path = "config_tenant_store_tests.rs"]
+mod tenant_store_tests;
 
 #[cfg(test)]
 #[path = "config_validation_tests.rs"]

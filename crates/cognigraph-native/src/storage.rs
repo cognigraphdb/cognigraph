@@ -207,8 +207,24 @@ pub(crate) fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
 
 impl RedbStore {
     /// Create or open the database at `path` and validate the schema version.
+    #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        let db = Database::create(path).map_err(store_err)?;
+        Self::open_with_page_cache(path, None)
+    }
+
+    /// As [`Self::open`], with the redb page cache set to `page_cache_bytes`
+    /// when given (the redb default otherwise).
+    pub(crate) fn open_with_page_cache(
+        path: &Path,
+        page_cache_bytes: Option<usize>,
+    ) -> Result<Self> {
+        let db = match page_cache_bytes {
+            Some(bytes) => redb::Builder::new()
+                .set_cache_size(bytes)
+                .create(path)
+                .map_err(store_err)?,
+            None => Database::create(path).map_err(store_err)?,
+        };
 
         let txn = db.begin_write().map_err(store_err)?;
         let database_id;

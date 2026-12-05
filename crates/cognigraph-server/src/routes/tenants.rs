@@ -177,6 +177,9 @@ async fn update(
                     })?;
                 return Err(AppError(error));
             }
+            // Activation recovers jobs and promotions itself; nothing is
+            // left for the first admission.
+            state.tenant_recovery.forget(&name);
             if let Err(error) = crate::tenancy::CURRENT_TENANT
                 .scope(name.clone(), async {
                     let recovery = state.promotions.recover_tenant(&name, &incarnation).await;
