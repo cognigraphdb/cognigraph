@@ -181,6 +181,35 @@ impl NativeBackend {
                         Effect::Put { doc },
                     ));
                 }
+                BatchOp::Upsert { collection, doc } => {
+                    // Insert or merge, judged against the store and the
+                    // earlier operations of this batch under the same lock.
+                    let collection_type = collection_type(&state, collection);
+                    let key = document_key(doc);
+                    let existing = if key_exists(&state, &planned, collection, &key) {
+                        base_doc(&state, &planned, collection, &key)?
+                    } else {
+                        None
+                    };
+                    let (removed, merged) = match existing {
+                        Some(mut current) => {
+                            let removed = indexes::entries_of(&state, collection, &current);
+                            merge_json(&mut current, doc.clone());
+                            (removed, current)
+                        }
+                        None => (Vec::new(), doc.clone()),
+                    };
+                    let doc = stamp(collection, &key, collection_type, merged)?;
+                    let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
+                    indexes::shadow_write(&mut shadow, collection, &key, &removed, &added);
+                    deltas.push((removed, added));
+                    planned.push((
+                        collection.clone(),
+                        key,
+                        collection_type,
+                        Effect::Put { doc },
+                    ));
+                }
                 BatchOp::Delete { collection, key } => {
                     let collection_type = collection_type(&state, collection);
                     if !key_exists(&state, &planned, collection, key) {

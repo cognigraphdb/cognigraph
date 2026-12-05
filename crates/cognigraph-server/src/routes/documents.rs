@@ -170,6 +170,29 @@ fn default_batch_size() -> usize {
     64
 }
 
+/// Refuse an `embedding_field` that would overwrite the text being embedded
+/// or a field the store manages (`_key`, `_id`, edge ends, timestamps).
+fn check_embedding_field(text_field: &str, embedding_field: &str) -> Result<(), AppError> {
+    use cognigraph_core::CogniGraphError;
+    let reason = if embedding_field.trim().is_empty() {
+        Some("must not be empty")
+    } else if embedding_field == text_field {
+        Some("must differ from text_field")
+    } else if embedding_field.starts_with('_')
+        || matches!(embedding_field, "created_at" | "updated_at")
+    {
+        Some("names a field the store manages")
+    } else {
+        None
+    };
+    match reason {
+        Some(reason) => Err(AppError(CogniGraphError::ValidationError(format!(
+            "embedding_field `{embedding_field}` {reason}"
+        )))),
+        None => Ok(()),
+    }
+}
+
 #[derive(Deserialize)]
 struct EmbedBatchRequest {
     collection: String,
@@ -212,6 +235,7 @@ async fn embed_documents(
             "items is empty".into(),
         )));
     }
+    check_embedding_field(&req.text_field, &req.embedding_field)?;
     let batch_size = req.batch_size.clamp(1, 2048);
 
     // Validate everything BEFORE the first provider call.
@@ -233,25 +257,30 @@ async fn embed_documents(
         }
     }
 
-    // Embed in provider batches, up to EMBED_CONCURRENCY requests in
-    // flight; order restored by batch index.
-    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(EMBED_CONCURRENCY));
-    let mut handles = Vec::new();
-    for (index, chunk) in texts.chunks(batch_size).enumerate() {
-        let chunk: Vec<String> = chunk.to_vec();
-        let embedder = embedder.clone();
-        let semaphore = semaphore.clone();
-        handles.push(tokio::spawn(async move {
-            let _permit = semaphore.acquire().await;
-            let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
-            embedder.embed(&refs).await.map(|vectors| (index, vectors))
-        }));
-    }
-    let batches = handles.len();
+    // Embed in provider batches, at most EMBED_CONCURRENCY calls in flight.
+    // The JoinSet owns every call: returning early (a failed batch) or the
+    // request being dropped aborts the calls in flight, and batches not yet
+    // started never start.
+    let batches = texts.len().div_ceil(batch_size);
+    let mut chunks = texts.chunks(batch_size).enumerate();
+    let mut pending = tokio::task::JoinSet::new();
     let mut embedded: Vec<(usize, Vec<Vec<f64>>)> = Vec::with_capacity(batches);
-    for handle in handles {
-        let result = handle
-            .await
+    loop {
+        while pending.len() < EMBED_CONCURRENCY {
+            let Some((index, chunk)) = chunks.next() else {
+                break;
+            };
+            let chunk: Vec<String> = chunk.to_vec();
+            let embedder = embedder.clone();
+            pending.spawn(async move {
+                let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+                embedder.embed(&refs).await.map(|vectors| (index, vectors))
+            });
+        }
+        let Some(joined) = pending.join_next().await else {
+            break;
+        };
+        let result = joined
             .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?
             .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?;
         embedded.push(result);
@@ -271,32 +300,19 @@ async fn embed_documents(
     let mut ops: Vec<cognigraph_core::BatchOp> = Vec::with_capacity(req.items.len());
     for (mut item, vector) in req.items.into_iter().zip(vectors) {
         item[req.embedding_field.as_str()] = serde_json::json!(vector);
-        let existing_key = if req.upsert {
-            match item.get("_key").and_then(|v| v.as_str()) {
-                Some(key)
-                    if state
-                        .backend
-                        .get_document(&req.collection, key)
-                        .await?
-                        .is_some() =>
-                {
-                    Some(key.to_string())
-                }
-                _ => None,
+        let collection = req.collection.clone();
+        // Upsert is decided inside the batch transaction, so a concurrent
+        // insert or delete of the same key cannot slip in between.
+        ops.push(if req.upsert {
+            cognigraph_core::BatchOp::Upsert {
+                collection,
+                doc: item,
             }
         } else {
-            None
-        };
-        ops.push(match existing_key {
-            Some(key) => cognigraph_core::BatchOp::Update {
-                collection: req.collection.clone(),
-                key,
-                merge: item,
-            },
-            None => cognigraph_core::BatchOp::Insert {
-                collection: req.collection.clone(),
+            cognigraph_core::BatchOp::Insert {
+                collection,
                 doc: item,
-            },
+            }
         });
     }
     let stored = state.backend.execute_batch(ops).await?;
@@ -821,3 +837,7 @@ mod tests {
         assert_eq!(response["side_views_deleted"], json!(0));
     }
 }
+
+#[cfg(test)]
+#[path = "documents_embed_tests.rs"]
+mod embed_tests;

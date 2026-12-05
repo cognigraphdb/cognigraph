@@ -23,6 +23,13 @@ pub enum BatchOp {
         collection: String,
         key: String,
     },
+    /// Insert `doc`, or merge it into the document with the same `_key`
+    /// when one exists, decided inside the batch (earlier operations of the
+    /// same batch count). Without `_key` it inserts under a generated key.
+    Upsert {
+        collection: String,
+        doc: serde_json::Value,
+    },
 }
 
 /// Index definition for a collection. Unique `persistent`/`hash`

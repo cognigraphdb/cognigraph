@@ -14,6 +14,9 @@ pub mod ollama;
 pub mod onnx;
 #[cfg(feature = "openai")]
 pub mod openai;
+pub mod retry;
+
+pub use retry::RetryPolicy;
 
 /// Trait for embedding providers.
 ///

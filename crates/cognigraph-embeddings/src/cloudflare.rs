@@ -22,6 +22,7 @@ pub struct CloudflareProvider {
     account_id: String,
     model: String,
     ai_gateway: Option<String>,
+    retry: crate::RetryPolicy,
 }
 
 impl CloudflareProvider {
@@ -43,7 +44,14 @@ impl CloudflareProvider {
             account_id,
             model: model.unwrap_or_else(|| "@cf/baai/bge-m3".to_string()),
             ai_gateway,
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 
     /// Verify the auth token against the Cloudflare API.
@@ -164,22 +172,25 @@ impl EmbeddingProvider for CloudflareProvider {
 
         let request = EmbeddingRequest { text: texts };
 
-        let mut req_builder = self
-            .client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", self.auth_token));
+        let build = || {
+            let mut req_builder = self
+                .client
+                .post(&url)
+                .header("Authorization", format!("Bearer {}", self.auth_token));
 
-        // AI Gateway requires its own auth header in addition to the provider auth
-        if self.ai_gateway.is_some() {
-            req_builder = req_builder.header(
-                "cf-aig-authorization",
-                format!("Bearer {}", self.auth_token),
-            );
-        }
+            // AI Gateway requires its own auth header in addition to the provider auth
+            if self.ai_gateway.is_some() {
+                req_builder = req_builder.header(
+                    "cf-aig-authorization",
+                    format!("Bearer {}", self.auth_token),
+                );
+            }
+            req_builder.json(&request)
+        };
 
-        let response = req_builder
-            .json(&request)
-            .send()
+        let response = self
+            .retry
+            .send(build)
             .await
             .context("Failed to send request to Cloudflare AI embeddings API")?;
 

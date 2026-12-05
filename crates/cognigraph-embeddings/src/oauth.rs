@@ -22,6 +22,7 @@ pub struct OAuthProvider {
     base_url: String,
     model: String,
     token_cache: Mutex<Option<CachedToken>>,
+    retry: crate::RetryPolicy,
 }
 
 struct CachedToken {
@@ -55,7 +56,14 @@ impl OAuthProvider {
             base_url: base_url.trim_end_matches('/').to_string(),
             model: model.unwrap_or_else(|| "text-embedding-3-small".to_string()),
             token_cache: Mutex::new(None),
+            retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 
     /// Acquire a valid access token, using the cache if not expired.
@@ -86,10 +94,8 @@ impl OAuthProvider {
         }
 
         let response = self
-            .client
-            .post(&self.token_url)
-            .form(&form)
-            .send()
+            .retry
+            .send(|| self.client.post(&self.token_url).form(&form))
             .await
             .context("Failed to request OAuth token")?;
 
@@ -179,11 +185,13 @@ impl EmbeddingProvider for OAuthProvider {
         };
 
         let response = self
-            .client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", token))
-            .json(&request)
-            .send()
+            .retry
+            .send(|| {
+                self.client
+                    .post(&url)
+                    .header("Authorization", format!("Bearer {}", token))
+                    .json(&request)
+            })
             .await
             .context("Failed to send request to OAuth embedding API")?;
 

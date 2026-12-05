@@ -25,6 +25,9 @@ pub use edge_lookup::edge_lookup_contract;
 mod equality_lookup;
 pub use equality_lookup::equality_lookup_contract;
 
+mod batch_upsert;
+pub use batch_upsert::batch_upsert_contract;
+
 mod no_access;
 #[doc(hidden)]
 pub use no_access::NoAccessBackend;
@@ -845,4 +848,5 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;
     equality_lookup_contract(backend, prefix).await;
+    batch_upsert_contract(backend, prefix).await;
 }
