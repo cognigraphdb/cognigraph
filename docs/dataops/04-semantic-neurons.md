@@ -711,7 +711,8 @@ curl -s -X POST $COGNIGRAPH_URL/api/construct/answer-eval \
 ```
 
 Uses the stored eval spec (or an inline `eval`) and needs the
-completion provider. `two_pass: true` adds a completeness-critic second
+completion provider and write scope; a spec of more than 100 questions is
+refused before any model call. `two_pass: true` adds a completeness-critic second
 pass per question — additions only, trace-checked — which recovered the
 measured selectivity residue (answer recall 77/105 → 91/105 across the
 five reference kits) with restraint clean (0/54) and zero fabrications

@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.103 - 2026-12-05
+
+- Security, Enterprise: `POST /api/construct/answer-eval` now needs write scope (`GraphWrite`), like the other routes that call the completion provider; a Viewer or ScriptRunner token gets 403. `/api/construct/evaluate` and `/api/construct/advise` stay at read scope.
+- `POST /api/construct/answer-eval` asks at most 100 questions per request; a larger eval spec is refused with 400 before any model call.
+
 ## v2.7.102 - 2026-12-05
 
 - Embedding and completion provider calls are retried twice after a 408, 429 or transient 5xx answer, a timeout or a refused connection, waiting for the provider's `Retry-After` of up to 30 seconds or a short jittered backoff. Before, one throttled answer failed the request.

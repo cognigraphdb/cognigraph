@@ -60,6 +60,10 @@ const MAX_GOVERNED_INGEST_CHUNKS: usize = 1_000;
 /// is safe and re-runs are idempotent).
 const MAX_DIRECTED_CHUNKS: usize = 32;
 
+/// Most questions one answer evaluation may ask; each costs one completion
+/// call, two with `two_pass`.
+pub(crate) const MAX_ANSWER_EVAL_QUESTIONS: usize = 100;
+
 #[cfg(test)]
 #[path = "../construct_directed_tests.rs"]
 pub(crate) mod directed_tests;

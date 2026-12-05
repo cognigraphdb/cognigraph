@@ -125,8 +125,9 @@ context while the normal health indicator reports availability. API authorizatio
 still governs every request.
 
 Readers can browse documents and run read queries. Enterprise readers can also
-inspect neurons and run construction evaluation/advice, while graph-writing
-roles can propose/review neurons and run mutation stages. The current Graph
+inspect neurons and run construction evaluation and gate advice, which call no
+model, while graph-writing roles can propose/review neurons, run mutation
+stages and run answer evaluation, which spends completion calls. The current Graph
 explorer calls POST `/api/graph/traverse`, which requires GraphWrite under the
 server's existing method-based route policy. Read-only users can use Query.
 Host-admin can manage Enterprise tenants without acquiring tenant data access.

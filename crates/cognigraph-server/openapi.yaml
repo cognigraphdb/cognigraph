@@ -4827,7 +4827,9 @@ paths:
         completion provider (asks a model; non-deterministic; restraint
         is behavioral, never structural). two_pass adds a
         completeness-critic second pass per question (additions only,
-        trace-checked; restraint measured over the union). Read scope.
+        trace-checked; restraint measured over the union). Write scope
+        (GraphWrite): every question costs one completion call, two with
+        two_pass. At most 100 questions per request.
       requestBody:
         required: true
         content:
@@ -4844,7 +4846,8 @@ paths:
                 evidence_sentences: { type: boolean, default: false, description: augment trace fact lines with their licensing sentences — measured best for meta/process questions; keep off for entity-dense adversarial corpora }
       responses:
         '200': { description: '{two_pass, recall_ok, restraint_ok, questions[]: {id, question, recall: {found, total}, restraint: {asserted, total}, asserted[], fabricated[]}}' }
-        '400': { description: "No completion provider, or no inline eval and no stored spec" }
+        '400': { description: "No completion provider, no inline eval and no stored spec, or more than 100 questions (refused before any completion call)" }
+        '403': { description: Caller lacks GraphWrite }
   /api/construct/advise:
     post:
       summary: >-
