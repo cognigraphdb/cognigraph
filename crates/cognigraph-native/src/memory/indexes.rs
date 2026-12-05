@@ -276,7 +276,7 @@ impl NativeBackend {
                 doc_key: key,
             });
         }
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         if !known && stored.unique {
             state
                 .collection_types
@@ -315,8 +315,10 @@ impl NativeBackend {
         let Some(position) = defs.iter().position(|d| d.name.as_deref() == Some(name)) else {
             return Ok(false);
         };
-        self.persist(&[StoreOp::DropIndex { collection, name }])?;
-        defs.remove(position);
+        self.persist(&mut state, &[StoreOp::DropIndex { collection, name }])?;
+        if let Some(defs) = state.indexes.get_mut(collection) {
+            defs.remove(position);
+        }
         if let Some(per_collection) = state.unique.get_mut(collection) {
             per_collection.remove(name);
         }

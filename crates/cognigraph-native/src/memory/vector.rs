@@ -30,7 +30,10 @@ impl NativeBackend {
             .db_path
             .as_ref()
             .expect("persistent backend has a path");
-        let generation = store.data_generation()?;
+        // The published generation, not the store's: a commit is durable
+        // before its delta is applied, and comparing against the store would
+        // rebuild the sidecar in that window.
+        let generation = state.published.generation;
 
         let cached = self
             .sidecars
@@ -77,7 +80,9 @@ impl NativeBackend {
                         .collect();
                     let dim = entries.first().map(|entry| entry.vector.len()).unwrap_or(0);
                     let path = sidecar_path(db_path, store.database_id(), collection_name);
-                    let revision = store.data_revision()?;
+                    let revision = state.published.revision.ok_or_else(|| {
+                        CogniGraphError::BackendError("no published store revision".into())
+                    })?;
                     let keys = entries
                         .iter()
                         .map(|entry| (entry.key.clone(), entry.model.clone()))

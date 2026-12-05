@@ -95,6 +95,17 @@ impl StoreOp<'_> {
     }
 }
 
+/// What one committed `apply` produced: the identity values readers compare
+/// derived structures against, published together with the memory change.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Committed {
+    pub(crate) generation: u32,
+    pub(crate) revision: Uuid,
+    /// Collection catalog rows written (a `PutCollection` whose row already
+    /// holds the same type writes nothing).
+    pub(crate) catalog_rows: usize,
+}
+
 pub(crate) struct RedbStore {
     pub(crate) db: Database,
     database_id: String,
@@ -550,8 +561,13 @@ impl RedbStore {
     }
 
     /// Apply a batch of mutations in one committed transaction.
-    pub(crate) fn apply(&self, ops: &[StoreOp<'_>]) -> Result<()> {
+    pub(crate) fn apply(&self, ops: &[StoreOp<'_>]) -> Result<Committed> {
         let txn = self.db.begin_write().map_err(store_err)?;
+        let mut committed = Committed {
+            generation: 0,
+            revision: Uuid::nil(),
+            catalog_rows: 0,
+        };
         {
             let mut meta = txn.open_table(META).map_err(store_err)?;
             let generation = meta
@@ -559,9 +575,11 @@ impl RedbStore {
                 .map_err(store_err)?
                 .map(|g| g.value())
                 .unwrap_or(0);
-            meta.insert(DATA_GENERATION_KEY, generation.wrapping_add(1))
+            committed.generation = generation.wrapping_add(1);
+            meta.insert(DATA_GENERATION_KEY, committed.generation)
                 .map_err(store_err)?;
-            let revision = Uuid::new_v4().to_string();
+            committed.revision = Uuid::new_v4();
+            let revision = committed.revision.to_string();
             let mut identity = txn.open_table(IDENTITY).map_err(store_err)?;
             identity
                 .insert("data_revision", revision.as_str())
@@ -593,9 +611,15 @@ impl RedbStore {
                         collection_type,
                     } => {
                         check_name(name)?;
-                        collections
-                            .insert(*name, collection_type_to_u8(*collection_type))
-                            .map_err(store_err)?;
+                        let row = collection_type_to_u8(*collection_type);
+                        let current = collections
+                            .get(*name)
+                            .map_err(store_err)?
+                            .map(|stored| stored.value());
+                        if current != Some(row) {
+                            collections.insert(*name, row).map_err(store_err)?;
+                            committed.catalog_rows += 1;
+                        }
                     }
                     StoreOp::DropCollection { name } => {
                         collections.remove(*name).map_err(store_err)?;
@@ -674,7 +698,7 @@ impl RedbStore {
             }
         }
         txn.commit().map_err(store_err)?;
-        Ok(())
+        Ok(committed)
     }
 }
 

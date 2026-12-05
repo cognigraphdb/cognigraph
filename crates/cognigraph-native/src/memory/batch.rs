@@ -232,7 +232,7 @@ impl NativeBackend {
         for ((collection, key, _, _), (removed, added)) in planned.iter().zip(&deltas) {
             store_ops.extend(indexes::ops(collection, key, removed, added));
         }
-        self.persist(&store_ops)?;
+        self.persist(&mut state, &store_ops)?;
 
         // Phase 3: apply to memory, cache, and sidecar delta.
         let mut results = Vec::with_capacity(planned.len());

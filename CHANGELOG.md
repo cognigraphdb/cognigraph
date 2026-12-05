@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.89 - 2026-12-05
+
+- Native write concurrency: each single-document write held the database's state lock while it synced to disk, so every read, including reads of other collections that never touch the disk, waited for the sync. A write now commits to storage without holding that lock and takes it only to make the already durable change visible; writers still run one at a time and a write is never visible before it is durable. A create in an existing collection no longer rewrites the collection's catalog entry.
+
 ## v2.7.88 - 2026-12-05
 
 - Native paged-mode performance: every read served from the document cache searched the cache's whole recency list while holding its lock, so a full cache made cached reads slower than reading the store, and traversals and edge lookups slowed down as the cache filled. Cache hits, overwrites and removals now take constant time, and a cached document is copied after the lock is released.

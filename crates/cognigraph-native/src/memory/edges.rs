@@ -45,17 +45,20 @@ impl NativeBackend {
                     "{collection_name}/{key}"
                 )));
             }
-            self.persist(&[
-                StoreOp::PutCollection {
-                    name: collection_name,
-                    collection_type: CollectionType::Edge,
-                },
-                StoreOp::PutDocument {
-                    collection: collection_name,
-                    key: &key,
-                    doc: &edge,
-                },
-            ])?;
+            self.persist(
+                &mut state,
+                &[
+                    StoreOp::PutCollection {
+                        name: collection_name,
+                        collection_type: CollectionType::Edge,
+                    },
+                    StoreOp::PutDocument {
+                        collection: collection_name,
+                        key: &key,
+                        doc: &edge,
+                    },
+                ],
+            )?;
             state
                 .collection_types
                 .entry(collection_name.to_string())
@@ -78,17 +81,20 @@ impl NativeBackend {
                 "{collection_name}/{key}"
             )));
         }
-        self.persist(&[
-            StoreOp::PutCollection {
-                name: collection_name,
-                collection_type: CollectionType::Edge,
-            },
-            StoreOp::PutDocument {
-                collection: collection_name,
-                key: &key,
-                doc: &edge,
-            },
-        ])?;
+        self.persist(
+            &mut state,
+            &[
+                StoreOp::PutCollection {
+                    name: collection_name,
+                    collection_type: CollectionType::Edge,
+                },
+                StoreOp::PutDocument {
+                    collection: collection_name,
+                    key: &key,
+                    doc: &edge,
+                },
+            ],
+        )?;
         collection_mut(&mut state, collection_name, CollectionType::Edge).insert(key.clone(), edge);
         self.triples_invalidate(collection_name);
         debug!(
@@ -117,17 +123,20 @@ impl NativeBackend {
             }
             let key = existing_key.unwrap_or_else(|| Uuid::new_v4().to_string());
             let edge = stamp_edge(collection_name, &key, data);
-            self.persist(&[
-                StoreOp::PutCollection {
-                    name: collection_name,
-                    collection_type: CollectionType::Edge,
-                },
-                StoreOp::PutDocument {
-                    collection: collection_name,
-                    key: &key,
-                    doc: &edge,
-                },
-            ])?;
+            self.persist(
+                &mut state,
+                &[
+                    StoreOp::PutCollection {
+                        name: collection_name,
+                        collection_type: CollectionType::Edge,
+                    },
+                    StoreOp::PutDocument {
+                        collection: collection_name,
+                        key: &key,
+                        doc: &edge,
+                    },
+                ],
+            )?;
             state
                 .collection_types
                 .entry(collection_name.to_string())
@@ -141,7 +150,6 @@ impl NativeBackend {
             self.triple_record(collection_name, from, to, relation_type, &key);
             return Ok(edge);
         }
-        let collection = collection_mut(&mut state, collection_name, CollectionType::Edge);
         if let Value::Object(obj) = &mut data {
             obj.insert("_from".into(), json!(from));
             obj.insert("_to".into(), json!(to));
@@ -149,18 +157,22 @@ impl NativeBackend {
         }
         let key = existing_key.unwrap_or_else(|| Uuid::new_v4().to_string());
         let edge = stamp_edge(collection_name, &key, data);
-        self.persist(&[
-            StoreOp::PutCollection {
-                name: collection_name,
-                collection_type: CollectionType::Edge,
-            },
-            StoreOp::PutDocument {
-                collection: collection_name,
-                key: &key,
-                doc: &edge,
-            },
-        ])?;
-        collection.insert(key.clone(), edge.clone());
+        self.persist(
+            &mut state,
+            &[
+                StoreOp::PutCollection {
+                    name: collection_name,
+                    collection_type: CollectionType::Edge,
+                },
+                StoreOp::PutDocument {
+                    collection: collection_name,
+                    key: &key,
+                    doc: &edge,
+                },
+            ],
+        )?;
+        collection_mut(&mut state, collection_name, CollectionType::Edge)
+            .insert(key.clone(), edge.clone());
         self.triple_record(collection_name, from, to, relation_type, &key);
         Ok(edge)
     }

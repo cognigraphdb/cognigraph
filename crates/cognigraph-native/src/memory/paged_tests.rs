@@ -19,6 +19,10 @@ pub(super) enum PausePoint {
     QuantizedBuild,
     AdjacencyBuild,
     TextBuild,
+    /// Before the storage commit, without the state lock.
+    Commit,
+    /// After the storage commit, before the change is published.
+    Committed,
 }
 
 pub(super) struct Pause {
