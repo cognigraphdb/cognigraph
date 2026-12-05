@@ -359,8 +359,8 @@ Supported operators, from highest to lowest precedence:
 
 Numbers compare by numeric value regardless of their JSON representation:
 a stored integer `2` equals the literal `2` (and `2.0`). `==`, `!=`, `IN`,
-and `UNIQUE` all follow this rule, including inside nested arrays and
-objects.
+`UNIQUE`, `SORTED_UNIQUE`, `INTERSECTION` and `MINUS` all follow this rule,
+including inside nested arrays and objects.
 
 Comparison operators are non-associative: `a == b == c` is a parse error and
 must be written with explicit parentheses or logical operators.
@@ -401,9 +401,9 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `SUM(arr)` | 1 | sum of numeric elements; empty → 0 |
 | `AVG(arr)` | 1 | mean of numeric elements; empty → null |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
-| `UNIQUE(arr)` | 1 | dedupe preserving first occurrence |
+| `UNIQUE(arr)` | 1 | dedupe under `==`, first occurrence kept, input order |
 | `SORTED(arr)` | 1 | ascending; the SORT clause's order, except that arrays compare element-wise then by length and objects by key list then values; non-array → null |
-| `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `UNIQUE`'s equality (`1` and `1.0` are one value), first of each tie kept |
+| `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `==` (`1` and `1.0` are one value, also inside arrays and objects), first of each tie kept |
 | `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; out-of-range clamps |
 | `FLATTEN(arr[, depth])` | 1–2 | depth defaults to 1 |
 | `INTERSECTION(a, b, ...)` | 2+ | values in EVERY argument, deduped, first-argument order; non-array → null |
@@ -549,6 +549,12 @@ to Lua `graph.query()`.
 The time budget is checked per row in every stage: scans, joins, `LET`,
 `FILTER`, `COLLECT`, `SORT`, projection and mutation loops. A sort of more
 than 16,384 rows is done in runs and merges so that it can stop as well.
+A single built-in function call is not interrupted: the budget is checked
+between rows, not inside a call. Each built-in takes time about linear in the size of
+its arguments, except `SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
+`REGEX_TEST` and `REGEX_REPLACE` (pattern size times text length), so one
+call on arguments inside the memory budget ends in time set by their size.
+`UNIQUE`, `INTERSECTION` and `MINUS` hash their values to get there.
 Unset, the budget is nine tenths of `COGNIGRAPH_REQUEST_TIMEOUT_SECS`
 (27 seconds by default), so that the query's own 422 arrives before the
 request timeout's 408.

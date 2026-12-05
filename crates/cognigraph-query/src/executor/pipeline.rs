@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use serde_json::{Value, json};
 
 use crate::ast::{SortClause, SortDirection};
-use crate::functions::Running;
+use crate::functions::{Running, write_canonical};
 use crate::planner::LogicalPlan;
 
 use super::eval::{eval_expr, number_from_value};
@@ -199,49 +199,6 @@ pub(super) fn apply_projection(
     cx.record_stage(*stage, projected.len());
     *stage += 1;
     Ok(projected)
-}
-
-/// Canonical byte encoding under which two values encode identically IFF
-/// `values_equal` holds: numbers collapse to f64 bits (-0.0 folded into
-/// 0.0), object keys are sorted, strings and containers length-prefix.
-/// serde_json numbers cannot be NaN, so f64 equality is total here.
-fn write_canonical(value: &Value, out: &mut Vec<u8>) {
-    match value {
-        Value::Null => out.push(b'n'),
-        Value::Bool(true) => out.push(b't'),
-        Value::Bool(false) => out.push(b'f'),
-        Value::Number(_) => {
-            out.push(b'#');
-            let mut number = value.as_f64().unwrap_or(0.0);
-            if number == 0.0 {
-                number = 0.0; // fold -0.0: values_equal treats them equal
-            }
-            out.extend_from_slice(&number.to_bits().to_be_bytes());
-        }
-        Value::String(text) => {
-            out.push(b's');
-            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
-            out.extend_from_slice(text.as_bytes());
-        }
-        Value::Array(items) => {
-            out.push(b'[');
-            out.extend_from_slice(&(items.len() as u64).to_be_bytes());
-            for item in items {
-                write_canonical(item, out);
-            }
-        }
-        Value::Object(fields) => {
-            out.push(b'{');
-            out.extend_from_slice(&(fields.len() as u64).to_be_bytes());
-            let mut names: Vec<&String> = fields.keys().collect();
-            names.sort();
-            for name in names {
-                out.extend_from_slice(&(name.len() as u64).to_be_bytes());
-                out.extend_from_slice(name.as_bytes());
-                write_canonical(&fields[name], out);
-            }
-        }
-    }
 }
 
 /// Order `rows` by `sort`. With `keep`, only the first `keep` rows of that

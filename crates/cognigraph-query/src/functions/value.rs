@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use cognigraph_core::values_equal;
 use serde_json::{Value, json};
 
 pub(super) fn fn_length(args: &[Value]) -> Value {
@@ -21,23 +24,6 @@ pub(super) fn fn_last(args: &[Value]) -> Value {
         .as_array()
         .and_then(|items| items.last().cloned())
         .unwrap_or(Value::Null)
-}
-
-pub(super) fn fn_unique(args: &[Value]) -> Value {
-    let Some(items) = args[0].as_array() else {
-        return Value::Null;
-    };
-    let mut out: Vec<Value> = Vec::new();
-    for item in items {
-        let duplicate = out.iter().any(|seen| match (seen, item) {
-            (Value::Number(_), Value::Number(_)) => seen.as_f64() == item.as_f64(),
-            _ => seen == item,
-        });
-        if !duplicate {
-            out.push(item.clone());
-        }
-    }
-    Value::Array(out)
 }
 
 pub(super) fn fn_has(args: &[Value]) -> Value {
@@ -121,7 +107,7 @@ pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
 /// types take the ladder both use:
 /// null < bool < number < string < array < object. Arrays compare
 /// element-wise then by length, objects by sorted key list then per-key
-/// value, which makes `same_value`-equal elements compare Equal — the sort
+/// value, which makes `==`-equal elements compare Equal — the sort
 /// keeps them adjacent for `SORTED_UNIQUE`'s dedup pass.
 fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -181,24 +167,15 @@ pub(super) fn fn_sorted(args: &[Value]) -> Value {
     Value::Array(out)
 }
 
-/// `SORTED_UNIQUE(array)`: `SORTED` then deduplicated under `UNIQUE`'s
-/// equality, keeping the first of each tie. Non-array → null.
+/// `SORTED_UNIQUE(array)`: `SORTED` then deduplicated under `==`, keeping
+/// the first of each tie. `total_order` calls exactly the `==`-equal values
+/// Equal, so each such class is one adjacent run. Non-array → null.
 pub(super) fn fn_sorted_unique(args: &[Value]) -> Value {
     let Value::Array(mut out) = fn_sorted(args) else {
         return Value::Null;
     };
-    out.dedup_by(|a, b| same_value(a, b));
+    out.dedup_by(|a, b| values_equal(a, b));
     Value::Array(out)
-}
-
-/// Equality used by the set-shaped array functions, identical to `UNIQUE`'s:
-/// numbers compare as f64 so `1` and `1.0` are one value; everything else
-/// compares structurally.
-fn same_value(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(_), Value::Number(_)) => a.as_f64() == b.as_f64(),
-        _ => a == b,
-    }
 }
 
 /// Resolve an AQL-style index against a length: negative counts from the end,
@@ -265,56 +242,110 @@ pub(super) fn fn_flatten(args: &[Value]) -> Value {
     Value::Array(out)
 }
 
-/// `INTERSECTION(a, b, ...)` — values present in EVERY argument, deduped,
-/// in the order they appear in the first.
-pub(super) fn fn_intersection(args: &[Value]) -> Value {
-    let Some(first) = args[0].as_array() else {
-        return Value::Null;
-    };
-    let mut others = Vec::with_capacity(args.len() - 1);
-    for arg in &args[1..] {
-        match arg.as_array() {
-            Some(items) => others.push(items),
-            None => return Value::Null,
+/// Canonical byte encoding under which two values encode identically IFF
+/// `values_equal` (CGQL `==`) holds, at every depth: numbers collapse to f64 bits (-0.0 folded into
+/// 0.0), object keys are sorted, strings and containers length-prefix.
+/// serde_json numbers cannot be NaN, so f64 equality is total here.
+pub(crate) fn write_canonical(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => out.push(b'n'),
+        Value::Bool(true) => out.push(b't'),
+        Value::Bool(false) => out.push(b'f'),
+        Value::Number(_) => {
+            out.push(b'#');
+            let mut number = value.as_f64().unwrap_or(0.0);
+            if number == 0.0 {
+                number = 0.0; // fold -0.0: values_equal treats them equal
+            }
+            out.extend_from_slice(&number.to_bits().to_be_bytes());
+        }
+        Value::String(text) => {
+            out.push(b's');
+            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            out.extend_from_slice(&(items.len() as u64).to_be_bytes());
+            for item in items {
+                write_canonical(item, out);
+            }
+        }
+        Value::Object(fields) => {
+            out.push(b'{');
+            out.extend_from_slice(&(fields.len() as u64).to_be_bytes());
+            let mut names: Vec<&String> = fields.keys().collect();
+            names.sort();
+            for name in names {
+                out.extend_from_slice(&(name.len() as u64).to_be_bytes());
+                out.extend_from_slice(name.as_bytes());
+                write_canonical(&fields[name], out);
+            }
         }
     }
-    let mut out: Vec<Value> = Vec::new();
+}
+
+/// The keys of every item, for membership tests.
+fn key_set(items: &[Value]) -> HashSet<Vec<u8>> {
+    let mut key = Vec::new();
+    items
+        .iter()
+        .map(|item| {
+            key.clear();
+            write_canonical(item, &mut key);
+            key.clone()
+        })
+        .collect()
+}
+
+/// The items of `first` that `keep` accepts, without repeats, in order.
+fn distinct_where(first: &[Value], keep: impl Fn(&[u8]) -> bool) -> Value {
+    let mut seen = HashSet::new();
+    let mut key = Vec::new();
+    let mut out = Vec::new();
     for item in first {
-        if others
-            .iter()
-            .all(|other| other.iter().any(|candidate| same_value(candidate, item)))
-            && !out.iter().any(|seen| same_value(seen, item))
-        {
+        key.clear();
+        write_canonical(item, &mut key);
+        if keep(&key) && !seen.contains(&key) {
+            seen.insert(key.clone());
             out.push(item.clone());
         }
     }
     Value::Array(out)
 }
 
+/// `UNIQUE(array)` — the first of each `==`-equal value, in input order.
+pub(super) fn fn_unique(args: &[Value]) -> Value {
+    match args[0].as_array() {
+        Some(items) => distinct_where(items, |_| true),
+        None => Value::Null,
+    }
+}
+
+/// The other arguments' keys, or `None` when one is not an array.
+fn other_sets(args: &[Value]) -> Option<Vec<HashSet<Vec<u8>>>> {
+    args[1..]
+        .iter()
+        .map(|arg| arg.as_array().map(|items| key_set(items)))
+        .collect()
+}
+
+/// `INTERSECTION(a, b, ...)` — values present in EVERY argument, deduped,
+/// in the order they appear in the first.
+pub(super) fn fn_intersection(args: &[Value]) -> Value {
+    let (Some(first), Some(others)) = (args[0].as_array(), other_sets(args)) else {
+        return Value::Null;
+    };
+    distinct_where(first, |key| others.iter().all(|other| other.contains(key)))
+}
+
 /// `MINUS(a, b, ...)` — values in the first argument that appear in none of
 /// the others, deduped.
 pub(super) fn fn_minus(args: &[Value]) -> Value {
-    let Some(first) = args[0].as_array() else {
+    let (Some(first), Some(others)) = (args[0].as_array(), other_sets(args)) else {
         return Value::Null;
     };
-    let mut others = Vec::with_capacity(args.len() - 1);
-    for arg in &args[1..] {
-        match arg.as_array() {
-            Some(items) => others.push(items),
-            None => return Value::Null,
-        }
-    }
-    let mut out: Vec<Value> = Vec::new();
-    for item in first {
-        if !others
-            .iter()
-            .any(|other| other.iter().any(|candidate| same_value(candidate, item)))
-            && !out.iter().any(|seen| same_value(seen, item))
-        {
-            out.push(item.clone());
-        }
-    }
-    Value::Array(out)
+    distinct_where(first, |key| !others.iter().any(|other| other.contains(key)))
 }
 
 /// `TO_NUMBER(v)` — number as-is, numeric string parsed, bool as 1/0.
@@ -359,3 +390,7 @@ pub(super) fn fn_to_bool(args: &[Value]) -> Value {
         _ => Value::Null,
     }
 }
+
+#[cfg(test)]
+#[path = "set_tests.rs"]
+mod set_tests;
