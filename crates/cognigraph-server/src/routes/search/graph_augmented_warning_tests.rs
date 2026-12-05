@@ -147,10 +147,10 @@ async fn assisted_cache_hit_warns_but_strong_cache_hit_omits_warnings() {
 
 #[cfg(feature = "enterprise")]
 #[tokio::test]
-async fn unreadable_neurons_collection_neither_warns_nor_fails() {
+async fn absent_neurons_collection_neither_warns_nor_fails() {
+    // No neuron was ever written: the managed collection does not exist.
     let state = seeded_state().await;
-    insert_neuron(&state, "boost-supplies", accepted_rank_hint("SUPPLIES")).await;
-    let response = search(&state, json!({"neurons_collection": "no_such_collection"})).await;
+    let response = search(&state, json!({})).await;
     assert!(response.get("warnings").is_none(), "{response}");
     assert_eq!(
         response["graph_facts"][0]["relation"], "SUPPLIES",

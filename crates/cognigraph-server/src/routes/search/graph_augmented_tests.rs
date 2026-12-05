@@ -5,7 +5,7 @@ use cognigraph_core::SearchHit;
 use cognigraph_native::NativeBackend;
 use serde_json::json;
 
-struct FixedEmbedder;
+pub(super) struct FixedEmbedder;
 
 #[async_trait::async_trait]
 impl cognigraph_embeddings::EmbeddingProvider for FixedEmbedder {
@@ -15,6 +15,12 @@ impl cognigraph_embeddings::EmbeddingProvider for FixedEmbedder {
 }
 
 pub(super) async fn seeded_state() -> AppState {
+    AppState::new(seeded_backend().await).with_embedder(FixedEmbedder)
+}
+
+/// The store behind `seeded_state`: three entities, one seed embedding and
+/// a SUPPLIES and a MENTIONS edge from the seed.
+pub(super) async fn seeded_backend() -> NativeBackend {
     let backend = NativeBackend::new();
     for (key, name) in [("a", "Alpha Corp"), ("b", "Beta Labs"), ("c", "Gamma")] {
         backend
@@ -44,7 +50,7 @@ pub(super) async fn seeded_state() -> AppState {
             .await
             .unwrap();
     }
-    AppState::new(backend).with_embedder(FixedEmbedder)
+    backend
 }
 
 pub(super) fn request() -> GraphAugmentedRequest {

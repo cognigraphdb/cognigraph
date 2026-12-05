@@ -91,7 +91,9 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/graph-augmented -H "content-type: app
 Semantic seeds → graph expansion along `edge_collection` → plus a ranked
 **`graph_facts`** array drawn from the `facts` collection (guide 04):
 compact `A --REL--> B` lines, reweighted by any accepted
-`relation_rank_hint` neurons. `graph_facts` is what you feed an LLM as a
+`relation_rank_hint` neurons. Only those neurons are read for the
+reweighting, so its cost follows the number of accepted hints, not the size
+of the `neurons` collection. `graph_facts` is what you feed an LLM as a
 grounded, ontology-governed context block — that is the GraphRAG payload.
 
 Each result row says how it was found. A seed has `source: "semantic"` and

@@ -22,7 +22,7 @@ pub(super) fn inert_rank_hint_warning(
     neurons: &[Neuron],
     edge_collection: &str,
 ) -> Option<serde_json::Value> {
-    if edge_collection == FACTS_COLLECTION {
+    if !rank_hints_inert_on(edge_collection) {
         return None;
     }
     let accepted = neurons
@@ -43,6 +43,12 @@ pub(super) fn inert_rank_hint_warning(
         "accepted_rank_hints": accepted,
         "edge_collection": edge_collection,
     }))
+}
+
+/// Whether a trace over `edge_collection` is one accepted rank hints cannot
+/// reweight, so the inert warning applies: any collection but `facts`.
+pub(super) fn rank_hints_inert_on(edge_collection: &str) -> bool {
+    edge_collection != FACTS_COLLECTION
 }
 
 #[cfg(test)]
