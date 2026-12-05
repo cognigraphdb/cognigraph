@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.93 - 2026-12-05
+
+- CGQL resource bounds: with a source-row cap (`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`) a collection scan now fetches at most one row more than the cap has left, so a query over the cap fails without reading the whole collection. The documents a scan fetches now count against the memory budget (`COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`) when they arrive, so the budget bounds what a query holds; a query that reads a large collection in full may need a larger budget than before.
+- CGQL performance: `SORT … LIMIT` selects the rows the limit keeps and sorts only those, and `COLLECT … AGGREGATE` keeps one running value per group instead of every input. Results are unchanged.
+
 ## v2.7.92 - 2026-12-05
 
 - CGQL fix: `SORT` on a key whose values are of different kinds, such as a field that is missing or null in some documents and a number in others, had no defined order and could fail the query. Values of different kinds now sort null < bool < number < string < array < object, the order `SORTED()` uses; `DESC` reverses it, and equal keys keep their input order.

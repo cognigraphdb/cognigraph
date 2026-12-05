@@ -32,13 +32,13 @@ fn mixed(len: usize) -> Vec<Value> {
                 0 => json!(r % 5),
                 1 => json!(format!("s{}", r % 4)),
                 2 => json!(null),
-                3 => json!(r % 2 == 0),
+                3 => json!(r.is_multiple_of(2)),
                 4 => json!((r % 9) as f64 / 2.0),
                 5 => json!([r % 3]),
                 _ => json!({"k": r % 3}),
             };
             // Every other row leaves the key out: missing reads as null.
-            if r % 11 == 0 {
+            if r.is_multiple_of(11) {
                 json!({"i": i})
             } else {
                 json!({"i": i, "v": v})

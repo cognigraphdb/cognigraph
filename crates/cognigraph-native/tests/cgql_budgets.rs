@@ -437,3 +437,28 @@ async fn a_semi_join_whose_result_fits_runs_within_the_default_budget() {
         .unwrap();
     assert_eq!(names.len(), 3_000);
 }
+
+#[tokio::test]
+async fn an_aggregate_only_collect_keeps_one_running_value_per_group() {
+    // The same scan without the COLLECT is the baseline, so what the
+    // documents themselves weigh cancels out. Each aggregate input is a
+    // string-free number; kept per row it would cost 32 bytes per row and
+    // aggregate.
+    const COLLECT: &str = "FOR d IN c COLLECT g = d.g \
+        AGGREGATE s = SUM(d.n), a = AVG(d.n), lo = MIN(d.n), hi = MAX(d.n) \
+        RETURN [g, s, a, lo, hi]";
+    const BASELINE: &str = "FOR d IN c FILTER d.n + d.g < 0 RETURN 1";
+    let mut excess = Vec::new();
+    for count in [2_000, 20_000] {
+        let backend = NativeBackend::new();
+        collection(&backend, "c", numbered(count)).await;
+        let grouped = smallest_passing_budget(&backend, COLLECT).await;
+        let baseline = smallest_passing_budget(&backend, BASELINE).await;
+        excess.push(grouped.saturating_sub(baseline));
+    }
+    // 18,000 more rows: four inputs each kept per row would be 2.3 MB more.
+    assert!(
+        excess[1] < excess[0] + 64 * 1024,
+        "COLLECT beyond the scan grows with the rows: {excess:?}"
+    );
+}
