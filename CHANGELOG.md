@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.86 - 2026-12-05
+
+- Native search performance: a write to any collection used to invalidate the quantized vector, adjacency and text indexes of every collection, and the next search rebuilt them while writes waited. Indexes are now stamped per collection, so writes to one collection leave the others' indexes in place, and a saved text index stays valid across a restart while only other collections were written.
+- A stale index is built once however many searches need it together, and writes commit while it is built. After an older binary has written to a database, the next open treats its saved text indexes as stale, so they are rebuilt on first use.
+
 ## v2.7.85 - 2026-12-05
 
 - Data-integrity fix, console: creating a document from a collection page also wrote fields the user never entered: a fixed `owner` of `admin@cognigraph.local` whoever was signed in, `tags`, `createdAt`, `updatedAt`, `embedding_status: "missing"` and `content: {"status": "draft"}`. The console now sends only the title, category and summary from the dialog; the server adds its own key and timestamps as before. Documents created earlier keep those fields.

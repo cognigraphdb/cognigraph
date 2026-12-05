@@ -1,14 +1,12 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use cognigraph_core::{
-    CogniGraphError, Direction, Result, SearchHit, TraversalOpts, TraversalPath,
-};
+use cognigraph_core::{Direction, Result, SearchHit, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
 
 use crate::text_index::TextIndex;
 
 use super::helpers::{confidence, next_vertex};
-use super::{AdjacencyIndex, NativeBackend, VectorMode};
+use super::{NativeBackend, VectorMode};
 
 /// Bytes-bounded LRU cache for paged mode.
 pub(super) struct DocCache {
@@ -87,7 +85,7 @@ impl NativeBackend {
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
         let store = self.require_store()?;
-        let version = store.data_revision()?.to_string();
+        let version = store.collection_revision(collection_name)?.to_string();
         let cache_key =
             crate::text_index::index_identity(Some(store.database_id()), collection_name, fields);
         let db_path = self.db_path.as_ref().expect("paged backend has a path");
@@ -113,55 +111,14 @@ impl NativeBackend {
             .collect())
     }
 
-    /// Paged traversal: adjacency built from a redb scan (generation-
-    /// stamped), vertex/edge documents resolved through the LRU cache.
+    /// Paged traversal: adjacency built from a redb scan (stamped per edge
+    /// collection), vertex/edge documents resolved through the LRU cache.
     pub(super) fn traverse_paged(
         &self,
         start_vertex: &str,
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
-        {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(&opts.edge_collection) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    opts.edge_collection.clone(),
-                ));
-            }
-        }
-        let store = self.require_store()?;
-        let generation = u64::from(store.data_generation()?);
-        let cached = self
-            .adjacency
-            .read()
-            .map_err(|_| CogniGraphError::BackendError("adjacency lock poisoned".into()))?
-            .get(&opts.edge_collection)
-            .filter(|index| index.version == generation)
-            .cloned();
-        let index = match cached {
-            Some(index) => index,
-            None => {
-                let mut from: HashMap<String, Vec<String>> = HashMap::new();
-                let mut to: HashMap<String, Vec<String>> = HashMap::new();
-                for (key, edge) in store.scan_collection(&opts.edge_collection)? {
-                    if let Some(v) = edge.get("_from").and_then(Value::as_str) {
-                        from.entry(v.to_string()).or_default().push(key.clone());
-                    }
-                    if let Some(v) = edge.get("_to").and_then(Value::as_str) {
-                        to.entry(v.to_string()).or_default().push(key);
-                    }
-                }
-                let index = std::sync::Arc::new(AdjacencyIndex {
-                    version: generation,
-                    from,
-                    to,
-                });
-                self.adjacency
-                    .write()
-                    .map_err(|_| CogniGraphError::BackendError("adjacency lock poisoned".into()))?
-                    .insert(opts.edge_collection.clone(), index.clone());
-                index
-            }
-        };
+        let index = self.adjacency_index(&opts.edge_collection)?;
 
         let fetch_vertex = |vertex_id: &str| -> Value {
             vertex_id

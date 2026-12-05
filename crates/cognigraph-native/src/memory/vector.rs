@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::sidecar::{SidecarEntry, VectorSidecar, sidecar_path};
 
 use super::helpers::{collection, cosine_from_values};
-use super::{NativeBackend, NativeState, QuantizedEntry, QuantizedIndex, VectorMode, quantize};
+use super::{NativeBackend, VectorMode};
 
 impl NativeBackend {
     /// Sidecar-mode search: mmap i8 stage-1 scan, exact re-rank from the
@@ -208,48 +208,5 @@ impl NativeBackend {
         if let Err(e) = sidecar.apply_delta(key, vector.as_deref(), model, generation) {
             tracing::warn!(error = %e, collection = collection_name, key, "sidecar delta rejected");
         }
-    }
-
-    /// Get or (re)build the quantized index for a collection.
-    pub(super) fn quantized_index(
-        &self,
-        state: &NativeState,
-        collection_name: &str,
-    ) -> Result<std::sync::Arc<QuantizedIndex>> {
-        let version = self.write_version.load(AtomicOrdering::Relaxed);
-        if let Some(index) = self
-            .quantized
-            .read()
-            .map_err(|_| CogniGraphError::BackendError("quantized index lock poisoned".into()))?
-            .get(collection_name)
-            && index.version == version
-        {
-            return Ok(index.clone());
-        }
-        let docs = collection(state, collection_name)?;
-        let entries: Vec<QuantizedEntry> = docs
-            .iter()
-            .filter_map(|(key, doc)| {
-                let values = doc.get("embedding")?.as_array()?;
-                let vector: Vec<f64> = values.iter().map(Value::as_f64).collect::<Option<_>>()?;
-                let (values, scale, norm) = quantize(&vector);
-                Some(QuantizedEntry {
-                    key: key.clone(),
-                    model: doc
-                        .get("model_name")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    scale,
-                    norm,
-                    values,
-                })
-            })
-            .collect();
-        let index = std::sync::Arc::new(QuantizedIndex { version, entries });
-        self.quantized
-            .write()
-            .map_err(|_| CogniGraphError::BackendError("quantized index lock poisoned".into()))?
-            .insert(collection_name.to_string(), index.clone());
-        Ok(index)
     }
 }
