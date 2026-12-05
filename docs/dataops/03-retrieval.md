@@ -47,16 +47,24 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/text -H "content-type: application/js
   milliseconds. The console's document browser uses this route for its
   search box.
 
-**How hits resolve** (both conventions from guide 01 work): if a hit
-carries a `document_id` pointer (`"docs/a1"`), the route fetches and
-returns that source document; otherwise the hit *is* the document and is
-returned as-is. Mixed collections are fine.
+Text search returns each matching document itself under its own `_id`; a
+`document_id` field on it is returned as data and never followed.
+
+**How vector hits resolve** on the semantic, hybrid and graph-augmented
+routes (both conventions from guide 01 work, and collections may mix them):
+a hit whose `document_id` names an existing document in another collection
+(`"docs/a1"` on a row in `embeddings`) is a chunk, and the route returns
+that source document. Every other hit *is* the document and is returned
+under its own `_id`: a `document_id` without `/` (`"source:123"`), one
+naming the hit's own collection, or one naming no existing document is
+ordinary data. A chunk whose source has been deleted is therefore returned
+as itself.
 
 ## Hybrid
 
 ```sh
 curl -s -X POST $COGNIGRAPH_URL/api/search/hybrid -H "content-type: application/json" -d '{
-  "collection": "chunks_raw",
+  "documents_collection": "chunks_raw",
   "embeddings_collection": "chunks_raw",
   "query": "GxP validation requirements",
   "limit": 10, "threshold": 0.4
@@ -65,8 +73,9 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/hybrid -H "content-type: application/
 
 BM25 excels exactly where embeddings blur: exact terms, acronyms, product
 names, codes. The two result lists fuse by reciprocal rank (tunable
-`bm25_weight` / `vector_weight` / `rrf_k`). On backends without full-text
-search the BM25 leg degrades gracefully and the response says so.
+`bm25_weight` / `vector_weight` / `rrf_k`). A document that both legs find,
+including one that carries its own embedding, fuses into one row. An error
+in either leg fails the request; an empty collection is not an error.
 
 ## Graph-augmented
 
@@ -84,6 +93,14 @@ Semantic seeds → graph expansion along `edge_collection` → plus a ranked
 compact `A --REL--> B` lines, reweighted by any accepted
 `relation_rank_hint` neurons. `graph_facts` is what you feed an LLM as a
 grounded, ontology-governed context block — that is the GraphRAG payload.
+
+Each result row says how it was found. A seed has `source: "semantic"` and
+its cosine `score`, even when another seed also links to it. A document
+reached only through the graph has `source: "graph"`, a `score` equal to
+the highest seed score × path score over every seed and path that reach
+it (a path scores the product of its edge confidences times `path_decay`
+per hop), and a `depth` equal to the fewest hops from any seed. Rows are
+sorted by `score`.
 
 ### The answer prompt (use this one)
 

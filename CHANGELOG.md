@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.78 - 2026-12-05
+
+- Semantic, hybrid and graph-augmented search: a document that carries its own embedding is returned under its own `_id` with its body even when it has a `document_id` field; that field is followed only when it names an existing document in another collection. Hybrid search now fuses both legs of such a document into one row, and a chunk whose source was deleted is returned as itself.
+- Graph-augmented search: a seed that another seed links to keeps `source: "semantic"` and its own score, and a document reached by several paths gets the best score and the fewest hops, whatever order the seeds are expanded in.
+
 ## v2.7.77 - 2026-12-04
 
 - Semantic search with the query cache on: a cache-assisted response holds only documents that meet the request threshold for this query, `score` is cosine similarity on every path, and the fused rank moves to a new `fused_score` field. Before, a similar earlier query could add rows below the threshold and replace their scores.

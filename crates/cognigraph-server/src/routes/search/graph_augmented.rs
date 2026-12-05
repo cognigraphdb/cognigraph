@@ -160,31 +160,32 @@ pub(super) async fn graph_augmented_search(
     let mut fact_edges: Vec<GraphEdge> = Vec::new();
     let mut seed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
+    // Every seed is entered before any traversal, so a seed that another seed
+    // also reaches keeps its own cosine score and `source: "semantic"`. Seeds
+    // arrive best first; two chunks of one source keep the better score.
+    let mut resolved_seeds: Vec<(String, f64)> = Vec::new();
     for hit in &seeds {
-        let doc_id = super::result_doc_id(&hit.document)
-            .unwrap_or_default()
-            .to_string();
-
-        if doc_id.is_empty() {
+        let (Some(doc_id), document) = super::resolve_hit(&*state.backend, &hit.document).await
+        else {
+            continue;
+        };
+        if doc_id.is_empty() || all_results.contains_key(&doc_id) {
             continue;
         }
-
-        let full_doc = if let Some((coll, key)) = doc_id.split_once('/') {
-            state.backend.get_document(coll, key).await.ok().flatten()
-        } else {
-            None
-        };
-
-        all_results.entry(doc_id.clone()).or_insert_with(|| {
+        all_results.insert(
+            doc_id.clone(),
             serde_json::json!({
                 "document_id": doc_id,
                 "score": hit.score,
                 "source": "semantic",
-                "document": full_doc,
-            })
-        });
+                "document": document,
+            }),
+        );
+        resolved_seeds.push((doc_id, hit.score));
+    }
 
-        let paths = match state.backend.traverse(&doc_id, &traversal_opts).await {
+    for (doc_id, seed_score) in &resolved_seeds {
+        let paths = match state.backend.traverse(doc_id, &traversal_opts).await {
             Ok(paths) => paths,
             Err(e) => {
                 tracing::warn!(
@@ -198,29 +199,33 @@ pub(super) async fn graph_augmented_search(
         seed_ids.insert(doc_id.clone());
         for path in paths {
             fact_edges.extend(path.edges.iter().filter_map(GraphEdge::from_value));
-            for vertex in &path.vertices {
-                let vertex_id = vertex["_id"].as_str().unwrap_or_default().to_string();
-                if vertex_id.is_empty() {
-                    continue;
-                }
-                all_results.entry(vertex_id.clone()).or_insert_with(|| {
-                    serde_json::json!({
-                        "document_id": vertex_id,
-                        "score": path.score * hit.score,
-                        "source": "graph",
-                        "depth": path.vertices.len() - 1,
-                        "document": vertex,
-                    })
-                });
+            // Traversal returns every path prefix from depth 1, so each reached
+            // vertex is the last vertex of a path of its own.
+            let Some(vertex) = path.vertices.last() else {
+                continue;
+            };
+            let vertex_id = vertex["_id"].as_str().unwrap_or_default().to_string();
+            if vertex_id.is_empty() {
+                continue;
             }
+            merge_graph_hit(
+                &mut all_results,
+                vertex_id,
+                path.score * seed_score,
+                path.vertices.len() - 1,
+                vertex,
+            );
         }
     }
 
     let mut fresh_results: Vec<_> = all_results.into_values().collect();
+    // Best score first; equal scores in document order, so the result does
+    // not depend on map iteration order.
     fresh_results.sort_by(|a, b| {
         let sa = a["score"].as_f64().unwrap_or(0.0);
         let sb = b["score"].as_f64().unwrap_or(0.0);
-        sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+        sb.total_cmp(&sa)
+            .then_with(|| a["document_id"].as_str().cmp(&b["document_id"].as_str()))
     });
     let results = merge_assisted_results(
         &*state.backend,
@@ -276,6 +281,46 @@ pub(super) async fn graph_augmented_search(
     Ok(Json(response))
 }
 
+/// Record a vertex reached through the graph. A semantic seed keeps its own
+/// row; a vertex reached by several paths or seeds keeps the highest path
+/// score and the smallest depth, whichever order the seeds were expanded in.
+fn merge_graph_hit(
+    results: &mut HashMap<String, serde_json::Value>,
+    vertex_id: String,
+    score: f64,
+    depth: usize,
+    vertex: &serde_json::Value,
+) {
+    use std::collections::hash_map::Entry;
+    match results.entry(vertex_id) {
+        Entry::Occupied(mut entry) => {
+            let row = entry.get_mut();
+            if row["source"] == "semantic" {
+                return;
+            }
+            if score > row["score"].as_f64().unwrap_or(f64::NEG_INFINITY) {
+                row["score"] = serde_json::json!(score);
+            }
+            if row["depth"]
+                .as_u64()
+                .is_none_or(|known| depth < known as usize)
+            {
+                row["depth"] = serde_json::json!(depth);
+            }
+        }
+        Entry::Vacant(entry) => {
+            let vertex_id = entry.key().clone();
+            entry.insert(serde_json::json!({
+                "document_id": vertex_id,
+                "score": score,
+                "source": "graph",
+                "depth": depth,
+                "document": vertex,
+            }));
+        }
+    }
+}
+
 /// Fuse a weak cached ranking with the newly computed semantic+graph ranking.
 /// Cached-only documents are re-fetched, and stale cached graph-fact metadata
 /// is deliberately ignored: the caller has just traversed the live graph.
@@ -295,13 +340,13 @@ async fn merge_assisted_results(
     const RRF_K: f64 = 60.0;
     let mut fused: HashMap<String, (f64, Option<serde_json::Value>)> = HashMap::new();
     for (rank, row) in fresh.into_iter().enumerate() {
-        if let Some(id) = super::result_doc_id(&row).map(str::to_string) {
+        if let Some(id) = super::row_doc_id(&row).map(str::to_string) {
             let score = 1.0 / (RRF_K + rank as f64 + 1.0);
             fused.insert(id, (score, Some(row)));
         }
     }
     for (rank, hit) in cache_hit.results.iter().enumerate() {
-        if let Some(id) = super::result_doc_id(&hit.document) {
+        if let Some(id) = super::row_doc_id(&hit.document) {
             let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
             let score = (weight * rank_decay) / (RRF_K + rank as f64 + 1.0);
             fused.entry(id.to_string()).or_insert((0.0, None)).0 += score;
@@ -406,3 +451,7 @@ mod tests;
 #[cfg(test)]
 #[path = "graph_augmented_warning_tests.rs"]
 mod warning_tests;
+
+#[cfg(test)]
+#[path = "graph_seed_tests.rs"]
+mod seed_tests;

@@ -27,6 +27,9 @@ Two conventions for making documents searchable:
   docs, each with an `embedding` and a `document_id` field like
   `"docs/acme-q3-report"`. Search hits resolve the pointer and return the
   *source* document. Use this when documents are too large to embed whole.
+  A `document_id` is followed only when it names an existing document in
+  another collection, so a self-contained document may use the field for
+  its own external id (guide 03, "How vector hits resolve").
 
 Both work with every search route; you can mix them.
 

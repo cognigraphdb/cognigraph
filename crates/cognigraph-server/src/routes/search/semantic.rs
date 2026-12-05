@@ -18,7 +18,7 @@ use super::{
 const RRF_K: f64 = 60.0;
 
 /// Runs the vector search and builds the response rows: cosine `score`, the
-/// source `document_id` and the full document (null when it no longer exists).
+/// resolved `document_id` and its document (see `resolve_hit`).
 async fn fresh_rows(
     backend: &dyn GraphBackend,
     collection: &str,
@@ -30,11 +30,7 @@ async fn fresh_rows(
         .await?;
     let mut rows = Vec::with_capacity(hits.len());
     for hit in &hits {
-        let doc_id = super::result_doc_id(&hit.document);
-        let document = match doc_id.and_then(|id| id.split_once('/')) {
-            Some((coll, key)) => backend.get_document(coll, key).await.ok().flatten(),
-            None => None,
-        };
+        let (doc_id, document) = super::resolve_hit(backend, &hit.document).await;
         rows.push(serde_json::json!({
             "score": hit.score,
             "document_id": doc_id,
@@ -61,7 +57,7 @@ fn assist_order(
 ) -> Vec<serde_json::Value> {
     let mut cached_terms: HashMap<&str, f64> = HashMap::new();
     for (rank, hit) in cached.iter().enumerate() {
-        if let Some(doc_id) = super::result_doc_id(&hit.document).filter(|id| !id.is_empty()) {
+        if let Some(doc_id) = super::row_doc_id(&hit.document).filter(|id| !id.is_empty()) {
             let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
             *cached_terms.entry(doc_id).or_insert(0.0) +=
                 (weight * rank_decay) / (RRF_K + rank as f64 + 1.0);
@@ -71,7 +67,7 @@ fn assist_order(
         .into_iter()
         .enumerate()
         .map(|(rank, mut row)| {
-            let cached = super::result_doc_id(&row)
+            let cached = super::row_doc_id(&row)
                 .and_then(|id| cached_terms.get(id))
                 .copied()
                 .unwrap_or(0.0);

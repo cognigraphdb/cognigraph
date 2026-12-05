@@ -208,23 +208,26 @@ pub(super) async fn hybrid_search(
         }
     }
 
+    // Keyed like the BM25 leg: an inline-embedded document resolves to its own
+    // `_id`, so both legs of one document fuse into one row.
     for (rank, hit) in vec_results.iter().enumerate() {
-        if let Some(doc_id) = super::result_doc_id(&hit.document) {
-            fresh_ids.insert(doc_id.to_string());
+        if let (Some(doc_id), document) = super::resolve_hit(&*state.backend, &hit.document).await {
+            fresh_ids.insert(doc_id.clone());
             let rrf = req.vector_weight / (req.rrf_k + rank as f64 + 1.0);
-            let entry = fused_scores
-                .entry(doc_id.to_string())
-                .or_insert((0.0, None));
+            let entry = fused_scores.entry(doc_id).or_insert((0.0, None));
             entry.0 += rrf;
+            if entry.1.is_none() {
+                entry.1 = document;
+            }
         }
     }
 
-    // Side-view leg fuses into the SAME map keyed by resolved document_id: a
-    // side-view row's document_id points at its source, so its RRF contribution
-    // lands on the parent document's entry and the parent (never the synthetic
-    // Q&A row) is what surfaces — the chunk→source collapse, reused for free.
+    // Side-view leg fuses into the SAME map keyed by its document_id: a
+    // side-view row is written by the server and always points at its source,
+    // so its RRF contribution lands on the parent document's entry and the
+    // parent (never the synthetic Q&A row) is what surfaces.
     for (rank, hit) in side_view_results.iter().enumerate() {
-        if let Some(doc_id) = super::result_doc_id(&hit.document) {
+        if let Some(doc_id) = hit.document.get("document_id").and_then(|v| v.as_str()) {
             fresh_ids.insert(doc_id.to_string());
             let rrf = req.side_view_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused_scores
@@ -240,7 +243,7 @@ pub(super) async fn hybrid_search(
         && *weight > 0.0
     {
         for (rank, hit) in cache_hit.results.iter().enumerate() {
-            if let Some(doc_id) = super::result_doc_id(&hit.document) {
+            if let Some(doc_id) = super::row_doc_id(&hit.document) {
                 let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
                 let rrf = (weight * rank_decay) / (req.rrf_k + rank as f64 + 1.0);
                 let entry = fused_scores
