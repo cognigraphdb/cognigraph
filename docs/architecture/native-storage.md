@@ -30,7 +30,8 @@ releases that lock for the durable commit, then takes it back to publish: the
 memory change, the collection stamps, the published store identity (generation
 and revisions) and cache/sidecar updates all change together. Readers keep the
 previously published state during the commit instead of waiting for it, and
-never see a write before it is durable. Paged point reads validate the
+never see a write before it is committed (and durable, except inside a
+many-row CGQL statement: see Durability below). Paged point reads validate the
 resident key/catalog state and hold the read lock through any redb fetch and
 cache fill, so a fill that read the store before a publication finishes before
 that publication replaces it. Collection drop clears its cached documents and
@@ -86,7 +87,15 @@ Notes:
   Version 2 files upgrade additively; the metadata-only upgrade path
   re-stamps the identity UUIDs once.
 - Durability: redb's default commit durability (fsync per commit). One
-  backend write operation = one transaction. A create in an existing
+  backend write operation = one transaction. The exception is a CGQL
+  statement that writes more than one row: each row is still its own
+  transaction, applied and published when it returns, but committed without
+  waiting for the disk, and the statement ends with one empty durable commit
+  that makes all of them durable, whether it succeeded or failed. A stop
+  before that commit loses the statement's rows together, back to the last
+  durable commit. The scope is the statement's task; a write from any other
+  request is durable when it returns, and makes the deferred rows durable
+  with it. A create in an existing
   collection does not rewrite its catalog row.
 - Every successful mutation updates `data_revision` in that same transaction.
   Failed mutations leave it unchanged. Unlike a numeric generation, this UUID

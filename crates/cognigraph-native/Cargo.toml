@@ -73,3 +73,7 @@ harness = false
 [[bench]]
 name = "join_copies"
 harness = false
+
+[[bench]]
+name = "mutation_commits"
+harness = false

@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.171 - 2026-12-06
+
+- CGQL: a mutation that writes many rows on a persistent store no longer
+  waits for the disk once per row. Each row is still written on its own, and
+  the statement makes them durable together when it ends, so a many-row
+  `INSERT`, `UPSERT` or `UPDATE` is many times faster. If the server stops
+  before the statement answers, its rows are lost together.
+
 ## v2.7.170 - 2026-12-06
 
 - CGQL: `SUM` with nothing to add, and any `SUM` or `AVG` that comes to

@@ -1,4 +1,5 @@
 pub mod contract;
+pub mod durability;
 pub mod error;
 pub mod graph_ranking;
 pub mod scoring;
