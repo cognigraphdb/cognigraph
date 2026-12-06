@@ -159,7 +159,6 @@ describe("check", () => {
       "notes.txt",
       "batch-2026-12-04/README.md",
       "CG-1.md.orig",
-      "cg-9.md",
     ]) {
       write(join(issues, name), "dated record\n");
     }

@@ -33,10 +33,14 @@
 // identity was reused), when any branch holds the same identifier under
 // another title, when a file and its registry row disagree, when a ticket in
 // flight has no row or a finished one still has one, when a row has no file,
-// when identifiers are not contiguous, or when the counter is stale.
+// when identifiers are not contiguous, when the counter is stale, or when a
+// name in issues/ is a ticket name only when case is ignored (cg-9.md). `new`
+// refuses on that last finding before it allocates: on a case-insensitive file
+// system such a file holds the ticket's name.
 //
-// Messages, the report and exit status are those of the earlier Python tool;
-// the text is read as Python read it (see lib/pystd.ts).
+// Apart from that finding, messages, the report and exit status are those of
+// the earlier Python tool; the text is read as Python read it (see
+// lib/pystd.ts).
 
 import { dlopen, FFIType, read } from "bun:ffi";
 import {
@@ -67,6 +71,8 @@ const S = `[${SPACE}]*`;
 const AT_LINE = "(?<=^|\\n)";
 const LINE_END = "(?=\\n|$)";
 const FILE_RE = /^CG-(\p{Nd}+)\.md\n?$/u;
+// A ticket name with case ignored: on a case-insensitive file system it is that file.
+const FILE_ANY_CASE_RE = /^CG-(\p{Nd}+)\.md\n?$/iu;
 const H1_RE = new RegExp(`^# CG-(\\p{Nd}+): ([^\\n]+?)${S}\\n?$`, "u");
 const ROW_RE = new RegExp(
   `^\\| \\[CG-(\\p{Nd}+)\\]\\(CG-(\\p{Nd}+)\\.md\\) \\| (P[0-3]) \\| ([^|]+?) \\| ([^\\n]+?) \\|${S}\\n?$`,
@@ -137,6 +143,24 @@ function hasCommits(): boolean {
 function fileId(name: string): number | undefined {
   const match = FILE_RE.exec(name);
   return match ? pyInt(match[1] as string) : undefined;
+}
+
+/**
+ * Names in issues/ that are a ticket name only when case is ignored. On a
+ * case-insensitive file system such a file holds the ticket's name, so writing
+ * that ticket fails; every file system reports it.
+ */
+function caseVariants(): string[] {
+  const found: string[] = [];
+  for (const name of readdirSync(ISSUES).sort()) {
+    const match = FILE_ANY_CASE_RE.exec(name);
+    if (!match || FILE_RE.test(name)) continue;
+    found.push(
+      `${name}: matches a ticket file name only when case is ignored; rename or remove it ` +
+        `(on a case-insensitive file system it is CG-${match[1]}.md)`,
+    );
+  }
+  return found;
 }
 
 function idsInWorkingTree(): Set<number> {
@@ -355,6 +379,7 @@ function cmdCheck(): number {
   for (const n of sorted(idsInGit())) {
     if (!files.has(n)) errors.push(`CG-${n}: recorded issue is missing from the working tree`);
   }
+  errors.push(...caseVariants());
   const committedTitles = originalTitles();
   const elsewhere = heldElsewhere();
 
@@ -499,6 +524,10 @@ function localDate(): string {
 }
 
 function createIssue(args: NewArgs): number {
+  const variants = caseVariants();
+  if (variants.length) {
+    throw new Refusal(["refusing to allocate an identifier:", ...variants].join("\n"));
+  }
   const n = nextIdentifier();
   const title = strip(args.title);
   const body = TEMPLATE(n, title, args.priority, args.area, localDate());
