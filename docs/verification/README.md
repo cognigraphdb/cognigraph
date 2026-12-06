@@ -13,9 +13,10 @@ stores. They need nothing outside this repository.
 - [ArangoDB dump import harness](harnesses/arangodump-import-http.ts) reads
   imported stores back through a real server in every persistent storage mode.
 - [Embedding recall benchmark](harnesses/embedding-recall-benchmark.py) and
-  [side-view gap measurement](harnesses/sideview-gap-measurement.py) reproduce
+  [side-view gap measurement](harnesses/sideview-gap-measurement.ts) reproduce
   the published measurements; they call embedding or completion providers and
-  are run by hand.
+  are run by hand. The side-view harness has a provider-free check:
+  `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT`.
 - [Runtime build comparison harness](harnesses/runtime-build-comparison.py)
   drives the same work at two or more container images and reports the server's
   own CPU and memory; it is run by hand, not by CI
