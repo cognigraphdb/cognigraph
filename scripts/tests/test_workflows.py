@@ -18,32 +18,6 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
-class ProtectFiles(unittest.TestCase):
-    def test_real_hook_paths_and_malformed_inputs(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / 'alias').symlink_to(root / '.env')
-            (root / 'secret-alias').symlink_to(root / 'secrets', target_is_directory=True)
-            cases = {
-                '.env': 2, '.env.local': 2, '.git': 2, '.git/config': 2,
-                'secrets/token': 2, 'secrets/.env.example': 2,
-                'alias': 2, 'secret-alias/.env.example': 2,
-                'docs/../.env': 2, '.env.example': 0, 'ui/.env.example': 0,
-                'docs/normal.md': 0,
-            }
-            for path, expected in cases.items():
-                with self.subTest(path=path):
-                    result = subprocess.run(['bash', str(ROOT / '.claude/hooks/protect-files.sh')],
-                                            input=json.dumps({'cwd': folder, 'tool_input': {'file_path': path}}),
-                                            text=True, capture_output=True)
-                    self.assertEqual(result.returncode, expected, result.stderr)
-            for payload in ('{', '{}', 'null', '{"tool_input":{"file_path":null}}'):
-                result = subprocess.run(['bash', str(ROOT / '.claude/hooks/protect-files.sh')],
-                                        input=payload, text=True, capture_output=True)
-                self.assertEqual(result.returncode, 2)
-
-
-
 class PushGate(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

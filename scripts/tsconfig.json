@@ -11,6 +11,6 @@
     "noUncheckedIndexedAccess": true,
     "types": ["bun"]
   },
-  "include": ["**/*.ts", "../docs/verification/harnesses/*.ts"],
+  "include": ["**/*.ts", "../docs/verification/harnesses/*.ts", "../.claude/hooks/*.ts"],
   "exclude": ["node_modules"]
 }
