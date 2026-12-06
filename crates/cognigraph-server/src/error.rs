@@ -45,6 +45,11 @@ impl IntoResponse for AppError {
             CogniGraphError::ProviderUnavailable { .. } => {
                 (StatusCode::BAD_GATEWAY, self.0.to_string())
             }
+            // This server runs without the provider; retrying will not help
+            // until it is configured, which the code and text say.
+            CogniGraphError::ProviderNotConfigured { .. } => {
+                (StatusCode::SERVICE_UNAVAILABLE, self.0.to_string())
+            }
             // The caller's script is at fault, not this server.
             CogniGraphError::ScriptError {
                 kind: ScriptErrorKind::Syntax,
@@ -72,6 +77,9 @@ impl IntoResponse for AppError {
         }
         if matches!(cause, CogniGraphError::ProviderUnavailable { .. }) {
             body["code"] = serde_json::json!("provider_unavailable");
+        }
+        if matches!(cause, CogniGraphError::ProviderNotConfigured { .. }) {
+            body["code"] = serde_json::json!("provider_not_configured");
         }
         if let CogniGraphError::QueryBudgetExceeded {
             budget,

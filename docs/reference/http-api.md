@@ -78,6 +78,21 @@ routes and `/api/documents/embed` answer 502 with a fixed body:
 }
 ```
 
+A server started without `COGNIGRAPH_EMBEDDING_PROVIDER` answers the same
+four routes with 503: the server is running as configured, and retrying will
+not help until the provider is set.
+
+```json
+{
+  "error": "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER",
+  "code": "provider_not_configured"
+}
+```
+
+A request those routes refuse anyway (a bad parameter, a managed
+collection) keeps its own answer. Full-text and vector search with a
+supplied vector need no provider.
+
 The construct routes and jobs that ask the completion provider answer the
 same way with `"The completion provider failed; …"`; a failed job records
 that text as its error message, and a proposal the provider could not answer

@@ -3797,7 +3797,7 @@ components:
       type: object
       properties:
         error: { type: string }
-        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502).' }
+        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502), provider_not_configured when a route needs an embedding provider the server has not configured (503).' }
 paths:
   /health:
     get:
@@ -3991,6 +3991,7 @@ paths:
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
         '409': { description: Key conflict (upsert false) — nothing stored }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/{collection}/{key}:
     get:
       summary: Fetch one document
@@ -4168,6 +4169,7 @@ paths:
       responses:
         '200': { description: Hits; may be cache-direct or cache-assisted }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/hybrid:
     post:
       summary: Hybrid BM25 + vector search with RRF fusion
@@ -4193,6 +4195,7 @@ paths:
         '200': { description: Fused hits }
         '400': { description: 'threshold outside [-1, 1], rrf_k of 0 or less, a negative weight, or limit above 1000 (checked before embedding); an embedded query whose length matches no stored vector' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/graph-augmented:
     post:
       summary: Semantic seeds + multi-hop expansion + ranked graph facts
@@ -4243,6 +4246,7 @@ paths:
       responses:
         '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; warnings [{code: unexpanded_seeds, message, seeds: [{document_id, reason}]}] when a seed was not expanded; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/query:
     post:
       summary: Parsed read-write CGQL for ordinary collections (mutations; mounted only when COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true)
