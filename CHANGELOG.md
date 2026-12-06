@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.179 - 2026-12-06
+
+- Tooling: the agent edit hook refuses environment files, secrets and Git
+  metadata whatever the case of their names, as a case-insensitive file
+  system treats them.
+
 ## v2.7.178 - 2026-12-06
 
 - Tooling: the ticket tool reports a file whose name matches a ticket file

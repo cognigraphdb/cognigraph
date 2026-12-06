@@ -1,8 +1,8 @@
 // Agent edit hook: refuses an edit of environment files, secrets or Git
 // metadata. Claude Code sends the tool call as JSON on stdin; exit status 2
 // with "Blocked: …" on stderr refuses it. The path is checked as written and
-// as resolved (symlinks followed, missing parts kept); the target's content is
-// never read. Input is read as CPython 3.13 read it: NaN and Infinity accepted,
+// as resolved (symlinks followed, missing parts kept), with case ignored in
+// names; the target's content is never read. Input is read as CPython 3.13 read it: NaN and Infinity accepted,
 // a byte order mark refused (the decoder keeps it and JSON.parse refuses it),
 // nesting past 9,998 levels refused, Python's truthiness for the working
 // folder, and `~` expanded as PurePath.expanduser.
@@ -119,12 +119,22 @@ function expanduser(path: { root: string; tail: string[] }) {
   return { root: parsed.root, tail: [...parsed.tail, ...path.tail.slice(1)] };
 }
 
+/**
+ * A name with case ignored. On a case-insensitive file system (the macOS
+ * default) `.ENV` is `.env`; upper then lower case folds the long s and the
+ * Kelvin sign as case folding does. The rule is the same on every system.
+ */
+function folded(part: string): string {
+  return part.toUpperCase().toLowerCase();
+}
+
 export function protectedPath(parts: string[]): boolean {
-  if (parts.some((part) => part === "secrets" || part === ".git")) return true;
-  return parts.some(
-    (part, index) =>
-      part === ".env" ||
-      (part.startsWith(".env.") && !(index === parts.length - 1 && part === ".env.example")),
+  const names = parts.map(folded);
+  if (names.some((name) => name === "secrets" || name === ".git")) return true;
+  return names.some(
+    (name, index) =>
+      name === ".env" ||
+      (name.startsWith(".env.") && !(index === names.length - 1 && name === ".env.example")),
   );
 }
 
