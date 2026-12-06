@@ -23,8 +23,8 @@ tasks:
       - task: scripts
       - bun scripts/check-server-modularity.ts
       - bun scripts/check-editions.ts
-      - python3 scripts/check-docs.py
-      - python3 scripts/check-decision-index.py
+      - bun scripts/check-docs.ts
+      - bun scripts/check-decision-index.ts
       - python3 scripts/issue.py check
       - task: rust
       - task: helm

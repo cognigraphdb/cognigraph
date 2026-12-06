@@ -43,7 +43,7 @@ Internal records live in the private records repository, checked out at
   Archived plans describe their historical checkpoints, not the current backlog.
 - A public file never links into `docs/private/` and never quotes a private
   record. Public documentation states the contract itself; the reasoning stays
-  in the decision record. `python3 scripts/check-docs.py` refuses such a link.
+  in the decision record. `bun scripts/check-docs.ts` refuses such a link.
 - Public files do not name a ticket or a decision record either: no ticket
   number or decision file name in a source comment, test string, report field,
   documentation page, fixture or the changelog. State the behaviour and, where
@@ -71,7 +71,7 @@ Internal records live in the private records repository, checked out at
 - Use decision records for rationale and contract amendments, indexed in
   `docs/private/decisions/README.md` and linked from the ticket. Add a change
   record under `docs/private/changelog/` and regenerate its index with
-  `python3 scripts/check-docs.py --write-changelog-index`.
+  `bun scripts/check-docs.ts --write-changelog-index`.
 - Every released version also gets a section in the public `CHANGELOG.md`:
   `## vX.Y.Z - YYYY-MM-DD` and a line or two that a user of the product can
   read. No ticket numbers, no client or prospect names, no unpublished figures.
@@ -137,13 +137,13 @@ requires the full applicable CI checks before publishing, including docs-only ch
 For documentation, navigation or agent-workflow changes, run from the code root:
 
 ```bash
-python3 scripts/check-docs.py
-python3 scripts/check-decision-index.py
+bun scripts/check-docs.ts
+bun scripts/check-decision-index.ts
 bun scripts/check-public-distribution.ts
 ```
 
 - When changing cross-repository links or product docs, also run
-  `python3 scripts/check-docs.py --include-product` with the sibling checkout present.
+  `bun scripts/check-docs.ts --include-product` with the sibling checkout present.
   The default code checks must work without that checkout.
 - With the records checkout present, the first two also check the private
   tree, archived reading copies included. Preserve original bytes and add

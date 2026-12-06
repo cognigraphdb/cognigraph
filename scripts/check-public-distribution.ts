@@ -20,6 +20,9 @@ import {
   parseTyped,
   truthy,
 } from "./lib/pyjson";
+import { errorName, PyError, readText, suffix } from "./lib/pystd";
+
+export { PyError };
 
 export const ROOT = resolve(import.meta.dir, "..");
 export const POLICY = "scripts/policies/public-distribution.json";
@@ -33,13 +36,6 @@ const INTERNAL_REFERENCE =
 const HOST = /(?<![a-zA-Z0-9-])[a-zA-Z0-9][a-zA-Z0-9.-]*\.up\.railway\.app\b/;
 const SECRET =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bdckr_pat_[A-Za-z0-9_-]{20,}|\bsk-(?:proj-)?[A-Za-z0-9_-]{30,}/;
-
-/** An error reported, as the Python check reported it, by its Python type name only. */
-export class PyError extends Error {
-  constructor(readonly type: string) {
-    super(type);
-  }
-}
 
 const isDict = (value: Json): value is Record<string, Json> =>
   typeof value === "object" &&
@@ -83,19 +79,7 @@ function sameNumber(n: number, value: Json): boolean {
   return typeof value === "number" && n === value;
 }
 
-const strict = new TextDecoder("utf-8", { fatal: true });
-
-/** Path.read_text(): strict UTF-8 and universal newlines. */
-function readText(path: string): string {
-  let text: string;
-  try {
-    text = strict.decode(readFileSync(path));
-  } catch (error) {
-    if (error instanceof TypeError) throw new PyError("UnicodeDecodeError");
-    throw error;
-  }
-  return text.replace(/\r\n?/g, "\n");
-}
+const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function isFile(path: string): boolean {
   try {
@@ -103,13 +87,6 @@ function isFile(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** PurePosixPath(name).suffix. */
-function suffix(name: string): string {
-  const base = name.slice(name.lastIndexOf("/") + 1);
-  const dot = base.lastIndexOf(".");
-  return dot > 0 && dot < base.length - 1 ? base.slice(dot) : "";
 }
 
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -355,26 +332,6 @@ function inside(path: string, root: string): boolean {
   return target === base || target.startsWith(base.endsWith(sep) ? base : base + sep);
 }
 
-/** The Python type name of an error the check reports instead of stopping. */
-function errorType(error: unknown): string | undefined {
-  if (error instanceof PyError) return error.type;
-  if (error instanceof SyntaxError) return "JSONDecodeError";
-  const code = (error as NodeJS.ErrnoException)?.code;
-  if (code) {
-    return (
-      {
-        ENOENT: "FileNotFoundError",
-        EACCES: "PermissionError",
-        EPERM: "PermissionError",
-        EISDIR: "IsADirectoryError",
-        ENOTDIR: "NotADirectoryError",
-      }[code] ?? "OSError"
-    );
-  }
-  if (error instanceof TypeError) return "TypeError";
-  return undefined;
-}
-
 const USAGE =
   "usage: check-public-distribution.ts [-h] [--root ROOT] [--private-root PRIVATE_ROOT]";
 const DESCRIPTION = `Check the public working-tree candidate without requiring private evidence.
@@ -418,7 +375,7 @@ if (import.meta.main) {
   try {
     result = check(args.root, undefined, args.privateRoot);
   } catch (error) {
-    const type = errorType(error);
+    const type = errorName(error);
     if (type === undefined) throw error;
     result = { errors: [`Public distribution check could not complete: ${type}`] };
   }

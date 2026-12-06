@@ -124,6 +124,18 @@ describe("dumps", () => {
     expect(dumps({ ü: "plain" }, { ensureAscii: true })).toBe('{"\\u00fc": "plain"}');
   });
 
+  test("a Map keeps insertion order, numeric-looking keys included, as a Python dict does", () => {
+    const counts = new Map<string, number>([
+      ["b", 1],
+      ["2", 2],
+      ["a", 3],
+    ]);
+    expect(dumps({ m: counts, e: new Map() }, { indent: 2 })).toBe(
+      '{\n  "m": {\n    "b": 1,\n    "2": 2,\n    "a": 3\n  },\n  "e": {}\n}',
+    );
+    expect(dumps(counts, { sortKeys: true, compact: true })).toBe('{"2":2,"a":3,"b":1}');
+  });
+
   test("undefined is not JSON", () => {
     expect(() => dumps({ a: undefined })).toThrow();
   });

@@ -57,8 +57,8 @@ describe("ci", () => {
       "actionlint",
       "bun scripts/check-public-distribution.ts",
       "bun scripts/check-arangodump-fixtures.ts",
-      "python3 scripts/check-docs.py",
-      "python3 scripts/check-decision-index.py",
+      "bun scripts/check-docs.ts",
+      "bun scripts/check-decision-index.ts",
       "python3 scripts/issue.py check",
       "cargo audit --deny unsound",
     ]) {
