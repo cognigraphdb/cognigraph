@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.167 - 2026-12-06
+
+- Build: fresh test builds of the workspace no longer warn about unused
+  dependencies. The server drops a test-only YAML dependency and the auth
+  crate drops its unused logging dependency.
+
 ## v2.7.166 - 2026-12-06
 
 - Paged storage: a text search that started before a write no longer builds
