@@ -114,12 +114,15 @@ impl LuaEngine {
     /// Execute a Lua script and return the result as JSON.
     ///
     /// Resets the instruction counter before each execution so that the
-    /// limit applies per-call rather than accumulating across calls.
+    /// limit applies per-call rather than accumulating across calls. The
+    /// chunk is named `script`, so errors locate the script as
+    /// `script:LINE:` and never name this source file.
     pub fn execute(&self, script: &str) -> Result<serde_json::Value, mlua::Error> {
         self.control.start()?;
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.lua
                 .load(script)
+                .set_name("=script")
                 .set_mode(mlua::chunk::ChunkMode::Text)
                 .eval::<mlua::Value>()
         }));
