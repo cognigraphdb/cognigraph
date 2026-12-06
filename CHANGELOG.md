@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.119 - 2026-12-06
+
+- The server refuses to start on a `COGNIGRAPH_*` variable that no CogniGraph program reads, and names the setting that was probably meant: `COGNIGRAPH_AUTH_ENABLE=true` used to start a server with authentication off. Names read by the CLI, the container image and the console's development server are still accepted.
+- It also refuses a setting that cannot take effect in the configured mode, such as a storage or vector mode for an in-memory store, a document cache without paged storage, a query cache file with the memory backend, a session lifetime without a session secret, or an Enterprise-only setting in a Community build. The configuration guide lists each case, and the few accepted on purpose.
+- Upgrade note: with the Enterprise image and `COGNIGRAPH_DATA_DIR`, clear the image's single-store path with `COGNIGRAPH_NATIVE_PATH=` (empty); the Helm chart does this in multi-tenant mode. The chart also refuses `storage.cacheBytes` without paged storage, and a persistent query cache with multi-tenancy.
+
 ## v2.7.118 - 2026-12-06
 
 - Data-integrity fix in the console: document views, the document inspector and Query results now show numbers as stored. An integer beyond 2^53, such as `9007199254740993`, was shown rounded, and `1.0` was shown as `1`. Saving an inspector edit could write the rounded value back to the server when it sat in the same top-level object as the edited value. Edits now send such numbers back unchanged. Other screens still show numbers as JavaScript prints them.

@@ -59,6 +59,9 @@ spec:
             {{- if .Values.enterprise.multiTenant }}
             - name: COGNIGRAPH_DATA_DIR
               value: /data
+            # The image sets a single-store path; the server refuses both roots.
+            - name: COGNIGRAPH_NATIVE_PATH
+              value: ""
             {{- else }}
             - name: COGNIGRAPH_NATIVE_PATH
               value: /data/cognigraph.redb

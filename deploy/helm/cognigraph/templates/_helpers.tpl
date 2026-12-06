@@ -100,6 +100,12 @@ Validate the values that must not be wrong silently.
 {{- if and (eq .Values.storage.mode "paged") (ne .Values.storage.vectorMode "sidecar") }}
 {{- fail "cognigraph: storage.mode=paged requires storage.vectorMode=sidecar." }}
 {{- end }}
+{{- if and .Values.storage.cacheBytes (ne .Values.storage.mode "paged") }}
+{{- fail "cognigraph: storage.cacheBytes has no effect unless storage.mode=paged; the server refuses it." }}
+{{- end }}
+{{- if and .Values.enterprise.multiTenant (eq .Values.server.queryCache.backend "persistent") }}
+{{- fail "cognigraph: server.queryCache.backend=persistent has no effect with enterprise.multiTenant: each tenant's query cache is kept in memory; the server refuses it." }}
+{{- end }}
 {{- end }}
 
 {{/*

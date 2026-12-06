@@ -42,18 +42,24 @@ def rejected_configuration(binary, edition, root):
         ('cache-floor-not-a-number', {'COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR': 'nan'}, 'COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR must be a number from 0 to 1'),
         ('cache-store-without-path', {'COGNIGRAPH_QUERY_CACHE_BACKEND': 'persistent'}, 'COGNIGRAPH_QUERY_CACHE_PATH is required'),
         ('unknown-embedding-provider', {'COGNIGRAPH_EMBEDDING_PROVIDER': 'OpenAI'}, 'COGNIGRAPH_EMBEDDING_PROVIDER must be one of'),
+        # A name nothing reads, and a setting with no effect in the mode.
+        ('misspelt-name', {'COGNIGRAPH_AUTH_ENABLE': 'true'}, 'COGNIGRAPH_AUTH_ENABLE is not read by any CogniGraph program'),
+        ('session-lifetime-without-secret', {'COGNIGRAPH_JWT_TTL_SECS': '600'}, 'COGNIGRAPH_JWT_TTL_SECS has no effect'),
     ]
     # A refused configuration exits with EX_CONFIG; the provider lanes below
     # still stop with a panic.
     refused = {name for name, _, _ in cases}
     if edition == 'community':
         cases += [('enterprise-directory', {'COGNIGRAPH_DATA_DIR': str(root / 'tenants')}, 'enterprise_feature_required'),
-                  ('enterprise-cas', {'COGNIGRAPH_ARTIFACT_SOURCE': 'local-cas'}, 'enterprise_feature_required')]
+                  ('enterprise-cas', {'COGNIGRAPH_ARTIFACT_SOURCE': 'local-cas'}, 'enterprise_feature_required'),
+                  ('enterprise-job-setting', {'COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL': '10'}, 'enterprise_feature_required')]
     else:
         cases += [('invalid-completion-provider', {'COGNIGRAPH_COMPLETION_PROVIDER': 'invalid'}, 'Invalid completion configuration'),
                   ('invalid-judge-key', {'COGNIGRAPH_JUDGE_MODEL': 'synthetic-model'}, 'Invalid judge configuration'),
                   ('missing-cas-root', {'COGNIGRAPH_ARTIFACT_SOURCE': 'local-cas'}, 'COGNIGRAPH_ARTIFACT_CAS_ROOT'),
-                  ('relative-cas-root', {'COGNIGRAPH_ARTIFACT_SOURCE': 'local-cas', 'COGNIGRAPH_ARTIFACT_CAS_ROOT': 'relative'}, 'must be absolute')]
+                  ('relative-cas-root', {'COGNIGRAPH_ARTIFACT_SOURCE': 'local-cas', 'COGNIGRAPH_ARTIFACT_CAS_ROOT': 'relative'}, 'must be absolute'),
+                  ('two-storage-roots', {'COGNIGRAPH_DATA_DIR': str(root / 'tenants')}, 'COGNIGRAPH_NATIVE_PATH cannot be used with COGNIGRAPH_DATA_DIR')]
+        refused.add('two-storage-roots')
     records = []
     for name, config, message in cases:
         directory = root / name

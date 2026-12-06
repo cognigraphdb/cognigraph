@@ -59,8 +59,14 @@ and the chart refuses the same values at render time. Numbers such as
 whole numbers; they are rendered in plain digits, never as `1e+06`. The
 switches `auth.enabled`, `server.cgql.mutationsEnabled` and
 `server.queryCache.enabled` must be YAML booleans: with `--set-string`, or
-quoted in a values file, the render fails. Variables passed through
-`extraEnv` are not checked by the chart; the server checks them at startup.
+quoted in a values file, the render fails. The server also refuses a
+setting that cannot take effect, and so does the chart: `storage.cacheBytes`
+without `storage.mode=paged`, and `server.queryCache.backend=persistent`
+with `enterprise.multiTenant` (each tenant's query cache is kept in memory).
+In multi-tenant mode the chart clears the image's single-store path,
+because the server refuses both storage roots together. Variables passed
+through `extraEnv` are not checked by the chart; the server checks them at
+startup, including their names: a misspelt `COGNIGRAPH_*` name stops it.
 
 ## Upgrades
 
