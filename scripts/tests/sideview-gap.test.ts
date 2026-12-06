@@ -4,7 +4,7 @@
 // logs, aggregates repetitions without hiding variance and records every
 // exchange. Expected strings come from CPython where Python formatting matters.
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -501,6 +501,35 @@ describe("arguments", () => {
         expect([argv.join(" "), result.exitCode]).toEqual([argv.join(" "), 2]);
       }
       expect(readdirSync(scratch)).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("cleanup", () => {
+  test("a binary that cannot start leaves no temporary folders behind", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "sideview-cleanup-"));
+    try {
+      const temp = join(scratch, "tmp");
+      mkdirSync(temp);
+      const result = Bun.spawnSync(
+        [
+          "bun",
+          `${import.meta.dir}/../../docs/verification/harnesses/sideview-gap-measurement.ts`,
+          "--bin",
+          join(scratch, "missing"),
+          "--preflight",
+          "--out",
+          join(scratch, "out"),
+          "--kits",
+          "alpha",
+        ],
+        { cwd: scratch, env: { ...process.env, TMPDIR: temp }, stdout: "pipe", stderr: "pipe" },
+      );
+      expect(result.exitCode).toBe(1);
+      expect(readdirSync(join(scratch, "out"))).toEqual(["failed-alpha-1.json"]);
+      expect(readdirSync(temp)).toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
