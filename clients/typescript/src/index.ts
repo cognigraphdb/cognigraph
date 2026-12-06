@@ -1,11 +1,13 @@
 export { type ClientOptions, CogniGraph } from "./client.js";
 export {
   AuthenticationError,
+  BadGatewayError,
   BadRequestError,
   CogniGraphError,
   ConflictError,
   type ErrorDetails,
   ForbiddenError,
+  GatewayTimeoutError,
   NetworkError,
   NotFoundError,
   ProtocolError,

@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.165 - 2026-12-06
+
+- TypeScript client: with retries enabled, reads now retry through a 502 or
+  504 from a proxy in front of the server (new `BadGatewayError` and
+  `GatewayTimeoutError`, both `ServerError`s); writes are still never
+  retried. `databaseHealth()` reports a proxy's own 503 page as
+  `ok: false` instead of throwing.
+
 ## v2.7.164 - 2026-12-06
 
 - Console: the login page and most screens no longer load the graph library
