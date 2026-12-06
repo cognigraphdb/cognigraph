@@ -296,3 +296,9 @@ only on a page served over HTTPS or from localhost. On a console opened as
 copy, the button selects the value and says to press Ctrl+C (⌘C on a Mac);
 it shows **Copied** only after a real copy. Serve the console over HTTPS
 for one-click copying.
+
+The graph, query and Lua screens are fetched when first opened, as separate
+files served from the same console directory. A browser still showing a
+console from before a server upgrade may ask for files the server no longer
+has; the screen then says it could not be loaded and offers **Reload the
+console**.

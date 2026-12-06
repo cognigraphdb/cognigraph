@@ -13,6 +13,10 @@ import "./styles/screens.css";
 import "./styles/auth.css";
 import "./styles/consoles.css";
 import "./styles/graph-explorer.css";
+// Styles of the screens loaded on demand: a split chunk does not load its
+// own CSS, so every stylesheet is imported here.
+import "./styles/cgql-editor.css";
+import "./styles/graph-canvas.css";
 import "./styles/review.css";
 
 const container = document.getElementById("root");
