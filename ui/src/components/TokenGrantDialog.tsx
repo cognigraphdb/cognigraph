@@ -1,6 +1,8 @@
 import { CheckCircle, Copy, Key } from "@phosphor-icons/react";
 import { Button, Modal } from "antd";
-import { useState } from "react";
+import { useRef } from "react";
+import { useCopy } from "../hooks/useCopy.ts";
+import { copyFailure, selectText } from "../lib/clipboard.ts";
 import { describeExpiry, type TokenGrant } from "../lib/tokens.ts";
 
 // Rendered conditionally by the parent (mount = open, unmount = closed).
@@ -13,14 +15,12 @@ interface TokenGrantDialogProps {
 /// Shows a freshly issued/rotated token's plaintext — the only time it is
 /// ever readable (the server stores just the hash). Closing is explicit and
 /// the copy is one click, so the value never needs to sit on screen long.
+/// Where the browser cannot copy (a plain HTTP origin, a refused write) the
+/// token is selected and an alert says how to copy it by hand.
 export function TokenGrantDialog({ grant, username, onClose }: TokenGrantDialogProps) {
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    await navigator.clipboard.writeText(grant.token);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
-  };
+  const { state, copy } = useCopy(1600);
+  const tokenText = useRef<HTMLElement>(null);
+  const copied = state === "copied";
 
   return (
     <Modal
@@ -39,7 +39,7 @@ export function TokenGrantDialog({ grant, username, onClose }: TokenGrantDialogP
       </p>
       <div className="chip-base token-plaintext">
         <Key aria-hidden="true" size={15} />
-        <code>{grant.token}</code>
+        <code ref={tokenText}>{grant.token}</code>
         <Button
           icon={
             copied ? (
@@ -48,13 +48,18 @@ export function TokenGrantDialog({ grant, username, onClose }: TokenGrantDialogP
               <Copy size={16} />
             )
           }
-          onClick={() => void copy()}
+          onClick={() => void copy(grant.token, () => selectText(tokenText.current))}
           size="small"
           type="text"
         >
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
+      {state === "unavailable" || state === "failed" ? (
+        <p className="copy-failure" role="alert">
+          {copyFailure(state, "token")}
+        </p>
+      ) : null}
       <p className="dialog-hint token-expiry">
         {describeExpiry(grant.expires_at, Math.floor(Date.now() / 1000))}
       </p>

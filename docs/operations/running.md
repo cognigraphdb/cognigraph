@@ -289,3 +289,10 @@ created. A document created while a search is active is shown from the
 server's copy even if the search does not list it; on a plain page the page
 is read again, so it keeps its size. When the selected document is not in
 the current view, the inspector closes rather than showing another one.
+
+Browsers allow the console's Copy buttons (a new API token, a document key)
+only on a page served over HTTPS or from localhost. On a console opened as
+`http://host:port` on a network name, or when the browser refuses the
+copy, the button selects the value and says to press Ctrl+C (⌘C on a Mac);
+it shows **Copied** only after a real copy. Serve the console over HTTPS
+for one-click copying.
