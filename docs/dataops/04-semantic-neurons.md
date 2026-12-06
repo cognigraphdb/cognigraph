@@ -438,6 +438,12 @@ optional `--note`) at accept/reject/retire — the reviewer is the
 authenticated user, or `"anonymous"` when auth is disabled. The audit
 fields show up in `GET /api/neurons` and on graduation candidates.
 
+A fact edge carries the `neuron_id` and `reviewed_by` of the accepted
+relation hint whose trigger licensed it. A hint is credited only with the
+triggers it adds to a rule: a trigger the ontology author wrote stays
+unattributed even when a hint lists it too, and when two accepted hints add
+the same trigger, the hint with the lower id is credited.
+
 This legacy row stores the **latest** review attribution; it is not an
 append-only transition ledger, and the legacy route does not enforce a distinct
 proposer/reviewer principal. A later transition overwrites those latest-review
