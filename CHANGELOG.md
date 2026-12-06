@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.170 - 2026-12-06
+
+- CGQL: `SUM` with nothing to add, and any `SUM` or `AVG` that comes to
+  zero, now returns `0` instead of `-0.0`, as an array function and as a
+  `COLLECT` aggregate.
+
 ## v2.7.169 - 2026-12-06
 
 - CGQL: a join no longer copies the outer row's documents into every row it
