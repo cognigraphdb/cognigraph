@@ -153,6 +153,6 @@ against the [dataset definitions](../../scripts/arangodump_dataset.py), and
 the reference reader against each fixture's recorded outcome. The Rust
 importer is held to the same outcomes and additionally to the exact stored
 documents and declared constraints by its fixture tests, and
-[`arangodump-import-http.py`](../verification/harnesses/arangodump-import-http.py)
+[`arangodump-import-http.ts`](../verification/harnesses/arangodump-import-http.ts)
 reads imported stores back through a real server in every persistent storage
 mode, before and after a restart.

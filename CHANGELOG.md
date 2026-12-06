@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.123 - 2026-12-06
+
+- The platform smoke (`task platform-smoke`), the dependency upgrade check and the ArangoDB dump import harness are now Bun scripts (`bun scripts/check-platform-smoke.ts`, `bun scripts/check-dependency-upgrade.ts`, `bun docs/verification/harnesses/arangodump-import-http.ts`), with the same checks and reports.
+
 ## v2.7.122 - 2026-12-06
 
 - The Native runtime harness and the Native readiness check are now Bun scripts: run `bun scripts/check-native-readiness.ts --binary PATH --edition community --output NEW.json` (or the harness in `docs/verification/harnesses/native-runtime-http.ts`) instead of the Python versions. They make the same checks and write the same report. The live edition check moved to `bun scripts/check-editions-live.ts`.

@@ -78,7 +78,7 @@ A `.env` file in the working directory is loaded at startup. The server
 drains connections on SIGTERM/SIGINT (systemd `Type=exec` works as-is).
 Supported build platforms are Linux `amd64`/`arm64` and macOS Apple
 Silicon: CI builds both editions on arm64 macOS and runs
-`scripts/check-platform-smoke.py` (startup, `/health/database`, an
+`scripts/check-platform-smoke.ts` (`task platform-smoke`: startup, `/health/database`, an
 authenticated write, restart persistence and a CLI read), and the same
 script qualifies any developer machine.
 
