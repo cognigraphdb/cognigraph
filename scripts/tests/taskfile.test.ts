@@ -59,7 +59,7 @@ describe("ci", () => {
       "bun scripts/check-arangodump-fixtures.ts",
       "bun scripts/check-docs.ts",
       "bun scripts/check-decision-index.ts",
-      "python3 scripts/issue.py check",
+      "bun scripts/issue.ts check",
       "cargo audit --deny unsound",
     ]) {
       expect(ci).toContain(command);

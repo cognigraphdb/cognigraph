@@ -18,6 +18,36 @@ export const SPACE =
   "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const EDGE_SPACE = new RegExp(`^[${SPACE}]+|[${SPACE}]+$`, "g");
 
+const SPACES = new RegExp(`[${SPACE}]+`);
+
+/** str.split() with no argument: runs of whitespace separate, empty parts are dropped. */
+export function split(text: string): string[] {
+  return text.split(SPACES).filter(Boolean);
+}
+
+const DIGIT = /^\p{Nd}$/u;
+
+/**
+ * int() of a string of decimal digits from any script. Unicode lays each
+ * script's digits out as runs of ten from zero, so a digit's value is its
+ * distance from the start of its run, modulo ten. Past 2^53 a number cannot
+ * hold the value exactly, so it is refused.
+ */
+export function pyInt(digits: string): number {
+  let value = 0;
+  for (const char of digits) {
+    let point = char.codePointAt(0) as number;
+    let offset = 0;
+    while (DIGIT.test(String.fromCodePoint(point - 1))) {
+      point--;
+      offset++;
+    }
+    value = value * 10 + (offset % 10);
+  }
+  if (!Number.isSafeInteger(value)) throw new PyError("OverflowError");
+  return value;
+}
+
 /** str.strip() with no argument. */
 export function strip(text: string): string {
   return text.replace(EDGE_SPACE, "");
@@ -273,6 +303,11 @@ export function realpath(path: string): string {
     count += parts.length;
   }
   return resolved;
+}
+
+/** PurePath(path).name: the last part, empty and "." parts dropped. */
+export function pathName(path: string): string {
+  return parts(path).at(-1) ?? "";
 }
 
 /** pathlib's parts of a path: empty and "." parts dropped, a leading "/" kept. */

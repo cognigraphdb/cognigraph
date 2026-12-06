@@ -126,12 +126,15 @@ export function dumps(value: Json, options: Options = {}): string {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: these controls are the boundaries.
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
-/** str.splitlines(): no empty last item for a trailing break. */
-export function splitlines(text: string): string[] {
+/** str.splitlines(keepends): no empty last item for a trailing break. */
+export function splitlines(text: string, keepends = false): string[] {
   if (text === "") return [];
-  const parts = text.split(LINE_BREAK);
+  const parts = text.split(keepends ? new RegExp(`(${LINE_BREAK.source})`) : LINE_BREAK);
   if (parts.at(-1) === "") parts.pop();
-  return parts;
+  if (!keepends) return parts;
+  const lines: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) lines.push(parts[i] + (parts[i + 1] ?? ""));
+  return lines;
 }
 
 /** Python's bool() of a JSON value. */

@@ -90,7 +90,7 @@ beforeEach(() => {
       "docs/research/benchmarks/",
     ],
     internal_records: ["docs/architecture/design-notes/", "ui/TODO.md"],
-    internal_reference_exempt: ["scripts/issue.py", "scripts/tests/"],
+    internal_reference_exempt: ["scripts/issue.ts", "scripts/tests/"],
     semantic_neuron_test_inputs: {},
   });
   catalog = {
@@ -388,8 +388,8 @@ describe("public tree", () => {
       "docs/reference/page.md":
         "The decision_index.md.bak and decision_.md names are not records.\n",
       "docs/reference/more.md": "decision_x.mdx and decision_x.md_old are other files.\n",
-      "scripts/issue.py": "ID = 'CG-12'\n",
-      "scripts/tests/test_issue_registry.py": "self.assertIn('CG-7', rows)  # decision_x.md\n",
+      "scripts/issue.ts": 'const ID = "CG-12";\n',
+      "scripts/tests/issue-registry.test.ts": 'expect(rows).toContain("CG-7"); // decision_x.md\n',
     };
     for (const [name, text] of Object.entries(allowed)) write(name, text);
     expect(run().errors).toEqual([]);
@@ -399,7 +399,7 @@ describe("public tree", () => {
       "docs/reference/guide.md": "See decision_cgql_v2.md.\n",
       "docs/reference/end.md": "the last word is decision_end.md",
       "deploy/values.yaml": "# fixed in CG-2817\n",
-      "scripts/issue.py.bak": "CG-1\n",
+      "scripts/issue.ts.bak": "CG-1\n",
       "scripts/testsX/t.py": "# decision_a1_b.md\n",
       "crates/a/src/accent.rs": "// é CG-3 after a non-ASCII byte\n",
     };

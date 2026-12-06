@@ -157,6 +157,14 @@ describe("splitlines", () => {
     expect(splitlines("")).toEqual([]);
     expect(splitlines("a\x1d\x1e\u2029b")).toEqual(["a", "", "", "b"]);
   });
+
+  test("keepends keeps each line's own break, as str.splitlines(True)", () => {
+    expect(splitlines("a\x85b\r\nc\u2029", true)).toEqual(["a\x85", "b\r\n", "c\u2029"]);
+    expect(splitlines("x\n", true)).toEqual(["x\n"]);
+    expect(splitlines("x\n\ny", true)).toEqual(["x\n", "\n", "y"]);
+    expect(splitlines("\r\r\n", true)).toEqual(["\r", "\r\n"]);
+    expect(splitlines("", true)).toEqual([]);
+  });
 });
 
 describe("truthiness", () => {
