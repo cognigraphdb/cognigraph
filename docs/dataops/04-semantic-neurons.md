@@ -652,8 +652,12 @@ cognigraph neuron graduation acme_supply     # GET /api/neurons/graduation
 
 Graduation is a leave-one-out analysis: a hint whose fact now grounds
 *without* it is flagged `covered_by_base` (the ontology or another neuron
-took over); a blocker whose forbidden fact no longer grounds even
-unvetoed is flagged inert. Flags are advisories — **retirement stays a
+took over). A blocker whose forbidden fact does not ground even with every
+veto on its triple removed is flagged `inert_blocker`; one whose fact other
+accepted blockers keep from grounding without it is flagged
+`covered_by_others`. Retiring every inert blocker never lets a forbidden
+fact ground, but two blockers covered by each other must not both be
+retired. Flags are advisories — **retirement stays a
 human decision** (`cognigraph neuron retire KEY`).
 
 ## 6b. Trace: what the gates refused
