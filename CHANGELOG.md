@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.120 - 2026-12-06
+
+- Contributor tooling: the server modularity check, the edition boundary check, the Native release qualification, the hook installer and the browser-suite runner are now Bun scripts (`bun scripts/<name>.ts`). The `task` commands that run them are unchanged.
+
 ## v2.7.119 - 2026-12-06
 
 - The server refuses to start on a `COGNIGRAPH_*` variable that no CogniGraph program reads, and names the setting that was probably meant: `COGNIGRAPH_AUTH_ENABLE=true` used to start a server with authentication off. Names read by the CLI, the container image and the console's development server are still accepted.

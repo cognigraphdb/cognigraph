@@ -125,7 +125,7 @@ cargo test --locked --all
 
 - If formatting fails because code needs rewriting, run `cargo fmt --all`, then rerun the validation commands.
 - When changing the governed server modules covered by the size guard, also run
-  `python3 scripts/check-server-modularity.py`. Its exception budgets are in
+  `bun scripts/check-server-modularity.ts`. Its exception budgets are in
   `scripts/policies/server-modularity-exceptions.json`; it is not a
   whole-workspace size check.
 
