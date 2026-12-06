@@ -131,7 +131,8 @@ The operational routes stay at the **root** by convention: `GET /health`,
   tenant; it is not an aggregate check of every tenant store.
 - `GET /health/jobs` and `GET /health/promotions` — generic subsystem
   readiness (Enterprise only); detailed tenant-local diagnostics stay behind Admin endpoints.
-- `GET /metrics` — request counts/latencies in Prometheus text format.
+- `GET /metrics` — request counts/latencies in Prometheus text format, and
+  `cognigraph_handler_panics_total`, the requests whose handler panicked.
 - Load envelope (single node, in-memory, 2026-07-03 benchmarks): ~135k
   point reads/s and ~120k pushdown CGQL queries/s at 128 concurrent
   clients with p99 < 3 ms; vector search saturates CPU around 13k req/s
@@ -143,6 +144,13 @@ The operational routes stay at the **root** by convention: `GET /health`,
   set `COGNIGRAPH_LOG_FORMAT=json` for JSON lines) with method, path,
   status, latency, tenant, and the error message — `warn` for 5xx,
   `info` for 4xx. In production, capture stdout (docker/journald/etc.).
+- A request whose handler panics is answered 500 with `internal error: the
+  request could not be completed`; other requests, including those on the
+  same connection, are not affected. It is counted with the 5xx responses
+  and in `cognigraph_handler_panics_total`, listed in the recent errors, and
+  the panic message is logged at `error` level with the method and path. A
+  panic does not leave the tenant store registry, the rate limiter or the
+  recent-errors ring unusable: later requests keep using them.
 - The same events also fill a bounded in-memory ring (last 200), exposed
   at **`GET /api/admin/logs`** (Admin scope) and shown in the console's
   Operations screen. It is scoped to the caller's tenant: a request

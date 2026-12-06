@@ -15,6 +15,7 @@
 //! never constructs these types) everything resolves to the implicit
 //! default tenant — back-compat is absolute.
 
+use crate::panic_boundary::Recover;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -32,6 +33,8 @@ use serde_json::Value;
 #[cfg(test)]
 mod equality_index_tests;
 mod lifecycle;
+#[cfg(test)]
+mod poison_tests;
 mod pool;
 #[cfg(test)]
 mod pool_tests;
@@ -101,10 +104,10 @@ impl TenantRegistry {
 
     fn cache(&self, tenant: &str) -> Option<Arc<InMemoryCache>> {
         let config = self.cache_config.as_ref()?;
-        if let Some(cache) = self.caches.read().expect("registry lock").get(tenant) {
+        if let Some(cache) = self.caches.read().recover().get(tenant) {
             return Some(cache.clone());
         }
-        let mut caches = self.caches.write().expect("registry lock");
+        let mut caches = self.caches.write().recover();
         Some(
             caches
                 .entry(tenant.to_string())
@@ -129,9 +132,9 @@ impl TenantRegistry {
     /// the last Arc drops.
     pub fn retire_store(&self, tenant: &str) -> Result<Vec<String>> {
         safe_tenant_file(tenant)?;
-        let mut stores = self.stores.write().expect("registry lock");
+        let mut stores = self.stores.write().recover();
         stores.remove(tenant);
-        self.caches.write().expect("registry lock").remove(tenant);
+        self.caches.write().recover().remove(tenant);
 
         let Some(dir) = &self.data_dir else {
             return Ok(Vec::new());
@@ -158,12 +161,7 @@ impl TenantRegistry {
 
     /// Tenants with an open store (for metrics/health).
     pub fn open_tenants(&self) -> Vec<String> {
-        self.stores
-            .read()
-            .expect("registry lock")
-            .keys()
-            .cloned()
-            .collect()
+        self.stores.read().recover().keys().cloned().collect()
     }
 }
 

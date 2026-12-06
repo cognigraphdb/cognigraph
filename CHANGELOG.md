@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.145 - 2026-12-06
+
+- A request whose handler panics now gets a 500 instead of a dropped connection, without affecting other requests on the same connection. It is counted in `/metrics` (with the 5xx responses and in the new `cognigraph_handler_panics_total`) and listed in the recent errors. A panic no longer leaves the tenant store registry, the rate limiter or the recent-errors log failing every later request until a restart.
+
 ## v2.7.144 - 2026-12-06
 
 - A CGQL subquery that reads an enclosing variable before a `COLLECT` reusing that variable's name now runs once per row with the enclosing value; it failed with an unknown identifier. The reference states which names are in scope after `COLLECT` inside a subquery.

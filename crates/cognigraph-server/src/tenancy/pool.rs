@@ -5,6 +5,7 @@
 //! a worker is never closed under it, so a closed store's file is free to be
 //! opened again.
 
+use crate::panic_boundary::Recover;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -68,11 +69,11 @@ impl TenantRegistry {
     }
 
     pub fn store(&self, tenant: &str) -> Result<Arc<dyn GraphBackend>> {
-        if let Some(open) = self.stores.read().expect("registry lock").get(tenant) {
+        if let Some(open) = self.stores.read().recover().get(tenant) {
             open.touch(self.now_ms(), self.next_use());
             return Ok(open.store.clone());
         }
-        let mut stores = self.stores.write().expect("registry lock");
+        let mut stores = self.stores.write().recover();
         if let Some(open) = stores.get(tenant) {
             open.touch(self.now_ms(), self.next_use());
             return Ok(open.store.clone());
@@ -90,7 +91,7 @@ impl TenantRegistry {
                 )));
             };
             stores.remove(&oldest);
-            self.caches.write().expect("registry lock").remove(&oldest);
+            self.caches.write().recover().remove(&oldest);
         }
         let store = (self.factory)(tenant)?;
         stores.insert(
@@ -112,7 +113,7 @@ impl TenantRegistry {
         };
         let now = self.now_ms();
         let idle_ms = idle.as_millis() as u64;
-        let mut stores = self.stores.write().expect("registry lock");
+        let mut stores = self.stores.write().recover();
         let mut closed: Vec<String> = stores
             .iter()
             .filter(|(_, open)| {
@@ -122,7 +123,7 @@ impl TenantRegistry {
             .map(|(name, _)| name.clone())
             .collect();
         closed.sort();
-        let mut caches = self.caches.write().expect("registry lock");
+        let mut caches = self.caches.write().recover();
         for name in &closed {
             stores.remove(name);
             caches.remove(name);
@@ -141,12 +142,7 @@ impl TenantRegistry {
     /// Tenants with a query cache.
     #[cfg(test)]
     pub fn open_caches(&self) -> Vec<String> {
-        self.caches
-            .read()
-            .expect("registry lock")
-            .keys()
-            .cloned()
-            .collect()
+        self.caches.read().recover().keys().cloned().collect()
     }
 }
 
