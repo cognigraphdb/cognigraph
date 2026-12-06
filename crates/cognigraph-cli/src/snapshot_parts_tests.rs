@@ -1,8 +1,9 @@
 //! A snapshot file is sent as import requests that each fit the budget
 //! (or, for one document larger than the budget, the limit), whose additive
-//! import rebuilds exactly what importing the whole snapshot builds; control,
-//! governed and generated collections travel together in the last request;
-//! anything that cannot be sent is refused before the first request.
+//! import rebuilds exactly what importing the whole snapshot builds; control
+//! collections travel together in the last request, while governed and
+//! generated records are split like application data before it; anything
+//! that cannot be sent is refused before the first request.
 
 use std::io::Write;
 
@@ -97,7 +98,7 @@ async fn the_parts_rebuild_what_the_whole_snapshot_builds() {
             assert_eq!(
                 bodies.len(),
                 2,
-                "application data, then the records sent together"
+                "everything else, then the control collections"
             );
         } else {
             // At least two application requests, then the last one.
@@ -122,7 +123,7 @@ fn no_request_passes_the_budget_by_even_one_byte() {
 }
 
 #[test]
-fn control_governed_and_generated_records_travel_together_last() {
+fn control_records_travel_together_last_and_governed_records_before_them() {
     let (bodies, _) = split(&sample(), 1_024, 1 << 20).unwrap();
     let names = |body: &Value| -> Vec<String> {
         body["collections"]
@@ -133,22 +134,42 @@ fn control_governed_and_generated_records_travel_together_last() {
             .collect()
     };
     let (last, rest) = bodies.split_last().unwrap();
-    assert_eq!(names(last), ["_users", "facts", "side_views"]);
-    for body in rest {
-        for name in names(body) {
-            assert!(
-                ["notes", "links", "empty"].contains(&name.as_str()),
-                "{name}"
-            );
-        }
+    assert_eq!(names(last), ["_users"]);
+    let earlier: Vec<String> = rest.iter().flat_map(names).collect();
+    for name in ["notes", "links", "empty", "facts", "side_views"] {
+        assert!(
+            earlier.iter().any(|n| n == name),
+            "{name} before the last request"
+        );
     }
+    assert!(!earlier.iter().any(|n| n.starts_with('_')), "{earlier:?}");
+}
+
+#[tokio::test]
+async fn governed_records_larger_than_the_limit_are_sent_in_parts() {
+    let mut snapshot = sample();
+    let facts = snapshot["collections"]["facts"]["documents"]
+        .as_object_mut()
+        .unwrap();
+    for i in 0..12 {
+        let key = format!("g{i:02}");
+        facts.insert(key.clone(), json!({"_key": key, "claim": "v".repeat(300)}));
+    }
+    let whole = imported(std::slice::from_ref(&snapshot)).await;
+    let (bodies, _) = split(&snapshot, 1_024, 2_048).unwrap();
+    let carrying_facts = bodies
+        .iter()
+        .filter(|body| body["collections"].get("facts").is_some())
+        .count();
+    assert!(carrying_facts >= 3, "{carrying_facts} requests carry facts");
+    assert_eq!(imported(&bodies).await, whole);
 }
 
 #[test]
-fn records_that_must_travel_together_but_exceed_the_limit_are_refused_first() {
+fn control_records_that_exceed_the_limit_together_are_refused_first() {
     let mut snapshot = sample();
-    snapshot["collections"]["facts"]["documents"]["big"] =
-        json!({"_key": "big", "claim": "w".repeat(3_000)});
+    snapshot["collections"]["_users"]["documents"]["big"] =
+        json!({"_key": "big", "role": "w".repeat(3_000)});
     let file = file_of(&snapshot);
     let mut sent = 0;
     let error = send_in_parts(file.path(), 1_024, 2_048, |_| {
@@ -157,7 +178,10 @@ fn records_that_must_travel_together_but_exceed_the_limit_are_refused_first() {
     })
     .unwrap_err();
     assert_eq!(sent, 0);
-    assert!(error.contains("must be imported in one request"), "{error}");
+    assert!(
+        error.contains("control collections (_users) must be imported together"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -250,4 +274,16 @@ fn a_failed_request_stops_the_import_and_says_how_far_it_got() {
         error.contains("request 3") && error.contains("HTTP 500: boom"),
         "{error}"
     );
+    // Said once, and right: the failed request was not applied.
+    assert!(error.contains("requests 1-2 were applied"), "{error}");
+    assert!(!error.contains("already applied"), "{error}");
+}
+
+#[test]
+fn a_first_request_that_fails_says_nothing_was_imported_and_nothing_else() {
+    let file = file_of(&sample());
+    let error =
+        send_in_parts(file.path(), 1_024, 1 << 20, |_| Err("HTTP 403: no".into())).unwrap_err();
+    assert!(error.contains("nothing was imported"), "{error}");
+    assert!(!error.contains("already applied"), "{error}");
 }

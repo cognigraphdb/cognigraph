@@ -1,25 +1,28 @@
 use super::*;
 
 #[test]
-fn control_governed_and_generated_collections_are_imported_together() {
+fn control_collections_are_imported_last() {
     for name in [
         "_users",
         "_cognigraph_jobs",
+        "_cognigraph_promotion_decisions",
         "_",
-        "facts",
-        "chunks",
-        "side_views",
-        "construction_refusals",
-        "fact_semantics",
-        "space_types",
     ] {
-        assert!(imported_together(name), "{name}");
+        assert!(imported_last(name), "{name}");
     }
 }
 
 #[test]
-fn application_collections_may_be_split() {
+fn managed_generated_and_application_collections_may_be_split() {
     for name in [
+        "facts",
+        "chunks",
+        "mentions",
+        "entities",
+        "side_views",
+        "construction_refusals",
+        "fact_semantics",
+        "space_types",
         "notes",
         "users",
         "facts_archive",
@@ -28,7 +31,7 @@ fn application_collections_may_be_split() {
         "",
         "side-views",
     ] {
-        assert!(!imported_together(name), "{name}");
+        assert!(!imported_last(name), "{name}");
     }
 }
 

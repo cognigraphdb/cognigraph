@@ -43,16 +43,21 @@ Two complementary mechanisms:
    The CLI reads the file twice and never holds it whole (standard input is
    first copied to a private temporary file). The first pass checks that the
    file is a complete snapshot and that every part can be sent; a malformed
-   file, a document that cannot fit one request, or records that must travel
-   together but exceed the limit are refused before the first request. The
-   second pass sends application collections in requests of at most
-   `--part-bytes` (a single larger document goes alone), repeating each
-   collection's type and index definitions. Control (`_`), managed and
-   generated collections follow in one last request, because Enterprise
-   validates them against each other and against the store after each
-   import. The output reports `collections` and `requests`. If a request
-   fails, the CLI stops and says how many were applied; since import is
-   additive, running the same command again is safe.
+   file, a document that cannot fit one request, or control collections that
+   together exceed the limit are refused before the first request. The
+   second pass sends every collection except the control (`_`) ones in
+   requests of at most `--part-bytes` (a single larger document goes alone),
+   repeating each collection's type and index definitions; this includes
+   managed and generated records such as `chunks`, `mentions` and `facts`,
+   which may be any size. The control collections follow in one last
+   request, because Enterprise validates the governance records they hold
+   from that request, against each other and against everything the earlier
+   requests imported. Restore into an empty tenant or into the store the
+   snapshot came from: each earlier request is also validated against the
+   governance records already in the target. The output reports
+   `collections` and `requests`. If a request fails, the CLI stops and says
+   how many were applied; since import is additive, running the same command
+   again is safe.
 
    Enterprise: signed promotion and governance records in a snapshot are
    verified before anything is written. Unsigned M18 promotion evidence and

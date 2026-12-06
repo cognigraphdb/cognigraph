@@ -4,15 +4,16 @@
 //!
 //! The file is read twice and never held whole. The first pass checks that
 //! the file is a complete snapshot, records each collection's settings
-//! (`type`, `indexes`), measures the largest document of every application
-//! collection and keeps the documents of the collections that must be
-//! imported together (control `_` collections, governed and generated
-//! records: an Enterprise server validates governance after each import,
-//! so they cannot arrive in pieces). Anything that cannot be sent is
-//! refused there, before the first request. The second pass streams the
-//! application documents into requests that stay within the part size,
-//! repeating a collection's settings in each request that carries its
-//! documents; the collections imported together follow in one last request.
+//! (`type`, `indexes`), measures the largest document of every other
+//! collection and keeps the documents of the control (`_`) collections: an
+//! Enterprise server validates the governance records they hold from the
+//! request body, so they cannot arrive in pieces. Anything that cannot be
+//! sent is refused there, before the first request. The second pass streams
+//! every other document, application data and governed or generated records
+//! alike, into requests that stay within the part size, repeating a
+//! collection's settings in each request that carries its documents; the
+//! control collections follow in one last request, which the server checks
+//! against everything the earlier requests imported.
 //!
 //! Import is additive and overwrites documents with the same key, so the
 //! parts rebuild what the whole snapshot builds, and running an
@@ -24,7 +25,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use cognigraph_core::snapshot::imported_together;
+use cognigraph_core::snapshot::imported_last;
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value};
 
@@ -55,7 +56,7 @@ pub fn send_in_parts(
     let budget = budget.min(limit);
     let mut survey = Survey::default();
     walk(path, &mut survey)?;
-    let together = survey.together_body(limit)?;
+    let last = survey.last_body(limit)?;
     survey.check_documents(limit)?;
 
     let mut parts = Parts {
@@ -70,9 +71,12 @@ pub fn send_in_parts(
         docs_in_section: 0,
         had_documents: false,
         requests: 0,
+        send_failed: false,
     };
     if let Err(error) = walk(path, &mut parts) {
+        // A failed request already says how far the import got.
         return Err(match parts.requests {
+            _ if parts.send_failed => error,
             0 => error,
             sent => format!(
                 "{error}; {sent} request(s) were already applied, and importing is additive, \
@@ -81,7 +85,7 @@ pub fn send_in_parts(
         });
     }
     parts.finish()?;
-    if let Some(body) = together {
+    if let Some(body) = last {
         parts.send(body)?;
     }
     Ok(Summary {
@@ -98,24 +102,24 @@ trait Sink {
     fn end(&mut self, name: &str) -> Result<(), String>;
 }
 
-/// First pass: settings, the largest application document of each
-/// collection, and the documents imported together.
+/// First pass: settings, the largest document of each collection sent in
+/// parts, and the documents of the control collections.
 #[derive(Default)]
 struct Survey {
     seen: BTreeSet<String>,
     settings: BTreeMap<String, Map<String, Value>>,
     largest: BTreeMap<String, (usize, String)>,
-    together: BTreeMap<String, Map<String, Value>>,
+    last: BTreeMap<String, Map<String, Value>>,
 }
 
 impl Survey {
-    /// The last request: every collection imported together, whole.
-    fn together_body(&self, limit: usize) -> Result<Option<Vec<u8>>, String> {
-        if self.together.is_empty() {
+    /// The last request: every control collection, whole.
+    fn last_body(&self, limit: usize) -> Result<Option<Vec<u8>>, String> {
+        if self.last.is_empty() {
             return Ok(None);
         }
         let mut collections = Map::new();
-        for (name, documents) in &self.together {
+        for (name, documents) in &self.last {
             let mut entry = self.settings.get(name).cloned().unwrap_or_default();
             entry.insert("documents".into(), Value::Object(documents.clone()));
             collections.insert(name.clone(), Value::Object(entry));
@@ -123,10 +127,10 @@ impl Survey {
         let body = serde_json::to_vec(&serde_json::json!({ "collections": collections }))
             .map_err(|e| e.to_string())?;
         if body.len() > limit {
-            let names: Vec<&str> = self.together.keys().map(String::as_str).collect();
+            let names: Vec<&str> = self.last.keys().map(String::as_str).collect();
             return Err(format!(
-                "the control, governed and generated collections ({}) must be imported in one \
-                 request; together they take {} bytes, over the server's limit of {limit} bytes. \
+                "the control collections ({}) must be imported together in one request; \
+                 together they take {} bytes, over the server's limit of {limit} bytes. \
                  Nothing was imported.",
                 names.join(", "),
                 body.len()
@@ -135,7 +139,7 @@ impl Survey {
         Ok(Some(body))
     }
 
-    /// Every application document fits one request on its own.
+    /// Every document sent in parts fits one request on its own.
     fn check_documents(&self, limit: usize) -> Result<(), String> {
         for (name, (size, key)) in &self.largest {
             let alone =
@@ -158,8 +162,8 @@ impl Sink for Survey {
             return Err(format!("collection `{name}` appears twice in the snapshot"));
         }
         self.settings.entry(name.to_string()).or_default();
-        if imported_together(name) {
-            self.together.entry(name.to_string()).or_default();
+        if imported_last(name) {
+            self.last.entry(name.to_string()).or_default();
         }
         Ok(())
     }
@@ -172,7 +176,7 @@ impl Sink for Survey {
     }
 
     fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
-        if let Some(documents) = self.together.get_mut(name) {
+        if let Some(documents) = self.last.get_mut(name) {
             documents.insert(key, doc);
             return Ok(());
         }
@@ -189,7 +193,8 @@ impl Sink for Survey {
     }
 }
 
-/// Second pass: application documents, streamed into request bodies.
+/// Second pass: every document outside the control collections, streamed
+/// into request bodies.
 struct Parts<'a, F> {
     survey: &'a Survey,
     budget: usize,
@@ -203,6 +208,8 @@ struct Parts<'a, F> {
     docs_in_section: usize,
     had_documents: bool,
     requests: usize,
+    /// A request was refused; its error says how many were applied.
+    send_failed: bool,
 }
 
 impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
@@ -273,7 +280,9 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
     fn send(&mut self, body: Vec<u8>) -> Result<(), String> {
         self.requests += 1;
         let request = self.requests;
-        (self.send)(body).map_err(|error| {
+        let sent = (self.send)(body);
+        self.send_failed = sent.is_err();
+        sent.map_err(|error| {
             let applied = match request {
                 1 => "nothing was imported".to_string(),
                 2 => "request 1 was applied".to_string(),
@@ -296,7 +305,7 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Sink for Parts<'_, F> {
     fn setting(&mut self, _name: &str, _field: String, _value: Value) {}
 
     fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
-        if imported_together(name) {
+        if imported_last(name) {
             return Ok(());
         }
         self.had_documents = true;
@@ -304,7 +313,7 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Sink for Parts<'_, F> {
     }
 
     fn end(&mut self, name: &str) -> Result<(), String> {
-        if imported_together(name) || self.had_documents {
+        if imported_last(name) || self.had_documents {
             return Ok(());
         }
         // An empty collection is still created by the import.
