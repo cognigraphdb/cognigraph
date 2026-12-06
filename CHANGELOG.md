@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.133 - 2026-12-06
+
+- The agent edit hook (`.claude/hooks/protect-files.sh`) now runs on Bun: it refuses edits of environment files, secrets and Git metadata for the same paths, payloads and environments as before, with the same messages and exit status.
+
 ## v2.7.132 - 2026-12-06
 
 - The ticket tool is now a Bun script: `bun scripts/issue.ts new "Title" --priority P2 --area "…"`, `next` and `check` allocate and check identifiers across branches with the same results, messages and exit status, under the same lock file.
