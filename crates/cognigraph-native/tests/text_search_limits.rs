@@ -90,6 +90,7 @@ async fn assert_field_names(backend: &NativeBackend, context: &str) {
         vec!["content".to_string(), String::new()],
         vec!["content".to_string(), "-content".to_string()],
         vec!["_key".to_string()],
+        vec!["_key_rank".to_string()],
         vec!["content".to_string(), "content".to_string()],
     ] {
         let error = backend

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.187 - 2026-12-07
+
+- Search: text search returns documents with equal scores in document-key order in every server process, including where a tie falls on the limit; `_key_rank` is now a reserved text-search field name.
+
 ## v2.7.186 - 2026-12-07
 
 - CGQL: a join shares the inner `FOR`'s documents with the rows it builds instead of copying them into each, so a join over large inner documents runs faster and fits a much smaller memory budget.
