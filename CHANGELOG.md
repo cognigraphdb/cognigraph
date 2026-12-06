@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.143 - 2026-12-06
+
+- CGQL queries that chain dependent reads (`DOCUMENT()` of a fetched id, or a traversal starting where a previous traversal ended) now resolve at any depth; they were refused past four levels. The lookups each round discovers go to the backend concurrently, at most eight at a time, and the retry rounds no longer copy the rows read from collections. Such a query now counts the documents its rows copy from a scanned collection against the memory budget, which it previously left out, so it can reach that budget sooner.
+
 ## v2.7.142 - 2026-12-06
 
 - Vector search no longer scores a stored embedding whose components are too large or too small for a 32-bit float (or whose norm overflows); such a document stays stored but is not a vector hit, so it can no longer push correct results out or come back with a score that is not a number. A query vector outside that range is refused with 400. Result sorts use a total order, with any non-number score last.

@@ -1,6 +1,7 @@
 mod depth;
 mod eval;
 mod explain;
+mod fetch_together;
 mod limit;
 mod materialize;
 mod memory;
