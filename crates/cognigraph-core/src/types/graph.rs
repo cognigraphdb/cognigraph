@@ -193,6 +193,27 @@ pub struct TraversalPath {
     pub score: f64,
 }
 
+/// One page of a vertex's edges in `_key` order, from
+/// [`GraphBackend::get_edges_page`](crate::GraphBackend::get_edges_page).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EdgePage {
+    /// Whole stored edge documents, at most the page's limit.
+    pub edges: Vec<serde_json::Value>,
+    /// Whether edges remain after the last one in `edges`.
+    pub has_more: bool,
+}
+
+impl EdgePage {
+    /// The first `limit` edges of `ordered`, reading at most one more to
+    /// learn whether any remain.
+    pub fn take(ordered: impl IntoIterator<Item = serde_json::Value>, limit: usize) -> Self {
+        let mut edges: Vec<_> = ordered.into_iter().take(limit.saturating_add(1)).collect();
+        let has_more = edges.len() > limit;
+        edges.truncate(limit);
+        Self { edges, has_more }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

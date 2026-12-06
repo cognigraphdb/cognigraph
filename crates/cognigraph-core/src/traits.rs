@@ -230,6 +230,50 @@ pub trait GraphBackend: Send + Sync {
         direction: Direction,
     ) -> Result<Vec<serde_json::Value>>;
 
+    /// One page of the edges [`GraphBackend::get_edges`] returns, in `_key`
+    /// order: the first `limit` edges whose key sorts after `after_key`
+    /// (from the start when `None`), and whether more remain.
+    ///
+    /// Backends with an ordered adjacency index should override this so a
+    /// page fetches only its own edges. The default is correctness-first: it
+    /// reads every edge of the vertex, sorts by `_key`, then applies the
+    /// cursor and the limit.
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        let edges = self.get_edges(collection, vertex_id, direction).await?;
+        let mut keyed = edges
+            .into_iter()
+            .map(|edge| {
+                let key = edge
+                    .get("_key")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        crate::error::CogniGraphError::BackendError(format!(
+                            "backend `{}` returned an edge without a string `_key`",
+                            self.backend_name()
+                        ))
+                    })?
+                    .to_string();
+                Ok((key, edge))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        let after = |key: &str| after_key.is_none_or(|cursor| key > cursor);
+        Ok(EdgePage::take(
+            keyed
+                .into_iter()
+                .filter(|(key, _)| after(key))
+                .map(|(_, edge)| edge),
+            limit,
+        ))
+    }
+
     /// Execute a batch of writes atomically: either every operation
     /// applies or none does. Backends without transactional batches keep
     /// the default. Returns the resulting document per op (null for

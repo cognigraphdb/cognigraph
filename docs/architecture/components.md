@@ -140,6 +140,7 @@ pub trait GraphBackend: Send + Sync {
     async fn create_edge(&self, collection: &str, edge: serde_json::Value) -> Result<DocumentId>;
     async fn upsert_edge(&self, collection: &str, from: &str, to: &str, relation_type: &str, data: serde_json::Value) -> Result<serde_json::Value>;
     async fn get_edges(&self, collection: &str, vertex_id: &str, direction: Direction) -> Result<Vec<serde_json::Value>>;
+    async fn get_edges_page(&self, collection: &str, vertex_id: &str, direction: Direction, after_key: Option<&str>, limit: usize) -> Result<EdgePage>; // default: get_edges, sorted by _key
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>>;
 
     // Graph traversal

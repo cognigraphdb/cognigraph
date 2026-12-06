@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
 };
 
 use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
@@ -429,6 +429,26 @@ impl GraphBackend for GuardedBackend {
             deny_system_vertices_in_value(edge)?;
         }
         Ok(edges)
+    }
+
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        deny_system_collection(collection)?;
+        deny_system_vertex(vertex_id)?;
+        let page = self
+            .inner
+            .get_edges_page(collection, vertex_id, direction, after_key, limit)
+            .await?;
+        for edge in &page.edges {
+            deny_system_vertices_in_value(edge)?;
+        }
+        Ok(page)
     }
 
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>> {
@@ -1229,3 +1249,7 @@ mod tests {
         assert!(snapshot["collections"].get("_users").is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "edge_page_forwarding_tests.rs"]
+mod edge_page_forwarding_tests;

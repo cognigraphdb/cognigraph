@@ -333,6 +333,10 @@ curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&dire
 
 # Both directions
 curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&direction=any"
+
+# Pages: 100 edges by default, up to 1000 with limit; follow next_after_key while has_more
+curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&direction=any&limit=500"
+curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&direction=any&limit=500&after_key=<next_after_key>"
 ```
 
 ### Traverse

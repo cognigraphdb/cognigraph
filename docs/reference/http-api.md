@@ -108,6 +108,15 @@ empty graph and is not reported.
 | GET | `/api/graph/relationships` | Get edges by vertex and direction |
 | POST | `/api/graph/traverse` | Graph traversal |
 
+`GET /api/graph/relationships` answers one page of the vertex's edges in
+`_key` order. `limit` is the page size, 100 by default and at most 1,000; a
+larger `limit`, or 0, is refused with 400. `after_key` returns the edges
+whose key sorts after it. The response carries `results`, `count` (the edges
+in this page), `limit`, `has_more`, and `next_after_key`: the key to pass as
+`after_key` for the next page, or `null` when no edges remain. An edge
+written or deleted between two pages changes only whether that edge
+appears; no other edge repeats or is skipped.
+
 Generic edges cannot use a managed collection or point into a managed vertex
 collection. This prevents an ordinary relationship write from manufacturing a
 `facts` edge or attaching an ungoverned edge to `entities`, while typed

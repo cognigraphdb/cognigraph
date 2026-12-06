@@ -23,8 +23,9 @@ use cognigraph_cache::{
     CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapshot, InMemoryCache, QueryCache,
 };
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -317,6 +318,19 @@ impl GraphBackend for RoutedBackend {
             .await
     }
 
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        self.store()?
+            .get_edges_page(collection, vertex_id, direction, after_key, limit)
+            .await
+    }
+
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
         self.store()?.execute_batch(ops).await
     }
@@ -555,6 +569,21 @@ impl GraphBackend for TenantScoped {
         direction: Direction,
     ) -> Result<Vec<Value>> {
         scoped!(self, self.inner.get_edges(collection, vertex_id, direction))
+    }
+
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        scoped!(
+            self,
+            self.inner
+                .get_edges_page(collection, vertex_id, direction, after_key, limit)
+        )
     }
 
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {

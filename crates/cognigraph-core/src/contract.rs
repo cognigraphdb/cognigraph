@@ -22,6 +22,9 @@ pub use traversal::traversal_confidence_contract;
 mod edge_lookup;
 pub use edge_lookup::edge_lookup_contract;
 
+mod edge_page;
+pub use edge_page::edge_page_contract;
+
 mod equality_lookup;
 pub use equality_lookup::equality_lookup_contract;
 
@@ -842,6 +845,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     missing_collection_update_contract(backend, prefix).await;
     edges_and_traversal_contract(backend, prefix).await;
     edge_lookup_contract(backend, prefix).await;
+    edge_page_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
     filtered_scan_contract(backend, prefix).await;
