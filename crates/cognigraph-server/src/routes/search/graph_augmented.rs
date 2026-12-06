@@ -110,6 +110,7 @@ pub(super) async fn graph_augmented_search(
         super::MAX_GRAPH_FACTS_LIMIT,
     )?;
     cognigraph_core::check_traversal_depth(req.max_depth)?;
+    super::check_threshold(req.threshold)?;
     #[cfg(feature = "enterprise")]
     if req.neurons_collection != NEURONS_COLLECTION {
         return Err(cognigraph_core::CogniGraphError::ValidationError(format!(

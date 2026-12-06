@@ -217,6 +217,21 @@ impl VectorSidecar {
 
     /// Stage-1 scan over the mmap'd base (keys shadowed by the delta are
     /// skipped) plus the delta itself. Returns the top `take` candidates
+    /// The lengths of the vectors this sidecar searches: the base file's
+    /// dimension when the base holds slots, and those of vectors written
+    /// since its build. A base slot deleted since the build still counts
+    /// until the next rebuild.
+    pub(crate) fn dimensions(&self) -> Vec<usize> {
+        let mut dimensions = Vec::new();
+        if !self.keys.is_empty() {
+            dimensions.push(self.dim);
+        }
+        if let Ok(delta) = self.delta.read() {
+            dimensions.extend(delta.values().flatten().map(|slot| slot.values.len()));
+        }
+        dimensions
+    }
+
     /// as (approx_score, key), best first. Model filtering applies to both
     /// populations before truncation, including an explicit empty-string model.
     pub(crate) fn scan_top(

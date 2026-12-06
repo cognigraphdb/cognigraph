@@ -53,6 +53,7 @@ impl NativeBackend {
         query_vector: &[f64],
         opts: &VectorSearchOpts,
     ) -> Result<Vec<SearchHit>> {
+        super::vector::check_query_not_empty(query_vector)?;
         if self.vector_mode == VectorMode::Sidecar {
             return self.vector_search_sidecar(collection_name, query_vector, opts);
         }
@@ -67,6 +68,11 @@ impl NativeBackend {
         // Stage 1: int8 scan — approximate cosine via integer dot products,
         // oversampled 4x (min 32) so quantization error cannot evict true
         // top-k candidates at realistic error rates (<0.5% for int8).
+        super::vector::check_query_length(
+            collection_name,
+            query_vector.len(),
+            index.entries.iter().map(|entry| entry.values.len()),
+        )?;
         let query_norm = query_vector.iter().map(|v| v * v).sum::<f64>().sqrt();
         if query_norm == 0.0 || index.entries.is_empty() {
             return Ok(Vec::new());

@@ -93,6 +93,11 @@ pub(super) async fn hybrid_search(
     Json(req): Json<HybridSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
+    super::check_threshold(req.threshold)?;
+    super::check_rrf_k(req.rrf_k)?;
+    super::check_weight("bm25_weight", req.bm25_weight)?;
+    super::check_weight("vector_weight", req.vector_weight)?;
+    super::check_weight("side_view_weight", req.side_view_weight)?;
     cognigraph_native::validate_text_search_fields(&req.search_fields)?;
     if req.search_fields.is_empty() {
         return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(

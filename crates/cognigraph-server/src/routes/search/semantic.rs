@@ -94,6 +94,7 @@ pub(super) async fn semantic_search(
     Json(req): Json<SemanticSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
+    super::check_threshold(req.threshold)?;
     let embedder = require_embedder(&state)?;
     let cache = state.cache.as_deref();
     let result_generation = cache.map(QueryCache::result_generation);
