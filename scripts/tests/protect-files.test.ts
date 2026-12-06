@@ -64,6 +64,9 @@ beforeAll(() => {
   symlinkSync(join(scratch, ".env"), join(scratch, "alias"));
   symlinkSync(join(scratch, "secrets"), join(scratch, "secret-alias"));
   symlinkSync(join(scratch, ".env"), join(home, "alias"));
+  mkdirSync(join(scratch, "upper"));
+  writeFileSync(join(scratch, "upper", ".ENV"), "SECRET=1\n");
+  symlinkSync(join(scratch, "upper", ".ENV"), join(scratch, "upper-alias"));
 });
 
 afterAll(() => {
@@ -124,12 +127,29 @@ describe("paths", () => {
     }
   });
 
-  test("names are compared case-sensitively, as the Python hook did", () => {
-    // On a case-insensitive file system these name the protected files; the
-    // port keeps the Python behaviour.
-    for (const path of [".ENV", ".Env.local", "SECRETS/x", ".GIT/config"]) {
+  test("names are compared with case ignored, everywhere", () => {
+    // On a case-insensitive file system (the macOS default) these name the
+    // protected files; the rule is the same on every file system. The long s
+    // (U+017F) and the Kelvin sign (U+212A) fold to s and k as case folding does.
+    for (const path of [
+      ".ENV",
+      ".Env.local",
+      "SECRETS/x",
+      ".GIT/config",
+      "x/.Git",
+      "\u017fecrets/x",
+      ".ENV.EXAMPLE/x",
+      ".env.Example.bak",
+    ]) {
+      expectBlocked(hook(edit(path)), PROTECTED);
+    }
+    for (const path of [".ENV.EXAMPLE", "ui/.Env.Example", ".ENVRC", "SECRETS.txt", ".GITIGNORE"]) {
       expectAllowed(hook(edit(path)));
     }
+  });
+
+  test("a protected name in any case blocks through a symlink", () => {
+    expectBlocked(hook(edit("upper-alias")), PROTECTED);
   });
 
   test("absolute paths ignore the working folder", () => {
