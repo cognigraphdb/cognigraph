@@ -4917,7 +4917,7 @@ paths:
                       title: { type: string }
                       text: { type: string }
       responses:
-        '200': { description: '{chunks, suggestions, review_flags, rules[]: {fact, current_gate[], grounds_ungated, source_gate/target_gate/both_gate: {grounds, blocked}, suggestion?, never_in_sentence[], reason, samples[]}}' }
+        '200': { description: '{chunks, suggestions, review_flags, rules[]: {fact, current_gate[], triggers[], grounds_ungated, source_gate/target_gate/both_gate: {grounds, blocked}, suggestion?, never_in_sentence[], reason, samples[]}}' }
         '400': { description: No inline chunks and none stored for the space }
   /api/sideviews/generate:
     post:

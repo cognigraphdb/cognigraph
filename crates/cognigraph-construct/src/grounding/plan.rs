@@ -169,10 +169,24 @@ impl<'c> GroundingPlan<'c> {
     /// Ground every rule whose trigger is affirmed in `text`, unless a veto
     /// phrase for its triple is present; see [`ground_chunk`].
     pub fn ground(&self, chunk_id: &str, text: &PreparedText<'_>) -> Vec<GroundedFact> {
+        self.ground_indexed(chunk_id, text)
+            .into_iter()
+            .map(|(_, fact)| fact)
+            .collect()
+    }
+
+    /// [`Self::ground`] with each fact paired with the index of the rule
+    /// that grounded it, so two rules on one triple stay apart.
+    pub(crate) fn ground_indexed(
+        &self,
+        chunk_id: &str,
+        text: &PreparedText<'_>,
+    ) -> Vec<(usize, GroundedFact)> {
         let folded = text.folded();
         self.rules
             .iter()
-            .filter_map(|planned| {
+            .enumerate()
+            .filter_map(|(index, planned)| {
                 if planned
                     .vetoes
                     .iter()
@@ -209,7 +223,7 @@ impl<'c> GroundingPlan<'c> {
                 })?;
                 let rule = planned.rule;
                 let attribution = rule.trigger_provenance.get(authored);
-                Some(GroundedFact {
+                let fact = GroundedFact {
                     fact: Fact {
                         source: rule.source.clone(),
                         relation: rule.relation.clone(),
@@ -223,7 +237,8 @@ impl<'c> GroundingPlan<'c> {
                     ),
                     licensed_by_neuron: attribution.map(|a| a.neuron_id.clone()),
                     reviewed_by: attribution.and_then(|a| a.reviewed_by.clone()),
-                })
+                };
+                Some((index, fact))
             })
             .collect()
     }
