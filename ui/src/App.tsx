@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { ApiError, CogniGraphApi } from "./api/client.ts";
 import { AccessBoundary, AccessContext } from "./components/AccessBoundary.tsx";
+import { ChangePasswordDialog } from "./components/ChangePasswordDialog.tsx";
 import { ConnectionGate } from "./components/ConnectionGate.tsx";
 import { lazyScreen, OnDemand } from "./components/LazyScreen.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -54,6 +55,7 @@ export function App() {
   const [gateError, setGateError] = useState("");
   const [gate, setGate] = useState<AuthGate>("checking");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const api = useMemo(() => new CogniGraphApi(config), [config]);
   const { health, refresh: refreshHealth } = useHealthPoll(api);
   const context = verified?.api === api ? verified.value : undefined;
@@ -159,6 +161,17 @@ export function App() {
     setConfig((current) => ({ ...current, token: "" }));
   };
 
+  // DELETE /api/auth/sessions ends this session with the others.
+  const signOutEverywhere = async () => {
+    try {
+      await api.delete("/auth/sessions");
+      logout();
+      notify("Signed out of every session");
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : "Sign out everywhere failed", "error");
+    }
+  };
+
   if (gate === "checking" || gate === "unavailable" || (gate === "ready" && !access)) {
     return (
       <ConnectionGate
@@ -209,8 +222,22 @@ export function App() {
             session?.username ??
             (config.token ? "Authenticated session" : "Authentication disabled")
           }
+          onChangePassword={session ? () => setChangingPassword(true) : undefined}
           onLogout={session ? logout : undefined}
+          onSignOutEverywhere={session ? () => void signOutEverywhere() : undefined}
         />
+        {changingPassword && session ? (
+          <ChangePasswordDialog
+            api={api}
+            onChanged={() => {
+              setChangingPassword(false);
+              logout();
+              notify("Password changed — sign in with the new password");
+            }}
+            onClose={() => setChangingPassword(false)}
+            username={session.username}
+          />
+        ) : null}
         <AccessBoundary>
           <Routes>
             <Route element={<Navigate replace to={landingRoute(access)} />} path="/" />

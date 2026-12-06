@@ -90,6 +90,23 @@
   cursor: pointer;
 }
 
+.topbar-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.topbar-account:hover,
+.topbar-account:focus-visible {
+  border-color: var(--border, #e3e4e8);
+}
+
 .topbar-logout:hover {
   color: var(--danger, #b3261e);
   border-color: var(--danger, #b3261e);

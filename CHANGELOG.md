@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.173 - 2026-12-06
+
+- Console: the account menu in the top bar changes your own password and
+  signs out everywhere; an Admin can reset a user's password and end their
+  sessions from the user's page, keeping the user's key and API tokens. A
+  wrong current password no longer signs you out, and a password set by a
+  configuration variable is refused with the server's message naming it.
+
 ## v2.7.172 - 2026-12-06
 
 - CLI: `cognigraph import` now sends managed and generated records such as
