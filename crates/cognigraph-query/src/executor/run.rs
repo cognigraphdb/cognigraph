@@ -5,6 +5,7 @@
 //! walk identically, so ids line up by construction.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
@@ -12,7 +13,7 @@ use serde_json::Value;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::eval::eval_expr;
-use super::memory::{MemoryMeter, env_weight, weight};
+use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
 use super::pipeline::{apply_collect_sort_limit, apply_projection};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
@@ -21,6 +22,12 @@ use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 pub(super) enum SiteRows {
     /// Collection scan results (documents; site-specific pushdown applied).
     Docs(Vec<Value>),
+    /// The same documents held by pointer, so the rows a join builds share
+    /// each document instead of each holding a copy. A site becomes this the
+    /// first time it is expanded without being moved. The documents were
+    /// charged when they were fetched; the rows that point at them are
+    /// charged for the binding only.
+    SharedDocs(Vec<Arc<Value>>),
     /// The same documents plus a hash index on ONE attribute path, built the
     /// first time a correlated equality filters this site.
     ///
@@ -35,7 +42,7 @@ pub(super) enum SiteRows {
     /// lookup skip every other document without changing which rows survive;
     /// a non-string correlated key falls back to the full expansion.
     IndexedDocs {
-        docs: Vec<Value>,
+        docs: Vec<Arc<Value>>,
         path: Vec<String>,
         buckets: HashMap<String, Vec<usize>>,
     },
@@ -81,12 +88,22 @@ pub(super) trait TraversalSource: Send + Sync {
     fn miss(&self, _site: usize, _start: &str) {}
 }
 
-impl SiteRows {
-    fn docs(&self) -> Option<&Vec<Value>> {
-        match self {
-            SiteRows::Docs(docs) | SiteRows::IndexedDocs { docs, .. } => Some(docs),
-            SiteRows::Envs(_) | SiteRows::CorrelatedTraversal { .. } => None,
-        }
+/// Hold each document by pointer. Moves the documents; copies none.
+fn share_docs(docs: Vec<Value>) -> Vec<Arc<Value>> {
+    docs.into_iter().map(Arc::new).collect()
+}
+
+/// The scan site's documents held by pointer, converted the first time.
+fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Value>]> {
+    if let Some(entry) = materialized.get_mut(&site)
+        && let SiteRows::Docs(docs) = entry
+    {
+        let shared = share_docs(std::mem::take(docs));
+        *entry = SiteRows::SharedDocs(shared);
+    }
+    match materialized.get(&site)? {
+        SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => Some(docs),
+        SiteRows::Docs(_) | SiteRows::Envs(_) | SiteRows::CorrelatedTraversal { .. } => None,
     }
 }
 
@@ -278,7 +295,8 @@ impl<'a> RunCx<'a> {
             return Ok(());
         }
         let bytes = match rows {
-            SiteRows::Docs(docs) | SiteRows::IndexedDocs { docs, .. } => docs_weight(docs),
+            SiteRows::Docs(docs) => docs_weight(docs),
+            SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => docs_weight(docs),
             SiteRows::Envs(envs) => envs
                 .iter()
                 .fold(0u64, |total, env| total.saturating_add(env_weight(env))),
@@ -304,8 +322,9 @@ impl<'a> RunCx<'a> {
     }
 
     /// Charge the rows one outer row expands into: `produced` rows, each a
-    /// copy of `outer`, plus `binding_bytes` for the values bound in them
-    /// when those are copies and not moved out of their source.
+    /// copy of `outer`, plus `binding_bytes` for what they bind beyond it:
+    /// the values when those are copies, or only the bindings when the
+    /// values are moved out of their source or held by pointer.
     pub fn charge_joined(
         &self,
         outer: &Env,
@@ -349,9 +368,10 @@ impl<'a> RunCx<'a> {
 /// Rows reserved up front for a join result; the rest grows as it fills.
 const JOIN_RESERVE_ROWS: usize = 1 << 16;
 
-pub(super) fn docs_weight(docs: &[Value]) -> u64 {
-    docs.iter()
-        .fold(0u64, |total, doc| total.saturating_add(weight(doc)))
+pub(super) fn docs_weight<D: std::borrow::Borrow<Value>>(docs: &[D]) -> u64 {
+    docs.iter().fold(0u64, |total, doc| {
+        total.saturating_add(weight(doc.borrow()))
+    })
 }
 
 /// Number of pipeline stages a plan contributes: one per body op (a LET
@@ -736,7 +756,8 @@ fn index_site(
         return Err(ExecutionError::CollectionNotFound(collection.to_string()));
     };
     let docs = match entry {
-        SiteRows::Docs(docs) | SiteRows::IndexedDocs { docs, .. } => docs,
+        SiteRows::Docs(docs) => share_docs(docs),
+        SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => docs,
         other => {
             materialized.insert(site, other);
             return Err(ExecutionError::CollectionNotFound(collection.to_string()));
@@ -899,26 +920,24 @@ fn expand_for(
                 else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));
                 };
+                // Each row binds a pointer to a document the site holds.
+                let per_row = binding_weight(var);
                 let mut out = Vec::new();
-                let mut site_bytes: Option<u64> = None;
                 let mut ticks = 0u32;
                 for env in &rows {
                     cx.deadline.check()?;
                     match eval_expr(expr, env, &cx.eval())? {
                         Value::String(key) => {
                             let matches = buckets.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                            let bytes = if cx.memory.enabled() {
-                                matches
-                                    .iter()
-                                    .fold(0u64, |total, &i| total.saturating_add(weight(&docs[i])))
-                            } else {
-                                0
-                            };
-                            cx.charge_joined(env, matches.len(), bytes)?;
+                            cx.charge_joined(
+                                env,
+                                matches.len(),
+                                per_row.saturating_mul(matches.len() as u64),
+                            )?;
                             for &i in matches {
                                 cx.deadline.check_every(&mut ticks)?;
                                 let mut next = env.clone();
-                                next.insert(var.to_string(), docs[i].clone().into());
+                                next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[i])));
                                 out.push(next);
                             }
                         }
@@ -926,16 +945,15 @@ fn expand_for(
                         // back to the full expansion for this row only. It is
                         // charged like any other join before it is built.
                         _ => {
-                            let bytes = if cx.memory.enabled() {
-                                *site_bytes.get_or_insert_with(|| docs_weight(docs))
-                            } else {
-                                0
-                            };
-                            cx.charge_joined(env, docs.len(), bytes)?;
+                            cx.charge_joined(
+                                env,
+                                docs.len(),
+                                per_row.saturating_mul(docs.len() as u64),
+                            )?;
                             for doc in docs {
                                 cx.deadline.check_every(&mut ticks)?;
                                 let mut next = env.clone();
-                                next.insert(var.to_string(), doc.clone().into());
+                                next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
                                 out.push(next);
                             }
                         }
@@ -943,11 +961,14 @@ fn expand_for(
                 }
                 return Ok(out);
             }
-            let Some(docs) = materialized.get(&this_site).and_then(SiteRows::docs) else {
+            let Some(docs) = shared_docs(materialized, this_site) else {
                 return Err(ExecutionError::CollectionNotFound(collection.clone()));
             };
-            // The whole product is charged before a row of it exists.
-            cx.charge_product(&rows, docs.len(), || docs_weight(docs))?;
+            // The whole product is charged before a row of it exists. Each
+            // row binds a pointer to a document the site holds.
+            cx.charge_product(&rows, docs.len(), || {
+                binding_weight(var).saturating_mul(docs.len() as u64)
+            })?;
             let mut out =
                 Vec::with_capacity(rows.len().saturating_mul(docs.len()).min(JOIN_RESERVE_ROWS));
             let mut ticks = 0u32;
@@ -956,7 +977,7 @@ fn expand_for(
                 for doc in docs {
                     cx.deadline.check_every(&mut ticks)?;
                     let mut next = env.clone();
-                    next.insert(var.to_string(), doc.clone().into());
+                    next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
                     out.push(next);
                 }
             }
@@ -1042,11 +1063,15 @@ fn expand_for(
                 cx.charge_rows(envs.len() as u64)?;
                 return Ok(envs);
             }
-            let Some(SiteRows::Envs(envs)) = materialized.get(&this_site) else {
+            let Some(SiteRows::Envs(envs)) = materialized.get_mut(&this_site) else {
                 return Err(ExecutionError::Backend(
                     "special source was not materialized".into(),
                 ));
             };
+            // Hold the site's values by pointer, so the rows below share them;
+            // they were charged when the site was materialized.
+            envs.iter_mut().for_each(share_row);
+            let envs = &*envs;
             let envs_weight = || {
                 envs.iter()
                     .fold(0u64, |total, env| total.saturating_add(env_weight(env)))
@@ -1125,3 +1150,7 @@ fn expand_array(
         _ => Err(ExecutionError::ExpectedArraySource),
     }
 }
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod tests;

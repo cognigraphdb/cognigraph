@@ -634,9 +634,10 @@ A small object costs about 700 bytes however few fields it has, because its
 field map is allocated a node at a time.
 
 - Kept until the query ends: what each scan, vector search and traversal
-  fetched, each `LET` value, each row a join produces (the value it binds;
-  the outer row's values are shared with it, not copied, so a large outer
-  document is counted once however many rows it joins), what `COLLECT`
+  fetched, each `LET` value, each row a join produces (its variables: the
+  outer row's values and the document the inner `FOR` binds are shared
+  with it, not copied, so a large document on either side is counted once,
+  where it was fetched, however many rows it joins), what `COLLECT`
   keeps per group (its keys, one running value per aggregate, and the values
   `INTO` captures), and each result. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and

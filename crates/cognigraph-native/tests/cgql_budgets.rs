@@ -533,3 +533,75 @@ async fn a_join_holds_the_outer_document_once_not_once_per_inner_row() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_join_holds_each_inner_document_once_not_once_per_outer_row() {
+    // Forty outer rows, each joined to a hundred padded inner documents,
+    // through the ways an inner FOR binds a document it did not move: the
+    // cross product, the join index, the full expansion a non-string key
+    // falls back to, and a traversal materialized before the run. Each query
+    // reads the padding, so the scan cannot leave it out of the inner rows.
+    const OUTER: usize = 40;
+    const INNER: usize = 100;
+    let queries = [
+        "FOR a IN outer FOR b IN inner RETURN LENGTH(b.pad)",
+        "FOR a IN outer FOR b IN inner FILTER b.k == a.k RETURN LENGTH(b.pad)",
+        "FOR a IN outer FOR b IN inner FILTER b.n == a.n RETURN LENGTH(b.pad)",
+        r#"FOR a IN outer FOR v IN 1..1 OUTBOUND "hubs/h" links RETURN LENGTH(v.pad)"#,
+    ];
+    let mut budgets = Vec::new();
+    for pad in [0usize, 4_096] {
+        let backend = NativeBackend::new();
+        let padding = "p".repeat(pad);
+        collection(
+            &backend,
+            "outer",
+            (0..OUTER)
+                .map(|n| json!({"_key": format!("a{n}"), "k": "same", "n": 1}))
+                .collect(),
+        )
+        .await;
+        collection(
+            &backend,
+            "inner",
+            (0..INNER)
+                .map(|n| json!({"_key": format!("b{n}"), "k": "same", "n": 1, "pad": padding}))
+                .collect(),
+        )
+        .await;
+        collection(&backend, "hubs", vec![json!({"_key": "h"})]).await;
+        backend
+            .ensure_collection("links", CollectionType::Edge)
+            .await
+            .unwrap();
+        backend
+            .bulk_insert(
+                "links",
+                (0..INNER)
+                    .map(|n| json!({"_key": format!("l{n}"), "_from": "hubs/h", "_to": format!("inner/b{n}")}))
+                    .collect(),
+            )
+            .unwrap();
+        let mut row = Vec::new();
+        for query in queries {
+            let result = run(&backend, query, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert_eq!(result.len(), OUTER * INNER, "{query}");
+            assert!(result.iter().all(|length| length == &json!(pad)), "{query}");
+            row.push(smallest_passing_budget(&backend, query).await);
+        }
+        budgets.push(row);
+    }
+    // The padding is charged once per inner document where it is fetched.
+    // Copied into every joined row it would cost OUTER x INNER x 4 KB, about
+    // 16 MB; held once, the joins cost about INNER x 4 KB more, plus the
+    // kilobyte the budget search rounds to.
+    for (i, query) in queries.iter().enumerate() {
+        let extra = budgets[1][i].saturating_sub(budgets[0][i]);
+        assert!(
+            extra < 3 * (INNER as u64) * 4_096 + 2 * 1_024,
+            "{query}: {extra} bytes more for padded inner documents ({budgets:?})"
+        );
+    }
+}
