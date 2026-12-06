@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.172 - 2026-12-06
+
+- CLI: `cognigraph import` now sends managed and generated records such as
+  `chunks`, `mentions` and `facts` in parts like application data, so an
+  Enterprise snapshot whose governed data passes the 1 GiB request limit can
+  be restored. Only the control collections still travel together, last. A
+  refused request is reported once, with the right count of applied ones.
+
 ## v2.7.171 - 2026-12-06
 
 - CGQL: a mutation that writes many rows on a persistent store no longer

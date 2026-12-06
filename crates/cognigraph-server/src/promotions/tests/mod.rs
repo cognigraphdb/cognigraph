@@ -166,6 +166,7 @@ mod legacy_materialization;
 
 mod raw_materialization;
 
+mod import_in_parts;
 mod materialization_lifecycle;
 
 mod repair_lifecycle;

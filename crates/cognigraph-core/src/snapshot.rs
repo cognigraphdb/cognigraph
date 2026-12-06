@@ -1,6 +1,6 @@
 //! Facts about the snapshot format that the server and its clients share:
-//! how large one import request may be, which collections must arrive in
-//! the same request, and how an export is written out in chunks.
+//! how large one import request may be, which collections must arrive
+//! together in the last request, and how an export is written out in chunks.
 
 use serde_json::Value;
 
@@ -35,14 +35,15 @@ pub const REFUSALS_COLLECTION: &str = "construction_refusals";
 pub const GENERATED_COLLECTIONS: [&str; 3] =
     [SIDE_VIEWS_COLLECTION, "fact_semantics", REFUSALS_COLLECTION];
 
-/// Whether `name` holds control, governed or generated records rather than
-/// application data. An import validates these records against each other
-/// and against the store, so a snapshot's records of this kind are sent
-/// together, in one request, after its application data.
-pub fn imported_together(name: &str) -> bool {
+/// Whether `name` is a control collection (its name starts with `_`). An
+/// Enterprise import validates the governance records these hold from the
+/// request body itself, against each other and against the store, so a
+/// snapshot's control collections are sent together, in one request, after
+/// everything else. Managed and generated records are checked through the
+/// store (what earlier requests imported) when that last request arrives, so
+/// they are sent in parts like application data, before it.
+pub fn imported_last(name: &str) -> bool {
     name.starts_with('_')
-        || MANAGED_COLLECTIONS.contains(&name)
-        || GENERATED_COLLECTIONS.contains(&name)
 }
 
 /// A snapshot as consecutive pieces of its JSON text. Joined, the pieces are

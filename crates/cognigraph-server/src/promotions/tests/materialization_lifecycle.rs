@@ -1550,6 +1550,14 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 }
 
+                super::import_in_parts::assert_restores_in_parts(
+                    &snapshot,
+                    &root.public_key,
+                    &deployment_rollback.head,
+                    &generation_a.projection,
+                )
+                .await;
+
                 let mut wrong_existing_type = snapshot.clone();
                 assert_eq!(
                     wrong_existing_type["collections"]["facts"]["type"],
