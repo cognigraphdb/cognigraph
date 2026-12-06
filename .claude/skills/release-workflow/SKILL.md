@@ -77,8 +77,8 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all
 cargo build --release
-python3 scripts/check-docs.py
-python3 scripts/check-decision-index.py
+bun scripts/check-docs.ts
+bun scripts/check-decision-index.ts
 ```
 
 Before pushing, run all additional checks required by the current CI workflows
@@ -104,7 +104,7 @@ Update the workspace version and relevant internal dependency requirements,
 then refresh Cargo.lock with a build. Assign selected
 change records under `docs/private/changelog/` to `vX.Y.Z`, add a dated
 release summary linking them, and regenerate the index with
-`python3 scripts/check-docs.py --write-changelog-index`. Add the version's
+`bun scripts/check-docs.ts --write-changelog-index`. Add the version's
 section to the public `CHANGELOG.md` (`## vX.Y.Z - YYYY-MM-DD`, a line or two
 a user can read, no ticket numbers). Preserve frozen measurement conclusions.
 

@@ -106,10 +106,13 @@ export function dumps(value: Json, options: Options = {}): string {
         "]",
       );
     if (typeof current === "object") {
-      const keys = Object.keys(current);
+      // A Map stands for a dict whose keys must keep insertion order even when numeric.
+      const map: Map<string, Json> =
+        current instanceof Map ? current : new Map(Object.entries(current));
+      const keys = [...map.keys()];
       if (options.sortKeys) keys.sort(byCodePoint);
       return open(
-        keys.map((k) => `${text(k)}${key}${write(current[k], depth + 1)}`),
+        keys.map((k) => `${text(k)}${key}${write(map.get(k), depth + 1)}`),
         "{",
         "}",
       );

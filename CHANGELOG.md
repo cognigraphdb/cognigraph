@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.131 - 2026-12-06
+
+- The documentation checks are now Bun scripts: `bun scripts/check-docs.ts` (with `--include-product` and `--write-changelog-index`) and `bun scripts/check-decision-index.ts` report the same findings in the same form and exit status.
+
 ## v2.7.130 - 2026-12-06
 
 - The public distribution gate is now a Bun script: `bun scripts/check-public-distribution.ts` checks the same publication rules with the same report, and `--private-root` still verifies the archived originals.

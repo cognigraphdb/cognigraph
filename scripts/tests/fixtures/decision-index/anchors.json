@@ -1,0 +1,21 @@
+[
+ "after-fences",
+ "after-the-long-fence",
+ "dollar--code-tilde-caret",
+ "ends-with-hash",
+ "form",
+ "punctuation-a-bc-d--es-50--more",
+ "snake_case-and-kebab-case",
+ "spaces---inside",
+ "still-in-shorter-close-does-not-end-a-longer-fence",
+ "tab\tseparated",
+ "title",
+ "title-1",
+ "title-1-1",
+ "title-2",
+ "trailing-hashes",
+ "vertical",
+ "wide\u3000space",
+ "with-a-link-and-tags",
+ "\u00e9moji--and-\u00fcn\u00efcode-\u03c3\u03b1\u03c2"
+]
