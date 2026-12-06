@@ -139,3 +139,18 @@ export function truthy(value: Json): boolean {
   if (typeof value === "object") return Object.keys(value).length > 0;
   return Boolean(value);
 }
+
+/** Python's round(value, digits): the exact binary value rounded, ties to even. */
+export function pyRound(value: number, digits: number): number {
+  if (!Number.isFinite(value) || value === 0 || Math.abs(value) >= 1e21) return value;
+  // toFixed(100) writes the exact binary value for every magnitude a rounding can reach.
+  const [whole, fraction] = Math.abs(value).toFixed(100).split(".") as [string, string];
+  const kept = fraction.slice(0, digits);
+  const rest = fraction.slice(digits);
+  const last = Number(kept.at(-1) ?? whole.at(-1));
+  const up =
+    rest[0] === "5" ? /[1-9]/.test(rest.slice(1)) || last % 2 === 1 : (rest[0] ?? "0") > "5";
+  const scaled = (BigInt(whole + kept) + (up ? 1n : 0n)).toString().padStart(digits + 1, "0");
+  const text = digits ? `${scaled.slice(0, -digits)}.${scaled.slice(-digits)}` : scaled;
+  return Number(`${value < 0 ? "-" : ""}${text}`);
+}

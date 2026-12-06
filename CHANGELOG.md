@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.127 - 2026-12-06
+
+- The side-view gap measurement harness is now a Bun script: `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT` checks the measurement path without calling a model, and without `--preflight` it runs the same ablated measurement with the same records and summary.
+
 ## v2.7.126 - 2026-12-06
 
 - The subquery contract harness is now a Bun script: `bun docs/verification/harnesses/subquery-contract-http.ts --output NEW.json` runs the same CGQL corpus checks through the HTTP and Lua surfaces in resident and paged stores and writes the same evidence.
