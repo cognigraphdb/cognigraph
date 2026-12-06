@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.154 - 2026-12-06
+
+- Directed construction: an evidence quote that occurs more than once is judged at every occurrence, and the first one that passes the gates becomes the evidence span. Quotes shorter than three words (`evidence_too_short`) or longer than two sentences (`evidence_too_long`) and proposals whose source and target are the same entity (`self_loop`) are refused.
+
 ## v2.7.153 - 2026-12-06
 
 - Semantic Neurons: the graduation report no longer calls two accepted blockers that cover the same fact inert. A blocker is reported `inert_blocker` only when its fact does not ground with every veto on that triple removed, and `covered_by_others` when other blockers alone keep the fact from grounding, so retiring every inert blocker never lets a forbidden fact ground.
