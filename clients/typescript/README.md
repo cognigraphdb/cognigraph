@@ -42,6 +42,9 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 | `health()`, `databaseHealth()` → `{ ok, status, body }` | `/health`, `/health/database` | yes |
 | `request(method, path, body?, { idempotent })` | any route | only with `idempotent: true` |
 
+`databaseHealth()` reports a 503 as `ok: false` instead of throwing, with
+the JSON body, the text of a proxy page, or `null` for an empty body.
+
 Collection names and keys are percent-encoded, so every key character
 ArangoDB allows round-trips. A document field named `collection` is refused
 by `documents.create` because the API reserves that name; use a CGQL `INSERT`
@@ -65,16 +68,19 @@ and `retryAfterMs`.
 | `ConflictError` / `UniqueViolationError` | 409; the latter for `code: "unique_violation"` | no |
 | `TimeoutError` | 408, or no response within `timeoutMs` (status 0) | yes |
 | `RateLimitError` | 429, with `retryAfterMs` from `Retry-After` | yes |
-| `ServerError` | 500 and other 5xx | no |
+| `ServerError` | 500 and other 5xx not listed here | no |
+| `BadGatewayError` | 502, usually from a proxy in front of the server; a `ServerError` | yes |
 | `UnavailableError` | 503 | yes |
+| `GatewayTimeoutError` | 504, usually from a proxy; a `ServerError` | yes |
 | `NetworkError` | connection refused, reset or DNS failure (status 0) | yes |
 | `ProtocolError` | a success status whose body is not the documented JSON | no |
 
 ## Retries
 
 Off by default. `retry: { attempts, baseMs = 200, maxMs = 5000 }` retries
-retryable failures of reads (`query`, document reads, index listing, health,
-and `request` with `idempotent: true`) with full-jitter exponential backoff.
+retryable failures (408, 429, 502, 503, 504 and network errors) of reads
+(`query`, document reads, index listing, health, and `request` with
+`idempotent: true`) with full-jitter exponential backoff.
 It never waits less than the server's `Retry-After` and never more than
 `maxMs`. Mutations, batches, document writes, index changes and login are
 never retried automatically: a timed-out write may still have committed. For

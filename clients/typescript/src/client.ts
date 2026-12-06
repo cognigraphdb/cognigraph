@@ -215,7 +215,9 @@ export class CogniGraph {
     })) as Record<string, unknown>;
   }
 
-  /** `GET /health/database`: a 503 is reported as `ok: false`, not thrown. */
+  /** `GET /health/database`: a 503 is reported as `ok: false`, not thrown,
+   * with the parsed JSON body, the text of a body that is not JSON (a proxy
+   * page), or null when empty. */
   async databaseHealth(options?: CallOptions): Promise<DatabaseHealth> {
     const reply = await this.send("GET", "/health/database", undefined, {
       ...options,
@@ -290,7 +292,12 @@ export class CogniGraph {
     } catch {
       valid = false;
     }
-    if (response.ok || response.status === options.accept) {
+    if (response.status === options.accept && !response.ok) {
+      // An accepted failure status is the answer, whatever its body: a proxy
+      // in front of the server may send its own page or nothing.
+      return { status: response.status, body: valid ? parsed : text };
+    }
+    if (response.ok) {
       if (!valid) {
         throw new ProtocolError(`expected JSON from ${method} ${path}`, {
           status: response.status,
