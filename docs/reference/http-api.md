@@ -49,6 +49,14 @@ Send `include_embedding: true` to keep it. The result cache stores the rows
 as returned, and requests that differ in this flag never share a cache
 entry. Plain text search returns documents as stored.
 
+Results are ordered best score first, and equal scores by document id
+(semantic and vector search: by the embedding row's key), so identical
+requests against unchanged data return the same documents in the same
+order, including when a tie falls on the `limit` boundary. Equal fused
+scores are ordinary in hybrid search: with equal weights, a document found
+only by the text leg and one found only by the vector leg at the same rank
+score exactly the same.
+
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and
 `graph_facts_limit` at 10,000. The cap is checked before anything else, so it

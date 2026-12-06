@@ -224,6 +224,10 @@ pub(super) async fn semantic_search(
 mod cache_tests;
 
 #[cfg(test)]
+#[path = "semantic_tie_tests.rs"]
+mod tie_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::AppState;

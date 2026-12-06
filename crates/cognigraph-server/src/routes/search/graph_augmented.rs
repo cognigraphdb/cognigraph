@@ -409,10 +409,13 @@ async fn merge_assisted_results(
     }
 
     let mut ranked: Vec<_> = fused.into_iter().collect();
+    // Best fused score first; equal scores in document-id order, so the
+    // answer does not depend on the map's iteration order.
     ranked.sort_by(|a, b| {
         b.1.0
             .partial_cmp(&a.1.0)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
     });
 
     let mut results = Vec::with_capacity(limit.min(ranked.len()));
@@ -546,3 +549,7 @@ mod seed_tests;
 #[cfg(test)]
 #[path = "graph_seed_budget_tests.rs"]
 mod seed_budget_tests;
+
+#[cfg(test)]
+#[path = "graph_tie_tests.rs"]
+mod tie_tests;
