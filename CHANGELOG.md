@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.174 - 2026-12-06
+
+- Search: hybrid search no longer copies the candidate documents it fuses;
+  only the returned rows are copied, once, into the result cache, and the
+  stored vector is dropped before that. Answers are unchanged.
+
 ## v2.7.173 - 2026-12-06
 
 - Console: the account menu in the top bar changes your own password and

@@ -122,19 +122,52 @@ async fn resolve_hit(
     backend: &dyn cognigraph_core::GraphBackend,
     hit: &serde_json::Value,
 ) -> (Option<String>, Option<serde_json::Value>) {
-    let own_id = hit.get("_id").and_then(|v| v.as_str());
-    let own_collection = own_id.and_then(|id| id.split_once('/')).map(|(c, _)| c);
-    if let Some(pointer) = hit.get("document_id").and_then(|v| v.as_str())
-        && let Some((collection, key)) = pointer.split_once('/')
-        && Some(collection) != own_collection
-        && let Some(source) = backend.get_document(collection, key).await.ok().flatten()
-    {
-        return (Some(pointer.to_string()), Some(source));
+    if let Some(source) = pointed_source(backend, hit).await {
+        return source;
     }
-    match own_id {
-        Some(id) => (Some(id.to_string()), Some(hit.clone())),
+    match own_id(hit) {
+        Some(id) => (Some(id), Some(hit.clone())),
         None => (None, None),
     }
+}
+
+/// `resolve_hit` for a hit the caller owns: a hit that is its own document
+/// is moved into the answer rather than copied.
+async fn resolve_owned_hit(
+    backend: &dyn cognigraph_core::GraphBackend,
+    hit: serde_json::Value,
+) -> (Option<String>, Option<serde_json::Value>) {
+    if let Some(source) = pointed_source(backend, &hit).await {
+        return source;
+    }
+    match own_id(&hit) {
+        Some(id) => (Some(id), Some(hit)),
+        None => (None, None),
+    }
+}
+
+fn own_id(hit: &serde_json::Value) -> Option<String> {
+    hit.get("_id").and_then(|v| v.as_str()).map(str::to_string)
+}
+
+/// The source document a chunk hit points at, when it exists in another
+/// collection.
+async fn pointed_source(
+    backend: &dyn cognigraph_core::GraphBackend,
+    hit: &serde_json::Value,
+) -> Option<(Option<String>, Option<serde_json::Value>)> {
+    let own_collection = hit
+        .get("_id")
+        .and_then(|v| v.as_str())
+        .and_then(|id| id.split_once('/'))
+        .map(|(c, _)| c);
+    let pointer = hit.get("document_id").and_then(|v| v.as_str())?;
+    let (collection, key) = pointer.split_once('/')?;
+    if Some(collection) == own_collection {
+        return None;
+    }
+    let source = backend.get_document(collection, key).await.ok().flatten()?;
+    Some((Some(pointer.to_string()), Some(source)))
 }
 fn default_threshold() -> f64 {
     0.7
