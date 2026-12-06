@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.126 - 2026-12-06
+
+- The subquery contract harness is now a Bun script: `bun docs/verification/harnesses/subquery-contract-http.ts --output NEW.json` runs the same CGQL corpus checks through the HTTP and Lua surfaces in resident and paged stores and writes the same evidence.
+
 ## v2.7.125 - 2026-12-06
 
 - The ArangoDB dump reference reader, fixture check and fixture generator are now Bun scripts: `bun scripts/check-arangodump-fixtures.ts` replaces the Python check in CI with the same reports, and `bun scripts/arangodump_fixtures.ts` regenerates the fixtures, with `--output`, `--image` and `--only` for trial runs. The reader now refuses `NaN` and `Infinity` in a data file and reports malformed `dump.json` or structure metadata as an error instead of stopping.
