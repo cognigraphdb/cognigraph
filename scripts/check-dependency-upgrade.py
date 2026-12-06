@@ -17,7 +17,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('upgrade_http', ROOT / 'scripts/check-editions-live.py')
+spec = importlib.util.spec_from_file_location('upgrade_http', ROOT / 'scripts/live_probe.py')
 http = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(http)
 

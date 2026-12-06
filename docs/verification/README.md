@@ -3,8 +3,10 @@
 The acceptance harnesses run against real local binaries and disposable Native
 stores. They need nothing outside this repository.
 
-- [Native runtime harness](harnesses/native-runtime-http.py) is called by
-  [Native readiness](../../scripts/check-native-readiness.py) and the CI runner.
+- [Native runtime harness](harnesses/native-runtime-http.ts) is called by
+  [Native readiness](../../scripts/check-native-readiness.ts) and the CI runner
+  (`task native`). It runs with Bun:
+  `bun docs/verification/harnesses/native-runtime-http.ts --binary PATH --edition community --output NEW.json`.
 - [Subquery contract harness](harnesses/subquery-contract-http.py) executes the
   public CGQL corpus through the HTTP surface.
 - [ArangoDB dump import harness](harnesses/arangodump-import-http.py) reads

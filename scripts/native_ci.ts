@@ -16,7 +16,7 @@ import { serverBuild, serverExecutable } from "./lib/cargo";
 
 const root = resolve(import.meta.dir, "..");
 export const MODES = ["memory", "resident-embedded", "resident-sidecar", "paged-sidecar"];
-// Keep in step with rejected_configuration in check-native-readiness.py.
+// Keep in step with cases() in check-native-readiness.ts; a test ties the two.
 export const STARTUP_REJECTIONS: Record<string, number> = { community: 19, enterprise: 21 };
 
 type Report = {
@@ -74,12 +74,10 @@ export function build(edition: string, directory: string, logs: string): string 
 }
 
 export function runtime(binary: string, edition: string, report: string, log: string): void {
-  // -I keeps PYTHONOPTIMIZE/PYTHONPATH from changing assertion coverage.
   exec(
     [
-      "python3",
-      "-I",
-      join(root, "scripts/check-native-readiness.py"),
+      process.execPath,
+      join(root, "scripts/check-native-readiness.ts"),
       "--binary",
       binary,
       "--edition",

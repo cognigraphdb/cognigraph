@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.122 - 2026-12-06
+
+- The Native runtime harness and the Native readiness check are now Bun scripts: run `bun scripts/check-native-readiness.ts --binary PATH --edition community --output NEW.json` (or the harness in `docs/verification/harnesses/native-runtime-http.ts`) instead of the Python versions. They make the same checks and write the same report. The live edition check moved to `bun scripts/check-editions-live.ts`.
+
 ## v2.7.121 - 2026-12-06
 
 - Contributor tooling: the dependency freshness gate (`task dependencies`) is now a Bun script. Its report and its rules for reviewed pins are unchanged.

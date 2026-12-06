@@ -21,7 +21,7 @@ import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('edition_probe', ROOT / 'scripts/check-editions-live.py')
+spec = importlib.util.spec_from_file_location('edition_probe', ROOT / 'scripts/live_probe.py')
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 ARCHITECTURES = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}

@@ -24,7 +24,7 @@ import tempfile
 from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('edition_probe', REPO / 'scripts/check-editions-live.py')
+spec = importlib.util.spec_from_file_location('edition_probe', REPO / 'scripts/live_probe.py')
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 probe.ENV = {key: os.environ[key] for key in ('PATH', 'HOME', 'TMPDIR') if key in os.environ}
