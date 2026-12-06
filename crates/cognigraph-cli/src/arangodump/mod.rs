@@ -2,7 +2,7 @@
 //!
 //! Implements docs/reference/arangodump-import.md and is qualified against
 //! fixtures/arangodump with the same expectations as the reference reader
-//! (scripts/arangodump_reader.py). Nothing is ever written outside this
+//! (scripts/arangodump_reader.ts). Nothing is ever written outside this
 //! invocation's staging directory until publication links a finished store
 //! to a path that did not exist.
 

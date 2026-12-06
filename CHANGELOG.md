@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.125 - 2026-12-06
+
+- The ArangoDB dump reference reader, fixture check and fixture generator are now Bun scripts: `bun scripts/check-arangodump-fixtures.ts` replaces the Python check in CI with the same reports, and `bun scripts/arangodump_fixtures.ts` regenerates the fixtures, with `--output`, `--image` and `--only` for trial runs. The reader now refuses `NaN` and `Infinity` in a data file and reports malformed `dump.json` or structure metadata as an error instead of stopping.
+
 ## v2.7.124 - 2026-12-06
 
 - The Docker suite's image checks are now Bun scripts: `bun scripts/check-image-vulnerabilities.ts`, `bun scripts/docker_images.ts check|export|load|preflight|publish` and `bun scripts/check-container-startup.ts [--browser]` replace the Python versions, with the same checks, receipts and reports. `task docker` and the `images:*` tasks call them.
