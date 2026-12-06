@@ -7,8 +7,9 @@ stores. They need nothing outside this repository.
   [Native readiness](../../scripts/check-native-readiness.ts) and the CI runner
   (`task native`). It runs with Bun:
   `bun docs/verification/harnesses/native-runtime-http.ts --binary PATH --edition community --output NEW.json`.
-- [Subquery contract harness](harnesses/subquery-contract-http.py) executes the
-  public CGQL corpus through the HTTP surface.
+- [Subquery contract harness](harnesses/subquery-contract-http.ts) executes the
+  public CGQL corpus through the HTTP and Lua surfaces in resident and paged
+  stores: `bun docs/verification/harnesses/subquery-contract-http.ts --output NEW.json`.
 - [ArangoDB dump import harness](harnesses/arangodump-import-http.ts) reads
   imported stores back through a real server in every persistent storage mode.
 - [Embedding recall benchmark](harnesses/embedding-recall-benchmark.py) and

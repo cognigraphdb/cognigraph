@@ -67,12 +67,21 @@ export function byCodePoint(a: string, b: string): number {
   return left.length - right.length;
 }
 
-type Options = { indent?: number; sortKeys?: boolean; compact?: boolean };
+type Options = { indent?: number; sortKeys?: boolean; compact?: boolean; ensureAscii?: boolean };
 
-/** json.dumps(value, ensure_ascii=False) with indent, sort_keys and compact separators. */
+/** json.dumps(value, ensure_ascii=False) with indent, sort_keys and compact separators;
+ * `ensureAscii` gives the default ensure_ascii=True instead. */
 export function dumps(value: Json, options: Options = {}): string {
   const item = options.compact ? "," : options.indent === undefined ? ", " : ",";
   const key = options.compact ? ":" : ": ";
+  // ensure_ascii escapes every UTF-16 unit outside space..~ as lowercase \uXXXX.
+  const text = (value: string) =>
+    options.ensureAscii
+      ? JSON.stringify(value).replace(
+          /[\u007f-\uffff]/g,
+          (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        )
+      : JSON.stringify(value);
   const write = (current: Json, depth: number): string => {
     if (current === null) return "null";
     if (current === true) return "true";
@@ -82,7 +91,7 @@ export function dumps(value: Json, options: Options = {}): string {
     if (typeof current === "number") {
       return Number.isSafeInteger(current) ? String(current) : floatRepr(current);
     }
-    if (typeof current === "string") return JSON.stringify(current);
+    if (typeof current === "string") return text(current);
     const open = (entries: string[], left: string, right: string) => {
       if (entries.length === 0) return `${left}${right}`;
       if (options.indent === undefined) return `${left}${entries.join(item)}${right}`;
@@ -100,7 +109,7 @@ export function dumps(value: Json, options: Options = {}): string {
       const keys = Object.keys(current);
       if (options.sortKeys) keys.sort(byCodePoint);
       return open(
-        keys.map((k) => `${JSON.stringify(k)}${key}${write(current[k], depth + 1)}`),
+        keys.map((k) => `${text(k)}${key}${write(current[k], depth + 1)}`),
         "{",
         "}",
       );

@@ -117,6 +117,13 @@ describe("dumps", () => {
     expect(["\u{1F600}", "～", "a"].sort(byCodePoint)).toEqual(["a", "～", "\u{1F600}"]);
   });
 
+  test("ensureAscii escapes everything outside space..~, as json.dumps does by default", () => {
+    expect(dumps("é🚀\x7f\x01", { ensureAscii: true })).toBe(
+      '"\\u00e9\\ud83d\\ude80\\u007f\\u0001"',
+    );
+    expect(dumps({ ü: "plain" }, { ensureAscii: true })).toBe('{"\\u00fc": "plain"}');
+  });
+
   test("undefined is not JSON", () => {
     expect(() => dumps({ a: undefined })).toThrow();
   });
