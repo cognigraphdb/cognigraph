@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { SessionContext } from "../lib/access.ts";
+import { rejects } from "../testing/rejects.ts";
 import { ApiError, CogniGraphApi } from "./client.ts";
 
 const realFetch = globalThis.fetch;
@@ -57,13 +58,13 @@ describe("verified session context", () => {
     const client = api("synthetic-token");
     const expired = mock(() => {});
     client.onUnauthorized = expired;
-    await expect(client.sessionContext()).rejects.toThrow("Authentication required");
+    (await rejects(client.sessionContext())).toThrow("Authentication required");
     expect(expired).toHaveBeenCalledTimes(1);
   });
   test("denied, missing, limited, and failing endpoints never imply anonymous access", async () => {
     for (const status of [403, 404, 429, 500, 503]) {
       respond(status, { error: "Unavailable" });
-      await expect(api().sessionContext()).rejects.toThrow("Unavailable");
+      (await rejects(api().sessionContext())).toThrow("Unavailable");
     }
   });
   test("HTML, unverified identity and malformed scope/edition responses stay closed", async () => {
@@ -82,7 +83,7 @@ describe("verified session context", () => {
       { ...context, auth_enabled: false, user: null },
     ]) {
       respond(200, body);
-      await expect(api().sessionContext()).rejects.toThrow("valid CogniGraph session response");
+      (await rejects(api().sessionContext())).toThrow("valid CogniGraph session response");
     }
   });
   test("connection failure and timeout propagate, with a bounded probe signal", async () => {
@@ -91,12 +92,12 @@ describe("verified session context", () => {
       signal = init?.signal ?? undefined;
       throw new TypeError("Failed to fetch");
     }) as unknown as typeof fetch;
-    await expect(api().sessionContext()).rejects.toThrow("Failed to fetch");
+    (await rejects(api().sessionContext())).toThrow("Failed to fetch");
     expect(signal).toBeInstanceOf(AbortSignal);
     globalThis.fetch = mock(async () => {
       throw new DOMException("Probe timed out", "TimeoutError");
     }) as unknown as typeof fetch;
-    await expect(api().sessionContext()).rejects.toThrow("Probe timed out");
+    (await rejects(api().sessionContext())).toThrow("Probe timed out");
   });
 });
 
@@ -120,16 +121,16 @@ describe("raw download", () => {
   test("errors carry the server's message and status, and 401 ends the session", async () => {
     respond(403, { error: "Admin required" });
     const denied = api().download("/admin/export");
-    await expect(denied).rejects.toThrow("Admin required");
-    await expect(denied).rejects.toMatchObject({ status: 403 });
+    (await rejects(denied)).toThrow("Admin required");
+    (await rejects(denied)).toMatchObject({ status: 403 });
     respond(401, { error: "Authentication required" });
     const client = api("synthetic-token");
     const expired = mock(() => {});
     client.onUnauthorized = expired;
-    await expect(client.download("/admin/export")).rejects.toThrow("Authentication required");
+    (await rejects(client.download("/admin/export"))).toThrow("Authentication required");
     expect(expired).toHaveBeenCalledTimes(1);
     respond(502, "<html>bad gateway</html>", "text/html");
-    await expect(api().download("/admin/export")).rejects.toMatchObject({ status: 502 });
+    (await rejects(api().download("/admin/export"))).toMatchObject({ status: 502 });
   });
 });
 
@@ -166,7 +167,7 @@ describe("exact document reads", () => {
 
   test("an exact read of an error answer still fails with its message", async () => {
     respond(404, { error: "document not found" });
-    await expect(api().getExact("/documents/qa/missing")).rejects.toThrow("document not found");
+    (await rejects(api().getExact("/documents/qa/missing"))).toThrow("document not found");
   });
 });
 
@@ -178,9 +179,9 @@ describe("changing the signed-in user's own password", () => {
     const client = api("synthetic-token");
     const expired = mock(() => {});
     client.onUnauthorized = expired;
-    await expect(
-      client.changeOwnPassword({ current_password: "wrong", new_password: "next" }),
-    ).rejects.toThrow("the current password is not correct");
+    (
+      await rejects(client.changeOwnPassword({ current_password: "wrong", new_password: "next" }))
+    ).toThrow("the current password is not correct");
     expect(expired).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:38471/api/auth/password");
     const init = fetchMock.mock.calls[0]?.[1];
@@ -204,7 +205,7 @@ describe("changing the signed-in user's own password", () => {
     const client = api("synthetic-token");
     const expired = mock(() => {});
     client.onUnauthorized = expired;
-    await expect(client.post("/auth/password", {})).rejects.toThrow("Authentication required");
+    (await rejects(client.post("/auth/password", {}))).toThrow("Authentication required");
     expect(expired).toHaveBeenCalledTimes(1);
   });
 });

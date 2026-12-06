@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { rejects } from "../testing/rejects.ts";
 import { parseChunks, parseGaps, summarizeRun } from "./construct.ts";
 
 describe("parseChunks", () => {
@@ -24,10 +25,10 @@ describe("parseChunks", () => {
 
   test("rejects duplicate text, invalid ids and backend key collisions before writes", async () => {
     for (const input of ["same\nsame", '{"id":"A_b","text":"a"}\n{"id":"a-b","text":"b"}']) {
-      await expect(parseChunks(input)).rejects.toThrow("duplicate or colliding");
+      (await rejects(parseChunks(input))).toThrow("duplicate or colliding");
     }
     for (const id of ["", "!!!", "K", 123, null]) {
-      await expect(parseChunks(JSON.stringify({ id, text: "ok" }))).rejects.toThrow(
+      (await rejects(parseChunks(JSON.stringify({ id, text: "ok" })))).toThrow(
         "id must be a string",
       );
     }
@@ -35,11 +36,9 @@ describe("parseChunks", () => {
   });
 
   test("malformed JSONL names the line", async () => {
-    await expect(parseChunks('{"text":"ok"}\n{nope')).rejects.toThrow("Line 2 is not valid JSON.");
-    await expect(parseChunks('{"title":"no text"}')).rejects.toThrow(
-      'Line 1 has no non-empty "text".',
-    );
-    await expect(parseChunks('{"title":12,"text":"ok"}')).rejects.toThrow("title must be a string");
+    (await rejects(parseChunks('{"text":"ok"}\n{nope'))).toThrow("Line 2 is not valid JSON.");
+    (await rejects(parseChunks('{"title":"no text"}'))).toThrow('Line 1 has no non-empty "text".');
+    (await rejects(parseChunks('{"title":12,"text":"ok"}'))).toThrow("title must be a string");
   });
 
   test("empty input yields no chunks", async () => {

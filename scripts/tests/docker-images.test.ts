@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IMAGES, images, PLATFORMS, REPOSITORY, SOURCE, VERSION_TAG_RULE } from "../docker_images";
 import { CommandError, docker } from "../lib/docker";
+import { rejects } from "./rejects";
 
 const REVISION = "a".repeat(40);
 const VERSION = "1.2.3";
@@ -143,9 +144,9 @@ describe("candidate", () => {
       ["GITHUB_SHA", "b".repeat(40)],
     ] as const) {
       setEnv({ ...ENV, [key]: value });
-      await expect(images.preflight(VERSION, REVISION)).rejects.toThrow("restricted");
+      (await rejects(images.preflight(VERSION, REVISION))).toThrow("restricted");
       delete process.env[key];
-      await expect(images.preflight(VERSION, REVISION)).rejects.toThrow("restricted");
+      (await rejects(images.preflight(VERSION, REVISION))).toThrow("restricted");
     }
     expect(command).not.toHaveBeenCalled();
     expect(tags).not.toHaveBeenCalled();
@@ -159,7 +160,7 @@ describe("candidate", () => {
       ["", `${REVISION}\trefs/heads/main\textra`],
     ]) {
       command.mockImplementation(sequence(...responses) as () => string);
-      await expect(images.preflight(VERSION, REVISION)).rejects.toThrow();
+      (await rejects(images.preflight(VERSION, REVISION))).toThrow();
     }
     expect(tags).not.toHaveBeenCalled();
   });
@@ -189,17 +190,17 @@ describe("registry", () => {
       spy(images, "hubFetch").mockImplementation(
         async () => new Response("fixture", { status: code }),
       );
-      await expect(images.hubJson("fixture", true)).rejects.toThrow(`HTTP ${code}`);
+      (await rejects(images.hubJson("fixture", true))).toThrow(`HTTP ${code}`);
     }
     spy(images, "hubFetch").mockImplementation(async () => new Response("", { status: 404 }));
     expect(await images.hubJson("fixture", true)).toBeNull();
-    await expect(images.hubJson("fixture")).rejects.toThrow("HTTP 404");
+    (await rejects(images.hubJson("fixture"))).toThrow("HTTP 404");
     spy(images, "hubFetch").mockImplementation(async () => Response.json({ name: "x" }));
     expect(await images.hubJson("fixture")).toEqual({ name: "x" });
     spy(images, "hubFetch").mockImplementation(async () => {
       throw new TypeError("offline");
     });
-    await expect(images.hubJson("fixture", true)).rejects.toThrow("offline");
+    (await rejects(images.hubJson("fixture", true))).toThrow("offline");
   });
 
   test("the namespace URL is the Docker Hub API", async () => {
@@ -230,7 +231,7 @@ describe("registry", () => {
       [valid, { name: VERSION }],
     ]) {
       spy(images, "hubJson").mockImplementation(asyncSequence(...responses));
-      await expect(images.availableTags(VERSION)).rejects.toThrow();
+      (await rejects(images.availableTags(VERSION))).toThrow();
     }
     // The flag must be present and false; an absent one is not public.
     spy(images, "hubJson").mockImplementation(async (path: string) =>
@@ -238,7 +239,7 @@ describe("registry", () => {
         ? null
         : { ...valid, name: path.split("/").at(-1), is_private: undefined },
     );
-    await expect(images.availableTags(VERSION)).rejects.toThrow("identity mismatch");
+    (await rejects(images.availableTags(VERSION))).toThrow("identity mismatch");
   });
 
   test("both destinations are checked", async () => {
@@ -274,7 +275,7 @@ describe("registry", () => {
         is_private: false,
         immutable_tags_settings: settings,
       }));
-      await expect(images.availableTags(VERSION)).rejects.toThrow("immutable x.y.z");
+      (await rejects(images.availableTags(VERSION))).toThrow("immutable x.y.z");
     }
   });
 
@@ -284,11 +285,11 @@ describe("registry", () => {
     await images.verifyTag("cognigraph/cognigraph", VERSION, DIGEST);
     expect(sleep).toHaveBeenCalledTimes(1);
     spy(images, "hubJson").mockImplementation(async () => ({ digest: "invalid" }));
-    await expect(images.tagDigest("cognigraph/cognigraph", VERSION)).rejects.toThrow(
+    (await rejects(images.tagDigest("cognigraph/cognigraph", VERSION))).toThrow(
       "invalid registry digest",
     );
     spy(images, "hubJson").mockImplementation(async () => ({}));
-    await expect(images.tagDigest("cognigraph/cognigraph", VERSION)).rejects.toThrow(
+    (await rejects(images.tagDigest("cognigraph/cognigraph", VERSION))).toThrow(
       "missing or invalid registry digest",
     );
   });
@@ -296,7 +297,7 @@ describe("registry", () => {
   test("a failed digest readback is not accepted", async () => {
     const sleep = spy(docker, "sleep").mockImplementation(async () => {});
     const read = spy(images, "tagDigest").mockImplementation(async () => sha("d"));
-    await expect(images.verifyTag("cognigraph/cognigraph", "latest", DIGEST)).rejects.toThrow(
+    (await rejects(images.verifyTag("cognigraph/cognigraph", "latest", DIGEST))).toThrow(
       "registry digest mismatch",
     );
     expect(read).toHaveBeenCalledTimes(6);
@@ -341,9 +342,7 @@ describe("image identity", () => {
       sequence("probe-id", new CommandError(["docker", "start"], 1)) as () => string,
     );
     const cleanup = spy(docker, "quiet").mockImplementation(() => {});
-    await expect(images.smoke("sha256:fixture", "community", VERSION)).rejects.toThrow(
-      "docker start",
-    );
+    (await rejects(images.smoke("sha256:fixture", "community", VERSION))).toThrow("docker start");
     expect(cleanup.mock.calls).toEqual([[["docker", "rm", "--force", "--volumes", "probe-id"]]]);
   });
 
@@ -355,7 +354,7 @@ describe("image identity", () => {
       throw new CommandError(args, 1);
     });
     spy(docker, "quiet").mockImplementation(() => {});
-    await expect(images.smoke("sha256:fixture", "community", VERSION)).rejects.toThrow();
+    (await rejects(images.smoke("sha256:fixture", "community", VERSION))).toThrow();
     const create = calls[0] as string[];
     for (const flag of [
       "--read-only",
@@ -403,7 +402,7 @@ describe("image identity", () => {
         sequence(inspected(info("community")), inspected(broken)) as () => string,
       );
       const smoke = spy(images, "smoke").mockImplementation(async () => {});
-      await expect(images.checkedImages(VERSION, REVISION, AMD64)).rejects.toThrow();
+      (await rejects(images.checkedImages(VERSION, REVISION, AMD64))).toThrow();
       expect(smoke).not.toHaveBeenCalled();
     }
   });
@@ -443,16 +442,16 @@ describe("image identity", () => {
       sequence(...Object.keys(IMAGES).map((e) => inspected(info(e)))) as () => string,
     );
     spy(images, "smoke").mockImplementation(asyncSequence(undefined, new Error("enterprise")));
-    await expect(images.checkedImages(VERSION, REVISION, AMD64)).rejects.toThrow("enterprise");
+    (await rejects(images.checkedImages(VERSION, REVISION, AMD64))).toThrow("enterprise");
     expect(() => readFileSync(join(exports, "amd64.json"))).toThrow();
   });
 
   test("an unknown platform is refused before inspection", async () => {
     const output = spy(docker, "output");
     for (const platform of [undefined, "linux/386", "darwin/arm64", "amd64", "toString"]) {
-      await expect(
-        images.checkedImages(VERSION, REVISION, platform as unknown as string),
-      ).rejects.toThrow("platform");
+      (
+        await rejects(images.checkedImages(VERSION, REVISION, platform as unknown as string))
+      ).toThrow("platform");
     }
     expect(output).not.toHaveBeenCalled();
   });
@@ -655,7 +654,7 @@ describe("publication", () => {
     ]);
     smoke.mockImplementation(asyncSequence(undefined, new Error("Enterprise failed")));
     push.mockClear();
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("Enterprise failed");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("Enterprise failed");
     expect(push).not.toHaveBeenCalled();
   });
 
@@ -663,10 +662,10 @@ describe("publication", () => {
     load.mockImplementation(() => {
       throw new Error("arm64 identity mismatch");
     });
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("identity");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("identity");
     load.mockImplementation(() => TESTED);
     preflight.mockImplementation(asyncSequence(undefined, new Error("main or tag changed")));
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("changed");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("changed");
     expect(push).not.toHaveBeenCalled();
     expect(manifest).not.toHaveBeenCalled();
   });
@@ -723,7 +722,7 @@ describe("publication", () => {
     verify.mockImplementation(
       asyncSequence(undefined, undefined, undefined, new Error("registry digest mismatch")),
     );
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("mismatch");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("mismatch");
     expect(push).toHaveBeenCalledTimes(4);
     expect(manifest).not.toHaveBeenCalled();
   });
@@ -732,7 +731,7 @@ describe("publication", () => {
     verify.mockImplementation(
       asyncSequence(...Array(5).fill(undefined), new Error("registry digest mismatch")),
     );
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("mismatch");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("mismatch");
     expect(manifest).toHaveBeenCalledTimes(2);
   });
 
@@ -749,14 +748,14 @@ describe("publication", () => {
       tag.mockImplementation(
         drift === "latest" ? asyncSequence(null, null, DIGEST) : async () => null,
       );
-      await expect(images.publish(VERSION, REVISION)).rejects.toThrow();
+      (await rejects(images.publish(VERSION, REVISION))).toThrow();
       expect(manifest).toHaveBeenCalledTimes(2);
     }
   });
 
   test("the alias index must equal its version index", async () => {
     manifest.mockImplementation(sequence(...[..."efe"].map(sha), sha("9")) as () => string);
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("alias differs");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("alias differs");
     expect(manifest).toHaveBeenCalledTimes(4);
     expect(verify).toHaveBeenCalledTimes(7);
   });
@@ -765,7 +764,7 @@ describe("publication", () => {
     push.mockImplementation(() => {
       throw new CommandError(["docker", "push"], 1);
     });
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("docker push");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("docker push");
     expect(push).toHaveBeenCalledTimes(1);
   });
 
@@ -778,7 +777,7 @@ describe("publication", () => {
     try {
       const summary = join(dir, "summary");
       setEnv({ GITHUB_STEP_SUMMARY: summary });
-      await expect(images.publish(VERSION, REVISION)).rejects.toThrow("docker push");
+      (await rejects(images.publish(VERSION, REVISION))).toThrow("docker push");
       const text = readFileSync(summary, "utf8");
       expect(text).toContain(`cognigraph/cognigraph:${VERSION}-amd64@${digest}`);
       expect(text).not.toContain("arm64");
@@ -789,7 +788,7 @@ describe("publication", () => {
 
   test("the publish host must be one of the tested platforms", async () => {
     host.mockImplementation(() => "linux/386");
-    await expect(images.publish(VERSION, REVISION)).rejects.toThrow("linux/386");
+    (await rejects(images.publish(VERSION, REVISION))).toThrow("linux/386");
     expect(smoke).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
   });

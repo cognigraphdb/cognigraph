@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, host, run, validateReport } from "../check-platform-smoke";
+import { rejects } from "./rejects";
 
 function folder(): string {
   return mkdtempSync(join(tmpdir(), "cg-platform-test-"));
@@ -114,18 +115,20 @@ describe("run", () => {
     const dir = folder();
     try {
       let smoked = 0;
-      await expect(
-        run(dir, {
-          ...steps,
-          build: () => {
-            throw new Error("synthetic failed build");
-          },
-          smoke: async () => {
-            smoked++;
-            return { edition: "community", checks: 1, binary_sha256: {} };
-          },
-        }),
-      ).rejects.toThrow("failed build");
+      (
+        await rejects(
+          run(dir, {
+            ...steps,
+            build: () => {
+              throw new Error("synthetic failed build");
+            },
+            smoke: async () => {
+              smoked++;
+              return { edition: "community", checks: 1, binary_sha256: {} };
+            },
+          }),
+        )
+      ).toThrow("failed build");
       expect(smoked).toBe(0);
       expect(readdirSync(dir)).toEqual([]);
     } finally {
@@ -137,18 +140,20 @@ describe("run", () => {
     const dir = folder();
     try {
       const built: string[] = [];
-      await expect(
-        run(dir, {
-          ...steps,
-          build: (edition: string) => {
-            built.push(edition);
-            return binaries;
-          },
-          smoke: async () => {
-            throw new Error("synthetic failed check");
-          },
-        }),
-      ).rejects.toThrow("failed check");
+      (
+        await rejects(
+          run(dir, {
+            ...steps,
+            build: (edition: string) => {
+              built.push(edition);
+              return binaries;
+            },
+            smoke: async () => {
+              throw new Error("synthetic failed check");
+            },
+          }),
+        )
+      ).toThrow("failed check");
       expect(built).toEqual(["community"]);
       expect(readdirSync(dir)).toEqual([]);
     } finally {

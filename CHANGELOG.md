@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.185 - 2026-12-07
+
+- Tests: a rejection assertion on a request that never answers now fails
+  its test at the timeout instead of stopping the console, client and
+  tooling test runs.
+
 ## v2.7.184 - 2026-12-07
 
 - Sign-in: when one name and password open accounts in more than one tenant,

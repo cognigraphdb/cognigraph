@@ -12,6 +12,7 @@ import {
   statusField,
   tarMembers,
 } from "../lib/docker";
+import { rejects } from "./rejects";
 
 const spies: { mockRestore(): void }[] = [];
 afterEach(() => {
@@ -216,7 +217,7 @@ describe("startup", () => {
     spy(startup, "origin").mockImplementation(async () => {
       throw new Error("Packaged server did not become ready");
     });
-    await expect(startup.run("sha256:image", "community", false)).rejects.toThrow("ready");
+    (await rejects(startup.run("sha256:image", "community", false))).toThrow("ready");
     expect(calls.slice(-2)).toEqual([
       ["docker", "rm", "--force", "--volumes", "container-1"],
       ["docker", "volume", "rm", "vol-1"],
@@ -234,7 +235,7 @@ describe("startup", () => {
     });
     for (const edition of ["community", "enterprise"]) {
       create.mockClear();
-      await expect(startup.run("sha256:image", edition, false)).rejects.toThrow("stop");
+      (await rejects(startup.run("sha256:image", edition, false))).toThrow("stop");
       const [command, options] = create.mock.calls[0] as [
         string[],
         { env: Record<string, string> },

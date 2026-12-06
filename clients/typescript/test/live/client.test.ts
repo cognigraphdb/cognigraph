@@ -9,6 +9,7 @@ import {
   ForbiddenError,
   UniqueViolationError,
 } from "../../src/index.js";
+import { rejects } from "../rejects.js";
 import { type LiveServer, PASSWORD, startServer } from "./server.js";
 
 let server: LiveServer;
@@ -33,8 +34,8 @@ test("health, database readiness and identity", async () => {
 
 test("bad credentials and a bad token are authentication errors", async () => {
   const anonymous = new CogniGraph({ baseUrl: server.baseUrl });
-  await expect(anonymous.login("admin", "wrong")).rejects.toBeInstanceOf(AuthenticationError);
-  await expect(anonymous.withToken("not-a-token").query("RETURN 1")).rejects.toBeInstanceOf(
+  (await rejects(anonymous.login("admin", "wrong"))).toBeInstanceOf(AuthenticationError);
+  (await rejects(anonymous.withToken("not-a-token").query("RETURN 1"))).toBeInstanceOf(
     AuthenticationError,
   );
 });
@@ -91,9 +92,11 @@ test("unique constraints: declare, enforce on documents and CGQL, list and drop"
   expect(duplicate).toBeInstanceOf(UniqueViolationError);
   expect(duplicate).toBeInstanceOf(ConflictError);
   expect((duplicate as UniqueViolationError).code).toBe("unique_violation");
-  await expect(
-    db.mutate("INSERT { _key: @k, email: @e } INTO cg84_users", { k: "c", e: "a@example.test" }),
-  ).rejects.toBeInstanceOf(UniqueViolationError);
+  (
+    await rejects(
+      db.mutate("INSERT { _key: @k, email: @e } INTO cg84_users", { k: "c", e: "a@example.test" }),
+    )
+  ).toBeInstanceOf(UniqueViolationError);
   const dropped = await db.indexes.drop("cg84_users", "email_unique");
   expect(dropped.dropped).toBe(true);
   await db.documents.create("cg84_users", { _key: "b", email: "a@example.test" });
@@ -121,7 +124,7 @@ test("mutations return rows and a failing batch applies nothing", async () => {
 });
 
 test("CGQL errors are typed: syntax is 400, a viewer's mutation is 403", async () => {
-  await expect(db.query("FOR d IN")).rejects.toBeInstanceOf(BadRequestError);
+  (await rejects(db.query("FOR d IN"))).toBeInstanceOf(BadRequestError);
   await db.request("POST", "/api/users", {
     username: "cg84viewer",
     password: PASSWORD,
@@ -130,7 +133,7 @@ test("CGQL errors are typed: syntax is 400, a viewer's mutation is 403", async (
   const anonymous = new CogniGraph({ baseUrl: server.baseUrl });
   const viewer = anonymous.withToken((await anonymous.login("cg84viewer", PASSWORD)).token);
   expect(await viewer.query("RETURN 1")).toEqual([1]);
-  await expect(viewer.mutate("INSERT {} INTO cg84_docs")).rejects.toBeInstanceOf(ForbiddenError);
+  (await rejects(viewer.mutate("INSERT {} INTO cg84_docs"))).toBeInstanceOf(ForbiddenError);
 });
 
 test("the compiled package runs under Node and the docs example runs under Bun", async () => {

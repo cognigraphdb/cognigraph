@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { backoff, parseRetryAfter, retryPolicy, sleep } from "../../src/retry.js";
+import { rejects } from "../rejects.js";
 
 test("defaults are one attempt, 200 ms base and a 5 s ceiling", () => {
   expect(retryPolicy(undefined)).toEqual({ attempts: 1, baseMs: 200, maxMs: 5000 });
@@ -36,8 +37,8 @@ test("a sleep is cut short by its signal", async () => {
   const controller = new AbortController();
   const pending = sleep(10_000, controller.signal);
   controller.abort(new Error("stop"));
-  await expect(pending).rejects.toThrow("stop");
+  (await rejects(pending)).toThrow("stop");
   const aborted = AbortSignal.abort(new Error("already"));
-  await expect(sleep(1, aborted)).rejects.toThrow("already");
+  (await rejects(sleep(1, aborted))).toThrow("already");
   await sleep(1);
 });
