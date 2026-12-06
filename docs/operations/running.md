@@ -282,3 +282,10 @@ database ping fails (`/health/database` answers 503) the status reads
 does not answer shows **Offline**. While offline, the Collections screen
 does not request its list or search and says so, with **Check connection**
 to check again at once.
+
+In the Collections screen the inspector, and its Edit, Embed and Delete
+actions, always refer to the document you selected or the one you just
+created. A document created while a search is active is shown from the
+server's copy even if the search does not list it; on a plain page the page
+is read again, so it keeps its size. When the selected document is not in
+the current view, the inspector closes rather than showing another one.
