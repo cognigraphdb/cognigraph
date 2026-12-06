@@ -55,7 +55,7 @@ describe("ci", () => {
     for (const command of [
       "cargo fmt --all -- --check",
       "actionlint",
-      "python3 scripts/check-public-distribution.py",
+      "bun scripts/check-public-distribution.ts",
       "bun scripts/check-arangodump-fixtures.ts",
       "python3 scripts/check-docs.py",
       "python3 scripts/check-decision-index.py",
