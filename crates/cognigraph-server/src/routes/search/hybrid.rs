@@ -266,10 +266,13 @@ pub(super) async fn hybrid_search(
     }
 
     let mut ranked: Vec<_> = fused_scores.into_iter().collect();
+    // Best fused score first; equal scores in document-id order, so the
+    // answer does not depend on the map's iteration order.
     ranked.sort_by(|a, b| {
         b.1.0
             .partial_cmp(&a.1.0)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
     });
     let mut results = Vec::with_capacity(req.limit.min(ranked.len()));
     for (doc_id, (score, cached_doc)) in &ranked {
@@ -334,6 +337,10 @@ mod cache_tests;
 #[cfg(test)]
 #[path = "hybrid_text_leg_tests.rs"]
 mod text_leg_tests;
+
+#[cfg(test)]
+#[path = "hybrid_tie_tests.rs"]
+mod tie_tests;
 
 #[cfg(test)]
 mod tests {

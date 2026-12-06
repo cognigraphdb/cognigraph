@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.116 - 2026-12-06
+
+- Hybrid search and cache-assisted graph-augmented search order results with equal scores by document id. Before, the order of such results changed from one identical request to the next, and when the tie fell on the `limit` boundary, identical requests returned different documents. Equal fused scores are common in hybrid search: with equal weights, a document found only by text and one found only by vector at the same rank score exactly the same. Semantic search and fresh graph-augmented search already ordered ties this way.
+
 ## v2.7.115 - 2026-12-06
 
 - The console's Graph screen shows at most 300 nodes. A traversal or expansion that reaches more keeps the nodes already shown, adds the nearest ones up to the limit and says how many nodes and edges it left out; the JSON view still holds the full response. Nodes are now placed on rings around the start vertex without an iterative layout, and expanding a node places only the new nodes, so the nodes already shown stay where they are. Before, a traversal of about a thousand nodes froze the tab while it was laid out, and every expansion laid out the whole graph again.
