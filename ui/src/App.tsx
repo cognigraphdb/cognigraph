@@ -222,7 +222,14 @@ export function App() {
               path="/collections"
             />
             <Route
-              element={<CollectionsScreen api={api} connection={health.status} notify={notify} />}
+              element={
+                <CollectionsScreen
+                  api={api}
+                  connection={health.status}
+                  notify={notify}
+                  onCheckConnection={() => void refreshHealth()}
+                />
+              }
               path="/collections/:collection"
             />
             <Route element={<QueryScreen api={api} notify={notify} />} path="/query" />

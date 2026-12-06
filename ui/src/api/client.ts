@@ -16,6 +16,9 @@ export class ApiError extends Error {
  * the connection and never answers. */
 export const REQUEST_TIMEOUT_MS = 300_000;
 
+/** How long one health probe waits; the console polls every 15 s. */
+export const HEALTH_TIMEOUT_MS = 10_000;
+
 export class RequestTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
     super(`No answer from the server within ${Math.round(timeoutMs / 1000)} s`);
@@ -189,32 +192,48 @@ export class CogniGraphApi {
     });
   }
 
+  // The two probes settle separately. `/health` decides whether the server
+  // answers; `/health/database` only adds the database state, and its 503
+  // (the ping failed) is read as "disconnected", not as an offline server.
+  // Each probe gives up after `HEALTH_TIMEOUT_MS`, well inside the poll
+  // interval, so a stalled server cannot pile up probes.
   async health(): Promise<HealthSnapshot> {
     const started = performance.now();
-    try {
-      // Health/ops routes are at the root, not under `/api`.
-      const [service, database] = await Promise.all([
-        this.fetchAt<JsonObject>("/health"),
-        this.fetchAt<JsonObject>("/health/database"),
-      ]);
-      return {
-        status: service.status === "ok" ? "online" : "offline",
-        service: String(service.service ?? "cognigraph"),
-        version: String(service.version ?? "unknown"),
-        edition:
-          service.edition === "community" || service.edition === "enterprise"
-            ? service.edition
-            : undefined,
-        database: String(database.database ?? database.status ?? "unknown"),
-        latencyMs: Math.round(performance.now() - started),
-      };
-    } catch (error) {
-      return {
-        status: "offline",
-        error: error instanceof Error ? error.message : "Server unavailable",
-        latencyMs: Math.round(performance.now() - started),
-      };
+    const timeout = Math.min(this.timeoutMs, HEALTH_TIMEOUT_MS);
+    const probe = (path: string) =>
+      this.send(path, {}, timeout, async (response) => {
+        const text = await response.text();
+        const body = text ? safeJson(text) : undefined;
+        return { ok: response.ok, status: response.status, body: isObject(body) ? body : {} };
+      });
+    // Health/ops routes are at the root, not under `/api`.
+    const [service, database] = await Promise.allSettled([
+      probe("/health"),
+      probe("/health/database"),
+    ]);
+    const latencyMs = Math.round(performance.now() - started);
+    if (service.status === "rejected" || !service.value.ok || service.value.body.status !== "ok") {
+      const reason =
+        service.status === "rejected"
+          ? service.reason instanceof Error
+            ? service.reason.message
+            : "Server unavailable"
+          : `Health check answered ${service.value.status}`;
+      return { status: "offline", error: reason, latencyMs };
     }
+    const body = service.value.body;
+    return {
+      status: "online",
+      service: String(body.service ?? "cognigraph"),
+      version: String(body.version ?? "unknown"),
+      edition:
+        body.edition === "community" || body.edition === "enterprise" ? body.edition : undefined,
+      database:
+        database.status === "fulfilled"
+          ? String(database.value.body.database ?? database.value.body.status ?? "unknown")
+          : "unknown",
+      latencyMs,
+    };
   }
 }
 

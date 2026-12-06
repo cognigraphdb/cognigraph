@@ -273,3 +273,12 @@ console request gives up after 300 seconds (a snapshot export after 30
 minutes) and reports that no answer came; the server's own request timeout
 (`COGNIGRAPH_REQUEST_TIMEOUT_SECS`) normally ends a request first. A write
 that reports this may still have been applied.
+
+The console checks `/health` and `/health/database` every 15 seconds, each
+for at most 10 seconds, and never starts a check while the previous one is
+still waiting. A server that answers `/health` is shown as reachable; if its
+database ping fails (`/health/database` answers 503) the status reads
+**Database unavailable** rather than offline. Only a `/health` that fails or
+does not answer shows **Offline**. While offline, the Collections screen
+does not request its list or search and says so, with **Check connection**
+to check again at once.
