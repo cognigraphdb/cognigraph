@@ -37,7 +37,7 @@ describe("ci", () => {
       "bun run build",
     ]);
     expect(planned("ci")[0]?.[0]).toBe("ui");
-    expect(ci.at(-1)).toBe("python3 scripts/ui_browser.py");
+    expect(ci.at(-1)).toBe("bun scripts/ui_browser.ts");
   });
 
   test("includes every suite CI depends on", () => {

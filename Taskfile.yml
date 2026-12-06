@@ -21,8 +21,8 @@ tasks:
       - task: advisories
       - task: dependencies
       - task: scripts
-      - python3 scripts/check-server-modularity.py
-      - python3 scripts/check-editions.py
+      - bun scripts/check-server-modularity.ts
+      - bun scripts/check-editions.ts
       - python3 scripts/check-docs.py
       - python3 scripts/check-decision-index.py
       - python3 scripts/issue.py check
@@ -53,7 +53,7 @@ tasks:
   ui-browser:
     desc: Browser suite against both editions
     cmds:
-      - python3 scripts/ui_browser.py
+      - bun scripts/ui_browser.ts
 
   client:
     desc: TypeScript client checks, then its live tests against a fresh Community server
@@ -77,7 +77,7 @@ tasks:
   native:
     desc: Build and qualify both Native release editions in every storage mode
     cmds:
-      - python3 scripts/native_ci.py
+      - bun scripts/native_ci.ts
 
   helm:
     desc: Render and check the Helm chart for both editions
@@ -142,4 +142,4 @@ tasks:
   hooks:install:
     desc: Use the tracked pre-push hook in this checkout
     cmds:
-      - python3 scripts/install-hooks.py
+      - bun scripts/install-hooks.ts

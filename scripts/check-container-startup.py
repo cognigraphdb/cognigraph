@@ -15,9 +15,16 @@ import time
 from urllib.request import urlopen
 
 from docker_images import HELPER, http, output, pid1_status, ready, require, status_field
-from ui_browser import isolated_env
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def isolated_env():
+    # Same allowlist as scripts/ui_browser.ts, until this check is ported too.
+    return {key: os.environ[key] for key in (
+        'PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP',
+        'SYSTEMROOT', 'CI', 'PLAYWRIGHT_BROWSERS_PATH',
+    ) if key in os.environ}
 
 
 def console(base):
