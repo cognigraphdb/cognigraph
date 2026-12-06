@@ -21,6 +21,9 @@ use super::{
 // Graph-augmented search (semantic + multi-hop graph expansion)
 // ---------------------------------------------------------------------------
 
+/// Rank-fusion constant for a cache-assisted reorder.
+const RRF_K: f64 = 60.0;
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct GraphAugmentedRequest {
     // Query text is separately normalized; every other field belongs to the
@@ -277,13 +280,16 @@ pub(super) async fn graph_augmented_search(
         sb.total_cmp(&sa)
             .then_with(|| a["document_id"].as_str().cmp(&b["document_id"].as_str()))
     });
-    let mut results = merge_assisted_results(
-        &*state.backend,
-        fresh_results,
-        assisted_cache.as_ref(),
-        req.limit,
-    )
-    .await;
+    // A weak cache hit only reorders this answer (see `reorder_by_cache`);
+    // stale cached graph-fact metadata is ignored, since the live graph was
+    // just traversed.
+    let mut results: Vec<_> = fresh_results.into_iter().take(req.limit).collect();
+    if let Some((cache_hit, weight)) = assisted_cache.as_ref().filter(|(_, weight)| *weight > 0.0) {
+        results =
+            super::reorder_by_cache(results, &cache_hit.results, *weight, RRF_K, |rank, _| {
+                1.0 / (RRF_K + rank as f64 + 1.0)
+            });
+    }
     if !req.include_embedding {
         super::drop_row_embeddings(&mut results);
     }
@@ -374,76 +380,6 @@ fn merge_graph_hit(
             }));
         }
     }
-}
-
-/// Fuse a weak cached ranking with the newly computed semantic+graph ranking.
-/// Cached-only documents are re-fetched, and stale cached graph-fact metadata
-/// is deliberately ignored: the caller has just traversed the live graph.
-async fn merge_assisted_results(
-    backend: &dyn cognigraph_core::GraphBackend,
-    fresh: Vec<serde_json::Value>,
-    assisted: Option<&(CacheHit, f64)>,
-    limit: usize,
-) -> Vec<serde_json::Value> {
-    if limit == 0 {
-        return Vec::new();
-    }
-    let Some((cache_hit, weight)) = assisted.filter(|(_, weight)| *weight > 0.0) else {
-        return fresh.into_iter().take(limit).collect();
-    };
-
-    const RRF_K: f64 = 60.0;
-    let mut fused: HashMap<String, (f64, Option<serde_json::Value>)> = HashMap::new();
-    for (rank, row) in fresh.into_iter().enumerate() {
-        if let Some(id) = super::row_doc_id(&row).map(str::to_string) {
-            let score = 1.0 / (RRF_K + rank as f64 + 1.0);
-            fused.insert(id, (score, Some(row)));
-        }
-    }
-    for (rank, hit) in cache_hit.results.iter().enumerate() {
-        if let Some(id) = super::row_doc_id(&hit.document) {
-            let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
-            let score = (weight * rank_decay) / (RRF_K + rank as f64 + 1.0);
-            fused.entry(id.to_string()).or_insert((0.0, None)).0 += score;
-        }
-    }
-
-    let mut ranked: Vec<_> = fused.into_iter().collect();
-    // Best fused score first; equal scores in document-id order, so the
-    // answer does not depend on the map's iteration order.
-    ranked.sort_by(|a, b| {
-        b.1.0
-            .partial_cmp(&a.1.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.cmp(&b.0))
-    });
-
-    let mut results = Vec::with_capacity(limit.min(ranked.len()));
-    for (id, (score, fresh_row)) in ranked {
-        let mut row = if let Some(row) = fresh_row {
-            row
-        } else {
-            let document = if let Some((collection, key)) = id.split_once('/') {
-                backend.get_document(collection, key).await.ok().flatten()
-            } else {
-                None
-            };
-            let Some(document) = document else {
-                continue;
-            };
-            serde_json::json!({
-                "document_id": id,
-                "source": "cache-assisted",
-                "document": document,
-            })
-        };
-        row["score"] = serde_json::json!(score);
-        results.push(row);
-        if results.len() == limit {
-            break;
-        }
-    }
-    results
 }
 
 /// The ranked retrieval trace plus response warnings. Absent
@@ -553,3 +489,7 @@ mod seed_budget_tests;
 #[cfg(test)]
 #[path = "graph_tie_tests.rs"]
 mod tie_tests;
+
+#[cfg(test)]
+#[path = "graph_assist_tests.rs"]
+mod assist_tests;

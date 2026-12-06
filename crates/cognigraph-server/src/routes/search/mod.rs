@@ -49,6 +49,46 @@ fn row_doc_id(row: &serde_json::Value) -> Option<&str> {
         .or_else(|| row.pointer("/document/_id").and_then(|v| v.as_str()))
 }
 
+/// How a weak cache hit reorders a fresh answer, on the semantic, hybrid
+/// and graph-augmented routes. The cached list was built for another query,
+/// so it never adds a row and never changes `score`. Each fresh row gets
+/// `fused_score`: `fresh_term(rank, row)` plus, when the cached list also
+/// holds the document at rank `r`, `weight / (1 + 0.15 r) / (rrf_k + r + 1)`
+/// (top cached documents keep about full weight, rank 10 about 40%). Rows
+/// are sorted by it, equal values keeping the fresh order.
+fn reorder_by_cache(
+    rows: Vec<serde_json::Value>,
+    cached: &[cognigraph_core::SearchHit],
+    weight: f64,
+    rrf_k: f64,
+    fresh_term: impl Fn(usize, &serde_json::Value) -> f64,
+) -> Vec<serde_json::Value> {
+    let mut cached_terms: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+    for (rank, hit) in cached.iter().enumerate() {
+        if let Some(doc_id) = row_doc_id(&hit.document).filter(|id| !id.is_empty()) {
+            let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
+            *cached_terms.entry(doc_id).or_insert(0.0) +=
+                (weight * rank_decay) / (rrf_k + rank as f64 + 1.0);
+        }
+    }
+    let mut fused: Vec<(f64, serde_json::Value)> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(rank, mut row)| {
+            let cached = row_doc_id(&row)
+                .and_then(|id| cached_terms.get(id))
+                .copied()
+                .unwrap_or(0.0);
+            let score = fresh_term(rank, &row) + cached;
+            row["fused_score"] = serde_json::json!(score);
+            (score, row)
+        })
+        .collect();
+    // Stable: equal fused values keep the fresh order.
+    fused.sort_by(|a, b| b.0.total_cmp(&a.0));
+    fused.into_iter().map(|(_, row)| row).collect()
+}
+
 /// Search rows leave out each document's stored vector (its top-level
 /// `embedding` field) unless the request sets `include_embedding`: the
 /// vector is usually most of a document's size and rarely what a search

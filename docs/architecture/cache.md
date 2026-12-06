@@ -38,7 +38,7 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
    stale results. Direct storage writes outside the server require explicit
    clearing.
 
-### Cache-Assisted Retrieval (Semantic Search)
+### Cache-Assisted Retrieval (Semantic, Hybrid and Graph-Augmented Search)
 
 ```
 Query → Embed → Check Cache → Best Match Found?
@@ -47,33 +47,41 @@ Query → Embed → Check Cache → Best Match Found?
                     │                               │
               sim >= 0.97?                    weight = cubic(sim)
                     │                               │
-                   YES                    Run fresh vector search
+                   YES                     Run the fresh search
                     │                     (threshold, limit applied)
             Return cached                           │
-            results directly            Reorder fresh rows by fused rank:
-                                        1/(60 + rank + 1) for the fresh rank
+            results directly            Reorder the fresh rows by
+                                        fused_score = fresh term
                                         + weight × cached term if the cached
                                           list also holds the document
                                                     │
                                      Return and store the reordered rows
 ```
 
-The cache never adds a document to a semantic response. The cached list was
-built for a different query, so a document only it holds has not been compared
-with this query or its threshold. An assisted response therefore holds exactly
-the fresh hits: every row meets `threshold`, and the count never exceeds what
-the fresh search found, whatever `limit` is.
+The cache never adds a document to a response. The cached list was built for
+a different query, so a document only it holds was not found by this query's
+search: not compared with its threshold, not matched by its text, not reached
+through the graph. An assisted response therefore holds exactly the rows the
+fresh search returned within `limit`; the cache only changes their order.
 
-`score` is the cosine similarity on every path (fresh, assisted and cached).
+`score` keeps its route's meaning on every path (fresh, assisted and cached):
+
+| Route | `score` | Fresh term in `fused_score` |
+|---|---|---|
+| Semantic | cosine similarity | `1 / (60 + rank + 1)` |
+| Graph-augmented | cosine for a seed, decayed path score for a graph hit | `1 / (60 + rank + 1)` |
+| Hybrid | fused rank value of the text, vector and side-view legs | the row's `score` |
+
 Assisted rows add `fused_score`, the value they are sorted by, and the
 response carries `"cached": "assisted"`, `cache_similarity` and
 `cache_weight`. The cached term for a document at cached rank `r` is
-`weight / (1 + 0.15 r) / (60 + r + 1)`, so top cached documents keep about
-full weight and rank 10 about 40%. Equal fused values keep the fresh order.
+`weight / (1 + 0.15 r) / (k + r + 1)`, with `k` = 60 (hybrid: the request's
+`rrf_k`), so top cached documents keep about full weight and rank 10 about
+40%. Equal fused values keep the fresh order. Graph-augmented search ignores
+the graph facts stored with a weak hit; it has just traversed the live graph.
 
 The reordered rows are what the cache stores for the new query, so an exact or
-strong hit, or a later assist, serves only rows that met the rule for the
-query that produced them. This section covers semantic search only; hybrid
-and graph-augmented scores are fused rank or decayed values on every path.
+strong hit, or a later assist, serves only rows that the search for the query
+that produced them found.
 
 ---
