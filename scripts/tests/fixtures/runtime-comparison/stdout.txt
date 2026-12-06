@@ -1,0 +1,36 @@
+round 1/4 cognigraph:a: done
+round 1/4 example.org/cognigraph:b: done
+round 2/4 cognigraph:a: done
+round 2/4 example.org/cognigraph:b: done
+round 3/4 cognigraph:a: done
+round 3/4 example.org/cognigraph:b: done
+round 4/4 cognigraph:a: done
+round 4/4 example.org/cognigraph:b: done
+
+cognigraph:a (0123456789ab)
+  write_wall_s           median     1.317   range 1.100 to 1.500
+  write_cpu_s            median     2.375   range 2.000 to 3.000
+  point_read_wall_s      median     0.575   range 0.500 to 0.750
+  point_read_cpu_s       median     0.188   range 0.000 to 0.500
+  cgql_wall_s            median     3.050   range 2.999 to 3.250
+  cgql_cpu_s             median     1.250   range 1.000 to 2.000
+  text_search_wall_s     median    10.025   range 9.900 to 10.100
+  text_search_cpu_s      median     0.135   range 0.100 to 0.200
+  lua_wall_s             median     7.639   range 7.000 to 8.000
+  lua_cpu_s              median     0.305   range 0.290 to 0.350
+  rss_mib                median   120.250   range 119.750 to 121.000
+  peak_rss_mib           median   140.125   range 139.500 to 141.000
+
+example.org/cognigraph:b (fedcba987654)
+  write_wall_s           median     0.001   range 0.000 to 0.001
+  write_cpu_s            median     0.000   range 0.000 to 0.000
+  point_read_wall_s      median 123456.788   range 123456.786 to 123456.789
+  point_read_cpu_s       median     4.000   range 2.500 to 5.500
+  cgql_wall_s            median     0.000   range 0.000 to 0.000
+  cgql_cpu_s             median     0.000   range 0.000 to 0.000
+  text_search_wall_s     median     1.000   range 1.000 to 1.000
+  text_search_cpu_s      median     1.000   range 1.000 to 1.000
+  lua_wall_s             median     2.000   range 2.000 to 2.000
+  lua_cpu_s              median     2.000   range 2.000 to 2.000
+  rss_mib                median    64.000   range 64.000 to 64.000
+  peak_rss_mib           median    65.500   range 64.000 to 67.000

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.129 - 2026-12-06
+
+- The runtime build comparison harness is now a Bun script: `bun docs/verification/harnesses/runtime-build-comparison.ts --rounds 5 --output OUT IMAGE [IMAGE ...]` sends each image the same requests as before, byte for byte, and writes the report in the same form.
+
 ## v2.7.128 - 2026-12-06
 
 - The embedding recall benchmark is now a Bun script: `bun docs/verification/harnesses/embedding-recall-benchmark.ts` runs the same `select`, `brief`, `sideviews`, `run`, `report` and `preflight` steps, and `report` writes the published report byte for byte from the same results.

@@ -20,9 +20,10 @@ stores. They need nothing outside this repository.
   runs the benchmark path against a local fake embedder, and
   `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT`
   checks the side-view measurement path without a model.
-- [Runtime build comparison harness](harnesses/runtime-build-comparison.py)
+- [Runtime build comparison harness](harnesses/runtime-build-comparison.ts)
   drives the same work at two or more container images and reports the server's
   own CPU and memory; it is run by hand, not by CI
-  ([2026-12-04 result](../research/benchmarks/runtime-build-comparison-2026-12-04.md)).
+  ([2026-12-04 result](../research/benchmarks/runtime-build-comparison-2026-12-04.md)):
+  `bun docs/verification/harnesses/runtime-build-comparison.ts --rounds 5 --output target/runtime-comparison.json IMAGE [IMAGE ...]`.
 
 Write captures from a run to an ignored scratch path, not into the repository.
