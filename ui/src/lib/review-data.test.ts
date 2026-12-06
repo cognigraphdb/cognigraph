@@ -118,14 +118,18 @@ describe("complete space catalogs", () => {
   test("cancellation stops continuation and passes the signal to the request", async () => {
     const controller = new AbortController();
     let calls = 0;
+    let received: AbortSignal | null | undefined;
     serve((_url, init) => {
-      expect(init?.signal).toBe(controller.signal);
+      received = init?.signal;
+      expect(received?.aborted).toBe(false);
       calls += 1;
       controller.abort();
       return { results: Array.from({ length: 100 }, (_, i) => ({ _key: `s-${i}` })) };
     });
     await expect(loadSpaceTypes(api, controller.signal)).rejects.toThrow();
     expect(calls).toBe(1);
+    // The request carries the caller's cancellation (with the client timeout).
+    expect(received?.aborted).toBe(true);
   });
 });
 

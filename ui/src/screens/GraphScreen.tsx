@@ -67,16 +67,20 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
   const loadTraversal = useCallback(
     (vertexId: string, merge = false) =>
       runResult(
-        async () => {
-          const response = await api.post("/graph/traverse", {
-            start_vertex: vertexId,
-            edge_collection: edgeCollection,
-            direction,
-            min_depth: 1,
-            max_depth: depth,
-            min_confidence: minConfidence,
-            path_decay: 0.8,
-          });
+        async (signal) => {
+          const response = await api.post(
+            "/graph/traverse",
+            {
+              start_vertex: vertexId,
+              edge_collection: edgeCollection,
+              direction,
+              min_depth: 1,
+              max_depth: depth,
+              min_confidence: minConfidence,
+              path_decay: 0.8,
+            },
+            { signal },
+          );
           // Within the node budget, and placed once: an expansion keeps the
           // nodes already shown where they are and places only new ones.
           const current = merge ? graph : undefined;

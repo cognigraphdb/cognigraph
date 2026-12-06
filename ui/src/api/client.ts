@@ -11,13 +11,34 @@ export class ApiError extends Error {
   }
 }
 
+/** How long the console waits for any answer. The server ends a request at
+ * its own timeout (30 s by default) first; this bounds a server that accepts
+ * the connection and never answers. */
+export const REQUEST_TIMEOUT_MS = 300_000;
+
+export class RequestTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`No answer from the server within ${Math.round(timeoutMs / 1000)} s`);
+    this.name = "RequestTimeoutError";
+  }
+}
+
+/** A caller's signal declares the request safe to abort: pass one only for
+ * reads. Reads are aborted when it fires or at the timeout. */
+export type RequestOptions = { signal?: AbortSignal };
+
 export class CogniGraphApi {
   /// Called when a request made WITH a bearer token gets a 401 — the session
   /// expired or was revoked. Lets the app shell drop back to the login
   /// screen instead of leaving the user clicking into errors.
   onUnauthorized?: () => void;
 
-  constructor(private readonly config: ApiConfig) {}
+  constructor(
+    private readonly config: ApiConfig,
+    private readonly timeoutMs = REQUEST_TIMEOUT_MS,
+    // A snapshot export streams the whole store.
+    private readonly downloadTimeoutMs = timeoutMs * 6,
+  ) {}
 
   // Application endpoints live under `/api` (the UI owns `/`). Feature code
   // calls `get("/documents")` etc.; the `/api` prefix is applied here, once.
@@ -26,31 +47,60 @@ export class CogniGraphApi {
     return this.fetchAt<T>(`/api${path}`, init);
   }
 
-  private async fetchAt<T>(path: string, init: RequestInit = {}, exact = false): Promise<T> {
-    const response = await this.send(path, init);
-    const text = await response.text();
-    const payload = text ? safeJson(text, exact) : undefined;
-    if (!response.ok) this.fail(response, payload);
-    return payload as T;
+  private fetchAt<T>(path: string, init: RequestInit = {}, exact = false): Promise<T> {
+    return this.send(path, init, this.timeoutMs, async (response) => {
+      const text = await response.text();
+      const payload = text ? safeJson(text, exact) : undefined;
+      if (!response.ok) this.fail(response, payload);
+      return payload as T;
+    });
   }
 
   // The response body exactly as served, never parsed. A JSON parse turns
   // integers past 2^53 into nearby doubles and `1.0` into `1`, so anything
   // saved for a later restore (the snapshot export) must not go through it.
-  async download(path: string): Promise<Blob> {
-    const response = await this.send(`/api${path}`);
-    if (!response.ok) {
-      const text = await response.text();
-      this.fail(response, text ? safeJson(text) : undefined);
-    }
-    return response.blob();
+  download(path: string): Promise<Blob> {
+    return this.send(`/api${path}`, {}, this.downloadTimeoutMs, async (response) => {
+      if (!response.ok) {
+        const text = await response.text();
+        this.fail(response, text ? safeJson(text) : undefined);
+      }
+      return response.blob();
+    });
   }
 
-  private send(path: string, init: RequestInit = {}): Promise<Response> {
+  // One exchange, from the request to the end of `read`, bounded by
+  // `timeoutMs`. A GET, or a request whose caller passed a signal, is aborted
+  // by that signal or at the timeout. Any other request may write, so it is
+  // never aborted: past the timeout the caller gets the error and the request
+  // is left to finish or to meet the server's own timeout.
+  private async send<T>(
+    path: string,
+    init: RequestInit,
+    timeoutMs: number,
+    read: (response: Response) => Promise<T>,
+  ): Promise<T> {
     const headers = new Headers(init.headers);
     if (init.body) headers.set("Content-Type", "application/json");
     if (this.config.token) headers.set("Authorization", `Bearer ${this.config.token}`);
-    return fetch(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, { ...init, headers });
+    const url = `${this.config.baseUrl.replace(/\/$/, "")}${path}`;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const abortable = (init.method ?? "GET").toUpperCase() === "GET" || init.signal != null;
+    if (abortable) {
+      const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      try {
+        return await read(await fetch(url, { ...init, headers, signal }));
+      } catch (error) {
+        if (timeout.aborted && !init.signal?.aborted) throw new RequestTimeoutError(timeoutMs);
+        throw error;
+      }
+    }
+    const exchange = fetch(url, { ...init, headers }).then(read);
+    return new Promise<T>((resolve, reject) => {
+      const expire = () => reject(new RequestTimeoutError(timeoutMs));
+      timeout.addEventListener("abort", expire, { once: true });
+      exchange.then(resolve, reject).finally(() => timeout.removeEventListener("abort", expire));
+    });
   }
 
   private fail(response: Response, payload: unknown): never {
@@ -61,12 +111,16 @@ export class CogniGraphApi {
     throw new ApiError(detail || `Request failed with ${response.status}`, response.status);
   }
 
-  get<T>(path: string) {
-    return this.request<T>(path);
+  get<T>(path: string, options: RequestOptions = {}) {
+    return this.request<T>(path, options);
   }
 
-  post<T>(path: string, body?: unknown) {
-    return this.request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+  post<T>(path: string, body?: unknown, options: RequestOptions = {}) {
+    return this.request<T>(path, {
+      ...options,
+      method: "POST",
+      body: body ? JSON.stringify(body) : undefined,
+    });
   }
 
   patch<T>(path: string, body: unknown) {
@@ -77,12 +131,16 @@ export class CogniGraphApi {
   // integer past 2^53 or a float such as `1.0` keeps the server's text, and
   // sending it back writes that text. Only for document content shown or
   // edited as JSON; other reads keep plain numbers for arithmetic.
-  getExact<T>(path: string) {
-    return this.fetchAt<T>(`/api${path}`, {}, true);
+  getExact<T>(path: string, options: RequestOptions = {}) {
+    return this.fetchAt<T>(`/api${path}`, options, true);
   }
 
-  postExact<T>(path: string, body: unknown) {
-    return this.fetchAt<T>(`/api${path}`, { method: "POST", body: JSON.stringify(body) }, true);
+  postExact<T>(path: string, body: unknown, options: RequestOptions = {}) {
+    return this.fetchAt<T>(
+      `/api${path}`,
+      { ...options, method: "POST", body: JSON.stringify(body) },
+      true,
+    );
   }
 
   patchExact<T>(path: string, body: unknown) {
@@ -119,17 +177,16 @@ export class CogniGraphApi {
 
   // Prometheus exposition text from the root `/metrics` (not `/api`, not
   // JSON). Auth headers ride along harmlessly when present.
-  async metricsText(): Promise<string> {
-    const headers = new Headers();
-    if (this.config.token) headers.set("Authorization", `Bearer ${this.config.token}`);
-    const response = await fetch(`${this.config.baseUrl.replace(/\/$/, "")}/metrics`, { headers });
-    if (!response.ok) {
-      throw new ApiError(
-        response.statusText || `Metrics failed with ${response.status}`,
-        response.status,
-      );
-    }
-    return response.text();
+  metricsText(): Promise<string> {
+    return this.send("/metrics", {}, this.timeoutMs, async (response) => {
+      if (!response.ok) {
+        throw new ApiError(
+          response.statusText || `Metrics failed with ${response.status}`,
+          response.status,
+        );
+      }
+      return response.text();
+    });
   }
 
   async health(): Promise<HealthSnapshot> {

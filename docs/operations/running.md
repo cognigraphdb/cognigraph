@@ -262,3 +262,14 @@ limit, and states how many nodes and edges it left out; the JSON view still
 has the full response. Nodes are placed on rings around the start vertex,
 and an expansion places only its new nodes, fanned out from the expanded
 node, so nodes already shown stay where they are.
+
+A running CGQL query shows **Cancel**. Cancel, a newer run, or leaving the
+Query, search or Graph screen drops that read's request, and the server
+stops the query instead of holding one of its CGQL slots until the query
+ends. The editor's background validation (an `EXPLAIN` of the query after
+each pause in typing) likewise drops the previous check. Requests that may
+write, including Lua scripts, are never dropped by the console. Every
+console request gives up after 300 seconds (a snapshot export after 30
+minutes) and reports that no answer came; the server's own request timeout
+(`COGNIGRAPH_REQUEST_TIMEOUT_SECS`) normally ends a request first. A write
+that reports this may still have been applied.

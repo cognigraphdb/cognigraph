@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.160 - 2026-12-06
+
+- Console: a running query can be cancelled, and leaving the query, search
+  or graph screen ends the read it started, so the server stops it instead
+  of holding a query slot. Writes are never cut short. Every request now
+  gives up after a bound and says that no answer came.
+
 ## v2.7.159 - 2026-12-06
 
 - CLI (Enterprise): `neuron show` matches triggers on the server and shows
