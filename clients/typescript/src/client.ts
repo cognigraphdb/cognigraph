@@ -16,6 +16,7 @@ import type {
   IndexDefinition,
   IndexDescription,
   ListOptions,
+  LoginOptions,
   LoginResult,
   StoredDocument,
 } from "./types.js";
@@ -79,8 +80,11 @@ export class CogniGraph {
   }
 
   /** Exchange credentials for a short-lived JWT. The client itself is unchanged. */
-  async login(username: string, password: string, options?: CallOptions): Promise<LoginResult> {
-    const body = (await this.call("POST", "/api/auth/login", { username, password }, options)) as {
+  async login(username: string, password: string, options?: LoginOptions): Promise<LoginResult> {
+    const { tenant, ...call } = options ?? {};
+    const credentials =
+      tenant === undefined ? { username, password } : { username, password, tenant };
+    const body = (await this.call("POST", "/api/auth/login", credentials, call)) as {
       token: string;
       expires_in: number;
     };

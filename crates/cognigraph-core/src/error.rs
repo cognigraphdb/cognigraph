@@ -53,6 +53,14 @@ pub enum CogniGraphError {
     #[error("Authentication error: {0}")]
     AuthError(String),
 
+    /// The password opens accounts of this name in more than one tenant and
+    /// the caller named none. Given only to a caller holding the password;
+    /// answered 401 with its own code so a client can ask for the tenant.
+    #[error(
+        "Authentication error: these credentials open accounts in more than one tenant; sign in with `tenant`"
+    )]
+    TenantRequired,
+
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
@@ -178,6 +186,7 @@ impl Clone for CogniGraphError {
             Self::EnterpriseFeatureRequired(m) => Self::EnterpriseFeatureRequired(m.clone()),
             Self::EmbeddingError(m) => Self::EmbeddingError(m.clone()),
             Self::ProviderUnavailable { provider } => Self::ProviderUnavailable { provider },
+            Self::TenantRequired => Self::TenantRequired,
             Self::ProviderNotConfigured { provider, setting } => {
                 Self::ProviderNotConfigured { provider, setting }
             }

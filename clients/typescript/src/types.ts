@@ -70,3 +70,12 @@ export interface CallOptions {
   /** Mark a raw `request()` as safe to retry under the client's retry policy. */
   idempotent?: boolean;
 }
+
+export interface LoginOptions extends CallOptions {
+  /**
+   * The tenant whose account to sign in to. Needed when the password opens
+   * accounts of this name in more than one tenant: without it the server
+   * answers 401 with `code: "tenant_required"`.
+   */
+  tenant?: string;
+}

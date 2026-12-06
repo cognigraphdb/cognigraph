@@ -44,6 +44,17 @@ export function isolatedEnv(source: Record<string, string | undefined> = process
   return env;
 }
 
+/**
+ * Where the server keeps its data. Community has one store file. Enterprise
+ * keeps a store per tenant under a data directory, as a multi-tenant
+ * deployment does, so tests can create a tenant and sign in to it.
+ */
+export function storeEnv(edition: string, work: string): Record<string, string> {
+  return edition === "enterprise"
+    ? { COGNIGRAPH_DATA_DIR: join(work, "tenants") }
+    : { COGNIGRAPH_NATIVE_PATH: join(work, "store.redb") };
+}
+
 const token = (bytes: number) => randomBytes(bytes).toString("base64url");
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -109,7 +120,7 @@ async function runEdition(edition: string, dist: string) {
       ...isolatedEnv(),
       COGNIGRAPH_HOST: "127.0.0.1",
       COGNIGRAPH_PORT: String(port),
-      COGNIGRAPH_NATIVE_PATH: join(work, "store.redb"),
+      ...storeEnv(edition, work),
       COGNIGRAPH_UI_DIST: dist,
       COGNIGRAPH_AUTH_ENABLED: "true",
       COGNIGRAPH_ADMIN_PASSWORD: password,

@@ -23,6 +23,7 @@ fn every_variant() -> Vec<CogniGraphError> {
             message: "row budget".into(),
         },
         CogniGraphError::AuthError("a".into()),
+        CogniGraphError::TenantRequired,
         CogniGraphError::Forbidden("f".into()),
         CogniGraphError::EnterpriseFeatureRequired("e".into()),
         CogniGraphError::EmbeddingError("e".into()),

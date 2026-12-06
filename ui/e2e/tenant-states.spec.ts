@@ -1,11 +1,11 @@
 import type { Page, Route } from "@playwright/test";
 import { edition, expect, login, test } from "./fixtures.ts";
 
-// The browser suite's server keeps one store, and in that mode the server
-// refuses every tenant but the default one. These tests therefore answer the
-// tenant routes themselves, with the shapes a multi-tenant server sends: a
-// record carrying the deletion mark, the lifecycle calls, and the 409 for
-// store files already on disk. Sign-in and the console are the real server.
+// These tests answer the tenant routes themselves, with the shapes the
+// multi-tenant server sends, to reach states a test cannot produce on demand:
+// a record carrying the deletion mark of a deletion that did not finish, the
+// lifecycle calls, and the 409 for store files already on disk. Sign-in and
+// the console are the real server.
 
 const hostSecret = process.env.CG_UI_TEST_HOST_PASSWORD;
 

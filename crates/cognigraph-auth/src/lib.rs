@@ -927,11 +927,7 @@ impl AuthProvider {
         let doc = match opened.len() {
             0 => return Err(unreadable.unwrap_or_else(|| auth_err("invalid credentials"))),
             1 => opened.remove(0),
-            _ => {
-                return Err(auth_err(
-                    "these credentials open accounts in more than one tenant; sign in with `tenant`",
-                ));
-            }
+            _ => return Err(CogniGraphError::TenantRequired),
         };
         let user = user_from_doc(&doc).ok_or_else(|| auth_err("user record is corrupt"))?;
         Ok((user, session_epoch(&doc)))

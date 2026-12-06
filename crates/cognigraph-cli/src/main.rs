@@ -953,12 +953,21 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         Command::CacheStats => Ok(Some(api.get("/cache/stats")?)),
         Command::CacheClear => Ok(Some(api.post("/cache/clear", &json!({}))?)),
-        Command::Login { username } => {
+        Command::Login { username, tenant } => {
             let password = read_password()?;
-            Ok(Some(api.post(
-                "/auth/login",
-                &json!({ "username": username, "password": password }),
-            )?))
+            let mut body = json!({ "username": username, "password": password });
+            if let Some(tenant) = tenant {
+                body["tenant"] = json!(tenant);
+            }
+            let session = api.post("/auth/login", &body).map_err(|error| {
+                // The server asks for the tenant by its field name.
+                if error.contains("sign in with `tenant`") {
+                    format!("{error}; repeat with --tenant NAME")
+                } else {
+                    error
+                }
+            })?;
+            Ok(Some(session))
         }
         #[cfg(not(feature = "enterprise"))]
         _ => Err("enterprise_feature_required: use the Enterprise CLI build".into()),

@@ -201,7 +201,13 @@ export function App() {
   }
 
   if (gate === "login") {
-    return <LoginScreen defaultBaseUrl={config.baseUrl} onAuthenticated={onAuthenticated} />;
+    return (
+      <LoginScreen
+        defaultBaseUrl={config.baseUrl}
+        edition={health.edition}
+        onAuthenticated={onAuthenticated}
+      />
+    );
   }
 
   if (!access) return null;

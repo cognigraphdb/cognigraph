@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isolatedEnv, plan } from "../ui_browser";
+import { isolatedEnv, plan, storeEnv } from "../ui_browser";
 
 describe("ui_browser", () => {
   test("the server and browser environment excludes user configuration", () => {
@@ -20,6 +20,13 @@ describe("ui_browser", () => {
         NODE_OPTIONS: "--require=/must/not/load",
       }),
     ).toEqual({ PATH: "/synthetic/bin", HOME: "/synthetic/home" });
+  });
+
+  test("Community keeps one store file; Enterprise keeps a store per tenant so sign-in can reach two tenants", () => {
+    expect(storeEnv("community", "/work")).toEqual({
+      COGNIGRAPH_NATIVE_PATH: "/work/store.redb",
+    });
+    expect(storeEnv("enterprise", "/work")).toEqual({ COGNIGRAPH_DATA_DIR: "/work/tenants" });
   });
 
   test("a missing production candidate fails before building or starting a server", () => {

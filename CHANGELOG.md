@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.184 - 2026-12-07
+
+- Sign-in: when one name and password open accounts in more than one tenant,
+  the console, `cognigraph login --tenant` and the TypeScript client's
+  `login(…, { tenant })` can name the tenant; the server's answer asking for
+  it carries the code `tenant_required`.
+
 ## v2.7.183 - 2026-12-07
 
 - Enterprise: a panic while a job, promotion or governance lock is held no

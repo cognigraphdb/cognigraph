@@ -28,6 +28,7 @@ export type {
   IndexDefinition,
   IndexDescription,
   ListOptions,
+  LoginOptions,
   LoginResult,
   StoredDocument,
 } from "./types.js";

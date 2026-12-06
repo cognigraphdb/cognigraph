@@ -523,7 +523,7 @@ trust boundary.
 ### Sessions (unauthenticated; requires `COGNIGRAPH_AUTH_ENABLED` + `COGNIGRAPH_JWT_SECRET`)
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access |
+| POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access. When the password opens accounts of that name in more than one tenant and no `tenant` is sent, 401 with code `tenant_required` |
 | POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password`); ends the caller's sessions, keeps API tokens |
 | DELETE | `/api/auth/sessions` | End every session issued to the caller so far; API tokens are not affected |
 
