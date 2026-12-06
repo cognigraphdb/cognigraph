@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.182 - 2026-12-07
+
+- Tests: the ticket tool's dated-record test no longer fails in the hours
+  when the local date and the UTC date differ.
+
 ## v2.7.181 - 2026-12-07
 
 - Lua: script errors locate the script as `script:LINE` instead of naming a
