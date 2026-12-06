@@ -428,9 +428,11 @@ already-accepted set so conflicting states cannot be assembled stepwise:
 ```sh
 cognigraph neuron pending acme_supply     # the review queue, digested
 cognigraph neuron show hint-nimbus-datacloud-1
-# → the neuron PLUS every chunk its triggers match (verbatim text), and
-#   any trigger matching no chunk at all — a dead trigger to question
-#   before accepting. No second tool needed to see what you approve.
+# → the neuron PLUS, per trigger, the number of chunks it matches
+#   (case-insensitive) and the verbatim text of the first three, and any
+#   trigger matching no chunk at all — a dead trigger to question before
+#   accepting. The server does the matching, so a large space does not
+#   make the answer larger. No second tool needed to see what you approve.
 cognigraph neuron accept hint-nimbus-datacloud-1 --note "verified against p.3"
 cognigraph neuron reject some-other-key              # POST /api/neurons/{key}/reject
 ```

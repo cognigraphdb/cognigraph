@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.159 - 2026-12-06
+
+- CLI (Enterprise): `neuron show` matches triggers on the server and shows
+  three example chunks and a count per trigger, so its output no longer
+  grows with the number of chunks in the space.
+
 ## v2.7.158 - 2026-12-06
 
 - Enterprise: every string in a signed governance statement must already be
