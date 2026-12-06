@@ -106,17 +106,28 @@ impl NativeBackend {
     ) -> Result<Vec<SearchHit>> {
         let store = self.require_store()?;
         let version = store.collection_revision(collection_name)?.to_string();
+        #[cfg(test)]
+        self.pause_paged_test(super::paged_tests::PausePoint::TextRevision);
         let cache_key =
             crate::text_index::index_identity(Some(store.database_id()), collection_name, fields);
         let db_path = self.db_path.as_ref().expect("paged backend has a path");
         let dir = crate::derivative::derivative_path(db_path, &cache_key, "tantivy");
-        let index = self.current_text_index(&cache_key, &version, fields, Some(&dir), || {
-            let docs: BTreeMap<String, Value> = store
-                .scan_collection(collection_name)?
-                .into_iter()
-                .collect();
-            TextIndex::build(&docs, fields, &version, Some(&dir), &cache_key)
-        })?;
+        // The revision read above may predate a write whose index another
+        // search has since built; inside the build gate the revision is read
+        // again, and a build stamps its index with the revision of the
+        // snapshot it scanned, so the stamp never names older data.
+        let index = self.current_text_index(
+            &cache_key,
+            &version,
+            fields,
+            Some(&dir),
+            || Ok(store.collection_revision(collection_name)?.to_string()),
+            || {
+                let (revision, docs) = store.scan_collection_at_revision(collection_name)?;
+                let docs: BTreeMap<String, Value> = docs.into_iter().collect();
+                TextIndex::build(&docs, fields, &revision.to_string(), Some(&dir), &cache_key)
+            },
+        )?;
         Ok(index
             .search(query, limit)?
             .into_iter()

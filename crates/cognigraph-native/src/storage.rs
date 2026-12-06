@@ -118,6 +118,45 @@ fn collection_revision_key(collection: &str) -> String {
     format!("{COLLECTION_REVISION_PREFIX}{SEP}{collection}")
 }
 
+/// The collection's revision as `txn` sees it, or the store-wide revision
+/// for a collection the store does not hold.
+fn revision_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Uuid> {
+    let identity = txn.open_table(IDENTITY).map_err(store_err)?;
+    let value = match identity
+        .get(collection_revision_key(collection).as_str())
+        .map_err(store_err)?
+    {
+        Some(value) => value.value().to_string(),
+        None => identity
+            .get("data_revision")
+            .map_err(store_err)?
+            .ok_or_else(|| store_err("missing data_revision"))?
+            .value()
+            .to_string(),
+    };
+    Uuid::parse_str(&value).map_err(store_err)
+}
+
+/// The collection's documents (key order) as `txn` sees them.
+fn scan_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Vec<(String, Value)>> {
+    let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
+    let start = format!("{collection}{SEP}");
+    let end = format!("{collection}\u{1}");
+    table
+        .range(start.as_str()..end.as_str())
+        .map_err(store_err)?
+        .map(|entry| {
+            let (key, value) = entry.map_err(store_err)?;
+            let doc_key = key
+                .value()
+                .split_once(SEP)
+                .map(|(_, k)| k.to_string())
+                .unwrap_or_default();
+            Ok((doc_key, parse_stored(key.value(), value.value())?))
+        })
+        .collect()
+}
+
 pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("native storage: {e}"))
 }
@@ -330,20 +369,18 @@ impl RedbStore {
     /// for a collection the store does not hold.
     pub(crate) fn collection_revision(&self, collection: &str) -> Result<Uuid> {
         let txn = self.db.begin_read().map_err(store_err)?;
-        let identity = txn.open_table(IDENTITY).map_err(store_err)?;
-        let value = match identity
-            .get(collection_revision_key(collection).as_str())
-            .map_err(store_err)?
-        {
-            Some(value) => value.value().to_string(),
-            None => identity
-                .get("data_revision")
-                .map_err(store_err)?
-                .ok_or_else(|| store_err("missing data_revision"))?
-                .value()
-                .to_string(),
-        };
-        Uuid::parse_str(&value).map_err(store_err)
+        revision_in(&txn, collection)
+    }
+
+    /// Every document of `collection` (key order) with the collection's
+    /// revision, both read from one snapshot, so an index built from the
+    /// documents can be stamped with the revision of exactly that data.
+    pub(crate) fn scan_collection_at_revision(
+        &self,
+        collection: &str,
+    ) -> Result<(Uuid, Vec<(String, Value)>)> {
+        let txn = self.db.begin_read().map_err(store_err)?;
+        Ok((revision_in(&txn, collection)?, scan_in(&txn, collection)?))
     }
 
     /// Cheap readiness probe for the durable native store.
@@ -567,22 +604,7 @@ impl RedbStore {
     /// Iterate one collection's documents (key order) from the truth store.
     pub(crate) fn scan_collection(&self, collection: &str) -> Result<Vec<(String, Value)>> {
         let txn = self.db.begin_read().map_err(store_err)?;
-        let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
-        let start = format!("{collection}{SEP}");
-        let end = format!("{collection}\u{1}");
-        table
-            .range(start.as_str()..end.as_str())
-            .map_err(store_err)?
-            .map(|entry| {
-                let (key, value) = entry.map_err(store_err)?;
-                let doc_key = key
-                    .value()
-                    .split_once(SEP)
-                    .map(|(_, k)| k.to_string())
-                    .unwrap_or_default();
-                Ok((doc_key, parse_stored(key.value(), value.value())?))
-            })
-            .collect()
+        scan_in(&txn, collection)
     }
 
     /// Apply a batch of mutations in one committed transaction.
