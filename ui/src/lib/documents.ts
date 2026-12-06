@@ -1,4 +1,5 @@
 import type { GraphDocument } from "../types.ts";
+import { isExactNumber } from "./exact-json.ts";
 
 export interface DocumentFilters {
   search: string;
@@ -40,8 +41,10 @@ export function documentDisplayJson(document: GraphDocument): string {
   );
 }
 
-function isVector(value: unknown): value is number[] {
+function isVector(value: unknown): value is unknown[] {
   return (
-    Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "number")
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item) => typeof item === "number" || isExactNumber(item))
   );
 }

@@ -1,4 +1,5 @@
 import type { GraphDocument, JsonObject } from "../types.ts";
+import { parseExactJson } from "./exact-json.ts";
 
 export interface DocumentEdit {
   key: string;
@@ -8,9 +9,11 @@ export interface DocumentEdit {
 const readOnly = new Set(["_id", "_key", "_rev", "created_at", "updated_at"]);
 
 /** Send only changed top-level fields. PATCH preserves fields absent from reads
- * (including Native sidecar vectors). Never reconstruct a write from labels. */
+ * (including Native sidecar vectors). Never reconstruct a write from labels.
+ * The draft is parsed with exact numbers, so a changed field is sent with
+ * every number in it written as the draft (and the stored document) wrote it. */
 export function editedDocument(document: GraphDocument, draft: string): DocumentEdit {
-  const parsed: unknown = JSON.parse(draft);
+  const parsed: unknown = parseExactJson(draft);
   if (!isObject(parsed)) throw new Error("The document must be a JSON object.");
   const original = document.raw;
   for (const key of readOnly) {

@@ -1,7 +1,8 @@
 import type { GraphDocument, JsonObject } from "../types.ts";
+import { cloneExact, exactText, isExactNumber } from "./exact-json.ts";
 
 export function normalizeDocument(value: JsonObject, collection = "documents"): GraphDocument {
-  const key = String(value._key ?? crypto.randomUUID());
+  const key = exactText(value._key ?? crypto.randomUUID());
   // A stored vector IS the embedding state — an explicit status field only
   // refines it (e.g. "processing"); its absence must not read as "missing".
   const vector = Array.isArray(value.embedding) ? value.embedding : undefined;
@@ -35,16 +36,16 @@ export function normalizeDocument(value: JsonObject, collection = "documents"): 
   ]);
   const remainder = Object.fromEntries(Object.entries(value).filter(([name]) => !known.has(name)));
   return {
-    raw: structuredClone(value),
-    _id: String(value._id ?? `${collection}/${key}`),
+    raw: cloneExact(value),
+    _id: exactText(value._id ?? `${collection}/${key}`),
     _key: key,
-    title: String(value.title ?? value.name ?? key),
-    category: String(value.category ?? "uncategorized"),
-    summary: String(value.summary ?? value.description ?? ""),
-    owner: String(value.owner ?? "—"),
-    tags: Array.isArray(value.tags) ? value.tags.map(String) : [],
-    createdAt: String(value.createdAt ?? value.created_at ?? "—"),
-    updatedAt: String(value.updatedAt ?? value.updated_at ?? "—"),
+    title: exactText(value.title ?? value.name ?? key),
+    category: exactText(value.category ?? "uncategorized"),
+    summary: exactText(value.summary ?? value.description ?? ""),
+    owner: exactText(value.owner ?? "—"),
+    tags: Array.isArray(value.tags) ? value.tags.map(exactText) : [],
+    createdAt: exactText(value.createdAt ?? value.created_at ?? "—"),
+    updatedAt: exactText(value.updatedAt ?? value.updated_at ?? "—"),
     embedding,
     model: typeof value.model === "string" ? value.model : undefined,
     dimensions:
@@ -88,5 +89,7 @@ export function embedDocumentRequest(collection: string, document: GraphDocument
 }
 
 function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return (
+    typeof value === "object" && value !== null && !Array.isArray(value) && !isExactNumber(value)
+  );
 }

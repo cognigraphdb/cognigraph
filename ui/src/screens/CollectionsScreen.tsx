@@ -101,7 +101,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
     setListError("");
     setLoadedPage("");
     api
-      .get<{ results: JsonObject[] }>(
+      .getExact<{ results: JsonObject[] }>(
         `/documents?collection=${encodeURIComponent(collection)}&limit=${pageSize}&offset=${
           (page - 1) * pageSize
         }`,
@@ -183,7 +183,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
       const key = String(created._key);
       let stored: JsonObject;
       try {
-        stored = await api.get<JsonObject>(
+        stored = await api.getExact<JsonObject>(
           `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`,
         );
       } catch (error) {
@@ -205,7 +205,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
 
   const updateDocument = async (updated: DocumentEdit) => {
     if (Object.keys(updated.patch).length === 0) return;
-    const saved = await api.patch<JsonObject>(
+    const saved = await api.patchExact<JsonObject>(
       `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(updated.key)}`,
       updated.patch,
     );
@@ -225,7 +225,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
         embedDocumentRequest(collection, selected),
       );
       // The server stored the vector; show the document as it now is.
-      const saved = await api.get<JsonObject>(
+      const saved = await api.getExact<JsonObject>(
         `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(selected._key)}`,
       );
       const normalized = normalizeDocument(saved, collection);
