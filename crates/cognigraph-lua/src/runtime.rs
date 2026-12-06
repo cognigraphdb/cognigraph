@@ -133,7 +133,7 @@ impl LuaEngine {
                 Err(other) => resume_unwind(other),
             },
         };
-        let json = self.lua.from_value(value)?;
+        let json = crate::numbers::from_lua(&self.lua, value)?;
         self.control.check()?;
         Ok(json)
     }
@@ -155,8 +155,9 @@ const LOADED_LIBRARIES: [&str; 6] = ["_G", "coroutine", "table", "string", "bit"
 /// LuaJIT runs a `__gc` finalizer with hooks switched off, so no
 /// limit reaches the code inside one. `newproxy` is the only way a script
 /// could create an object whose finalizer it writes: tables do not have
-/// finalizers in Lua 5.1, and the one userdata a script can hold (a host
-/// error caught by `pcall`) has a closed metatable. `collectgarbage` and
+/// finalizers in Lua 5.1, and the userdata a script can hold (a host error
+/// caught by `pcall`, an integer beyond ±2^53 read from a document) have
+/// closed metatables. `collectgarbage` and
 /// `gcinfo` go with it: a script has no business steering the collector.
 const FORBIDDEN_GLOBALS: [&str; 15] = [
     "newproxy",

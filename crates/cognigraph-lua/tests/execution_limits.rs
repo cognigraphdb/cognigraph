@@ -94,7 +94,8 @@ async fn both_query_permissions_receive_row_limits_and_share_elapsed_time() {
                 engine
                     .execute(r#"return graph.query("FOR n IN [1,2] RETURN n")"#)
                     .unwrap(),
-                json!([1, 2])
+                // CGQL array literals hold floats; Lua passes them through unchanged.
+                json!([1.0, 2.0])
             );
             let start = Instant::now();
             let err = engine
@@ -158,7 +159,7 @@ async fn queries_from_lua_inherit_the_row_and_memory_budgets() {
             engine
                 .execute(r#"return graph.query("FOR a IN [1,2,3] RETURN a")"#)
                 .unwrap(),
-            json!([1, 2, 3])
+            json!([1.0, 2.0, 3.0])
         );
     })
     .await

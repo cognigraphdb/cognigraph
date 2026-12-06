@@ -82,7 +82,7 @@ pub(crate) fn register_graph_bindings_with_control(
                         )?
                         .map_err(|error| query_error("graph.query", error))?
                 };
-                lua.to_value(&results)
+                crate::numbers::to_lua(lua, &results)
             })?;
         graph.set("query", query_fn)?;
     }
@@ -97,7 +97,7 @@ pub(crate) fn register_graph_bindings_with_control(
                 .block_on(&handle, backend.get_document(&collection, &key))?
                 .map_err(|error| backend_error("graph.get_document", error))?;
             match doc {
-                Some(d) => lua.to_value(&d),
+                Some(d) => crate::numbers::to_lua(lua, &d),
                 None => Ok(LuaValue::Nil),
             }
         })?;
@@ -120,7 +120,7 @@ pub(crate) fn register_graph_bindings_with_control(
                 let results = control
                     .block_on(&handle, backend.list_documents(&collection, limit, offset))?
                     .map_err(|error| backend_error("graph.find_documents", error))?;
-                lua.to_value(&results)
+                crate::numbers::to_lua(lua, &results)
             })?;
         graph.set("find_documents", find_fn)?;
     }
@@ -133,7 +133,7 @@ pub(crate) fn register_graph_bindings_with_control(
         let create_fn =
             lua.create_function(move |lua, (collection, doc): (String, LuaValue)| {
                 require_access(allow_writes, "graph.create_document", "documents:write")?;
-                let doc_json: serde_json::Value = lua.from_value(doc)?;
+                let doc_json: serde_json::Value = crate::numbers::from_lua(lua, doc)?;
                 let id = control
                     .block_on(&handle, backend.create_document(&collection, doc_json))?
                     .map_err(|error| backend_error("graph.create_document", error))?;
@@ -165,7 +165,7 @@ pub(crate) fn register_graph_bindings_with_control(
                     let edges = control
                         .block_on(&handle, backend.get_edges(&col, &vertex_id, dir))?
                         .map_err(|error| backend_error("graph.neighbors", error))?;
-                    lua.to_value(&edges)
+                    crate::numbers::to_lua(lua, &edges)
                 },
             )?;
         graph.set("neighbors", neighbors_fn)?;
@@ -205,7 +205,7 @@ pub(crate) fn register_graph_bindings_with_control(
                 let paths = control
                     .block_on(&handle, backend.traverse(&start_vertex, &traversal_opts))?
                     .map_err(|error| backend_error("graph.traverse", error))?;
-                lua.to_value(&paths)
+                crate::numbers::to_lua(lua, &paths)
             },
         )?;
         graph.set("traverse", traverse_fn)?;
@@ -228,7 +228,7 @@ pub(crate) fn register_graph_bindings_with_control(
                 require_access(allow_writes, "graph.upsert_edge", "documents:write")?;
                 let col = collection.unwrap_or_else(|| "document_relations".into());
                 let data_json: serde_json::Value = match data {
-                    Some(v) => lua.from_value(v)?,
+                    Some(v) => crate::numbers::from_lua(lua, v)?,
                     None => serde_json::json!({}),
                 };
                 let edge = control
@@ -237,7 +237,7 @@ pub(crate) fn register_graph_bindings_with_control(
                         backend.upsert_edge(&col, &from, &to, &relation_type, data_json),
                     )?
                     .map_err(|error| backend_error("graph.upsert_edge", error))?;
-                lua.to_value(&edge)
+                crate::numbers::to_lua(lua, &edge)
             },
         )?;
         graph.set("upsert_edge", upsert_fn)?;
@@ -269,7 +269,7 @@ pub(crate) fn register_graph_bindings_with_control(
                         backend.vector_search(&collection, &vector, &search_opts),
                     )?
                     .map_err(|error| backend_error("graph.similarity", error))?;
-                lua.to_value(&hits)
+                crate::numbers::to_lua(lua, &hits)
             },
         )?;
         graph.set("similarity", similarity_fn)?;
@@ -298,11 +298,11 @@ pub(crate) fn register_graph_bindings_with_control(
         let update_fn = lua.create_function(
             move |lua, (collection, key, merge): (String, String, LuaValue)| {
                 require_access(allow_writes, "graph.update_document", "documents:write")?;
-                let merge: serde_json::Value = lua.from_value(merge)?;
+                let merge: serde_json::Value = crate::numbers::from_lua(lua, merge)?;
                 let updated = control
                     .block_on(&handle, backend.update_document(&collection, &key, merge))?
                     .map_err(|error| backend_error("graph.update_document", error))?;
-                lua.to_value(&updated)
+                crate::numbers::to_lua(lua, &updated)
             },
         )?;
         graph.set("update_document", update_fn)?;
@@ -316,11 +316,11 @@ pub(crate) fn register_graph_bindings_with_control(
         let replace_fn = lua.create_function(
             move |lua, (collection, key, doc): (String, String, LuaValue)| {
                 require_access(allow_writes, "graph.replace_document", "documents:write")?;
-                let doc: serde_json::Value = lua.from_value(doc)?;
+                let doc: serde_json::Value = crate::numbers::from_lua(lua, doc)?;
                 let replaced = control
                     .block_on(&handle, backend.replace_document(&collection, &key, doc))?
                     .map_err(|error| backend_error("graph.replace_document", error))?;
-                lua.to_value(&replaced)
+                crate::numbers::to_lua(lua, &replaced)
             },
         )?;
         graph.set("replace_document", replace_fn)?;
@@ -347,7 +347,7 @@ pub(crate) fn register_graph_bindings_with_control(
                         backend.text_search(&collection, &query, &fields, limit.unwrap_or(10)),
                     )?
                     .map_err(|error| backend_error("graph.text_search", error))?;
-                lua.to_value(&hits)
+                crate::numbers::to_lua(lua, &hits)
             },
         )?;
         graph.set("text_search", text_fn)?;
@@ -361,11 +361,11 @@ pub(crate) fn register_graph_bindings_with_control(
         let control = control.clone();
         let batch_fn = lua.create_function(move |lua, ops: LuaValue| {
             require_access(allow_writes, "graph.batch", "documents:write")?;
-            let ops: Vec<cognigraph_core::BatchOp> = lua.from_value(ops)?;
+            let ops: Vec<cognigraph_core::BatchOp> = crate::numbers::from_lua(lua, ops)?;
             let results = control
                 .block_on(&handle, backend.execute_batch(ops))?
                 .map_err(|error| backend_error("graph.batch", error))?;
-            lua.to_value(&results)
+            crate::numbers::to_lua(lua, &results)
         })?;
         graph.set("batch", batch_fn)?;
     }
@@ -428,7 +428,7 @@ fn lua_to_bind_vars(
 ) -> Result<HashMap<String, serde_json::Value>, mlua::Error> {
     match value {
         LuaValue::Table(_) => {
-            let map: HashMap<String, serde_json::Value> = lua.from_value(value)?;
+            let map: HashMap<String, serde_json::Value> = crate::numbers::from_lua(lua, value)?;
             Ok(map)
         }
         LuaValue::Nil => Ok(HashMap::new()),

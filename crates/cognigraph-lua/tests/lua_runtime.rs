@@ -236,7 +236,8 @@ async fn graph_query_write_mode_is_rbac_gated() {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(result, serde_json::json!([1]));
+    // CGQL writes integer literals as floats; Lua passes the stored value through.
+    assert_eq!(result, serde_json::json!([1.0]));
     assert!(
         cognigraph_core::GraphBackend::get_document(backend.as_ref(), "docs", "x")
             .await

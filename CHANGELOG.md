@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.137 - 2026-12-06
+
+- Data integrity: a document read into a Lua script and written back keeps every number. Integers beyond ±2^53 reach Lua as exact values that write back unchanged and refuse arithmetic with a clear error. Whole-valued floats such as `1.0` or an embedding's zeros stay floats instead of turning into integers. Lua scripts now see CGQL query results with the number types the query produced.
+
 ## v2.7.136 - 2026-12-06
 
 - Security: an embedding or completion provider's error text no longer reaches API clients. A failing provider now answers 502 with a fixed message and `code: "provider_unavailable"` on the search, embed and construct routes, in failed job records and in proposal skip reasons. The provider's status and an excerpt of its body go to the server log. The server reads at most 8 KiB of a provider's error body.
