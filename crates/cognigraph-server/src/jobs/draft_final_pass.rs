@@ -27,8 +27,8 @@ pub(super) async fn finish_draft_off_runtime(
     tokio::task::spawn_blocking(move || {
         let (mut space, mut skips) = (space, skips);
         cognigraph_construct::finalize_draft(&mut space, &documents, &mut skips);
-        let corpus: Vec<Chunk> = documents.iter().flatten().cloned().collect();
-        let advice = cognigraph_construct::advise_gates(&space, &[], &corpus);
+        let advice =
+            cognigraph_construct::advise_gates_over(&space, &[], documents.iter().flatten());
         (space, skips, Some(advice))
     })
     .await

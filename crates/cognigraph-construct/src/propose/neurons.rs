@@ -28,7 +28,7 @@ fn neuron_schema() -> serde_json::Value {
 pub(super) fn candidate_chunks<'a>(
     fact: &Fact,
     space: &SpaceType,
-    chunks: &'a [Chunk],
+    corpus: &FoldedCorpus<'a>,
 ) -> Vec<&'a Chunk> {
     let surfaces_of = |name: &str| -> Vec<String> {
         space
@@ -41,10 +41,9 @@ pub(super) fn candidate_chunks<'a>(
     };
     let source_surfaces = surfaces_of(&fact.source);
     let target_surfaces = surfaces_of(&fact.target);
-    let mut scored: Vec<(usize, &Chunk)> = chunks
+    let mut scored: Vec<(usize, &Chunk)> = corpus
         .iter()
-        .filter_map(|chunk| {
-            let text = chunk.text.to_lowercase();
+        .filter_map(|(chunk, text)| {
             let hits_source = source_surfaces.iter().any(|s| text.contains(s));
             let hits_target = target_surfaces.iter().any(|s| text.contains(s));
             match (hits_source, hits_target) {
@@ -66,7 +65,7 @@ pub(super) async fn propose_one(
     fact: &Fact,
     index: usize,
     evidence: Vec<&Chunk>,
-    corpus: &[Chunk],
+    corpus: &FoldedCorpus<'_>,
     existing: &[Neuron],
 ) -> std::result::Result<Neuron, String> {
     if evidence.is_empty() {
@@ -142,10 +141,9 @@ pub(super) async fn propose_one(
         // Symbolic self-check: a trigger that never occurs verbatim in the
         // document can never ground. Paraphrased triggers are a retry case.
         let before = neuron.triggers.len();
-        neuron.triggers.retain(|t| {
-            let t = t.to_lowercase();
-            corpus.iter().any(|c| c.text.to_lowercase().contains(&t))
-        });
+        neuron
+            .triggers
+            .retain(|t| corpus.contains_folded(&t.to_lowercase()));
         if neuron.triggers.is_empty() {
             last_error = format!(
                 "all {before} triggers were paraphrased (none occur verbatim in the document)"
