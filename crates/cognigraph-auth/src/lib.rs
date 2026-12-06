@@ -695,22 +695,26 @@ impl AuthProvider {
         Ok(tenant)
     }
 
+    /// The tenant's record. A record that exists but cannot be read is an
+    /// error, never `None`: the gate would otherwise admit the default
+    /// tenant or call another one unknown.
     pub async fn get_tenant(&self, name: &str) -> Result<Option<Tenant>> {
-        Ok(self
-            .backend
+        self.backend
             .get_document(TENANTS_COLLECTION, name)
             .await?
-            .and_then(|doc| serde_json::from_value(doc).ok()))
+            .map(tenant_from_doc)
+            .transpose()
     }
 
+    /// Every tenant record; one that cannot be read fails the whole list
+    /// rather than dropping out of it.
     pub async fn list_tenants(&self) -> Result<Vec<Tenant>> {
-        Ok(self
-            .backend
+        self.backend
             .list_documents(TENANTS_COLLECTION, None, None)
             .await?
             .into_iter()
-            .filter_map(|doc| serde_json::from_value(doc).ok())
-            .collect())
+            .map(tenant_from_doc)
+            .collect()
     }
 
     pub async fn set_tenant_status(&self, name: &str, status: TenantStatus) -> Result<Tenant> {
@@ -814,12 +818,14 @@ impl AuthProvider {
         }
     }
 
+    /// Every user; one whose record cannot be read fails the whole list
+    /// rather than dropping out of it.
     pub async fn list_users(&self) -> Result<Vec<User>> {
         let docs = self
             .backend
             .list_documents(USERS_COLLECTION, None, None)
             .await?;
-        Ok(docs.iter().filter_map(user_from_doc).collect())
+        docs.iter().map(readable_user).collect()
     }
 
     /// Resolve a user by its stable control-store key.
@@ -834,13 +840,11 @@ impl AuthProvider {
     /// Resolve a user and its current session epoch in one read. Session
     /// admission refuses a JWT whose epoch is behind this one.
     pub async fn session_user(&self, key: &str) -> Result<Option<(User, u64)>> {
-        Ok(self
-            .backend
+        self.backend
             .get_document(USERS_COLLECTION, key)
             .await?
-            .and_then(|document| {
-                user_from_doc(&document).map(|user| (user, session_epoch(&document)))
-            }))
+            .map(|document| Ok((readable_user(&document)?, session_epoch(&document))))
+            .transpose()
     }
 
     pub async fn delete_user(&self, key: &str) -> Result<bool> {
@@ -1154,6 +1158,34 @@ fn document_key(doc: &Value) -> Result<String> {
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| auth_err("user record is corrupt"))
+}
+
+/// A tenant record, or an error naming the record that cannot be read.
+fn tenant_from_doc(doc: Value) -> Result<Tenant> {
+    let key = record_key(&doc);
+    serde_json::from_value(doc).map_err(|error| unreadable("tenant", &key, error))
+}
+
+/// A user record, or an error naming the record that cannot be read.
+fn readable_user(doc: &Value) -> Result<User> {
+    user_from_doc(doc).ok_or_else(|| {
+        unreadable(
+            "user",
+            &record_key(doc),
+            "it lacks a readable key, username or role",
+        )
+    })
+}
+
+fn record_key(doc: &Value) -> String {
+    doc.get("_key")
+        .and_then(Value::as_str)
+        .unwrap_or("(no key)")
+        .to_string()
+}
+
+fn unreadable(kind: &str, key: &str, why: impl std::fmt::Display) -> CogniGraphError {
+    CogniGraphError::UnreadableRecord(format!("{kind} record `{key}` in the control store: {why}"))
 }
 
 fn user_from_doc(doc: &Value) -> Option<User> {

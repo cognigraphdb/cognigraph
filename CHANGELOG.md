@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.150 - 2026-12-06
+
+- Security: a tenant or user record that this version cannot read is no longer treated as missing. Requests that depend on it answer 503 naming the record, so an unreadable record of a suspended default tenant no longer lets its requests through, and the user list no longer leaves such a user out. The start stops at tenant recovery instead of skipping the tenant.
+
 ## v2.7.149 - 2026-12-06
 
 - Security: on Unix the server loads a `.env` file only when it belongs to the user running the server (or to root) and neither its group nor others can write it; otherwise the start stops with a message naming the file. The log now names the `.env` file that was loaded.

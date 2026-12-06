@@ -439,7 +439,7 @@ Auth lives in a separate control store.
 | 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`) |
 | 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After` |
 | 500 | The backend failed while executing a valid query |
-| 503 | The backend is unavailable |
+| 503 | The backend is unavailable, or a control record the request depends on (its tenant or a user) cannot be read |
 
 ```json
 {

@@ -28,6 +28,12 @@ pub enum CogniGraphError {
     #[error("Database connection error: {0}")]
     ConnectionError(String),
 
+    /// A stored record exists but cannot be read, for example one written
+    /// by another version or edited out of band. It is never treated as an
+    /// absent record.
+    #[error("Stored record cannot be read: {0}")]
+    UnreadableRecord(String),
+
     #[error("Query execution error: {0}")]
     QueryError(String),
 
@@ -143,6 +149,7 @@ impl Clone for CogniGraphError {
             },
             Self::CapacityExceeded(m) => Self::CapacityExceeded(m.clone()),
             Self::ConnectionError(m) => Self::ConnectionError(m.clone()),
+            Self::UnreadableRecord(m) => Self::UnreadableRecord(m.clone()),
             Self::QueryError(m) => Self::QueryError(m.clone()),
             Self::QueryBudgetExceeded {
                 budget,
