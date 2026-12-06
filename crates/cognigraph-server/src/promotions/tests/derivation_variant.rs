@@ -15,6 +15,39 @@ pub(super) async fn stored_reproducible_context_variant(
     forge_prepared_output: bool,
     variant: ReproducibleContextVariant,
 ) -> PromotionContext {
+    stored_reproducible_context_encoded(
+        state,
+        cas_root,
+        attestor,
+        candidate,
+        binding,
+        shared,
+        forge_evidence_chunk,
+        prepare_from_raw,
+        forge_prepared_output,
+        variant,
+        ArtifactEncoding::Canonical,
+    )
+    .await
+}
+
+/// A reproducible context whose candidate or graph bytes may be valid JSON
+/// of the same value but not its canonical form; the attestation and the
+/// context bind those exact bytes.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn stored_reproducible_context_encoded(
+    state: &AppState,
+    cas_root: &Path,
+    attestor: &TestGovernancePrincipal,
+    candidate: &str,
+    binding: &PolicyGovernanceBinding,
+    shared: Option<&ArtifactAttestationSet>,
+    forge_evidence_chunk: bool,
+    prepare_from_raw: bool,
+    forge_prepared_output: bool,
+    variant: ReproducibleContextVariant,
+    encoding: ArtifactEncoding,
+) -> PromotionContext {
     let artifact_scope = candidate;
     let mut context = governed_context(candidate, binding);
     context.schema_version = if prepare_from_raw {
@@ -70,7 +103,7 @@ pub(super) async fn stored_reproducible_context_variant(
         base_space_type: construction_space.clone(),
         accepted_neurons: Vec::new(),
     };
-    let candidate_bytes = cognigraph_governance::canonical_json_bytes(&candidate_artifact).unwrap();
+    let candidate_bytes = encoding.candidate_bytes(&candidate_artifact);
     let candidate_digest = digest_bytes(&candidate_bytes);
     context.candidate.artifact = ArtifactIdentity {
         uri: format!("urn:cognigraph:test:m22:candidate:{candidate}"),
@@ -296,12 +329,12 @@ pub(super) async fn stored_reproducible_context_variant(
         facts_digest: canonical_digest(&facts).unwrap(),
         facts,
     };
-    let graph_bytes = cognigraph_governance::canonical_json_bytes(&graph_artifact).unwrap();
+    let graph_bytes = encoding.graph_bytes(&graph_artifact);
     let graph = store_signed_manifest_attestation(
         state,
         attestor,
         &format!(
-            "{}-graph-{artifact_scope}-{forge_evidence_chunk}-{forge_prepared_output}",
+            "{}-graph-{artifact_scope}-{forge_evidence_chunk}-{forge_prepared_output}-{encoding:?}",
             if prepare_from_raw { "m23" } else { "m22" }
         ),
         staged_m22_graph_manifest(cas_root, &candidate_bytes, &graph_bytes),
@@ -316,110 +349,18 @@ pub(super) async fn stored_reproducible_context_variant(
     .await;
 
     let (oracle_attestation_id, scorer_attestation_id, verifier_attestation_id) =
-        if let Some(shared) = shared.filter(|_| !forge_prepared_output) {
-            (
-                shared.oracle.attestation_id.clone(),
-                shared.scorer.attestation_id.clone(),
-                shared.verifier.attestation_id.clone(),
-            )
-        } else {
-            let oracle_artifact = PromotionOracleArtifact {
-                schema_version: 1,
-                case_manifest_digest: context.case_manifest.digest.clone(),
-                corpus_manifest_digest: corpus_manifest_digest.clone(),
-                eval_spec: attested_oracle_spec(),
-            };
-            let oracle_bytes = serde_json::to_vec(&oracle_artifact).unwrap();
-            let oracle = store_signed_manifest_attestation(
-                state,
-                attestor,
-                &format!(
-                    "{}-{artifact_scope}-oracle-{}",
-                    if prepare_from_raw { "m23" } else { "m22" },
-                    if forge_prepared_output {
-                        "forged"
-                    } else {
-                        "valid"
-                    }
-                ),
-                staged_manifest(
-                    cas_root,
-                    ArtifactKind::Oracle,
-                    ORACLE_ARTIFACT_FORMAT,
-                    ORACLE_ENTRYPOINT,
-                    "application/json",
-                    false,
-                    &oracle_bytes,
-                ),
-                ArtifactSubject::Oracle {
-                    revision: context.revisions.oracle.clone(),
-                    eval_spec_digest: context.effective_configuration.eval_spec_digest.clone(),
-                    case_manifest_digest: context.case_manifest.digest.clone(),
-                    corpus_manifest_digest: corpus_manifest_digest.clone(),
-                },
-            )
-            .await;
-            let (scorer_attestation_id, verifier_attestation_id) = if let Some(shared) = shared {
-                (
-                    shared.scorer.attestation_id.clone(),
-                    shared.verifier.attestation_id.clone(),
-                )
-            } else {
-                let scorer = store_signed_manifest_attestation(
-                    state,
-                    attestor,
-                    &format!(
-                        "{}-{artifact_scope}-scorer",
-                        if prepare_from_raw { "m23" } else { "m22" }
-                    ),
-                    staged_executable_manifest(
-                        cas_root,
-                        ArtifactKind::Scorer,
-                        &context.reproducibility.executable_digest,
-                    ),
-                    ArtifactSubject::Scorer {
-                        scorer_id: context.effective_configuration.scorer_id.clone(),
-                        scorer_version: context.effective_configuration.scorer_version.clone(),
-                        semantics_identity_digest: context
-                            .effective_configuration
-                            .scorer_artifact_digest
-                            .clone(),
-                        metric_semantics_version: context.policy.metric_semantics_version.clone(),
-                        executable_digest: context.reproducibility.executable_digest.clone(),
-                    },
-                )
-                .await;
-                let verifier = store_signed_manifest_attestation(
-                    state,
-                    attestor,
-                    &format!(
-                        "{}-{artifact_scope}-verifier",
-                        if prepare_from_raw { "m23" } else { "m22" }
-                    ),
-                    staged_executable_manifest(
-                        cas_root,
-                        ArtifactKind::Verifier,
-                        &context.reproducibility.executable_digest,
-                    ),
-                    ArtifactSubject::Verifier {
-                        verifier_name: context.policy.oracle.verifier_name.clone(),
-                        verifier_version: context.policy.oracle.verifier_version.clone(),
-                        semantics_identity_digest: context
-                            .policy
-                            .oracle
-                            .verifier_artifact_digest
-                            .clone(),
-                    },
-                )
-                .await;
-                (scorer.attestation_id, verifier.attestation_id)
-            };
-            (
-                oracle.attestation_id,
-                scorer_attestation_id,
-                verifier_attestation_id,
-            )
-        };
+        reproducible_oracle_scorer_verifier(
+            state,
+            cas_root,
+            attestor,
+            &context,
+            artifact_scope,
+            shared,
+            prepare_from_raw,
+            forge_prepared_output,
+            &corpus_manifest_digest,
+        )
+        .await;
 
     context.artifact_attestations = Some(
         state

@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.176 - 2026-12-06
+
+- Tests: verified evaluation is tested with attested candidate and graph
+  bytes that are valid JSON of the right value but not its canonical form;
+  both are refused and store no receipt.
+
 ## v2.7.175 - 2026-12-06
 
 - Enterprise: a verified evaluation needs less memory and finishes sooner.
