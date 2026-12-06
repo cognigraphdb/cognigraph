@@ -1,11 +1,11 @@
 //! Traversal, vector search, and text search bodies for the `GraphBackend`
 //! impl — synchronous inherent methods; `backend.rs` delegates to them.
 
-use std::cmp::Ordering;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
+use cognigraph_core::scoring::score_descending;
 use cognigraph_core::{
     CogniGraphError, Direction, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
 };
@@ -54,6 +54,7 @@ impl NativeBackend {
         opts: &VectorSearchOpts,
     ) -> Result<Vec<SearchHit>> {
         super::vector::check_query_not_empty(query_vector)?;
+        cognigraph_core::scoring::check_query_vector_range(query_vector)?;
         if self.vector_mode == VectorMode::Sidecar {
             return self.vector_search_sidecar(collection_name, query_vector, opts);
         }
@@ -120,7 +121,7 @@ impl NativeBackend {
                     .then_some((score, doc))
             })
             .collect();
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+        scored.sort_by(|a, b| score_descending(a.0, b.0));
         scored.truncate(opts.limit);
         Ok(scored
             .into_iter()

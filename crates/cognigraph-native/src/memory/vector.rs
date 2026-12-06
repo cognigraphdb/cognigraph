@@ -1,7 +1,7 @@
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
+use cognigraph_core::scoring::{embedding_in_range, score_descending};
 use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
 use serde_json::Value;
 
@@ -69,6 +69,10 @@ impl NativeBackend {
                                 .iter()
                                 .map(Value::as_f64)
                                 .collect::<Option<_>>()?;
+                            // Out of range rows are kept in the store but never scored.
+                            if !embedding_in_range(&vector) {
+                                return None;
+                            }
                             Some(SidecarEntry {
                                 key,
                                 vector,
@@ -134,7 +138,7 @@ impl NativeBackend {
                         .then(|| (score, self.strip_embedding_if_sidecar(row)))
                 })
                 .collect();
-            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+            scored.sort_by(|a, b| score_descending(a.0, b.0));
             scored.truncate(opts.limit);
             return Ok(scored
                 .into_iter()
@@ -163,7 +167,7 @@ impl NativeBackend {
                     .then_some((score, doc))
             })
             .collect();
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+        scored.sort_by(|a, b| score_descending(a.0, b.0));
         scored.truncate(opts.limit);
         Ok(scored
             .into_iter()
@@ -208,7 +212,8 @@ impl NativeBackend {
         let vector: Option<Vec<f64>> = doc
             .and_then(|d| d.get("embedding"))
             .and_then(Value::as_array)
-            .and_then(|a| a.iter().map(Value::as_f64).collect());
+            .and_then(|a| a.iter().map(Value::as_f64).collect())
+            .filter(|vector: &Vec<f64>| embedding_in_range(vector));
         let model = doc
             .and_then(|doc| doc.get("model_name"))
             .and_then(Value::as_str);

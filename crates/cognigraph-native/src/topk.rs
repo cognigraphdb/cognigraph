@@ -55,17 +55,8 @@ pub(crate) fn split_len(len: usize) -> usize {
     (len / rayon::current_num_threads().saturating_mul(4).max(1)).max(1)
 }
 
-/// Scores best first, with `NaN` after every number. On numbers this is
-/// `partial_cmp` reversed, so ties (including `0.0` and `-0.0`) stay ties
-/// for the caller's own tie-break.
-pub(crate) fn score_descending(a: f64, b: f64) -> Ordering {
-    match (a.is_nan(), b.is_nan()) {
-        (false, false) => b.partial_cmp(&a).unwrap_or(Ordering::Equal),
-        (true, true) => Ordering::Equal,
-        (true, false) => Ordering::Greater,
-        (false, true) => Ordering::Less,
-    }
-}
+/// Scores best first, with `NaN` after every number: the shared order.
+pub(crate) use cognigraph_core::scoring::score_descending;
 
 #[cfg(test)]
 #[path = "topk_tests.rs"]

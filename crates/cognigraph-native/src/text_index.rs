@@ -210,9 +210,7 @@ impl TextIndex {
             })
             .collect();
         hits.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.1.cmp(&b.1))
+            cognigraph_core::scoring::score_descending(a.0, b.0).then_with(|| a.1.cmp(&b.1))
         });
         Ok(hits)
     }
