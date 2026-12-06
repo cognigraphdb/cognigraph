@@ -1,0 +1,132 @@
+// JSON as Python's json module reads and writes it, for the ArangoDB dump
+// tools whose files and keys must match what the earlier Python tools wrote:
+// integers exact past 2^53, a float that stays a float even when integral
+// (1.0 is not 1), Python's text form, and Python's truthiness.
+
+/** A JSON number written with a fraction or exponent; Python reads it as a float. */
+export class PyFloat {
+  constructor(readonly value: number) {}
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: parsed JSON is untyped.
+export type Json = any;
+
+/** Integers as numbers (BigInt past 2^53), float syntax as PyFloat. */
+export function parseTyped(text: string): Json {
+  return JSON.parse(text, (_key, value, context?: { source?: string }) => {
+    if (typeof value !== "number") return value;
+    const source = context?.source ?? String(value);
+    // Python reads "-0" as the integer 0, which has no sign.
+    if (/^-?\d+$/.test(source)) return Number.isSafeInteger(value) ? value + 0 : BigInt(source);
+    return new PyFloat(value);
+  });
+}
+
+/** Typed values to plain ones: PyFloat becomes a number, BigInt stays exact. */
+export function plain(value: Json): Json {
+  if (value instanceof PyFloat) return value.value;
+  if (Array.isArray(value)) return value.map(plain);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
+  }
+  return value;
+}
+
+/** CPython's repr() of a float, which json.dumps writes. */
+export function floatRepr(value: number): string {
+  if (Number.isNaN(value)) return "NaN";
+  if (!Number.isFinite(value)) return value > 0 ? "Infinity" : "-Infinity";
+  if (value === 0) return Object.is(value, -0) ? "-0.0" : "0.0";
+  const sign = value < 0 ? "-" : "";
+  // toExponential() without digits gives the shortest round-trip digits, as repr does.
+  const [mantissa, power] = Math.abs(value).toExponential().split("e") as [string, string];
+  const digits = mantissa.replace(".", "");
+  const exponent = Number(power);
+  if (exponent >= -4 && exponent < 16) {
+    if (exponent >= digits.length - 1) {
+      return `${sign}${digits}${"0".repeat(exponent - digits.length + 1)}.0`;
+    }
+    if (exponent >= 0)
+      return `${sign}${digits.slice(0, exponent + 1)}.${digits.slice(exponent + 1)}`;
+    return `${sign}0.${"0".repeat(-exponent - 1)}${digits}`;
+  }
+  const lead = digits.length > 1 ? `${digits[0]}.${digits.slice(1)}` : digits;
+  const scale = `${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+  return `${sign}${lead}e${scale}`;
+}
+
+/** Orders strings by code point, as Python compares str. */
+export function byCodePoint(a: string, b: string): number {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const x = (left[i] as string).codePointAt(0) as number;
+    const y = (right[i] as string).codePointAt(0) as number;
+    if (x !== y) return x - y;
+  }
+  return left.length - right.length;
+}
+
+type Options = { indent?: number; sortKeys?: boolean; compact?: boolean };
+
+/** json.dumps(value, ensure_ascii=False) with indent, sort_keys and compact separators. */
+export function dumps(value: Json, options: Options = {}): string {
+  const item = options.compact ? "," : options.indent === undefined ? ", " : ",";
+  const key = options.compact ? ":" : ": ";
+  const write = (current: Json, depth: number): string => {
+    if (current === null) return "null";
+    if (current === true) return "true";
+    if (current === false) return "false";
+    if (typeof current === "bigint") return current.toString();
+    if (current instanceof PyFloat) return floatRepr(current.value);
+    if (typeof current === "number") {
+      return Number.isSafeInteger(current) ? String(current) : floatRepr(current);
+    }
+    if (typeof current === "string") return JSON.stringify(current);
+    const open = (entries: string[], left: string, right: string) => {
+      if (entries.length === 0) return `${left}${right}`;
+      if (options.indent === undefined) return `${left}${entries.join(item)}${right}`;
+      const inner = `\n${" ".repeat(options.indent * (depth + 1))}`;
+      const outer = `\n${" ".repeat(options.indent * depth)}`;
+      return `${left}${inner}${entries.join(`${item}${inner}`)}${outer}${right}`;
+    };
+    if (Array.isArray(current))
+      return open(
+        current.map((v) => write(v, depth + 1)),
+        "[",
+        "]",
+      );
+    if (typeof current === "object") {
+      const keys = Object.keys(current);
+      if (options.sortKeys) keys.sort(byCodePoint);
+      return open(
+        keys.map((k) => `${JSON.stringify(k)}${key}${write(current[k], depth + 1)}`),
+        "{",
+        "}",
+      );
+    }
+    throw new TypeError(`Object of type ${typeof current} is not JSON serializable`);
+  };
+  return write(value, 0);
+}
+
+// str.splitlines() boundaries: \n \r \r\n \v \f \x1c \x1d \x1e \x85 \u2028 \u2029.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: these controls are the boundaries.
+const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
+
+/** str.splitlines(): no empty last item for a trailing break. */
+export function splitlines(text: string): string[] {
+  if (text === "") return [];
+  const parts = text.split(LINE_BREAK);
+  if (parts.at(-1) === "") parts.pop();
+  return parts;
+}
+
+/** Python's bool() of a JSON value. */
+export function truthy(value: Json): boolean {
+  if (value === null || value === undefined) return false;
+  if (value instanceof PyFloat) return value.value !== 0;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return Boolean(value);
+}

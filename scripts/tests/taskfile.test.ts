@@ -56,7 +56,7 @@ describe("ci", () => {
       "cargo fmt --all -- --check",
       "actionlint",
       "python3 scripts/check-public-distribution.py",
-      "python3 scripts/check-arangodump-fixtures.py",
+      "bun scripts/check-arangodump-fixtures.ts",
       "python3 scripts/check-docs.py",
       "python3 scripts/check-decision-index.py",
       "python3 scripts/issue.py check",

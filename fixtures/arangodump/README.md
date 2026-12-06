@@ -11,7 +11,7 @@ person, organization or record appears in any file.
 | `expected/` | Collections, documents, carried constraints and not-carried items implied by the dataset definitions alone |
 | `manifest.json` | Image digests, exporter versions, exact options or mutation, expected outcome and the size and SHA-256 of every file |
 
-`python3 scripts/check-arangodump-fixtures.py` verifies all of it without
+`bun scripts/check-arangodump-fixtures.ts` verifies all of it without
 Docker and runs in CI.
 
 ## Provenance
@@ -31,11 +31,18 @@ Requires Docker and about 2 GB for the two images.
 ```sh
 docker pull arangodb:3.11.14
 docker pull arangodb/enterprise:3.12.11
-python3 scripts/arangodump_fixtures.py
-python3 scripts/check-arangodump-fixtures.py
+bun scripts/arangodump_fixtures.ts
+bun scripts/check-arangodump-fixtures.ts
 ```
 
-The generator loads [`scripts/arangodump_dataset.py`](../../scripts/arangodump_dataset.py)
+For a trial run that leaves the committed fixtures alone, write elsewhere and
+choose the images: `--output DIR` writes the tree to another folder (an empty
+one, or a previous fixture tree), `--image 3.12=IMAGE` replaces one source
+image and `--only 3.12` restricts the run to the versions named; derived
+fixtures whose source dump was not produced are skipped. Check the result with
+`bun scripts/check-arangodump-fixtures.ts --root DIR`.
+
+The generator loads [`scripts/arangodump_dataset.ts`](../../scripts/arangodump_dataset.ts)
 over ArangoDB's HTTP API. It deliberately avoids `arangosh
 --javascript.execute-string`, whose option parser expands `@name@` as an
 environment variable and silently corrupted strings such as e-mail

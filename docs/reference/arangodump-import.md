@@ -2,9 +2,9 @@
 
 - Status: contract frozen 2026-09-23; implemented in
   v2.7.31 by `cognigraph import --from-arangodump`.
-- Executable form: [`scripts/arangodump_reader.py`](../../scripts/arangodump_reader.py),
+- Executable form: [`scripts/arangodump_reader.ts`](../../scripts/arangodump_reader.ts),
   qualified against the [fixtures](../../fixtures/arangodump/README.md) by
-  `python3 scripts/check-arangodump-fixtures.py`
+  `bun scripts/check-arangodump-fixtures.ts`
 
 This page states what an offline import from an `arangodump` directory into a
 new Native store must do. Where this page and the reference reader disagree,
@@ -147,9 +147,9 @@ importer never removes another run's staging.
 
 ## Qualification
 
-`python3 scripts/check-arangodump-fixtures.py` runs in the shared CI suite. It
+`bun scripts/check-arangodump-fixtures.ts` runs in the shared CI suite. It
 checks every fixture byte against the manifest, the committed expected results
-against the [dataset definitions](../../scripts/arangodump_dataset.py), and
+against the [dataset definitions](../../scripts/arangodump_dataset.ts), and
 the reference reader against each fixture's recorded outcome. The Rust
 importer is held to the same outcomes and additionally to the exact stored
 documents and declared constraints by its fixture tests, and
