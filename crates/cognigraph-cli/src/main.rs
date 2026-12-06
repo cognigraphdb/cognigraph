@@ -5,6 +5,8 @@ mod arangodump;
 mod args;
 mod client;
 mod embed;
+#[cfg(feature = "enterprise")]
+mod neuron_evidence;
 mod references;
 mod snapshot_export;
 mod snapshot_parts;
@@ -933,45 +935,21 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 .filter_map(|t| t.as_str().map(str::to_string))
                 .collect();
 
-            // The chunks this neuron's triggers actually match, fetched via
-            // CGQL — a reviewer should never need a second tool to see what
-            // they are approving. (For blockers the triggers are vetoes:
-            // matches show the context that WOULD be suppressed.)
-            let mut matches: Vec<Value> = Vec::new();
-            let mut unmatched: Vec<String> = Vec::new();
-            if !triggers.is_empty() && !space.is_empty() {
-                let chunks = api.post(
-                    "/search/query",
-                    &json!({
-                        "query": "FOR c IN chunks FILTER c.space_id == @space                                   RETURN { key: c._key, text: c.text }",
-                        "bind_vars": { "space": space },
-                    }),
-                )?;
-                let chunks = chunks["results"].as_array().cloned().unwrap_or_default();
-                for trigger in &triggers {
-                    let needle = trigger.to_lowercase();
-                    let mut hit = false;
-                    for chunk in &chunks {
-                        let text = chunk["text"].as_str().unwrap_or_default();
-                        if text.to_lowercase().contains(&needle) {
-                            matches.push(json!({
-                                "trigger": trigger,
-                                "chunk": chunk["key"],
-                                "text": text,
-                            }));
-                            hit = true;
-                        }
-                    }
-                    if !hit {
-                        unmatched.push(trigger.clone());
-                    }
-                }
-            }
-            Ok(Some(json!({
-                "neuron": neuron,
-                "evidence_matches": matches,
-                "triggers_matching_no_chunk": unmatched,
-            })))
+            // The chunks this neuron's triggers actually match, so a reviewer
+            // never needs a second tool to see what they are approving (for
+            // blockers, the context that WOULD be suppressed). The server
+            // matches; a few examples per trigger come back with a count.
+            let mut shown = json!({ "neuron": neuron });
+            let evidence = if triggers.is_empty() || space.is_empty() {
+                json!({ "evidence_matches": [], "triggers_matching_no_chunk": [] })
+            } else {
+                neuron_evidence::trigger_evidence(&space, &triggers, |body| {
+                    api.post("/search/query", body)
+                })?
+            };
+            shown["evidence_matches"] = evidence["evidence_matches"].clone();
+            shown["triggers_matching_no_chunk"] = evidence["triggers_matching_no_chunk"].clone();
+            Ok(Some(shown))
         }
         Command::CacheStats => Ok(Some(api.get("/cache/stats")?)),
         Command::CacheClear => Ok(Some(api.post("/cache/clear", &json!({}))?)),

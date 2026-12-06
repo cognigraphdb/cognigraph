@@ -436,7 +436,7 @@ COMMANDS
   neuron pending [SPACE] [--limit N]   the review queue, digested (oldest first)
   neuron review SPACE             judge proposals + apply the review policy
   neuron audit SPACE              sampled auto-accepts awaiting human audit
-  neuron show KEY                 a neuron WITH the evidence its triggers match
+  neuron show KEY                 a neuron WITH 3 example chunks per trigger and a count
   neuron accept|reject|retire KEY [--note \"...\"]   lifecycle transitions
   neuron graduation SPACE         leave-one-out redundancy candidates
   advise SPACE                    gate advisor: where require_in_sentence is safe/needed
