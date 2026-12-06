@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { embedDocumentRequest, embeddingSourceText, normalizeDocument } from "./api-documents.ts";
+import { parseExactJson } from "./exact-json.ts";
 
 describe("API document mapping", () => {
   test("normalizes a server document for the collection table", () => {
@@ -70,5 +71,20 @@ describe("embedDocumentRequest", () => {
     // Whitespace title, no summary, and only non-string content fields.
     const doc = normalizeDocument({ _key: "a", title: "  ", count: 3 }, "docs");
     expect(embeddingSourceText(doc)).toBe("");
+  });
+});
+
+describe("exact numbers in a stored document", () => {
+  test("labels show an exact number's text and the raw document keeps it", () => {
+    const value = parseExactJson(
+      '{"_key": "n", "title": 9007199254740993, "owner": 1.0, "tags": [1.0, "x"], "content": 1.0, "dimensions": 3}',
+    ) as Record<string, unknown>;
+    const document = normalizeDocument(value, "qa");
+    expect(document.title).toBe("9007199254740993");
+    expect(document.owner).toBe("1.0");
+    expect(document.tags).toEqual(["1.0", "x"]);
+    // An exact number is a value, not an object of fields.
+    expect(document.content).toEqual({});
+    expect(JSON.stringify(document.raw)).toBe(JSON.stringify(value));
   });
 });

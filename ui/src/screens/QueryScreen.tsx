@@ -68,7 +68,8 @@ export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notif
       runResult(
         async () => {
           if ("error" in parsedBindVars) throw new Error(parsedBindVars.error);
-          return api.post("/search/query", {
+          // Results are shown as JSON: numbers keep the server's text.
+          return api.postExact("/search/query", {
             query,
             bind_vars: parsedBindVars.value,
             language: "cgql",

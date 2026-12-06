@@ -132,3 +132,40 @@ describe("raw download", () => {
     await expect(api().download("/admin/export")).rejects.toMatchObject({ status: 502 });
   });
 });
+
+describe("exact document reads", () => {
+  const stored =
+    '{"_key":"wide","big":9007199254740993,"negative":-9007199254740993,"ratio":1.0,"score":0.5}';
+
+  test("exact reads keep the server's number text", async () => {
+    respond(200, stored);
+    const client = api();
+    expect(JSON.stringify(await client.getExact("/documents/qa/wide"))).toBe(stored);
+    respond(200, stored);
+    expect(JSON.stringify(await client.postExact("/search/query", { query: "q" }))).toBe(stored);
+  });
+
+  test("an exact patch sends the numbers as read and reads the answer exactly", async () => {
+    const fetchMock = respond(200, stored);
+    const client = api();
+    const document = (await client.getExact<Record<string, unknown>>("/documents/qa/wide")) ?? {};
+    const answer = await client.patchExact("/documents/qa/wide", {
+      big: document.big,
+      ratio: document.ratio,
+    });
+    expect(fetchMock.mock.calls[1]?.[1]?.body).toBe('{"big":9007199254740993,"ratio":1.0}');
+    expect(JSON.stringify(answer)).toBe(stored);
+  });
+
+  test("other reads keep plain numbers", async () => {
+    respond(200, stored);
+    const read = await api().get<Record<string, unknown>>("/documents/qa/wide");
+    expect(read.ratio).toBe(1);
+    expect(typeof read.big).toBe("number");
+  });
+
+  test("an exact read of an error answer still fails with its message", async () => {
+    respond(404, { error: "document not found" });
+    await expect(api().getExact("/documents/qa/missing")).rejects.toThrow("document not found");
+  });
+});

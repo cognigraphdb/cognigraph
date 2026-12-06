@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.118 - 2026-12-06
+
+- Data-integrity fix in the console: document views, the document inspector and Query results now show numbers as stored. An integer beyond 2^53, such as `9007199254740993`, was shown rounded, and `1.0` was shown as `1`. Saving an inspector edit could write the rounded value back to the server when it sat in the same top-level object as the edited value. Edits now send such numbers back unchanged. Other screens still show numbers as JavaScript prints them.
+
 ## v2.7.117 - 2026-12-06
 
 - With the result cache on, a weakly similar cached answer no longer adds documents to hybrid or graph-augmented search results. Before, a query similar to an earlier one could return documents only the earlier query had found, and stored them as its own answer, so they could pass to the next similar query. Now the cached answer only reorders the documents the fresh search found within `limit`, as semantic search already did. Graph-augmented `score` keeps its cosine or path score on an assisted answer instead of becoming a rank value; on both routes the value results are sorted by is in `fused_score`.

@@ -223,6 +223,16 @@ example `"[1536 numbers, not shown]"`; **Edit** still opens the full stored
 document. To keep a large read fast end to end, bound it in CGQL with
 `LIMIT` or set `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`.
 
+Document content keeps the server's number text in the Collections screen,
+the document inspector and Query results: an integer past 2^53 such as
+`9007199254740993` and a float written as `1.0` are shown as stored, and an
+inspector edit sends them back unchanged, including when it resends a
+top-level object because a value inside it changed. This relies on the
+browser's `JSON.rawJSON` and the source text `JSON.parse` passes to a
+reviver; a browser without them shows such numbers as JavaScript prints them. Other screens
+(search results, Lua, Graph, Construct) show numbers as JavaScript prints
+them; their raw response is the download.
+
 The Graph screen shows at most 300 nodes. A traversal or **Expand from
 here** that reaches more keeps the nodes already shown, adds the nearest
 ones (the start vertex first, then by depth, then by path score) up to the

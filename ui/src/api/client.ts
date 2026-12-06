@@ -1,4 +1,5 @@
 import { parseSessionContext, type SessionContext } from "../lib/access.ts";
+import { parseExactJson } from "../lib/exact-json.ts";
 import type { ApiConfig, HealthSnapshot, JsonObject } from "../types.ts";
 
 export class ApiError extends Error {
@@ -25,10 +26,10 @@ export class CogniGraphApi {
     return this.fetchAt<T>(`/api${path}`, init);
   }
 
-  private async fetchAt<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async fetchAt<T>(path: string, init: RequestInit = {}, exact = false): Promise<T> {
     const response = await this.send(path, init);
     const text = await response.text();
-    const payload = text ? safeJson(text) : undefined;
+    const payload = text ? safeJson(text, exact) : undefined;
     if (!response.ok) this.fail(response, payload);
     return payload as T;
   }
@@ -70,6 +71,22 @@ export class CogniGraphApi {
 
   patch<T>(path: string, body: unknown) {
     return this.request<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+  }
+
+  // Document data read with exact numbers (see `lib/exact-json.ts`): an
+  // integer past 2^53 or a float such as `1.0` keeps the server's text, and
+  // sending it back writes that text. Only for document content shown or
+  // edited as JSON; other reads keep plain numbers for arithmetic.
+  getExact<T>(path: string) {
+    return this.fetchAt<T>(`/api${path}`, {}, true);
+  }
+
+  postExact<T>(path: string, body: unknown) {
+    return this.fetchAt<T>(`/api${path}`, { method: "POST", body: JSON.stringify(body) }, true);
+  }
+
+  patchExact<T>(path: string, body: unknown) {
+    return this.fetchAt<T>(`/api${path}`, { method: "PATCH", body: JSON.stringify(body) }, true);
   }
 
   delete<T>(path: string) {
@@ -144,9 +161,9 @@ export class CogniGraphApi {
   }
 }
 
-function safeJson(text: string): unknown {
+function safeJson(text: string, exact = false): unknown {
   try {
-    return JSON.parse(text);
+    return exact ? parseExactJson(text) : JSON.parse(text);
   } catch {
     return text;
   }

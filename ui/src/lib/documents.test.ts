@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeDocument } from "./api-documents.ts";
 import { documentDisplayJson, documentJson, filterDocuments } from "./documents.ts";
+import { parseExactJson } from "./exact-json.ts";
 
 // Synthetic documents: one per combination the filters must tell apart.
 const initialDocuments = [
@@ -79,6 +80,13 @@ describe("documentDisplayJson", () => {
     documentDisplayJson(document);
     expect(JSON.parse(documentJson(document)).embedding).toHaveLength(1536);
     expect(document.raw.embedding).toHaveLength(1536);
+  });
+
+  test("a vector holding a number with a zero fraction is still a vector", () => {
+    const value = parseExactJson('{"_key": "v", "embedding": [1.0, 0.5, -1.0], "ratio": 1.0}');
+    const text = documentDisplayJson(normalizeDocument(value as Record<string, unknown>));
+    expect(JSON.parse(text).embedding).toBe("[3 numbers, not shown]");
+    expect(text).toContain('"ratio": 1.0');
   });
 
   test("prints an embedding that is not a list of numbers as stored", () => {

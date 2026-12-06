@@ -20,12 +20,14 @@ export async function loadCollectionSearch(
 ): Promise<CollectionSearchResult> {
   const [key, text] = await Promise.allSettled([
     api
-      .get<JsonObject>(`/documents/${encodeURIComponent(collection)}/${encodeURIComponent(query)}`)
+      .getExact<JsonObject>(
+        `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(query)}`,
+      )
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 404) return null;
         throw error;
       }),
-    api.post<{ results: Array<{ document: JsonObject }> }>("/search/text", {
+    api.postExact<{ results: Array<{ document: JsonObject }> }>("/search/text", {
       collection,
       query,
       fields: ["title", "content", "summary", "text"],
