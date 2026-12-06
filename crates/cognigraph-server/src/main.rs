@@ -110,10 +110,9 @@ fn main() {
 
 async fn serve() {
     // Load .env if present, before reading config. A file that exists but
-    // cannot be read or parsed is refused (see `dotenv_file`).
-    if let Err(problem) = dotenv_file::load() {
-        config::refuse(&problem);
-    }
+    // cannot be read or parsed, or that another user could have written,
+    // is refused (see `dotenv_file`). Its path is logged once logging runs.
+    let dotenv = dotenv_file::load().unwrap_or_else(|problem| config::refuse(&problem));
 
     let config = Config::from_env().unwrap_or_else(|error| config::refuse(&error.to_string()));
     // Read before `config` is taken apart below.
@@ -151,6 +150,9 @@ async fn serve() {
         subscriber.json().init();
     } else {
         subscriber.init();
+    }
+    if let Some(path) = &dotenv {
+        tracing::info!(path = %path.display(), "loaded settings from .env");
     }
 
     // Multi-tenant mode: one store per

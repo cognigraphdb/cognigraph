@@ -42,10 +42,16 @@ two artifact byte limits and, in Enterprise, the job batch sizes and active-job
 ceilings.
 
 A `.env` file in the working directory, or the nearest one above it, is
-loaded first. One that cannot be read or parsed also stops the start: the
-lines below the error would otherwise be skipped without notice. The search
-stops, finding nothing, at a directory the server is not allowed to look
-into, such as the container image's `/home/nonroot`.
+loaded first, and the log names the file it loaded. One that cannot be read
+or parsed also stops the start: the lines below the error would otherwise
+be skipped without notice. On Unix the file must belong to the user running
+the server (or to root) and must not be writable by its group or by others;
+otherwise the start stops with a message naming the file, because the file
+can sit in any directory above the working directory and another local user
+could otherwise choose settings such as where documents are sent. Variables
+already in the environment are never overridden. The search stops, finding
+nothing, at a directory the server is not allowed to look into, such as the
+container image's `/home/nonroot`.
 
 After changing settings, confirm the control from outside, for example that
 an unauthenticated request answers 401.
