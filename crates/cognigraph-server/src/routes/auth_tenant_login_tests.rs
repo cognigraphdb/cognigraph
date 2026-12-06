@@ -95,9 +95,18 @@ async fn without_a_tenant_the_password_decides() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(body.to_string().contains("tenant"), "{body}");
+    // A client tells this answer from a wrong password by its code and asks
+    // for the tenant.
+    assert_eq!(
+        body,
+        json!({
+            "error": "Authentication error: these credentials open accounts in more than one tenant; sign in with `tenant`",
+            "code": "tenant_required",
+        })
+    );
 
     let (status, body) = login(&state, json!({ "username": "ann", "password": "wrong" })).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(body.to_string().contains("invalid credentials"), "{body}");
+    assert_eq!(body.get("code"), None, "{body}");
 }

@@ -3797,7 +3797,7 @@ components:
       type: object
       properties:
         error: { type: string }
-        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502), provider_not_configured when a route needs an embedding provider the server has not configured (503).' }
+        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502), provider_not_configured when a route needs an embedding provider the server has not configured (503), tenant_required when a sign-in without a tenant matches accounts in more than one tenant (401).' }
 paths:
   /health:
     get:
@@ -3934,7 +3934,7 @@ paths:
                 properties:
                   token: { type: string }
                   expires_in: { type: integer }
-        '401': { description: Bad credentials }
+        '401': { description: 'Bad credentials; or, with code tenant_required, the password opens accounts of this name in more than one tenant and no tenant was sent', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents:
     post:
       summary: Create a document in an ordinary collection; M25 semantic-control and construction-derived collections require dedicated typed paths

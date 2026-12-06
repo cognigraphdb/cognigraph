@@ -380,6 +380,9 @@ pub enum Command {
     },
     Login {
         username: String,
+        /// The tenant whose account to sign in to; needed when the password
+        /// opens accounts of this name in more than one tenant.
+        tenant: Option<String>,
     },
 }
 
@@ -515,7 +518,9 @@ COMMANDS
   artifact custody restore BUNDLE --cas-root DIR --expected-plan-digest SHA256
                            --tenant T --incarnation I --receipt FILE [--max-bytes N]
                                   atomically restore an absent tenant-incarnation CAS scope
-  login USERNAME                  print a JWT (password like `user create`)
+  login USERNAME [--tenant T]     print a JWT (password like `user create`);
+                                  T picks the account when the password opens
+                                  one of this name in several tenants
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
@@ -1346,9 +1351,17 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         }),
         ["cache", "stats"] => Ok(Command::CacheStats),
         ["cache", "clear"] => Ok(Command::CacheClear),
-        ["login", username] => Ok(Command::Login {
-            username: username.to_string(),
-        }),
+        ["login", username, tail @ ..] => {
+            let tenant = match tail {
+                [] => None,
+                ["--tenant", value] => Some(nonempty(value, "--tenant")?),
+                other => return Err(unexpected(other)),
+            };
+            Ok(Command::Login {
+                username: username.to_string(),
+                tenant,
+            })
+        }
         other => Err(format!("unknown command: {} (try --help)", other.join(" "))),
     }
 }

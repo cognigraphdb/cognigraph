@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AuthenticationError,
   BadRequestError,
   CogniGraph,
   CogniGraphError,
@@ -144,6 +145,36 @@ describe("requests", () => {
     await anonymous.withToken(session.token).query("RETURN 1");
     expect(calls[1]?.headers.authorization).toBe("Bearer jwt");
     expect(anonymous.options.token).toBeUndefined();
+  });
+
+  test("login sends a tenant only when one is given; the server's request for one keeps its code", async () => {
+    const ambiguous = {
+      error:
+        "Authentication error: these credentials open accounts in more than one tenant; sign in with `tenant`",
+      code: "tenant_required",
+    };
+    const { fetch, calls } = client(
+      { status: 401, json: ambiguous },
+      ok({ token: "jwt-acme", expires_in: 900, tenant: "acme" }),
+      ok({ token: "jwt-bravo", expires_in: 900, tenant: "bravo" }),
+    );
+    const anonymous = new CogniGraph({ baseUrl: BASE, fetch });
+    const refused = await rejection<AuthenticationError>(anonymous.login("ann", "shared"));
+    expect(refused).toBeInstanceOf(AuthenticationError);
+    expect([refused.status, refused.code]).toEqual([401, "tenant_required"]);
+    expect(await anonymous.login("ann", "shared", { tenant: "acme" })).toEqual({
+      token: "jwt-acme",
+      expiresIn: 900,
+    });
+    expect(await anonymous.login("ann", "shared", { tenant: "bravo" })).toEqual({
+      token: "jwt-bravo",
+      expiresIn: 900,
+    });
+    expect(calls.map((call) => call.body)).toEqual([
+      { username: "ann", password: "shared" },
+      { username: "ann", password: "shared", tenant: "acme" },
+      { username: "ann", password: "shared", tenant: "bravo" },
+    ]);
   });
 
   test("custom headers are sent, and an empty base path segment is not doubled", async () => {

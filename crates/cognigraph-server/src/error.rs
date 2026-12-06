@@ -21,6 +21,7 @@ impl IntoResponse for AppError {
                 (StatusCode::TOO_MANY_REQUESTS, self.0.to_string())
             }
             CogniGraphError::AuthError(_) => (StatusCode::UNAUTHORIZED, self.0.to_string()),
+            CogniGraphError::TenantRequired => (StatusCode::UNAUTHORIZED, self.0.to_string()),
             CogniGraphError::Forbidden(_) => (StatusCode::FORBIDDEN, self.0.to_string()),
             CogniGraphError::EnterpriseFeatureRequired(_) => {
                 (StatusCode::FORBIDDEN, self.0.to_string())
@@ -77,6 +78,9 @@ impl IntoResponse for AppError {
         }
         if matches!(cause, CogniGraphError::ProviderUnavailable { .. }) {
             body["code"] = serde_json::json!("provider_unavailable");
+        }
+        if matches!(cause, CogniGraphError::TenantRequired) {
+            body["code"] = serde_json::json!("tenant_required");
         }
         if matches!(cause, CogniGraphError::ProviderNotConfigured { .. }) {
             body["code"] = serde_json::json!("provider_not_configured");

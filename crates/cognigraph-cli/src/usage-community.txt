@@ -36,7 +36,9 @@ COMMANDS
                                   at most N bytes (default 1 MiB) and N items
                                   (default 1000); each request is atomic
   cache stats | cache clear
-  login USERNAME                  password from COGNIGRAPH_PASSWORD or stdin
+  login USERNAME [--tenant T]     password from COGNIGRAPH_PASSWORD or stdin;
+                                  T picks the account when the password opens
+                                  one of this name in several tenants
   help
 
 Enterprise build required for neurons, construction, jobs, tenants, governance,

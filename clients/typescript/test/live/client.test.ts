@@ -39,6 +39,19 @@ test("bad credentials and a bad token are authentication errors", async () => {
   );
 });
 
+test("a sign-in names its tenant: the account's own opens, another tenant's does not", async () => {
+  const anonymous = new CogniGraph({ baseUrl: server.baseUrl });
+  const session = await anonymous.login("admin", PASSWORD, { tenant: "default" });
+  expect(session.token.length).toBeGreaterThan(0);
+  let refused: unknown;
+  try {
+    await anonymous.login("admin", PASSWORD, { tenant: "elsewhere" });
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toBeInstanceOf(AuthenticationError);
+});
+
 test("document CRUD with every key punctuation class, and a missing document is null", async () => {
   const key = "c_5(x)+,=;$!*'%:@.";
   const created = await db.documents.create("cg84_docs", { _key: key, title: "one", n: 1 });

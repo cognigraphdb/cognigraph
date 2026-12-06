@@ -6,6 +6,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The server's error code, such as `tenant_required`, when it sent one. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -111,7 +113,8 @@ export class CogniGraphApi {
     const detail = isObject(payload)
       ? String(payload.error ?? payload.message ?? response.statusText)
       : response.statusText;
-    throw new ApiError(detail || `Request failed with ${response.status}`, response.status);
+    const code = isObject(payload) && typeof payload.code === "string" ? payload.code : undefined;
+    throw new ApiError(detail || `Request failed with ${response.status}`, response.status, code);
   }
 
   get<T>(path: string, options: RequestOptions = {}) {
@@ -154,17 +157,21 @@ export class CogniGraphApi {
     return this.request<T>(path, { method: "DELETE" });
   }
 
-  // Exchange credentials for a session token. POST /api/auth/login.
+  // Exchange credentials for a session token. POST /api/auth/login. A tenant
+  // picks the account when the password opens one of this name in several
+  // tenants; the server asks for it with the code `tenant_required`.
   async login(
     username: string,
     password: string,
+    tenant?: string,
   ): Promise<{ token: string; role: string; tenant: string }> {
+    const credentials = tenant ? { username, password, tenant } : { username, password };
     const res = await this.request<{
       token: string;
       role: string;
       tenant?: string;
       expires_in: number;
-    }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+    }>("/auth/login", { method: "POST", body: JSON.stringify(credentials) });
     return { token: res.token, role: res.role, tenant: res.tenant ?? "default" };
   }
 

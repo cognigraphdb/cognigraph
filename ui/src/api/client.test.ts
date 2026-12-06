@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { SessionContext } from "../lib/access.ts";
-import { CogniGraphApi } from "./client.ts";
+import { ApiError, CogniGraphApi } from "./client.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -206,5 +206,48 @@ describe("changing the signed-in user's own password", () => {
     client.onUnauthorized = expired;
     await expect(client.post("/auth/password", {})).rejects.toThrow("Authentication required");
     expect(expired).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("sign-in", () => {
+  test("a tenant is sent only when one is given", async () => {
+    const fetchMock = respond(200, {
+      token: "jwt",
+      role: "editor",
+      tenant: "acme",
+      expires_in: 900,
+    });
+    expect(await api().login("ann", "shared", "acme")).toEqual({
+      token: "jwt",
+      role: "editor",
+      tenant: "acme",
+    });
+    await api().login("ann", "shared");
+    await api().login("ann", "shared", "");
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(bodies).toEqual([
+      { username: "ann", password: "shared", tenant: "acme" },
+      { username: "ann", password: "shared" },
+      { username: "ann", password: "shared" },
+    ]);
+  });
+
+  test("the server's request for a tenant keeps its code; a wrong password has none", async () => {
+    const error =
+      "Authentication error: these credentials open accounts in more than one tenant; sign in with `tenant`";
+    respond(401, { error, code: "tenant_required" });
+    const ambiguous = await api()
+      .login("ann", "shared")
+      .catch((reason: unknown) => reason);
+    expect(ambiguous).toBeInstanceOf(ApiError);
+    expect([(ambiguous as ApiError).status, (ambiguous as ApiError).code]).toEqual([
+      401,
+      "tenant_required",
+    ]);
+    respond(401, { error: "Authentication error: invalid credentials" });
+    const wrong = await api()
+      .login("ann", "nope")
+      .catch((reason: unknown) => reason);
+    expect([(wrong as ApiError).status, (wrong as ApiError).code]).toEqual([401, undefined]);
   });
 });

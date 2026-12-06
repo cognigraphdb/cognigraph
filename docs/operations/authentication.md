@@ -21,8 +21,14 @@ A username is unique within its tenant; two tenants may each have an `ann`.
 The login body takes an optional `tenant` (`{"username":"ann","password":"...","tenant":"acme"}`).
 Without it, the server signs in to the one account of that name whose password
 matches. If the same password opens accounts in more than one tenant, the
-answer is 401 asking for `tenant`; a wrong password is always reported as
-invalid credentials, so sign-in does not reveal which tenants hold a name.
+answer is 401 with the code `tenant_required`, asking for `tenant`; a wrong
+password is always reported as invalid credentials, without a code, so
+sign-in does not reveal which tenants hold a name.
+
+The clients send the tenant too: the console's login form has a **Tenant**
+field (shown on Enterprise, and on any server that asks for it),
+`cognigraph login USERNAME --tenant acme` and the TypeScript client's
+`login(username, password, { tenant: "acme" })`.
 
 The bootstrap names are reserved: `host-admin` belongs only to the bootstrap
 HostAdmin, in every tenant, and in the default tenant `admin` may only be an

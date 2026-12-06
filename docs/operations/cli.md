@@ -22,6 +22,7 @@ image) wraps the HTTP API for scripting and operators:
 ```sh
 export COGNIGRAPH_URL=http://127.0.0.1:3000
 export COGNIGRAPH_TOKEN=$(COGNIGRAPH_PASSWORD=... cognigraph login admin | jq -r .token)
+# where one name and password open accounts in several tenants: login ann --tenant acme
 
 cognigraph health
 cognigraph export --out snapshot.json        # hot backup

@@ -29,7 +29,7 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 
 | Call | Route | Retried when `retry` is set |
 |---|---|---|
-| `login(username, password)` → `{ token, expiresIn }` | `POST /api/auth/login` | no |
+| `login(username, password, { tenant }?)` → `{ token, expiresIn }`; `tenant` picks the account when the password opens one of this name in several tenants (otherwise 401 with `code: "tenant_required"`) | `POST /api/auth/login` | no |
 | `withToken(token)` → new client | — | — |
 | `query<T>(cgql, bindVars?)` → `T[]` | `POST /api/search/query` (read-only) | yes |
 | `mutate<T>(cgql, bindVars?)` → `T[]` | `POST /api/query` | no |
