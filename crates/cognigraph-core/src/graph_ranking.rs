@@ -164,10 +164,7 @@ impl RankKey {
     }
 
     fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .score
-            .partial_cmp(&self.score)
-            .unwrap_or(Ordering::Equal)
+        crate::scoring::score_descending(self.score, other.score)
             .then_with(|| other.seed.cmp(&self.seed))
             .then_with(|| other.evidence.cmp(&self.evidence))
             .then_with(|| self.source.cmp(&other.source))

@@ -176,8 +176,12 @@ The vector input is semantically valid when it is:
 
 At run time the vector must not be empty, and its length must equal the
 length of at least one vector stored in the collection; otherwise the query
-fails with a validation error that names the stored length. A collection
-that holds no vector returns no rows.
+fails with a validation error that names the stored length. A query vector
+whose components are not finite, or whose largest component or Euclidean
+norm does not fit a 32-bit float, fails with a validation error that says it
+is out of range. A stored embedding outside that range is never a hit, so
+the document is not returned by `VECTOR_SEARCH`. A collection that holds no
+vector returns no rows.
 
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
 function call in v1.

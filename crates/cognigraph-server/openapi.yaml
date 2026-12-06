@@ -4102,7 +4102,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
-        '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), threshold outside [-1, 1], or limit above 1000' }
+        '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), a vector out of range (a non-finite component, or a largest component or norm that does not fit a 32-bit float), threshold outside [-1, 1], or limit above 1000' }
   /api/search/text:
     post:
       summary: Plain BM25 full-text search over string fields (no embedder required)

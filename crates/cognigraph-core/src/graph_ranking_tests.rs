@@ -110,3 +110,36 @@ fn selection_matches_the_per_comparison_ranking_on_ties_and_mixed_case() {
         }
     }
 }
+
+/// A boost that makes a relation score NaN or infinite still gives a total
+/// order: scores best first with NaN after every number, ties broken as
+/// before, and the sort neither panics nor interleaves the NaN edges.
+#[test]
+fn non_finite_boosts_order_nan_last_and_infinities_by_value() {
+    let edges = edges();
+    let seeds: HashSet<String> = ["alpha".to_string()].into();
+    let boosts = HashMap::from([
+        ("TREATS".to_string(), f64::NAN),
+        ("CAUSES".to_string(), f64::INFINITY),
+        ("HAS_CHUNK".to_string(), f64::NEG_INFINITY),
+    ]);
+    let opts = EdgeSelectOpts {
+        limit: 600,
+        low_signal_limit: 600,
+        low_signal_per_entity: 600,
+    };
+    let picked = select_graph_edges(&edges, &seeds, &boosts, &opts);
+    let scores: Vec<f64> = picked
+        .iter()
+        .map(|e| relation_score(&e.relation, &boosts))
+        .collect();
+    let first_nan = scores.iter().position(|s| s.is_nan()).expect("a NaN edge");
+    assert!(
+        scores[first_nan..].iter().all(|s| s.is_nan()),
+        "NaN edges are last"
+    );
+    let numbers = &scores[..first_nan];
+    assert_eq!(numbers.first(), Some(&f64::INFINITY));
+    assert!(numbers.windows(2).all(|w| w[0] >= w[1]), "{numbers:?}");
+    assert!(numbers.contains(&f64::NEG_INFINITY));
+}

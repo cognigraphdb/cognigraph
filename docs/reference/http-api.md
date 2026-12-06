@@ -54,7 +54,15 @@ vector stored in the collection, with 400 naming the stored length (a
 collection that holds no vector answers with no results). The semantic,
 hybrid and graph-augmented routes refuse their embedded query the same way,
 which shows up as a 400 when the embedding model's dimension differs from
-the collection's. `threshold` must lie between -1 and 1 on all four routes.
+the collection's. A query vector outside the range vector search scores
+(below) is refused with 400 on the same routes. `threshold` must lie between -1 and 1 on all four routes.
+
+Vector search scores an embedding only when every component is finite and,
+unless it is all zeros, its largest component divided by 127 and its
+Euclidean norm both fit a 32-bit float without overflow or underflow (about
+1.2e-38 to 3.4e38). A document whose stored embedding falls outside that
+range is kept and readable but is never a vector hit, in every storage
+mode.
 Hybrid search also requires `rrf_k` greater than 0 and `bm25_weight`,
 `vector_weight` and `side_view_weight` of at least 0. These numbers are
 checked before the query is embedded.

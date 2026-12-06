@@ -5,7 +5,6 @@
 //! so a site's materialization is valid for every (re-)execution of the
 //! plan around it, correlated subqueries included.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
@@ -22,6 +21,7 @@ use super::eval::{EvalCtx, eval_expr};
 use super::run::{Materialized, RunCx, SiteRows, TraversalHit};
 use super::{BindVars, Env, ExecutionError, InMemoryDataset};
 use crate::ast::LimitClause;
+use cognigraph_core::scoring::{check_query_vector_range, embedding_in_range, score_descending};
 
 // ---------------------------------------------------------------------------
 // Pushdown analysis (shared by materialization and EXPLAIN)
@@ -684,12 +684,16 @@ fn materialize_memory_plan(
                     PlanSource::VectorSearch { collection, vector } => {
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
+                        check_query_vector_range(&query_vector).map_err(backend_execution_error)?;
                         let mut scored = dataset
                             .collection(collection)?
                             .iter()
                             .cloned()
                             .filter_map(|row| {
-                                let embedding = row.get("embedding").and_then(vector_from_value)?;
+                                let embedding = row
+                                    .get("embedding")
+                                    .and_then(vector_from_value)
+                                    .filter(|embedding| embedding_in_range(embedding))?;
                                 let score = cosine_similarity(&query_vector, &embedding)?;
                                 let mut scored_row = row;
                                 if let Value::Object(obj) = &mut scored_row {
@@ -698,7 +702,7 @@ fn materialize_memory_plan(
                                 Some((score, env_with(var, scored_row)))
                             })
                             .collect::<Vec<_>>();
-                        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+                        scored.sort_by(|a, b| score_descending(a.0, b.0));
                         cx.charge(scored.len())?;
                         cx.record_site(this_site, scored.len(), 0.0);
                         keep_site(

@@ -253,10 +253,7 @@ pub(super) async fn hybrid_search(
     // Best fused score first; equal scores in document-id order, so the
     // answer does not depend on the map's iteration order.
     ranked.sort_by(|a, b| {
-        b.1.0
-            .partial_cmp(&a.1.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.cmp(&b.0))
+        cognigraph_core::scoring::score_descending(a.1.0, b.1.0).then_with(|| a.0.cmp(&b.0))
     });
     ranked.truncate(req.limit);
     let mut results = Vec::with_capacity(ranked.len());

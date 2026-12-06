@@ -199,7 +199,12 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
 3. **Vector storage** as fixed-width int8 arrays in a dedicated sidecar
    (the in-memory quantized index from the Phase 10 work is exactly this
    shape), memory-mapped for zero-copy scanning — this is also where the
-   4× memory saving and mmap land together.
+   4× memory saving and mmap land together. Each slot stores its scale
+   (largest component / 127) and Euclidean norm as 32-bit floats, so an
+   embedding whose scale or norm overflows or underflows a 32-bit float,
+   or that has a non-finite component, is left out of the sidecar and of
+   the embedded quantized index alike; the document itself stays in redb.
+   Query vectors outside the same range are refused.
 4. **Full-text (tantivy)** — delivered: persistent index directories
    stamped with their collection's revision, beside the redb file,
    warm-started on reopen.

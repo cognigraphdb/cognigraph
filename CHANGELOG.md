@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.142 - 2026-12-06
+
+- Vector search no longer scores a stored embedding whose components are too large or too small for a 32-bit float (or whose norm overflows); such a document stays stored but is not a vector hit, so it can no longer push correct results out or come back with a score that is not a number. A query vector outside that range is refused with 400. Result sorts use a total order, with any non-number score last.
+
 ## v2.7.141 - 2026-12-06
 
 - Atomic batches (`POST /api/batch`, Lua `graph.batch`) plan in time proportional to the number of operations instead of its square, so a large batch holds the write lock for much less time. What each operation sees of the earlier ones in the same batch is unchanged.

@@ -271,6 +271,10 @@ fn vector_rows(docs: &std::collections::BTreeMap<String, Value>) -> Vec<VectorRo
         .filter_map(|(key, doc)| {
             let values = doc.get("embedding")?.as_array()?;
             let vector: Vec<f64> = values.iter().map(Value::as_f64).collect::<Option<_>>()?;
+            // Out of range rows are kept in the store but never scored.
+            if !cognigraph_core::scoring::embedding_in_range(&vector) {
+                return None;
+            }
             let model = doc
                 .get("model_name")
                 .and_then(Value::as_str)
