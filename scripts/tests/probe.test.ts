@@ -19,6 +19,7 @@ import {
   strictEnv,
   withServer,
 } from "../lib/probe";
+import { rejects } from "./rejects";
 
 function folder(): string {
   return mkdtempSync(join(tmpdir(), "cg-probe-test-"));
@@ -112,8 +113,8 @@ describe("http", () => {
       expect(await http(base, "/denied", undefined, undefined, undefined, 403)).toMatchObject({
         method: "GET",
       });
-      await expect(http(base, "/denied")).rejects.toThrow("/denied answered 403");
-      await expect(http(base, "/x", undefined, undefined, undefined, 404)).rejects.toThrow(
+      (await rejects(http(base, "/denied"))).toThrow("/denied answered 403");
+      (await rejects(http(base, "/x", undefined, undefined, undefined, 404))).toThrow(
         "/x answered 200",
       );
       expect(await http(base, "/empty", undefined, undefined, undefined, 204)).toBeNull();
@@ -191,9 +192,11 @@ describe("withServer", () => {
     const dir = folder();
     try {
       const binary = fake(dir, 'console.error("refused: synthetic"); process.exit(78);');
-      await expect(
-        withServer(binary, dir, {}, { PATH: process.env.PATH ?? "" }, async () => "unreached"),
-      ).rejects.toThrow("refused: synthetic");
+      (
+        await rejects(
+          withServer(binary, dir, {}, { PATH: process.env.PATH ?? "" }, async () => "unreached"),
+        )
+      ).toThrow("refused: synthetic");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -203,15 +206,17 @@ describe("withServer", () => {
     const dir = folder();
     try {
       const binary = fake(dir, SERVES);
-      await expect(
-        withServer(
-          binary,
-          dir,
-          { EXIT_ON_TERM: "3" },
-          { PATH: process.env.PATH ?? "" },
-          async () => "done",
-        ),
-      ).rejects.toThrow("exited 3");
+      (
+        await rejects(
+          withServer(
+            binary,
+            dir,
+            { EXIT_ON_TERM: "3" },
+            { PATH: process.env.PATH ?? "" },
+            async () => "done",
+          ),
+        )
+      ).toThrow("exited 3");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -224,11 +229,13 @@ describe("withServer", () => {
         dir,
         `${SERVES}\nawait Bun.write(process.cwd() + "/pid", String(process.pid));`,
       );
-      await expect(
-        withServer(binary, dir, {}, { PATH: process.env.PATH ?? "" }, async () => {
-          throw new Error("check failed");
-        }),
-      ).rejects.toThrow("check failed");
+      (
+        await rejects(
+          withServer(binary, dir, {}, { PATH: process.env.PATH ?? "" }, async () => {
+            throw new Error("check failed");
+          }),
+        )
+      ).toThrow("check failed");
       const pid = Number(await Bun.file(join(dir, "pid")).text());
       expect(() => process.kill(pid, 0)).toThrow();
     } finally {
@@ -321,9 +328,11 @@ describe("exact JSON", () => {
     try {
       const body = await httpExact(`http://127.0.0.1:${server.port}`, "/x");
       expect(body.big).toBe(9007199254740993n);
-      await expect(
-        httpExact(`http://127.0.0.1:${server.port}`, "/x", undefined, undefined, undefined, 404),
-      ).rejects.toThrow("answered 200");
+      (
+        await rejects(
+          httpExact(`http://127.0.0.1:${server.port}`, "/x", undefined, undefined, undefined, 404),
+        )
+      ).toThrow("answered 200");
     } finally {
       server.stop(true);
     }
@@ -369,19 +378,21 @@ describe("withServer options", () => {
           'if (url.pathname === "/quit") setTimeout(() => process.exit(0), 10);\n    if (url.pathname === "/env")',
         ),
       );
-      await expect(
-        withServer(
-          binary,
-          dir,
-          {},
-          { PATH: process.env.PATH ?? "" },
-          async (base) => {
-            await fetch(`${base}/quit`);
-            await Bun.sleep(300);
-          },
-          { crash: true },
-        ),
-      ).rejects.toThrow("was not killed");
+      (
+        await rejects(
+          withServer(
+            binary,
+            dir,
+            {},
+            { PATH: process.env.PATH ?? "" },
+            async (base) => {
+              await fetch(`${base}/quit`);
+              await Bun.sleep(300);
+            },
+            { crash: true },
+          ),
+        )
+      ).toThrow("was not killed");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

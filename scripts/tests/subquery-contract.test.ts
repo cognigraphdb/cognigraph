@@ -19,6 +19,7 @@ import {
   snapshotHash,
 } from "../../docs/verification/harnesses/subquery-contract-http";
 import { dumps, parseTyped } from "../lib/pyjson";
+import { rejects } from "./rejects";
 
 describe("bind variables", () => {
   test("every binds line is merged, later keys win, other lines are ignored", () => {
@@ -157,6 +158,6 @@ describe("surface calls", () => {
 
   test("a failing call outside the surfaces is an error, not a result", async () => {
     const failing = fake(() => new Response("nope", { status: 500 }));
-    await expect(invoke(failing.base, "t2", "lua", "RETURN 1")).rejects.toThrow("500");
+    (await rejects(invoke(failing.base, "t2", "lua", "RETURN 1"))).toThrow("500");
   });
 });

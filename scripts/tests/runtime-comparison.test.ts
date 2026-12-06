@@ -31,6 +31,7 @@ import {
 } from "../../docs/verification/harnesses/runtime-build-comparison";
 import { docker, HELPER } from "../lib/docker";
 import { dumps } from "../lib/pyjson";
+import { rejects } from "./rejects";
 
 const HARNESS = join(
   import.meta.dir,
@@ -265,17 +266,17 @@ describe("client", () => {
 
   test("a status of 300 or more fails with the method and path, redirects included", async () => {
     const client = new Client(server.port as number);
-    await expect(client.call("GET", "/missing")).rejects.toThrow("GET /missing: HTTP 404");
-    await expect(client.call("GET", "/moved")).rejects.toThrow("GET /moved: HTTP 302");
-    await expect(client.call("GET", "/choices")).rejects.toThrow("GET /choices: HTTP 300");
+    (await rejects(client.call("GET", "/missing"))).toThrow("GET /missing: HTTP 404");
+    (await rejects(client.call("GET", "/moved"))).toThrow("GET /moved: HTTP 302");
+    (await rejects(client.call("GET", "/choices"))).toThrow("GET /choices: HTTP 300");
     expect(seen.map((s) => s.method)).toEqual(["GET", "GET", "GET"]);
   });
 
   test("requests time out after 120 seconds by default", async () => {
     expect(new Client(1).timeout).toBe(120_000);
-    await expect(
-      new Client(server.port as number, undefined, 50).call("GET", "/hang"),
-    ).rejects.toThrow();
+    (
+      await rejects(new Client(server.port as number, undefined, 50).call("GET", "/hang"))
+    ).toThrow();
   });
 });
 
@@ -299,22 +300,24 @@ describe("fanOut", () => {
 
   test("the first failure is raised once every client has finished", async () => {
     let finished = false;
-    await expect(
-      fanOut(4, async (index) => {
-        if (index === 0) {
-          await Bun.sleep(40);
-          finished = true;
-        }
-        if (index === 1) {
-          await Bun.sleep(5);
-          throw new Error("first");
-        }
-        if (index === 3) {
-          await Bun.sleep(20);
-          throw new Error("second");
-        }
-      }),
-    ).rejects.toThrow("first");
+    (
+      await rejects(
+        fanOut(4, async (index) => {
+          if (index === 0) {
+            await Bun.sleep(40);
+            finished = true;
+          }
+          if (index === 1) {
+            await Bun.sleep(5);
+            throw new Error("first");
+          }
+          if (index === 3) {
+            await Bun.sleep(20);
+            throw new Error("second");
+          }
+        }),
+      )
+    ).toThrow("first");
     expect(finished).toBe(true);
   });
 });
@@ -501,7 +504,7 @@ describe("measure", () => {
     const { server, state } = fakeServer({ failLua: true });
     try {
       const { removed } = fakeDocker(state, server.port as number);
-      await expect(measure("img", undefined)).rejects.toThrow("POST /api/lua/execute: HTTP 500");
+      (await rejects(measure("img", undefined))).toThrow("POST /api/lua/execute: HTTP 500");
       expect(removed).toEqual([["docker", "rm", "--force", "--volumes", "cid"]]);
     } finally {
       server.stop(true);
@@ -513,9 +516,7 @@ describe("measure", () => {
     try {
       const { removed } = fakeDocker(state, server.port as number);
       const started = performance.now();
-      await expect(measure("img", undefined, { deadline: 80 })).rejects.toThrow(
-        "GET /health: HTTP 503",
-      );
+      (await rejects(measure("img", undefined, { deadline: 80 }))).toThrow("GET /health: HTTP 503");
       expect(performance.now() - started).toBeGreaterThanOrEqual(75);
       expect(state.health).toBeGreaterThan(1);
       expect(state.logins).toEqual([]);
@@ -533,8 +534,8 @@ describe("measure", () => {
       return "cid";
     });
     spy(docker, "quiet").mockImplementation(() => {});
-    await expect(measure("img", undefined)).rejects.toThrow("stop after create");
-    await expect(measure("img", undefined)).rejects.toThrow("stop after create");
+    (await rejects(measure("img", undefined))).toThrow("stop after create");
+    (await rejects(measure("img", undefined))).toThrow("stop after create");
     expect(names[0]).not.toBe(names[1]);
     for (const part of ["--name", "COGNIGRAPH_ADMIN_PASSWORD", "COGNIGRAPH_JWT_SECRET"]) {
       const pick = (line: string) =>

@@ -15,6 +15,7 @@ import {
   UnavailableError,
   UniqueViolationError,
 } from "../../src/index.js";
+import { rejects } from "../rejects.js";
 import { fakeFetch } from "./fake.js";
 
 const BASE = "http://db.test:3000/";
@@ -80,9 +81,7 @@ describe("requests", () => {
 
   test("a document field named collection is refused before any request", async () => {
     const { db, calls } = client(ok({}));
-    await expect(db.documents.create("notes", { collection: "x" })).rejects.toBeInstanceOf(
-      TypeError,
-    );
+    (await rejects(db.documents.create("notes", { collection: "x" }))).toBeInstanceOf(TypeError);
     expect(calls).toHaveLength(0);
   });
 
@@ -224,9 +223,7 @@ describe("errors", () => {
 
   test("a unique violation is also a conflict", async () => {
     const { db } = client({ status: 409, json: { error: "dup", code: "unique_violation" } });
-    await expect(db.documents.create("users", { email: "a" })).rejects.toBeInstanceOf(
-      ConflictError,
-    );
+    (await rejects(db.documents.create("users", { email: "a" }))).toBeInstanceOf(ConflictError);
   });
 
   test("Retry-After in seconds and as an HTTP date", async () => {
@@ -272,7 +269,7 @@ describe("errors", () => {
     const controller = new AbortController();
     const pending = db.query("RETURN 1", {}, { signal: controller.signal });
     controller.abort(new Error("user navigated away"));
-    await expect(pending).rejects.toThrow("user navigated away");
+    (await rejects(pending)).toThrow("user navigated away");
     expect(fake.calls).toHaveLength(1);
   });
 });
@@ -282,7 +279,7 @@ describe("opt-in retries", () => {
 
   test("off by default: one attempt even for a retryable read", async () => {
     const { db, calls } = client({ status: 503, json: { error: "down" } }, ok({ results: [] }));
-    await expect(db.query("RETURN 1")).rejects.toBeInstanceOf(UnavailableError);
+    (await rejects(db.query("RETURN 1"))).toBeInstanceOf(UnavailableError);
     expect(calls).toHaveLength(1);
   });
 
@@ -306,7 +303,7 @@ describe("opt-in retries", () => {
   test("attempts are bounded and the last error is thrown", async () => {
     const fake = fakeFetch({ status: 503, json: { error: "down" } });
     const db = new CogniGraph({ baseUrl: BASE, fetch: fake.fetch, retry: fast });
-    await expect(db.documents.list("notes")).rejects.toBeInstanceOf(UnavailableError);
+    (await rejects(db.documents.list("notes"))).toBeInstanceOf(UnavailableError);
     expect(fake.calls).toHaveLength(3);
   });
 

@@ -14,6 +14,7 @@ import {
   npmDirect,
   resolutions,
 } from "../dependency_freshness";
+import { rejects } from "./rejects";
 
 const EMPTY: Changes = { cargo: { added: [], removed: [] }, npm: { added: [], removed: [] } };
 
@@ -274,15 +275,17 @@ describe("latest", () => {
     const offline = (async () => {
       throw new Error("network unavailable");
     }) as unknown as typeof fetch;
-    await expect(latest("cargo", "synthetic", offline)).rejects.toThrow("network unavailable");
-    await expect(latest("cargo", "synthetic", answer({}, 503))).rejects.toThrow("503");
-    await expect(
-      latest(
-        "cargo",
-        "synthetic",
-        answer({ crate: { max_stable_version: null, max_version: "" } }),
-      ),
-    ).rejects.toThrow("No published release for synthetic");
+    (await rejects(latest("cargo", "synthetic", offline))).toThrow("network unavailable");
+    (await rejects(latest("cargo", "synthetic", answer({}, 503)))).toThrow("503");
+    (
+      await rejects(
+        latest(
+          "cargo",
+          "synthetic",
+          answer({ crate: { max_stable_version: null, max_version: "" } }),
+        ),
+      )
+    ).toThrow("No published release for synthetic");
   });
 
   test("a crate with only prereleases reports its newest prerelease", async () => {

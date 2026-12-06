@@ -22,6 +22,7 @@ import {
   summarize,
 } from "../../docs/verification/harnesses/sideview-gap-measurement";
 import { dumps, pyRound } from "../lib/pyjson";
+import { rejects } from "./rejects";
 
 const rule = (source: string, relation: string, target: string, triggers = ["a trigger"]) => ({
   source,
@@ -353,7 +354,7 @@ describe("exchanges", () => {
     const server = fake(() => Response.json({ error: "no" }, { status: 400 }));
     const record: { status: number; response: unknown }[] = [];
     const api = new Api(server.base, record);
-    await expect(api.call("GET", "/api/jobs/x")).rejects.toThrow("GET /api/jobs/x -> 400");
+    (await rejects(api.call("GET", "/api/jobs/x"))).toThrow("GET /api/jobs/x -> 400");
     expect(record[0]).toMatchObject({ status: 400, response: { error: "no" } });
     expect(await api.call("POST", "/api/sideviews/generate", { collection: "c" }, [400])).toEqual({
       error: "no",

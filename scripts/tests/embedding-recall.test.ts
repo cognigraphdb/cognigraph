@@ -36,6 +36,7 @@ import {
   writeReport,
 } from "../../docs/verification/harnesses/embedding-recall-benchmark";
 import { dumps, floatRepr, PyFloat } from "../lib/pyjson";
+import { rejects } from "./rejects";
 
 const FIXTURE = join(import.meta.dir, "fixtures/embedding-recall");
 
@@ -363,7 +364,7 @@ describe("api", () => {
     const api = new Api(server.base, async (s) => {
       sleeps.push(s);
     });
-    await expect(api.call("GET", "/x")).rejects.toThrow(
+    (await rejects(api.call("GET", "/x"))).toThrow(
       "GET /x -> 500: collection not found [redacted]",
     );
     expect([server.seen.length, sleeps]).toEqual([1, []]);
@@ -375,7 +376,7 @@ describe("api", () => {
     const api = new Api(server.base, async (s) => {
       sleeps.push(s);
     });
-    await expect(api.call("GET", "/x")).rejects.toThrow("GET /x -> 503: busy");
+    (await rejects(api.call("GET", "/x"))).toThrow("GET /x -> 503: busy");
     expect([server.seen.length, api.retries, sleeps]).toEqual([8, 7, [2, 4, 8, 16, 32, 60, 60]]);
   });
 
@@ -386,7 +387,7 @@ describe("api", () => {
     const api = new Api(closed.base, async (s) => {
       sleeps.push(s);
     });
-    await expect(api.call("GET", "/x")).rejects.toBeInstanceOf(Error);
+    (await rejects(api.call("GET", "/x"))).toBeInstanceOf(Error);
     expect([api.retries, sleeps]).toEqual([0, [2, 4, 8, 16, 32, 60, 60]]);
   });
 
