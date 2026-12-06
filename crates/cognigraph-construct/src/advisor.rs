@@ -108,6 +108,17 @@ const SAMPLE_CAP: usize = 3;
 /// Analyze the EFFECTIVE config (base rules + accepted hints, exactly what
 /// grounding runs) against a corpus and advise per-rule sentence gates.
 pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> GateAdvisorReport {
+    advise_gates_over(space, neurons, chunks)
+}
+
+/// [`advise_gates`] over borrowed chunks from anywhere (for example every
+/// document of a per-document draft), so the corpus is not copied into one
+/// slice first.
+pub fn advise_gates_over<'c>(
+    space: &SpaceType,
+    neurons: &[Neuron],
+    chunks: impl IntoIterator<Item = &'c Chunk>,
+) -> GateAdvisorReport {
     let config = effective_config(space, neurons);
     let vetoes = effective_vetoes(neurons);
 

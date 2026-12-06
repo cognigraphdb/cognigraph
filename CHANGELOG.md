@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.156 - 2026-12-06
+
+- Neuron proposal finds evidence in its own space even when another space's
+  chunks rank higher, and proposal, judging, drafting and side-view gap
+  detection no longer repeat corpus-wide work per gap, phrase or candidate.
+
 ## v2.7.155 - 2026-12-06
 
 - The gate advisor reports each rule's own grounding counts when two rules

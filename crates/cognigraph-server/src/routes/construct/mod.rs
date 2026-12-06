@@ -35,7 +35,7 @@ use cognigraph_auth::User;
 use cognigraph_construct::{
     AnswerOpts, Chunk, DirectedRelation, EvalSpec, Fact, Neuron, NeuronKind, NeuronSet,
     NeuronStatus, POLICY_REV, SpaceType, advise_gates, answer_eval_with, directed_apply,
-    directed_extract, effective_config, effective_vetoes, evaluate, ingest_chunks, judge_neuron,
+    directed_extract, effective_config, effective_vetoes, evaluate, ingest_chunks, judge_neuron_in,
     propose_neurons_via_backend, validate_neurons,
 };
 use cognigraph_core::CogniGraphError;

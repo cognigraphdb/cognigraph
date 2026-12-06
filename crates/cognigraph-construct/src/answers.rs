@@ -141,14 +141,18 @@ pub async fn answer_eval_with(
 
     // Edge endpoints are entity keys ("entities/<sanitized>"); the trace
     // shows canonical names so answers and eval notation line up.
+    let mut names: std::collections::HashMap<String, &str> =
+        std::collections::HashMap::with_capacity(space.entities.len());
+    for entity in &space.entities {
+        names
+            .entry(entity_key(&entity.name))
+            .or_insert(entity.name.as_str());
+    }
     let display = |vertex: &str| -> String {
         let key = vertex.strip_prefix("entities/").unwrap_or(vertex);
-        space
-            .entities
-            .iter()
-            .find(|e| entity_key(&e.name) == key)
-            .map(|e| e.name.clone())
-            .unwrap_or_else(|| key.to_string())
+        names
+            .get(key)
+            .map_or_else(|| key.to_string(), |name| name.to_string())
     };
 
     // The answerer's trace is its ENTIRE world — unlike the compact

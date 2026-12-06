@@ -15,6 +15,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
+use crate::corpus::FoldedCorpus;
 use crate::types::{Chunk, Neuron};
 use cognigraph_embeddings::completion::CompletionProvider;
 
@@ -112,6 +113,15 @@ pub fn evidence_matches<'a>(
     phrase: &str,
     cap: usize,
 ) -> Vec<(&'a str, String)> {
+    evidence_matches_in(&FoldedCorpus::new(chunks), phrase, cap)
+}
+
+/// [`evidence_matches`] over a corpus folded once for the whole run.
+pub fn evidence_matches_in<'a>(
+    corpus: &FoldedCorpus<'a>,
+    phrase: &str,
+    cap: usize,
+) -> Vec<(&'a str, String)> {
     fn floor_boundary(s: &str, mut i: usize) -> usize {
         i = i.min(s.len());
         while !s.is_char_boundary(i) {
@@ -121,8 +131,7 @@ pub fn evidence_matches<'a>(
     }
     let needle = phrase.to_lowercase();
     let mut out = Vec::new();
-    for chunk in chunks {
-        let hay = chunk.text.to_lowercase();
+    for (chunk, hay) in corpus.iter() {
         if let Some(at) = hay.find(&needle) {
             let start = floor_boundary(&chunk.text, at.saturating_sub(240));
             let end = floor_boundary(&chunk.text, at + needle.len() + 240);
@@ -149,9 +158,19 @@ pub async fn judge_neuron(
     neuron: &Neuron,
     chunks: &[Chunk],
 ) -> Result<JudgeVerdict> {
+    judge_neuron_in(provider, neuron, &FoldedCorpus::new(chunks)).await
+}
+
+/// [`judge_neuron`] over a corpus folded once, for judging several neurons
+/// against the same chunks.
+pub async fn judge_neuron_in(
+    provider: &dyn CompletionProvider,
+    neuron: &Neuron,
+    corpus: &FoldedCorpus<'_>,
+) -> Result<JudgeVerdict> {
     let mut evidence = Vec::new();
     for phrase in &neuron.triggers {
-        let hits = evidence_matches(chunks, phrase, 3);
+        let hits = evidence_matches_in(corpus, phrase, 3);
         if hits.is_empty() {
             evidence.push(json!({ "phrase": phrase, "matching_chunks": "NONE" }));
         } else {

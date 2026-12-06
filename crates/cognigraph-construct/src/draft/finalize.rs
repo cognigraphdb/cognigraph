@@ -293,8 +293,15 @@ pub(super) fn merge_entities(
     incoming: Vec<EntityDef>,
     skips: &mut Vec<String>,
 ) {
+    // Keyed by name: one pass over the accumulator, then one lookup per
+    // incoming entity.
+    let mut by_name: HashMap<String, usize> = HashMap::with_capacity(acc.len());
+    for (index, entity) in acc.iter().enumerate() {
+        by_name.entry(entity.name.clone()).or_insert(index);
+    }
     for entity in incoming {
-        if let Some(existing) = acc.iter_mut().find(|e| e.name == entity.name) {
+        if let Some(&index) = by_name.get(&entity.name) {
+            let existing = &mut acc[index];
             if existing.entity_type != entity.entity_type {
                 skips.push(format!(
                     "entity `{}`: type `{}` and `{}` proposed across documents — kept `{}` (review)",
@@ -307,6 +314,7 @@ pub(super) fn merge_entities(
                 }
             }
         } else {
+            by_name.insert(entity.name.clone(), acc.len());
             acc.push(entity);
         }
     }
@@ -314,16 +322,29 @@ pub(super) fn merge_entities(
 
 /// Union rules by (source, relation, target), accumulating `when_any` triggers.
 pub(super) fn merge_rules(acc: &mut Vec<RelationRule>, incoming: Vec<RelationRule>) {
+    // Keyed by triple: one pass over the accumulator, then one lookup per
+    // incoming rule.
+    let triple = |rule: &RelationRule| {
+        (
+            rule.source.clone(),
+            rule.relation.clone(),
+            rule.target.clone(),
+        )
+    };
+    let mut by_triple: HashMap<(String, String, String), usize> = HashMap::with_capacity(acc.len());
+    for (index, rule) in acc.iter().enumerate() {
+        by_triple.entry(triple(rule)).or_insert(index);
+    }
     for rule in incoming {
-        if let Some(existing) = acc.iter_mut().find(|r| {
-            r.source == rule.source && r.relation == rule.relation && r.target == rule.target
-        }) {
+        if let Some(&index) = by_triple.get(&triple(&rule)) {
+            let existing = &mut acc[index];
             for trigger in rule.when_any {
                 if !existing.when_any.contains(&trigger) {
                     existing.when_any.push(trigger);
                 }
             }
         } else {
+            by_triple.insert(triple(&rule), acc.len());
             acc.push(rule);
         }
     }

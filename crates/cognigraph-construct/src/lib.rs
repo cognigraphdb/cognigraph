@@ -12,6 +12,7 @@
 pub mod advisor;
 pub mod answers;
 pub mod clinical_reference;
+pub mod corpus;
 pub mod derivation;
 pub mod directed;
 pub mod draft;
@@ -34,8 +35,10 @@ pub mod webnlg;
 
 pub use advisor::{
     BlockedSample, GateAdvice, GateAdvisorReport, GateOutcome, SemanticsSample, advise_gates,
+    advise_gates_over,
 };
 pub use answers::{AnswerOpts, AnswerOutcome, QuestionScore, answer_eval, answer_eval_with};
+pub use corpus::FoldedCorpus;
 pub use derivation::{DerivationError, DerivationOptions, DerivedFactRow, derive_fact_rows};
 pub use directed::{
     DirectedExtraction, DirectedOutcome, DirectedRelation, directed_apply, directed_extract,
@@ -53,8 +56,8 @@ pub use grounding::{
 };
 pub use ingest::{FACT_SEMANTICS_COLLECTION, ingest_chunks};
 pub use judge::{
-    JUDGE_SYSTEM, JudgeVerdict, POLICY_REV, SCREEN_SYSTEM, judge_neuron, judge_schema,
-    screen_schema,
+    JUDGE_SYSTEM, JudgeVerdict, POLICY_REV, SCREEN_SYSTEM, judge_neuron, judge_neuron_in,
+    judge_schema, screen_schema,
 };
 pub use materialization::{
     MaterializationError, MaterializationOptions, MaterializedChunkRow, MaterializedEntityRow,

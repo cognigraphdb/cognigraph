@@ -11,10 +11,12 @@
 //! drafts are naive, and the deterministic gate advisor annotates where
 //! the precision budget is likely needed.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::advisor::{GateAdvisorReport, advise_gates};
+use crate::advisor::{GateAdvisorReport, advise_gates, advise_gates_over};
 use crate::grounding::PreparedText;
 use crate::ingest::entity_key;
 use crate::types::{Chunk, EntityDef, RelationRule, SpaceType};
@@ -265,7 +267,6 @@ pub async fn draft_space_type_per_document(
     let mut space = empty_per_document_draft(space_id);
     let mut skips: Vec<String> = Vec::new();
     let mut sampled_chunks = 0usize;
-    let mut all_chunks: Vec<Chunk> = Vec::new();
 
     for (index, doc) in documents.iter().enumerate() {
         if doc.is_empty() {
@@ -277,7 +278,6 @@ pub async fn draft_space_type_per_document(
         for skip in report.skips {
             skips.push(format!("[doc {index}] {skip}"));
         }
-        all_chunks.extend(doc.iter().cloned());
     }
 
     // Only reachable here: each per-document draft self-checked against its own
@@ -288,7 +288,7 @@ pub async fn draft_space_type_per_document(
     // The advisor and all self-checks already ran per document against each
     // document's own chunks; re-run the advisor once over the union so its
     // corpus-wide annotations reflect the merged space.
-    let advisor = advise_gates(&space, &[], &all_chunks);
+    let advisor = advise_gates_over(&space, &[], documents.iter().flatten());
     Ok(DraftReport {
         space,
         skips,

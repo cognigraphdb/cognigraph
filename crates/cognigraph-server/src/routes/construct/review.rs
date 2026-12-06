@@ -117,6 +117,8 @@ pub(super) async fn review(
             })
         })
         .collect();
+    // Folded once for every judgement in this request.
+    let corpus = cognigraph_construct::FoldedCorpus::new(&chunks);
     let mut proposed: Vec<Value> = state
         .backend
         .list_documents_filtered(
@@ -199,11 +201,13 @@ pub(super) async fn review(
             continue;
         };
         judge_calls += 1;
-        let verdict = judge_neuron(&*judge, &neuron, &chunks).await.map_err(|e| {
-            AppError(crate::provider_failure::completion_step_failure(
-                "judge", &e,
-            ))
-        })?;
+        let verdict = judge_neuron_in(&*judge, &neuron, &corpus)
+            .await
+            .map_err(|e| {
+                AppError(crate::provider_failure::completion_step_failure(
+                    "judge", &e,
+                ))
+            })?;
 
         // The verdict is always recorded on the neuron — triage for the
         // human queue, provenance for auto-accepts.
@@ -240,7 +244,7 @@ pub(super) async fn review(
                 if plus_candidate {
                     let (partner, agreement) = (partner.as_ref().unwrap(), agreement.unwrap());
                     judge_calls += 1;
-                    let second = judge_neuron(&**partner, &neuron, &chunks)
+                    let second = judge_neuron_in(&**partner, &neuron, &corpus)
                         .await
                         .map_err(|e| {
                             AppError(crate::provider_failure::completion_step_failure(

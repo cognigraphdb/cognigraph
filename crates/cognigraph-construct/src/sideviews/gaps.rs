@@ -26,7 +26,7 @@ use anyhow::Result;
 use cognigraph_core::{Direction, GraphBackend};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The text of one stored side view, as the detector reads it.
 #[derive(Debug, Clone)]
@@ -73,17 +73,31 @@ fn arrow(fact: &Fact) -> String {
     format!("{} --{}--> {}", fact.source, fact.relation, fact.target)
 }
 
+/// The relations of the space's rules, keyed by (source, target) name.
+type RuleIndex<'s> = HashMap<(&'s str, &'s str), BTreeSet<&'s str>>;
+
+fn rule_index(space: &SpaceType) -> RuleIndex<'_> {
+    let mut index: RuleIndex<'_> = HashMap::new();
+    for rule in &space.relation_rules {
+        index
+            .entry((rule.source.as_str(), rule.target.as_str()))
+            .or_default()
+            .insert(rule.relation.as_str());
+    }
+    index
+}
+
 /// Every fact a relation rule licenses between entities `a` and `b`, in
 /// either direction, deduplicated and sorted.
-fn fitting_facts(space: &SpaceType, a: usize, b: usize) -> Vec<Fact> {
+fn fitting_facts(space: &SpaceType, rules: &RuleIndex<'_>, a: usize, b: usize) -> Vec<Fact> {
     let (ea, eb) = (&space.entities[a], &space.entities[b]);
     let mut fits = BTreeSet::new();
-    for rule in &space.relation_rules {
-        for (source, target) in [(ea, eb), (eb, ea)] {
-            if rule.source == source.name && rule.target == target.name {
+    for (source, target) in [(ea, eb), (eb, ea)] {
+        if let Some(relations) = rules.get(&(source.name.as_str(), target.name.as_str())) {
+            for relation in relations {
                 fits.insert((
                     source.name.clone(),
-                    rule.relation.clone(),
+                    relation.to_string(),
                     target.name.clone(),
                 ));
             }
@@ -104,18 +118,19 @@ pub(crate) fn pair_candidates(space: &SpaceType, views: &[SideViewText]) -> GapR
     // Unordered pairs keyed by entity index (a < b) so the output does not
     // depend on the order side views mention entities.
     let mut pairs: BTreeMap<(usize, usize), BTreeSet<String>> = BTreeMap::new();
+    let position: HashMap<*const crate::types::EntityDef, usize> = space
+        .entities
+        .iter()
+        .enumerate()
+        .map(|(index, entity)| (std::ptr::from_ref(entity), index))
+        .collect();
     for view in views {
         let text = format!("{}\n{}", view.question, view.answer);
         let mut seen_names = BTreeSet::new();
         let found: Vec<usize> = crate::grounding::mentions(&text, &space.entities)
             .into_iter()
             .filter(|entity| seen_names.insert(entity.name.clone()))
-            .filter_map(|entity| {
-                space
-                    .entities
-                    .iter()
-                    .position(|candidate| std::ptr::eq(candidate, entity))
-            })
+            .filter_map(|entity| position.get(&std::ptr::from_ref(entity)).copied())
             .collect();
         for (i, &a) in found.iter().enumerate() {
             for &b in &found[i + 1..] {
@@ -131,9 +146,10 @@ pub(crate) fn pair_candidates(space: &SpaceType, views: &[SideViewText]) -> GapR
         scanned: views.len(),
         ..GapReport::default()
     };
+    let rules = rule_index(space);
     for ((a, b), ids) in pairs {
         let side_views: Vec<String> = ids.into_iter().collect();
-        let mut fits = fitting_facts(space, a, b);
+        let mut fits = fitting_facts(space, &rules, a, b);
         let skip = |reason, detail| GapSkip {
             reason,
             source: space.entities[a].name.clone(),
@@ -167,26 +183,49 @@ pub(crate) fn pair_candidates(space: &SpaceType, views: &[SideViewText]) -> GapR
     report
 }
 
-/// Whether any fact edge of `space_id` joins the two entities, either way.
-async fn endpoints_connected(
-    backend: &dyn GraphBackend,
-    space_id: &str,
-    fact: &Fact,
-) -> Result<bool> {
-    let source = format!("entities/{}", entity_key(&fact.source));
-    let target = format!("entities/{}", entity_key(&fact.target));
-    for (from, to) in [(&source, &target), (&target, &source)] {
-        let edges = backend
-            .get_edges("facts", from, Direction::Outbound)
-            .await?;
-        if edges.iter().any(|edge| {
-            edge.get("_to").and_then(Value::as_str) == Some(to.as_str())
-                && edge.get("space_id").and_then(Value::as_str) == Some(space_id)
-        }) {
-            return Ok(true);
+/// Each entity's outbound fact-edge targets in one space, read from the
+/// backend at most once per detection run.
+struct Neighbours<'b> {
+    backend: &'b dyn GraphBackend,
+    space_id: &'b str,
+    read: HashMap<String, HashSet<String>>,
+}
+
+impl<'b> Neighbours<'b> {
+    fn new(backend: &'b dyn GraphBackend, space_id: &'b str) -> Self {
+        Self {
+            backend,
+            space_id,
+            read: HashMap::new(),
         }
     }
-    Ok(false)
+
+    async fn outbound(&mut self, vertex: &str) -> Result<&HashSet<String>> {
+        if !self.read.contains_key(vertex) {
+            let targets = self
+                .backend
+                .get_edges("facts", vertex, Direction::Outbound)
+                .await?
+                .iter()
+                .filter(|edge| edge.get("space_id").and_then(Value::as_str) == Some(self.space_id))
+                .filter_map(|edge| edge.get("_to").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            self.read.insert(vertex.to_string(), targets);
+        }
+        Ok(&self.read[vertex])
+    }
+
+    /// Whether any fact edge of the space joins the two entities, either way.
+    async fn connected(&mut self, fact: &Fact) -> Result<bool> {
+        let source = format!("entities/{}", entity_key(&fact.source));
+        let target = format!("entities/{}", entity_key(&fact.target));
+        for (from, to) in [(&source, &target), (&target, &source)] {
+            if self.outbound(from).await?.contains(to) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// Detect candidate gaps in `views` for `space` against the fact graph of
@@ -209,6 +248,7 @@ pub async fn detect_sideview_gaps(
         .await?
         .iter()
         .any(|info| info.name == "facts");
+    let mut neighbours = Neighbours::new(backend, space_id);
     for candidate in pending {
         let skip = |reason| GapSkip {
             reason,
@@ -219,7 +259,7 @@ pub async fn detect_sideview_gaps(
         };
         if candidate.side_views.len() < min_support.max(1) {
             report.skipped.push(skip("below_min_support"));
-        } else if has_facts && endpoints_connected(backend, space_id, &candidate.fact).await? {
+        } else if has_facts && neighbours.connected(&candidate.fact).await? {
             report.skipped.push(skip("endpoints_connected"));
         } else {
             report.candidates.push(candidate);

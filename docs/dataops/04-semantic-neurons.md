@@ -331,7 +331,8 @@ curl -s -X POST $COGNIGRAPH_URL/api/construct/propose -H "content-type: applicat
 #    "note": "proposals are inert until accepted via POST /api/neurons/{key}/accept"}
 ```
 
-For each missing fact the server retrieves evidence chunks via BM25,
+For each missing fact the server retrieves evidence chunks via BM25
+(the top hits of this space, however highly another space's chunks rank),
 asks the model for **verbatim** trigger phrases, and symbolically
 self-checks every proposal — a phrase that does not occur verbatim somewhere
 in the space's stored corpus is refused, and the gap is reported in `skipped`
