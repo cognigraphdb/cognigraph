@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.164 - 2026-12-06
+
+- Console: the login page and most screens no longer load the graph library
+  and the code editor. The graph, query and Lua screens fetch them when first
+  opened, which halves the script loaded before login. If such a screen
+  cannot be fetched after a server upgrade, it offers a reload instead of
+  staying blank.
+
 ## v2.7.163 - 2026-12-06
 
 - Console: where the browser cannot copy (a console opened over plain HTTP

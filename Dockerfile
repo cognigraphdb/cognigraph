@@ -3,7 +3,7 @@ FROM oven/bun:latest AS console
 WORKDIR /ui
 COPY ui/package.json ui/bun.lock ./
 RUN bun install --frozen-lockfile
-COPY ui/index.html ./
+COPY ui/index.html ui/build.ts ./
 COPY ui/src/ src/
 RUN bun run build
 

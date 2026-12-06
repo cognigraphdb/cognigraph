@@ -5,6 +5,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import { ApiError, CogniGraphApi } from "./api/client.ts";
 import { AccessBoundary, AccessContext } from "./components/AccessBoundary.tsx";
 import { ConnectionGate } from "./components/ConnectionGate.tsx";
+import { lazyScreen, OnDemand } from "./components/LazyScreen.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { useHealthPoll } from "./hooks/useHealthPoll.ts";
@@ -14,17 +15,24 @@ import { settledSession } from "./lib/poll-state.ts";
 import { CollectionsIndexScreen } from "./screens/CollectionsIndexScreen.tsx";
 import { CollectionsScreen } from "./screens/CollectionsScreen.tsx";
 import { ConstructScreen } from "./screens/ConstructScreen.tsx";
-import { GraphScreen } from "./screens/GraphScreen.tsx";
 import { LoginScreen } from "./screens/LoginScreen.tsx";
-import { LuaScreen } from "./screens/LuaScreen.tsx";
 import { OperationsScreen } from "./screens/OperationsScreen.tsx";
 import { OverviewScreen } from "./screens/OverviewScreen.tsx";
-import { QueryScreen } from "./screens/QueryScreen.tsx";
 import { ReviewScreen } from "./screens/ReviewScreen.tsx";
 import { TenantsScreen } from "./screens/TenantsScreen.tsx";
 import { UserDetailScreen } from "./screens/UserDetailScreen.tsx";
 import { UsersScreen } from "./screens/UsersScreen.tsx";
 import type { ApiConfig, AuthSession, Notify } from "./types.ts";
+
+// The screens that carry the graph library or the code editor are fetched
+// when first opened, so the login page and the other screens do not load them.
+const QueryScreen = lazyScreen(() =>
+  import("./screens/QueryScreen.tsx").then((m) => m.QueryScreen),
+);
+const GraphScreen = lazyScreen(() =>
+  import("./screens/GraphScreen.tsx").then((m) => m.GraphScreen),
+);
+const LuaScreen = lazyScreen(() => import("./screens/LuaScreen.tsx").then((m) => m.LuaScreen));
 
 type AuthGate = "checking" | "login" | "ready" | "unavailable";
 
@@ -232,25 +240,41 @@ export function App() {
               }
               path="/collections/:collection"
             />
-            <Route element={<QueryScreen api={api} notify={notify} />} path="/query" />
             <Route
               element={
-                <GraphScreen
-                  api={api}
-                  notify={notify}
-                  onOpenDocument={(id) => {
-                    const [collection, key] = id.split("/");
-                    navigate(
-                      `/collections/${encodeURIComponent(collection ?? "documents")}?doc=${encodeURIComponent(key ?? "")}`,
-                    );
-                  }}
-                />
+                <OnDemand>
+                  <QueryScreen api={api} notify={notify} />
+                </OnDemand>
+              }
+              path="/query"
+            />
+            <Route
+              element={
+                <OnDemand>
+                  <GraphScreen
+                    api={api}
+                    notify={notify}
+                    onOpenDocument={(id) => {
+                      const [collection, key] = id.split("/");
+                      navigate(
+                        `/collections/${encodeURIComponent(collection ?? "documents")}?doc=${encodeURIComponent(key ?? "")}`,
+                      );
+                    }}
+                  />
+                </OnDemand>
               }
               path="/graph"
             />
             <Route element={<ReviewScreen api={api} notify={notify} />} path="/review" />
             <Route element={<ConstructScreen api={api} notify={notify} />} path="/construct" />
-            <Route element={<LuaScreen api={api} notify={notify} />} path="/lua" />
+            <Route
+              element={
+                <OnDemand>
+                  <LuaScreen api={api} notify={notify} />
+                </OnDemand>
+              }
+              path="/lua"
+            />
             <Route
               element={
                 <UsersScreen

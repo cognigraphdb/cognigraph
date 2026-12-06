@@ -2,7 +2,6 @@ import type { Graph as G6GraphType, IElementEvent, NodeData } from "@antv/g6";
 import { EdgeEvent, Graph as G6Graph, NodeEvent } from "@antv/g6/dist/g6.min.js";
 import { CornersOut, LockSimple, LockSimpleOpen, Minus, Plus } from "@phosphor-icons/react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import "../styles/graph-canvas.css";
 import documentIcon from "../assets/document.svg";
 import selectedDocumentIcon from "../assets/document-selected.svg";
 import type {
