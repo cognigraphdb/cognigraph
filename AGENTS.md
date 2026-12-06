@@ -20,7 +20,7 @@ nested instructions before editing a component, including [ui/AGENTS.md](ui/AGEN
 This repository is public. `docs/` holds developer documentation only:
 reference, architecture, operations, DataOps, examples, published benchmarks
 and the verification harnesses. `scripts/policies/public-distribution.json`
-lists what may be tracked there and `scripts/check-public-distribution.py`
+lists what may be tracked there and `scripts/check-public-distribution.ts`
 refuses anything else.
 
 Internal records live in the private records repository, checked out at
@@ -47,7 +47,7 @@ Internal records live in the private records repository, checked out at
 - Public files do not name a ticket or a decision record either: no ticket
   number or decision file name in a source comment, test string, report field,
   documentation page, fixture or the changelog. State the behaviour and, where
-  it helps, the reason in a sentence. `scripts/check-public-distribution.py`
+  it helps, the reason in a sentence. `scripts/check-public-distribution.ts`
   refuses both shapes outside the ticket tool and the script tests. Commit
   messages and pull request text follow the same rule.
 - Use synthetic organizations in regression tests. Do not copy client-specific
@@ -139,7 +139,7 @@ For documentation, navigation or agent-workflow changes, run from the code root:
 ```bash
 python3 scripts/check-docs.py
 python3 scripts/check-decision-index.py
-python3 scripts/check-public-distribution.py
+bun scripts/check-public-distribution.ts
 ```
 
 - When changing cross-repository links or product docs, also run

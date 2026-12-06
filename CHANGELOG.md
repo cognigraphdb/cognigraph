@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.130 - 2026-12-06
+
+- The public distribution gate is now a Bun script: `bun scripts/check-public-distribution.ts` checks the same publication rules with the same report, and `--private-root` still verifies the archived originals.
+
 ## v2.7.129 - 2026-12-06
 
 - The runtime build comparison harness is now a Bun script: `bun docs/verification/harnesses/runtime-build-comparison.ts --rounds 5 --output OUT IMAGE [IMAGE ...]` sends each image the same requests as before, byte for byte, and writes the report in the same form.
