@@ -486,6 +486,15 @@ counted or logged as a server error:
 | A write without `documents:write` | 403 | none |
 | A store fault inside a binding, or an engine fault | 500 | none |
 
+The message locates the script as `script:LINE:`, for a syntax error and
+for an error raised anywhere in the script, including inside a function it
+defines; a runtime error is followed by a Lua stack traceback:
+
+```json
+{"error": "Lua script error: syntax error: script:1: unexpected symbol near '<eof>'", "code": "lua_syntax_error"}
+{"error": "Lua script error: runtime error: script:2: attempt to index local 't' (a nil value)\nstack traceback: ...", "code": "lua_script_error"}
+```
+
 A binding's error reads `<binding>: <error>`, for example
 `graph.traverse: Validation error: ...`. A script that catches an error with
 `pcall` and raises a string of its own gets 422 `lua_script_error`; the

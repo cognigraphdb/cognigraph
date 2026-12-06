@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.181 - 2026-12-07
+
+- Lua: script errors locate the script as `script:LINE` instead of naming a
+  source file of the engine.
+
 ## v2.7.180 - 2026-12-06
 
 - Server: on a server without an embedding provider, semantic, hybrid and
