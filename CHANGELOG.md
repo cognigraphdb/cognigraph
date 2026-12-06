@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.115 - 2026-12-06
+
+- The console's Graph screen shows at most 300 nodes. A traversal or expansion that reaches more keeps the nodes already shown, adds the nearest ones up to the limit and says how many nodes and edges it left out; the JSON view still holds the full response. Nodes are now placed on rings around the start vertex without an iterative layout, and expanding a node places only the new nodes, so the nodes already shown stay where they are. Before, a traversal of about a thousand nodes froze the tab while it was laid out, and every expansion laid out the whole graph again.
+
 ## v2.7.114 - 2026-12-06
 
 - The console renders at most the first 1,000 lines of a JSON result. A longer result says how many lines are not shown and offers **Download full JSON** for the whole response, so a large query no longer freezes the tab while it mounts. A result on screen is no longer formatted and rendered again on every 15 s health or session check, which made the page stutter while a large result stayed open. The document inspector's JSON tab shows a stored embedding as its length instead of one number per line; editing still opens the full document.

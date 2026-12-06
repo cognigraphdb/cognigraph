@@ -222,3 +222,11 @@ inspector's JSON tab shows a stored embedding vector as its length, for
 example `"[1536 numbers, not shown]"`; **Edit** still opens the full stored
 document. To keep a large read fast end to end, bound it in CGQL with
 `LIMIT` or set `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`.
+
+The Graph screen shows at most 300 nodes. A traversal or **Expand from
+here** that reaches more keeps the nodes already shown, adds the nearest
+ones (the start vertex first, then by depth, then by path score) up to the
+limit, and states how many nodes and edges it left out; the JSON view still
+has the full response. Nodes are placed on rings around the start vertex,
+and an expansion places only its new nodes, fanned out from the expanded
+node, so nodes already shown stay where they are.
