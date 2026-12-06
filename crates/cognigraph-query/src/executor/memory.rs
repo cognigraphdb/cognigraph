@@ -186,9 +186,15 @@ pub(super) fn env_weight(env: &Env) -> u64 {
             Binding::Shared(_) | Binding::Row(_) => 0,
         };
         total
-            .saturating_add(BINDING + ALLOCATION + name.len() as u64)
+            .saturating_add(binding_weight(name))
             .saturating_add(held)
     })
+}
+
+/// Approximate memory of one variable named `name` whose value is held by
+/// pointer: its slot in the row and its name, nothing of the value.
+pub(super) fn binding_weight(name: &str) -> u64 {
+    BINDING + ALLOCATION + name.len() as u64
 }
 
 #[cfg(test)]

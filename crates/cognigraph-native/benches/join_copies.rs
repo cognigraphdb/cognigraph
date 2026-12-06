@@ -1,6 +1,7 @@
-//! What a two-`FOR` join costs when the outer documents are large. Every row
-//! the inner `FOR` produces carries the outer row's variables, so the time
-//! and memory of building them depends on how those variables are held.
+//! What a two-`FOR` join costs when the outer or the inner documents are
+//! large. Every row the inner `FOR` produces carries the outer row's
+//! variables and one inner document, so the time and memory of building
+//! them depends on how those values are held.
 //!
 //! Run: cargo bench -p cognigraph-native --bench join_copies
 //! Deterministic dataset so runs compare; each line is the median and p90
@@ -85,13 +86,14 @@ fn main() {
         .enable_all()
         .build()
         .unwrap();
-    for pad in [0_usize, 8_192] {
+    for (outer_pad, inner_pad) in [(0_usize, 0_usize), (8_192, 0), (0, 8_192)] {
         let backend = NativeBackend::new();
         for name in ["a", "d", "an", "dn"] {
             rt.block_on(backend.ensure_collection(name, CollectionType::Document))
                 .unwrap();
         }
-        let padding = "p".repeat(pad);
+        let outer_padding = "p".repeat(outer_pad);
+        let inner_padding = "p".repeat(inner_pad);
         let outer = |numeric: bool| -> Vec<Value> {
             (0..OUTER)
                 .map(|n| {
@@ -100,7 +102,7 @@ fn main() {
                     } else {
                         json!(format!("k{}", n % KEYS))
                     };
-                    json!({"_key": format!("a{n}"), "k": k, "pad": padding})
+                    json!({"_key": format!("a{n}"), "k": k, "pad": outer_padding})
                 })
                 .collect()
         };
@@ -112,7 +114,7 @@ fn main() {
                     } else {
                         json!(format!("k{}", n % KEYS))
                     };
-                    json!({"_key": format!("d{n}"), "k": k})
+                    json!({"_key": format!("d{n}"), "k": k, "pad": inner_padding})
                 })
                 .collect()
         };
@@ -127,14 +129,14 @@ fn main() {
         measure(
             &rt,
             &backend,
-            &format!("indexed join, outer pad {pad} B"),
-            "FOR a IN a FOR b IN d FILTER a.k == b.k RETURN [b._key, LENGTH(a.pad)]",
+            &format!("indexed join, pad outer {outer_pad} B inner {inner_pad} B"),
+            "FOR a IN a FOR b IN d FILTER a.k == b.k RETURN [b._key, LENGTH(a.pad), LENGTH(b.pad)]",
         );
         measure(
             &rt,
             &backend,
-            &format!("cross-product join, outer pad {pad} B"),
-            "FOR a IN an FOR b IN dn FILTER a.k == b.k RETURN [b._key, LENGTH(a.pad)]",
+            &format!("cross-product join, pad outer {outer_pad} B inner {inner_pad} B"),
+            "FOR a IN an FOR b IN dn FILTER a.k == b.k RETURN [b._key, LENGTH(a.pad), LENGTH(b.pad)]",
         );
     }
 }
