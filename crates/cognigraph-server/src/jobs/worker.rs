@@ -98,6 +98,8 @@ impl JobManager {
                         .scope(tenant.into(), runtime.invalidate_search_results())
                         .await;
 
+                    #[cfg(test)]
+                    self.hold_at_checkpoint().await;
                     let _guard = self.transition_lock.lock().await;
                     job = self.get_raw(tenant, id).await?.ok_or_else(|| {
                         CogniGraphError::DocumentNotFound {
@@ -110,18 +112,11 @@ impl JobManager {
                         job.progress.facts_grounded.saturating_add(grounded);
                     job.updated_at_ms = now_millis();
                     self.metrics.checkpoints.fetch_add(1, Ordering::Relaxed);
-                    if job.status == JobStatus::CancelRequested && end < chunks.len() {
-                        self.finish_canceled(tenant, &mut job, "canceled after durable checkpoint")
-                            .await?;
-                        return Ok(DispatchOutcome::Complete);
-                    }
-                    if self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant) {
-                        self.requeue_interrupted(tenant, &mut job).await?;
-                        return Ok(DispatchOutcome::Parked);
-                    }
-                    self.save_raw(tenant, &job).await?;
-                    if end < chunks.len() {
-                        return Ok(DispatchOutcome::Continue);
+                    if let Some(outcome) = self
+                        .after_checkpoint(tenant, &mut job, end < chunks.len())
+                        .await?
+                    {
+                        return Ok(outcome);
                     }
                 }
                 let _guard = self.transition_lock.lock().await;
@@ -424,6 +419,8 @@ impl JobManager {
                             .scope(tenant.into(), runtime.invalidate_search_results())
                             .await;
                     }
+                    #[cfg(test)]
+                    self.hold_at_checkpoint().await;
                     let _guard = self.transition_lock.lock().await;
                     job = self.get_raw(tenant, id).await?.ok_or_else(|| {
                         CogniGraphError::DocumentNotFound {
@@ -436,18 +433,11 @@ impl JobManager {
                         job.progress.side_views_written.saturating_add(written);
                     job.updated_at_ms = now_millis();
                     self.metrics.checkpoints.fetch_add(1, Ordering::Relaxed);
-                    if job.status == JobStatus::CancelRequested && end < keys.len() {
-                        self.finish_canceled(tenant, &mut job, "canceled after durable checkpoint")
-                            .await?;
-                        return Ok(DispatchOutcome::Complete);
-                    }
-                    if self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant) {
-                        self.requeue_interrupted(tenant, &mut job).await?;
-                        return Ok(DispatchOutcome::Parked);
-                    }
-                    self.save_raw(tenant, &job).await?;
-                    if end < keys.len() {
-                        return Ok(DispatchOutcome::Continue);
+                    if let Some(outcome) = self
+                        .after_checkpoint(tenant, &mut job, end < keys.len())
+                        .await?
+                    {
+                        return Ok(outcome);
                     }
                 }
                 let _guard = self.transition_lock.lock().await;
@@ -624,6 +614,8 @@ impl JobManager {
                         .scope(tenant.into(), runtime.invalidate_search_results())
                         .await;
 
+                    #[cfg(test)]
+                    self.hold_at_checkpoint().await;
                     let _guard = self.transition_lock.lock().await;
                     job = self.get_raw(tenant, id).await?.ok_or_else(|| {
                         CogniGraphError::DocumentNotFound {
@@ -634,18 +626,11 @@ impl JobManager {
                     job.progress.completed = end;
                     job.updated_at_ms = now_millis();
                     self.metrics.checkpoints.fetch_add(1, Ordering::Relaxed);
-                    if job.status == JobStatus::CancelRequested && end < documents.len() {
-                        self.finish_canceled(tenant, &mut job, "canceled after durable checkpoint")
-                            .await?;
-                        return Ok(DispatchOutcome::Complete);
-                    }
-                    if self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant) {
-                        self.requeue_interrupted(tenant, &mut job).await?;
-                        return Ok(DispatchOutcome::Parked);
-                    }
-                    self.save_raw(tenant, &job).await?;
-                    if end < documents.len() {
-                        return Ok(DispatchOutcome::Continue);
+                    if let Some(outcome) = self
+                        .after_checkpoint(tenant, &mut job, end < documents.len())
+                        .await?
+                    {
+                        return Ok(outcome);
                     }
                 }
                 // Report from the durable artifact, not from a local variable:

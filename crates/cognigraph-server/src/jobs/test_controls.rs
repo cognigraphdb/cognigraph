@@ -73,6 +73,37 @@ impl JobManager {
         panic!("job submission never reached the final admission boundary");
     }
 
+    /// Make the next batch stop before its checkpoint, after its work has
+    /// committed, until `release_held_checkpoint`.
+    #[cfg(test)]
+    pub(super) fn hold_next_checkpoint(&self) {
+        self.checkpoint_hold.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_held_checkpoint(&self) {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.checkpoint_reached.notified(),
+        )
+        .await
+        .expect("no batch reached its checkpoint");
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_held_checkpoint(&self) {
+        self.checkpoint_release.notify_one();
+    }
+
+    /// Called by the worker before each batch checkpoint.
+    #[cfg(test)]
+    pub(super) async fn hold_at_checkpoint(&self) {
+        if self.checkpoint_hold.swap(false, Ordering::AcqRel) {
+            self.checkpoint_reached.notify_one();
+            self.checkpoint_release.notified().await;
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn set_cleanup_delay_ms(&self, delay: u64) {
         self.cleanup_delay_ms.store(delay, Ordering::Release);

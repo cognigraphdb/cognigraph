@@ -32,6 +32,34 @@ impl JobManager {
         Ok(false)
     }
 
+    /// Decides what follows a batch whose progress is already applied to
+    /// `job`, under the transition lock. With work remaining, a pending
+    /// cancellation cancels the job and a pause or shutdown parks it. After
+    /// the final batch nothing is left to park: the record is saved and the
+    /// caller finishes the job, so a cancellation that arrived during that
+    /// batch is reported with the success, even under a pause or shutdown.
+    /// `None` means the caller goes on to finish the job.
+    pub(super) async fn after_checkpoint(
+        &self,
+        tenant: &str,
+        job: &mut JobRecord,
+        work_remains: bool,
+    ) -> Result<Option<DispatchOutcome>, CogniGraphError> {
+        if work_remains && job.status == JobStatus::CancelRequested {
+            self.finish_canceled(tenant, job, "canceled after durable checkpoint")
+                .await?;
+            return Ok(Some(DispatchOutcome::Complete));
+        }
+        if work_remains
+            && (self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant))
+        {
+            self.requeue_interrupted(tenant, job).await?;
+            return Ok(Some(DispatchOutcome::Parked));
+        }
+        self.save_raw(tenant, job).await?;
+        Ok(work_remains.then_some(DispatchOutcome::Continue))
+    }
+
     pub(super) async fn finish_succeeded(
         &self,
         tenant: &str,
