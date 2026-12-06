@@ -138,18 +138,27 @@ impl NativeBackend {
     /// one of them to do the work and then share its result; a persistent
     /// index has one directory per identity, and two builds in it destroy
     /// each other's files.
+    ///
+    /// `version` is the revision the caller read on entry. Inside the gate,
+    /// `current` gives the revision to use instead: a search that read its
+    /// revision before a write may find the index that another search built
+    /// after it. `build` stamps the index with the revision of the data it
+    /// read.
     pub(super) fn current_text_index(
         &self,
         cache_key: &str,
         version: &str,
         fields: &[String],
         dir: Option<&Path>,
+        current: impl FnOnce() -> Result<String>,
         build: impl FnOnce() -> Result<TextIndex>,
     ) -> Result<Arc<TextIndex>> {
         if let Some(index) = self.cached_text_index(cache_key, version)? {
             return Ok(index);
         }
         self.text_index_gates.exclusive(cache_key, || {
+            let version = current()?;
+            let version = version.as_str();
             // Checked again: the thread that held the gate before this one
             // has usually published the index this search needs.
             if let Some(index) = self.cached_text_index(cache_key, version)? {
@@ -237,6 +246,7 @@ impl NativeBackend {
                 &version,
                 fields,
                 index_dir.as_deref(),
+                || Ok(version.clone()),
                 || {
                     let fields_only = {
                         let state = self.read_state()?;

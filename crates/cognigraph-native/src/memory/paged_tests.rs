@@ -19,6 +19,9 @@ pub(super) enum PausePoint {
     QuantizedBuild,
     AdjacencyBuild,
     TextBuild,
+    /// In a paged text search, after it reads the collection's revision
+    /// and before it looks up the index.
+    TextRevision,
     /// Before the storage commit, without the state lock.
     Commit,
     /// After the storage commit, before the change is published.
@@ -51,16 +54,16 @@ impl NativeBackend {
     }
 }
 
-struct Database(PathBuf);
+pub(super) struct Database(PathBuf);
 
 impl Database {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cg-paged-race-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
 
-    fn open(&self) -> NativeBackend {
+    pub(super) fn open(&self) -> NativeBackend {
         NativeBackend::open_with_modes(
             self.0.join("data.redb"),
             VectorMode::Sidecar,

@@ -223,7 +223,11 @@ with a validation error; the HTTP text and hybrid endpoints return 400.
 A text index is built by the first search that finds it stale. Searches that
 find it stale together wait for one of them: opening the saved index and
 building it both happen inside a gate keyed by the index identity, and each
-search checks the cache again once it is inside. One write therefore costs one
+search checks the cache again once it is inside. In paged mode that second
+check uses the collection's revision read again inside the gate, so a search
+that started before a write uses the index another search built after it, and
+a build is stamped with the revision of the store snapshot it scanned: a saved
+index never names an older revision than the data it holds. One write therefore costs one
 build per index of a collection it changed that is searched afterwards; the
 indexes of other collections stay current. Indexes of different collections or
 field sets build side by side. A built index is never written

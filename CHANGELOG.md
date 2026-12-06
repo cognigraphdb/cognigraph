@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.166 - 2026-12-06
+
+- Paged storage: a text search that started before a write no longer builds
+  the collection's text index again after another search has built it, and a
+  saved text index is stamped with the revision of the data it holds, so a
+  restart opens it instead of rebuilding it.
+
 ## v2.7.165 - 2026-12-06
 
 - TypeScript client: with retries enabled, reads now retry through a 502 or

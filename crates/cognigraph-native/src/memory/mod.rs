@@ -19,6 +19,8 @@ mod lookup_tests;
 mod paged;
 #[cfg(test)]
 mod paged_tests;
+#[cfg(test)]
+mod paged_text_revision_tests;
 mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
