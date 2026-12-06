@@ -61,13 +61,13 @@ pub(crate) enum Running {
 impl Running {
     /// The accumulator for an aggregate function name, any case.
     pub(crate) fn new(function: &str) -> Option<Self> {
-        // Whatever `Iterator::sum` starts from, so an empty or all-text
-        // input sums to the same zero as before.
-        let empty: f64 = std::iter::empty::<f64>().sum();
+        // A positive zero: a sum with nothing to add is 0, and since
+        // 0.0 + -0.0 is 0.0 under IEEE 754, no sum or average is ever a
+        // negative zero. (`Iterator::sum` starts from -0.0.)
         Some(match function.to_ascii_uppercase().as_str() {
-            "SUM" => Running::Sum { total: empty },
+            "SUM" => Running::Sum { total: 0.0 },
             "AVG" => Running::Avg {
-                total: empty,
+                total: 0.0,
                 count: 0,
             },
             "MIN" => Running::Min(None),
@@ -95,7 +95,9 @@ impl Running {
         match self {
             Running::Sum { total } => json_number(total),
             Running::Avg { count: 0, .. } => Value::Null,
-            Running::Avg { total, count } => json_number(total / count as f64),
+            // A tiny negative total divided by the count can round to -0.0;
+            // adding 0.0 turns that into 0.0 and changes no other value.
+            Running::Avg { total, count } => json_number(total / count as f64 + 0.0),
             Running::Min(found) | Running::Max(found) => found.map_or(Value::Null, json_number),
         }
     }

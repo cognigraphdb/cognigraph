@@ -134,11 +134,49 @@ fn an_aggregate_over_text_only_is_what_the_function_gives() {
 }
 
 #[test]
-fn a_sum_with_no_numbers_keeps_the_zero_it_always_had() {
+fn a_sum_with_no_numbers_is_a_positive_zero() {
     let data = InMemoryDataset::new().with_collection("c", vec![json!({"g": 1, "v": "x"})]);
     let rows = run(
         "FOR d IN c COLLECT g = d.g AGGREGATE s = SUM(d.v) RETURN [s, SUM([]), SUM([\"x\"])]",
         &data,
     );
-    assert_eq!(serde_json::to_string(&rows).unwrap(), "[[-0.0,-0.0,-0.0]]");
+    // Compared as text, where a negative zero shows its sign.
+    assert_eq!(serde_json::to_string(&rows).unwrap(), "[[0.0,0.0,0.0]]");
+}
+
+#[test]
+fn a_sum_or_average_of_negative_zeros_is_a_positive_zero() {
+    let data = InMemoryDataset::new().with_collection(
+        "c",
+        vec![json!({"g": 1, "v": -0.0}), json!({"g": 1, "v": -0.0})],
+    );
+    let rows = run(
+        "FOR d IN c COLLECT g = d.g AGGREGATE s = SUM(d.v), m = AVG(d.v) \
+         RETURN [s, m, SUM([-0.0]), AVG([-0.0, -0.0]), SUM([-1, 1])]",
+        &data,
+    );
+    assert_eq!(
+        serde_json::to_string(&rows).unwrap(),
+        "[[0.0,0.0,0.0,0.0,0.0]]"
+    );
+    // A sum that is not zero keeps its sign.
+    let rows = run("RETURN [SUM([-0.0, -2]), AVG([-0.0, -2])]", &data);
+    assert_eq!(serde_json::to_string(&rows).unwrap(), "[[-2.0,-1.0]]");
+    // The smallest negative number divided by three rounds to zero: the
+    // average is a positive zero, not a negative one.
+    let tiny = InMemoryDataset::new().with_collection(
+        "t",
+        vec![
+            json!({"g": 1, "v": -5e-324}),
+            json!({"g": 1, "v": 0}),
+            json!({"g": 1, "v": 0}),
+        ],
+    );
+    let grouped = run(
+        "FOR d IN t COLLECT g = d.g AGGREGATE m = AVG(d.v) RETURN m",
+        &tiny,
+    );
+    let listed = run("RETURN AVG((FOR d IN t RETURN d.v))", &tiny);
+    assert_eq!(serde_json::to_string(&grouped).unwrap(), "[0.0]");
+    assert_eq!(serde_json::to_string(&listed).unwrap(), "[0.0]");
 }
