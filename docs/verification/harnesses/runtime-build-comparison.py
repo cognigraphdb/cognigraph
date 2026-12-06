@@ -25,13 +25,11 @@ import random
 import secrets
 import statistics
 import subprocess
-import sys
 import threading
 import time
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'scripts'))
-from docker_images import HELPER  # noqa: E402  (digest-pinned busybox)
+# Digest-pinned busybox, the same helper as scripts/lib/docker.ts (a test keeps them equal).
+HELPER = 'busybox:1.37@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e'
 
 WORDS = [f'w{n:03d}' for n in range(400)]
 WRITERS, WRITES_EACH = 8, 500

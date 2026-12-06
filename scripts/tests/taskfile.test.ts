@@ -132,9 +132,9 @@ test("docker builds both editions fresh and labelled, then checks them and the c
   }
   const lastBuild = Math.max(...builds.map((b) => docker.indexOf(b)));
   for (const check of [
-    "python3 scripts/check-image-vulnerabilities.py",
-    "python3 scripts/docker_images.py check",
-    "python3 scripts/check-container-startup.py",
+    "bun scripts/check-image-vulnerabilities.ts",
+    "bun scripts/docker_images.ts check",
+    "bun scripts/check-container-startup.ts",
     "bun scripts/check-helm.ts --live",
     "bun scripts/check-helm.ts --live --enterprise",
   ]) {
@@ -146,7 +146,14 @@ test("nothing outside the publish task publishes an image", () => {
   for (const name of ["ci", "docker", "images:preflight", "images:export"]) {
     for (const command of commands(name)) {
       expect(command).not.toContain("docker push");
-      expect(command).not.toContain("docker_images.py publish");
+      expect(command).not.toContain("docker_images.ts publish");
+      expect(command).not.toContain("publish");
     }
+  }
+});
+
+test("the image tasks run the Bun publication tool", () => {
+  for (const command of ["preflight", "export", "publish"]) {
+    expect(commands(`images:${command}`)).toEqual([`bun scripts/docker_images.ts ${command}`]);
   }
 });
