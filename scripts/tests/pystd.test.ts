@@ -11,10 +11,13 @@ import {
   isoDate,
   isRelativeTo,
   PyError,
+  pathName,
+  pyInt,
   readText,
   realpath,
   repr,
   rglob,
+  split,
   strip,
   suffix,
   unquote,
@@ -281,5 +284,51 @@ describe("pathJoin and errorName", () => {
     expect(errorName(coded("ERR_INVALID_ARG_VALUE"))).toBeUndefined();
     expect(errorName(new TypeError("x"))).toBe("TypeError");
     expect(errorName(new Error("other"))).toBeUndefined();
+  });
+});
+
+describe("int() of a decimal string", () => {
+  test("any decimal digit counts, leading zeros included", () => {
+    // Expected values from CPython: int() of each string.
+    const cases: [string, number][] = [
+      ["\u0661\u0662", 12],
+      ["007", 7],
+      ["\u{1D7D7}\u{1D7D8}", 90],
+      ["\u0966\u096F", 9],
+      ["\uA9D0\uA9D9", 9],
+      ["0", 0],
+      ["9007199254740991", 9007199254740991],
+    ];
+    for (const [text, value] of cases) expect([text, pyInt(text)]).toEqual([text, value]);
+  });
+
+  test("past 2^53 the identifier cannot be kept exactly and is refused", () => {
+    expect(() => pyInt("9007199254740992")).toThrow(PyError);
+  });
+});
+
+describe("str.split() without a separator", () => {
+  test("splits on runs of Python whitespace and drops empty parts", () => {
+    expect(split(" a\u00a0b\x1c c\u2028")).toEqual(["a", "b", "c"]);
+    expect(split("refs/heads/a\nrefs/remotes/origin/b\n")).toEqual([
+      "refs/heads/a",
+      "refs/remotes/origin/b",
+    ]);
+    expect(split("")).toEqual([]);
+    expect(split(" \n ")).toEqual([]);
+  });
+});
+
+describe("PurePath.name", () => {
+  test.each([
+    ["issues/CG-1.md", "CG-1.md"],
+    ['"issues/d\\303/CG-1.md"', 'CG-1.md"'],
+    ["a/.", "a"],
+    ["", ""],
+    ["/", ""],
+    ["..", ".."],
+    ["a//b/", "b"],
+  ])("%j", (path, name) => {
+    expect(pathName(path)).toBe(name);
   });
 });

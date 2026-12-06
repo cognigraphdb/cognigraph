@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.132 - 2026-12-06
+
+- The ticket tool is now a Bun script: `bun scripts/issue.ts new "Title" --priority P2 --area "…"`, `next` and `check` allocate and check identifiers across branches with the same results, messages and exit status, under the same lock file.
+
 ## v2.7.131 - 2026-12-06
 
 - The documentation checks are now Bun scripts: `bun scripts/check-docs.ts` (with `--include-product` and `--write-changelog-index`) and `bun scripts/check-decision-index.ts` report the same findings in the same form and exit status.

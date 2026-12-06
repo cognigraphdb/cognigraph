@@ -57,12 +57,12 @@ Internal records live in the private records repository, checked out at
   sales, positioning, papers and publishing assets belong in the optional
   sibling `../docs/` directory.
 - Keep issue identifiers and statuses stable. Create a
-  new issue only with `python3 scripts/issue.py new "Title" --priority P2 --area "..."`,
+  new issue only with `bun scripts/issue.ts new "Title" --priority P2 --area "..."`,
   which allocates the next identifier from the records repository (working
   tree, index, the history of every local and remote-tracking branch and the
   registry counter), refuses to overwrite an existing file, and adds the
   registry row. Never write `docs/private/issues/CG-{number}.md` by hand or
-  reuse an identifier: `python3 scripts/issue.py check` fails when a committed
+  reuse an identifier: `bun scripts/issue.ts check` fails when a committed
   issue's original title changes, when any branch holds the same identifier
   under another title, or when a file and its registry row disagree. The
   registry lists only tickets in flight: to resolve or close one, set its

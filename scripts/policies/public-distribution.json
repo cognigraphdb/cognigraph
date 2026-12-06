@@ -28,7 +28,7 @@
     "ui/TODO.md"
   ],
   "internal_reference_exempt": [
-    "scripts/issue.py",
+    "scripts/issue.ts",
     "scripts/tests/"
   ],
   "semantic_neuron_test_inputs": {

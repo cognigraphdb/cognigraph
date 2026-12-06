@@ -25,7 +25,7 @@ tasks:
       - bun scripts/check-editions.ts
       - bun scripts/check-docs.ts
       - bun scripts/check-decision-index.ts
-      - python3 scripts/issue.py check
+      - bun scripts/issue.ts check
       - task: rust
       - task: helm
       - task: native
