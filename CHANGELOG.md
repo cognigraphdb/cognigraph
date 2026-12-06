@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.152 - 2026-12-06
+
+- Semantic Neurons: an accepted relation hint that repeats a trigger the ontology author wrote no longer takes credit for it, so facts licensed by authored triggers are stored without a neuron or reviewer. When two accepted hints add the same trigger, the one with the lower id is credited, independent of list order.
+
 ## v2.7.151 - 2026-12-06
 
 - Jobs: a cancellation that arrives during the final batch of an ingest, draft or side-view job, while the tenant is being suspended or the server is shutting down, is no longer lost. The job finishes at that checkpoint as a success noting that the cancellation arrived after the final operation committed, instead of being parked and later reported as a plain success.

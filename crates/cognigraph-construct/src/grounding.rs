@@ -50,7 +50,10 @@ pub(crate) fn sentence_bounds(text: &str, offset: usize) -> (usize, usize) {
 /// Apply accepted neurons to a space type: alias neurons append aliases,
 /// relation-hint neurons append trigger phrases to matching rules (or add
 /// the rule when the ontology has none for that triple). Additive and
-/// order-independent, exactly like the research implementation.
+/// order-independent: neurons are applied in id order, so when two accepted
+/// hints add the same trigger the one with the lower id is credited, however
+/// the list is ordered. A hint is credited only with triggers it adds; one
+/// the rule already had keeps its author.
 pub fn effective_config(space: &SpaceType, neurons: &[Neuron]) -> SpaceType {
     let mut config = space.clone();
     let mut entity_by_name = HashMap::new();
@@ -77,7 +80,9 @@ pub fn effective_config(space: &SpaceType, neurons: &[Neuron]) -> SpaceType {
         .iter()
         .map(|rule| rule.when_any.iter().cloned().collect::<HashSet<_>>())
         .collect::<Vec<_>>();
-    for neuron in neurons {
+    let mut ordered: Vec<&Neuron> = neurons.iter().collect();
+    ordered.sort_by(|left, right| left.id.cmp(&right.id));
+    for neuron in ordered {
         if neuron.status != NeuronStatus::Accepted {
             continue;
         }
@@ -110,15 +115,15 @@ pub fn effective_config(space: &SpaceType, neurons: &[Neuron]) -> SpaceType {
                     Some(index) => {
                         let rule = &mut config.relation_rules[index];
                         for trigger in &neuron.triggers {
+                            // Only a trigger this hint adds is credited to
+                            // it. One the rule already has stays with whoever
+                            // added it: the author (no entry) or an earlier
+                            // hint.
                             if rule_triggers[index].insert(trigger.clone()) {
                                 rule.when_any.push(trigger.clone());
+                                rule.trigger_provenance
+                                    .insert(trigger.clone(), provenance.clone());
                             }
-                            // Stamp even if the trigger already existed: an
-                            // authored trigger a neuron also proposed is still
-                            // authored, so do not overwrite an existing entry.
-                            rule.trigger_provenance
-                                .entry(trigger.clone())
-                                .or_insert_with(|| provenance.clone());
                         }
                     }
                     None => {
