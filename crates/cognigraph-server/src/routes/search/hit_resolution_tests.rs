@@ -202,3 +202,50 @@ async fn graph_augmented_seeds_an_inline_document_by_its_own_id_and_traverses_fr
     assert_eq!(rows[1]["document_id"], "docs/src");
     assert_eq!(rows[1]["source"], "graph");
 }
+
+/// The owned and borrowed resolutions answer alike for every kind of hit,
+/// and a hit without an `_id` resolves to nothing, so it is never a row.
+#[tokio::test]
+async fn owned_and_borrowed_resolution_agree_and_a_hit_without_an_id_is_dropped() {
+    let backend = NativeBackend::new();
+    backend
+        .create_document("docs", json!({"_key": "src", "text": "the source"}))
+        .await
+        .unwrap();
+    let source = backend.get_document("docs", "src").await.unwrap();
+    for (hit, expected) in [
+        (
+            json!({"_id": "chunks/c1", "document_id": "docs/src"}),
+            (Some("docs/src".to_string()), source.clone()),
+        ),
+        (
+            json!({"_id": "chunks/c2", "document_id": "docs/gone"}),
+            (
+                Some("chunks/c2".to_string()),
+                Some(json!({"_id": "chunks/c2", "document_id": "docs/gone"})),
+            ),
+        ),
+        (
+            json!({"_id": "docs/x", "document_id": "docs/src"}),
+            (
+                Some("docs/x".to_string()),
+                Some(json!({"_id": "docs/x", "document_id": "docs/src"})),
+            ),
+        ),
+        (
+            json!({"_key": "no-id", "document_id": "source:1"}),
+            (None, None),
+        ),
+        (
+            json!({"_key": "no-id", "document_id": "docs/src"}),
+            (Some("docs/src".to_string()), source.clone()),
+        ),
+    ] {
+        assert_eq!(resolve_hit(&backend, &hit).await, expected, "{hit}");
+        assert_eq!(
+            resolve_owned_hit(&backend, hit.clone()).await,
+            expected,
+            "{hit}"
+        );
+    }
+}
