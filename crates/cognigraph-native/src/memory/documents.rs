@@ -241,9 +241,11 @@ impl NativeBackend {
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
             self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.strip_embedding_if_sidecar(doc.clone());
-            self.cache_put(collection_name, key, &stored);
+            // The sidecar takes the vector first, so the given document
+            // becomes the stored one without a copy.
             self.sidecar_apply_write(collection_name, key, Some(&doc));
+            let stored = self.strip_embedding_if_sidecar(doc);
+            self.cache_put(collection_name, key, &stored);
             self.triples_invalidate(collection_name);
             drop(state);
             return Ok(stored);
@@ -275,13 +277,15 @@ impl NativeBackend {
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
-        let stored = self.strip_embedding_if_sidecar(doc.clone());
+        // The sidecar takes the vector first, so the given document becomes
+        // the stored one without a copy; the caller gets the one copy.
+        self.sidecar_apply_write(collection_name, key, Some(&doc));
+        let stored = self.strip_embedding_if_sidecar(doc);
         state
             .collections
             .get_mut(collection_name)
             .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?
             .insert(key.to_string(), stored.clone());
-        self.sidecar_apply_write(collection_name, key, Some(&doc));
         self.triples_invalidate(collection_name);
         Ok(stored)
     }

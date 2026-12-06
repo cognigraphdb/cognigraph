@@ -252,6 +252,6 @@ impl ArtifactConsumptionReceipt {
                 .expect("receipt material is an object")
                 .insert("derivation".into(), serde_json::to_value(derivation)?);
         }
-        canonical_digest(&material)
+        crate::promotions::canonical_value_digest(material)
     }
 }

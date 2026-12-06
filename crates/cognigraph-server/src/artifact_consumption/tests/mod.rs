@@ -10,3 +10,5 @@ mod artifact_wires;
 mod preparation;
 
 mod line_aware;
+
+mod canonical_check;

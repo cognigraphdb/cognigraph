@@ -12,7 +12,7 @@ pub fn record_digest<T: Serialize>(
         .ok_or_else(|| validation("promotion record must serialize as an object"))?;
     fields.remove("_key");
     fields.remove(digest_field);
-    canonical_digest(&value)
+    canonical_value_digest(value)
 }
 pub(super) fn public_record_value<T: Serialize>(record: &T) -> Result<Value, CogniGraphError> {
     let mut value = serde_json::to_value(record)?;

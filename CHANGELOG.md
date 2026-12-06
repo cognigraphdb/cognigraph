@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.175 - 2026-12-06
+
+- Enterprise: a verified evaluation needs less memory and finishes sooner.
+  Canonical JSON checks and digests hold one copy of a record instead of
+  two plus its bytes. Digests and answers are unchanged.
+- Storage: replacing a document copies it once instead of twice, so a
+  large document is cheaper to update.
+
 ## v2.7.174 - 2026-12-06
 
 - Search: hybrid search no longer copies the candidate documents it fuses;

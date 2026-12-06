@@ -186,6 +186,7 @@ mod legacy_import;
 
 mod creation_passes;
 mod evaluation_export;
+mod evaluation_memory_profile;
 mod evaluation_off_runtime;
 mod evidence_read_time;
 mod oracle_binding;
