@@ -21,9 +21,14 @@ export type Result = { code: number; out: string; err: string };
 
 /** The tool run in `root`, the records repository at docs/private/ of a checkout. */
 export function run(root: string, ...args: string[]): Result {
+  return runWith(root, {}, ...args);
+}
+
+/** `run` with more environment variables, such as the tool's time zone. */
+export function runWith(root: string, env: Record<string, string>, ...args: string[]): Result {
   const result = Bun.spawnSync(["bun", SCRIPT, ...args], {
     cwd: root,
-    env: { ...process.env, COGNIGRAPH_ROOT: dirname(dirname(root)) },
+    env: { ...process.env, COGNIGRAPH_ROOT: dirname(dirname(root)), ...env },
   });
   return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
 }

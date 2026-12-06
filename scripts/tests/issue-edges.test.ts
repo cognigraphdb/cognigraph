@@ -3,7 +3,18 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { git, REGISTRY, ROW, read, records, report, run, scratch, write } from "./issue-helpers";
+import {
+  git,
+  REGISTRY,
+  ROW,
+  read,
+  records,
+  report,
+  run,
+  runWith,
+  scratch,
+  write,
+} from "./issue-helpers";
 
 setDefaultTimeout(60_000);
 
@@ -539,11 +550,32 @@ describe("files the allocator writes", () => {
     expect(read(registry)).toBe(REGISTRY);
   });
 
+  // bun test runs in UTC; the tool runs in the zone it is given, and the
+  // expected date is taken in that zone, before and after the run in case
+  // midnight falls between. UTC+14 and UTC-11 are never on the same day, so
+  // each record shows it is dated in its own zone, not in UTC.
   test("a new record carries today's local date and the template", () => {
-    expect(run(root, "new", "Dated", "--priority", "P1", "--area", "Server / jobs").code).toBe(0);
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    expect(read(join(issues, "CG-2.md"))).toBe(`# CG-2: Dated
+    const dateIn = (timeZone: string) =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+    const found: string[] = [];
+    for (const [index, zone] of ["Pacific/Kiritimati", "Pacific/Pago_Pago"].entries()) {
+      const before = dateIn(zone);
+      const args = ["new", `Dated ${index}`, "--priority", "P1", "--area", "Server / jobs"];
+      const result = runWith(root, { TZ: zone }, ...args);
+      const after = dateIn(zone);
+      expect(result.code).toBe(0);
+      const date = /^- Found: (.*)$/m.exec(read(join(issues, `CG-${index + 2}.md`)))?.[1];
+      expect([before, after]).toContain(date as string);
+      found.push(date as string);
+    }
+    expect(found[0]).not.toBe(found[1]);
+    const today = found[0];
+    expect(read(join(issues, "CG-2.md"))).toBe(`# CG-2: Dated 0
 
 - Status: Open
 - Priority: P1
