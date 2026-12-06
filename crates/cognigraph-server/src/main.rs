@@ -39,6 +39,7 @@ mod refusals;
 mod routes;
 #[cfg(feature = "enterprise")]
 mod semantic_repairs;
+mod serve;
 #[cfg(feature = "enterprise")]
 mod side_views;
 mod spa;
@@ -735,13 +736,14 @@ async fn serve() {
         "CogniGraph server listening"
     );
 
+    let limits = serve::ServeLimits {
+        header_read_timeout: std::time::Duration::from_secs(config.header_read_timeout_secs),
+        max_connections: config.max_connections,
+        shutdown_timeout: std::time::Duration::from_secs(config.shutdown_timeout_secs),
+    };
     #[cfg(feature = "enterprise")]
     let shutdown_jobs = jobs.clone();
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
+    let signal = async move {
         let ctrl_c = tokio::signal::ctrl_c();
         #[cfg(unix)]
         {
@@ -757,12 +759,15 @@ async fn serve() {
         {
             ctrl_c.await.ok();
         }
+        // Jobs stop taking steps at the signal; their checkpoints are
+        // awaited alongside the connection drain.
         #[cfg(feature = "enterprise")]
         shutdown_jobs.begin_shutdown();
-        tracing::info!("shutdown signal received, draining connections and checkpointing jobs");
+    };
+    let shutdown = serve::serve(listener, app, limits, signal, move || async move {
+        #[cfg(feature = "enterprise")]
+        jobs.shutdown().await;
     })
-    .await
-    .expect("Server error");
-    #[cfg(feature = "enterprise")]
-    jobs.shutdown().await;
+    .await;
+    tracing::info!(?shutdown, "server stopped");
 }

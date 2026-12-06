@@ -34,6 +34,8 @@ not reach the log.
 
 Zero means "off" or "unlimited" only where the tables say so. These settings
 have a minimum of 1: `COGNIGRAPH_REQUEST_TIMEOUT_SECS`,
+`COGNIGRAPH_HEADER_READ_TIMEOUT_SECS`, `COGNIGRAPH_MAX_CONNECTIONS`,
+`COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS`,
 `COGNIGRAPH_JWT_TTL_SECS`, `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`,
 `COGNIGRAPH_QUERY_CACHE_TTL_SECS`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES`, `COGNIGRAPH_QUERY_CACHE_MAX_BYTES`, the
 two artifact byte limits and, in Enterprise, the job batch sizes and active-job
@@ -139,6 +141,9 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_TENANT_STORE_IDLE_SECS` | 300 | Enterprise, multi-tenant mode. A tenant store unused for this many seconds is closed and reopened on the next request; `0` keeps stores open until the cap needs the room |
 | `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |
 | `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it, also while a search, traversal, listing or export is still reading the store; the read finishes on its own thread). At least 1 |
+| `COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` | 30 | Seconds a connection has to deliver a complete request head, counted from the connection's start for its first request and, on HTTP/1, from the end of the previous response for each later one; past it the connection is closed without a response. An idle kept-alive HTTP/1 connection is closed after the same time. At least 1 |
+| `COGNIGRAPH_MAX_CONNECTIONS` | 4096 | Open client connections at most. Past it the server stops accepting until a connection closes; new clients wait in the operating system's listen backlog. Keep it below the process's file-descriptor limit. At least 1 |
+| `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` | 25 | On SIGTERM or SIGINT the server stops accepting, lets in-flight requests finish and, in Enterprise, waits for running job steps to checkpoint, both at once; it exits when they are done or after this many seconds, abandoning what is still running. Set it below the orchestrator's stop grace period (Kubernetes and the Helm chart: 30 s; `docker stop`: 10 s unless `--time` or `stop_grace_period` says otherwise). At least 1 |
 | `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
 | `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Unset = API-only. |
 

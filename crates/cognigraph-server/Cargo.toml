@@ -26,6 +26,11 @@ cognigraph-native = { path = "../cognigraph-native" }
 axum = { version = "0.8", features = ["json"] }
 futures-util = { version = "0.3", default-features = false }
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "fs"] }
+# The accept loop (serve.rs): the same hyper stack axum::serve uses, with a
+# timer for the request-head deadline and graceful connection shutdown.
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -47,7 +52,6 @@ mimalloc = { version = "0.1.52", default-features = false }
 tempfile = "3"
 cognigraph-governance = { path = "../cognigraph-governance", features = ["pass-counters"] }
 serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
-tower = { version = "0.5", features = ["util"] }
 reqwest = { workspace = true }
 
 [build-dependencies]

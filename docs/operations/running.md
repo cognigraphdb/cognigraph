@@ -74,8 +74,13 @@ COGNIGRAPH_NATIVE_PATH=/var/lib/cognigraph/cognigraph.redb \
     target/release/cognigraph-server
 ```
 
-A `.env` file in the working directory is loaded at startup. The server
-drains connections on SIGTERM/SIGINT (systemd `Type=exec` works as-is).
+A `.env` file in the working directory is loaded at startup. On SIGTERM or
+SIGINT the server stops accepting, drains connections and checkpoints running
+jobs together, and exits within `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` (25 s by
+default; set it below the orchestrator's stop grace period). systemd
+`Type=exec` works as-is. A connection must deliver each request head within
+`COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` and the server holds at most
+`COGNIGRAPH_MAX_CONNECTIONS` connections ([configuration](configuration.md)).
 Supported build platforms are Linux `amd64`/`arm64` and macOS Apple
 Silicon: CI builds both editions on arm64 macOS and runs
 `scripts/check-platform-smoke.ts` (`task platform-smoke`: startup, `/health/database`, an
