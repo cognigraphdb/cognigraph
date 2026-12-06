@@ -203,6 +203,15 @@ server. The production console calls the origin it was loaded from, preserving
 the scheme, host and port. Direct page URLs and reloads use the server's SPA
 fallback. The build explicitly removes the development API-port override.
 
+The shell (`index.html`) is served `no-cache` and the content-hashed build
+files `immutable`, so a browser picks up an upgrade at its next load. A
+missing top-level file such as an older build's script answers 404 rather
+than the shell. Every console response carries a same-origin content
+security policy (no inline scripts, `frame-ancestors 'none'`),
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: no-referrer`; the console cannot be embedded in another
+site's frame.
+
 For the split-port development setup, start the Rust API on port 3001, then run
 `bun run dev` from `ui/`. Bun serves the UI on its advertised localhost URL
 (normally port 3000); the dev command explicitly selects API port 3001 while

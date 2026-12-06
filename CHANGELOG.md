@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.147 - 2026-12-06
+
+- The console shell is served `no-cache` and its content-hashed files `immutable`, so an upgrade no longer leaves a blank console until a hard reload: a request for a missing file (such as the previous build's script) now answers 404 instead of the shell. Console responses carry a same-origin content security policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, so another site can no longer frame the console.
+
 ## v2.7.146 - 2026-12-06
 
 - The server closes a connection that does not send a complete request head within `COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` (default 30), including one that sends nothing; an idle kept-alive connection is closed after the same time. It holds at most `COGNIGRAPH_MAX_CONNECTIONS` (default 4096) connections at once. On SIGTERM it drains requests and checkpoints jobs at the same time and exits within `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` (default 25); before, shutdown waited for both in turn without a limit.

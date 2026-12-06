@@ -145,7 +145,7 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_MAX_CONNECTIONS` | 4096 | Open client connections at most. Past it the server stops accepting until a connection closes; new clients wait in the operating system's listen backlog. Keep it below the process's file-descriptor limit. At least 1 |
 | `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` | 25 | On SIGTERM or SIGINT the server stops accepting, lets in-flight requests finish and, in Enterprise, waits for running job steps to checkpoint, both at once; it exits when they are done or after this many seconds, abandoning what is still running. Set it below the orchestrator's stop grace period (Kubernetes and the Helm chart: 30 s; `docker stop`: 10 s unless `--time` or `stop_grace_period` says otherwise). At least 1 |
 | `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
-| `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Unset = API-only. |
+| `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, a missing top-level file answers 404, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Cache and security headers: see [Running](running.md). Unset = API-only. |
 
 Production baseline: `COGNIGRAPH_AUTH_ENABLED=true`, separate
 `COGNIGRAPH_ADMIN_PASSWORD` and `COGNIGRAPH_HOST_ADMIN_PASSWORD` secrets set,
