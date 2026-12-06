@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.155 - 2026-12-06
+
+- The gate advisor reports each rule's own grounding counts when two rules
+  share a triple, and names each rule's triggers in its advice.
+
 ## v2.7.154 - 2026-12-06
 
 - Directed construction: an evidence quote that occurs more than once is judged at every occurrence, and the first one that passes the gates becomes the evidence span. Quotes shorter than three words (`evidence_too_short`) or longer than two sentences (`evidence_too_long`) and proposals whose source and target are the same entity (`self_loop`) are refused.

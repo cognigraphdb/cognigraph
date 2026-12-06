@@ -87,7 +87,9 @@ appears in *no* licensing sentence — that is either cross-company
 leakage (gate it; on the hostile corpus the advisor rediscovered all
 6/6 author-applied gates this way) or legitimately cross-sentence
 evidence (don't) — the sample sentences attached to each flag are how
-you tell. The advisor never edits the ontology; you do.
+you tell. Each entry names its rule's triggers, so two rules on one
+triple (a hand-edited space type can hold them) are reported apart, each
+with its own counts. The advisor never edits the ontology; you do.
 
 **Starting from a blank page?** The ontology drafter writes the first
 version for you to edit — measured honestly: it is a **vocabulary
