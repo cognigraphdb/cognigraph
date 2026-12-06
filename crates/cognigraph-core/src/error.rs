@@ -72,6 +72,17 @@ pub enum CogniGraphError {
         provider: &'static str,
     },
 
+    /// An optional provider the request needs is not configured on this
+    /// server. It is the server's configuration, not a failure: API layers
+    /// answer 503 with this fixed text, which names the setting.
+    #[error("No {provider} provider is configured; set {setting}")]
+    ProviderNotConfigured {
+        /// `embedding` or `completion`.
+        provider: &'static str,
+        /// The environment variable that configures it.
+        setting: &'static str,
+    },
+
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
 
@@ -167,6 +178,9 @@ impl Clone for CogniGraphError {
             Self::EnterpriseFeatureRequired(m) => Self::EnterpriseFeatureRequired(m.clone()),
             Self::EmbeddingError(m) => Self::EmbeddingError(m.clone()),
             Self::ProviderUnavailable { provider } => Self::ProviderUnavailable { provider },
+            Self::ProviderNotConfigured { provider, setting } => {
+                Self::ProviderNotConfigured { provider, setting }
+            }
             Self::SerializationError(error) => {
                 Self::SerializationError(serde_json::Error::custom(error.to_string()))
             }

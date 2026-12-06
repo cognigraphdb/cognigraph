@@ -1,6 +1,8 @@
 //! Provider failures reach a client as the fixed 502 of
 //! [`CogniGraphError::ProviderUnavailable`]; the upstream text goes to the
-//! server log, cut to [`cognigraph_embeddings::LOG_DETAIL_LIMIT`] bytes.
+//! server log, cut to [`cognigraph_embeddings::LOG_DETAIL_LIMIT`] bytes. A
+//! provider that is not configured is the fixed 503 of
+//! [`CogniGraphError::ProviderNotConfigured`].
 
 use cognigraph_core::CogniGraphError;
 use cognigraph_embeddings::report;
@@ -11,6 +13,14 @@ pub(crate) fn embedding_failure(context: &str, error: &anyhow::Error) -> CogniGr
     report("embedding", context, error);
     CogniGraphError::ProviderUnavailable {
         provider: "embedding",
+    }
+}
+
+/// No embedding provider is configured, so a route that embeds cannot run.
+pub(crate) fn embedding_not_configured() -> CogniGraphError {
+    CogniGraphError::ProviderNotConfigured {
+        provider: "embedding",
+        setting: "COGNIGRAPH_EMBEDDING_PROVIDER",
     }
 }
 
@@ -33,3 +43,7 @@ pub(crate) fn completion_step_failure(context: &str, error: &anyhow::Error) -> C
 #[cfg(test)]
 #[path = "provider_failure_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "provider_not_configured_tests.rs"]
+mod not_configured_tests;

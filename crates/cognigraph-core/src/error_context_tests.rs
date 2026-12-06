@@ -29,6 +29,10 @@ fn every_variant() -> Vec<CogniGraphError> {
         CogniGraphError::ProviderUnavailable {
             provider: "embedding",
         },
+        CogniGraphError::ProviderNotConfigured {
+            provider: "embedding",
+            setting: "COGNIGRAPH_EMBEDDING_PROVIDER",
+        },
         CogniGraphError::SerializationError(
             serde_json::from_str::<serde_json::Value>("{").unwrap_err(),
         ),

@@ -228,11 +228,10 @@ async fn embed_documents(
     // preflight so managed/system collection requests do no external work.
     crate::system_collections::deny_public_collection_mutation(&req.collection)?;
 
-    let embedder = state.embedder.clone().ok_or_else(|| {
-        AppError(CogniGraphError::BackendError(
-            "No embedding provider configured. Set COGNIGRAPH_EMBEDDING_PROVIDER env var.".into(),
-        ))
-    })?;
+    let embedder = state
+        .embedder
+        .clone()
+        .ok_or_else(|| AppError(crate::provider_failure::embedding_not_configured()))?;
     if req.items.is_empty() {
         return Err(AppError(CogniGraphError::ValidationError(
             "items is empty".into(),

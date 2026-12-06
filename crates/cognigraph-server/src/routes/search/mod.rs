@@ -2,7 +2,6 @@ use axum::Router;
 use axum::routing::post;
 
 use cognigraph_cache::QueryCache;
-use cognigraph_core::CogniGraphError;
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -236,11 +235,10 @@ fn check_weight(name: &str, weight: f64) -> Result<(), AppError> {
 fn require_embedder(
     state: &AppState,
 ) -> Result<&dyn cognigraph_embeddings::EmbeddingProvider, AppError> {
-    state.embedder.as_deref().ok_or_else(|| {
-        AppError(CogniGraphError::BackendError(
-            "No embedding provider configured. Set COGNIGRAPH_EMBEDDING_PROVIDER env var.".into(),
-        ))
-    })
+    state
+        .embedder
+        .as_deref()
+        .ok_or_else(|| AppError(crate::provider_failure::embedding_not_configured()))
 }
 
 async fn embed_query(

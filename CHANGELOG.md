@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.180 - 2026-12-06
+
+- Server: on a server without an embedding provider, semantic, hybrid and
+  graph-augmented search and document embedding answer 503 with the code
+  `provider_not_configured` instead of 500.
+
 ## v2.7.179 - 2026-12-06
 
 - Tooling: the agent edit hook refuses environment files, secrets and Git
