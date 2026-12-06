@@ -65,9 +65,9 @@ reference earlier bindings.
 
 `COLLECT name = expr [, ...] [AGGREGATE name = SUM|MIN|MAX|AVG(expr) [, ...]] [WITH COUNT INTO total]` groups rows
 by the evaluated key tuple (numeric-aware equality), preserving
-first-occurrence order. After `COLLECT`, only the binding names and the
-count variable are in scope — `SORT` and `RETURN` cannot reference the
-original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object of all in-scope variables per row (keys sorted). `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
+first-occurrence order. After `COLLECT`, only its own names (the group
+bindings, the aggregates, the `INTO` variable and the count variable) are in
+scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object of all in-scope variables per row (keys sorted). `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
 first-occurrence order, using numeric-aware equality.
@@ -968,6 +968,13 @@ FOR d IN documents
 The parenthesized body is the full read grammar (COLLECT/SORT/LIMIT/
 DISTINCT included) and always evaluates to an array. Subqueries referencing
 outer variables are correlated and run per row; uncorrelated ones run once.
+The `COLLECT` scope rule holds inside a subquery: after its `COLLECT` only
+the group names are in scope, so its `SORT` and `RETURN` cannot read the
+enclosing row's variables. To use one there, carry it through the grouping
+as a group binding, an aggregate or an `INTO` projection. A `COLLECT` name
+may reuse the name of an enclosing variable: the clauses before the
+`COLLECT` read the enclosing value, `SORT` and `RETURN` read the group
+binding, and the subquery is correlated when it reads the enclosing value.
 Expression-position subqueries are lowered to this LET form as described
 [above](#subqueries-in-expression-position); the remaining placement restrictions
 are listed there. Subqueries contain no mutations and nesting depth is at most
