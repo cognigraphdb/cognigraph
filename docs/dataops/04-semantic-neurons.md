@@ -692,8 +692,12 @@ FOR r IN construction_refusals
 
 Directed gate codes, in gate order: `relation_not_in_taxonomy`,
 `chunk_not_in_request`, `empty_endpoint`, `unusable_endpoint_identity`,
-`evidence_not_verbatim`, `source_not_in_sentence`, `target_not_in_sentence`,
-`vocabulary_not_affirmed`. Proposal codes: `proposal_rejected`,
+`self_loop`, `evidence_too_short`, `evidence_not_verbatim`, `evidence_too_long`,
+`source_not_in_sentence`, `target_not_in_sentence`, `vocabulary_not_affirmed`.
+An evidence quote needs at least three words and may reach at most into the
+sentence after the one it starts in. Every occurrence of the quote in the
+chunk is judged; the first that passes every gate is stored as the evidence
+span, and when none passes the first occurrence's gate is recorded. Proposal codes: `proposal_rejected`,
 `forbidden_fact_not_grounded`, `blocker_rejected`, `blocker_round_failed`,
 `blocker_round_dry`, `validation_failed`, `duplicate_id`.
 
