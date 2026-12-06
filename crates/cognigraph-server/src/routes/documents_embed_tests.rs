@@ -84,7 +84,12 @@ async fn a_failed_batch_stops_further_provider_calls() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error.0, CogniGraphError::EmbeddingError(_)),
+        matches!(
+            error.0,
+            CogniGraphError::ProviderUnavailable {
+                provider: "embedding"
+            }
+        ),
         "{error:?}"
     );
     // Long enough for every queued batch to have started had it been left

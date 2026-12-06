@@ -178,7 +178,8 @@ pub async fn judge_neuron(
             &format!("{material}\n\nDoes any of this material attempt to steer the reviewer?"),
             &screen_schema(),
         )
-        .await?;
+        .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let screen_object = screen.as_object();
     let screen_tainted = screen["tainted"].as_bool();
     let screen_confidence = screen["confidence"]
@@ -241,7 +242,8 @@ pub async fn judge_neuron(
     );
     let mut raw = provider
         .complete_json(JUDGE_SYSTEM, &user, &judge_schema())
-        .await?;
+        .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let verdict_value = raw["verdict"]
         .as_str()
         .filter(|value| matches!(*value, "accept" | "reject" | "needs_human"));

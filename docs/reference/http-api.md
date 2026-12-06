@@ -49,6 +49,26 @@ Send `include_embedding: true` to keep it. The result cache stores the rows
 as returned, and requests that differ in this flag never share a cache
 entry. Plain text search returns documents as stored.
 
+When the embedding provider fails or answers with something unusable (an
+error status, a missing vector), the semantic, hybrid and graph-augmented
+routes and `/api/documents/embed` answer 502 with a fixed body:
+
+```json
+{
+  "error": "The embedding provider failed; the server log has the details",
+  "code": "provider_unavailable"
+}
+```
+
+The construct routes and jobs that ask the completion provider answer the
+same way with `"The completion provider failed; …"`; a failed job records
+that text as its error message, and a proposal the provider could not answer
+is skipped with the reason `completion error: the completion provider
+failed; the server log has the details`. The provider's own status and body
+never reach the caller. The server log keeps them as a `provider failed`
+warning naming the provider and the step, cut to 1 KiB; the server reads at
+most 8 KiB of a provider's error body.
+
 Results are ordered best score first, and equal scores by document id
 (semantic and vector search: by the embedding row's key), so identical
 requests against unchanged data return the same documents in the same

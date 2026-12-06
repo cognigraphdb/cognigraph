@@ -154,7 +154,12 @@ pub async fn directed_extract(
             &proposal_schema(taxonomy, chunks),
         )
         .await
-        .map_err(|e| CogniGraphError::BackendError(format!("directed completion failed: {e}")))?;
+        .map_err(|e| {
+            cognigraph_embeddings::report("completion", "directed extraction", &e);
+            CogniGraphError::ProviderUnavailable {
+                provider: "completion",
+            }
+        })?;
     // Validate the entire envelope before any backend access. A malformed
     // response must never become an empty delete-and-rebuild replacement.
     let proposals = serde_json::from_value::<DirectedResponse>(response)

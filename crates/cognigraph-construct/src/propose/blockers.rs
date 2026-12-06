@@ -255,7 +255,8 @@ async fn propose_one_blocker(
         {
             Ok(value) => value,
             Err(e) => {
-                last_error = format!("completion error: {e}");
+                cognigraph_embeddings::report("completion", "blocker proposal", &e);
+                last_error = "completion error: the completion provider failed; the server log has the details".into();
                 continue;
             }
         };

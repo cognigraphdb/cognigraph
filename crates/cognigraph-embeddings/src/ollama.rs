@@ -76,17 +76,23 @@ impl EmbeddingProvider for OllamaProvider {
             .context("Failed to connect to Ollama. Is it running?")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            if let Ok(err) = serde_json::from_str::<OllamaError>(&body) {
+                return Err(crate::ProviderError::failure(format!(
+                    "Ollama error ({}): {}",
+                    status, err.error
+                )));
+            }
+            return Err(crate::ProviderError::failure(format!(
+                "Ollama error ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read Ollama response body")?;
-
-        if !status.is_success() {
-            if let Ok(err) = serde_json::from_str::<OllamaError>(&body) {
-                bail!("Ollama error ({}): {}", status, err.error);
-            }
-            bail!("Ollama error ({}): {}", status, body);
-        }
 
         let parsed: EmbedResponse =
             serde_json::from_str(&body).context("Failed to parse Ollama embeddings response")?;

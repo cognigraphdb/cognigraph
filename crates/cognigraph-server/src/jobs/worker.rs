@@ -379,26 +379,28 @@ impl JobManager {
                         let pairs = generate_sideviews(&*sideviews_completion, text, count)
                             .await
                             .map_err(|error| {
-                                CogniGraphError::BackendError(format!(
-                                    "side-view generation for `{parent}`: {error}"
-                                ))
+                                crate::provider_failure::completion_step_failure(
+                                    &format!("side-view generation for `{parent}`"),
+                                    &error,
+                                )
                             })?;
                         let mut documents = Vec::new();
                         if !pairs.is_empty() {
                             let questions: Vec<&str> =
                                 pairs.iter().map(|pair| pair.question.as_str()).collect();
+                            let context = format!("embedding side-views for `{parent}`");
                             let embeddings = embedder.embed(&questions).await.map_err(|error| {
-                                CogniGraphError::BackendError(format!(
-                                    "embedding side-views for `{parent}`: {error}"
-                                ))
+                                crate::provider_failure::embedding_failure(&context, &error)
                             })?;
                             if embeddings.len() != pairs.len() {
-                                return Err(CogniGraphError::BackendError(format!(
-                                    "embedding provider returned {} vectors for {} side-view \
-                                 questions on `{parent}`",
-                                    embeddings.len(),
-                                    pairs.len()
-                                )));
+                                return Err(crate::provider_failure::embedding_failure(
+                                    &context,
+                                    &anyhow::anyhow!(
+                                        "the provider returned {} vectors for {} questions",
+                                        embeddings.len(),
+                                        pairs.len()
+                                    ),
+                                ));
                             }
                             for (QaPair { question, answer }, embedding) in
                                 pairs.into_iter().zip(embeddings)
@@ -556,9 +558,10 @@ impl JobManager {
                         )
                         .await
                         .map_err(|error| {
-                            CogniGraphError::BackendError(format!(
-                                "drafting document {index}: {error}"
-                            ))
+                            crate::provider_failure::completion_step_failure(
+                                &format!("drafting document {index}"),
+                                &error,
+                            )
                         })?;
                         sampled_chunks = sampled_chunks.saturating_add(report.sampled_chunks);
                         cognigraph_construct::merge_drafted(&mut space, report.space, &mut skips);

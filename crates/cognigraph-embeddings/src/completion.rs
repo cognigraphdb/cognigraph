@@ -110,45 +110,50 @@ impl CompletionProvider for OpenAiCompletion {
     }
 
     async fn complete_json(&self, system: &str, user: &str, schema: &Value) -> Result<Value> {
-        let strict = supports_openai_strict_mode(schema);
-        let mut body = json!({
-            "model": self.model,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user }
-            ],
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": { "name": "response", "schema": schema, "strict": strict }
+        let result: Result<Value> = async {
+            let strict = supports_openai_strict_mode(schema);
+            let mut body = json!({
+                "model": self.model,
+                "messages": [
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": user }
+                ],
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": { "name": "response", "schema": schema, "strict": strict }
+                }
+            });
+            // The evaluated economical baseline is Luna with low reasoning.
+            // Apply it wherever Luna is selected; other model overrides retain
+            // their provider defaults and compatibility with custom endpoints.
+            if self.model == DEFAULT_OPENAI_COMPLETION_MODEL {
+                body["reasoning_effort"] = json!("low");
             }
-        });
-        // The evaluated economical baseline is Luna with low reasoning.
-        // Apply it wherever Luna is selected; other model overrides retain
-        // their provider defaults and compatibility with custom endpoints.
-        if self.model == DEFAULT_OPENAI_COMPLETION_MODEL {
-            body["reasoning_effort"] = json!("low");
+            let url = format!("{}/chat/completions", self.base_url);
+            let response = self
+                .retry
+                .send(|| {
+                    self.client
+                        .post(&url)
+                        .header("Authorization", format!("Bearer {}", self.api_key))
+                        .json(&body)
+                })
+                .await
+                .context("OpenAI completion request")?;
+            let status = response.status();
+            if !status.is_success() {
+                let text = crate::provider_error::error_body(response).await;
+                bail!("OpenAI completion error ({status}): {text}");
+            }
+            let text = response.text().await.context("OpenAI response body")?;
+            let parsed: Value = serde_json::from_str(&text).context("OpenAI response JSON")?;
+            let content = parsed["choices"][0]["message"]["content"]
+                .as_str()
+                .context("missing completion content")?;
+            serde_json::from_str(content).context("completion content is not valid JSON")
         }
-        let url = format!("{}/chat/completions", self.base_url);
-        let response = self
-            .retry
-            .send(|| {
-                self.client
-                    .post(&url)
-                    .header("Authorization", format!("Bearer {}", self.api_key))
-                    .json(&body)
-            })
-            .await
-            .context("OpenAI completion request")?;
-        let status = response.status();
-        let text = response.text().await.context("OpenAI response body")?;
-        if !status.is_success() {
-            bail!("OpenAI completion error ({status}): {text}");
-        }
-        let parsed: Value = serde_json::from_str(&text).context("OpenAI response JSON")?;
-        let content = parsed["choices"][0]["message"]["content"]
-            .as_str()
-            .context("missing completion content")?;
-        serde_json::from_str(content).context("completion content is not valid JSON")
+        .await;
+        result.map_err(crate::ProviderError::wrap)
     }
 }
 
@@ -207,40 +212,45 @@ impl CompletionProvider for GeminiCompletion {
     }
 
     async fn complete_json(&self, system: &str, user: &str, schema: &Value) -> Result<Value> {
-        // Native structured output (`responseJsonSchema`, full JSON
-        // Schema) + a real system instruction. The previous
-        // prompt-embedded schema produced ~14% malformed-JSON first
-        // attempts in the 2026-07-07 cross-family judge measurement —
-        // that run was testing our plumbing, not the model.
-        let body = json!({
-            "systemInstruction": { "parts": [{ "text": system }] },
-            "contents": [{ "parts": [{ "text": user }] }],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseJsonSchema": schema
+        let result: Result<Value> = async {
+            // Native structured output (`responseJsonSchema`, full JSON
+            // Schema) + a real system instruction. The previous
+            // prompt-embedded schema produced ~14% malformed-JSON first
+            // attempts in the 2026-07-07 cross-family judge measurement —
+            // that run was testing our plumbing, not the model.
+            let body = json!({
+                "systemInstruction": { "parts": [{ "text": system }] },
+                "contents": [{ "parts": [{ "text": user }] }],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "responseJsonSchema": schema
+                }
+            });
+            let url = format!("{}/models/{}:generateContent", self.base_url, self.model);
+            let response = self
+                .retry
+                .send(|| {
+                    self.client
+                        .post(&url)
+                        .header("x-goog-api-key", &self.api_key)
+                        .json(&body)
+                })
+                .await
+                .context("Gemini completion request")?;
+            let status = response.status();
+            if !status.is_success() {
+                let text = crate::provider_error::error_body(response).await;
+                bail!("Gemini completion error ({status}): {text}");
             }
-        });
-        let url = format!("{}/models/{}:generateContent", self.base_url, self.model);
-        let response = self
-            .retry
-            .send(|| {
-                self.client
-                    .post(&url)
-                    .header("x-goog-api-key", &self.api_key)
-                    .json(&body)
-            })
-            .await
-            .context("Gemini completion request")?;
-        let status = response.status();
-        let text = response.text().await.context("Gemini response body")?;
-        if !status.is_success() {
-            bail!("Gemini completion error ({status}): {text}");
+            let text = response.text().await.context("Gemini response body")?;
+            let parsed: Value = serde_json::from_str(&text).context("Gemini response JSON")?;
+            let content = parsed["candidates"][0]["content"]["parts"][0]["text"]
+                .as_str()
+                .context("missing completion content")?;
+            serde_json::from_str(content).context("completion content is not valid JSON")
         }
-        let parsed: Value = serde_json::from_str(&text).context("Gemini response JSON")?;
-        let content = parsed["candidates"][0]["content"]["parts"][0]["text"]
-            .as_str()
-            .context("missing completion content")?;
-        serde_json::from_str(content).context("completion content is not valid JSON")
+        .await;
+        result.map_err(crate::ProviderError::wrap)
     }
 }
 

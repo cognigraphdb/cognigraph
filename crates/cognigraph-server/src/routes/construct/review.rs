@@ -199,9 +199,11 @@ pub(super) async fn review(
             continue;
         };
         judge_calls += 1;
-        let verdict = judge_neuron(&*judge, &neuron, &chunks)
-            .await
-            .map_err(|e| AppError(CogniGraphError::BackendError(format!("judge: {e}"))))?;
+        let verdict = judge_neuron(&*judge, &neuron, &chunks).await.map_err(|e| {
+            AppError(crate::provider_failure::completion_step_failure(
+                "judge", &e,
+            ))
+        })?;
 
         // The verdict is always recorded on the neuron — triage for the
         // human queue, provenance for auto-accepts.
@@ -241,7 +243,10 @@ pub(super) async fn review(
                     let second = judge_neuron(&**partner, &neuron, &chunks)
                         .await
                         .map_err(|e| {
-                            AppError(CogniGraphError::BackendError(format!("partner judge: {e}")))
+                            AppError(crate::provider_failure::completion_step_failure(
+                                "partner judge",
+                                &e,
+                            ))
                         })?;
                     merge["partner_verdict"] = json!(second.verdict);
                     merge["partner_confidence"] = json!(second.confidence);

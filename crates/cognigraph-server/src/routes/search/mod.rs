@@ -178,14 +178,17 @@ async fn embed_query(
     embedder: &dyn cognigraph_embeddings::EmbeddingProvider,
     query: &str,
 ) -> Result<Vec<f64>, AppError> {
-    let vectors = embedder
-        .embed(&[query])
-        .await
-        .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?;
+    let vectors = embedder.embed(&[query]).await.map_err(|e| {
+        AppError(crate::provider_failure::embedding_failure(
+            "query embedding",
+            &e,
+        ))
+    })?;
 
     vectors.into_iter().next().ok_or_else(|| {
-        AppError(CogniGraphError::EmbeddingError(
-            "Embedding provider returned no vectors".into(),
+        AppError(crate::provider_failure::embedding_failure(
+            "query embedding",
+            &anyhow::anyhow!("the provider returned no vectors"),
         ))
     })
 }

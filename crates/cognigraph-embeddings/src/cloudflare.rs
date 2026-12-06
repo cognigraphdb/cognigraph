@@ -72,18 +72,17 @@ impl CloudflareProvider {
             .context("Failed to verify Cloudflare auth token")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            return Err(crate::ProviderError::failure(format!(
+                "Cloudflare token verification failed ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read Cloudflare token verification response")?;
-
-        if !status.is_success() {
-            bail!(
-                "Cloudflare token verification failed ({}): {}",
-                status,
-                body
-            );
-        }
 
         let parsed: VerifyResponse =
             serde_json::from_str(&body).context("Failed to parse Cloudflare verify response")?;
@@ -195,14 +194,17 @@ impl EmbeddingProvider for CloudflareProvider {
             .context("Failed to send request to Cloudflare AI embeddings API")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            return Err(crate::ProviderError::failure(format!(
+                "Cloudflare AI API error ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read Cloudflare response body")?;
-
-        if !status.is_success() {
-            bail!("Cloudflare AI API error ({}): {}", status, body);
-        }
 
         let parsed: CfAiResponse = serde_json::from_str(&body)
             .context("Failed to parse Cloudflare AI embeddings response")?;

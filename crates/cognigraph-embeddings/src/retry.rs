@@ -126,3 +126,7 @@ mod retry_tests;
 #[cfg(test)]
 #[path = "provider_retry_tests.rs"]
 mod provider_retry_tests;
+
+#[cfg(test)]
+#[path = "provider_error_tests.rs"]
+mod provider_error_tests;

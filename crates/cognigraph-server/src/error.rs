@@ -31,6 +31,11 @@ impl IntoResponse for AppError {
             CogniGraphError::ConnectionError(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, self.0.to_string())
             }
+            // The upstream failed, not this server; the text is fixed and
+            // the detail was logged where the failure was caught.
+            CogniGraphError::ProviderUnavailable { .. } => {
+                (StatusCode::BAD_GATEWAY, self.0.to_string())
+            }
             _ => (StatusCode::INTERNAL_SERVER_ERROR, self.0.to_string()),
         };
 
@@ -40,6 +45,9 @@ impl IntoResponse for AppError {
         }
         if matches!(&self.0, CogniGraphError::UniqueViolation { .. }) {
             body["code"] = serde_json::json!("unique_violation");
+        }
+        if matches!(&self.0, CogniGraphError::ProviderUnavailable { .. }) {
+            body["code"] = serde_json::json!("provider_unavailable");
         }
         if let CogniGraphError::QueryBudgetExceeded {
             budget,

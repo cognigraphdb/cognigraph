@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.136 - 2026-12-06
+
+- Security: an embedding or completion provider's error text no longer reaches API clients. A failing provider now answers 502 with a fixed message and `code: "provider_unavailable"` on the search, embed and construct routes, in failed job records and in proposal skip reasons. The provider's status and an excerpt of its body go to the server log. The server reads at most 8 KiB of a provider's error body.
+
 ## v2.7.135 - 2026-12-06
 
 - `task ci` now refuses Python in the repository: a Python file or cache, a Python interpreter line, or a workflow, hook, chart, skill, document or configuration file that runs Python (`bun scripts/check-no-python.ts`).

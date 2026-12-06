@@ -14,8 +14,12 @@ pub mod ollama;
 pub mod onnx;
 #[cfg(feature = "openai")]
 pub mod openai;
+mod provider_error;
 pub mod retry;
 
+pub use provider_error::{
+    ERROR_BODY_LIMIT, LOG_DETAIL_LIMIT, ProviderError, is_provider_failure, log_excerpt, report,
+};
 pub use retry::RetryPolicy;
 
 /// Trait for embedding providers.

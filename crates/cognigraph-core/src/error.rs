@@ -56,6 +56,16 @@ pub enum CogniGraphError {
     #[error("Embedding error: {0}")]
     EmbeddingError(String),
 
+    /// A configured embedding or completion provider failed, or answered
+    /// with something unusable. The upstream text is logged where the
+    /// failure is caught and is never part of this error; API layers answer
+    /// 502 with this fixed text.
+    #[error("The {provider} provider failed; the server log has the details")]
+    ProviderUnavailable {
+        /// `embedding` or `completion`.
+        provider: &'static str,
+    },
+
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
 

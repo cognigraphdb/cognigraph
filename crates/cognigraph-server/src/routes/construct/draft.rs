@@ -142,7 +142,11 @@ pub(super) async fn draft_sync(
             .await
         }
     }
-    .map_err(|e| AppError(CogniGraphError::BackendError(format!("drafting: {e}"))))?;
+    .map_err(|e| {
+        AppError(crate::provider_failure::completion_step_failure(
+            "drafting", &e,
+        ))
+    })?;
 
     let drafted_by = format!(
         "draft:{}@{}",
