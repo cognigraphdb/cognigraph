@@ -129,7 +129,11 @@ impl LuaEngine {
                 result?
             }
             Err(payload) => match payload.downcast::<ExecutionStopped>() {
-                Ok(stopped) => return Err(mlua::Error::external(stopped.0)),
+                Ok(stopped) => {
+                    // The control holds the typed stop; the text is a fallback.
+                    self.control.check()?;
+                    return Err(mlua::Error::external(stopped.0));
+                }
                 Err(other) => resume_unwind(other),
             },
         };

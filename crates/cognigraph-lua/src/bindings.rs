@@ -393,7 +393,7 @@ fn backend_error(operation: &str, error: cognigraph_core::CogniGraphError) -> ml
         cognigraph_core::CogniGraphError::ConnectionError(message) => mlua::Error::external(
             cognigraph_core::CogniGraphError::ConnectionError(format!("{operation}: {message}")),
         ),
-        other => mlua::Error::external(format!("{operation}: {other}")),
+        other => mlua::Error::external(crate::failure::BindingFailure::new(operation, other)),
     }
 }
 
@@ -406,7 +406,7 @@ fn query_error(operation: &str, error: cognigraph_query::ExecutionError) -> mlua
             operation,
             cognigraph_core::CogniGraphError::ConnectionError(message),
         ),
-        other => mlua::Error::external(format!("{operation}: {other}")),
+        other => mlua::Error::external(crate::failure::QueryFailure::new(operation, other)),
     }
 }
 

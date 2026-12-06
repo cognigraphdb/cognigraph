@@ -1,6 +1,6 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use cognigraph_core::CogniGraphError;
+use cognigraph_core::{CogniGraphError, ScriptErrorKind};
 
 /// Wrapper to convert CogniGraphError into Axum HTTP responses.
 #[derive(Debug)]
@@ -8,8 +8,11 @@ pub struct AppError(pub CogniGraphError);
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let retry_after = matches!(&self.0, CogniGraphError::CapacityExceeded(_));
-        let (status, message) = match &self.0 {
+        // An error wrapped in an operation answers as the error it wraps,
+        // under the wrapper's text.
+        let cause = self.0.innermost();
+        let retry_after = matches!(cause, CogniGraphError::CapacityExceeded(_));
+        let (status, message) = match cause {
             CogniGraphError::DocumentNotFound { .. } => (StatusCode::NOT_FOUND, self.0.to_string()),
             CogniGraphError::CollectionNotFound(_) => (StatusCode::NOT_FOUND, self.0.to_string()),
             CogniGraphError::DocumentConflict(_) => (StatusCode::CONFLICT, self.0.to_string()),
@@ -36,17 +39,32 @@ impl IntoResponse for AppError {
             CogniGraphError::ProviderUnavailable { .. } => {
                 (StatusCode::BAD_GATEWAY, self.0.to_string())
             }
+            // The caller's script is at fault, not this server.
+            CogniGraphError::ScriptError {
+                kind: ScriptErrorKind::Syntax,
+                ..
+            } => (StatusCode::BAD_REQUEST, self.0.to_string()),
+            CogniGraphError::ScriptError { .. } => {
+                (StatusCode::UNPROCESSABLE_ENTITY, self.0.to_string())
+            }
             _ => (StatusCode::INTERNAL_SERVER_ERROR, self.0.to_string()),
         };
 
         let mut body = serde_json::json!({ "error": message });
-        if matches!(&self.0, CogniGraphError::EnterpriseFeatureRequired(_)) {
+        if let CogniGraphError::ScriptError { kind, .. } = cause {
+            body["code"] = serde_json::json!(match kind {
+                ScriptErrorKind::Syntax => "lua_syntax_error",
+                ScriptErrorKind::Runtime => "lua_script_error",
+                ScriptErrorKind::Limit => "lua_limit_exceeded",
+            });
+        }
+        if matches!(cause, CogniGraphError::EnterpriseFeatureRequired(_)) {
             body["code"] = serde_json::json!("enterprise_feature_required");
         }
-        if matches!(&self.0, CogniGraphError::UniqueViolation { .. }) {
+        if matches!(cause, CogniGraphError::UniqueViolation { .. }) {
             body["code"] = serde_json::json!("unique_violation");
         }
-        if matches!(&self.0, CogniGraphError::ProviderUnavailable { .. }) {
+        if matches!(cause, CogniGraphError::ProviderUnavailable { .. }) {
             body["code"] = serde_json::json!("provider_unavailable");
         }
         if let CogniGraphError::QueryBudgetExceeded {
@@ -54,7 +72,7 @@ impl IntoResponse for AppError {
             limit,
             unit,
             ..
-        } = &self.0
+        } = cause
         {
             body["code"] = serde_json::json!("query_budget_exceeded");
             body["budget"] = serde_json::json!(budget);

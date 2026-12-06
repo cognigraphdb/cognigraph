@@ -4305,9 +4305,13 @@ paths:
                 script: { type: string }
       responses:
         '200': { description: Script result }
-        '403': { description: 'Caller lacks lua:execute, a typed mutation lacks documents:write, data access is forbidden including DOCUMENT lookups, or graph.query would invoke opaque backend-native text' }
-        '500': { description: Uncaught script or backend execution failure; a script may handle errors with pcall }
-        '503': { description: Uncaught typed backend connection failure from a graph binding }
+        '400': { description: 'The script does not parse (code lua_syntax_error), or a binding or graph.query refused its input as the matching HTTP route does; a binding error reads "<binding>: <error>"' }
+        '403': { description: 'Caller lacks lua:execute, a write lacks documents:write (with authentication disabled Lua is read-only and the message says so), data access is forbidden including DOCUMENT lookups, or graph.query would invoke opaque backend-native text' }
+        '404': { description: 'A binding or graph.query named a collection or document that does not exist' }
+        '409': { description: 'A binding''s write conflicted with a stored document or a unique constraint' }
+        '422': { description: 'The script raised an error or called a binding in a way it refuses (code lua_script_error), the instruction limit or time budget stopped it (code lua_limit_exceeded), or graph.query stopped at a budget (code query_budget_exceeded)' }
+        '500': { description: 'A store fault inside a binding, or a fault of the Lua engine' }
+        '503': { description: 'Typed backend connection failure from a graph binding' }
   /api/collections:
     get:
       summary: Collection catalog — names, types ("document"/"edge"), and counts (DocumentsRead scope)

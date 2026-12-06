@@ -29,7 +29,16 @@
   operations must return, and already committed writes are not rolled back.
 - **Authorization:** read primitives require `lua:execute`; typed CRUD, edge,
   and batch mutations additionally require `documents:write`. `graph.query()`
-  always executes parsed CGQL; opaque passthrough is unavailable. With auth disabled, Lua graph writes remain disabled.
+  always executes parsed CGQL; opaque passthrough is unavailable. With auth disabled, Lua graph writes remain disabled,
+  and their refusal says that Lua is read-only in that mode.
+- **Errors:** a failed script carries a typed cause out of the engine
+  (`cognigraph_lua::ScriptFailure`): a syntax error, an error the script
+  raised or caused, a stop at a limit, a binding's store error or CGQL
+  error kept whole, an access refusal, or an engine fault. The HTTP route
+  answers the script's own failures with 400 or 422 and a `code`, a
+  binding's error with the status of the matching HTTP route, and keeps 500
+  for engine and store faults; the table is in
+  [the HTTP reference](../reference/http-api.md#lua-script-errors).
 
 ### Exposed Primitives
 

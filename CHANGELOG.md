@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.140 - 2026-12-06
+
+- `POST /api/lua/execute` answers a failure the script caused with 4xx instead of 500: a syntax error is 400 `lua_syntax_error`, an error the script raised is 422 `lua_script_error`, and the instruction limit or time budget is 422 `lua_limit_exceeded`. A binding's refusal and a `graph.query()` error answer with the same status and `code` as the matching HTTP or CGQL route. Faults of the engine or the store still answer 500. With authentication disabled, a refused write now says that Lua is read-only in that mode.
+
 ## v2.7.139 - 2026-12-06
 
 - Vector search refuses an empty query vector, and one whose dimension matches no vector stored in the collection, with 400 naming the stored dimension, instead of answering with no results; this applies to the search routes, CGQL and Lua. Search routes refuse a `threshold` outside [-1, 1], and hybrid search refuses `rrf_k` of 0 or less and negative weights, so a fused score can no longer be `null` or negative.
