@@ -28,6 +28,54 @@ pub(super) async fn stored_reproducible_context(
     )
     .await
 }
+/// How a reproducible context's candidate and graph artifacts are encoded.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ArtifactEncoding {
+    /// Both in canonical JSON, as an attestor must write them.
+    Canonical,
+    /// The candidate in compact JSON with its fields in declaration order,
+    /// not sorted: the same value, not its canonical bytes.
+    UnsortedCandidate,
+    /// The graph pretty-printed: the same value, not its canonical bytes.
+    PrettyGraph,
+}
+impl ArtifactEncoding {
+    pub(super) fn candidate_bytes(self, candidate: &ConstructionCandidateArtifact) -> Vec<u8> {
+        let canonical = cognigraph_governance::canonical_json_bytes(candidate).unwrap();
+        match self {
+            Self::UnsortedCandidate => {
+                let unsorted = serde_json::to_vec(candidate).unwrap();
+                assert_ne!(
+                    unsorted, canonical,
+                    "the unsorted candidate must not be canonical"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&unsorted).unwrap(),
+                    serde_json::from_slice::<Value>(&canonical).unwrap()
+                );
+                unsorted
+            }
+            Self::Canonical | Self::PrettyGraph => canonical,
+        }
+    }
+
+    pub(super) fn graph_bytes(self, graph: &ReproducibleEvaluationGraphArtifact) -> Vec<u8> {
+        let canonical = cognigraph_governance::canonical_json_bytes(graph).unwrap();
+        match self {
+            Self::PrettyGraph => {
+                let pretty = serde_json::to_vec_pretty(graph).unwrap();
+                assert_ne!(pretty, canonical, "the pretty graph must not be canonical");
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&pretty).unwrap(),
+                    serde_json::from_slice::<Value>(&canonical).unwrap()
+                );
+                pretty
+            }
+            Self::Canonical | Self::UnsortedCandidate => canonical,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ReproducibleContextVariant {
     Empty,

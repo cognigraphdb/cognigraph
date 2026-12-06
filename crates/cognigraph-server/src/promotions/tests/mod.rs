@@ -139,6 +139,9 @@ use derivation_fixtures::*;
 mod derivation_variant;
 use derivation_variant::*;
 
+mod derivation_oracle;
+use derivation_oracle::*;
+
 mod materialization_fixtures;
 use materialization_fixtures::*;
 
@@ -189,5 +192,6 @@ mod evaluation_export;
 mod evaluation_memory_profile;
 mod evaluation_off_runtime;
 mod evidence_read_time;
+mod non_canonical_artifacts;
 mod oracle_binding;
 mod verified_reads;
