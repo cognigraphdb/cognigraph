@@ -9,15 +9,21 @@ use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
 use tantivy::collector::TopDocs;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
-use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value as _};
-use tantivy::{Index, IndexReader, ReloadPolicy, TantivyDocument, Term};
+use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value as _};
+use tantivy::{Index, IndexReader, ReloadPolicy, Score, SegmentReader, TantivyDocument, Term};
+
+/// The index's own field holding each document's position in key order at
+/// build. The index is built whole and never written again, so the position
+/// orders keys across every segment; equal scores rank by it.
+const KEY_RANK: &str = "_key_rank";
 
 fn index_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("text index: {e}"))
 }
 
 /// Validate Native BM25 fields before schema construction or cache lookup.
-/// `_key` is reserved for the index's internal document identity.
+/// `_key` and `_key_rank` are reserved for the index's internal document
+/// identity and order.
 pub fn validate_text_search_fields(fields: &[String]) -> Result<()> {
     let mut seen = HashSet::new();
     for field in fields {
@@ -28,7 +34,7 @@ pub fn validate_text_search_fields(fields: &[String]) -> Result<()> {
                 "text search field `{field}` must not be empty or start with `-`"
             )));
         }
-        if field == "_key" || !seen.insert(field) {
+        if field == "_key" || field == KEY_RANK || !seen.insert(field) {
             return Err(CogniGraphError::ValidationError(format!(
                 "text search field `{field}` is reserved or duplicated"
             )));
@@ -55,6 +61,7 @@ pub(crate) struct TextIndex {
 fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
     let mut schema_builder = Schema::builder();
     let key_field = schema_builder.add_text_field("_key", STRING | STORED);
+    schema_builder.add_u64_field(KEY_RANK, FAST);
     let text_fields: Vec<Field> = fields
         .iter()
         .map(|name| schema_builder.add_text_field(name, TEXT))
@@ -122,6 +129,7 @@ impl TextIndex {
     ) -> Result<Self> {
         validate_text_search_fields(fields)?;
         let (schema, key_field, text_fields) = build_schema(fields);
+        let rank_field = schema.get_field(KEY_RANK).map_err(index_err)?;
         let index = match dir {
             Some(dir) => {
                 let _ = std::fs::remove_dir_all(dir);
@@ -131,9 +139,12 @@ impl TextIndex {
             None => Index::create_in_ram(schema),
         };
         let mut writer = index.writer(30_000_000).map_err(index_err)?;
-        for (key, doc) in docs {
+        // The writer spreads documents over segments in no fixed order; the
+        // rank keeps the key order the map iterates in.
+        for (rank, (key, doc)) in (0u64..).zip(docs) {
             let mut entry = TantivyDocument::default();
             entry.add_text(key_field, key);
+            entry.add_u64(rank_field, rank);
             let mut any = false;
             for (field, name) in text_fields.iter().zip(fields) {
                 if let Some(text) = doc.get(name).and_then(Value::as_str) {
@@ -160,7 +171,9 @@ impl TextIndex {
     }
 
     /// BM25 search: OR of every (field, token) term. Returns
-    /// (score, key) best-first with a deterministic key tie-break.
+    /// (score, key) best-first, equal scores in key order, also where they
+    /// fall across the limit: the collector itself breaks ties by key rank,
+    /// not by where the documents landed among the segments.
     pub(crate) fn search(&self, query: &str, limit: usize) -> Result<Vec<(f64, String)>> {
         let tokens: Vec<String> = query
             .to_lowercase()
@@ -195,12 +208,22 @@ impl TextIndex {
         let top = searcher
             .search(
                 &BooleanQuery::new(clauses),
-                &TopDocs::with_limit(limit).order_by_score(),
+                &TopDocs::with_limit(limit).tweak_score(|segment: &SegmentReader| {
+                    let ranks = segment
+                        .fast_fields()
+                        .u64(KEY_RANK)
+                        .ok()
+                        .map(|column| column.first_or_default_col(u64::MAX));
+                    move |doc, score: Score| {
+                        let rank = ranks.as_ref().map_or(u64::MAX, |r| r.get_val(doc));
+                        (score, std::cmp::Reverse(rank))
+                    }
+                }),
             )
             .map_err(index_err)?;
         let mut hits: Vec<(f64, String)> = top
             .into_iter()
-            .filter_map(|(score, address)| {
+            .filter_map(|((score, _), address)| {
                 let doc: TantivyDocument = searcher.doc(address).ok()?;
                 let key = doc
                     .get_first(self.key_field)

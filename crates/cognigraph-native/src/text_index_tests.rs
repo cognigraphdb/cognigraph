@@ -123,3 +123,42 @@ fn a_warm_start_leaves_the_saved_files_untouched() {
     assert_eq!(keys(&second, "alpha"), ["one"]);
     assert_eq!(listing(), before);
 }
+
+/// Keys `d0000`.. for `count` documents with the same text, so every one
+/// scores the same.
+fn tied(count: usize, text: &str) -> BTreeMap<String, Value> {
+    (0..count)
+        .map(|n| (format!("d{n:04}"), serde_json::json!({"a": text})))
+        .collect()
+}
+
+#[test]
+fn equal_scores_are_returned_in_key_order_whatever_the_build() {
+    // Enough documents that the writer spreads them over more than one
+    // segment, whose order differs from build to build. Each build must cut
+    // the tied documents at the limit the same way: lowest keys first.
+    let expected: Vec<String> = (0..10).map(|n| format!("d{n:04}")).collect();
+    for build in 0..8 {
+        let index = TextIndex::build(&tied(3_000, "needle"), &["a".into()], "1", None, "").unwrap();
+        assert_eq!(keys(&index, "needle"), expected, "build {build}");
+    }
+}
+
+#[test]
+fn a_tie_across_the_limit_keeps_the_better_scores_first() {
+    // Five documents that score higher, then a tie wider than the room left.
+    let mut docs = tied(3_000, "needle");
+    for n in 2_990..2_995 {
+        docs.insert(
+            format!("d{n:04}"),
+            serde_json::json!({"a": "needle needle"}),
+        );
+    }
+    let mut expected: Vec<String> = (2_990..2_995).map(|n| format!("d{n:04}")).collect();
+    expected.extend((0..5).map(|n| format!("d{n:04}")));
+    for build in 0..8 {
+        let dir = TempDir::new();
+        let index = TextIndex::build(&docs, &["a".into()], "1", Some(&dir.0), "").unwrap();
+        assert_eq!(keys(&index, "needle"), expected, "build {build}");
+    }
+}

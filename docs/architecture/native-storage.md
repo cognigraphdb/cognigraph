@@ -226,8 +226,11 @@ committed revision.
 Vector sidecars use the same safe filename helper. Previously named derivatives
 are left untouched and rebuilt under the new names on demand; this can temporarily
 increase disk usage and make the first search slower. The redb truth is unchanged.
-Native text search rejects duplicate field names and the reserved `_key` field
-with a validation error; the HTTP text and hybrid endpoints return 400.
+Native text search rejects duplicate field names and the reserved `_key` and
+`_key_rank` fields with a validation error; the HTTP text and hybrid endpoints
+return 400. `_key_rank` holds each document's position in key order at build;
+the index ranks equal scores by it, so a tie that falls on the limit is cut
+the same way whichever segments the writer put the documents in.
 
 A text index is built by the first search that finds it stale. Searches that
 find it stale together wait for one of them: opening the saved index and
