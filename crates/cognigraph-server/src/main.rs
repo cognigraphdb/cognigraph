@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod alloc_probe;
 #[cfg(feature = "enterprise")]
 mod artifact_attestations;
 #[cfg(feature = "enterprise")]
@@ -64,9 +66,14 @@ use crate::config::Config;
 use crate::state::AppState;
 
 // Static (musl) builds only: see the allocator note in Cargo.toml.
-#[cfg(target_env = "musl")]
+#[cfg(all(target_env = "musl", not(test)))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+// Tests count heap bytes, so a profiling test can read them per stage.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: alloc_probe::Counting = alloc_probe::Counting;
 
 /// Report what a bootstrap did with its configured password. A changed
 /// variable is never applied silently.

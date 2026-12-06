@@ -19,8 +19,12 @@ pub(crate) async fn cpu_stage<T: Send + 'static>(
         if let Some(probe) = &probe {
             probe.enter();
         }
+        #[cfg(test)]
+        crate::alloc_probe::mark(format!("until {stage}"));
         let before = probe::passes();
         let result = work();
+        #[cfg(test)]
+        crate::alloc_probe::mark(stage);
         (result, probe::passes() - before)
     })
     .await
