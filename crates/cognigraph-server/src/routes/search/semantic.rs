@@ -1,7 +1,6 @@
 use axum::Json;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 use cognigraph_cache::{CacheKey, QueryCache, SearchMode, cache_weight, normalize_query};
 use cognigraph_core::{GraphBackend, VectorSearchOpts};
@@ -44,41 +43,16 @@ async fn fresh_rows(
 ///
 /// The cache only reorders what the fresh search returned: every row is a
 /// document at or above the request threshold for this query, and `score`
-/// stays its cosine similarity. A cached list comes from a different query, so
-/// a document only it holds was never compared with this query and is not
-/// added. Each row gets `fused_score`: its fresh rank term plus, when the
-/// cached list also holds it, `weight` times a rank-decayed cached term (top
-/// cached documents keep about full weight, rank 10 about 40%). Rows are sorted
-/// by `fused_score`, ties keeping the fresh order.
+/// stays its cosine similarity. The fresh term of a row is its rank term
+/// `1 / (60 + rank + 1)`; see `reorder_by_cache` for the cached term.
 fn assist_order(
     rows: Vec<serde_json::Value>,
     cached: &[cognigraph_core::SearchHit],
     weight: f64,
 ) -> Vec<serde_json::Value> {
-    let mut cached_terms: HashMap<&str, f64> = HashMap::new();
-    for (rank, hit) in cached.iter().enumerate() {
-        if let Some(doc_id) = super::row_doc_id(&hit.document).filter(|id| !id.is_empty()) {
-            let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
-            *cached_terms.entry(doc_id).or_insert(0.0) +=
-                (weight * rank_decay) / (RRF_K + rank as f64 + 1.0);
-        }
-    }
-    let mut fused: Vec<(f64, serde_json::Value)> = rows
-        .into_iter()
-        .enumerate()
-        .map(|(rank, mut row)| {
-            let cached = super::row_doc_id(&row)
-                .and_then(|id| cached_terms.get(id))
-                .copied()
-                .unwrap_or(0.0);
-            let score = 1.0 / (RRF_K + rank as f64 + 1.0) + cached;
-            row["fused_score"] = serde_json::json!(score);
-            (score, row)
-        })
-        .collect();
-    // Stable: equal fused scores keep the fresh (cosine) order.
-    fused.sort_by(|a, b| b.0.total_cmp(&a.0));
-    fused.into_iter().map(|(_, row)| row).collect()
+    super::reorder_by_cache(rows, cached, weight, RRF_K, |rank, _| {
+        1.0 / (RRF_K + rank as f64 + 1.0)
+    })
 }
 
 // ---------------------------------------------------------------------------

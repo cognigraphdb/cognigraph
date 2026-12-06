@@ -206,12 +206,10 @@ pub(super) async fn hybrid_search(
 
     // RRF fusion
     let mut fused_scores: HashMap<String, (f64, Option<serde_json::Value>)> = HashMap::new();
-    let mut fresh_ids = std::collections::HashSet::new();
 
     for (rank, item) in bm25_results.iter().enumerate() {
         let id = item["_id"].as_str().unwrap_or_default().to_string();
         if !id.is_empty() {
-            fresh_ids.insert(id.clone());
             let rrf = req.bm25_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused_scores.entry(id).or_insert((0.0, None));
             entry.0 += rrf;
@@ -223,7 +221,6 @@ pub(super) async fn hybrid_search(
     // `_id`, so both legs of one document fuse into one row.
     for (rank, hit) in vec_results.iter().enumerate() {
         if let (Some(doc_id), document) = super::resolve_hit(&*state.backend, &hit.document).await {
-            fresh_ids.insert(doc_id.clone());
             let rrf = req.vector_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused_scores.entry(doc_id).or_insert((0.0, None));
             entry.0 += rrf;
@@ -239,29 +236,11 @@ pub(super) async fn hybrid_search(
     // parent (never the synthetic Q&A row) is what surfaces.
     for (rank, hit) in side_view_results.iter().enumerate() {
         if let Some(doc_id) = hit.document.get("document_id").and_then(|v| v.as_str()) {
-            fresh_ids.insert(doc_id.to_string());
             let rrf = req.side_view_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused_scores
                 .entry(doc_id.to_string())
                 .or_insert((0.0, None));
             entry.0 += rrf;
-        }
-    }
-
-    // A weak cache hit is advisory, never an answer by itself. Add it as a
-    // decayed RRF leg so fresh BM25/vector evidence remains primary.
-    if let Some((cache_hit, weight)) = &assisted_cache
-        && *weight > 0.0
-    {
-        for (rank, hit) in cache_hit.results.iter().enumerate() {
-            if let Some(doc_id) = super::row_doc_id(&hit.document) {
-                let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
-                let rrf = (weight * rank_decay) / (req.rrf_k + rank as f64 + 1.0);
-                let entry = fused_scores
-                    .entry(doc_id.to_string())
-                    .or_insert((0.0, None));
-                entry.0 += rrf;
-            }
         }
     }
 
@@ -274,27 +253,31 @@ pub(super) async fn hybrid_search(
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.0.cmp(&b.0))
     });
-    let mut results = Vec::with_capacity(req.limit.min(ranked.len()));
-    for (doc_id, (score, cached_doc)) in &ranked {
-        let document = if cached_doc.is_some() {
-            cached_doc.clone()
-        } else if let Some((coll, key)) = doc_id.split_once('/') {
-            state.backend.get_document(coll, key).await.ok().flatten()
-        } else {
-            None
+    ranked.truncate(req.limit);
+    let mut results = Vec::with_capacity(ranked.len());
+    for (doc_id, (score, cached_doc)) in ranked {
+        let document = match cached_doc {
+            Some(document) => Some(document),
+            None => match doc_id.split_once('/') {
+                Some((coll, key)) => state.backend.get_document(coll, key).await.ok().flatten(),
+                None => None,
+            },
         };
-        if !fresh_ids.contains(doc_id) && document.is_none() {
-            continue;
-        }
-
         results.push(serde_json::json!({
             "document_id": doc_id,
             "score": score,
             "document": document,
         }));
-        if results.len() == req.limit {
-            break;
-        }
+    }
+
+    // A weak cache hit is advisory, never an answer by itself: it only
+    // reorders the rows the fresh legs returned, and `score` stays their
+    // fused value (see `reorder_by_cache`).
+    if let Some((cache_hit, weight)) = assisted_cache.as_ref().filter(|(_, weight)| *weight > 0.0) {
+        results =
+            super::reorder_by_cache(results, &cache_hit.results, *weight, req.rrf_k, |_, row| {
+                row["score"].as_f64().unwrap_or(0.0)
+            });
     }
 
     if !req.include_embedding {
@@ -341,6 +324,10 @@ mod text_leg_tests;
 #[cfg(test)]
 #[path = "hybrid_tie_tests.rs"]
 mod tie_tests;
+
+#[cfg(test)]
+#[path = "hybrid_assist_tests.rs"]
+mod assist_tests;
 
 #[cfg(test)]
 mod tests {

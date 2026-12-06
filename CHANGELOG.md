@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.117 - 2026-12-06
+
+- With the result cache on, a weakly similar cached answer no longer adds documents to hybrid or graph-augmented search results. Before, a query similar to an earlier one could return documents only the earlier query had found, and stored them as its own answer, so they could pass to the next similar query. Now the cached answer only reorders the documents the fresh search found within `limit`, as semantic search already did. Graph-augmented `score` keeps its cosine or path score on an assisted answer instead of becoming a rank value; on both routes the value results are sorted by is in `fused_score`.
+
 ## v2.7.116 - 2026-12-06
 
 - Hybrid search and cache-assisted graph-augmented search order results with equal scores by document id. Before, the order of such results changed from one identical request to the next, and when the tie fell on the `limit` boundary, identical requests returned different documents. Equal fused scores are common in hybrid search: with equal weights, a document found only by text and one found only by vector at the same rank score exactly the same. Semantic search and fresh graph-augmented search already ordered ties this way.
