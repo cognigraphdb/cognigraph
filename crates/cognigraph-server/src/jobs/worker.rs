@@ -1,6 +1,7 @@
 //! Worker.
 
 use super::*;
+use crate::provider_failure::{completion_step_failure, embedding_failure};
 
 impl JobManager {
     pub(super) async fn run_job(
@@ -379,7 +380,7 @@ impl JobManager {
                         let pairs = generate_sideviews(&*sideviews_completion, text, count)
                             .await
                             .map_err(|error| {
-                                crate::provider_failure::completion_step_failure(
+                                completion_step_failure(
                                     &format!("side-view generation for `{parent}`"),
                                     &error,
                                 )
@@ -389,11 +390,12 @@ impl JobManager {
                             let questions: Vec<&str> =
                                 pairs.iter().map(|pair| pair.question.as_str()).collect();
                             let context = format!("embedding side-views for `{parent}`");
-                            let embeddings = embedder.embed(&questions).await.map_err(|error| {
-                                crate::provider_failure::embedding_failure(&context, &error)
-                            })?;
+                            let embeddings = embedder
+                                .embed(&questions)
+                                .await
+                                .map_err(|error| embedding_failure(&context, &error))?;
                             if embeddings.len() != pairs.len() {
-                                return Err(crate::provider_failure::embedding_failure(
+                                return Err(embedding_failure(
                                     &context,
                                     &anyhow::anyhow!(
                                         "the provider returned {} vectors for {} questions",
@@ -558,10 +560,7 @@ impl JobManager {
                         )
                         .await
                         .map_err(|error| {
-                            crate::provider_failure::completion_step_failure(
-                                &format!("drafting document {index}"),
-                                &error,
-                            )
+                            completion_step_failure(&format!("drafting document {index}"), &error)
                         })?;
                         sampled_chunks = sampled_chunks.saturating_add(report.sampled_chunks);
                         cognigraph_construct::merge_drafted(&mut space, report.space, &mut skips);
