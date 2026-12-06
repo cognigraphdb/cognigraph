@@ -51,7 +51,6 @@ mimalloc = { version = "0.1.52", default-features = false }
 [dev-dependencies]
 tempfile = "3"
 cognigraph-governance = { path = "../cognigraph-governance", features = ["pass-counters"] }
-serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
 reqwest = { workspace = true }
 
 [build-dependencies]

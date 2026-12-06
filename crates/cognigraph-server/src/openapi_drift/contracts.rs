@@ -10,7 +10,9 @@ use crate::{jobs, routes, state::AppState};
 
 fn spec() -> &'static Value {
     static SPEC: OnceLock<Value> = OnceLock::new();
-    SPEC.get_or_init(|| serde_saphyr::from_str(super::SPEC).expect("OpenAPI must be valid YAML"))
+    // The build script parses openapi.yaml and embeds the edition's
+    // specification as JSON.
+    SPEC.get_or_init(|| serde_json::from_str(super::SPEC).expect("embedded OpenAPI must be JSON"))
 }
 fn schema(name: &str) -> &'static Value {
     &spec()["components"]["schemas"][name]

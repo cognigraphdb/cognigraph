@@ -17,6 +17,12 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+// The governance crate is a dev-dependency only to switch on its pass
+// counters for the Enterprise tests. A Community test build links it without
+// otherwise using it; naming it here keeps Cargo's unused-dependency check
+// meaningful for every other dependency.
+use cognigraph_governance as _;
+
 async fn setup() -> (AppState, User, User) {
     let raw = Arc::new(NativeBackend::new());
     let auth = AuthProvider::new(raw.clone()).await.unwrap();
