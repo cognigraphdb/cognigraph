@@ -33,6 +33,9 @@ fn nothing_set_gives_the_documented_defaults() {
     assert_eq!(config.jwt_ttl_secs, 3600);
     assert_eq!(config.token_ttl_secs, 0);
     assert_eq!(config.request_timeout_secs, 30);
+    assert_eq!(config.header_read_timeout_secs, 30);
+    assert_eq!(config.max_connections, 4096);
+    assert_eq!(config.shutdown_timeout_secs, 25);
     assert_eq!(config.rate_limit_per_minute, 0);
     assert_eq!(config.lua_instruction_limit, 0);
     assert_eq!(config.artifact_source, "disabled");
@@ -86,6 +89,11 @@ fn values_that_would_make_a_control_meaningless_are_refused() {
         // Every request would time out; every session would be expired.
         ("COGNIGRAPH_REQUEST_TIMEOUT_SECS", "0"),
         ("COGNIGRAPH_JWT_TTL_SECS", "0"),
+        // No request head could arrive; no connection could be accepted;
+        // shutdown would abandon every request at once.
+        ("COGNIGRAPH_HEADER_READ_TIMEOUT_SECS", "0"),
+        ("COGNIGRAPH_MAX_CONNECTIONS", "0"),
+        ("COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS", "0"),
         // There is no unlimited concurrency, so zero is not a way to ask.
         ("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES", "0"),
         ("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES", "many"),
@@ -128,6 +136,9 @@ fn accepted_spellings_are_read_as_written() {
         ("COGNIGRAPH_TOKEN_TTL_SECS", "7776000"),
         ("COGNIGRAPH_JWT_TTL_SECS", "1"),
         ("COGNIGRAPH_REQUEST_TIMEOUT_SECS", "1"),
+        ("COGNIGRAPH_HEADER_READ_TIMEOUT_SECS", "5"),
+        ("COGNIGRAPH_MAX_CONNECTIONS", "1"),
+        ("COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS", "120"),
         ("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", "4294967295"),
         ("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", "5000000"),
         ("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES", "3"),
@@ -147,6 +158,9 @@ fn accepted_spellings_are_read_as_written() {
     assert_eq!(config.token_ttl_secs, 7_776_000);
     assert_eq!(config.jwt_ttl_secs, 1);
     assert_eq!(config.request_timeout_secs, 1);
+    assert_eq!(config.header_read_timeout_secs, 5);
+    assert_eq!(config.max_connections, 1);
+    assert_eq!(config.shutdown_timeout_secs, 120);
     assert_eq!(config.rate_limit_per_minute, u32::MAX);
     assert_eq!(config.lua_instruction_limit, 5_000_000);
     assert_eq!(config.cgql_max_concurrent_queries, 3);

@@ -138,6 +138,13 @@ pub struct Config {
     pub rate_limit_per_minute: u32,
     /// Whole-request timeout in seconds.
     pub request_timeout_secs: u64,
+    /// Seconds a connection has to deliver a complete request head (its
+    /// first, and on HTTP/1 each later one) before it is closed.
+    pub header_read_timeout_secs: u64,
+    /// Open client connections at most; further clients wait to be accepted.
+    pub max_connections: usize,
+    /// Seconds shutdown waits for in-flight requests and job checkpoints.
+    pub shutdown_timeout_secs: u64,
     pub log_format: LogFormat,
     /// Directory with the built console UI (ui/dist). When set, the
     /// server serves it with an SPA fallback: real files win, any other
@@ -309,6 +316,9 @@ impl Config {
             lua_instruction_limit: s.whole("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", 0, 0),
             rate_limit_per_minute: s.whole("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", 0, 0),
             request_timeout_secs,
+            header_read_timeout_secs: s.whole("COGNIGRAPH_HEADER_READ_TIMEOUT_SECS", 30, 1),
+            max_connections: s.whole("COGNIGRAPH_MAX_CONNECTIONS", 4096, 1),
+            shutdown_timeout_secs: s.whole("COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS", 25, 1),
             log_format: s.choice(
                 "COGNIGRAPH_LOG_FORMAT",
                 LogFormat::Text,

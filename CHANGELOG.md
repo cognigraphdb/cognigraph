@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.146 - 2026-12-06
+
+- The server closes a connection that does not send a complete request head within `COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` (default 30), including one that sends nothing; an idle kept-alive connection is closed after the same time. It holds at most `COGNIGRAPH_MAX_CONNECTIONS` (default 4096) connections at once. On SIGTERM it drains requests and checkpoints jobs at the same time and exits within `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` (default 25); before, shutdown waited for both in turn without a limit.
+
 ## v2.7.145 - 2026-12-06
 
 - A request whose handler panics now gets a 500 instead of a dropped connection, without affecting other requests on the same connection. It is counted in `/metrics` (with the 5xx responses and in the new `cognigraph_handler_panics_total`) and listed in the recent errors. A panic no longer leaves the tenant store registry, the rate limiter or the recent-errors log failing every later request until a restart.
