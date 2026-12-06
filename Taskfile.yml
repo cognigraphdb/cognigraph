@@ -96,7 +96,7 @@ tasks:
   dependencies:
     desc: Report dependencies with newer compatible releases; changes nothing
     cmds:
-      - python3 scripts/dependency_freshness.py
+      - bun scripts/dependency_freshness.ts
 
   docker:
     desc: Build both images, then check them, their startup and the Helm chart against them

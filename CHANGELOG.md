@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.121 - 2026-12-06
+
+- Contributor tooling: the dependency freshness gate (`task dependencies`) is now a Bun script. Its report and its rules for reviewed pins are unchanged.
+
 ## v2.7.120 - 2026-12-06
 
 - Contributor tooling: the server modularity check, the edition boundary check, the Native release qualification, the hook installer and the browser-suite runner are now Bun scripts (`bun scripts/<name>.ts`). The `task` commands that run them are unchanged.
