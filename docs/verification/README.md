@@ -9,7 +9,7 @@ stores. They need nothing outside this repository.
   `bun docs/verification/harnesses/native-runtime-http.ts --binary PATH --edition community --output NEW.json`.
 - [Subquery contract harness](harnesses/subquery-contract-http.py) executes the
   public CGQL corpus through the HTTP surface.
-- [ArangoDB dump import harness](harnesses/arangodump-import-http.py) reads
+- [ArangoDB dump import harness](harnesses/arangodump-import-http.ts) reads
   imported stores back through a real server in every persistent storage mode.
 - [Embedding recall benchmark](harnesses/embedding-recall-benchmark.py) and
   [side-view gap measurement](harnesses/sideview-gap-measurement.py) reproduce

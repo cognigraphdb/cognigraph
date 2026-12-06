@@ -7,9 +7,13 @@ import { join } from "node:path";
 import {
   cli,
   embeddings,
+  equalJson,
   filteredEnv,
   http,
+  httpExact,
   login,
+  parseExact,
+  quote,
   rejectedStart,
   statusOf,
   strictEnv,
@@ -271,6 +275,126 @@ describe("refusals", () => {
         "enterprise_feature_required",
       );
       expect(existsSync(join(dir, "fake-server"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("exact JSON", () => {
+  test("integers past 2^53 keep every digit; other numbers stay numbers", () => {
+    const parsed = parseExact(
+      '{"big":9007199254740993,"safe":7,"float":1.5,"huge":1e300,"neg":-9007199254740993}',
+    );
+    expect(parsed.big).toBe(9007199254740993n);
+    expect(parsed.neg).toBe(-9007199254740993n);
+    expect(parsed.safe).toBe(7);
+    expect(parsed.float).toBe(1.5);
+    expect(parsed.huge).toBe(1e300);
+  });
+
+  test("equality is exact, ignores key order and compares integers with floats by value", () => {
+    expect(equalJson(parseExact('{"a":1,"b":[1,2]}'), parseExact('{"b":[1,2],"a":1}'))).toBe(true);
+    expect(equalJson(parseExact("9007199254740993"), parseExact("9007199254740992"))).toBe(false);
+    expect(equalJson(parseExact("9007199254740993"), 9007199254740992)).toBe(false);
+    expect(equalJson(parseExact("9007199254740992"), 9007199254740992)).toBe(true);
+    expect(equalJson(parseExact("5"), parseExact("5.0"))).toBe(true);
+    expect(equalJson([1, 2], [2, 1])).toBe(false);
+    expect(equalJson([1], [1, 2])).toBe(false);
+    expect(equalJson({ a: undefined }, { b: undefined })).toBe(false);
+    expect(equalJson({ a: 1 }, { a: 1, b: 2 })).toBe(false);
+    expect(equalJson({ a: null }, {})).toBe(false);
+    expect(equalJson([1], { 0: 1 })).toBe(false);
+    expect(equalJson("1", 1)).toBe(false);
+    expect(equalJson(true, 1)).toBe(false);
+  });
+
+  test("an exact read keeps the server's digits", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        new Response('{"big":9007199254740993}', {
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+    try {
+      const body = await httpExact(`http://127.0.0.1:${server.port}`, "/x");
+      expect(body.big).toBe(9007199254740993n);
+      await expect(
+        httpExact(`http://127.0.0.1:${server.port}`, "/x", undefined, undefined, undefined, 404),
+      ).rejects.toThrow("answered 200");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("keys are quoted as path segments, every reserved character encoded", () => {
+    expect(quote("c@3")).toBe("c%403");
+    expect(quote("a/b c")).toBe("a%2Fb%20c");
+    expect(quote("x(y)!*'~._-")).toBe("x%28y%29%21%2A%27~._-");
+  });
+});
+
+describe("withServer options", () => {
+  test("replacement defaults are used instead of the built-in ones", async () => {
+    const dir = folder();
+    try {
+      const binary = fake(dir, SERVES);
+      const seen = await withServer(
+        binary,
+        dir,
+        { EXTRA: "1" },
+        { PATH: process.env.PATH ?? "" },
+        async (base) => (await http(base, "/env")) as Record<string, string>,
+        { defaults: { COGNIGRAPH_EMBEDDING_PROVIDER: "none" } },
+      );
+      expect(seen.COGNIGRAPH_EMBEDDING_PROVIDER).toBe("none");
+      expect(seen.COGNIGRAPH_CGQL_MUTATIONS_ENABLED).toBeUndefined();
+      expect(seen.COGNIGRAPH_HOST).toBe("127.0.0.1");
+      expect(seen.COGNIGRAPH_PORT).toMatch(/^\d+$/);
+      expect(seen.EXTRA).toBe("1");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a crash stop fails when the server was gone before the kill", async () => {
+    const dir = folder();
+    try {
+      const binary = fake(
+        dir,
+        SERVES.replace(
+          'if (url.pathname === "/env")',
+          'if (url.pathname === "/quit") setTimeout(() => process.exit(0), 10);\n    if (url.pathname === "/env")',
+        ),
+      );
+      await expect(
+        withServer(
+          binary,
+          dir,
+          {},
+          { PATH: process.env.PATH ?? "" },
+          async (base) => {
+            await fetch(`${base}/quit`);
+            await Bun.sleep(300);
+          },
+          { crash: true },
+        ),
+      ).rejects.toThrow("was not killed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a crash stop kills the server and expects it to die by the signal", async () => {
+    const dir = folder();
+    try {
+      // This server ignores SIGTERM, so only a kill can stop it.
+      const binary = fake(dir, SERVES.replace('process.on("SIGTERM"', 'process.on("SIGUSR2"'));
+      await withServer(binary, dir, {}, { PATH: process.env.PATH ?? "" }, async () => "done", {
+        crash: true,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

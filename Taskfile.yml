@@ -122,7 +122,7 @@ tasks:
   platform-smoke:
     desc: Build both editions and smoke the bare binaries on this platform
     cmds:
-      - python3 scripts/check-platform-smoke.py
+      - bun scripts/check-platform-smoke.ts
 
   images:preflight:
     desc: Check a publication candidate and that its version tags are unused
