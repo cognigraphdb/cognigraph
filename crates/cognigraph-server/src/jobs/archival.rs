@@ -117,7 +117,7 @@ impl JobManager {
                 if let Err(error) = self.upsert_catalog(tenant, &archived).await {
                     self.catalog_errors
                         .lock()
-                        .expect("job catalog health lock")
+                        .recover()
                         .insert(tenant.into(), error.to_string());
                     return Err(error);
                 }

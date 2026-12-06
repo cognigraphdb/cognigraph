@@ -8,8 +8,8 @@ impl JobManager {
             return;
         }
         let key = (tenant.clone(), id.clone());
-        let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
-        let mut scheduled = self.scheduled.lock().expect("job schedule lock");
+        let mut scheduler = self.scheduler.lock().recover();
+        let mut scheduled = self.scheduled.lock().recover();
         if !scheduled.insert(key) {
             return;
         }
@@ -44,7 +44,7 @@ impl JobManager {
     pub(super) async fn dispatch_loop(self: Arc<Self>) {
         loop {
             let work = {
-                let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
+                let mut scheduler = self.scheduler.lock().recover();
                 if self.shutting_down.load(Ordering::Acquire) {
                     scheduler.dispatcher_alive = false;
                     return;
@@ -76,11 +76,11 @@ impl JobManager {
             let tenant = work.tenant.clone();
             let id = work.id.clone();
             self.metrics.running.fetch_add(1, Ordering::Relaxed);
-            *self.running_tenant.lock().expect("running tenant lock") = Some(work.tenant.clone());
+            *self.running_tenant.lock().recover() = Some(work.tenant.clone());
             let execution =
                 tokio::spawn(async move { manager.execute_work(runtime, tenant, id).await }).await;
             self.metrics.running.fetch_sub(1, Ordering::Relaxed);
-            *self.running_tenant.lock().expect("running tenant lock") = None;
+            *self.running_tenant.lock().recover() = None;
             let outcome = match execution {
                 Ok(outcome) => outcome,
                 Err(error) => {
@@ -175,7 +175,7 @@ impl JobManager {
             }
         };
 
-        let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
+        let mut scheduler = self.scheduler.lock().recover();
         scheduler.running = None;
         if outcome == DispatchOutcome::Continue
             && !self.shutting_down.load(Ordering::Acquire)
@@ -189,7 +189,7 @@ impl JobManager {
         } else {
             self.scheduled
                 .lock()
-                .expect("job schedule lock")
+                .recover()
                 .remove(&(work.tenant.clone(), work.id.clone()));
         }
         if scheduler

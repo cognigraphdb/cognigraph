@@ -6,6 +6,7 @@
 //! and can then receive an attributed Admin decision. Immutable evidence and
 //! decisions are authority; the current target head is a repairable projection.
 
+use crate::panic_boundary::Recover;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

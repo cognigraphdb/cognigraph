@@ -195,3 +195,5 @@ mod evidence_read_time;
 mod non_canonical_artifacts;
 mod oracle_binding;
 mod verified_reads;
+
+mod poisoned_locks;

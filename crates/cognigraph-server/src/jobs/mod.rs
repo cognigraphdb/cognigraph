@@ -6,6 +6,7 @@
 //! collection). A job embeds its transition history so a state change and its
 //! audit event are one document replacement on every backend.
 
+use crate::panic_boundary::Recover;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

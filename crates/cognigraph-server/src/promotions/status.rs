@@ -149,12 +149,7 @@ impl PromotionManager {
         if let Some(error) = &integrity_error {
             self.record_error(tenant, error.clone());
         }
-        let health_error = self
-            .errors
-            .lock()
-            .expect("promotion health lock")
-            .get(tenant)
-            .cloned();
+        let health_error = self.errors.lock().recover().get(tenant).cloned();
         Ok(json!({
             "tenant": tenant,
             "tenant_incarnation": incarnation,

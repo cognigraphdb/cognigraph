@@ -6,22 +6,15 @@ impl JobManager {
     pub async fn pause_tenant(&self, tenant: &str) {
         {
             let _guard = self.transition_lock.lock().await;
-            self.paused_tenants
-                .lock()
-                .expect("paused tenants lock")
-                .insert(tenant.into());
+            self.paused_tenants.lock().recover().insert(tenant.into());
             self.park_scheduled_tenant(tenant);
         }
         loop {
-            let running = self
-                .running_tenant
-                .lock()
-                .expect("running tenant lock")
-                .clone();
+            let running = self.running_tenant.lock().recover().clone();
             let scheduled = self
                 .scheduled
                 .lock()
-                .expect("job schedule lock")
+                .recover()
                 .iter()
                 .any(|(scheduled_tenant, _)| scheduled_tenant == tenant);
             if running.as_deref() != Some(tenant) && !scheduled {
@@ -32,10 +25,7 @@ impl JobManager {
     }
 
     pub fn resume_tenant(&self, tenant: &str) {
-        self.paused_tenants
-            .lock()
-            .expect("paused tenants lock")
-            .remove(tenant);
+        self.paused_tenants.lock().recover().remove(tenant);
     }
 
     /// Drop process-local queue accounting after a tenant store has been
@@ -46,32 +36,20 @@ impl JobManager {
         self.park_scheduled_tenant(tenant);
         self.active_jobs
             .lock()
-            .expect("active jobs lock")
+            .recover()
             .retain(|(active_tenant, _, _)| active_tenant != tenant);
-        self.collection_errors
-            .lock()
-            .expect("job collection health lock")
-            .remove(tenant);
-        self.data_errors
-            .lock()
-            .expect("job data health lock")
-            .remove(tenant);
-        self.catalog_errors
-            .lock()
-            .expect("job catalog health lock")
-            .remove(tenant);
-        self.last_reconciliation
-            .lock()
-            .expect("job reconciliation lock")
-            .remove(tenant);
+        self.collection_errors.lock().recover().remove(tenant);
+        self.data_errors.lock().recover().remove(tenant);
+        self.catalog_errors.lock().recover().remove(tenant);
+        self.last_reconciliation.lock().recover().remove(tenant);
     }
 
     pub async fn shutdown(&self) {
         self.begin_shutdown();
         loop {
             let drained = {
-                let scheduler = self.scheduler.lock().expect("job scheduler lock");
-                self.scheduled.lock().expect("job schedule lock").is_empty()
+                let scheduler = self.scheduler.lock().recover();
+                self.scheduled.lock().recover().is_empty()
                     && scheduler.running.is_none()
                     && !scheduler.dispatcher_alive
             };
@@ -84,7 +62,7 @@ impl JobManager {
 
     pub fn begin_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
-        let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
+        let mut scheduler = self.scheduler.lock().recover();
         let queued = scheduler
             .by_tenant
             .values()
@@ -95,7 +73,7 @@ impl JobManager {
         scheduler.rotation.clear();
         let running = scheduler.running.clone();
         drop(scheduler);
-        let mut scheduled = self.scheduled.lock().expect("job schedule lock");
+        let mut scheduled = self.scheduled.lock().recover();
         for key in queued {
             if running.as_ref() != Some(&key) {
                 scheduled.remove(&key);
@@ -114,17 +92,11 @@ impl JobManager {
     ) -> Result<bool, CogniGraphError> {
         self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock().await;
-        self.paused_tenants
-            .lock()
-            .expect("paused tenants lock")
-            .insert(tenant.into());
+        self.paused_tenants.lock().recover().insert(tenant.into());
         let jobs = match self.list_raw(tenant).await {
             Ok(jobs) => jobs,
             Err(error) => {
-                self.paused_tenants
-                    .lock()
-                    .expect("paused tenants lock")
-                    .remove(tenant);
+                self.paused_tenants.lock().recover().remove(tenant);
                 return Err(error);
             }
         };
@@ -132,10 +104,7 @@ impl JobManager {
             job.tenant == tenant && job.tenant_incarnation == incarnation && !job.status.terminal()
         });
         if active {
-            self.paused_tenants
-                .lock()
-                .expect("paused tenants lock")
-                .remove(tenant);
+            self.paused_tenants.lock().recover().remove(tenant);
         }
         Ok(!active)
     }

@@ -36,16 +36,12 @@ impl JobManager {
     ) -> Result<usize, CogniGraphError> {
         self.ensure_repository(&tenant).await?;
         let _guard = self.transition_lock.lock().await;
-        let worker_active = self
-            .running_tenant
-            .lock()
-            .expect("running tenant lock")
-            .as_deref()
+        let worker_active = self.running_tenant.lock().recover().as_deref()
             == Some(tenant.as_str())
             || self
                 .scheduled
                 .lock()
-                .expect("job schedule lock")
+                .recover()
                 .iter()
                 .any(|(scheduled_tenant, _)| scheduled_tenant == &tenant);
         if worker_active {
@@ -106,26 +102,20 @@ impl JobManager {
             }
         }
         {
-            let mut active_jobs = self.active_jobs.lock().expect("active jobs lock");
+            let mut active_jobs = self.active_jobs.lock().recover();
             active_jobs.retain(|(active_tenant, active_incarnation, _)| {
                 active_tenant != &tenant || active_incarnation != &incarnation
             });
             active_jobs.extend(active);
         }
         if resume {
-            self.paused_tenants
-                .lock()
-                .expect("paused tenants lock")
-                .remove(&tenant);
+            self.paused_tenants.lock().recover().remove(&tenant);
         }
         ready.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         for (_, id) in ready {
             self.enqueue(&state, tenant.clone(), id);
         }
-        self.data_errors
-            .lock()
-            .expect("job data health lock")
-            .remove(&tenant);
+        self.data_errors.lock().recover().remove(&tenant);
         Ok(recovered)
     }
 }

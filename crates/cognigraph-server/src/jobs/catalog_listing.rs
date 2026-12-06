@@ -54,7 +54,7 @@ impl JobManager {
         {
             self.data_errors
                 .lock()
-                .expect("job data health lock")
+                .recover()
                 .insert(tenant.into(), error.to_string());
         }
     }
@@ -62,7 +62,7 @@ impl JobManager {
     pub(super) fn mark_catalog_error(&self, tenant: &str, error: String) {
         self.catalog_errors
             .lock()
-            .expect("job catalog health lock")
+            .recover()
             .insert(tenant.into(), error);
     }
 }

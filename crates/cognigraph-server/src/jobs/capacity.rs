@@ -4,10 +4,7 @@ use super::*;
 
 impl JobManager {
     pub(crate) fn tenant_paused(&self, tenant: &str) -> bool {
-        self.paused_tenants
-            .lock()
-            .expect("paused tenants lock")
-            .contains(tenant)
+        self.paused_tenants.lock().recover().contains(tenant)
     }
 
     pub(super) async fn tenant_active_limit(
@@ -44,7 +41,7 @@ impl JobManager {
         incarnation: &str,
         tenant_limit: usize,
     ) -> Result<(), CogniGraphError> {
-        let active = self.active_jobs.lock().expect("active jobs lock");
+        let active = self.active_jobs.lock().recover();
         self.check_capacity_locked(&active, tenant, incarnation, tenant_limit)
     }
 
@@ -88,7 +85,7 @@ impl JobManager {
         id: &str,
         tenant_limit: usize,
     ) -> Result<(), CogniGraphError> {
-        let mut active = self.active_jobs.lock().expect("active jobs lock");
+        let mut active = self.active_jobs.lock().recover();
         let key = (tenant.to_string(), incarnation.to_string(), id.to_string());
         if active.contains(&key) {
             return Ok(());
@@ -99,7 +96,7 @@ impl JobManager {
     }
 
     pub(super) fn release_active(&self, tenant: &str, incarnation: &str, id: &str) {
-        self.active_jobs.lock().expect("active jobs lock").remove(&(
+        self.active_jobs.lock().recover().remove(&(
             tenant.to_string(),
             incarnation.to_string(),
             id.to_string(),

@@ -20,16 +20,13 @@ impl JobManager {
             .await;
         match result {
             Ok(()) => {
-                self.collection_errors
-                    .lock()
-                    .expect("job collection health lock")
-                    .remove(tenant);
+                self.collection_errors.lock().recover().remove(tenant);
                 Ok(())
             }
             Err(error) => {
                 self.collection_errors
                     .lock()
-                    .expect("job collection health lock")
+                    .recover()
                     .insert(tenant.into(), error.to_string());
                 Err(error)
             }
@@ -138,7 +135,7 @@ impl JobManager {
             tracing::warn!(tenant, job_id = job.id, %error, "job catalog update deferred");
             self.catalog_errors
                 .lock()
-                .expect("job catalog health lock")
+                .recover()
                 .insert(tenant.into(), error.to_string());
         }
     }

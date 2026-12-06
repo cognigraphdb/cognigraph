@@ -7,18 +7,17 @@ impl JobManager {
     /// `statuses` (`usize::MAX`: until stopped).
     #[cfg(test)]
     pub(super) fn fail_job_record_writes(&self, statuses: &[JobStatus], count: usize) {
-        *self.injected_write_faults.lock().expect("write fault lock") =
-            Some((statuses.to_vec(), count));
+        *self.injected_write_faults.lock().recover() = Some((statuses.to_vec(), count));
     }
 
     #[cfg(test)]
     pub(super) fn stop_failing_job_record_writes(&self) {
-        *self.injected_write_faults.lock().expect("write fault lock") = None;
+        *self.injected_write_faults.lock().recover() = None;
     }
 
     #[cfg(test)]
     pub(super) fn take_injected_write_fault(&self, status: JobStatus) -> bool {
-        let mut faults = self.injected_write_faults.lock().expect("write fault lock");
+        let mut faults = self.injected_write_faults.lock().recover();
         match faults.as_mut() {
             Some((statuses, remaining)) if *remaining > 0 && statuses.contains(&status) => {
                 if *remaining != usize::MAX {
