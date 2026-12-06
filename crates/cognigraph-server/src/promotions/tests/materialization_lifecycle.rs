@@ -297,12 +297,21 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         INCARNATION,
                         promoter.actor.clone(),
                         build_a_key,
-                        build_a_request,
+                        build_a_request.clone(),
                     )
                     .await
                     .unwrap();
                 assert!(generation_a_replay.replayed);
                 assert_eq!(generation_a_replay.record, generation_a);
+                assert_rebuilds_under_new_keys_replay(
+                    &manager,
+                    state.artifact_cas.as_deref().unwrap(),
+                    &build_a_request,
+                    &generation_a,
+                    &promoter.actor,
+                    &alternate_promoter.actor,
+                )
+                .await;
 
                 for (collection, kind) in [
                     ("entities", CollectionType::Document),
