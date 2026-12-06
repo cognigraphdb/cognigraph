@@ -45,10 +45,50 @@ lines below the error would otherwise be skipped without notice. The search
 stops, finding nothing, at a directory the server is not allowed to look
 into, such as the container image's `/home/nonroot`.
 
-Not checked yet: a variable whose name is misspelt, or that has no effect in
-the mode the server runs in, is ignored.
 After changing settings, confirm the control from outside, for example that
 an unauthenticated request answers 401.
+
+### Names and settings that cannot take effect
+
+A `COGNIGRAPH_*` variable that no CogniGraph program reads also stops the
+start, with the nearest name that exists:
+`COGNIGRAPH_AUTH_ENABLE is not read by any CogniGraph program, so it has no
+effect; did you mean COGNIGRAPH_AUTH_ENABLED?`. The prefix is compared in any
+letter case, so `cognigraph_auth_enabled` is refused too. Names that other
+CogniGraph programs read are accepted, because they may share the server's
+environment: the CLI's `COGNIGRAPH_URL`, `COGNIGRAPH_TOKEN` and
+`COGNIGRAPH_PASSWORD`, the image's `COGNIGRAPH_CONTAINER_INIT`, the build and
+release tooling's names, the test harnesses' names and the console
+development server's `COGNIGRAPH_UI_DEV_*`. Variables without the prefix,
+such as `OPENAI_API_KEY` or `RUST_LOG`, are not checked.
+
+A setting that cannot take effect with the rest of the configuration stops
+the start the same way:
+
+| Setting | Refused when |
+|---|---|
+| `COGNIGRAPH_STORAGE_MODE`, `COGNIGRAPH_VECTOR_MODE`, `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES` | Neither `COGNIGRAPH_NATIVE_PATH` nor `COGNIGRAPH_DATA_DIR` is set: the store is in memory |
+| `COGNIGRAPH_CACHE_BYTES` | `COGNIGRAPH_STORAGE_MODE` is not `paged`: only paged storage keeps a document cache |
+| `COGNIGRAPH_QUERY_CACHE_PATH` | `COGNIGRAPH_QUERY_CACHE_BACKEND` is `memory` |
+| `COGNIGRAPH_JWT_TTL_SECS` | `COGNIGRAPH_JWT_SECRET` is not set: no sessions are issued |
+| `COGNIGRAPH_NATIVE_PATH` | Enterprise, together with `COGNIGRAPH_DATA_DIR`. The container image sets `COGNIGRAPH_NATIVE_PATH`; clear it with an empty value (`-e COGNIGRAPH_NATIVE_PATH=`) when you set a data directory |
+| `COGNIGRAPH_QUERY_CACHE_BACKEND=persistent` | Enterprise, with `COGNIGRAPH_DATA_DIR`: each tenant's query cache is kept in memory |
+| `COGNIGRAPH_MAX_OPEN_TENANT_STORES`, `COGNIGRAPH_TENANT_STORE_IDLE_SECS` | Enterprise, without `COGNIGRAPH_DATA_DIR` |
+| The job settings, `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT`, the tenant store settings, the two artifact byte limits, and the completion, side-view and judge settings | Community: `enterprise_feature_required`, nothing in the build reads them |
+
+An empty value counts as unset here as everywhere, so an optional variable
+written as `${NAME:-}` in a compose file is not refused.
+
+These are accepted although they change nothing in the mode shown; they are
+still checked, so a feature is switched by its one on/off setting without
+its tuning being removed or rewritten:
+
+| Setting | Accepted while | Why |
+|---|---|---|
+| The other `COGNIGRAPH_QUERY_CACHE_*` settings | `COGNIGRAPH_QUERY_CACHE_ENABLED=false` | The cache is switched on and off with that setting alone |
+| `COGNIGRAPH_JWT_SECRET`, `COGNIGRAPH_TOKEN_TTL_SECS` | `COGNIGRAPH_AUTH_ENABLED=false` | Authentication is switched with that setting alone; the bootstrap passwords are refused without it, because they would create accounts |
+| `COGNIGRAPH_EMBEDDING_MODEL` | `COGNIGRAPH_EMBEDDING_PROVIDER=none` | Embeddings are switched with the provider alone |
+| `COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES` | Enterprise, `COGNIGRAPH_ARTIFACT_SOURCE=disabled` | Artifact consumption is switched with the source alone; the custody limit applies in either mode |
 
 ## Configuration reference
 
@@ -58,12 +98,12 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_NATIVE_PATH` | unset | redb file; unset = in-memory (no durability) |
 | `COGNIGRAPH_VECTOR_MODE` | `embedded` | `embedded` or `sidecar`. `sidecar` = int8 mmap vectors, ~7x less RAM |
 | `COGNIGRAPH_STORAGE_MODE` | `resident` | `resident` or `paged`. `paged` = keys+LRU in RAM (requires sidecar) |
-| `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged-mode document cache budget in bytes of document JSON; least recently used documents are evicted first, a document larger than the budget is not cached, `0` disables the cache. In multi-tenant mode the budget is for the whole process: each open tenant store gets `COGNIGRAPH_CACHE_BYTES / COGNIGRAPH_MAX_OPEN_TENANT_STORES` |
+| `COGNIGRAPH_CACHE_BYTES` | 256 MiB | Paged storage only. Paged-mode document cache budget in bytes of document JSON; least recently used documents are evicted first, a document larger than the budget is not cached, `0` disables the cache. In multi-tenant mode the budget is for the whole process: each open tenant store gets `COGNIGRAPH_CACHE_BYTES / COGNIGRAPH_MAX_OPEN_TENANT_STORES` |
 | `COGNIGRAPH_PAGE_CACHE_BYTES` | 1 GiB | redb page cache in bytes for a persistent store. In multi-tenant mode the budget is for the whole process, divided among open tenant stores like `COGNIGRAPH_CACHE_BYTES`; `0` leaves only redb's minimum |
 | `COGNIGRAPH_AUTH_ENABLED` | `false` | `true` or `false`. Bearer tokens + RBAC |
 | `COGNIGRAPH_ADMIN_PASSWORD` | unset | Bootstraps the `admin` user at startup and owns its password while set: a changed value is applied at the next start and ends the account's sessions; requires auth and `COGNIGRAPH_JWT_SECRET` |
 | `COGNIGRAPH_HOST_ADMIN_PASSWORD` | unset | Separately bootstraps the control-plane-only `host-admin` user and owns its password the same way; changing it and restarting is the host-level password reset; requires auth and `COGNIGRAPH_JWT_SECRET` |
-| `COGNIGRAPH_JWT_SECRET` / `COGNIGRAPH_JWT_TTL_SECS` | unset / 3600 | Enables `POST /api/auth/login` sessions |
+| `COGNIGRAPH_JWT_SECRET` / `COGNIGRAPH_JWT_TTL_SECS` | unset / 3600 | Enables `POST /api/auth/login` sessions; the lifetime is refused without the secret |
 | `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` | unset | M19-M26 trust anchor: canonical unpadded base64url encoding of exactly 32 Ed25519 root public-key bytes. Signed-governance mutations fail closed when absent or invalid; never configure a private key. |
 | `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT` | `false` | Enterprise. Lets `POST /api/admin/import` introduce unsigned M18 promotion evidence and decisions that the store does not hold. For a disaster restore of pre-M19 history only: with it on, a tenant Admin can import a promotion chain nobody signed. Switch it off after the restore |
 | `COGNIGRAPH_ARTIFACT_SOURCE` | `disabled` | M21-M23 evaluation and M26 generation source: `disabled` or `local-cas`. Context-v4/v5/v6 evaluation and M26 build are rejected while disabled. No mode dereferences a signed location or fetches over the network. |
@@ -84,7 +124,7 @@ an unauthenticated request answers 401.
 | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1073741824 (1 GiB) | Per-query cap on the estimated memory of what a query builds and keeps. 0 = unlimited |
 | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT` | 0 (use engine default) | Sandbox instruction cap; 0 keeps the 1,000,000-instruction engine default |
 | `COGNIGRAPH_QUERY_CACHE_ENABLED` | `false` | Semantic query cache (`COGNIGRAPH_QUERY_CACHE_*` tunables) |
-| `COGNIGRAPH_QUERY_CACHE_BACKEND` / `COGNIGRAPH_QUERY_CACHE_PATH` | `memory` / unset | `memory` or `persistent`. `persistent` requires the path, a redb file, and makes cached embeddings survive restarts (results stay in-memory) |
+| `COGNIGRAPH_QUERY_CACHE_BACKEND` / `COGNIGRAPH_QUERY_CACHE_PATH` | `memory` / unset | `memory` or `persistent`. `persistent` requires the path, a redb file, and makes cached embeddings survive restarts (results stay in-memory). The path is refused with `memory`, and `persistent` with `COGNIGRAPH_DATA_DIR` |
 | `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `none`, `openai`, `ollama` or `gemini`, with the provider's keys. An unknown name is refused; it used to disable semantic search with a warning. Measured 2026-09-23 on five languages, `gemini` with `gemini-embedding-2` retrieved best; with `openai` use `COGNIGRAPH_EMBEDDING_MODEL=text-embedding-3-large` ([benchmark](../research/benchmarks/embedding-recall-2026-09-23.md)). Every embedding and completion provider call is retried twice on 408, 429, a transient 5xx, a timeout or a refused connection, waiting for `Retry-After` when the provider sends one of at most 30 seconds (a longer one returns the error at once) and otherwise for a jittered backoff of 0.5 then 1 second |
 | `COGNIGRAPH_COMPLETION_PROVIDER` | inferred | `openai` or `gemini`; unset selects a nonblank OpenAI key first, then Gemini. No key and no explicit provider disables the optional lane. Invalid explicit settings fail startup. |
 | `COGNIGRAPH_COMPLETION_MODEL` | `gpt-5.6-luna` / `gemini-3.8-flash` | Main provider's model for directed construction, drafting, proposal, answer evaluation, and fallback review. Luna uses the selected `reasoning_effort: low` baseline wherever it is resolved; other OpenAI model overrides keep their provider defaults. |
@@ -94,7 +134,7 @@ an unauthenticated request answers 401.
 | `OPENAI_BASE_URL` / `GEMINI_BASE_URL` | `https://api.openai.com/v1` / `https://generativelanguage.googleapis.com/v1beta` | Completion endpoint base, including separate side-view lanes; absolute HTTP(S), without query/fragment. Both dedicated OpenAI judges share `OPENAI_BASE_URL`; whitespace/trailing slashes are normalized. |
 | `COGNIGRAPH_JUDGE_MODEL` | unset | Dedicated OpenAI review-judge model for `/api/construct/review`, independent of the main provider/model; uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`. Unset/blank falls back to completion. A nonempty model requires a nonempty OpenAI key; invalid selected judge configuration fails startup before storage opens |
 | `COGNIGRAPH_JUDGE_PARTNER_MODEL` | unset | Dedicated OpenAI agreement-lane (Lane A+) partner with the same key/base validation. Unset/blank = A+ degrades to queue; explicit model without a nonempty key fails startup. Review-policy qualification and exact pair matching remain required |
-| `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Takes precedence over `COGNIGRAPH_NATIVE_PATH`; configure only the intended storage root |
+| `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Refused together with `COGNIGRAPH_NATIVE_PATH`; with the container image, which sets that path, clear it with an empty value |
 | `COGNIGRAPH_MAX_OPEN_TENANT_STORES` | 64 | Enterprise, multi-tenant mode. Most tenant stores open at once, at least 1. A request for a tenant whose store is closed opens it, closing the least recently used store that no request is using; when every open store is in use the request answers 429 with `Retry-After`. Also divides `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` and `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` among the stores |
 | `COGNIGRAPH_TENANT_STORE_IDLE_SECS` | 300 | Enterprise, multi-tenant mode. A tenant store unused for this many seconds is closed and reopened on the next request; `0` keeps stores open until the cap needs the room |
 | `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |

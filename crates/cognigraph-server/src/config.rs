@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::Path;
 
@@ -158,7 +159,36 @@ impl Config {
     /// the default.
     pub fn from_env() -> Result<Self, InvalidSettings> {
         warn_legacy_env();
-        Self::from_settings(Settings::from_env())
+        let names: Vec<String> = std::env::vars_os()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        Self::load(&names, |name| std::env::var_os(name))
+    }
+
+    /// Read every setting through `lookup`, then refuse the names in
+    /// `names` that no CogniGraph program reads and the settings that
+    /// cannot take effect in the configured mode. One start reports all of
+    /// them.
+    pub(crate) fn load(
+        names: &[String],
+        lookup: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, InvalidSettings> {
+        let mut problems = names::unknown(names);
+        match Self::from_settings(Settings::new(&lookup)) {
+            Ok(config) => {
+                let set = |name: &str| lookup(name).is_some_and(|value| !value.is_empty());
+                problems.extend(config.inapplicable(&set));
+                if problems.is_empty() {
+                    Ok(config)
+                } else {
+                    Err(InvalidSettings(problems))
+                }
+            }
+            Err(InvalidSettings(errors)) => {
+                problems.extend(errors);
+                Err(InvalidSettings(problems))
+            }
+        }
     }
 
     pub(crate) fn from_settings(mut s: Settings<'_>) -> Result<Self, InvalidSettings> {
@@ -467,6 +497,16 @@ pub(crate) fn refuse(problems: &str) -> ! {
     }
     std::process::exit(EXIT_CONFIGURATION)
 }
+
+#[path = "config_applicable.rs"]
+mod applicable;
+
+#[path = "config_names.rs"]
+mod names;
+
+#[cfg(test)]
+#[path = "config_applicable_tests.rs"]
+mod applicable_tests;
 
 #[cfg(test)]
 #[path = "config_cgql_budget_tests.rs"]

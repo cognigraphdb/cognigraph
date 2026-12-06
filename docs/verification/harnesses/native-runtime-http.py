@@ -51,8 +51,10 @@ def verify(binary, edition, mode, directory, provider_url):
     if mode != "memory":
         storage, vector = mode.split("-")
         config.update(COGNIGRAPH_NATIVE_PATH=str(directory / "store.redb"),
-                      COGNIGRAPH_STORAGE_MODE=storage, COGNIGRAPH_VECTOR_MODE=vector,
-                      COGNIGRAPH_CACHE_BYTES="1024")
+                      COGNIGRAPH_STORAGE_MODE=storage, COGNIGRAPH_VECTOR_MODE=vector)
+        if storage == "paged":
+            # Only paged storage keeps a document cache; the server refuses it otherwise.
+            config.update(COGNIGRAPH_CACHE_BYTES="1024")
     events = []
 
     def expect(label, condition):

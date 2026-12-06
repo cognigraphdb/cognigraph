@@ -150,6 +150,13 @@ const rejected: object[] = [
   { server: { rateLimitPerMinute: -1 } },
   { server: { requestTimeoutSecs: "30s" } },
   { storage: { mode: "paged", vectorMode: "sidecar", cacheBytes: "256MiB" } },
+  // Settings the server refuses because they cannot take effect.
+  { storage: { cacheBytes: 268435456 } },
+  {
+    edition: "enterprise",
+    enterprise: { multiTenant: true },
+    server: { queryCache: { backend: "persistent" } },
+  },
   { server: { queryCache: { enabled: "false" } } },
   { auth: { ...auth, enabled: "True" } },
 ];
@@ -214,6 +221,16 @@ for (const [extra, expected] of [
     check(env[name] === "true" || env[name] === "false", `${name}=${env[name]}`);
   for (const [name, value] of Object.entries(expected))
     check(env[name] === value, `${name}=${env[name]}`);
+}
+// The image sets a single-store path, which the server refuses beside a data
+// directory, so the multi-tenant variant must clear it.
+{
+  const env = serverContainer(
+    render({ auth, edition: "enterprise", enterprise: { multiTenant: true } }),
+  ).env as EnvVar[];
+  const value = (name: string) => env.find((item) => item.name === name)?.value;
+  check(value("COGNIGRAPH_DATA_DIR") === "/data", "multi-tenant data directory");
+  check(value("COGNIGRAPH_NATIVE_PATH") === "", "multi-tenant must clear the image's store path");
 }
 console.log(
   `PASS: ${variants.length + 1} Helm variants, ${rejected.length} rejection cases, plain-digit and ` +

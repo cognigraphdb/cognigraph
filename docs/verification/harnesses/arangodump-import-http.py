@@ -52,8 +52,10 @@ def check(server, store, edition, mode, directory):
     oracle = expected()
     storage, vector = mode.split('-')
     config = {'COGNIGRAPH_NATIVE_PATH': str(store), 'COGNIGRAPH_STORAGE_MODE': storage,
-              'COGNIGRAPH_VECTOR_MODE': vector, 'COGNIGRAPH_CACHE_BYTES': '4096',
-              'COGNIGRAPH_EMBEDDING_PROVIDER': 'none'}
+              'COGNIGRAPH_VECTOR_MODE': vector, 'COGNIGRAPH_EMBEDDING_PROVIDER': 'none'}
+    if storage == 'paged':
+        # Only paged storage keeps a document cache; the server refuses it otherwise.
+        config['COGNIGRAPH_CACHE_BYTES'] = '4096'
     checks = 0
 
     def expect(condition, label):
