@@ -254,7 +254,7 @@ impl JobManager {
             ));
             self.data_errors
                 .lock()
-                .expect("job data health lock")
+                .recover()
                 .insert(tenant.into(), error.to_string());
             return Err(error);
         }

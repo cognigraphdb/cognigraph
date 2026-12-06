@@ -62,14 +62,14 @@ impl JobManager {
     pub(super) fn remember_stranded(&self, tenant: &str, id: &str, failure: Option<String>) {
         self.stranded
             .lock()
-            .expect("stranded jobs lock")
+            .recover()
             .insert((tenant.to_string(), id.to_string()), failure);
     }
 
     fn forget_stranded(&self, tenant: &str, id: &str) {
         self.stranded
             .lock()
-            .expect("stranded jobs lock")
+            .recover()
             .remove(&(tenant.to_string(), id.to_string()));
     }
 
@@ -77,7 +77,7 @@ impl JobManager {
     pub(super) fn stranded_count(&self, tenant: &str) -> usize {
         self.stranded
             .lock()
-            .expect("stranded jobs lock")
+            .recover()
             .keys()
             .filter(|(stranded_tenant, _)| stranded_tenant == tenant)
             .count()
@@ -100,7 +100,7 @@ impl JobManager {
         let held: HashSet<String> = self
             .scheduled
             .lock()
-            .expect("job schedule lock")
+            .recover()
             .iter()
             .filter(|(scheduled_tenant, _)| scheduled_tenant == tenant)
             .map(|(_, id)| id.clone())
@@ -108,7 +108,7 @@ impl JobManager {
         let remembered: HashMap<String, Option<String>> = self
             .stranded
             .lock()
-            .expect("stranded jobs lock")
+            .recover()
             .iter()
             .filter(|((stranded_tenant, _), _)| stranded_tenant == tenant)
             .map(|((_, id), failure)| (id.clone(), failure.clone()))
@@ -168,7 +168,7 @@ impl JobManager {
                     );
                     self.save_raw(tenant, &job).await?;
                     self.metrics.recovered.fetch_add(1, Ordering::Relaxed);
-                    self.active_jobs.lock().expect("active jobs lock").insert((
+                    self.active_jobs.lock().recover().insert((
                         tenant.to_string(),
                         incarnation.to_string(),
                         job.id.clone(),

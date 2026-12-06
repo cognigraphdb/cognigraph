@@ -58,10 +58,10 @@ impl PromotionManager {
     /// Fence the tenant's promotion mutations until recovery. Replaces any
     /// earlier entry, so a head-projection entry no longer clears on its own.
     pub(crate) fn record_error(&self, tenant: &str, error: String) {
-        let mut errors = self.errors.lock().expect("promotion health lock");
+        let mut errors = self.errors.lock().recover();
         self.head_projection_failures
             .lock()
-            .expect("promotion head failure lock")
+            .recover()
             .remove(tenant);
         errors.insert(tenant.into(), error);
     }
@@ -93,13 +93,13 @@ impl PromotionManager {
         head_key: String,
         message: String,
     ) {
-        let mut errors = self.errors.lock().expect("promotion health lock");
+        let mut errors = self.errors.lock().recover();
         if errors.contains_key(tenant) {
             return;
         }
         self.head_projection_failures
             .lock()
-            .expect("promotion head failure lock")
+            .recover()
             .insert(tenant.into(), head_key);
         errors.insert(tenant.into(), message);
     }
@@ -107,11 +107,8 @@ impl PromotionManager {
     /// Lift a fence set by `record_head_projection_failure` for `head_key`.
     /// Any other fence stays until recovery.
     pub(crate) fn clear_head_projection_failure(&self, tenant: &str, head_key: &str) {
-        let mut errors = self.errors.lock().expect("promotion health lock");
-        let mut heads = self
-            .head_projection_failures
-            .lock()
-            .expect("promotion head failure lock");
+        let mut errors = self.errors.lock().recover();
+        let mut heads = self.head_projection_failures.lock().recover();
         if heads.get(tenant).map(String::as_str) == Some(head_key) {
             heads.remove(tenant);
             errors.remove(tenant);
@@ -120,22 +117,16 @@ impl PromotionManager {
 
     /// Lift every fence on the tenant (recovery succeeded or it was retired).
     pub(crate) fn clear_latch(&self, tenant: &str) {
-        let mut errors = self.errors.lock().expect("promotion health lock");
+        let mut errors = self.errors.lock().recover();
         self.head_projection_failures
             .lock()
-            .expect("promotion head failure lock")
+            .recover()
             .remove(tenant);
         errors.remove(tenant);
     }
 
     pub(crate) fn ensure_mutations_healthy(&self, tenant: &str) -> Result<(), CogniGraphError> {
-        if let Some(error) = self
-            .errors
-            .lock()
-            .expect("promotion health lock")
-            .get(tenant)
-            .cloned()
-        {
+        if let Some(error) = self.errors.lock().recover().get(tenant).cloned() {
             return Err(CogniGraphError::ConnectionError(format!(
                 "promotion authority is degraded; new mutations are blocked until recovery succeeds: {error}"
             )));
@@ -144,12 +135,7 @@ impl PromotionManager {
     }
 
     pub(crate) fn ensure_tenant_active(&self, tenant: &str) -> Result<(), CogniGraphError> {
-        if self
-            .paused_tenants
-            .lock()
-            .expect("promotion tenant fence lock")
-            .contains(tenant)
-        {
+        if self.paused_tenants.lock().recover().contains(tenant) {
             return Err(CogniGraphError::Forbidden(format!(
                 "tenant `{tenant}` promotion operations are suspended"
             )));

@@ -134,10 +134,7 @@ impl PromotionManager {
 
     /// The configured trust root, as a verification's fingerprint input.
     pub(super) fn root_snapshot(&self) -> Option<cognigraph_governance::VerificationKey> {
-        self.governance_root
-            .read()
-            .expect("governance root lock")
-            .clone()
+        self.governance_root.read().recover().clone()
     }
 
     pub(super) fn validate_revocation_record(

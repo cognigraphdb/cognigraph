@@ -5,6 +5,7 @@
 //! mutations share `PromotionManager::transition_lock`, preserving the
 //! singleton/non-HA boundary used by M18 promotion decisions.
 
+use crate::panic_boundary::Recover;
 use std::collections::{BTreeMap, HashSet};
 
 use cognigraph_auth::{Role, User};

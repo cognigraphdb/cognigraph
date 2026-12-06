@@ -173,11 +173,11 @@ impl JobManager {
     }
 
     pub fn metrics_text(&self) -> String {
-        let scheduler = self.scheduler.lock().expect("job scheduler lock");
+        let scheduler = self.scheduler.lock().recover();
         let ready_tenants = scheduler.rotation.len();
-        let scheduled = self.scheduled.lock().expect("job schedule lock").len();
+        let scheduled = self.scheduled.lock().recover().len();
         drop(scheduler);
-        let active = self.active_jobs.lock().expect("active jobs lock").len();
+        let active = self.active_jobs.lock().recover().len();
         self.metrics.render(active, scheduled, ready_tenants)
     }
 
@@ -185,21 +185,21 @@ impl JobManager {
         let mut errors = self
             .collection_errors
             .lock()
-            .expect("job collection health lock")
+            .recover()
             .iter()
             .map(|(tenant, error)| format!("tenant `{tenant}` collection: {error}"))
             .collect::<Vec<_>>();
         errors.extend(
             self.data_errors
                 .lock()
-                .expect("job data health lock")
+                .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` data: {error}")),
         );
         errors.extend(
             self.catalog_errors
                 .lock()
-                .expect("job catalog health lock")
+                .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` catalog: {error}")),
         );

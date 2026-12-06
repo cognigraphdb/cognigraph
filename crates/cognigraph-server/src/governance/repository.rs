@@ -24,14 +24,14 @@ impl PromotionManager {
                 Ok::<VerificationKey, CogniGraphError>(key)
             })
             .transpose()?;
-        *self.governance_root.write().expect("governance root lock") = root;
+        *self.governance_root.write().recover() = root;
         Ok(())
     }
 
     pub fn governance_root_key_id(&self) -> Option<String> {
         self.governance_root
             .read()
-            .expect("governance root lock")
+            .recover()
             .as_ref()
             .map(|root| root.key_id.clone())
     }
@@ -39,7 +39,7 @@ impl PromotionManager {
     pub(crate) fn root_key(&self) -> Result<VerificationKey, CogniGraphError> {
         self.governance_root
         .read()
-        .expect("governance root lock")
+        .recover()
         .clone()
         .ok_or_else(|| {
             CogniGraphError::ConnectionError(

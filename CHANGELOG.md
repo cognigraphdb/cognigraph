@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.183 - 2026-12-07
+
+- Enterprise: a panic while a job, promotion or governance lock is held no
+  longer makes later requests that take that lock fail until a restart.
+
 ## v2.7.182 - 2026-12-07
 
 - Tests: the ticket tool's dated-record test no longer fails in the hours

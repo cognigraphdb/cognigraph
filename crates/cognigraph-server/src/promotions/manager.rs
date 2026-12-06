@@ -88,7 +88,7 @@ impl PromotionManager {
         let mut errors = self
             .errors
             .lock()
-            .expect("promotion health lock")
+            .recover()
             .iter()
             .map(|(tenant, error)| format!("tenant `{tenant}`: {error}"))
             .collect::<Vec<_>>();
@@ -109,17 +109,11 @@ impl PromotionManager {
     /// resume, including across store quarantine and same-name recreation.
     pub async fn pause_tenant(&self, tenant: &str) {
         let _guard = self.transition_lock.lock().await;
-        self.paused_tenants
-            .lock()
-            .expect("promotion tenant fence lock")
-            .insert(tenant.into());
+        self.paused_tenants.lock().recover().insert(tenant.into());
     }
 
     pub fn resume_tenant(&self, tenant: &str) {
-        self.paused_tenants
-            .lock()
-            .expect("promotion tenant fence lock")
-            .remove(tenant);
+        self.paused_tenants.lock().recover().remove(tenant);
     }
 
     pub fn metrics_text(&self) -> String {

@@ -299,14 +299,11 @@ impl JobManager {
         }
         self.metrics.reconciliations.fetch_add(1, Ordering::Relaxed);
         if result.next_cursor.is_none() && !dry_run {
-            self.catalog_errors
-                .lock()
-                .expect("job catalog health lock")
-                .remove(tenant);
+            self.catalog_errors.lock().recover().remove(tenant);
         }
         self.last_reconciliation
             .lock()
-            .expect("job reconciliation lock")
+            .recover()
             .insert(tenant.into(), result.clone());
         Ok(result)
     }

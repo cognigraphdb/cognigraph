@@ -8,10 +8,13 @@
 //! with the other responses and appears in the recent-errors log.
 //!
 //! A `std` lock held across a panic is poisoned, and `.expect()` on it
-//! would make every later request panic in turn. The shared locks of the
-//! request path take it with [`Recover::recover`] instead, which keeps the
-//! data: each of them guards a map whose operations leave it consistent
-//! when a panic interrupts the caller between them.
+//! would make every later request panic in turn. The server's `std` locks
+//! take it with [`Recover::recover`] instead, which keeps the data: the
+//! request path's maps, and the job, promotion, governance and neuron
+//! locks, whose sections are single collection operations or sequences
+//! with nothing that can panic between their steps (two locks taken one
+//! inside the other recover together, so one poisoned lock cannot poison
+//! the other).
 
 use std::any::Any;
 use std::future::Future;

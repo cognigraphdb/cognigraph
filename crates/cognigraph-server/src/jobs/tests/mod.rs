@@ -37,3 +37,5 @@ mod stranded;
 mod provider_failure;
 
 mod final_batch_cancel;
+
+mod poisoned_locks;
