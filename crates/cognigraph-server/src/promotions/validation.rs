@@ -27,9 +27,14 @@ pub(super) fn validate_path_segment(label: &str, value: &str) -> Result<(), Cogn
     Ok(())
 }
 pub(super) fn validate_text(label: &str, value: &str, max: usize) -> Result<(), CogniGraphError> {
-    if value.trim().is_empty() || value.len() > max || value.chars().any(char::is_control) {
+    // Canonicalisation signs the NFC spelling, so only that spelling is stored.
+    if value.trim().is_empty()
+        || value.len() > max
+        || value.chars().any(char::is_control)
+        || !is_nfc(value)
+    {
         return Err(validation(format!(
-            "{label} must be non-empty, control-free, and at most {max} bytes"
+            "{label} must be non-empty, NFC-normalized, control-free, and at most {max} bytes"
         )));
     }
     Ok(())

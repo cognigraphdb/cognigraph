@@ -94,6 +94,14 @@ M20 adds exact external artifact authority around that workflow:
    `cognigraph.artifact-attestation.v1` statement with the Artifact Attestor
    key. Locations must not contain userinfo, queries, fragments, whitespace,
    or credentials.
+
+   Every string in a signed statement must already be NFC: location
+   `uri`, `object_version`, `etag`, `last_modified` and `content_encoding`,
+   as well as identifiers, paths and the `reason` of key revocations,
+   policy approvals, promotion decisions, rollbacks and repair requests.
+   Signatures and digests cover the NFC spelling, so a decomposed spelling
+   is refused with 400 and is never taken as a replay of a stored
+   composed one.
 4. Submit the five immutable attestations and call
    `POST /api/governance/artifact-bindings/resolve` with their ids. The response
    is the exact five-slot set to freeze in `PromotionContext` schema version 3

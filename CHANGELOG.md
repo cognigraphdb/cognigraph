@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.158 - 2026-12-06
+
+- Enterprise: every string in a signed governance statement must already be
+  NFC. A decomposed spelling of a location, reason or other signed text is
+  refused with 400 instead of being stored in a form other than the one
+  signed.
+
 ## v2.7.157 - 2026-12-06
 
 - Enterprise: rebuilding an identical semantic repair generation under a new
