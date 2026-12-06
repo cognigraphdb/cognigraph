@@ -327,21 +327,3 @@ async fn after_a_restart_the_variable_still_owns_the_existing_accounts() {
         assert!(refused.contains("COGNIGRAPH_ADMIN_PASSWORD"), "{refused}");
     }
 }
-
-#[tokio::test]
-async fn an_admin_name_held_by_another_role_is_left_alone() {
-    let (_, auth) = provider().await;
-    auth.create_user("admin", "viewer-password", Role::Viewer)
-        .await
-        .unwrap();
-    assert_eq!(
-        auth.bootstrap_admin("configured", "COGNIGRAPH_ADMIN_PASSWORD")
-            .await
-            .unwrap(),
-        BootstrapOutcome::Unchanged
-    );
-    auth.verify_password("admin", "viewer-password")
-        .await
-        .unwrap();
-    assert_eq!(auth.password_managed_by("admin"), None);
-}

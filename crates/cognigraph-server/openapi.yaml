@@ -3921,6 +3921,9 @@ paths:
               properties:
                 username: { type: string }
                 password: { type: string }
+                tenant:
+                  type: string
+                  description: Tenant of the account. Usernames are unique per tenant; without it, the one account the password opens is used.
       responses:
         '200':
           description: JWT bearer token
