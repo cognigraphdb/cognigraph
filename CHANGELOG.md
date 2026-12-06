@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.157 - 2026-12-06
+
+- Enterprise: rebuilding an identical semantic repair generation under a new
+  Idempotency-Key, after a lost response or by a second Promoter, returns the
+  stored generation instead of a conflict.
+
 ## v2.7.156 - 2026-12-06
 
 - Neuron proposal finds evidence in its own space even when another space's

@@ -25,6 +25,11 @@ separate explicit graph generation and deployment chain:
    semantic facts and binds that impact to the complete entity/chunk/mention/
    fact occurrence projection. A stale head or any CAS, derivation, timeout, or
    capacity failure stores no partial generation and changes no graph rows.
+   The same key from the same Promoter replays the stored generation. A
+   rebuild of an identical generation under a new key, after a lost response
+   or by a second Promoter, also returns the stored generation as a replay
+   (it keeps the first build's author and key); a different projection or
+   impact under the same generation id is a conflict.
 4. Inspect the complete immutable generation, then have an active
    root-certified Promoter sign
    `cognigraph.semantic-repair-deployment-intent.v1` outside CogniGraph. The

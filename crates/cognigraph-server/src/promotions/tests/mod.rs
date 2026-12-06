@@ -142,6 +142,9 @@ use derivation_variant::*;
 mod materialization_fixtures;
 use materialization_fixtures::*;
 
+mod generation_rebuild;
+use generation_rebuild::*;
+
 mod stored_attestation;
 use stored_attestation::*;
 

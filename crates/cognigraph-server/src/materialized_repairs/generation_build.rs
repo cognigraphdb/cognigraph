@@ -219,7 +219,10 @@ impl PromotionManager {
         {
             self.validate_stored_semantic_repair_generation(&existing, tenant, incarnation)
                 .await?;
-            if existing == record {
+            // A rebuild under a new key (a retry after a lost response, or
+            // a second promoter) carries new per-request fields; the stored
+            // generation answers it when the content is the same.
+            if existing.same_generation_as(&record) {
                 self.record_m26_generation(true);
                 return Ok(MaterializationMutation {
                     record: existing,

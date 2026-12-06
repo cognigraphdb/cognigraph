@@ -40,6 +40,21 @@ pub struct SemanticRepairGenerationRecord {
     pub semantic_repair_generation_digest: String,
 }
 impl SemanticRepairGenerationRecord {
+    /// Whether `other` holds the same generation: every field but the
+    /// per-request ones (when, by whom, under which key and request) and the
+    /// seal over the whole record (its digest and canonical size), which
+    /// covers those.
+    pub(crate) fn same_generation_as(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        other.created_at_ms = self.created_at_ms;
+        other.created_by = self.created_by.clone();
+        other.idempotency_key_hash = self.idempotency_key_hash.clone();
+        other.request_digest = self.request_digest.clone();
+        other.canonical_record_bytes = self.canonical_record_bytes;
+        other.semantic_repair_generation_digest = self.semantic_repair_generation_digest.clone();
+        *self == other
+    }
+
     pub fn public_value(&self) -> Result<Value, CogniGraphError> {
         public_value(self)
     }
