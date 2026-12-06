@@ -1,5 +1,5 @@
 import { Button, Spin } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import type { CogniGraphApi } from "../api/client.ts";
 import { useAccess } from "../components/AccessBoundary.tsx";
@@ -11,6 +11,7 @@ import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
+import { keptSelection, selectedDocument } from "../lib/collection-selection.ts";
 import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
 import { documentCreateBody } from "../lib/document-create.ts";
 import type { DocumentEdit } from "../lib/document-edit.ts";
@@ -48,6 +49,12 @@ export function CollectionsScreen({
   // most `pageSize` documents, and the heading must not conflate the two.
   const [totalCount, setTotalCount] = useState<number>();
   const [selectedKey, setSelectedKey] = useState<string>();
+  // The read-back of the document just created: shown in the inspector even
+  // when the current search or page does not contain it. The ref lets the
+  // list and search effects keep that selection without reloading on it.
+  const [created, setCreated] = useState<GraphDocument>();
+  const createdKey = useRef<string | undefined>(undefined);
+  createdKey.current = created?._key;
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [search, setSearch] = useState(targetKey ?? "");
   const [category, setCategory] = useState("all");
@@ -69,6 +76,12 @@ export function CollectionsScreen({
   // result.
   const connected = connection !== "offline";
   const searchState = useCollectionSearch(api, collection, serverQuery, connection);
+  // A new search result selects its first hit unless the selection is among
+  // the hits or is the document just created.
+  const hits = searchState.result?.documents;
+  useEffect(() => {
+    if (hits) setSelectedKey((current) => keptSelection(current, hits, createdKey.current));
+  }, [hits]);
   const [loadedPage, setLoadedPage] = useState("");
   const [listError, setListError] = useState("");
   const [listRevision, setListRevision] = useState(0);
@@ -83,6 +96,7 @@ export function CollectionsScreen({
     setDocuments([]);
     setTotalCount(undefined);
     setSelectedKey(undefined);
+    setCreated(undefined);
     setInspectorOpen(true);
     setDialog(null);
   }
@@ -122,12 +136,7 @@ export function CollectionsScreen({
         const next = results.map((item) => normalizeDocument(item, collection));
         setDocuments(next);
         setLoadedPage(listOwner);
-        setSelectedKey((current) => {
-          if (current && next.some((document) => document._key === current)) {
-            return current;
-          }
-          return next[0]?._key;
-        });
+        setSelectedKey((current) => keptSelection(current, next, createdKey.current));
       })
       .catch((error: Error) => {
         if (active) setListError(`Documents: ${error.message}`);
@@ -181,8 +190,7 @@ export function CollectionsScreen({
     pageUnavailable: !serverQuery && Boolean(listError),
     summary: view.summary,
   });
-  const selected =
-    view.visible.find((document) => document._key === selectedKey) ?? view.visible[0];
+  const selected = selectedDocument(view.visible, selectedKey, created);
   const filterChanged = (set: (value: string) => void) => (value: string) => {
     set(value);
     if (serverQuery) setPage(1);
@@ -212,9 +220,13 @@ export function CollectionsScreen({
         return;
       }
       const document = normalizeDocument(stored, collection);
-      setDocuments((current) => [document, ...current]);
+      // Shown from its read-back; the page is read again rather than having
+      // the document spliced in, so it keeps `pageSize` rows in server order.
+      createdKey.current = document._key;
+      setCreated(document);
       setSelectedKey(document._key);
       setInspectorOpen(true);
+      if (!serverQuery) setListRevision((current) => current + 1);
       notify("Document created through the API");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Document creation failed", "error");
@@ -232,6 +244,7 @@ export function CollectionsScreen({
       current.map((document) => (document._key === normalized._key ? normalized : document));
     setDocuments(replace);
     searchState.updateDocuments(replace);
+    setCreated((current) => (current?._key === normalized._key ? normalized : current));
     notify("Document saved through the API");
   };
 
@@ -251,6 +264,7 @@ export function CollectionsScreen({
         current.map((document) => (document._key === normalized._key ? normalized : document));
       setDocuments(replace);
       searchState.updateDocuments(replace);
+      setCreated((current) => (current?._key === normalized._key ? normalized : current));
       notify(`Embedded through ${response.model ?? "the configured provider"}`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
@@ -267,6 +281,7 @@ export function CollectionsScreen({
         current.filter((document) => document._key !== selected._key);
       setDocuments(drop);
       searchState.updateDocuments(drop);
+      setCreated((current) => (current?._key === selected._key ? undefined : current));
       setTotalCount((current) => (current === undefined ? undefined : Math.max(0, current - 1)));
       setSelectedKey(undefined);
       setInspectorOpen(false);

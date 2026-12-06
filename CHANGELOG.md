@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.162 - 2026-12-06
+
+- Console: after creating a document while a search is active, the
+  inspector shows that document instead of the first search hit, so Edit,
+  Embed and Delete can no longer act on another one; a create on a later
+  page no longer adds an extra row to it.
+
 ## v2.7.161 - 2026-12-06
 
 - Console: a server whose database ping fails is shown as reachable with
