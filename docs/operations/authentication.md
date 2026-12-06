@@ -37,12 +37,18 @@ revoking sessions moves the epoch on, and sessions issued before that are
 refused with 401. API tokens are separate credentials: a password change or a
 session revoke leaves them working, and they are revoked one by one.
 
+In the console, a change of your own password or a sign out everywhere ends
+the console's session too, so it asks you to sign in again. A wrong current
+password (401) keeps you signed in. An Admin's user page resets other users'
+passwords and ends their sessions; for the Admin's own account it points to
+the account menu, which asks for the current password.
+
 | Who | Change | How |
 |---|---|---|
-| Any user | Own password | `POST /api/auth/password` with `current_password` and `new_password` |
-| Any user | Sign out everywhere | `DELETE /api/auth/sessions` |
-| Tenant Admin | Reset a user's password in the tenant | `POST /api/users/{key}/password` with `password`, or `cognigraph user password KEY` (password from `COGNIGRAPH_PASSWORD` or stdin) |
-| Tenant Admin | End a user's sessions | `DELETE /api/users/{key}/sessions`, or `cognigraph user revoke-sessions KEY` |
+| Any user | Own password | `POST /api/auth/password` with `current_password` and `new_password`, or the console's account menu (Change password) |
+| Any user | Sign out everywhere | `DELETE /api/auth/sessions`, or the console's account menu (Sign out everywhere) |
+| Tenant Admin | Reset a user's password in the tenant | `POST /api/users/{key}/password` with `password`, or `cognigraph user password KEY` (password from `COGNIGRAPH_PASSWORD` or stdin), or Reset password on the user's console page |
+| Tenant Admin | End a user's sessions | `DELETE /api/users/{key}/sessions`, or `cognigraph user revoke-sessions KEY`, or End sessions on the user's console page |
 | Operator | `admin` or `host-admin` password | Change `COGNIGRAPH_ADMIN_PASSWORD` or `COGNIGRAPH_HOST_ADMIN_PASSWORD` and restart |
 
 While a bootstrap variable is set it owns that account's password. At start-up

@@ -169,3 +169,42 @@ describe("exact document reads", () => {
     await expect(api().getExact("/documents/qa/missing")).rejects.toThrow("document not found");
   });
 });
+
+describe("changing the signed-in user's own password", () => {
+  test("a wrong current password is refused with the server's words and keeps the session", async () => {
+    const fetchMock = respond(401, {
+      error: "Authentication error: the current password is not correct",
+    });
+    const client = api("synthetic-token");
+    const expired = mock(() => {});
+    client.onUnauthorized = expired;
+    await expect(
+      client.changeOwnPassword({ current_password: "wrong", new_password: "next" }),
+    ).rejects.toThrow("the current password is not correct");
+    expect(expired).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:38471/api/auth/password");
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      current_password: "wrong",
+      new_password: "next",
+    });
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer synthetic-token");
+  });
+
+  test("a change answers with the revoked sessions", async () => {
+    respond(200, { status: "changed", sessions_revoked: true });
+    expect(
+      await api("synthetic-token").changeOwnPassword({ current_password: "a", new_password: "b" }),
+    ).toEqual({ status: "changed", sessions_revoked: true });
+  });
+
+  test("other requests still end the session on 401", async () => {
+    respond(401, { error: "Authentication required" });
+    const client = api("synthetic-token");
+    const expired = mock(() => {});
+    client.onUnauthorized = expired;
+    await expect(client.post("/auth/password", {})).rejects.toThrow("Authentication required");
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+});

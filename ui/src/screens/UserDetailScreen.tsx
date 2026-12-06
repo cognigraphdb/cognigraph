@@ -1,6 +1,8 @@
 import {
   ArrowsClockwise,
   CircleNotch,
+  Key,
+  SignOut,
   Trash,
   UsersThree,
   WarningCircle,
@@ -10,6 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import type { CogniGraphApi } from "../api/client.ts";
 import { PageHeader } from "../components/PageHeader.tsx";
+import { ResetPasswordDialog } from "../components/ResetPasswordDialog.tsx";
 import { UserTokensPanel } from "../components/UserTokensPanel.tsx";
 import { isProtectedFromDeletion, ROLE_META, type UserAccount } from "../lib/users.ts";
 import type { Notify } from "../types.ts";
@@ -29,6 +32,8 @@ export function UserDetailScreen({ api, notify, currentUsername }: UserDetailScr
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [ending, setEnding] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -59,6 +64,18 @@ export function UserDetailScreen({ api, notify, currentUsername }: UserDetailScr
     } catch (reason) {
       notify(reason instanceof Error ? reason.message : "Delete failed", "error");
       setDeleting(false);
+    }
+  }
+
+  async function endSessions(account: UserAccount) {
+    setEnding(true);
+    try {
+      await api.delete(`/users/${encodeURIComponent(account.key)}/sessions`);
+      notify(`Ended every session of ${account.username}`);
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : "Ending the sessions failed", "error");
+    } finally {
+      setEnding(false);
     }
   }
 
@@ -100,11 +117,43 @@ export function UserDetailScreen({ api, notify, currentUsername }: UserDetailScr
     </Button>
   );
 
+  // An Admin's own password and sessions are managed from the account menu,
+  // which asks for the current password.
+  const selfHint = "Use the account menu for the account you are signed in with.";
+  const resetButton = (
+    <Button disabled={isSelf} icon={<Key size={16} />} onClick={() => setResetting(true)}>
+      Reset password
+    </Button>
+  );
+  const endButton = (
+    <Button
+      disabled={isSelf || ending}
+      icon={ending ? <CircleNotch className="cg-spin" weight="bold" /> : <SignOut size={16} />}
+    >
+      End sessions
+    </Button>
+  );
+
   return (
     <main className="page-workspace">
       <PageHeader
         actions={
           <>
+            {isSelf ? <Tooltip title={selfHint}>{resetButton}</Tooltip> : resetButton}
+            {isSelf ? (
+              <Tooltip title={selfHint}>{endButton}</Tooltip>
+            ) : (
+              <Popconfirm
+                cancelText="Cancel"
+                icon={<WarningCircle className="confirm-icon" size={17} weight="fill" />}
+                okText="End"
+                onConfirm={() => void endSessions(user)}
+                placement="bottomRight"
+                title={`End every session of ${user.username}? Their API tokens keep working.`}
+              >
+                {endButton}
+              </Popconfirm>
+            )}
             {isSelf ? (
               <Tooltip title="You cannot delete the account you are signed in with.">
                 {deleteButton}
@@ -142,6 +191,18 @@ export function UserDetailScreen({ api, notify, currentUsername }: UserDetailScr
         <dt>Key</dt>
         <dd className="mono-cell">{user.key}</dd>
       </dl>
+
+      {resetting ? (
+        <ResetPasswordDialog
+          api={api}
+          onClose={() => setResetting(false)}
+          onReset={() => {
+            setResetting(false);
+            notify(`Password of ${user.username} reset; their sessions ended`);
+          }}
+          user={user}
+        />
+      ) : null}
 
       <section className="user-tokens-section">
         <h2>API tokens</h2>

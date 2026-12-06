@@ -106,8 +106,8 @@ export class CogniGraphApi {
     });
   }
 
-  private fail(response: Response, payload: unknown): never {
-    if (response.status === 401 && this.config.token) this.onUnauthorized?.();
+  private fail(response: Response, payload: unknown, endsSession = true): never {
+    if (endsSession && response.status === 401 && this.config.token) this.onUnauthorized?.();
     const detail = isObject(payload)
       ? String(payload.error ?? payload.message ?? response.statusText)
       : response.statusText;
@@ -166,6 +166,24 @@ export class CogniGraphApi {
       expires_in: number;
     }>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
     return { token: res.token, role: res.role, tenant: res.tenant ?? "default" };
+  }
+
+  // Change the signed-in user's own password. POST /api/auth/password.
+  // A wrong current password answers 401 like an ended session, but the
+  // session is still good, so this exchange never ends it; a session that
+  // really ended is caught by the next identity check. A change ends every
+  // session of the user, this one included.
+  changeOwnPassword(body: {
+    current_password: string;
+    new_password: string;
+  }): Promise<{ status: string; sessions_revoked: boolean }> {
+    const init = { method: "POST", body: JSON.stringify(body) };
+    return this.send("/api/auth/password", init, this.timeoutMs, async (response) => {
+      const text = await response.text();
+      const payload = text ? safeJson(text) : undefined;
+      if (!response.ok) this.fail(response, payload, false);
+      return payload as { status: string; sessions_revoked: boolean };
+    });
   }
 
   // Verify identity independently of data scopes, including governance-only roles.
