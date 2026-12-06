@@ -378,7 +378,12 @@ type Env = HashMap<String, Binding>;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Binding {
     Owned(Value),
+    /// The same value for every row of the query, so a list cache may key on
+    /// it.
     Shared(std::sync::Arc<Value>),
+    /// One row's value, held by pointer so the rows a join builds from that
+    /// row share it instead of each holding a copy.
+    Row(std::sync::Arc<Value>),
 }
 
 impl std::ops::Deref for Binding {
@@ -387,7 +392,7 @@ impl std::ops::Deref for Binding {
     fn deref(&self) -> &Value {
         match self {
             Binding::Owned(value) => value,
-            Binding::Shared(value) => value,
+            Binding::Shared(value) | Binding::Row(value) => value,
         }
     }
 }

@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.169 - 2026-12-06
+
+- CGQL: a join no longer copies the outer row's documents into every row it
+  produces. A join over large outer documents is faster and needs a fraction
+  of the memory budget it needed before.
+
 ## v2.7.168 - 2026-12-06
 
 - Console: a tenant whose deletion did not finish is listed as Deleting
