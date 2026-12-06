@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.144 - 2026-12-06
+
+- A CGQL subquery that reads an enclosing variable before a `COLLECT` reusing that variable's name now runs once per row with the enclosing value; it failed with an unknown identifier. The reference states which names are in scope after `COLLECT` inside a subquery.
+
 ## v2.7.143 - 2026-12-06
 
 - CGQL queries that chain dependent reads (`DOCUMENT()` of a fetched id, or a traversal starting where a previous traversal ended) now resolve at any depth; they were refused past four levels. The lookups each round discovers go to the backend concurrently, at most eight at a time, and the retry rounds no longer copy the rows read from collections. Such a query now counts the documents its rows copy from a scanned collection against the memory budget, which it previously left out, so it can reach that budget sooner.
