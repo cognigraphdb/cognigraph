@@ -9,6 +9,18 @@
   color: #2fc69d;
 }
 
+.health-line[data-health="warning"] .health-dot {
+  color: var(--warning);
+}
+
+.health-line[data-health="offline"] .health-dot {
+  color: var(--danger);
+}
+
+.health-line[data-health="checking"] .health-dot {
+  color: var(--text-soft);
+}
+
 .select-wrap,
 .search-field {
   position: relative;

@@ -1,5 +1,6 @@
 import { Circle, Clock, SignOut, UserCircle } from "@phosphor-icons/react";
 import { Tooltip } from "antd";
+import { healthView } from "../lib/health-view.ts";
 import type { HealthSnapshot } from "../types.ts";
 
 interface TopBarProps {
@@ -11,6 +12,7 @@ interface TopBarProps {
 }
 
 export function TopBar({ tenant, server, health, username, onLogout }: TopBarProps) {
+  const view = healthView(health);
   return (
     <header className="topbar">
       <Tooltip title="Tenant is determined by the authenticated token">
@@ -26,15 +28,9 @@ export function TopBar({ tenant, server, health, username, onLogout }: TopBarPro
         <span>Server</span>
         <strong>{server.replace(/^https?:\/\//, "")}</strong>
       </div>
-      <div className="health-line top-health">
+      <div className="health-line top-health" data-health={view.tone}>
         <Circle aria-hidden="true" className="health-dot" size={9} weight="fill" />
-        <span>
-          {health.status === "online"
-            ? "Healthy"
-            : health.status === "checking"
-              ? "Checking"
-              : "Offline"}
-        </span>
+        <span>{view.label}</span>
       </div>
 
       <div className="topbar-spacer" />

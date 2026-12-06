@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.161 - 2026-12-06
+
+- Console: a server whose database ping fails is shown as reachable with
+  "Database unavailable" instead of offline, health checks give up after
+  10 seconds and never pile up, and the Collections screen says when the
+  server is unreachable (with a Check connection button) instead of showing
+  an empty list with filter advice.
+
 ## v2.7.160 - 2026-12-06
 
 - Console: a running query can be cancelled, and leaving the query, search

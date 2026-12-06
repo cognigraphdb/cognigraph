@@ -11,6 +11,7 @@ import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
+import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
 import { documentCreateBody } from "../lib/document-create.ts";
 import type { DocumentEdit } from "../lib/document-edit.ts";
 import type {
@@ -25,9 +26,16 @@ interface CollectionsScreenProps {
   api: CogniGraphApi;
   connection: ConnectionStatus;
   notify: Notify;
+  /** Check the server again now (the health poll). */
+  onCheckConnection: () => void;
 }
 
-export function CollectionsScreen({ api, connection, notify }: CollectionsScreenProps) {
+export function CollectionsScreen({
+  api,
+  connection,
+  notify,
+  onCheckConnection,
+}: CollectionsScreenProps) {
   // The browsed collection comes from the URL (/collections/{collection});
   // An optional ?doc={key} enters whole-collection search, so off-page
   // documents are resolved by key instead of silently selecting the first row.
@@ -56,6 +64,9 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
   const [dialog, setDialog] = useState<"create" | "delete" | null>(null);
   const [loading, setLoading] = useState(false);
   const serverQuery = search.trim();
+  // While the last health check found the server unreachable, no list or
+  // search request is sent; the screen says so instead of showing an empty
+  // result.
   const connected = connection !== "offline";
   const searchState = useCollectionSearch(api, collection, serverQuery, connection);
   const [loadedPage, setLoadedPage] = useState("");
@@ -163,6 +174,13 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
   );
   const busy = serverQuery ? searchState.searching : loading;
   const errors = serverQuery ? (searchState.result?.errors ?? []) : listError ? [listError] : [];
+  const status = collectionStatus({
+    unreachable: !connected,
+    busy,
+    failed: errors.length > 0,
+    pageUnavailable: !serverQuery && Boolean(listError),
+    summary: view.summary,
+  });
   const selected =
     view.visible.find((document) => document._key === selectedKey) ?? view.visible[0];
   const filterChanged = (set: (value: string) => void) => (value: string) => {
@@ -303,10 +321,16 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
               browse the full collection.
             </p>
           )}
-          {errors.length ? (
+          {!connected ? <ErrorAlert title={UNREACHABLE_NOTICE} /> : null}
+          {!connected ? (
+            <Button onClick={onCheckConnection} size="small">
+              Check connection
+            </Button>
+          ) : null}
+          {connected && errors.length ? (
             <ErrorAlert title={`Results may be incomplete. ${errors.join(" ")}`} />
           ) : null}
-          {errors.length ? (
+          {connected && errors.length ? (
             <Button
               onClick={
                 serverQuery ? searchState.retry : () => setListRevision((current) => current + 1)
@@ -326,22 +350,10 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
           page={view.page}
           pageSize={pageSize}
           selectedKey={selected?._key}
-          summary={
-            busy
-              ? "Loading documents…"
-              : !serverQuery && listError
-                ? "Collection page unavailable"
-                : view.summary
-          }
+          summary={status.summary}
           hasNextPage={view.hasNext}
           busy={busy}
-          emptyDescription={
-            busy
-              ? "Loading documents…"
-              : errors.length
-                ? "The request failed. Use Retry above to load this view."
-                : "Change or reset the filters, or browse another collection page."
-          }
+          emptyDescription={status.empty}
         />
       </section>
       {inspectorOpen && selected ? (
