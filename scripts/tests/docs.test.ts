@@ -222,6 +222,30 @@ describe("product checkout", () => {
     ]);
     expect(report.documents).toBe(5);
   });
+
+  test("the product checkout is private and may link the private records", () => {
+    records();
+    write("docs/private/issues/CG-1.md", "# CG-1: Ticket\n\n## Why\n");
+    mkdirSync(join(temp, "docs/research"), { recursive: true });
+    writeFileSync(
+      join(temp, "docs/README.md"),
+      "[Ticket](../code/docs/private/issues/CG-1.md#why)\n[Gone](../code/docs/private/issues/CG-2.md)\n",
+    );
+    writeFileSync(
+      join(temp, "docs/research/note.md"),
+      "[Plan](../../code/docs/private/plans/documentation-migration-2026-09-10.json)\n",
+    );
+    // The links are checked like any other: a missing record is reported.
+    expect(errors({ includeProduct: true })).toEqual([
+      "docs/README.md:2: missing ../code/docs/private/issues/CG-2.md",
+    ]);
+    // The public tree still may not link them.
+    write("docs/reference/guide.md", "[Ticket](../private/issues/CG-1.md)\n");
+    expect(errors({ includeProduct: true })).toEqual([
+      "code/docs/reference/guide.md:1: public document links the private record ../private/issues/CG-1.md",
+      "docs/README.md:2: missing ../code/docs/private/issues/CG-2.md",
+    ]);
+  });
 });
 
 describe("public changelog", () => {
