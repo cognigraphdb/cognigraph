@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.153 - 2026-12-06
+
+- Semantic Neurons: the graduation report no longer calls two accepted blockers that cover the same fact inert. A blocker is reported `inert_blocker` only when its fact does not ground with every veto on that triple removed, and `covered_by_others` when other blockers alone keep the fact from grounding, so retiring every inert blocker never lets a forbidden fact ground.
+
 ## v2.7.152 - 2026-12-06
 
 - Semantic Neurons: an accepted relation hint that repeats a trigger the ontology author wrote no longer takes credit for it, so facts licensed by authored triggers are stored without a neuron or reviewer. When two accepted hints add the same trigger, the one with the lower id is credited, independent of list order.

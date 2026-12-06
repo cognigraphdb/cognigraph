@@ -6020,9 +6020,10 @@ paths:
       summary: Leave-one-out graduation candidates for a space's accepted neurons
       description: |
         A relation_hint graduates when its fact still grounds without it
-        (covered_by_base / covered_by_others); a relation_blocker when its
-        forbidden fact no longer grounds even without the veto
-        (inert_blocker). Flags only — retire via POST /api/neurons/{key}/retire.
+        (covered_by_base / covered_by_others). A relation_blocker is
+        inert_blocker when its forbidden fact does not ground with every veto
+        on its triple removed, and covered_by_others when other accepted
+        blockers keep the fact from grounding without it. Flags only — retire via POST /api/neurons/{key}/retire.
       parameters:
         - { name: space_type, in: query, required: true, schema: { type: string } }
       responses:

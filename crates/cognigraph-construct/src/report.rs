@@ -139,10 +139,12 @@ pub enum GraduationReason {
     /// The base ontology alone grounds the fact — the research's original
     /// redundancy finding (graduation is success, not waste).
     CoveredByBase,
-    /// Other accepted neurons ground the fact without this one.
+    /// Other accepted neurons ground the fact without this one; for a
+    /// blocker, other accepted blockers keep its forbidden fact from
+    /// grounding without it.
     CoveredByOthers,
-    /// The blocker's forbidden fact no longer grounds even without the
-    /// veto — the document set or ontology moved on.
+    /// The blocker's forbidden fact does not ground even with every veto on
+    /// its triple removed — the document set or ontology moved on.
     InertBlocker,
 }
 
@@ -155,8 +157,10 @@ pub struct GraduationCandidate {
 
 /// B6: leave-one-out graduation analysis over the ACCEPTED set. A
 /// relation_hint is a candidate when its target fact still grounds with
-/// the neuron removed; a relation_blocker when its forbidden fact fails
-/// to ground even with the veto removed. Alias and rank-hint neurons are
+/// the neuron removed. A relation_blocker is inert when its forbidden fact
+/// fails to ground with every veto on that triple removed, and covered by
+/// others when other blockers alone keep the fact from grounding; one that
+/// alone holds the fact back is not a candidate. Alias and rank-hint neurons are
 /// out of scope (no single groundable fact to attribute). The report only
 /// FLAGS — retirement remains a human transition.
 pub fn graduation_report(
@@ -202,10 +206,25 @@ pub fn graduation_report(
             }
             NeuronKind::RelationBlocker => {
                 if !facts_without.contains(&fact) {
+                    // Another blocker on the same triple may be what holds
+                    // the fact back: inertness is judged with all of them
+                    // removed, so retiring every inert blocker is safe.
+                    let unblocked: Vec<VetoRule> = vetoes
+                        .into_iter()
+                        .filter(|veto| {
+                            (&veto.source, &veto.relation, &veto.target)
+                                != (&fact.source, &fact.relation, &fact.target)
+                        })
+                        .collect();
+                    let reason = if ground_all(&config, chunks, &unblocked).contains(&fact) {
+                        GraduationReason::CoveredByOthers
+                    } else {
+                        GraduationReason::InertBlocker
+                    };
                     candidates.push(GraduationCandidate {
                         neuron_id: neuron.id.clone(),
                         fact,
-                        reason: GraduationReason::InertBlocker,
+                        reason,
                     });
                 }
             }
