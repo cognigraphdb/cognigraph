@@ -77,9 +77,112 @@ pub enum CogniGraphError {
 
     #[error("Validation error: {0}")]
     ValidationError(String),
+
+    /// A Lua script failed for a reason in the script itself. API layers
+    /// answer 400 for [`ScriptErrorKind::Syntax`] and 422 for the others,
+    /// with a `code` that names the kind.
+    #[error("Lua script error: {message}")]
+    ScriptError {
+        kind: ScriptErrorKind,
+        message: String,
+    },
+
+    /// An error raised inside a named operation, such as a Lua binding. It
+    /// reads as "operation: error"; API layers answer as they would for the
+    /// error it wraps (see [`CogniGraphError::innermost`]).
+    #[error("{operation}: {source}")]
+    InOperation {
+        operation: String,
+        source: Box<CogniGraphError>,
+    },
+}
+
+/// Why a Lua script failed, when the failure is the script's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptErrorKind {
+    /// The script text does not parse.
+    Syntax,
+    /// The script raised an error, or called something in a way it refuses.
+    Runtime,
+    /// The script ran into its instruction limit or time budget.
+    Limit,
+}
+
+impl CogniGraphError {
+    /// The error that decides how to answer: the one an
+    /// [`InOperation`](Self::InOperation) wraps, at any depth, or this one.
+    pub fn innermost(&self) -> &CogniGraphError {
+        match self {
+            Self::InOperation { source, .. } => source.innermost(),
+            other => other,
+        }
+    }
+}
+
+/// A copy is the same variant with the same text. `serde_json::Error` cannot
+/// be copied, so a serialization error is rebuilt from its text, which
+/// already holds the line and column.
+impl Clone for CogniGraphError {
+    fn clone(&self) -> Self {
+        use serde::de::Error as _;
+        match self {
+            Self::DocumentNotFound { collection, key } => Self::DocumentNotFound {
+                collection: collection.clone(),
+                key: key.clone(),
+            },
+            Self::CollectionNotFound(m) => Self::CollectionNotFound(m.clone()),
+            Self::DocumentConflict(m) => Self::DocumentConflict(m.clone()),
+            Self::UniqueViolation {
+                collection,
+                index,
+                existing,
+            } => Self::UniqueViolation {
+                collection: collection.clone(),
+                index: index.clone(),
+                existing: existing.clone(),
+            },
+            Self::CapacityExceeded(m) => Self::CapacityExceeded(m.clone()),
+            Self::ConnectionError(m) => Self::ConnectionError(m.clone()),
+            Self::QueryError(m) => Self::QueryError(m.clone()),
+            Self::QueryBudgetExceeded {
+                budget,
+                limit,
+                unit,
+                message,
+            } => Self::QueryBudgetExceeded {
+                budget: budget.clone(),
+                limit: *limit,
+                unit: unit.clone(),
+                message: message.clone(),
+            },
+            Self::AuthError(m) => Self::AuthError(m.clone()),
+            Self::Forbidden(m) => Self::Forbidden(m.clone()),
+            Self::EnterpriseFeatureRequired(m) => Self::EnterpriseFeatureRequired(m.clone()),
+            Self::EmbeddingError(m) => Self::EmbeddingError(m.clone()),
+            Self::ProviderUnavailable { provider } => Self::ProviderUnavailable { provider },
+            Self::SerializationError(error) => {
+                Self::SerializationError(serde_json::Error::custom(error.to_string()))
+            }
+            Self::BackendError(m) => Self::BackendError(m.clone()),
+            Self::LuaError(m) => Self::LuaError(m.clone()),
+            Self::ValidationError(m) => Self::ValidationError(m.clone()),
+            Self::ScriptError { kind, message } => Self::ScriptError {
+                kind: *kind,
+                message: message.clone(),
+            },
+            Self::InOperation { operation, source } => Self::InOperation {
+                operation: operation.clone(),
+                source: source.clone(),
+            },
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, CogniGraphError>;
+
+#[cfg(test)]
+#[path = "error_context_tests.rs"]
+mod context_tests;
 
 #[cfg(test)]
 mod tests {

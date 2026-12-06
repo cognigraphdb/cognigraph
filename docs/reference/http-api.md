@@ -443,8 +443,43 @@ Auth lives in a separate control store.
 }
 ```
 
-Lua `graph.query()` raises the same messages as script errors;
-`POST /api/lua/execute` answers those as it does any script error.
+Lua `graph.query()` raises the same errors, and `POST /api/lua/execute`
+answers them with the same status and `code` as the CGQL routes, the message
+prefixed with `graph.query: `.
+
+### Lua script errors
+
+`POST /api/lua/execute` answers a failure the script caused with 4xx and
+keeps 500 for a fault of the engine or the store, so a bad script is not
+counted or logged as a server error:
+
+| Cause | Status | `code` |
+|---|---|---|
+| The script does not parse | 400 | `lua_syntax_error` |
+| The script raised an error, indexed `nil`, called a binding with arguments it refuses (an unknown direction, a missing argument), or returned a value with no JSON form, such as a function | 422 | `lua_script_error` |
+| The instruction limit or the time budget stopped the script | 422 | `lua_limit_exceeded` |
+| A binding's store call refused its input, such as `graph.traverse` with `max_depth` above 10 or `graph.similarity` with a vector of another dimension | as on the matching HTTP route (400, 404, 409) | as on that route |
+| `graph.query()` failed | as on the CGQL routes (400, 403, 404, 422 with `query_budget_exceeded`) | as on those routes |
+| A write without `documents:write` | 403 | none |
+| A store fault inside a binding, or an engine fault | 500 | none |
+
+A binding's error reads `<binding>: <error>`, for example
+`graph.traverse: Validation error: ...`. A script that catches an error with
+`pcall` and raises a string of its own gets 422 `lua_script_error`; the
+instruction limit and the time budget cannot be caught.
+
+With authentication disabled a request has no user and Lua stays read-only;
+a write binding or a writing `graph.query()` answers 403 with
+`<binding> is refused: Lua is read-only when authentication is disabled`.
+With authentication on, a caller whose role lacks the scope reads
+`<binding> requires documents:write`.
+
+```json
+{
+  "error": "Lua script error: Script exceeded instruction limit",
+  "code": "lua_limit_exceeded"
+}
+```
 
 Parsed CGQL reads may inspect the eight M25-managed ordinary collections, but
 all five mutation forms targeting one are rejected. Opaque backend-native query

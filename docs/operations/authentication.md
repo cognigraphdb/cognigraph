@@ -66,7 +66,9 @@ is forbidden even for Admin. Lua `graph.query()` is
 available to callers with `lua:execute`: it is read-only unless the caller also
 has `documents:write`, which enables permission-gated CGQL mutations. Auth-disabled Lua
 stays read-only, so disabling RBAC does not silently enable a scripting
-mutation surface. Use typed APIs or explicit CGQL.
+mutation surface; a refused write answers 403 with
+"<binding> is refused: Lua is read-only when authentication is disabled".
+Use typed APIs or explicit CGQL.
 
 Lua scripts cannot access `jit`, `loadstring`, or the other disabled loaders.
 JIT disabling and hook installation fail closed. Instruction checks run every

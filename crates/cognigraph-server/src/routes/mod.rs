@@ -15,6 +15,7 @@ pub mod health;
 #[cfg(feature = "enterprise")]
 pub mod jobs;
 pub mod lua;
+mod lua_errors;
 #[cfg(feature = "enterprise")]
 pub mod materialized_repairs;
 #[cfg(all(test, feature = "enterprise"))]

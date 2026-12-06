@@ -7,6 +7,8 @@ use cognigraph_query::{Cancellation, ExecutionBudget};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::ScriptStop;
+
 const INSTRUCTIONS: u8 = 1;
 const TIME: u8 = 2;
 
@@ -78,7 +80,7 @@ impl LuaExecutionControl {
 
     pub(crate) fn check(&self) -> mlua::Result<()> {
         if *self.0.cancelled.borrow() {
-            return Err(mlua::Error::external("Script execution cancelled"));
+            return Err(mlua::Error::external(ScriptStop::Cancelled));
         }
         if self.deadline().is_some_and(|d| Instant::now() >= d) {
             self.0
@@ -87,8 +89,8 @@ impl LuaExecutionControl {
                 .ok();
         }
         match self.0.stopped.load(Ordering::Relaxed) {
-            INSTRUCTIONS => Err(mlua::Error::external("Script exceeded instruction limit")),
-            TIME => Err(mlua::Error::external("Script exceeded time budget")),
+            INSTRUCTIONS => Err(mlua::Error::external(ScriptStop::InstructionLimit)),
+            TIME => Err(mlua::Error::external(ScriptStop::TimeBudget)),
             _ => Ok(()),
         }
     }
@@ -141,10 +143,10 @@ impl LuaExecutionControl {
             self.check()?;
             tokio::select! {
                 biased;
-                _ = cancelled.changed() => Err(mlua::Error::external("Script execution cancelled")),
+                _ = cancelled.changed() => Err(mlua::Error::external(ScriptStop::Cancelled)),
                 _ = timeout => {
                     self.0.stopped.store(TIME, Ordering::Relaxed);
-                    Err(mlua::Error::external("Script exceeded time budget"))
+                    Err(mlua::Error::external(ScriptStop::TimeBudget))
                 }
                 result = future => Ok(result),
             }
