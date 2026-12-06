@@ -49,4 +49,31 @@
 | `graph.text_search(collection, query, fields?, limit?)` | BM25 text search when supported by the backend |
 | `graph.batch(ops)` | Execute an atomic backend batch |
 
+### Numbers
+
+LuaJIT has one number type, a double. Values cross between JSON and Lua under
+these rules, for documents, query results, bind variables, writes and the
+script's result:
+
+- **Integers up to ±2^53** are Lua numbers and come back as integers.
+- **Integers beyond ±2^53** (up to the 64-bit limits), which a double cannot
+  hold exactly, enter Lua as an opaque exact value. Written back, bound into
+  a query or returned, it is the same integer. `tostring` and `..` give its
+  digits and `==` compares two of them; arithmetic and ordering raise an
+  error that names the integer. `type()` reports `userdata`.
+- **Floats** are Lua numbers. A float with a fractional part comes back as a
+  float. A whole-valued float (`1.0`, the zeros in an embedding) comes back
+  as a float while it stays under the key it was read into, in the same
+  table, including when the script assigns another whole number to that key.
+  Copied to another key or into a new table, it is written the way any Lua
+  number is: a whole number becomes an integer.
+- **Numbers a script computes** follow Lua's rules: a whole number is written
+  as an integer, any other as a float.
+
+So a document read with `graph.get_document` and written back with
+`graph.replace_document`, `graph.update_document` or `graph.batch` keeps the
+value and the integer-or-float type of every number, whatever the script
+changed elsewhere in it. Query results are passed through as the query
+produced them: CGQL writes numeric literals as floats.
+
 ---
