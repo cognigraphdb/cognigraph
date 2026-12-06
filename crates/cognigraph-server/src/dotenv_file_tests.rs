@@ -38,7 +38,7 @@ fn nothing_found_loads_nothing_and_is_not_an_error() {
     // The real ancestors of a temporary directory may hold a `.env`; only
     // the result for a fresh tree whose own levels hold none is asserted.
     if find(&deep).is_none() {
-        assert_eq!(load_from(&deep), Ok(()));
+        assert_eq!(load_from(&deep), Ok(None));
     }
 }
 
@@ -83,7 +83,7 @@ mod permissions {
         set_mode(&locked, 0o755);
         if applies {
             assert_eq!(found, None);
-            assert_eq!(loaded, Ok(()));
+            assert_eq!(loaded, Ok(None));
         }
     }
 
@@ -100,5 +100,64 @@ mod permissions {
             let error = loaded.expect_err("refused");
             assert!(error.contains("could not be read"), "{error}");
         }
+    }
+}
+
+#[test]
+fn a_loaded_file_is_reported_by_path() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let file = root.path().join(".env");
+    write(&file, "DOTENV_FILE_TEST_LOADED=1\n");
+    #[cfg(unix)]
+    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).expect("chmod");
+    assert_eq!(load_from(root.path()), Ok(Some(file)));
+}
+
+#[cfg(unix)]
+mod ownership {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_file_writable_by_group_or_others_in_an_ancestor_is_refused() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let deep = root.path().join("work/dir");
+        fs::create_dir_all(&deep).expect("dirs");
+        let file = root.path().join(".env");
+        write(&file, "DOTENV_FILE_TEST_SHARED=1\n");
+        for mode in [0o664, 0o646, 0o666] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).expect("chmod");
+            let error = load_from(&deep).expect_err("refused");
+            assert!(error.starts_with(&file.display().to_string()), "{error}");
+            assert!(error.contains("group or others"), "{mode:o}: {error}");
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(load_from(&deep), Ok(Some(file)));
+    }
+
+    #[test]
+    fn only_this_user_or_root_may_own_the_file() {
+        let path = Path::new("/srv/app/.env");
+        // Another non-root user's file, at any distance above the start.
+        let error = check_ownership(path, 1001, 0o600, 1000).expect_err("refused");
+        assert!(error.starts_with("/srv/app/.env"), "{error}");
+        assert!(error.contains("1001") && error.contains("1000"), "{error}");
+        // This user's and root's files are accepted.
+        assert_eq!(check_ownership(path, 1000, 0o600, 1000), Ok(()));
+        assert_eq!(check_ownership(path, 0, 0o644, 1000), Ok(()));
+        // Root running the server accepts only root's own files.
+        assert!(check_ownership(path, 1000, 0o600, 0).is_err());
+        // Ownership does not excuse a shared write bit.
+        assert!(check_ownership(path, 1000, 0o620, 1000).is_err());
+        assert!(check_ownership(path, 0, 0o602, 1000).is_err());
+    }
+
+    #[test]
+    fn this_users_own_file_passes_the_real_check() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let file = root.path().join(".env");
+        write(&file, "DOTENV_FILE_TEST_OWN=1\n");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).expect("chmod");
+        assert_eq!(trusted(&file), Ok(()));
     }
 }

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.149 - 2026-12-06
+
+- Security: on Unix the server loads a `.env` file only when it belongs to the user running the server (or to root) and neither its group nor others can write it; otherwise the start stops with a message naming the file. The log now names the `.env` file that was loaded.
+
 ## v2.7.148 - 2026-12-06
 
 - Security: usernames are now unique per tenant, so creating a user no longer reveals whether the name exists in another tenant. `POST /api/auth/login` accepts an optional `tenant`; without it, the account the password opens is used. The bootstrap names are reserved (`host-admin` everywhere, `admin` for an Admin in the default tenant). A bootstrap name held by another role now stops the start with a configuration error naming the user instead of a panic or a silent skip.
