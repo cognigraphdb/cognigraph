@@ -4042,13 +4042,27 @@ paths:
         '200': { description: The edge }
         '403': { description: Generic graph mutation targets a protected M25 or system collection }
     get:
-      summary: Edges of a vertex
+      summary: One page of a vertex's edges, in _key order
       parameters:
         - { name: vertex_id, in: query, required: true, schema: { type: string } }
         - { name: collection, in: query, schema: { type: string } }
         - { name: direction, in: query, schema: { type: string, enum: [outbound, inbound, any] } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, minimum: 1, maximum: 1000 } }
+        - { name: after_key, in: query, description: 'Return the edges whose _key sorts after this key (the previous page''s next_after_key)', schema: { type: string } }
       responses:
-        '200': { description: Edges }
+        '200':
+          description: 'One page: results, count, limit, has_more, and next_after_key (null when no edges remain)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results: { type: array, items: { type: object } }
+                  count: { type: integer }
+                  limit: { type: integer }
+                  has_more: { type: boolean }
+                  next_after_key: { type: string, nullable: true }
+        '400': { description: 'limit above 1000, or 0' }
   /api/graph/traverse:
     post:
       summary: Multi-hop traversal from a start vertex

@@ -105,6 +105,17 @@ impl GraphBackend for NoAccessBackend {
         self.unexpected("get_edges")
     }
 
+    async fn get_edges_page(
+        &self,
+        _: &str,
+        _: &str,
+        _: Direction,
+        _: Option<&str>,
+        _: usize,
+    ) -> Result<crate::EdgePage> {
+        self.unexpected("get_edges_page")
+    }
+
     async fn execute_batch(&self, _: Vec<BatchOp>) -> Result<Vec<Value>> {
         self.unexpected("execute_batch")
     }

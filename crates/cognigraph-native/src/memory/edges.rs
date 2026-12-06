@@ -2,8 +2,9 @@
 //! methods; `backend.rs` delegates to them.
 
 use std::collections::BTreeSet;
+use std::ops::Bound;
 
-use cognigraph_core::{CogniGraphError, CollectionType, Direction, DocumentId, Result};
+use cognigraph_core::{CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, Result};
 use serde_json::{Value, json};
 use tracing::debug;
 use uuid::Uuid;
@@ -11,7 +12,7 @@ use uuid::Uuid;
 use crate::storage::StoreOp;
 
 use super::indexes::{self, Entries};
-use super::{NativeBackend, NativeState};
+use super::{AdjacencyIndex, NativeBackend, NativeState};
 
 use super::helpers::{
     check_collection_type, collection, collection_mut, edge_key, edge_matches, stamp_edge,
@@ -218,31 +219,58 @@ impl NativeBackend {
         direction: Direction,
     ) -> Result<Vec<Value>> {
         let index = self.edge_adjacency(collection_name)?;
-        let mut keys: BTreeSet<&str> = BTreeSet::new();
-        if matches!(direction, Direction::Outbound | Direction::Any) {
-            keys.extend(
-                index
-                    .from
-                    .get(vertex_id)
-                    .into_iter()
-                    .flatten()
-                    .map(String::as_str),
-            );
-        }
-        if matches!(direction, Direction::Inbound | Direction::Any) {
-            keys.extend(
-                index
-                    .to
-                    .get(vertex_id)
-                    .into_iter()
-                    .flatten()
-                    .map(String::as_str),
-            );
-        }
+        let keys = adjacency_keys(&index, vertex_id, direction);
+        self.matching_edges(
+            collection_name,
+            vertex_id,
+            direction,
+            keys.into_iter(),
+            usize::MAX,
+        )
+    }
+
+    /// One page of [`Self::get_edges_impl`]: the candidate keys after the
+    /// cursor are walked in order and only the page's edges, plus one to
+    /// learn whether more remain, are fetched, re-checked and cloned.
+    pub(super) fn get_edges_page_impl(
+        &self,
+        collection_name: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        let index = self.edge_adjacency(collection_name)?;
+        let keys = adjacency_keys(&index, vertex_id, direction);
+        let lower = after_key.map_or(Bound::Unbounded, Bound::Excluded);
+        let candidates = keys.range::<str, _>((lower, Bound::Unbounded)).copied();
+        let edges = self.matching_edges(
+            collection_name,
+            vertex_id,
+            direction,
+            candidates,
+            limit.saturating_add(1),
+        )?;
+        Ok(EdgePage::take(edges, limit))
+    }
+
+    /// The stored edges among `candidates` (in their order) that still touch
+    /// `vertex_id` in `direction`, stopping after `at_most`.
+    fn matching_edges<'k>(
+        &self,
+        collection_name: &str,
+        vertex_id: &str,
+        direction: Direction,
+        candidates: impl Iterator<Item = &'k str>,
+        at_most: usize,
+    ) -> Result<Vec<Value>> {
         let matching = |edge: &Value| edge_matches(edge, vertex_id, direction);
+        let mut edges = Vec::new();
         if self.paged() {
-            let mut edges = Vec::with_capacity(keys.len());
-            for key in keys {
+            for key in candidates {
+                if edges.len() == at_most {
+                    break;
+                }
                 if let Some(edge) = self.fetch_paged(collection_name, key)?
                     && matching(&edge)
                 {
@@ -253,11 +281,44 @@ impl NativeBackend {
         }
         let state = self.read_state()?;
         let collection = collection(&state, collection_name)?;
-        Ok(keys
-            .into_iter()
-            .filter_map(|key| collection.get(key))
-            .filter(|edge| matching(edge))
-            .cloned()
-            .collect())
+        edges.extend(
+            candidates
+                .filter_map(|key| collection.get(key))
+                .filter(|edge| matching(edge))
+                .take(at_most)
+                .cloned(),
+        );
+        Ok(edges)
     }
+}
+
+/// The keys of the edges the adjacency index lists for `vertex_id` in
+/// `direction`, each once, in key order.
+fn adjacency_keys<'i>(
+    index: &'i AdjacencyIndex,
+    vertex_id: &str,
+    direction: Direction,
+) -> BTreeSet<&'i str> {
+    let mut keys = BTreeSet::new();
+    if matches!(direction, Direction::Outbound | Direction::Any) {
+        keys.extend(
+            index
+                .from
+                .get(vertex_id)
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        );
+    }
+    if matches!(direction, Direction::Inbound | Direction::Any) {
+        keys.extend(
+            index
+                .to
+                .get(vertex_id)
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        );
+    }
+    keys
 }

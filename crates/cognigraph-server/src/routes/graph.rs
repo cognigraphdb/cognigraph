@@ -75,24 +75,69 @@ struct RelationshipsQuery {
     /// Direction: outbound, inbound, any
     #[serde(default)]
     direction: Direction,
+    /// Page size: at most [`MAX_RELATIONSHIPS_LIMIT`].
+    #[serde(default = "default_relationships_limit")]
+    limit: usize,
+    /// Return the edges whose `_key` sorts after this one.
+    #[serde(default)]
+    after_key: Option<String>,
+}
+
+/// Edges per relationships page when the caller names no `limit`.
+const DEFAULT_RELATIONSHIPS_LIMIT: usize = 100;
+
+/// Largest relationships page, the same cap as the search routes.
+const MAX_RELATIONSHIPS_LIMIT: usize = 1_000;
+
+fn default_relationships_limit() -> usize {
+    DEFAULT_RELATIONSHIPS_LIMIT
 }
 
 async fn get_relationships(
     State(state): State<AppState>,
     Query(q): Query<RelationshipsQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    check_relationships_limit(q.limit)?;
+    let limit = q.limit;
     let backend = state.backend.clone();
-    let edges = crate::offload::off_runtime(move || async move {
+    let page = crate::offload::off_runtime(move || async move {
         backend
-            .get_edges(&q.collection, &q.vertex_id, q.direction)
+            .get_edges_page(
+                &q.collection,
+                &q.vertex_id,
+                q.direction,
+                q.after_key.as_deref(),
+                q.limit,
+            )
             .await
     })
     .await?;
 
+    let next_after_key = match page.edges.last() {
+        Some(edge) if page.has_more => edge.get("_key").cloned().unwrap_or_default(),
+        _ => serde_json::Value::Null,
+    };
     Ok(Json(serde_json::json!({
-        "results": edges,
-        "count": edges.len(),
+        "count": page.edges.len(),
+        "results": page.edges,
+        "limit": limit,
+        "has_more": page.has_more,
+        "next_after_key": next_after_key,
     })))
+}
+
+/// Refuse a page that cannot hold an edge, or one above the cap.
+fn check_relationships_limit(limit: usize) -> Result<(), AppError> {
+    let message = if limit == 0 {
+        "`limit` must be at least 1".to_string()
+    } else if limit > MAX_RELATIONSHIPS_LIMIT {
+        format!("`limit` is {limit}; the maximum is {MAX_RELATIONSHIPS_LIMIT}")
+    } else {
+        return Ok(());
+    };
+    Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
+        message,
+    )))
 }
 
 #[derive(Deserialize)]
@@ -209,6 +254,8 @@ mod tests {
                     collection: "_tokens".into(),
                     vertex_id: "notes/a".into(),
                     direction: Direction::default(),
+                    limit: DEFAULT_RELATIONSHIPS_LIMIT,
+                    after_key: None,
                 }),
             )
             .await
@@ -221,6 +268,8 @@ mod tests {
                     collection: "rels".into(),
                     vertex_id: "_users/admin".into(),
                     direction: Direction::default(),
+                    limit: DEFAULT_RELATIONSHIPS_LIMIT,
+                    after_key: None,
                 }),
             )
             .await
@@ -242,3 +291,7 @@ mod tests {
 #[cfg(test)]
 #[path = "graph_limit_tests.rs"]
 mod limit_tests;
+
+#[cfg(test)]
+#[path = "graph_page_tests.rs"]
+mod page_tests;

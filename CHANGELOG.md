@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.138 - 2026-12-06
+
+- `GET /api/graph/relationships` returns one page of a vertex's edges instead of all of them: 100 by default, up to 1,000 with `limit`, in key order. Follow `next_after_key` (passed as `after_key`) while `has_more` is true. A larger `limit` is refused with 400. A caller that relied on getting every edge in one response must now follow the pages.
+
 ## v2.7.137 - 2026-12-06
 
 - Data integrity: a document read into a Lua script and written back keeps every number. Integers beyond ±2^53 reach Lua as exact values that write back unchanged and refuse arithmetic with a clear error. Whole-valued floats such as `1.0` or an embedding's zeros stay floats instead of turning into integers. Lua scripts now see CGQL query results with the number types the query produced.

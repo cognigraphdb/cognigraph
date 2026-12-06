@@ -7,8 +7,9 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -138,6 +139,17 @@ impl GraphBackend for NativeBackend {
         direction: Direction,
     ) -> Result<Vec<Value>> {
         self.get_edges_impl(collection_name, vertex_id, direction)
+    }
+
+    async fn get_edges_page(
+        &self,
+        collection_name: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        self.get_edges_page_impl(collection_name, vertex_id, direction, after_key, limit)
     }
 
     /// Atomic batch: everything validated and prepared under the write

@@ -255,7 +255,9 @@ self-loop once), reads those edges in key order and keeps each one whose stored
 `_from` or `_to` still names the vertex. Its cost follows the vertex's degree,
 not the collection's size. In paged mode the edges are read like any other
 document, through the document cache, so an `embedding` field on an edge is
-left out as it is from `get_document`.
+left out as it is from `get_document`. `get_edges_page` walks the same keys
+from its cursor in key order and reads, re-checks and clones only the page's
+edges plus one, to learn whether more remain.
 
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the
