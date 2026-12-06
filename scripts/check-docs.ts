@@ -350,8 +350,14 @@ export function check(
           optionalLinks++;
           continue;
         }
-        if (isRelativeTo(dest, privateRoot) && !isRelativeTo(realpath(source), privateRoot)) {
-          // Present or not, a private record is not public navigation.
+        const from = realpath(source);
+        if (
+          isRelativeTo(dest, privateRoot) &&
+          !isRelativeTo(from, privateRoot) &&
+          !isRelativeTo(from, product)
+        ) {
+          // Present or not, a private record is not public navigation. The
+          // product checkout is a private repository of its own and may.
           errors.push(`${where}: public document links the private record ${value}`);
           continue;
         }

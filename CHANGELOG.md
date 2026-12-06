@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.177 - 2026-12-06
+
+- Tooling: the documentation check with `--include-product` lets the
+  separate, private product documentation link the private engineering
+  records; documentation in this repository still may not.
+
 ## v2.7.176 - 2026-12-06
 
 - Tests: verified evaluation is tested with attested candidate and graph
