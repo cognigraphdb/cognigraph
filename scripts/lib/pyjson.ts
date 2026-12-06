@@ -177,3 +177,73 @@ export function pySum(values: number[]): number {
   }
   return compensation && Number.isFinite(compensation) ? total + compensation : total;
 }
+
+/** Python's == between JSON values: numbers and booleans by value, dicts by keys. */
+export function pyEqual(a: Json, b: Json): boolean {
+  const number = (value: Json) =>
+    typeof value === "boolean"
+      ? Number(value)
+      : value instanceof PyFloat
+        ? value.value
+        : typeof value === "bigint"
+          ? Number(value)
+          : value;
+  const x = number(a);
+  const y = number(b);
+  if (typeof x === "number" && typeof y === "number") return x === y;
+  if (typeof x === "bigint" || typeof y === "bigint") return x === y;
+  if (Array.isArray(x) || Array.isArray(y)) {
+    return (
+      Array.isArray(x) &&
+      Array.isArray(y) &&
+      x.length === y.length &&
+      x.every((item, i) => pyEqual(item, y[i]))
+    );
+  }
+  if (x !== null && y !== null && typeof x === "object" && typeof y === "object") {
+    const keys = Object.keys(x);
+    return (
+      keys.length === Object.keys(y).length &&
+      keys.every((key) => Object.hasOwn(y, key) && pyEqual(x[key], y[key]))
+    );
+  }
+  return x === y;
+}
+
+/** Python's type name of a JSON value, for error texts. */
+function typeName(value: Json): string {
+  if (value === null || value === undefined) return "NoneType";
+  if (value instanceof PyFloat) return "float";
+  if (Array.isArray(value)) return "list";
+  return (
+    ({ boolean: "bool", number: "int", bigint: "int", string: "str" } as Record<string, string>)[
+      typeof value
+    ] ?? "dict"
+  );
+}
+
+const isDict = (value: Json): boolean =>
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !(value instanceof PyFloat);
+
+/** Python's KeyError: its text is the key's repr. */
+export class KeyError extends Error {}
+
+/** value[key] on a JSON value, with Python's errors. */
+export function item(value: Json, key: string): Json {
+  if (isDict(value)) {
+    if (Object.hasOwn(value, key)) return value[key];
+    throw new KeyError(`'${key.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`);
+  }
+  if (Array.isArray(value)) throw new TypeError("list indices must be integers or slices, not str");
+  if (typeof value === "string") throw new TypeError("string indices must be integers, not 'str'");
+  throw new TypeError(`'${typeName(value)}' object is not subscriptable`);
+}
+
+/** value.get(key, fallback) on a JSON value; only a dict has get(). */
+export function get(value: Json, key: string, fallback: Json = null): Json {
+  if (!isDict(value)) throw new TypeError(`'${typeName(value)}' object has no attribute 'get'`);
+  return Object.hasOwn(value, key) ? value[key] : fallback;
+}

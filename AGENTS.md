@@ -199,7 +199,7 @@ Run `task ci` for the same checks as CI and `task docker` for its image build;
 `task --list` shows every check. [Taskfile.yml](Taskfile.yml) is the single
 entry point for local runs, the push hook and CI. New repository tooling is TypeScript run
 with Bun from `scripts/` (its own package, checked by `task scripts`); do not
-add Python. The remaining Python scripts are being ported. Do not bypass a
+add Python. Do not bypass a
 failing hook with `--no-verify` or disable it to publish an unchecked candidate.
 
 1. Fetch the relevant remote and inspect incoming commits and all open PRs,
@@ -229,7 +229,7 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    check locally against the final integrated, versioned candidate. This gate
    applies to PR branches and even to docs-only pushes. The Taskfile is
    authoritative; CI setup owns tool prerequisites (Task, Rust, Bun, Helm,
-   actionlint, cargo-audit and, until its scripts are ported, Python 3):
+   actionlint and cargo-audit):
 
    ```sh
    task ci       # UI, formatting, tooling tests, policy and record checks,

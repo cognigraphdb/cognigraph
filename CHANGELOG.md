@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.134 - 2026-12-06
+
+- The push gate (`.githooks/pre-push`) and `task incoming` now run on Bun: the hook, the incoming-PR check, and the manifest-bound history-removal and initial-publication modes refuse and allow the same pushes with the same messages and exit status. The repository tooling no longer contains any Python.
+
 ## v2.7.133 - 2026-12-06
 
 - The agent edit hook (`.claude/hooks/protect-files.sh`) now runs on Bun: it refuses edits of environment files, secrets and Git metadata for the same paths, payloads and environments as before, with the same messages and exit status.
