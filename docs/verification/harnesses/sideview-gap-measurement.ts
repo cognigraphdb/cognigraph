@@ -299,10 +299,12 @@ async function withServer<T>(
   const env = serverEnv(process.env, listen, store, providers, model);
   const logPath = join(store, "server.log");
   const log = openSync(logPath, "w");
-  const child = Bun.spawn([binary], { cwd, env, stdout: log, stderr: log });
   const base = `http://127.0.0.1:${listen}`;
   const logText = () => readFileSync(logPath, "utf8");
+  // Spawned inside the try: a binary that cannot start still has its store removed.
+  let child: ReturnType<typeof Bun.spawn> | undefined;
   try {
+    child = Bun.spawn([binary], { cwd, env, stdout: log, stderr: log });
     let ready = false;
     for (let attempt = 0; attempt < 200 && !ready; attempt++) {
       if (child.exitCode !== null || child.signalCode !== null) {
@@ -325,7 +327,7 @@ async function withServer<T>(
     if (!ready) throw new Error("server readiness timed out");
     return await body({ base, logText });
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
+    if (child && child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
       // A cleared timer: a pending sleep would hold the process open after the run.
       let timer: ReturnType<typeof setTimeout> | undefined;
