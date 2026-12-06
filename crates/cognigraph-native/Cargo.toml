@@ -69,3 +69,7 @@ harness = false
 [[bench]]
 name = "traversal_memory"
 harness = false
+
+[[bench]]
+name = "join_copies"
+harness = false

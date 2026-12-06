@@ -476,3 +476,60 @@ async fn an_aggregate_only_collect_keeps_one_running_value_per_group() {
         "COLLECT beyond the scan grows with the rows: {excess:?}"
     );
 }
+
+#[tokio::test]
+async fn a_join_holds_the_outer_document_once_not_once_per_inner_row() {
+    // Forty outer documents, each joined to a hundred inner rows, through
+    // the three ways a FOR expands an outer row: the cross product, the
+    // join index, and an array the outer row holds. Each query reads the
+    // padding, so the scan cannot leave it out of the outer rows.
+    const OUTER: usize = 40;
+    const INNER: usize = 100;
+    let queries = [
+        "FOR a IN outer FOR b IN inner RETURN LENGTH(a.pad)",
+        "FOR a IN outer FOR b IN inner FILTER b.k == a.k RETURN LENGTH(a.pad)",
+        "FOR a IN outer FOR x IN a.items RETURN LENGTH(a.pad) + x",
+    ];
+    let mut budgets = Vec::new();
+    for pad in [0usize, 4_096] {
+        let backend = NativeBackend::new();
+        let padding = "p".repeat(pad);
+        let items: Vec<usize> = (0..INNER).collect();
+        collection(
+            &backend,
+            "outer",
+            (0..OUTER)
+                .map(|n| json!({"_key": format!("a{n}"), "k": "same", "pad": padding, "items": items}))
+                .collect(),
+        )
+        .await;
+        collection(
+            &backend,
+            "inner",
+            (0..INNER)
+                .map(|n| json!({"_key": format!("b{n}"), "k": "same"}))
+                .collect(),
+        )
+        .await;
+        let mut row = Vec::new();
+        for query in queries {
+            let result = run(&backend, query, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert_eq!(result.len(), OUTER * INNER, "{query}");
+            row.push(smallest_passing_budget(&backend, query).await);
+        }
+        budgets.push(row);
+    }
+    // The padding is charged once per outer document where it is fetched.
+    // Copied into every joined row it would cost OUTER x INNER x 4 KB, about
+    // 16 MB; held once, the joins cost about OUTER x 4 KB more, plus the
+    // kilobyte the budget search rounds to.
+    for (i, query) in queries.iter().enumerate() {
+        let extra = budgets[1][i].saturating_sub(budgets[0][i]);
+        assert!(
+            extra < 3 * (OUTER as u64) * 4_096 + 2 * 1_024,
+            "{query}: {extra} bytes more for padded outer documents ({budgets:?})"
+        );
+    }
+}

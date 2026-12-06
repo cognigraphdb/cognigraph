@@ -842,11 +842,22 @@ struct ExpandOpts<'a> {
     correlated_eq: Option<&'a (Vec<String>, crate::ast::Expr)>,
 }
 
+/// Hold each value `env` owns by pointer, so the rows a `FOR` builds from it
+/// share the value instead of each holding a copy. The value was charged when
+/// it was bound; the rows that share it are not charged for it again.
+fn share_row(env: &mut Env) {
+    for binding in env.values_mut() {
+        if let Binding::Owned(value) = binding {
+            *binding = Binding::Row(std::sync::Arc::new(std::mem::take(value)));
+        }
+    }
+}
+
 fn expand_for(
     var: &str,
     source: &PlanSource,
     this_site: usize,
-    rows: Vec<Env>,
+    mut rows: Vec<Env>,
     materialized: &mut Materialized,
     cx: &RunCx<'_>,
     opts: ExpandOpts<'_>,
@@ -855,6 +866,8 @@ fn expand_for(
         single_pass,
         correlated_eq,
     } = opts;
+    // Every source below copies the outer row into each row it produces.
+    rows.iter_mut().for_each(share_row);
     match source {
         PlanSource::CollectionScan { collection } => {
             // Single-pass bodies consume the site by move: the common

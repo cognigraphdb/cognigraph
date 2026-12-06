@@ -175,14 +175,15 @@ pub(super) fn weight(value: &Value) -> u64 {
 }
 
 /// Approximate memory of one row: per variable 160 bytes, its name's length
-/// plus 16, and whatever the value holds beyond its 32 bytes. A shared value
-/// is held once for every row and counted where it was made, not here. A
+/// plus 16, and whatever the value holds beyond its 32 bytes. A value held by
+/// pointer (one shared by every row, or one a join shares between the rows it
+/// builds from a row) is held once and counted where it was made, not here. A
 /// row with no variables weighs nothing.
 pub(super) fn env_weight(env: &Env) -> u64 {
     env.iter().fold(0, |total, (name, binding)| {
         let held = match binding {
             Binding::Owned(value) => weight(value) - VALUE,
-            Binding::Shared(_) => 0,
+            Binding::Shared(_) | Binding::Row(_) => 0,
         };
         total
             .saturating_add(BINDING + ALLOCATION + name.len() as u64)

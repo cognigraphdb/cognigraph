@@ -39,6 +39,13 @@ fn weights_follow_the_documented_formula() {
     assert_eq!(env_weight(&env), 160 + 16 + 1);
     env.insert("doc".into(), json!({"k": 1}).into());
     assert_eq!(env_weight(&env), 177 + 160 + 16 + 3 + 640 + 17);
+    // A value held by pointer costs the row only its variable: the value was
+    // counted where it was made.
+    let held = std::sync::Arc::new(json!({"k": 1}));
+    env.insert("doc".into(), Binding::Row(held.clone()));
+    assert_eq!(env_weight(&env), 177 + 160 + 16 + 3);
+    env.insert("doc".into(), Binding::Shared(held));
+    assert_eq!(env_weight(&env), 177 + 160 + 16 + 3);
 }
 
 #[test]
