@@ -154,3 +154,20 @@ export function pyRound(value: number, digits: number): number {
   const text = digits ? `${scaled.slice(0, -digits)}.${scaled.slice(-digits)}` : scaled;
   return Number(`${value < 0 ? "-" : ""}${text}`);
 }
+
+/**
+ * Python's sum() of floats (3.12+): Neumaier-compensated after the first
+ * item, the compensation added at the end only when it is finite. Empty is
+ * the integer 0.
+ */
+export function pySum(values: number[]): number {
+  if (!values.length) return 0;
+  let total = 0 + (values[0] as number);
+  let compensation = 0;
+  for (const x of values.slice(1)) {
+    const t = total + x;
+    compensation += Math.abs(total) >= Math.abs(x) ? total - t + x : x - t + total;
+    total = t;
+  }
+  return compensation && Number.isFinite(compensation) ? total + compensation : total;
+}

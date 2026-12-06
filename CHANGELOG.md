@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.128 - 2026-12-06
+
+- The embedding recall benchmark is now a Bun script: `bun docs/verification/harnesses/embedding-recall-benchmark.ts` runs the same `select`, `brief`, `sideviews`, `run`, `report` and `preflight` steps, and `report` writes the published report byte for byte from the same results.
+
 ## v2.7.127 - 2026-12-06
 
 - The side-view gap measurement harness is now a Bun script: `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT` checks the measurement path without calling a model, and without `--preflight` it runs the same ablated measurement with the same records and summary.

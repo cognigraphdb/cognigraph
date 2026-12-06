@@ -12,11 +12,14 @@ stores. They need nothing outside this repository.
   stores: `bun docs/verification/harnesses/subquery-contract-http.ts --output NEW.json`.
 - [ArangoDB dump import harness](harnesses/arangodump-import-http.ts) reads
   imported stores back through a real server in every persistent storage mode.
-- [Embedding recall benchmark](harnesses/embedding-recall-benchmark.py) and
+- [Embedding recall benchmark](harnesses/embedding-recall-benchmark.ts) and
   [side-view gap measurement](harnesses/sideview-gap-measurement.ts) reproduce
   the published measurements; they call embedding or completion providers and
-  are run by hand. The side-view harness has a provider-free check:
-  `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT`.
+  are run by hand. Both have a provider-free check:
+  `bun docs/verification/harnesses/embedding-recall-benchmark.ts preflight --bin DIR`
+  runs the benchmark path against a local fake embedder, and
+  `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT`
+  checks the side-view measurement path without a model.
 - [Runtime build comparison harness](harnesses/runtime-build-comparison.py)
   drives the same work at two or more container images and reports the server's
   own CPU and memory; it is run by hand, not by CI
