@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.141 - 2026-12-06
+
+- Atomic batches (`POST /api/batch`, Lua `graph.batch`) plan in time proportional to the number of operations instead of its square, so a large batch holds the write lock for much less time. What each operation sees of the earlier ones in the same batch is unchanged.
+
 ## v2.7.140 - 2026-12-06
 
 - `POST /api/lua/execute` answers a failure the script caused with 4xx instead of 500: a syntax error is 400 `lua_syntax_error`, an error the script raised is 422 `lua_script_error`, and the instruction limit or time budget is 422 `lua_limit_exceeded`. A binding's refusal and a `graph.query()` error answer with the same status and `code` as the matching HTTP or CGQL route. Faults of the engine or the store still answer 500. With authentication disabled, a refused write now says that Lua is read-only in that mode.

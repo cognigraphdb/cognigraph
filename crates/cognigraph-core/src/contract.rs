@@ -32,6 +32,8 @@ pub use equality_lookup::equality_lookup_contract;
 
 mod batch_upsert;
 pub use batch_upsert::batch_upsert_contract;
+mod batch_visibility;
+pub use batch_visibility::batch_visibility_contract;
 
 mod no_access;
 #[doc(hidden)]
@@ -856,4 +858,5 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     unique_index_contract(backend, prefix).await;
     equality_lookup_contract(backend, prefix).await;
     batch_upsert_contract(backend, prefix).await;
+    batch_visibility_contract(backend, prefix).await;
 }
