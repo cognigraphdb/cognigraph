@@ -108,9 +108,9 @@ tasks:
     cmds:
       - docker build --pull --no-cache-filter runtime --build-arg COGNIGRAPH_EDITION=community --build-arg COGNIGRAPH_VERSION={{.VERSION}} --build-arg COGNIGRAPH_REVISION={{.REVISION}} -t cognigraph:ci .
       - docker build --pull --no-cache-filter runtime --build-arg COGNIGRAPH_EDITION=enterprise --build-arg COGNIGRAPH_VERSION={{.VERSION}} --build-arg COGNIGRAPH_REVISION={{.REVISION}} -t cognigraph:ci-enterprise .
-      - python3 scripts/check-image-vulnerabilities.py
-      - python3 scripts/docker_images.py check
-      - python3 scripts/check-container-startup.py
+      - bun scripts/check-image-vulnerabilities.ts
+      - bun scripts/docker_images.ts check
+      - bun scripts/check-container-startup.ts
       - bun scripts/check-helm.ts --live
       - bun scripts/check-helm.ts --live --enterprise
 
@@ -127,17 +127,17 @@ tasks:
   images:preflight:
     desc: Check a publication candidate and that its version tags are unused
     cmds:
-      - python3 scripts/docker_images.py preflight
+      - bun scripts/docker_images.ts preflight
 
   images:export:
     desc: Export the tested images for the publish job
     cmds:
-      - python3 scripts/docker_images.py export
+      - bun scripts/docker_images.ts export
 
   images:publish:
     desc: Publish both tested editions (CI's publish job on main only)
     cmds:
-      - python3 scripts/docker_images.py publish
+      - bun scripts/docker_images.ts publish
 
   hooks:install:
     desc: Use the tracked pre-push hook in this checkout

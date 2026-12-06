@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.124 - 2026-12-06
+
+- The Docker suite's image checks are now Bun scripts: `bun scripts/check-image-vulnerabilities.ts`, `bun scripts/docker_images.ts check|export|load|preflight|publish` and `bun scripts/check-container-startup.ts [--browser]` replace the Python versions, with the same checks, receipts and reports. `task docker` and the `images:*` tasks call them.
+
 ## v2.7.123 - 2026-12-06
 
 - The platform smoke (`task platform-smoke`), the dependency upgrade check and the ArangoDB dump import harness are now Bun scripts (`bun scripts/check-platform-smoke.ts`, `bun scripts/check-dependency-upgrade.ts`, `bun docs/verification/harnesses/arangodump-import-http.ts`), with the same checks and reports.
