@@ -135,17 +135,23 @@ impl EmbeddingProvider for GeminiProvider {
             .context("Failed to send request to Gemini embeddings API")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            if let Ok(err) = serde_json::from_str::<ErrorResponse>(&body) {
+                return Err(crate::ProviderError::failure(format!(
+                    "Gemini API error ({}): {}",
+                    status, err.error.message
+                )));
+            }
+            return Err(crate::ProviderError::failure(format!(
+                "Gemini API error ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read Gemini response body")?;
-
-        if !status.is_success() {
-            if let Ok(err) = serde_json::from_str::<ErrorResponse>(&body) {
-                bail!("Gemini API error ({}): {}", status, err.error.message);
-            }
-            bail!("Gemini API error ({}): {}", status, body);
-        }
 
         let parsed: BatchResponse =
             serde_json::from_str(&body).context("Failed to parse Gemini embeddings response")?;

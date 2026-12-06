@@ -99,17 +99,23 @@ impl EmbeddingProvider for OpenAiProvider {
             .context("Failed to send request to OpenAI embeddings API")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            if let Ok(err) = serde_json::from_str::<ErrorResponse>(&body) {
+                return Err(crate::ProviderError::failure(format!(
+                    "OpenAI API error ({}): {}",
+                    status, err.error.message
+                )));
+            }
+            return Err(crate::ProviderError::failure(format!(
+                "OpenAI API error ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read OpenAI response body")?;
-
-        if !status.is_success() {
-            if let Ok(err) = serde_json::from_str::<ErrorResponse>(&body) {
-                bail!("OpenAI API error ({}): {}", status, err.error.message);
-            }
-            bail!("OpenAI API error ({}): {}", status, body);
-        }
 
         let parsed: EmbeddingResponse =
             serde_json::from_str(&body).context("Failed to parse OpenAI embeddings response")?;

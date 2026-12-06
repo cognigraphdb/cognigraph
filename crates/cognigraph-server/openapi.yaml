@@ -3797,7 +3797,7 @@ components:
       type: object
       properties:
         error: { type: string }
-        code: { type: string, description: Optional machine-readable error code; enterprise_feature_required for Community edition admission. }
+        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502).' }
 paths:
   /health:
     get:
@@ -3987,6 +3987,7 @@ paths:
         '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; refused before any provider call" }
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
         '409': { description: Key conflict (upsert false) — nothing stored }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/{collection}/{key}:
     get:
       summary: Fetch one document
@@ -4148,6 +4149,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: Hits; may be cache-direct or cache-assisted }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/hybrid:
     post:
       summary: Hybrid BM25 + vector search with RRF fusion
@@ -4171,6 +4173,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: Fused hits }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/graph-augmented:
     post:
       summary: Semantic seeds + multi-hop expansion + ranked graph facts
@@ -4220,6 +4223,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
       responses:
         '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; warnings [{code: unexpanded_seeds, message, seeds: [{document_id, reason}]}] when a seed was not expanded; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/query:
     post:
       summary: Parsed read-write CGQL for ordinary collections (mutations; mounted only when COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true)

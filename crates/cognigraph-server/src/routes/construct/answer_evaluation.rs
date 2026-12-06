@@ -54,7 +54,12 @@ pub(super) async fn answer_eval_route(
         },
     )
     .await
-    .map_err(|e| AppError(CogniGraphError::BackendError(format!("answering: {e}"))))?;
+    .map_err(|e| {
+        AppError(crate::provider_failure::completion_step_failure(
+            "answering",
+            &e,
+        ))
+    })?;
     Ok(Json(json!({
         "space_type": req.space_type,
         "two_pass": req.two_pass,

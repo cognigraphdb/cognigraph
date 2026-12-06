@@ -100,14 +100,17 @@ impl OAuthProvider {
             .context("Failed to request OAuth token")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            return Err(crate::ProviderError::failure(format!(
+                "OAuth token request failed ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read OAuth token response")?;
-
-        if !status.is_success() {
-            bail!("OAuth token request failed ({}): {}", status, body);
-        }
 
         let token_resp: TokenResponse =
             serde_json::from_str(&body).context("Failed to parse OAuth token response")?;
@@ -196,21 +199,23 @@ impl EmbeddingProvider for OAuthProvider {
             .context("Failed to send request to OAuth embedding API")?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            if let Ok(err) = serde_json::from_str::<ErrorResponse>(&body) {
+                return Err(crate::ProviderError::failure(format!(
+                    "OAuth embedding API error ({}): {}",
+                    status, err.error.message
+                )));
+            }
+            return Err(crate::ProviderError::failure(format!(
+                "OAuth embedding API error ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read OAuth embedding response body")?;
-
-        if !status.is_success() {
-            if let Ok(err) = serde_json::from_str::<ErrorResponse>(&body) {
-                bail!(
-                    "OAuth embedding API error ({}): {}",
-                    status,
-                    err.error.message
-                );
-            }
-            bail!("OAuth embedding API error ({}): {}", status, body);
-        }
 
         let parsed: EmbeddingResponse =
             serde_json::from_str(&body).context("Failed to parse OAuth embedding response")?;

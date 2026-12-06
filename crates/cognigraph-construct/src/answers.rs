@@ -237,7 +237,8 @@ pub async fn answer_eval_with(
                       facts. Never invent facts; never reword them.";
         let response = provider
             .complete_json(system, &user, &answer_schema())
-            .await?;
+            .await
+            .map_err(cognigraph_embeddings::ProviderError::wrap)?;
         let mut asserted: Vec<String> = response
             .get("facts")
             .and_then(Value::as_array)
@@ -275,7 +276,8 @@ pub async fn answer_eval_with(
             );
             let additions = provider
                 .complete_json(system, &critic, &answer_schema())
-                .await?;
+                .await
+                .map_err(cognigraph_embeddings::ProviderError::wrap)?;
             if let Some(items) = additions.get("facts").and_then(Value::as_array) {
                 for item in items.iter().filter_map(|v| v.as_str()) {
                     if !asserted.iter().any(|have| have == item) {

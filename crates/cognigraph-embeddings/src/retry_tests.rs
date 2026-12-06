@@ -38,6 +38,18 @@ impl Reply {
         }
     }
 
+    /// Any body, sent as-is with the given status.
+    pub(crate) fn body(status: u16, body: String) -> Self {
+        Self {
+            body,
+            ..Self::status(status)
+        }
+    }
+
+    pub(crate) fn json_status(status: u16, body: Value) -> Self {
+        Self::body(status, body.to_string())
+    }
+
     pub(crate) fn retry_after(mut self, value: &str) -> Self {
         self.headers.push(("Retry-After", value.to_string()));
         self

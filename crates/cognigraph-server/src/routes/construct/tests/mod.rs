@@ -38,3 +38,5 @@ mod agreement;
 mod review_qualification;
 
 mod evaluation;
+
+mod provider_failure;

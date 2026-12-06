@@ -85,7 +85,8 @@ pub async fn draft_space_type(
             ),
             &entity_schema(),
         )
-        .await?;
+        .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let mut entities: Vec<EntityDef> = Vec::new();
     for item in stage1["entities"].as_array().cloned().unwrap_or_default() {
         let name = item["name"].as_str().unwrap_or_default().trim().to_string();
@@ -145,7 +146,8 @@ pub async fn draft_space_type(
             ),
             &rule_schema(),
         )
-        .await?;
+        .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let mut rules: Vec<RelationRule> = Vec::new();
     // Each chunk is folded and negation-indexed once, for every phrase.
     let prepared: Vec<PreparedText> = chunks.iter().map(|c| PreparedText::new(&c.text)).collect();

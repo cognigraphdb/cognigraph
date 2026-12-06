@@ -84,3 +84,7 @@ pub use sideviews::{
 pub use types::*;
 pub use validate::validate_neurons;
 pub use webnlg::{Corpus, Lane, PredicateScore, WebnlgScore, load_corpus, score_documents};
+
+#[cfg(test)]
+#[path = "provider_failure_tests.rs"]
+mod provider_failure_tests;

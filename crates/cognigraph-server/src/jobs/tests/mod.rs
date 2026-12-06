@@ -33,3 +33,5 @@ mod archival;
 mod panic_cleanup;
 
 mod stranded;
+
+mod provider_failure;

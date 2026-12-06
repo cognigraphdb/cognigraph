@@ -109,7 +109,12 @@ pub(super) async fn propose(
         &req.space_type,
     )
     .await
-    .map_err(|e| AppError(CogniGraphError::BackendError(format!("proposing: {e}"))))?;
+    .map_err(|e| {
+        AppError(crate::provider_failure::completion_step_failure(
+            "proposing",
+            &e,
+        ))
+    })?;
 
     // Store every proposal as `proposed` with authorship — the same shape
     // POST /api/neurons writes, so the review queue and acceptance validation

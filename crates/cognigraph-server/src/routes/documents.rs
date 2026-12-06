@@ -285,17 +285,25 @@ async fn embed_documents(
         };
         let result = joined
             .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?
-            .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?;
+            .map_err(|e| {
+                AppError(crate::provider_failure::embedding_failure(
+                    "document embedding",
+                    &e,
+                ))
+            })?;
         embedded.push(result);
     }
     embedded.sort_by_key(|(index, _)| *index);
     let vectors: Vec<Vec<f64>> = embedded.into_iter().flat_map(|(_, v)| v).collect();
     if vectors.len() != req.items.len() {
-        return Err(AppError(CogniGraphError::EmbeddingError(format!(
-            "provider returned {} vectors for {} items",
-            vectors.len(),
-            req.items.len()
-        ))));
+        return Err(AppError(crate::provider_failure::embedding_failure(
+            "document embedding",
+            &anyhow::anyhow!(
+                "the provider returned {} vectors for {} items",
+                vectors.len(),
+                req.items.len()
+            ),
+        )));
     }
 
     // Store: one atomic transaction for the whole batch (H4: this is the

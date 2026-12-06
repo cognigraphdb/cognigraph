@@ -32,6 +32,7 @@ mod offload;
 mod openapi_drift;
 #[cfg(feature = "enterprise")]
 mod promotions;
+mod provider_failure;
 #[cfg(feature = "enterprise")]
 mod refusals;
 mod routes;
