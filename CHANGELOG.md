@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.178 - 2026-12-06
+
+- Tooling: the ticket tool reports a file whose name matches a ticket file
+  name only when case is ignored, and refuses to allocate a new ticket until
+  it is renamed or removed.
+
 ## v2.7.177 - 2026-12-06
 
 - Tooling: the documentation check with `--include-product` lets the

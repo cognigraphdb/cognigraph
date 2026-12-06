@@ -21,15 +21,6 @@ afterEach(() => cleanup());
 
 const TOP = "usage: issue.ts [-h] {check,next,new} ...\n";
 const NEW = "usage: issue.ts new [-h] [--priority {P0,P1,P2,P3}] [--area AREA] title\n";
-function caseInsensitive(): boolean {
-  const [probe, done] = scratch();
-  try {
-    write(join(probe, "probe"), "");
-    return existsSync(join(probe, "PROBE"));
-  } finally {
-    done();
-  }
-}
 
 const rows = () =>
   read(join(issues, "README.md"))
@@ -311,6 +302,45 @@ describe("check findings", () => {
     expect(existsSync(join(issues, "CG-2.md"))).toBe(false);
   });
 
+  // On a case-insensitive file system (the macOS default) cg-9.md is the file
+  // CG-9.md, so allocating CG-9 would fail; it is refused on every system.
+  test("a ticket name that matches only when case is ignored is a finding and blocks new", () => {
+    // Reported sorted: APFS lists cg-4.md before cg-2.md.
+    for (const name of ["cg-9.md", "Cg-02.MD\n", "Cg-5.Md", "cg-4.md", "cg-2.md", "cg-9.md.orig"]) {
+      write(join(issues, name), `stray ${name}`);
+    }
+    const findings = [
+      ["Cg-02.MD\n", "02"],
+      ["Cg-5.Md", "5"],
+      ["cg-2.md", "2"],
+      ["cg-4.md", "4"],
+      ["cg-9.md", "9"],
+    ].map(
+      ([name, digits]) =>
+        `${name}: matches a ticket file name only when case is ignored; rename or remove it ` +
+        `(on a case-insensitive file system it is CG-${digits}.md)`,
+    );
+    const checked = run(root, "check");
+    expect(checked.code).toBe(1);
+    expect(report(checked.out)).toEqual({
+      issues: 1,
+      registry_rows: 1,
+      held_on_other_branches: {},
+      errors: findings,
+    });
+    const listing = readdirSync(issues).sort();
+    const created = run(root, "new", "Blocked by a name");
+    expect(created).toEqual({
+      code: 1,
+      out: "",
+      err: `refusing to allocate an identifier:\n${findings.join("\n")}\n`,
+    });
+    expect(readdirSync(issues).sort()).toEqual([...listing, ".registry.lock"].sort());
+    expect(read(join(issues, "README.md"))).toBe(REGISTRY);
+    expect(read(join(issues, "cg-9.md"))).toBe("stray cg-9.md");
+    expect(git(root, "status", "--porcelain", "--", "issues/README.md", "issues/CG-1.md")).toBe("");
+  });
+
   test("a record committed under a subfolder cannot be read back", () => {
     write(join(issues, "sub/CG-2.md"), "# CG-2: Nested\n\n- Status: Open\n- Priority: P2\n");
     git(root, "add", "-A");
@@ -485,25 +515,28 @@ describe("files the allocator writes", () => {
     expect(readdirSync(issues).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  // On a case-insensitive file system (the macOS default) a lower-case cg-3.md
-  // holds the name CG-3.md: the reserved record already written is removed
-  // again and the registry is left alone.
-  test.if(caseInsensitive())("a failed write removes the records this run created", () => {
+  // An immutable registry (chflags uchg, macOS) cannot be replaced, so the
+  // write fails after both records are written: they are removed again, the
+  // registry is left alone and no temporary file stays behind.
+  const darwin = process.platform === "darwin";
+  test.if(darwin)("a failed write removes the records this run created", () => {
     git(root, "checkout", "-q", "-b", "a");
     write(join(issues, "CG-2.md"), "# CG-2: Found on a\n\n- Status: Open\n- Priority: P2\n");
     git(root, "add", "-A");
     git(root, "commit", "-qm", "a");
     git(root, "checkout", "-q", "-");
-    write(join(issues, "cg-3.md"), "lower case\n");
-    const { code, out } = run(root, "new", "Blocked by a name");
-    expect([code, out]).toEqual([1, ""]);
-    expect(readdirSync(issues).sort()).toEqual([
-      ".registry.lock",
-      "CG-1.md",
-      "README.md",
-      "cg-3.md",
-    ]);
-    expect(read(join(issues, "README.md"))).toBe(REGISTRY);
+    const registry = join(issues, "README.md");
+    expect(Bun.spawnSync(["chflags", "uchg", registry]).exitCode).toBe(0);
+    let result: { code: number; out: string; err: string };
+    try {
+      result = run(root, "new", "Blocked by the registry");
+    } finally {
+      expect(Bun.spawnSync(["chflags", "nouchg", registry]).exitCode).toBe(0);
+    }
+    expect([result.code, result.out]).toEqual([1, ""]);
+    expect(result.err).toContain("EPERM: operation not permitted, rename");
+    expect(readdirSync(issues).sort()).toEqual([".registry.lock", "CG-1.md", "README.md"]);
+    expect(read(registry)).toBe(REGISTRY);
   });
 
   test("a new record carries today's local date and the template", () => {
