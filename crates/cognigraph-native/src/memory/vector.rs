@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
@@ -107,6 +108,7 @@ impl NativeBackend {
         // Candidate resolution takes its own read locks. Never recursively
         // acquire the state lock while a writer could be waiting for it.
         drop(state);
+        check_query_length(collection_name, query_vector.len(), sidecar.dimensions())?;
         let candidates = sidecar.scan_top(
             query_vector,
             opts.limit.saturating_mul(4).max(32),
@@ -214,6 +216,40 @@ impl NativeBackend {
             tracing::warn!(error = %e, collection = collection_name, key, "sidecar delta rejected");
         }
     }
+}
+
+/// Refuse an empty query vector.
+pub(super) fn check_query_not_empty(query_vector: &[f64]) -> Result<()> {
+    if query_vector.is_empty() {
+        return Err(CogniGraphError::ValidationError(
+            "the query vector is empty".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a query whose length differs from that of every stored vector,
+/// naming the stored lengths. A collection that holds no vector accepts any
+/// length (and finds nothing); an empty stored vector matches nothing and is
+/// not counted.
+pub(super) fn check_query_length(
+    collection_name: &str,
+    query_len: usize,
+    stored: impl IntoIterator<Item = usize>,
+) -> Result<()> {
+    let stored: BTreeSet<usize> = stored.into_iter().filter(|len| *len > 0).collect();
+    if stored.is_empty() || stored.contains(&query_len) {
+        return Ok(());
+    }
+    let lengths: Vec<String> = stored.iter().map(usize::to_string).collect();
+    let lengths = match lengths.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => lengths.concat(),
+    };
+    Err(CogniGraphError::ValidationError(format!(
+        "the query vector's dimension is {query_len}; the vectors in `{collection_name}` \
+         have dimension {lengths}"
+    )))
 }
 
 #[cfg(test)]

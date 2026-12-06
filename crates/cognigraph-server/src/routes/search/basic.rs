@@ -38,6 +38,7 @@ pub(super) async fn vector_search(
     Json(req): Json<VectorSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     check_limit("limit", req.limit, MAX_SEARCH_LIMIT)?;
+    super::check_threshold(req.threshold)?;
     let opts = VectorSearchOpts {
         threshold: Some(req.threshold),
         limit: req.limit,

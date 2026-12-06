@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.139 - 2026-12-06
+
+- Vector search refuses an empty query vector, and one whose dimension matches no vector stored in the collection, with 400 naming the stored dimension, instead of answering with no results; this applies to the search routes, CGQL and Lua. Search routes refuse a `threshold` outside [-1, 1], and hybrid search refuses `rrf_k` of 0 or less and negative weights, so a fused score can no longer be `null` or negative.
+
 ## v2.7.138 - 2026-12-06
 
 - `GET /api/graph/relationships` returns one page of a vertex's edges instead of all of them: 100 by default, up to 1,000 with `limit`, in key order. Follow `next_after_key` (passed as `after_key`) while `has_more` is true. A larger `limit` is refused with 400. A caller that relied on getting every edge in one response must now follow the pages.

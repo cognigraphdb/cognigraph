@@ -24,6 +24,8 @@ pub use edge_lookup::edge_lookup_contract;
 
 mod edge_page;
 pub use edge_page::edge_page_contract;
+mod vector_query;
+pub use vector_query::vector_query_contract;
 
 mod equality_lookup;
 pub use equality_lookup::equality_lookup_contract;
@@ -848,6 +850,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     edge_page_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
+    vector_query_contract(backend, prefix).await;
     filtered_scan_contract(backend, prefix).await;
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;

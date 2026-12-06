@@ -174,6 +174,11 @@ The vector input is semantically valid when it is:
 - a bind variable
 - a numeric array literal, for example `[0.1, 0.2, -0.3]`
 
+At run time the vector must not be empty, and its length must equal the
+length of at least one vector stored in the collection; otherwise the query
+fails with a validation error that names the stored length. A collection
+that holds no vector returns no rows.
+
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
 function call in v1.
 

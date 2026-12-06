@@ -160,6 +160,42 @@ fn check_limit(name: &str, value: usize, max: usize) -> Result<(), AppError> {
     Ok(())
 }
 
+fn invalid(message: String) -> AppError {
+    AppError(cognigraph_core::CogniGraphError::ValidationError(message))
+}
+
+/// Cosine similarity lies in [-1, 1]; a threshold outside it accepts every
+/// match or none.
+fn check_threshold(threshold: f64) -> Result<(), AppError> {
+    if !(-1.0..=1.0).contains(&threshold) {
+        return Err(invalid(format!(
+            "`threshold` is {threshold}; it must be between -1 and 1"
+        )));
+    }
+    Ok(())
+}
+
+/// A rank-fusion constant divides every rank term: zero or less makes a term
+/// infinite or negative.
+fn check_rrf_k(rrf_k: f64) -> Result<(), AppError> {
+    if rrf_k <= 0.0 {
+        return Err(invalid(format!(
+            "`rrf_k` is {rrf_k}; it must be greater than 0"
+        )));
+    }
+    Ok(())
+}
+
+/// A negative fusion weight ranks a leg's best matches last.
+fn check_weight(name: &str, weight: f64) -> Result<(), AppError> {
+    if weight < 0.0 {
+        return Err(invalid(format!(
+            "`{name}` is {weight}; it must be at least 0"
+        )));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Helper: require embedder or return error
 // ---------------------------------------------------------------------------
@@ -220,6 +256,10 @@ async fn embed_query_cached(
 #[cfg(test)]
 #[path = "limit_tests.rs"]
 mod limit_tests;
+
+#[cfg(test)]
+#[path = "parameter_tests.rs"]
+mod parameter_tests;
 
 #[cfg(test)]
 #[path = "hit_resolution_tests.rs"]
