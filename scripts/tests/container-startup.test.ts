@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { HELPER as HARNESS_HELPER } from "../../docs/verification/harnesses/runtime-build-comparison";
 import { consoleAssets, isolatedEnv, startup } from "../check-container-startup";
 import {
   CommandError,
@@ -258,12 +259,13 @@ describe("startup", () => {
 });
 
 describe("helper pin", () => {
-  test("the Python load harness uses the same digest-pinned helper", () => {
-    const harness = readFileSync(
-      join(import.meta.dir, "../../docs/verification/harnesses/runtime-build-comparison.py"),
-      "utf8",
+  test("the load harness uses the same digest-pinned helper and pins none of its own", () => {
+    const path = join(
+      import.meta.dir,
+      "../../docs/verification/harnesses/runtime-build-comparison.ts",
     );
-    expect(harness).toContain(`HELPER = '${HELPER}'`);
+    expect(HARNESS_HELPER).toBe(HELPER);
+    expect(readFileSync(path, "utf8")).not.toContain("busybox:");
     expect(HELPER).toMatch(/^busybox:[0-9.]+@sha256:[0-9a-f]{64}$/);
   });
 });

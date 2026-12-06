@@ -1,8 +1,9 @@
 // Python's random.Random for a non-negative integer seed: the MT19937
 // generator seeded by init_by_array over the seed's 32-bit words (low word
 // first, [0] for zero), getrandbits(k) for k <= 32 and randrange(n) by
-// rejection sampling over n.bit_length() bits, as CPython draws them. Enough
-// for the benchmark bootstrap; random() and the other methods are not ported.
+// rejection sampling over n.bit_length() bits, random() from two words
+// (27 + 26 bits) and choices(population, k) without weights, as CPython
+// draws them. The other methods are not ported.
 
 const N = 624;
 const M = 397;
@@ -83,6 +84,20 @@ export class PyRandom {
   getrandbits(k: number): number {
     if (!Number.isInteger(k) || k < 1 || k > 32) throw new Error(`getrandbits(${k}) is not ported`);
     return this.next() >>> (32 - k);
+  }
+
+  /** random.random(): 53 bits from two words, as CPython's genrand_res53. */
+  random(): number {
+    const a = this.next() >>> 5;
+    const b = this.next() >>> 6;
+    return (a * 67108864 + b) * (1 / 9007199254740992);
+  }
+
+  /** random.choices(population, k=k) without weights or cumulative weights. */
+  choices<T>(population: readonly T[], k: number): T[] {
+    const n = population.length;
+    if (n === 0 && k > 0) throw new Error("choices from an empty population");
+    return Array.from({ length: k }, () => population[Math.floor(this.random() * n)] as T);
   }
 
   /** random.randrange(n) for 1 <= n <= 2^32. */
