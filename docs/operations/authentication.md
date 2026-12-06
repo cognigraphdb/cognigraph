@@ -133,6 +133,14 @@ Onboarding leaves the host-admin session unchanged and does not retain the new
 password after completion. The tenant form uses server-default quotas;
 `max_active_jobs` is enforced.
 
+A tenant whose deletion started but did not finish (see **Delete** below) is
+listed as **Deleting**, not Suspended. Its row offers only **Finish deletion**,
+which repeats the deletion; it cannot be resumed or given an administrator.
+Creating a tenant whose store files are already in the data directory is
+refused, and the dialog says so: the console never attaches existing files.
+Adopt them with `cognigraph tenant create NAME --adopt`, or have an operator
+move them away first.
+
 ### Console capability policy
 
 The console verifies `/api/auth/session` before mounting pages and periodically

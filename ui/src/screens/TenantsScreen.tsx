@@ -28,7 +28,13 @@ import {
   type TenantDeletionResult,
 } from "../components/TenantDeletion.tsx";
 import { BootstrapTenantAdminDialog, CreateTenantDialog } from "../components/TenantOnboarding.tsx";
-import { TENANT_STATUS_META, type TenantListResponse, type TenantRecord } from "../lib/tenants.ts";
+import {
+  TENANT_STATUS_META,
+  type TenantListResponse,
+  type TenantRecord,
+  tenantActions,
+  tenantState,
+} from "../lib/tenants.ts";
 import { formatUnixSeconds } from "../lib/tokens.ts";
 import type { UserAccount } from "../lib/users.ts";
 import type { Notify } from "../types.ts";
@@ -109,9 +115,18 @@ export function TenantsScreen({ api, notify }: { api: CogniGraphApi; notify: Not
       title: "Status",
       dataIndex: "status",
       width: 100,
-      render: (value: TenantRecord["status"]) => {
-        const meta = TENANT_STATUS_META[value];
-        return <Tag color={meta?.color}>{meta?.label ?? String(value)}</Tag>;
+      render: (value: TenantRecord["status"], tenant) => {
+        const state = tenantState(tenant);
+        const meta = TENANT_STATUS_META[state];
+        const tag = <Tag color={meta?.color}>{meta?.label ?? String(value)}</Tag>;
+        if (state !== "deleting") return tag;
+        return (
+          <Tooltip
+            title={`Deletion started ${formatUnixSeconds(tenant.deleting_since ?? 0)} and has not finished. Its users are locked out. Finish deletion completes it; the server also completes it at its next start.`}
+          >
+            {tag}
+          </Tooltip>
+        );
       },
     },
     {
@@ -145,22 +160,26 @@ export function TenantsScreen({ api, notify }: { api: CogniGraphApi; notify: Not
       render: (_, tenant) => {
         const busy = busyName !== undefined;
         const spinning = busyName === tenant.name;
+        const actions = tenantActions(tenant);
+        const deleting = tenantState(tenant) === "deleting";
         return (
           <span className="actions-row-base tenant-actions">
-            <Tooltip title="Available for active tenants without an Admin. Existing administrators manage further accounts from their own session.">
-              <Button
-                disabled={busy || tenant.status !== "active"}
-                size="small"
-                type="text"
-                onClick={(event) => {
-                  onboardingTrigger.current = event.currentTarget;
-                  setBootstrapName(tenant.name);
-                }}
-              >
-                Set up admin
-              </Button>
-            </Tooltip>
-            {tenant.status === "active" ? (
+            {deleting ? null : (
+              <Tooltip title="Available for active tenants without an Admin. Existing administrators manage further accounts from their own session.">
+                <Button
+                  disabled={busy || !actions.setUpAdmin}
+                  size="small"
+                  type="text"
+                  onClick={(event) => {
+                    onboardingTrigger.current = event.currentTarget;
+                    setBootstrapName(tenant.name);
+                  }}
+                >
+                  Set up admin
+                </Button>
+              </Tooltip>
+            )}
+            {actions.suspend ? (
               <Popconfirm
                 cancelText="Cancel"
                 icon={<WarningCircle className="confirm-icon" size={17} weight="fill" />}
@@ -185,7 +204,8 @@ export function TenantsScreen({ api, notify }: { api: CogniGraphApi; notify: Not
                   Suspend
                 </Button>
               </Popconfirm>
-            ) : (
+            ) : null}
+            {actions.resume ? (
               <Button
                 disabled={busy}
                 icon={
@@ -197,7 +217,7 @@ export function TenantsScreen({ api, notify }: { api: CogniGraphApi; notify: Not
               >
                 Resume
               </Button>
-            )}
+            ) : null}
             <Button
               danger
               disabled={busy}
@@ -209,7 +229,7 @@ export function TenantsScreen({ api, notify }: { api: CogniGraphApi; notify: Not
               size="small"
               type="text"
             >
-              Delete
+              {actions.remove}
             </Button>
           </span>
         );

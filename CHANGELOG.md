@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.168 - 2026-12-06
+
+- Console: a tenant whose deletion did not finish is listed as Deleting
+  instead of Suspended, and its row offers Finish deletion instead of
+  Resume and Set up admin, which the server refuses. Creating a tenant over
+  store files already in the data directory now explains that adoption is
+  done with `cognigraph tenant create NAME --adopt`.
+
 ## v2.7.167 - 2026-12-06
 
 - Build: fresh test builds of the workspace no longer warn about unused
