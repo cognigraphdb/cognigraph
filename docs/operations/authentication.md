@@ -15,6 +15,20 @@ TOKEN=$(curl -s -X POST :3000/api/auth/login \
 curl -H "Authorization: Bearer $TOKEN" ':3000/api/documents?collection=docs'
 ```
 
+### Usernames and tenants
+
+A username is unique within its tenant; two tenants may each have an `ann`.
+The login body takes an optional `tenant` (`{"username":"ann","password":"...","tenant":"acme"}`).
+Without it, the server signs in to the one account of that name whose password
+matches. If the same password opens accounts in more than one tenant, the
+answer is 401 asking for `tenant`; a wrong password is always reported as
+invalid credentials, so sign-in does not reveal which tenants hold a name.
+
+The bootstrap names are reserved: `host-admin` belongs only to the bootstrap
+HostAdmin, in every tenant, and in the default tenant `admin` may only be an
+Admin. Creating a user with a reserved name answers 409 whether or not the
+account exists. Other tenants may name their own users `admin`.
+
 ### Passwords and sessions
 
 A JWT session is checked against the stored user on every request. Each user
@@ -37,9 +51,12 @@ sessions are revoked and the log says so, naming the variable. The API refuses
 to change that password with 403 and names the variable to change instead.
 Unset the variable to manage the account's password through the API; the last
 applied password stays. Changing `COGNIGRAPH_HOST_ADMIN_PASSWORD` and
-restarting is the host-level reset for a lost `host-admin` password. An
-`admin` account that exists with another role or in another tenant is left as
-it is.
+restarting is the host-level reset for a lost `host-admin` password. Each
+bootstrap looks only at the default tenant. If its name is held there by an
+account of another role (only a store written by an older version can hold
+one), the server does not start: it exits with the configuration-error code
+and names the user, its role and the variable, so the user can be renamed or
+deleted, or the variable unset.
 
 `GET /api/auth/session` reports the verified user, granted scopes (kebab-case
 wire names), server edition and `auth_enabled`. Every valid role can inspect
@@ -96,8 +113,8 @@ than overwritten ambiguously.
 ### Console tenant onboarding
 
 On an Enterprise multi-tenant server, sign in as `host-admin` and open **Tenants**.
-Create a tenant, then complete **Set up first administrator** with a globally
-unique username and a password. If you close this step, the tenant remains;
+Create a tenant, then complete **Set up first administrator** with a username
+(unique within that tenant) and a password. If you close this step, the tenant remains;
 use **Set up admin** on its active tenant row to resume. The server refuses setup
 if any Admin already exists in that tenant. This is an initial bootstrap step,
 not a password-reset or additional-user endpoint.

@@ -34,6 +34,14 @@ const WORK_MARKERS_COMPLETE: &str = "_complete";
 /// behave exactly as before tenancy existed.
 pub const DEFAULT_TENANT: &str = "default";
 
+/// The default tenant's bootstrap Admin. Only an Admin may hold this name
+/// in the default tenant; other tenants may use it freely.
+pub const BOOTSTRAP_ADMIN: &str = "admin";
+
+/// The bootstrap HostAdmin. Reserved in every tenant: only the HostAdmin
+/// in the default tenant may hold it.
+pub const BOOTSTRAP_HOST_ADMIN: &str = "host-admin";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
@@ -274,35 +282,23 @@ impl AuthProvider {
         })
     }
 
-    /// Ensure an `admin` user exists with the given password (bootstrap).
+    /// Ensure the default tenant's `admin` user exists with the given
+    /// password (bootstrap).
     ///
     /// The configuration variable named by `variable` owns the password: a
     /// value that does not verify against the stored hash replaces it and
     /// revokes the account's sessions, and the API refuses to change it
-    /// while the provider runs. An `admin` account with another role or in
-    /// another tenant is left as it is.
+    /// while the provider runs. A user named `admin` in another tenant is a
+    /// different account and is left alone; a default-tenant `admin` with
+    /// another role (possible only in data written before the name was
+    /// reserved) is refused as a conflict naming the variable.
     pub async fn bootstrap_admin(
         &self,
         password: &str,
         variable: &str,
     ) -> Result<BootstrapOutcome> {
-        match self.find_by_username("admin").await? {
-            None => {
-                self.create_user("admin", password, Role::Admin).await?;
-                self.manage("admin", variable);
-                Ok(BootstrapOutcome::Created)
-            }
-            Some(document)
-                if user_from_doc(&document).is_some_and(|user| {
-                    user.role == Role::Admin && user.tenant == DEFAULT_TENANT
-                }) =>
-            {
-                let outcome = self.apply_bootstrap_password(&document, password).await?;
-                self.manage("admin", variable);
-                Ok(outcome)
-            }
-            Some(_) => Ok(BootstrapOutcome::Unchanged),
-        }
+        self.bootstrap(BOOTSTRAP_ADMIN, Role::Admin, password, variable)
+            .await
     }
 
     /// Ensure the control-plane-only bootstrap HostAdmin exists. Its password
@@ -315,24 +311,41 @@ impl AuthProvider {
         password: &str,
         variable: &str,
     ) -> Result<BootstrapOutcome> {
-        match self.find_by_username("host-admin").await? {
-            Some(document)
-                if user_from_doc(&document).is_some_and(|user| user.role == Role::HostAdmin) =>
-            {
-                let outcome = self.apply_bootstrap_password(&document, password).await?;
-                self.manage("host-admin", variable);
-                Ok(outcome)
-            }
-            Some(_) => Err(CogniGraphError::DocumentConflict(
-                "bootstrap username `host-admin` exists with another role or is malformed".into(),
-            )),
+        self.bootstrap(BOOTSTRAP_HOST_ADMIN, Role::HostAdmin, password, variable)
+            .await
+    }
+
+    async fn bootstrap(
+        &self,
+        username: &str,
+        role: Role,
+        password: &str,
+        variable: &str,
+    ) -> Result<BootstrapOutcome> {
+        let outcome = match self.find_user(DEFAULT_TENANT, username).await? {
             None => {
-                self.create_user("host-admin", password, Role::HostAdmin)
-                    .await?;
-                self.manage("host-admin", variable);
-                Ok(BootstrapOutcome::Created)
+                self.create_user(username, password, role).await?;
+                BootstrapOutcome::Created
             }
-        }
+            Some(document) => match user_from_doc(&document) {
+                Some(user) if user.role == role => {
+                    self.apply_bootstrap_password(&document, password).await?
+                }
+                found => {
+                    let held = found.map_or_else(
+                        || "a malformed record".to_string(),
+                        |user| format!("role `{}`", role_name(user.role)),
+                    );
+                    return Err(CogniGraphError::DocumentConflict(format!(
+                        "{variable} is set, but the bootstrap username `{username}` is held by {held} \
+                         in the default tenant instead of `{}`; rename or delete that user, or unset {variable}",
+                        role_name(role)
+                    )));
+                }
+            },
+        };
+        self.manage(username, variable);
+        Ok(outcome)
     }
 
     fn manage(&self, username: &str, variable: &str) {
@@ -342,7 +355,8 @@ impl AuthProvider {
             .insert(username.to_string(), variable.to_string());
     }
 
-    /// The configuration variable that owns this user's password, if any.
+    /// The configuration variable that owns the password of this
+    /// default-tenant user, if any. Users of other tenants are never managed.
     pub fn password_managed_by(&self, username: &str) -> Option<String> {
         self.managed
             .lock()
@@ -353,7 +367,11 @@ impl AuthProvider {
 
     fn refuse_managed(&self, document: &Value) -> Result<()> {
         let username = document.get("username").and_then(Value::as_str);
-        match username.and_then(|name| self.password_managed_by(name)) {
+        let in_default = document.get("tenant").and_then(Value::as_str) == Some(DEFAULT_TENANT);
+        match username
+            .filter(|_| in_default)
+            .and_then(|name| self.password_managed_by(name))
+        {
             Some(variable) => Err(CogniGraphError::Forbidden(format!(
                 "the password of `{}` is set by {variable}; change {variable} and restart the server",
                 username.unwrap_or_default()
@@ -498,7 +516,8 @@ impl AuthProvider {
         role: Role,
         tenant: &str,
     ) -> Result<User> {
-        if self.find_by_username(username).await?.is_some() {
+        reserved_name(username, role, tenant)?;
+        if self.find_user(tenant, username).await?.is_some() {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "user `{username}` already exists"
             )));
@@ -842,14 +861,25 @@ impl AuthProvider {
         self.backend.delete_document(USERS_COLLECTION, key).await
     }
 
-    async fn find_by_username(&self, username: &str) -> Result<Option<Value>> {
+    /// Every user record with this name, in any tenant.
+    async fn users_named(&self, username: &str) -> Result<Vec<Value>> {
         let docs = self
             .backend
             .list_documents(USERS_COLLECTION, None, None)
             .await?;
         Ok(docs
             .into_iter()
-            .find(|doc| doc.get("username").and_then(Value::as_str) == Some(username)))
+            .filter(|doc| doc.get("username").and_then(Value::as_str) == Some(username))
+            .collect())
+    }
+
+    /// The user with this name in this tenant. Names are unique per tenant.
+    async fn find_user(&self, tenant: &str, username: &str) -> Result<Option<Value>> {
+        Ok(self
+            .users_named(username)
+            .await?
+            .into_iter()
+            .find(|doc| doc.get("tenant").and_then(Value::as_str) == Some(tenant)))
     }
 
     pub async fn verify_password(&self, username: &str, password: &str) -> Result<User> {
@@ -857,15 +887,48 @@ impl AuthProvider {
     }
 
     /// Verify a username and password and return the user with the session
-    /// epoch a session issued now must carry.
+    /// epoch a session issued now must carry. Without a tenant, the account
+    /// is the one, in any tenant, that the password opens; see
+    /// [`Self::sign_in_at`].
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<(User, u64)> {
-        let doc = self
-            .find_by_username(username)
-            .await?
-            .ok_or_else(|| auth_err("invalid credentials"))?;
-        if !password_matches(&doc, password)? {
-            return Err(auth_err("invalid credentials"));
+        self.sign_in_at(None, username, password).await
+    }
+
+    /// Sign in to `tenant`'s account of this name or, with `None`, to the
+    /// one account of this name whose password matches. When the password
+    /// opens accounts in several tenants the caller must name the tenant;
+    /// that answer is given only to a caller who holds the password, so a
+    /// wrong password never reveals where else the name exists.
+    pub async fn sign_in_at(
+        &self,
+        tenant: Option<&str>,
+        username: &str,
+        password: &str,
+    ) -> Result<(User, u64)> {
+        let mut opened = Vec::new();
+        // An unreadable record must not lock out another tenant's account
+        // of the same name; it is reported only when nothing opened.
+        let mut unreadable = None;
+        for doc in self.users_named(username).await? {
+            let in_tenant = doc.get("tenant").and_then(Value::as_str);
+            if tenant.is_some_and(|tenant| in_tenant != Some(tenant)) {
+                continue;
+            }
+            match password_matches(&doc, password) {
+                Ok(true) => opened.push(doc),
+                Ok(false) => {}
+                Err(error) => unreadable = Some(error),
+            }
         }
+        let doc = match opened.len() {
+            0 => return Err(unreadable.unwrap_or_else(|| auth_err("invalid credentials"))),
+            1 => opened.remove(0),
+            _ => {
+                return Err(auth_err(
+                    "these credentials open accounts in more than one tenant; sign in with `tenant`",
+                ));
+            }
+        };
         let user = user_from_doc(&doc).ok_or_else(|| auth_err("user record is corrupt"))?;
         Ok((user, session_epoch(&doc)))
     }
@@ -1029,6 +1092,32 @@ impl AuthProvider {
             })
             .collect())
     }
+}
+
+/// Refuse a bootstrap name for an account the bootstrap would not create.
+/// The answer depends on the name, role and tenant only, never on which
+/// accounts exist.
+fn reserved_name(username: &str, role: Role, tenant: &str) -> Result<()> {
+    let allowed = match username {
+        BOOTSTRAP_HOST_ADMIN => role == Role::HostAdmin && tenant == DEFAULT_TENANT,
+        BOOTSTRAP_ADMIN if tenant == DEFAULT_TENANT => role == Role::Admin,
+        _ => true,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(CogniGraphError::DocumentConflict(format!(
+            "username `{username}` is reserved for the bootstrap account; choose another name"
+        )))
+    }
+}
+
+/// The wire name of a role, as the API spells it.
+fn role_name(role: Role) -> String {
+    serde_json::to_value(role)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{role:?}"))
 }
 
 fn hash_password(password: &str) -> Result<String> {

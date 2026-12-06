@@ -70,8 +70,21 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// Report what a bootstrap did with its configured password. A changed
 /// variable is never applied silently.
-fn log_bootstrap(username: &str, variable: &str, outcome: cognigraph_auth::BootstrapOutcome) {
+/// Log what a bootstrap did. A bootstrap name held by an account of
+/// another role stops the start as a configuration error naming it.
+fn log_bootstrap(
+    username: &str,
+    variable: &str,
+    outcome: cognigraph_core::Result<cognigraph_auth::BootstrapOutcome>,
+) {
     use cognigraph_auth::BootstrapOutcome;
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(cognigraph_core::CogniGraphError::DocumentConflict(conflict)) => {
+            config::refuse(&conflict)
+        }
+        Err(error) => panic!("Failed to bootstrap the `{username}` user: {error}"),
+    };
     match outcome {
         BootstrapOutcome::Created => {
             tracing::info!("bootstrap: created `{username}` with the password from {variable}")
@@ -420,15 +433,13 @@ async fn serve() {
         if let Some(password) = &config.admin_password {
             let outcome = auth
                 .bootstrap_admin(password, "COGNIGRAPH_ADMIN_PASSWORD")
-                .await
-                .expect("Failed to bootstrap admin user");
+                .await;
             log_bootstrap("admin", "COGNIGRAPH_ADMIN_PASSWORD", outcome);
         }
         if let Some(password) = &config.host_admin_password {
             let outcome = auth
                 .bootstrap_host_admin(password, "COGNIGRAPH_HOST_ADMIN_PASSWORD")
-                .await
-                .expect("Failed to bootstrap host-admin user");
+                .await;
             log_bootstrap("host-admin", "COGNIGRAPH_HOST_ADMIN_PASSWORD", outcome);
         }
         tracing::info!("Auth enabled (bearer tokens + RBAC)");

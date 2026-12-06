@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.148 - 2026-12-06
+
+- Security: usernames are now unique per tenant, so creating a user no longer reveals whether the name exists in another tenant. `POST /api/auth/login` accepts an optional `tenant`; without it, the account the password opens is used. The bootstrap names are reserved (`host-admin` everywhere, `admin` for an Admin in the default tenant). A bootstrap name held by another role now stops the start with a configuration error naming the user instead of a panic or a silent skip.
+
 ## v2.7.147 - 2026-12-06
 
 - The console shell is served `no-cache` and its content-hashed files `immutable`, so an upgrade no longer leaves a blank console until a hard reload: a request for a missing file (such as the previous build's script) now answers 404 instead of the shell. Console responses carry a same-origin content security policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, so another site can no longer frame the console.

@@ -100,6 +100,10 @@ async fn session(
 struct LoginRequest {
     username: String,
     password: String,
+    /// The tenant whose account to sign in to. Usernames are unique per
+    /// tenant; without it, the one account the password opens is used.
+    #[serde(default)]
+    tenant: Option<String>,
 }
 
 async fn login(
@@ -118,7 +122,7 @@ async fn login(
     })?;
     let (secret, ttl) = (&jwt.0, jwt.1);
     let (user, epoch) = auth
-        .sign_in(&req.username, &req.password)
+        .sign_in_at(req.tenant.as_deref(), &req.username, &req.password)
         .await
         .map_err(AppError)?;
     // A suspended (or deleted) tenant's users must not receive sessions:
@@ -155,6 +159,10 @@ mod session_tests;
 #[path = "auth_password_tests.rs"]
 mod password_tests;
 
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "auth_tenant_login_tests.rs"]
+mod tenant_login_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +195,7 @@ mod tests {
                 Json(LoginRequest {
                     username: "bob".into(),
                     password: "hunter2hunter2".into(),
+                    tenant: None,
                 }),
             )
             .await
@@ -237,6 +246,7 @@ mod tests {
                 Json(LoginRequest {
                     username: "host".into(),
                     password: "host-secret".into(),
+                    tenant: None,
                 }),
             )
             .await
