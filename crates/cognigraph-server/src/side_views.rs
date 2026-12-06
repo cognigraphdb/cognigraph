@@ -6,6 +6,7 @@
 //! Weak registrations disappear when work completes; no durable tombstone table
 //! is needed because provider futures cannot survive a process restart.
 
+use crate::panic_boundary::Recover;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -37,7 +38,7 @@ pub(crate) struct Source {
 
 impl SideViews {
     fn scope(&self, tenant: &str, incarnation: &str) -> Scope {
-        let mut scopes = self.scopes.lock().expect("side-view scopes lock");
+        let mut scopes = self.scopes.lock().recover();
         scopes.retain(|_, scope| scope.strong_count() > 0);
         let slot = scopes
             .entry((tenant.into(), incarnation.into()))

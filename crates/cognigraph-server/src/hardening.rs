@@ -4,6 +4,7 @@
 //! text exposition format by hand, and rate limiting is a fixed-window
 //! per-IP counter.
 
+use crate::panic_boundary::Recover;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
@@ -65,7 +66,7 @@ impl RecentErrors {
     /// caller leaves `seq` at its default (0); this owns it.
     pub fn record(&self, mut event: ErrorEvent) {
         event.seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let mut events = self.events.lock().expect("recent-errors lock poisoned");
+        let mut events = self.events.lock().recover();
         if events.len() == self.capacity {
             events.pop_front();
         }
@@ -80,7 +81,7 @@ impl RecentErrors {
     /// event may be another tenant's request, so its path is cut down to the
     /// route it hit before a tenant admin sees it.
     pub fn snapshot(&self, tenant: Option<&str>, redact_unattributed: bool) -> Vec<ErrorEvent> {
-        let events = self.events.lock().expect("recent-errors lock poisoned");
+        let events = self.events.lock().recover();
         events
             .iter()
             .rev()
@@ -126,6 +127,8 @@ pub struct Metrics {
     pub responses_5xx: AtomicU64,
     pub duration_micros_sum: AtomicU64,
     pub started_unix: AtomicU64,
+    /// Requests whose handler panicked, answered 500 by the panic boundary.
+    pub handler_panics: AtomicU64,
 }
 
 impl Metrics {
@@ -157,12 +160,15 @@ impl Metrics {
              # TYPE cognigraph_request_duration_seconds summary\n\
              cognigraph_request_duration_seconds_sum {}\n\
              cognigraph_request_duration_seconds_count {total}\n\
+             # TYPE cognigraph_handler_panics_total counter\n\
+             cognigraph_handler_panics_total {}\n\
              # TYPE cognigraph_uptime_seconds gauge\n\
              cognigraph_uptime_seconds {}\n",
             self.responses_2xx.load(Ordering::Relaxed),
             self.responses_4xx.load(Ordering::Relaxed),
             self.responses_5xx.load(Ordering::Relaxed),
             self.duration_micros_sum.load(Ordering::Relaxed) as f64 / 1_000_000.0,
+            self.handler_panics.load(Ordering::Relaxed),
             now.saturating_sub(self.started_unix.load(Ordering::Relaxed)),
         )
     }
@@ -272,7 +278,7 @@ impl RateLimiter {
 
     pub fn allow(&self, ip: IpAddr, now_unix: u64) -> bool {
         let window = now_unix / self.window_secs;
-        let mut windows = self.windows.lock().expect("rate limiter lock poisoned");
+        let mut windows = self.windows.lock().recover();
         // Lazy prune: drop stale windows once the map grows.
         if windows.len() > 10_000 {
             windows.retain(|_, (w, _)| *w == window);
@@ -345,3 +351,7 @@ mod tests {
 #[cfg(test)]
 #[path = "hardening_log_tests.rs"]
 mod log_tests;
+
+#[cfg(test)]
+#[path = "hardening_poison_tests.rs"]
+mod poison_tests;

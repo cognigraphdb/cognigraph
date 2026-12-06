@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 
 mod fault_backend;
 mod isolation;
+mod poison;
 use fault_backend::FaultBackend;
 
 async fn seed(state: &AppState, collection: &str, key: &str, sides: usize) {

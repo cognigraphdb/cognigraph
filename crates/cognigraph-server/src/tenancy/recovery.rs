@@ -10,6 +10,7 @@
 //! by an older version) startup recovers every tenant once, as before, and
 //! then declares them complete.
 
+use crate::panic_boundary::Recover;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -26,34 +27,22 @@ impl RecoveryLedger {
     fn defer(&self, tenant: &str, incarnation: &str) {
         self.deferred
             .lock()
-            .expect("recovery ledger lock")
+            .recover()
             .insert(tenant.to_string(), incarnation.to_string());
     }
 
     /// The tenant was recovered by other means (activation after suspension).
     pub fn forget(&self, tenant: &str) {
-        self.deferred
-            .lock()
-            .expect("recovery ledger lock")
-            .remove(tenant);
+        self.deferred.lock().recover().remove(tenant);
     }
 
     fn deferred_incarnation(&self, tenant: &str) -> Option<String> {
-        self.deferred
-            .lock()
-            .expect("recovery ledger lock")
-            .get(tenant)
-            .cloned()
+        self.deferred.lock().recover().get(tenant).cloned()
     }
 
     /// Tenants still waiting for their first admission.
     pub fn deferred(&self) -> Vec<String> {
-        self.deferred
-            .lock()
-            .expect("recovery ledger lock")
-            .keys()
-            .cloned()
-            .collect()
+        self.deferred.lock().recover().keys().cloned().collect()
     }
 }
 
@@ -196,3 +185,7 @@ pub async fn ensure_recovered(state: &AppState, tenant: &str, incarnation: &str)
     state.tenant_recovery.forget(tenant);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "recovery_poison_tests.rs"]
+mod poison_tests;

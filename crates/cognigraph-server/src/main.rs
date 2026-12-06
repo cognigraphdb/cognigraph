@@ -30,6 +30,7 @@ mod neuron_lifecycle;
 mod offload;
 #[cfg(test)]
 mod openapi_drift;
+mod panic_boundary;
 #[cfg(feature = "enterprise")]
 mod promotions;
 mod provider_failure;
@@ -699,11 +700,7 @@ async fn serve() {
         }
     }
 
-    let mut app = app
-        .layer(axum::middleware::from_fn_with_state(
-            observability,
-            hardening::record_metrics,
-        ))
+    let mut app = panic_boundary::observe(app, observability)
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
