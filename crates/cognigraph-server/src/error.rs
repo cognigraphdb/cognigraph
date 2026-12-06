@@ -34,6 +34,12 @@ impl IntoResponse for AppError {
             CogniGraphError::ConnectionError(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, self.0.to_string())
             }
+            // The answer depends on a record this server cannot read until
+            // it is repaired; answering as if it were absent could admit or
+            // hide what it describes.
+            CogniGraphError::UnreadableRecord(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, self.0.to_string())
+            }
             // The upstream failed, not this server; the text is fixed and
             // the detail was logged where the failure was caught.
             CogniGraphError::ProviderUnavailable { .. } => {
@@ -231,3 +237,7 @@ mod tests {
 #[cfg(test)]
 #[path = "error_unique_tests.rs"]
 mod unique_tests;
+
+#[cfg(test)]
+#[path = "error_unreadable_tests.rs"]
+mod unreadable_tests;

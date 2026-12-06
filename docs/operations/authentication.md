@@ -187,6 +187,13 @@ COGNIGRAPH_JWT_SECRET=... \
 cognigraph-server
 ```
 
+A tenant or user record that this version cannot read (one written by a
+newer version, or restored or edited outside the server) is never treated as
+absent. Requests that depend on it answer 503 naming the record: every
+request of that tenant, the default tenant included, and listing users. The
+start stops at tenant recovery, naming it. Repair the record by running the
+version that wrote it or by restoring the control store.
+
 - **Tenant lifecycle** (host-admin role, `TenantAdmin` scope — manages
   tenants, never reads their data): `cognigraph tenant list | create
   NAME | suspend NAME | activate NAME | delete NAME`.
