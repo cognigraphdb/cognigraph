@@ -199,7 +199,8 @@ Run `task ci` for the same checks as CI and `task docker` for its image build;
 `task --list` shows every check. [Taskfile.yml](Taskfile.yml) is the single
 entry point for local runs, the push hook and CI. New repository tooling is TypeScript run
 with Bun from `scripts/` (its own package, checked by `task scripts`); do not
-add Python. Do not bypass a
+add Python (`bun scripts/check-no-python.ts`, part of `task ci`, refuses a
+Python file, interpreter line or call). Do not bypass a
 failing hook with `--no-verify` or disable it to publish an unchecked candidate.
 
 1. Fetch the relevant remote and inspect incoming commits and all open PRs,

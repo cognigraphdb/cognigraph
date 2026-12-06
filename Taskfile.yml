@@ -17,6 +17,7 @@ tasks:
       - cargo fmt --all -- --check
       - actionlint
       - bun scripts/check-public-distribution.ts
+      - bun scripts/check-no-python.ts
       - bun scripts/check-arangodump-fixtures.ts
       - task: advisories
       - task: dependencies
