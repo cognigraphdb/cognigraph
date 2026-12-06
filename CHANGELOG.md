@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.135 - 2026-12-06
+
+- `task ci` now refuses Python in the repository: a Python file or cache, a Python interpreter line, or a workflow, hook, chart, skill, document or configuration file that runs Python (`bun scripts/check-no-python.ts`).
+
 ## v2.7.134 - 2026-12-06
 
 - The push gate (`.githooks/pre-push`) and `task incoming` now run on Bun: the hook, the incoming-PR check, and the manifest-bound history-removal and initial-publication modes refuse and allow the same pushes with the same messages and exit status. The repository tooling no longer contains any Python.
