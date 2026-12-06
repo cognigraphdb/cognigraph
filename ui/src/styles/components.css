@@ -406,3 +406,11 @@ tbody tr.selected {
   border-color: var(--accent);
   color: var(--accent-dark);
 }
+
+/* A copy that did not happen: the value is selected for a manual copy. */
+.copy-failure {
+  margin: 6px 0 10px;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+}

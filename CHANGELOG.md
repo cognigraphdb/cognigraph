@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.163 - 2026-12-06
+
+- Console: where the browser cannot copy (a console opened over plain HTTP
+  on a network name, or a refused clipboard write), the token and document
+  key Copy buttons no longer fail silently. They select the value and say
+  how to copy it by hand, and never show "Copied".
+
 ## v2.7.162 - 2026-12-06
 
 - Console: after creating a document while a search is active, the

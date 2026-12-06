@@ -9,8 +9,10 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Button, Input, Tabs, Tooltip } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useCopy } from "../hooks/useCopy.ts";
 import { embeddingSourceText } from "../lib/api-documents.ts";
+import { copyFailure, selectText } from "../lib/clipboard.ts";
 import { type DocumentEdit, editedDocument } from "../lib/document-edit.ts";
 import { documentDisplayJson, documentJson } from "../lib/documents.ts";
 import type { GraphDocument, InspectorTab } from "../types.ts";
@@ -42,7 +44,12 @@ export function DocumentInspector({
   const [draft, setDraft] = useState(() => documentJson(document));
   const displayJson = useMemo(() => documentDisplayJson(document), [document]);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const { state: copyState, copy, clear: clearCopy } = useCopy(1400);
+  const keyText = useRef<HTMLElement>(null);
+  const copied = copyState === "copied";
+  // A copy failure is about the key it was for.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the key changes
+  useEffect(() => clearCopy(), [document._key, clearCopy]);
   const [embedding, setEmbedding] = useState(false);
   const [saving, setSaving] = useState(false);
   const embeddable = embeddingSourceText(document).length > 0;
@@ -64,11 +71,7 @@ export function DocumentInspector({
     }
   }, [document, editing]);
 
-  const copyKey = async () => {
-    await navigator.clipboard.writeText(document._key);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
-  };
+  const copyKey = () => copy(document._key, () => selectText(keyText.current));
 
   const save = async () => {
     if (!dataWrite) return;
@@ -115,7 +118,7 @@ export function DocumentInspector({
         <div className="key-block">
           <span>KEY</span>
           <div>
-            <strong>{document._key}</strong>
+            <strong ref={keyText}>{document._key}</strong>
             <Tooltip title={copied ? "Copied" : "Copy document key"}>
               <Button
                 aria-label="Copy document key"
@@ -126,12 +129,17 @@ export function DocumentInspector({
                     <Copy aria-hidden="true" size={17} />
                   )
                 }
-                onClick={copyKey}
+                onClick={() => void copyKey()}
                 size="small"
                 type="text"
               />
             </Tooltip>
           </div>
+          {copyState === "unavailable" || copyState === "failed" ? (
+            <p className="copy-failure" role="alert">
+              {copyFailure(copyState, "key")}
+            </p>
+          ) : null}
         </div>
         <div className="inspector-actions">
           {editing ? (
