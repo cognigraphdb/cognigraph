@@ -42,6 +42,13 @@ pub struct JobManager {
     pub(super) artifact_consumption_delay_ms: AtomicU64,
     #[cfg(test)]
     pub(super) artifact_consumption_started: AtomicBool,
+    /// Hold the next batch checkpoint until the test releases it.
+    #[cfg(test)]
+    pub(super) checkpoint_hold: AtomicBool,
+    #[cfg(test)]
+    pub(super) checkpoint_reached: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(super) checkpoint_release: tokio::sync::Notify,
 }
 
 impl JobManager {
@@ -84,6 +91,12 @@ impl JobManager {
             artifact_consumption_delay_ms: AtomicU64::new(0),
             #[cfg(test)]
             artifact_consumption_started: AtomicBool::new(false),
+            #[cfg(test)]
+            checkpoint_hold: AtomicBool::new(false),
+            #[cfg(test)]
+            checkpoint_reached: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            checkpoint_release: tokio::sync::Notify::new(),
         }
     }
 

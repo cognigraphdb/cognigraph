@@ -216,6 +216,11 @@ Ingest recovers **at least once**: a forced stop can replay the last uncertain
 batch, whose occurrence-replacement effects are idempotent. Cancellation takes
 effect at an ingest batch boundary and does not undo committed construction;
 evaluation cancellation is observed before its terminal result checkpoint.
+A tenant suspension or shutdown parks a batched job (ingest, draft, side
+views) at a batch boundary only while work remains. A job whose final batch
+commits during the suspension or shutdown finishes there. A cancellation that
+arrived during that batch is kept on the success event as "cancellation
+arrived after the final operation committed".
 Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and

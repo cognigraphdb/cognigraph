@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.151 - 2026-12-06
+
+- Jobs: a cancellation that arrives during the final batch of an ingest, draft or side-view job, while the tenant is being suspended or the server is shutting down, is no longer lost. The job finishes at that checkpoint as a success noting that the cancellation arrived after the final operation committed, instead of being parked and later reported as a plain success.
+
 ## v2.7.150 - 2026-12-06
 
 - Security: a tenant or user record that this version cannot read is no longer treated as missing. Requests that depend on it answer 503 naming the record, so an unreadable record of a suspended default tenant no longer lets its requests through, and the user list no longer leaves such a user out. The start stops at tenant recovery instead of skipping the tenant.
