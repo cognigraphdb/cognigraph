@@ -112,6 +112,10 @@ pub(crate) struct RedbStore {
     /// Tests: document rows read through `get_document_raw`.
     #[cfg(test)]
     pub(crate) row_reads: std::sync::atomic::AtomicU64,
+    /// Tests: commits made durable as they committed, plus the commits that
+    /// made deferred ones durable.
+    #[cfg(test)]
+    pub(crate) durable_commits: std::sync::atomic::AtomicU64,
 }
 
 fn collection_revision_key(collection: &str) -> String {
@@ -344,6 +348,8 @@ impl RedbStore {
             database_id,
             #[cfg(test)]
             row_reads: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            durable_commits: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -607,9 +613,41 @@ impl RedbStore {
         scan_in(&txn, collection)
     }
 
-    /// Apply a batch of mutations in one committed transaction.
+    /// Apply a batch of mutations in one committed transaction, made durable
+    /// before it returns.
+    #[cfg(test)]
     pub(crate) fn apply(&self, ops: &[StoreOp<'_>]) -> Result<Committed> {
-        let txn = self.db.begin_write().map_err(store_err)?;
+        self.apply_in(ops, None)
+    }
+
+    /// Apply a batch of mutations in one committed transaction. Inside a
+    /// deferred-durability scope (a CGQL statement writing many rows) the
+    /// commit is applied and visible but made durable only when the scope
+    /// ends, together with the statement's other commits.
+    pub(crate) fn apply_shared(
+        self: &std::sync::Arc<Self>,
+        ops: &[StoreOp<'_>],
+    ) -> Result<Committed> {
+        self.apply_in(ops, Some(self))
+    }
+
+    fn apply_in(
+        &self,
+        ops: &[StoreOp<'_>],
+        shared: Option<&std::sync::Arc<Self>>,
+    ) -> Result<Committed> {
+        let mut txn = self.db.begin_write().map_err(store_err)?;
+        // Outside a deferred-durability scope nothing is registered and the
+        // commit is durable. A store opened for several processes refuses a
+        // non-durable commit and then commits durably too; the scope's later
+        // empty commit is harmless.
+        let deferred = shared.is_some_and(|this| {
+            let store: std::sync::Arc<Self> = this.clone();
+            cognigraph_core::durability::defer_commit(
+                std::sync::Arc::as_ptr(this) as usize,
+                move || store,
+            )
+        }) && txn.set_durability(redb::Durability::None).is_ok();
         let mut committed = Committed {
             generation: 0,
             revision: Uuid::nil(),
@@ -745,7 +783,30 @@ impl RedbStore {
             }
         }
         txn.commit().map_err(store_err)?;
+        #[cfg(test)]
+        if !deferred {
+            self.durable_commits
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        #[cfg(not(test))]
+        let _ = deferred;
         Ok(committed)
+    }
+}
+
+impl cognigraph_core::durability::DurableSync for RedbStore {
+    /// An empty durable commit, which makes every earlier non-durable commit
+    /// of this database durable with it.
+    fn make_durable(&self) -> Result<()> {
+        self.db
+            .begin_write()
+            .map_err(store_err)?
+            .commit()
+            .map_err(store_err)?;
+        #[cfg(test)]
+        self.durable_commits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 }
 

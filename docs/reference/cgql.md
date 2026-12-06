@@ -909,8 +909,12 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   transactional snapshot. No committed mutation is replayed to resolve reads.
 - **CGQL bulk-mutation atomicity is per document**: a FOR-driven mutation that
   fails midway leaves earlier operations applied. Each row is written and
-  committed on its own, so a many-row mutation costs one storage commit per
-  row. For explicitly atomic groups
+  committed on its own, so a row sees what the rows before it wrote (an
+  `UPSERT` finds a document an earlier row inserted). On a persistent
+  native store the rows of one statement do not each wait for the disk: they
+  are made durable together, with one sync when the statement ends, also when
+  it fails. If the server stops before that sync, the statement's rows are
+  lost together; it had not answered. For explicitly atomic groups
   of heterogeneous writes, use `GraphBackend::execute_batch`, `POST /api/batch`,
   or `graph.batch`; the native backend commits the whole group in one redb
   transaction.

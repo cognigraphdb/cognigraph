@@ -12,6 +12,8 @@ mod documents;
 mod edges;
 #[cfg(test)]
 mod edges_tests;
+#[cfg(test)]
+mod group_commit_tests;
 mod helpers;
 mod indexes;
 #[cfg(test)]
@@ -76,7 +78,7 @@ pub struct NativeBackend {
     /// hold it through catalog checks and fills. Lock order is state, then
     /// document cache / derivative locks.
     state: RwLock<NativeState>,
-    store: Option<RedbStore>,
+    store: Option<std::sync::Arc<RedbStore>>,
     vector_mode: VectorMode,
     db_path: Option<std::path::PathBuf>,
     /// Bumped on every write. Its value at a write stamps the collections
@@ -352,7 +354,7 @@ impl NativeBackend {
             last_commit_wrote_catalog: Default::default(),
             #[cfg(test)]
             filtered_scans: Default::default(),
-            store: Some(store),
+            store: Some(std::sync::Arc::new(store)),
             vector_mode,
             db_path: Some(path.as_ref().to_path_buf()),
             write_version: AtomicU64::new(0),
@@ -388,7 +390,7 @@ impl NativeBackend {
 
     fn require_store(&self) -> Result<&RedbStore> {
         self.store
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| CogniGraphError::BackendError("paged mode requires storage".into()))
     }
 
@@ -673,7 +675,11 @@ impl NativeBackend {
     }
 
     /// The storage commit, run without the state lock.
-    fn commit(&self, store: &RedbStore, ops: &[StoreOp<'_>]) -> Result<crate::storage::Committed> {
+    fn commit(
+        &self,
+        store: &std::sync::Arc<RedbStore>,
+        ops: &[StoreOp<'_>],
+    ) -> Result<crate::storage::Committed> {
         #[cfg(test)]
         {
             self.pause_paged_test(paged_tests::PausePoint::Commit);
@@ -686,7 +692,7 @@ impl NativeBackend {
                 ));
             }
         }
-        let committed = store.apply(ops)?;
+        let committed = store.apply_shared(ops)?;
         #[cfg(test)]
         {
             self.last_commit_wrote_catalog.store(
