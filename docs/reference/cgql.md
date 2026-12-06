@@ -145,7 +145,12 @@ knowing before reaching for it:
 
 - The backend is traversed once per **distinct start value**, not once per outer
   row, and the plan runs twice — once to discover the starts, once to answer.
-  Over a whole collection that is one call per member.
+  Over a whole collection that is one call per member; the calls of one round
+  run concurrently, at most eight in flight. A chain of correlated traversals
+  (`FOR b IN 1..1 OUTBOUND a._id …` after `FOR a IN 1..1 OUTBOUND p._id …`)
+  runs the plan once more per level: each level's starts exist only after the
+  previous level resolved. The rows a run reads from the collections are
+  fetched once and shared by every run, not copied per run.
 - The join rewrite (`FOR e IN edges FILTER e._to == p._id`) is roughly **twice
   as fast** for a 1-hop question at that scale, because the edge site is grouped
   once and answered by hash lookup. Prefer the traversal when the outer side is
@@ -472,15 +477,21 @@ inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
 
-- **Fetches are batched, not per row.** Row evaluation is synchronous, so a
-  query runs, records the ids it could not resolve, fetches those in one batch,
-  and runs again with them available. Each distinct id costs one fetch for the
-  whole query regardless of how many rows ask for it. Reads are side-effect
-  free, so the repeat is safe.
-- **Nesting is bounded.** `DOCUMENT(DOCUMENT(x)._id)` resolves, because a later
-  round sees the ids the earlier one produced. Four rounds are allowed; a query
-  that keeps deriving fresh ids from fetched documents past that is rejected
-  rather than looped on. Any wall-clock budget spans all rounds.
+- **Fetches are grouped, not per row.** Row evaluation is synchronous, so a
+  query runs, records the ids it could not resolve, fetches those together,
+  and runs again with them available. Each distinct id costs one lookup for
+  the whole query regardless of how many rows ask for it. The lookups of one
+  round go to the backend concurrently, at most eight in flight; each is
+  charged to the source-row budget before it is sent, and once the
+  wall-clock budget has passed no further lookup starts. Reads are
+  side-effect free, so the repeat is safe.
+- **Nesting resolves level by level.** `DOCUMENT(DOCUMENT(x)._id)` resolves,
+  because a later round sees the ids the earlier one produced. A query may
+  take one round per `DOCUMENT()` call and correlated traversal it contains,
+  plus one: a chain of dependent reads is never longer than the number of
+  reads in the query, so every query settles within that, however deeply it
+  nests. Each round runs the query again; any wall-clock budget spans all
+  rounds.
 
 A traversal's start expression is evaluated before the query runs, so
 `DOCUMENT()` is not available there — that position still takes a bind variable

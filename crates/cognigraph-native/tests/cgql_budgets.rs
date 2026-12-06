@@ -379,12 +379,26 @@ async fn a_round_repeated_for_document_lookups_is_not_charged_twice() {
             .len(),
         300
     );
+    // The same lookups and the same scanned fields without `big`. A head
+    // that reads the backend borrows the scanned documents for every round,
+    // so its rows hold charged copies of them; the looked-up documents are
+    // charged too.
+    let lookups_only = "FOR r IN refs \
+                        LET d = DOCUMENT(r.target) \
+                        LET small = CONCAT(r._key, d._key) \
+                        RETURN LENGTH(r.pad) + LENGTH(small)";
     let once = smallest_passing_budget(&backend, plain).await;
+    let lookups = smallest_passing_budget(&backend, lookups_only).await;
     let repeated = smallest_passing_budget(&backend, looked_up).await;
     assert!(once > 2_000_000, "{once}");
-    // The looked-up documents and their keys add a little; a second charge
-    // for `big` would nearly double it.
-    assert!(repeated < once + once / 3, "{repeated} against {once}");
+    // `big` is 8,192 bytes on each of 300 rows. It is charged once over the
+    // same lookups; a second charge for it would add as much again.
+    let big = 300 * 2 * 4_096;
+    assert!(repeated > lookups + big / 2, "{repeated} against {lookups}");
+    assert!(
+        repeated < lookups + big + big / 3,
+        "{repeated} against {lookups} + {big}"
+    );
 }
 
 fn semi_join_data(roles: usize, users: usize) -> (Vec<Value>, Vec<Value>) {
