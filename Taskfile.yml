@@ -69,7 +69,6 @@ tasks:
   scripts:
     desc: Tests and type checks for the repository tooling in scripts/
     cmds:
-      - python3 -m unittest discover -s scripts/tests
       - cd scripts && bun install --frozen-lockfile
       - cd scripts && bun run check
       - cd scripts && bun test
@@ -117,7 +116,7 @@ tasks:
   incoming:
     desc: "Account for open pull requests (pass -- --mode compare to recheck)"
     cmds:
-      - python3 scripts/check-incoming.py {{.CLI_ARGS}}
+      - bun scripts/check-incoming.ts {{.CLI_ARGS}}
 
   platform-smoke:
     desc: Build both editions and smoke the bare binaries on this platform

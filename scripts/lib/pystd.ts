@@ -4,6 +4,8 @@
 // The ports keep these so their reports stay byte-for-byte the same.
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { isIP } from "node:net";
+import { constants } from "node:os";
+import { getSystemErrorMessage } from "node:util";
 import { byCodePoint } from "./pyjson";
 
 /** An error the Python code raised, known by its Python type name. */
@@ -376,6 +378,52 @@ export function rglob(folder: string, end: string): string[] {
 /** Path(base) / relative: an absolute second path replaces the first. */
 export function pathJoin(base: string, relative: string): string {
   return relative.startsWith("/") ? relative : `${base}/${relative}`;
+}
+
+// C's strerror() texts, which Python's OSError shows and libuv's messages do not.
+const STRERROR: Record<string, string> = {
+  EPERM: "Operation not permitted",
+  ENOENT: "No such file or directory",
+  EACCES: "Permission denied",
+  EEXIST: "File exists",
+  ENOTDIR: "Not a directory",
+  EISDIR: "Is a directory",
+  ENOSPC: "No space left on device",
+  EROFS: "Read-only file system",
+  ELOOP: "Too many levels of symbolic links",
+  ENAMETOOLONG: "File name too long",
+};
+
+/** A file system error as Python's OSError prints it: [Errno N] text: 'path'. */
+export function osError(error: unknown, path: string): unknown {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (!code || code.startsWith("ERR_")) return error;
+  const number = (constants.errno as Record<string, number>)[code];
+  if (number === undefined) return error;
+  const text = STRERROR[code] ?? getSystemErrorMessage(-number);
+  return new Error(`[Errno ${number}] ${text}: ${repr(path)}`);
+}
+
+/** Run a file system call on a path, with Python's error text if it fails. */
+export function onPath<T>(path: string, call: () => T): T {
+  try {
+    return call();
+  } catch (error) {
+    throw osError(error, path);
+  }
+}
+
+/** str(PurePosixPath(text)): repeated and trailing slashes and "." parts dropped. */
+export function purePath(text: string): string {
+  const root =
+    text.startsWith("//") && !text.startsWith("///") ? "//" : text.startsWith("/") ? "/" : "";
+  return (
+    root +
+      text
+        .split("/")
+        .filter((part) => part !== "" && part !== ".")
+        .join("/") || "."
+  );
 }
 
 /** The Python type name of an error the gates report instead of stopping, if it is one. */
