@@ -17,7 +17,10 @@ exact, already extracted UTF-8 plain-text bytes.
    4 is selected automatically.
    The same generation also admits the line-aware plan in
    [`docs/examples/m23-line-aware-preparation-plan.json`](../../examples/m23-line-aware-preparation-plan.json),
-   which pairs preparer version 2 with deriver version 2; see
+   which pairs preparer version 2 with deriver version 2, and the
+   negation-forms plan in
+   [`docs/examples/m23-negation-forms-preparation-plan.json`](../../examples/m23-negation-forms-preparation-plan.json),
+   which pairs the same preparer with deriver version 3; see
    [Line-aware preparation](#line-aware-preparation). No other pairing is
    accepted.
 2. Attest the corpus as
@@ -104,7 +107,9 @@ Chunks still never start or end with whitespace. Deriver version 2 ends a
 negation clause at a blank line. A single line break still ends a sentence for
 the sentence gate but not a negation clause: a negation wrapped onto the next
 line keeps applying, and a negated bullet directly above the next line still
-suppresses it. Version 1 plans, outputs and receipts are unchanged. The
+suppresses it. Deriver version 3 keeps that rule and also reads a contraction
+written with a typographic apostrophe, `neither`, and a word-local `non`
+prefix as negation. Version 1 plans, outputs and receipts are unchanged. The
 unsigned [`fixtures/m23/preparation-line-aware-golden.json`](../../../fixtures/m23/preparation-line-aware-golden.json)
 vector pins the version 2 output.
 

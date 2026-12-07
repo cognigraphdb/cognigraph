@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.211 - 2026-12-07
+
+- Data integrity: grounding now treats a contraction written with a typographic apostrophe (`didn’t`, as word processors, PDFs and web pages write it) like `didn't`, treats `neither` as negation, and lets `non` negate the word it prefixes (`non-exclusive`, `nonexclusive`) without negating the rest of the sentence. Before, these negated statements could ground a fact. This applies to rule ingestion and directed construction; directed facts now carry `directed-policy-v3`.
+- Enterprise: governed derivations keep their pinned behaviour. A new deriver version 3 and its plans (`docs/examples/m22-negation-forms-derivation-plan.json`, `docs/examples/m23-negation-forms-preparation-plan.json`) select the new negation forms; earlier plans and receipts are unchanged.
+
 ## v2.7.210 - 2026-12-07
 
 - Data integrity (Enterprise): a server clock that steps back (an NTP step, a restored virtual machine) can no longer stamp a governed record before the authority it depends on, which left the tenant's history unrecoverable. Acceptance times never move backwards and stay at or after the stored history the server has read; while the clock is behind authority it has not read yet, admission is refused with a conflict that names both times.

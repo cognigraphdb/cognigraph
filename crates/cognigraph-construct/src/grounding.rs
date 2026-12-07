@@ -20,8 +20,14 @@ pub enum GroundingRevision {
     /// between them) also ends the clause, so a negated heading does not
     /// suppress the next paragraph. A single line break does not: hard-wrapped
     /// prose keeps its negation on the next line.
-    #[default]
     V2,
+    /// Deriver version 3: version 2, and a contraction written with a
+    /// typographic apostrophe (U+2019 or U+02BC) is a cue like `n't`,
+    /// `neither` is a cue, and `non` negates the word it prefixes
+    /// (`non-exclusive`, `nonexclusive`) without negating the rest of the
+    /// clause.
+    #[default]
+    V3,
 }
 
 /// True if `phrase` appears in `text` at least once without a preceding
@@ -310,3 +316,7 @@ mod cost_tests;
 #[cfg(test)]
 #[path = "grounding_plan_tests.rs"]
 mod plan_tests;
+
+#[cfg(test)]
+#[path = "grounding_negation_forms_tests.rs"]
+mod negation_forms_tests;

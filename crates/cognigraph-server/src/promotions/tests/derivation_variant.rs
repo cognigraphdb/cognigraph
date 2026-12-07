@@ -58,12 +58,16 @@ pub(super) async fn stored_reproducible_context_encoded(
     context.reproducibility.backend = "artifact-snapshot".into();
     context.reproducibility.backend_version = "1".into();
     context.reproducibility.executable_digest = current_executable_digest().await.unwrap();
-    context.consumption_plan = Some(Box::new(match (prepare_from_raw, variant.line_aware()) {
-        (true, false) => ArtifactConsumptionPlan::supported_v3(),
-        (true, true) => ArtifactConsumptionPlan::supported_v3_line_aware(),
-        (false, false) => ArtifactConsumptionPlan::supported_v2(),
-        (false, true) => ArtifactConsumptionPlan::supported_v2_line_aware(),
-    }));
+    context.consumption_plan = Some(Box::new(
+        match (prepare_from_raw, variant.deriver_version()) {
+            (true, 1) => ArtifactConsumptionPlan::supported_v3(),
+            (true, 2) => ArtifactConsumptionPlan::supported_v3_line_aware(),
+            (true, _) => ArtifactConsumptionPlan::supported_v3_negation_forms(),
+            (false, 1) => ArtifactConsumptionPlan::supported_v2(),
+            (false, 2) => ArtifactConsumptionPlan::supported_v2_line_aware(),
+            (false, _) => ArtifactConsumptionPlan::supported_v2_negation_forms(),
+        },
+    ));
     if prepare_from_raw {
         context.effective_configuration.preprocessing_digest = context
             .consumption_plan

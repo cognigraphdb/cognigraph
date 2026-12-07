@@ -25,7 +25,7 @@
 //! writer as rule grounding (`ingest_chunks_grounded_by`): same
 //! occurrence-v1 rows, same delete-and-rebuild reconciliation, same
 //! semantics sidecar. A directed fact is distinguishable by its
-//! `reviewed_by` attribution (`directed:<model>@directed-policy-v2`), not
+//! `reviewed_by` attribution (`directed:<model>@directed-policy-v3`), not
 //! by a parallel schema.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +43,7 @@ use crate::refusals::{DirectedGate, Refusal};
 use crate::types::{Chunk, EntityDef, Fact, SpaceType};
 
 /// The extraction policy revision, stamped into `reviewed_by` attribution.
-pub const DIRECTED_POLICY: &str = "directed-policy-v2";
+pub const DIRECTED_POLICY: &str = "directed-policy-v3";
 
 /// One relation the caller wants facts for.
 #[derive(Debug, Clone, Serialize, Deserialize)]

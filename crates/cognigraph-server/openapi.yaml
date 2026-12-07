@@ -1940,8 +1940,10 @@ components:
     ArtifactConsumptionPlanV2:
       type: object
       description: >-
-        One of exactly two pinned plans, differing only in the nested deriver
-        (version 1, or version 2 in which a blank line ends a negation clause).
+        One of exactly three pinned plans, differing only in the nested deriver
+        (version 1; version 2, in which a blank line ends a negation clause; or
+        version 3, which also reads a contraction written with a typographic
+        apostrophe, `neither`, and a word-local `non` prefix as negation).
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [2] }
@@ -1959,15 +1961,16 @@ components:
         derivation: { $ref: '#/components/schemas/CorpusGraphDerivationPlan' }
         plan_digest:
           type: string
-          enum: ['sha256:8bca350b68b0f6964336e495212098a6ef537a7c4456a29a11763139dc91f03e', 'sha256:b4dc27db12554290ded08c01e0c59e2d2b1a6108ac6a40dc192c8a2c541d327b']
+          enum: ['sha256:8bca350b68b0f6964336e495212098a6ef537a7c4456a29a11763139dc91f03e', 'sha256:b4dc27db12554290ded08c01e0c59e2d2b1a6108ac6a40dc192c8a2c541d327b', 'sha256:ff7f2a0feed3be5a15a906dc7f5a765cd1ac95a7f3acc92c8fd4ad9eb1a0c4ba']
           description: Canonical digest of this object with plan_digest removed.
       additionalProperties: false
     ArtifactConsumptionPlanV3:
       type: object
       description: >-
-        One of exactly two pinned plans: preparer version 1 with deriver
-        version 1, or the line-aware preparer version 2 with deriver version 2.
-        Any other pairing is rejected.
+        One of exactly three pinned plans: preparer version 1 with deriver
+        version 1, the line-aware preparer version 2 with deriver version 2, or
+        the same preparer with deriver version 3 (negation forms). Any other
+        pairing is rejected.
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, preparation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [3] }
@@ -1984,7 +1987,7 @@ components:
         verifier: { $ref: '#/components/schemas/ArtifactConsumptionVerifierSlotPlan' }
         derivation: { $ref: '#/components/schemas/CorpusGraphDerivationPlan' }
         preparation: { $ref: '#/components/schemas/RawCorpusPreparationPlan' }
-        plan_digest: { type: string, enum: ['sha256:8367079f692bd383b4789e69d319546b42d1b7dab794a5c142799fc2bec30a66', 'sha256:7950a0643f8df46edd29ef6334ff1eb9f1e614a0afb7b8fecd20d14bd611b7f2'] }
+        plan_digest: { type: string, enum: ['sha256:8367079f692bd383b4789e69d319546b42d1b7dab794a5c142799fc2bec30a66', 'sha256:7950a0643f8df46edd29ef6334ff1eb9f1e614a0afb7b8fecd20d14bd611b7f2', 'sha256:6c716ff67b1671b9df526b67d0f657a0ccacdbf6ae2e2cb2a1f0b7e84675608f'] }
       additionalProperties: false
     RawCorpusPreparationPlan:
       type: object
@@ -2016,8 +2019,8 @@ components:
       properties:
         schema_version: { type: integer, enum: [1] }
         deriver_id: { type: string, enum: [cognigraph.prepared-corpus-grounder] }
-        deriver_version: { type: string, enum: ['1', '2'] }
-        deriver_semantics_digest: { type: string, enum: ['sha256:fbcea8184ff15f198cbc22c1ffbf166cc18fa382ce554ab1fdc53f648768e5ae', 'sha256:d41645be6faece901727021742f77dd4f4c4212a5948fbf6fd963a7a3918a344'] }
+        deriver_version: { type: string, enum: ['1', '2', '3'] }
+        deriver_semantics_digest: { type: string, enum: ['sha256:fbcea8184ff15f198cbc22c1ffbf166cc18fa382ce554ab1fdc53f648768e5ae', 'sha256:d41645be6faece901727021742f77dd4f4c4212a5948fbf6fd963a7a3918a344', 'sha256:43a0bec02b77065b5e235552ea01aad70ab32c7b657ab886558c09a5a1cb9097'] }
         derivation_abi_digest: { type: string, enum: ['sha256:f12bdec86c2368cb3018c07dcc98cd93b68ef336483c87ab1f3846b60d1d9666'] }
         corpus_retention_bytes: { type: integer, format: int64, enum: [67108864] }
         candidate_retention_bytes: { type: integer, format: int64, enum: [8388608] }
@@ -2028,7 +2031,7 @@ components:
         max_grounding_work: { type: integer, format: int64, enum: [10000000] }
         max_chunk_grounding_work: { type: integer, format: int64, enum: [250000] }
         max_derived_facts: { type: integer, format: int64, enum: [100000] }
-        plan_digest: { type: string, enum: ['sha256:22e20e4d05fe665976c5e3201756fd22cc372f6ae635623ffb87506ea91032de', 'sha256:c1aa746591610c49cd8fa338eaa38bad7ec83046d42ef46fa5e94c7932771dde'] }
+        plan_digest: { type: string, enum: ['sha256:22e20e4d05fe665976c5e3201756fd22cc372f6ae635623ffb87506ea91032de', 'sha256:c1aa746591610c49cd8fa338eaa38bad7ec83046d42ef46fa5e94c7932771dde', 'sha256:4f635a00e2c3af27ba99e828a3ac6700d28ef7c7168a99fd1bab1dbd61dd9f91'] }
       additionalProperties: false
     ArtifactConsumptionPurpose:
       type: string
@@ -2211,7 +2214,7 @@ components:
       properties:
         schema_version: { type: integer, enum: [1, 2] }
         deriver_id: { type: string, enum: [cognigraph.prepared-corpus-grounder] }
-        deriver_version: { type: string, enum: ['1', '2'] }
+        deriver_version: { type: string, enum: ['1', '2', '3'] }
         deriver_semantics_digest: { $ref: '#/components/schemas/Sha256Digest' }
         derivation_abi_digest: { $ref: '#/components/schemas/Sha256Digest' }
         derivation_plan_digest: { $ref: '#/components/schemas/Sha256Digest' }

@@ -27,7 +27,7 @@ pub struct RefusalContext<'a> {
     pub origin: &'a str,
     /// Extraction policy revision when the origin has one.
     pub policy: Option<&'a str>,
-    /// Model attribution, e.g. `directed:<model>@directed-policy-v2`.
+    /// Model attribution, e.g. `directed:<model>@directed-policy-v3`.
     pub attribution: &'a str,
     pub actor: &'a str,
 }

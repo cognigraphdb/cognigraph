@@ -75,10 +75,10 @@ fn a_single_line_break_does_not_end_a_negation_clause() {
 }
 
 #[test]
-fn live_grounding_and_affirmation_use_revision_two() {
+fn live_grounding_and_affirmation_keep_the_blank_line_rule() {
     let space = supply_space(false);
     let text = "Not for external use\n\nAcme supplies DataCloud.";
-    assert_eq!(GroundingRevision::default(), GroundingRevision::V2);
+    assert_ne!(GroundingRevision::default(), GroundingRevision::V1);
     assert_eq!(ground_chunk("c", text, &space, &[]).len(), 1);
     assert!(affirms_phrase(text, "supplies DataCloud"));
     assert!(!affirms_phrase(

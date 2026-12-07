@@ -33,6 +33,13 @@ impl CorpusGraphDerivationPlan {
         Self::pinned(M22_DERIVER_V2_VERSION, M22_DERIVER_V2_SEMANTICS)
     }
 
+    /// The pinned deriver version 3 plan: a contraction written with a
+    /// typographic apostrophe, `neither`, and a word-local `non` prefix
+    /// also negate. Same ABI and limits as versions 1 and 2.
+    pub(super) fn supported_v3() -> Self {
+        Self::pinned(M22_DERIVER_V3_VERSION, M22_DERIVER_V3_SEMANTICS)
+    }
+
     fn pinned(version: &str, semantics: &str) -> Self {
         let mut plan = Self {
             schema_version: M22_DERIVATION_PLAN_SCHEMA_VERSION,
@@ -63,7 +70,10 @@ impl CorpusGraphDerivationPlan {
     }
 
     pub(super) fn validate(&self) -> Result<(), CogniGraphError> {
-        if self != &Self::supported_v1() && self != &Self::supported_v2() {
+        if self != &Self::supported_v1()
+            && self != &Self::supported_v2()
+            && self != &Self::supported_v3()
+        {
             return Err(validation(
                 "M22 derivation plan does not match a pinned prepared-corpus grounder",
             ));
@@ -80,6 +90,7 @@ pub(crate) fn grounding_revision_for_deriver(
     match deriver_version {
         M22_DERIVER_VERSION => Ok(GroundingRevision::V1),
         M22_DERIVER_V2_VERSION => Ok(GroundingRevision::V2),
+        M22_DERIVER_V3_VERSION => Ok(GroundingRevision::V3),
         other => Err(validation(format!(
             "derivation names unpinned deriver version `{other}`"
         ))),
