@@ -197,6 +197,15 @@ deleting the licensing sentence retracts that chunk's old occurrence. An
 identical fact grounded in another chunk or space remains available through
 its independent occurrence.
 
+Each construction replaces only its own facts. Rule ingestion replaces the
+chunk's rule-grounded facts; directed construction replaces its directed facts
+of the requested relations. While the chunk text is unchanged, the other
+construction's facts, their semantics rows and the mentions it wrote stay, so
+a directed run over a rule-ingested chunk, or a second taxonomy over the same
+chunk, adds facts instead of deleting them. When the text changed, every
+occurrence of the chunk is removed first, because the stored evidence spans
+index the old text: re-run the other construction to rebuild its facts.
+
 Ingestion still runs no degradation detection, proposal, or repair. Replacing
 the stored facts makes the graph truthful about the new text; it does not invent
 a new pathway for an expected fact whose old pathway disappeared.
@@ -224,7 +233,7 @@ Grounding produces four collections:
 |---|---|---|
 | `entities` | document | global `_key` = sanitized name, `{name, entity_type, aliases}`; canonical name/type must agree across spaces. Names that share a key are one entity only when they are equal up to case and whitespace: rule ingestion fails closed on any other pair, directed construction refuses the nomination (`entity_key_collision`), and the drafter keeps the first and drops the other for review |
 | `chunks` | document | `_key` = `<space>-<chunk-id>`, `{chunk_id, text, content_hash, space_id, construction_schema}` — text is NFC before grounding; content_hash is SHA-256 of the stored UTF-8 bytes |
-| `mentions` | edge | deterministic occurrence per `(space, chunk, entity)` where the chunk names the entity (name or alias) as a whole word, with `evidence_chunk_id` |
+| `mentions` | edge | deterministic occurrence per `(space, chunk, entity)` where the chunk names the entity (name or alias) as a whole word, with `evidence_chunk_id`; `constructions` lists the owning constructions (`rules`, `directed`) when directed construction wrote or shares it, and is absent on rule-only rows. A run keeps its ownership of the mentions it writes and of the entities its kept facts name; a mention no construction owns is removed |
 | `facts` | edge | deterministic occurrence per `(space, chunk, triple, trigger span)`, `{relation_type, space_id, evidence_chunk_id, trigger, trigger_start, trigger_end, construction_schema}` — the span is the UTF-8 byte range of the affirmed trigger in the chunk's stored NFC text |
 
 `facts` remains the canonical query/evaluation collection: consumers still

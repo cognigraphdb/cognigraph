@@ -22,11 +22,12 @@
 //!    license a fact.
 //!
 //! Survivors become ordinary `GroundedFact`s and flow through the SAME
-//! writer as rule grounding (`ingest_chunks_grounded_by`): same
-//! occurrence-v1 rows, same delete-and-rebuild reconciliation, same
-//! semantics sidecar. A directed fact is distinguishable by its
-//! `reviewed_by` attribution (`directed:<model>@directed-policy-v4`), not
-//! by a parallel schema.
+//! writer as rule grounding (`ingest_chunks_grounded_within`): same
+//! occurrence-v1 rows, same atomic reconciliation, same semantics sidecar. A
+//! directed fact is distinguishable by its `reviewed_by` attribution
+//! (`directed:<model>@directed-policy-v4`), not by a parallel schema, and a
+//! run replaces only the directed facts of its own taxonomy's relations on an
+//! unchanged chunk.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,7 +39,9 @@ use cognigraph_embeddings::completion::CompletionProvider;
 
 use crate::evidence::{canonical_chunks, canonical_text};
 use crate::grounding::{GroundedFact, affirms_phrase, sentence_bounds};
-use crate::ingest::{entity_key, ingest_chunks_grounded_by, same_entity_name};
+use crate::ingest::{
+    ConstructionScope, entity_key, ingest_chunks_grounded_within, same_entity_name,
+};
 use crate::refusals::{DirectedGate, Refusal};
 use crate::types::{Chunk, EntityDef, Fact, SpaceType};
 
@@ -248,10 +251,14 @@ pub async fn directed_apply(
         entities,
         relation_rules: Vec::new(),
     };
-    let facts_grounded = ingest_chunks_grounded_by(backend, space_id, &config, chunks, &|chunk| {
-        by_chunk.get(&chunk.id).cloned().unwrap_or_default()
-    })
-    .await?;
+    // The run replaces only its own facts of this taxonomy's relations: rule
+    // facts and other taxonomies' facts over the same unchanged chunk stay.
+    let scope = ConstructionScope::directed(taxonomy.iter().map(|r| r.relation.clone()));
+    let facts_grounded =
+        ingest_chunks_grounded_within(backend, space_id, &config, chunks, &scope, &|chunk| {
+            by_chunk.get(&chunk.id).cloned().unwrap_or_default()
+        })
+        .await?;
 
     Ok(DirectedOutcome {
         proposed: proposals.len(),

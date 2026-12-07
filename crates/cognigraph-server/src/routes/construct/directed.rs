@@ -70,9 +70,10 @@ pub(super) async fn directed(
         .ensure_unmaterialized_ingest_allowed_locked(&tenant, &incarnation, &req.space_type)
         .await?;
 
-    // Ensure the space exists so facts have an owner; a directed space is an
-    // ordinary accepted space with no rules — rule ingest over it grounds
-    // nothing, and directed facts attach to it like any other occurrence.
+    // Ensure the space exists so facts have an owner; a new directed space is
+    // an ordinary accepted space with no rules. An existing space may hold
+    // rule-grounded facts: the directed run replaces only its own facts of
+    // the requested relations, and rule ingest only rule-grounded facts.
     if state
         .backend
         .get_document(SPACE_TYPES, &req.space_type)

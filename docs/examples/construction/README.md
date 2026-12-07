@@ -24,9 +24,12 @@ curl -sS "$COGNIGRAPH_URL/api/construct/directed" \
 restraint phrases, and chunks. The route accepts 1–32 chunks and makes one
 completion call. It uses the normal 2 MiB HTTP body ceiling and configured request
 timeout (30 seconds by default); there is no directed job kind. Successful
-reconciliation replaces all earlier occurrences for every supplied chunk,
-preserving other chunks. Valid empty output or all-rejected proposals replaces
-with zero. A malformed model envelope or provider failure preserves occurrence
+reconciliation replaces, for every supplied chunk, the earlier directed facts
+of the requested relations, preserving other chunks. Valid empty output or
+all-rejected proposals replaces them with zero. While a chunk's text is
+unchanged, rule-grounded facts and directed facts of relations outside the
+request stay; when the text changed, every earlier occurrence of the chunk is
+removed. A malformed model envelope or provider failure preserves occurrence
 data and creates no space: a missing space is auto-created only after the model
 has answered. Active governed deployments reject this legacy route before model
 calls. The model call does not hold up other governed writes: deployments,
@@ -42,7 +45,8 @@ stored, nominated earlier in the request or the other endpoint, is refused with
 `entity_key_collision`; names equal up to case and whitespace adopt the stored
 entity. Text is NFC before evidence hashes and spans. These gates
 constrain grounding; this request is not a benchmark or model qualification.
-Changing the requested taxonomy does not isolate replacement to those relations.
+A directed fact whose occurrence (endpoints, relation and evidence span) a
+rule-grounded fact already holds is left as it is and not counted.
 
 ## Four durable job kinds
 
