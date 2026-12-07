@@ -36,6 +36,8 @@ mod fairness;
 
 mod archival;
 
+mod archive_paging;
+
 mod panic_cleanup;
 
 mod stranded;

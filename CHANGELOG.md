@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.220 - 2026-12-07
+
+- Fix (Enterprise): job archival can now be paged when the cutoff is left to the server. `POST /api/admin/jobs/archive` reports the cutoff it used as `before_ms`, and its `next_cursor` carries that cutoff, so following the cursor no longer fails as stale. `cognigraph job archive` accepts `--cursor`, and `--before-ms` is now optional. Archive cursors issued by earlier versions are refused; start again without a cursor.
+
 ## v2.7.219 - 2026-12-07
 
 - Fix (Enterprise): durable jobs no longer rewrite their whole submitted input at every checkpoint, and startup no longer loads every job's input to recover. A job's input and frozen execution payload are now stored once, apart from its status record; checkpoints rewrite only the status record, and recovery, reconciliation and the idle check before a snapshot import read status records in pages, loading the input only for jobs still queued or running and for evaluations. Records written by earlier versions stay readable and are moved to the new form on their next write.
