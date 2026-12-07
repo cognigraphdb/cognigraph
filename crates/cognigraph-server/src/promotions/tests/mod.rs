@@ -210,3 +210,4 @@ mod key_rotation;
 mod poisoned_locks;
 mod read_cost;
 mod repair_clock;
+mod unreadable_records;
