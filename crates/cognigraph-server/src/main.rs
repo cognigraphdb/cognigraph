@@ -53,6 +53,8 @@ mod tenancy;
 #[cfg(not(feature = "enterprise"))]
 #[path = "tenancy/community.rs"]
 mod tenancy;
+#[cfg(all(test, feature = "enterprise"))]
+mod test_counting;
 #[cfg(test)]
 mod test_faults;
 

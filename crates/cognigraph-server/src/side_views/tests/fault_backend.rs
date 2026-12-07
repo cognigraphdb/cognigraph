@@ -15,6 +15,8 @@ pub(super) struct FaultBackend {
     pub(super) fail_drop: AtomicBool,
     pub(super) fail_side_delete_at: AtomicUsize,
     pub(super) pause_batch: AtomicBool,
+    /// Reads of `side_views` that no equality index answers.
+    pub(super) side_view_scans: AtomicUsize,
     pub(super) entered: tokio::sync::Notify,
     pub(super) release: tokio::sync::Notify,
 }
@@ -30,11 +32,31 @@ impl FaultBackend {
             fail_drop: AtomicBool::new(false),
             fail_side_delete_at: AtomicUsize::new(0),
             pause_batch: AtomicBool::new(false),
+            side_view_scans: AtomicUsize::new(0),
             entered: tokio::sync::Notify::new(),
             release: tokio::sync::Notify::new(),
         }
     }
 }
+impl FaultBackend {
+    /// Counts a read of `side_views` unless an equality predicate has an index.
+    async fn note_read(&self, collection: &str, predicates: &[FieldPredicate]) {
+        if collection != SIDE_VIEWS_COLLECTION {
+            return;
+        }
+        for predicate in predicates.iter().filter(|p| p.op == PredicateOp::Eq) {
+            let indexed = self
+                .inner
+                .equality_index(collection, &predicate.path, Some(&predicate.value))
+                .await;
+            if matches!(indexed, Ok(Some(_))) {
+                return;
+            }
+        }
+        self.side_view_scans.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 #[async_trait]
 impl GraphBackend for FaultBackend {
     fn backend_name(&self) -> &str {
@@ -87,6 +109,7 @@ impl GraphBackend for FaultBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.note_read(collection, &[]).await;
         self.inner.list_documents(collection, limit, offset).await
     }
 
@@ -97,6 +120,7 @@ impl GraphBackend for FaultBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.note_read(collection, &[]).await;
         self.inner
             .list_documents_projected(collection, fields, limit, offset)
             .await
@@ -109,6 +133,7 @@ impl GraphBackend for FaultBackend {
         fields: &[String],
         limit: usize,
     ) -> Result<Vec<Value>> {
+        self.note_read(collection, &[]).await;
         self.inner
             .list_documents_after_key(collection, after_key, fields, limit)
             .await
@@ -130,6 +155,7 @@ impl GraphBackend for FaultBackend {
         if self.malformed.swap(false, Ordering::SeqCst) {
             return Ok(vec![json!({"document_id":"notes/a"})]);
         }
+        self.note_read(collection, predicates).await;
         self.inner
             .list_documents_filtered(collection, predicates, fields, limit, offset)
             .await
@@ -227,6 +253,19 @@ impl GraphBackend for FaultBackend {
 
     async fn ensure_index(&self, collection: &str, index: &IndexDef) -> Result<()> {
         self.inner.ensure_index(collection, index).await
+    }
+
+    async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
+        self.inner.list_indexes(collection).await
+    }
+
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        self.inner.equality_index(collection, path, value).await
     }
 
     async fn drop_collection(&self, name: &str) -> Result<()> {

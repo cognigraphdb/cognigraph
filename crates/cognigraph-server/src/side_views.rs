@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, DocumentId, FieldPredicate, GraphBackend,
-    PredicateOp, Result,
+    BatchOp, CogniGraphError, CollectionType, DocumentId, FieldPredicate, GraphBackend, IndexDef,
+    IndexType, PredicateOp, Result,
 };
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
@@ -140,6 +140,7 @@ impl SideViews {
             backend
                 .ensure_collection(SIDE_VIEWS_COLLECTION, CollectionType::Document)
                 .await?;
+            ensure_parent_index(backend).await?;
             backend.execute_batch(ops).await?;
         }
         Ok(count)
@@ -200,8 +201,10 @@ impl SideViews {
         let scope = self.current_scope();
         let mut active = scope.lock().await;
         let original_len = ops.len();
-        for parent in &parents {
-            ops.extend(delete_ops(parent_rows(backend, parent).await?)?);
+        if indexed_side_views(backend).await? {
+            for parent in &parents {
+                ops.extend(delete_ops(lookup_parent(backend, parent, &[]).await?)?);
+            }
         }
         // Native batches remove source and derivative rows in one transaction.
         // Never split a caller's batch into a partially applied cascade.
@@ -284,20 +287,70 @@ async fn has_side_views(backend: &dyn GraphBackend) -> Result<bool> {
 }
 
 async fn parent_rows(backend: &dyn GraphBackend, parent: &DocumentId) -> Result<Vec<Value>> {
-    if !has_side_views(backend).await? {
+    if !indexed_side_views(backend).await? {
         return Ok(Vec::new());
     }
+    lookup_parent(backend, parent, &[]).await
+}
+
+/// The side views of one parent, read through the `document_id` index.
+/// `_key` is always returned; `fields` adds others. Call
+/// [`indexed_side_views`] first.
+pub(crate) async fn lookup_parent(
+    backend: &dyn GraphBackend,
+    parent: &DocumentId,
+    fields: &[String],
+) -> Result<Vec<Value>> {
+    let mut projection = vec!["_key".to_string()];
+    projection.extend(fields.iter().filter(|field| *field != "_key").cloned());
     backend
         .list_documents_filtered(
             SIDE_VIEWS_COLLECTION,
             &[FieldPredicate {
-                path: vec!["document_id".into()],
+                path: vec![PARENT_FIELD.into()],
                 op: PredicateOp::Eq,
                 value: json!(parent.full_id()),
             }],
-            Some(&["_key".into()]),
+            Some(&projection),
             None,
             None,
+        )
+        .await
+}
+
+const PARENT_FIELD: &str = "document_id";
+const PARENT_INDEX: &str = "side_views_document_id";
+
+/// Whether side views exist; when they do, the `document_id` index that
+/// answers parent lookups is declared first. Stores written by earlier
+/// versions or restored from a snapshot get it on their first lookup.
+pub(crate) async fn indexed_side_views(backend: &dyn GraphBackend) -> Result<bool> {
+    if !has_side_views(backend).await? {
+        return Ok(false);
+    }
+    ensure_parent_index(backend).await?;
+    Ok(true)
+}
+
+async fn ensure_parent_index(backend: &dyn GraphBackend) -> Result<()> {
+    let declared = backend
+        .list_indexes(SIDE_VIEWS_COLLECTION)
+        .await?
+        .iter()
+        .any(|index| !index.unique && index.fields == [PARENT_FIELD]);
+    if declared {
+        return Ok(());
+    }
+    backend
+        .ensure_index(
+            SIDE_VIEWS_COLLECTION,
+            &IndexDef {
+                index_type: IndexType::Persistent,
+                fields: vec![PARENT_FIELD.into()],
+                unique: false,
+                sparse: false,
+                name: Some(PARENT_INDEX.into()),
+            },
         )
         .await
 }

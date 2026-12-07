@@ -1,28 +1,31 @@
 //! A store double that forwards to the Native backend and counts, per
 //! collection, the documents and serialized bytes it hands back to readers
-//! and accepts from writers.
+//! and accepts from writers, and the whole-collection reads: listings, and
+//! filtered reads that no equality index answers.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use cognigraph_core::{
     BatchOp, CollectionInfo, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    IndexDef, PredicateOp, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use cognigraph_native::NativeBackend;
 use serde_json::Value;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Traffic {
+pub(crate) struct Traffic {
     pub documents: usize,
     pub bytes: usize,
 }
 
 #[derive(Default)]
-pub(super) struct CountingBackend {
+pub(crate) struct CountingBackend {
     pub inner: NativeBackend,
     reads: Mutex<HashMap<String, Traffic>>,
     writes: Mutex<HashMap<String, Vec<usize>>>,
+    scans: Mutex<HashMap<String, usize>>,
 }
 
 fn size(value: &Value) -> usize {
@@ -30,7 +33,7 @@ fn size(value: &Value) -> usize {
 }
 
 impl CountingBackend {
-    pub(super) fn reads(&self, collection: &str) -> Traffic {
+    pub(crate) fn reads(&self, collection: &str) -> Traffic {
         self.reads
             .lock()
             .unwrap()
@@ -40,7 +43,7 @@ impl CountingBackend {
     }
 
     /// Serialized size of every document written to `collection`, in order.
-    pub(super) fn writes(&self, collection: &str) -> Vec<usize> {
+    pub(crate) fn writes(&self, collection: &str) -> Vec<usize> {
         self.writes
             .lock()
             .unwrap()
@@ -49,9 +52,29 @@ impl CountingBackend {
             .unwrap_or_default()
     }
 
-    pub(super) fn reset(&self) {
+    /// Listings of `collection` and filtered reads no equality index answered.
+    pub(crate) fn scans(&self, collection: &str) -> usize {
+        self.scans
+            .lock()
+            .unwrap()
+            .get(collection)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn reset(&self) {
         self.reads.lock().unwrap().clear();
         self.writes.lock().unwrap().clear();
+        self.scans.lock().unwrap().clear();
+    }
+
+    fn scanned(&self, collection: &str) {
+        *self
+            .scans
+            .lock()
+            .unwrap()
+            .entry(collection.into())
+            .or_default() += 1;
     }
 
     fn read(&self, collection: &str, documents: &[Value]) {
@@ -97,6 +120,14 @@ impl GraphBackend for CountingBackend {
     async fn list_indexes(&self, c: &str) -> Result<Vec<IndexDef>> {
         self.inner.list_indexes(c).await
     }
+    async fn equality_index(
+        &self,
+        c: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        self.inner.equality_index(c, path, value).await
+    }
     async fn create_document(&self, c: &str, doc: Value) -> Result<DocumentId> {
         self.wrote(c, &doc);
         self.inner.create_document(c, doc).await
@@ -125,6 +156,7 @@ impl GraphBackend for CountingBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.scanned(c);
         let rows = self.inner.list_documents(c, limit, offset).await?;
         self.read(c, &rows);
         Ok(rows)
@@ -136,6 +168,7 @@ impl GraphBackend for CountingBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.scanned(c);
         let rows = self
             .inner
             .list_documents_projected(c, fields, limit, offset)
@@ -165,6 +198,17 @@ impl GraphBackend for CountingBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
+        let mut indexed = false;
+        for predicate in predicates.iter().filter(|p| p.op == PredicateOp::Eq) {
+            let index = self
+                .inner
+                .equality_index(c, &predicate.path, Some(&predicate.value))
+                .await?;
+            indexed |= index.is_some();
+        }
+        if !indexed {
+            self.scanned(c);
+        }
         let rows = self
             .inner
             .list_documents_filtered(c, predicates, fields, limit, offset)

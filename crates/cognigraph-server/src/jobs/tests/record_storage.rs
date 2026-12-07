@@ -2,8 +2,8 @@
 //! checkpoints rewrite only the mutable header, and startup scans read
 //! headers rather than bodies.
 
-use super::counting_backend::CountingBackend;
 use super::*;
+use crate::test_counting::CountingBackend;
 
 const BODIES: &str = "_cognigraph_job_bodies";
 

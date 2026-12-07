@@ -395,7 +395,10 @@ verbatim self-check, and each stored proposal records
 `"proposed_from": "side_views"` and `side_view_source` (collection, side view
 keys, support). `proposed_by` still names the caller. Side views stay a
 retrieval aid: the path reads `side_views` and `facts` and writes only
-proposals and refusal rows.
+proposals and refusal rows (and, on a store that lacks it, the `side_views`
+index on `document_id`). Named `documents` are looked up through that index;
+a whole collection is read in pages, and a selection of more than 10,000 side
+views is refused as soon as the count passes it.
 
 A trigger-ablation measurement
 on two small public kits nominated every missing expected fact. It also

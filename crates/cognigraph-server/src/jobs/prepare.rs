@@ -234,9 +234,16 @@ pub(super) async fn prepare_payload(
                 .unwrap_or_else(|| "text".into());
             // Freeze the source key set at submission (like Ingest freezes its
             // chunks) so the job is a durable, resumable per-document unit.
+            // Keys only, and one past the cap so an oversized source is
+            // refused without reading it all.
             let keys: Vec<String> = state
                 .managed_backend
-                .list_documents(&input.collection, None, None)
+                .list_documents_projected(
+                    &input.collection,
+                    &["_key".into()],
+                    Some(MAX_SIDEVIEW_DOCS + 1),
+                    None,
+                )
                 .await?
                 .into_iter()
                 .filter_map(|doc| doc.get("_key").and_then(Value::as_str).map(str::to_string))
@@ -244,9 +251,8 @@ pub(super) async fn prepare_payload(
             if keys.len() > MAX_SIDEVIEW_DOCS {
                 return Err(CogniGraphError::ValidationError(format!(
                     "side-view generation accepts at most {MAX_SIDEVIEW_DOCS} source documents; \
-                     `{}` has {} — narrow the source collection or split the run",
-                    input.collection,
-                    keys.len()
+                     `{}` has more — narrow the source collection or split the run",
+                    input.collection
                 )));
             }
             for key in &keys {
