@@ -185,6 +185,29 @@ async fn create(
         .backend
         .ensure_collection(name, collection_type)
         .await?;
+    // An existing collection keeps its type; answering the requested one
+    // would let a client believe it has the other kind.
+    let stored = state
+        .backend
+        .list_collections()
+        .await?
+        .into_iter()
+        .find(|info| info.name == name)
+        .map(|info| info.collection_type);
+    if let Some(stored) = stored.filter(|stored| stored != collection_type.as_str()) {
+        let article = |kind: &str| {
+            if kind == "edge" {
+                "an edge"
+            } else {
+                "a document"
+            }
+        };
+        return Err(AppError(CogniGraphError::DocumentConflict(format!(
+            "collection `{name}` is {} collection, not {} collection; drop it first to change its type",
+            article(&stored),
+            article(collection_type.as_str())
+        ))));
+    }
     Ok(Json(json!({
         "name": name,
         "collection_type": collection_type.as_str(),
@@ -372,3 +395,7 @@ mod tests {
 #[cfg(test)]
 #[path = "collections_index_tests.rs"]
 mod index_tests;
+
+#[cfg(test)]
+#[path = "collections_type_tests.rs"]
+mod type_tests;

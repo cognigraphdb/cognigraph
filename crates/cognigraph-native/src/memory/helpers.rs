@@ -28,6 +28,20 @@ pub(super) fn collection<'a>(
         .ok_or_else(|| CogniGraphError::CollectionNotFound(name.to_string()))
 }
 
+/// "collection `notes` is a document collection, not an edge collection":
+/// the types in the catalog's words.
+pub(crate) fn type_mismatch(name: &str, actual: CollectionType, wanted: CollectionType) -> String {
+    let with_article = |kind: CollectionType| match kind {
+        CollectionType::Edge => "an edge",
+        CollectionType::Document => "a document",
+    };
+    format!(
+        "collection `{name}` is {} collection, not {} collection",
+        with_article(actual),
+        with_article(wanted)
+    )
+}
+
 /// Reject writes whose collection exists with a contradicting type. Reads
 /// stay permissive; absent collections are handled by the caller.
 pub(super) fn check_collection_type(
@@ -36,9 +50,9 @@ pub(super) fn check_collection_type(
     expected: CollectionType,
 ) -> Result<()> {
     match state.collection_types.get(name) {
-        Some(actual) if *actual != expected => Err(CogniGraphError::ValidationError(format!(
-            "collection `{name}` is not a {expected:?} collection"
-        ))),
+        Some(actual) if *actual != expected => Err(CogniGraphError::ValidationError(
+            type_mismatch(name, *actual, expected),
+        )),
         _ => Ok(()),
     }
 }
