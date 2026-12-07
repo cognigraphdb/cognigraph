@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.238 - 2026-12-07
+
+- Fix: a neuron proposal is always stored with the kind its path proposes (`relation_hint` or `relation_blocker`), never pre-reviewed and without alias fields or a boost, whatever the model returned; evidence quotes that do not occur in the documents are dropped, and a proposal with none left is refused.
+- Fix: a drafting or answer-evaluation response without its `entities`, `rules` or `facts` array now fails the request instead of producing an empty draft or an answer that counts as clean restraint.
+
 ## v2.7.237 - 2026-12-07
 
 - Fix: CGQL refuses a subquery in a mutation's `RETURN` with its own error. It used to run before the write, so it could not see `NEW` or `OLD` and counted documents as they were before the change.

@@ -243,16 +243,7 @@ pub async fn answer_eval_with(
             .complete_json(system, &user, &answer_schema())
             .await
             .map_err(cognigraph_embeddings::ProviderError::wrap)?;
-        let mut asserted: Vec<String> = response
-            .get("facts")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut asserted = asserted_facts(&response)?;
         if opts.two_pass {
             // Completeness critic: same trace, the first-pass selection
             // shown, additions only. It can never REMOVE an assertion —
@@ -282,11 +273,9 @@ pub async fn answer_eval_with(
                 .complete_json(system, &critic, &answer_schema())
                 .await
                 .map_err(cognigraph_embeddings::ProviderError::wrap)?;
-            if let Some(items) = additions.get("facts").and_then(Value::as_array) {
-                for item in items.iter().filter_map(|v| v.as_str()) {
-                    if !asserted.iter().any(|have| have == item) {
-                        asserted.push(item.to_string());
-                    }
+            for item in asserted_facts(&additions)? {
+                if !asserted.contains(&item) {
+                    asserted.push(item);
                 }
             }
         }
@@ -341,4 +330,24 @@ fn answer_schema() -> Value {
         "required": ["facts"],
         "additionalProperties": false
     })
+}
+
+/// The `facts` array an answering pass asked for, every item a string. A
+/// response without it is an error, never an answer that asserted nothing.
+fn asserted_facts(response: &Value) -> Result<Vec<String>> {
+    let items = response
+        .get("facts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("answer completion returned no `facts` array"))?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.as_str().map(str::to_string).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "answer completion returned `facts` item {index} that is not a string"
+                )
+            })
+        })
+        .collect()
 }

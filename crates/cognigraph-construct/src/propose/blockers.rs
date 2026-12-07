@@ -276,6 +276,7 @@ async fn propose_one_blocker(
         // Force the governance invariants.
         neuron.kind = crate::types::NeuronKind::RelationBlocker;
         neuron.status = NeuronStatus::Proposed;
+        super::neurons::clear_foreign_fields(&mut neuron);
         neuron.source = fact.source.clone();
         neuron.relation = fact.relation.clone();
         neuron.target = fact.target.clone();
@@ -299,6 +300,14 @@ async fn propose_one_blocker(
             last_error = format!(
                 "all {before} veto phrases were paraphrased (none occur verbatim in the violating chunks)"
             );
+            continue;
+        }
+        if let Err(e) = super::neurons::keep_verbatim_evidence(&mut neuron, |q| {
+            violating
+                .iter()
+                .any(|(chunk, _)| chunk.text.to_lowercase().contains(q))
+        }) {
+            last_error = e;
             continue;
         }
         // Per-neuron validation against the ontology (accepted shape).

@@ -46,7 +46,7 @@ fn blocker(id: &str, phrase: &str) -> serde_json::Value {
         "id": id, "type": "relation_blocker", "confidence": 0.9,
         "rationale": "test", "source": "Harbor", "relation": "CO_DEVELOPED",
         "target": "Harbor Chat", "when_any": [phrase],
-        "evidence": ["quoted"]
+        "evidence": [phrase]
     })
 }
 

@@ -120,7 +120,10 @@ cognigraph draft acme_supply chunks.jsonl
 The draft lands in `space_type_drafts` — a collection nothing can
 ground from — with every entity and trigger symbolically checked
 (verbatim, negation-aware), every drop listed in `skips`, and the gate
-advisor's annotations attached. Review and edit it via the documents
+advisor's annotations attached. A model response without its `entities` or
+`rules` array (or with an item that is not an object) fails the request
+instead of producing an empty draft; an empty array is a valid answer.
+Review and edit it via the documents
 API (delete bad rules freely; the loop will re-propose better ones),
 then make it vocabulary with the explicit, attributed act:
 
@@ -357,7 +360,13 @@ For each missing fact the server retrieves evidence chunks via BM25
 asks the model for **verbatim** trigger phrases, and symbolically
 self-checks every proposal — a phrase that does not occur verbatim somewhere
 in the space's stored corpus is refused, and the gap is reported in `skipped`
-rather than filled with a paraphrase. That floor proves literal corpus presence,
+rather than filled with a paraphrase. Evidence quotes get the same check
+(case-insensitive, surrounding quotation marks and punctuation ignored): a
+quote that does not occur is dropped, and a proposal whose quotes all fail is
+refused. The model does not choose the kind or the governance fields: a
+proposal from this path is always a `relation_hint` (a blocker proposal
+always a `relation_blocker`), with no `reviewed_by`, alias fields or boost,
+whatever the response contained. That floor proves literal corpus presence,
 not that the phrase occurs in the model's selected excerpts, supports the
 claimed endpoints/direction, or avoids collateral firings; review and
 re-evaluation remain load-bearing. Everything stored lands as
@@ -766,7 +775,10 @@ curl -s -X POST $COGNIGRAPH_URL/api/construct/answer-eval \
 
 Uses the stored eval spec (or an inline `eval`) and needs the
 completion provider and write scope; a spec of more than 100 questions is
-refused before any model call. `two_pass: true` adds a completeness-critic second
+refused before any model call. A response (first pass or critic) without a
+`facts` array of strings fails the request rather than counting as an answer
+that asserted nothing, which would otherwise read as clean restraint.
+`two_pass: true` adds a completeness-critic second
 pass per question — additions only, trace-checked — which recovered the
 measured selectivity residue (answer recall 77/105 → 91/105 across the
 five reference kits) with restraint clean (0/54) and zero fabrications

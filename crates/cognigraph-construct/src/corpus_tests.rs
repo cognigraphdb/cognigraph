@@ -71,7 +71,7 @@ fn hint(source: &str, relation: &str, target: &str, triggers: &[&str]) -> Value 
     json!({
         "id": format!("{source}-{relation}"), "type": "relation_hint", "confidence": 0.9,
         "rationale": "test", "source": source, "relation": relation, "target": target,
-        "triggers": triggers, "evidence": ["quoted"],
+        "triggers": triggers, "evidence": triggers,
     })
 }
 
