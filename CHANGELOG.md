@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.241 - 2026-12-07
+
+- Fix: `POST /api/collections` for a collection that already exists with the other type now answers 409 naming the stored type, instead of 200 with the requested type. Writing a document into an edge collection (or the reverse) is refused as "collection `x` is an edge collection, not a document collection".
+
 ## v2.7.240 - 2026-12-07
 
 - Fix: a chunk in which a trigger could only match up to the middle of a character whose lower case is longer (such as `İ`) no longer makes the whole ingest batch fail with "invalid evidence span"; that occurrence is skipped and the rest of the batch is ingested. Evidence excerpts in `neuron show` and the review judge are also cut around the right place in such text.
