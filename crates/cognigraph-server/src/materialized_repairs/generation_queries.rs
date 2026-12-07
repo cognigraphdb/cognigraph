@@ -72,25 +72,102 @@ impl PromotionManager {
         Ok((records, next_cursor))
     }
 
+    /// The stored generation whose Idempotency-Key hash is `key_hash`: found
+    /// among the summaries, then read in full alone.
     pub(super) async fn generation_by_idempotency_locked(
         &self,
         tenant: &str,
-        incarnation: &str,
+        summaries: &[GenerationSummary],
         key_hash: &str,
     ) -> Result<Option<SemanticRepairGenerationRecord>, CogniGraphError> {
-        let records = self
-            .all_semantic_repair_generations_locked(tenant, incarnation)
-            .await?;
-        let mut matching = records
-            .into_iter()
-            .filter(|record| record.idempotency_key_hash == key_hash);
-        let first = matching.next();
+        let mut matching = summaries
+            .iter()
+            .filter(|summary| summary.idempotency_key_hash == key_hash);
+        let Some(first) = matching.next() else {
+            return Ok(None);
+        };
         if matching.next().is_some() {
             return Err(conflict(
                 "M26 generation idempotency-key hash has duplicate immutable authority",
             ));
         }
-        Ok(first)
+        let record = self
+            .get_authority_raw::<SemanticRepairGenerationRecord>(
+                tenant,
+                SEMANTIC_REPAIR_GENERATIONS_COLLECTION,
+                &first.key,
+            )
+            .await?
+            .ok_or_else(|| conflict("M26 generation vanished during validation"))?;
+        if record.idempotency_key_hash != key_hash {
+            let error = conflict("M26 generation summary differs from its stored record");
+            self.record_integrity_error(tenant, &error);
+            return Err(error);
+        }
+        Ok(Some(record))
+    }
+
+    /// The tenant's stored generations as the projected fields that
+    /// capacity and the Idempotency-Key check need, without reading any
+    /// generation in full.
+    pub(crate) async fn generation_summaries_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<Vec<GenerationSummary>, CogniGraphError> {
+        let prefix = scoped_key(tenant, incarnation, "m26g", "");
+        let fields = [
+            "target".to_string(),
+            "idempotency_key_hash".to_string(),
+            "canonical_record_bytes".to_string(),
+        ];
+        let mut after = prefix.clone();
+        let mut summaries = Vec::new();
+        'pages: loop {
+            let rows = self
+                .backend
+                .list_documents_after_key(
+                    SEMANTIC_REPAIR_GENERATIONS_COLLECTION,
+                    Some(&after),
+                    &fields,
+                    256,
+                )
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            for value in rows {
+                let key = value
+                    .get("_key")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| conflict("M26 authority record is missing `_key`"))?
+                    .to_string();
+                if !key.starts_with(&prefix) {
+                    break 'pages;
+                }
+                after.clone_from(&key);
+                let summary: GenerationSummaryFields =
+                    serde_json::from_value(value).map_err(|error| {
+                        let error = crate::promotions::unparseable(
+                            SEMANTIC_REPAIR_GENERATIONS_COLLECTION,
+                            &key,
+                            error,
+                        );
+                        self.record_integrity_error(tenant, &error);
+                        error
+                    })?;
+                summaries.push(GenerationSummary {
+                    key,
+                    space_type: summary.target.space_type,
+                    idempotency_key_hash: summary.idempotency_key_hash,
+                    canonical_record_bytes: summary.canonical_record_bytes,
+                });
+                if summaries.len() > MAX_M26_GENERATIONS_PER_TENANT {
+                    return Err(conflict("M26 tenant generation quota is already exceeded"));
+                }
+            }
+        }
+        Ok(summaries)
     }
 
     pub(super) async fn all_semantic_repair_generations_locked(
@@ -124,4 +201,31 @@ impl PromotionManager {
         }
         Ok(records)
     }
+}
+
+/// A stored generation as capacity and the Idempotency-Key check see it.
+#[derive(Debug, Clone)]
+pub(crate) struct GenerationSummary {
+    pub(crate) key: String,
+    pub(crate) space_type: String,
+    pub(crate) idempotency_key_hash: String,
+    pub(crate) canonical_record_bytes: u64,
+}
+
+impl GenerationSummary {
+    pub(super) fn of(record: &SemanticRepairGenerationRecord) -> Self {
+        Self {
+            key: record.key.clone(),
+            space_type: record.target.space_type.clone(),
+            idempotency_key_hash: record.idempotency_key_hash.clone(),
+            canonical_record_bytes: record.canonical_record_bytes,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct GenerationSummaryFields {
+    target: PromotionTarget,
+    idempotency_key_hash: String,
+    canonical_record_bytes: u64,
 }

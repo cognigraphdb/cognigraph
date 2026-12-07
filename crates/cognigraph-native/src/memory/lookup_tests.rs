@@ -277,3 +277,48 @@ fn a_dotted_index_field_is_not_a_literal_dotted_key() {
         assert_eq!(rows[0]["_key"], json!("l"), "{mode}");
     }
 }
+
+fn key_in(keys: Value) -> FieldPredicate {
+    FieldPredicate {
+        path: vec!["_key".into()],
+        op: PredicateOp::In,
+        value: keys,
+    }
+}
+
+/// `_key IN [...]` reads the named documents only, in key order and once
+/// each, as the scan would return them; elements that cannot be a key match
+/// nothing, and the other predicates still apply.
+#[test]
+fn a_key_membership_reads_the_named_documents_without_scanning() {
+    let dir = TempDir::new();
+    for (mode, backend) in backends(&dir) {
+        seed(&backend);
+        assert_eq!(
+            lookup(&backend, &[key_in(json!(["p31", "p02", "p99", "p31"]))]),
+            (vec!["p02".to_string(), "p31".to_string()], false),
+            "{mode}: present, absent and repeated keys"
+        );
+        assert_eq!(
+            lookup(&backend, &[key_in(json!([]))]),
+            (vec![], false),
+            "{mode}: no keys"
+        );
+        assert_eq!(
+            lookup(&backend, &[key_in(json!([31, null, {"k": 1}, "p05"]))]),
+            (vec!["p05".to_string()], false),
+            "{mode}: values that are not keys"
+        );
+        assert_eq!(
+            lookup(
+                &backend,
+                &[key_in(json!(["p03", "p04"])), eq(&["n"], json!(4))]
+            ),
+            (vec!["p04".to_string()], false),
+            "{mode}: other predicates re-checked"
+        );
+        // A value that is not a list matches nothing, as in the scan.
+        let (keys, _) = lookup(&backend, &[key_in(json!("p03"))]);
+        assert_eq!(keys, Vec::<String>::new(), "{mode}: not a list");
+    }
+}

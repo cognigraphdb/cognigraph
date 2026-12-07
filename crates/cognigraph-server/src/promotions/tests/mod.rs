@@ -203,6 +203,7 @@ mod verified_reads;
 mod clock_ordering;
 mod construction_identity;
 mod executable_upgrade;
+mod governed_read_costs;
 mod head_projection;
 mod historical_key_use;
 mod idempotency_scan;

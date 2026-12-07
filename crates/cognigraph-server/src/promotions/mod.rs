@@ -236,6 +236,7 @@ mod chain_validation;
 mod heads;
 
 mod storage;
+pub(crate) use storage::unparseable;
 
 mod target_history;
 

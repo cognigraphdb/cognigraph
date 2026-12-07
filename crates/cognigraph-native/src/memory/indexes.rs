@@ -207,10 +207,10 @@ pub(super) fn answers_equality(state: &NativeState, collection: &str, name: &str
 }
 
 /// Keys of the documents that can satisfy `predicates`, read from the
-/// primary key, a single-field unique index or a built non-unique index
-/// whose every field has an `==` predicate, in key order; `None` when no
-/// equality can be answered that way and the caller must scan. Candidates
-/// are not re-checked here.
+/// primary key (an `==` or an `IN` list on `_key`), a single-field unique
+/// index or a built non-unique index whose every field has an `==`
+/// predicate, in key order; `None` when no equality can be answered that
+/// way and the caller must scan. Candidates are not re-checked here.
 pub(super) fn equality_candidates(
     state: &NativeState,
     collection: &str,
@@ -242,7 +242,32 @@ pub(super) fn equality_candidates(
             keys.dedup();
             Some(keys)
         })
+        .or_else(|| key_membership(state, collection, predicates))
         .or_else(|| secondary_candidates(state, collection, predicates))
+}
+
+/// `_key IN [...]`: the listed strings, sorted and once each. Elements that
+/// are not strings name no key; a value that is not a list is left to the
+/// scan, which matches nothing.
+fn key_membership(
+    state: &NativeState,
+    collection: &str,
+    predicates: &[FieldPredicate],
+) -> Option<Vec<String>> {
+    if !state.collection_types.contains_key(collection) {
+        return None;
+    }
+    let listed = predicates
+        .iter()
+        .find(|p| p.op == PredicateOp::In && p.path.len() == 1 && p.path[0] == "_key")?
+        .value
+        .as_array()?;
+    let keys = listed
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>();
+    Some(keys.into_iter().collect())
 }
 
 fn secondary_candidates(

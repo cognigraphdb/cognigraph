@@ -1,5 +1,6 @@
 //! Generation build.
 
+use super::generation_queries::GenerationSummary;
 use super::*;
 
 impl PromotionManager {
@@ -29,8 +30,11 @@ impl PromotionManager {
         let request_digest = canonical_digest(&request)?;
         let pinned = {
             let _guard = self.transition_lock.lock(tenant).await;
+            let summaries = self
+                .generation_summaries_locked(tenant, incarnation)
+                .await?;
             if let Some(existing) = self
-                .generation_by_idempotency_locked(tenant, incarnation, &key_hash)
+                .generation_by_idempotency_locked(tenant, &summaries, &key_hash)
                 .await?
             {
                 self.validate_stored_semantic_repair_generation(&existing, tenant, incarnation)
@@ -192,9 +196,13 @@ impl PromotionManager {
         // derivation phase with this request. Recheck the global M26
         // idempotency namespace while holding the final write lock so one
         // key cannot authorize two natural generations and identical races
-        // converge on the first immutable record.
+        // converge on the first immutable record. The same summaries count
+        // capacity below, under the same lock.
+        let summaries = self
+            .generation_summaries_locked(tenant, incarnation)
+            .await?;
         if let Some(existing) = self
-            .generation_by_idempotency_locked(tenant, incarnation, &key_hash)
+            .generation_by_idempotency_locked(tenant, &summaries, &key_hash)
             .await?
         {
             self.validate_stored_semantic_repair_generation(&existing, tenant, incarnation)
@@ -234,8 +242,7 @@ impl PromotionManager {
                 "M26 natural generation identity already has different immutable content",
             ));
         }
-        self.ensure_generation_capacity_locked(tenant, incarnation, &record)
-            .await?;
+        self.ensure_generation_capacity_locked(&summaries, &GenerationSummary::of(&record))?;
         self.insert_immutable(
             tenant,
             SEMANTIC_REPAIR_GENERATIONS_COLLECTION,

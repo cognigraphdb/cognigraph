@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.244 - 2026-12-08
+
+- Performance: CGQL `FILTER d._key IN [...]` reads the listed documents by key instead of scanning the collection, and EXPLAIN reports it as a primary-key lookup.
+- Performance (Enterprise): building a Semantic Repair generation no longer reloads every stored generation, the deployed generation's entities are checked in one read, governance lists page by key, and promotion validation reads a job shared by several evidence bundles once.
+
 ## v2.7.243 - 2026-12-08
 
 - Fix (Enterprise): a stored promotion, evidence, key or attestation record that does not parse now answers 503 naming its collection and key on the promotion status, recovery, import and mutation routes, instead of 500 with only the parser's message.

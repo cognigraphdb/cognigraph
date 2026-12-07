@@ -93,6 +93,8 @@ pub use impact::*;
 
 mod generation_contracts;
 pub use generation_contracts::*;
+#[cfg(test)]
+pub(crate) use generation_queries::GenerationSummary;
 
 mod deployment_contracts;
 pub use deployment_contracts::*;
