@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.208 - 2026-12-07
+
+- Enterprise: a promotion channel keeps taking promotions after a server upgrade. The baseline of new evidence must match the current head's candidate on its construction inputs (candidate, construction configuration, corpus and graph and how they are loaded, derived and prepared); the oracle, scorer, verifier and runtime environment may differ, so re-attesting the scorer and verifier for the new binary and re-evaluating the head's candidate on it is enough. The governance operations guide states the rule.
+
 ## v2.7.207 - 2026-12-07
 
 - Enterprise: a promotion head selected by an unsigned (pre-signing) promotion is no longer reported as malformed. `GET /api/admin/promotions/status` reports such a tenant healthy and runs its per-target checks, and a snapshot import no longer deletes and rewrites that head.
