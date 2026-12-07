@@ -5,6 +5,7 @@ use mlua::prelude::*;
 use tokio::runtime::Handle;
 
 use crate::LuaExecutionControl;
+use crate::binding_limits as limits;
 
 use cognigraph_core::{Direction, GraphBackend, TraversalOpts, VectorSearchOpts};
 
@@ -105,20 +106,27 @@ pub(crate) fn register_graph_bindings_with_control(
     }
 
     // graph.find_documents(collection, opts_table) -> documents
-    // opts_table: { limit = 10, offset = 0 }
+    // opts_table: { limit = 100, offset = 0 }; limit at most 1,000
     {
         let backend = backend.clone();
         let handle = handle.clone();
         let control = control.clone();
         let find_fn =
             lua.create_function(move |lua, (collection, opts): (String, Option<LuaTable>)| {
-                let limit = opts
-                    .as_ref()
-                    .and_then(|t| t.get::<usize>("limit").ok())
-                    .or(Some(100));
-                let offset = opts.as_ref().and_then(|t| t.get::<usize>("offset").ok());
+                let fail = |error| backend_error("graph.find_documents", error);
+                let (limit, offset) = match &opts {
+                    Some(t) => (t.get::<LuaValue>("limit")?, t.get::<LuaValue>("offset")?),
+                    None => (LuaValue::Nil, LuaValue::Nil),
+                };
+                let offset = limits::offset(offset).map_err(fail)?;
+                let requested = limits::requested(limit).map_err(fail)?;
+                let limit =
+                    limits::rows(&control, requested, offset.unwrap_or(0), 100).map_err(fail)?;
                 let results = control
-                    .block_on(&handle, backend.list_documents(&collection, limit, offset))?
+                    .block_on(
+                        &handle,
+                        backend.list_documents(&collection, Some(limit), offset),
+                    )?
                     .map_err(|error| backend_error("graph.find_documents", error))?;
                 crate::numbers::to_lua(lua, &results)
             })?;
@@ -146,28 +154,41 @@ pub(crate) fn register_graph_bindings_with_control(
         graph.set("create_document", create_fn)?;
     }
 
-    // graph.neighbors(vertex_id, direction?) -> edges
-    // direction: "outbound" (default), "inbound", "any"
+    // graph.neighbors(vertex_id, direction?, collection?, limit?) -> edges
+    // direction: "outbound" (default), "inbound", "any". Without a limit it
+    // returns every edge, and refuses a vertex with more than the cap.
     {
         let backend = backend.clone();
         let handle = handle.clone();
         let control = control.clone();
-        let neighbors_fn =
-            lua.create_function(
-                move |lua,
-                      (vertex_id, direction, collection): (
-                    String,
-                    Option<String>,
-                    Option<String>,
-                )| {
-                    let dir = parse_direction(direction.as_deref())?;
-                    let col = collection.unwrap_or_else(|| "document_relations".into());
-                    let edges = control
-                        .block_on(&handle, backend.get_edges(&col, &vertex_id, dir))?
-                        .map_err(|error| backend_error("graph.neighbors", error))?;
-                    crate::numbers::to_lua(lua, &edges)
-                },
-            )?;
+        let neighbors_fn = lua.create_function(
+            move |lua,
+                  (vertex_id, direction, collection, limit): (
+                String,
+                Option<String>,
+                Option<String>,
+                LuaValue,
+            )| {
+                let fail = |error| backend_error("graph.neighbors", error);
+                let dir = parse_direction(direction.as_deref())?;
+                let col = collection.unwrap_or_else(|| "document_relations".into());
+                let requested = limits::requested(limit).map_err(fail)?;
+                let page_size = match requested {
+                    Some(_) => limits::rows(&control, requested, 0, 0).map_err(fail)?,
+                    None => limits::all_edges_cap(&control),
+                };
+                let page = control
+                    .block_on(
+                        &handle,
+                        backend.get_edges_page(&col, &vertex_id, dir, None, page_size),
+                    )?
+                    .map_err(fail)?;
+                if requested.is_none() && page.has_more {
+                    return Err(fail(limits::too_many_edges(&control, page_size)));
+                }
+                crate::numbers::to_lua(lua, &page.edges)
+            },
+        )?;
         graph.set("neighbors", neighbors_fn)?;
     }
 
@@ -244,23 +265,27 @@ pub(crate) fn register_graph_bindings_with_control(
     }
 
     // graph.similarity(collection, vector, opts?) -> hits
-    // opts: { threshold, limit, model_name }
+    // opts: { threshold, limit, model_name }; limit 10 by default, at most 1,000
     {
         let backend = backend.clone();
         let handle = handle.clone();
         let control = control.clone();
         let similarity_fn = lua.create_function(
             move |lua, (collection, vector, opts): (String, Vec<f64>, Option<LuaTable>)| {
+                let fail = |error| backend_error("graph.similarity", error);
                 let opts_table = opts.as_ref();
+                let requested = match opts_table {
+                    Some(t) => limits::requested(t.get::<LuaValue>("limit")?).map_err(fail)?,
+                    None => None,
+                };
+                let limit = limits::rows(&control, requested, 0, 10).map_err(fail)?;
                 let search_opts = VectorSearchOpts {
                     threshold: Some(
                         opts_table
                             .and_then(|t| t.get::<f64>("threshold").ok())
                             .unwrap_or(0.7),
                     ),
-                    limit: opts_table
-                        .and_then(|t| t.get::<usize>("limit").ok())
-                        .unwrap_or(10),
+                    limit,
                     model_name: opts_table.and_then(|t| t.get::<String>("model_name").ok()),
                 };
                 let hits = control
@@ -326,7 +351,8 @@ pub(crate) fn register_graph_bindings_with_control(
         graph.set("replace_document", replace_fn)?;
     }
 
-    // graph.text_search(collection, query, fields?, limit?) -> hits (BM25)
+    // graph.text_search(collection, query, fields?, limit?) -> hits (BM25);
+    // limit 10 by default, at most 1,000
     {
         let backend = backend.clone();
         let handle = handle.clone();
@@ -337,14 +363,17 @@ pub(crate) fn register_graph_bindings_with_control(
                 String,
                 String,
                 Option<Vec<String>>,
-                Option<usize>,
+                LuaValue,
             )| {
+                let fail = |error| backend_error("graph.text_search", error);
+                let requested = limits::requested(limit).map_err(fail)?;
+                let limit = limits::rows(&control, requested, 0, 10).map_err(fail)?;
                 let fields =
                     fields.unwrap_or_else(|| vec!["title".to_string(), "content".to_string()]);
                 let hits = control
                     .block_on(
                         &handle,
-                        backend.text_search(&collection, &query, &fields, limit.unwrap_or(10)),
+                        backend.text_search(&collection, &query, &fields, limit),
                     )?
                     .map_err(|error| backend_error("graph.text_search", error))?;
                 crate::numbers::to_lua(lua, &hits)

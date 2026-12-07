@@ -63,7 +63,7 @@ impl LuaEngine {
         allow_writes: bool,
         control: LuaExecutionControl,
     ) -> Result<Self, mlua::Error> {
-        let engine = Self::with_control(control.clone())?;
+        let engine = Self::sandboxed(control.clone())?;
         bindings::register_graph_bindings_with_control(
             &engine.lua,
             backend,
@@ -71,10 +71,17 @@ impl LuaEngine {
             allow_writes,
             control,
         )?;
+        engine.limit_memory()?;
         Ok(engine)
     }
 
     pub fn with_control(control: LuaExecutionControl) -> Result<Self, mlua::Error> {
+        let engine = Self::sandboxed(control)?;
+        engine.limit_memory()?;
+        Ok(engine)
+    }
+
+    fn sandboxed(control: LuaExecutionControl) -> Result<Self, mlua::Error> {
         // Resource termination must propagate past Lua pcall/xpcall.
         //
         // `io`, `os`, `package`, `debug` and `ffi` are never loaded.
@@ -106,6 +113,19 @@ impl LuaEngine {
         Ok(Self { lua, control })
     }
 
+    /// A script may allocate what one CGQL query may keep, on top of what
+    /// the finished engine holds before any script runs. The allocator
+    /// refuses an allocation that would pass the ceiling before it is made.
+    fn limit_memory(&self) -> mlua::Result<()> {
+        if let Some(bytes) = self.control.memory_limit() {
+            let ceiling = usize::try_from(bytes)
+                .unwrap_or(usize::MAX)
+                .saturating_add(self.lua.used_memory());
+            self.lua.set_memory_limit(ceiling)?;
+        }
+        Ok(())
+    }
+
     /// Set custom instruction limit (default: 1,000,000).
     pub fn set_instruction_limit(&self, limit: u32) {
         self.control.set_instruction_limit(limit);
@@ -119,6 +139,13 @@ impl LuaEngine {
     /// `script:LINE:` and never name this source file.
     pub fn execute(&self, script: &str) -> Result<serde_json::Value, mlua::Error> {
         self.control.start()?;
+        // LuaJIT does not collect when an allocation is refused, so what an
+        // earlier script left behind would count against this one.
+        self.lua.gc_collect()?;
+        self.run(script).map_err(memory_stop)
+    }
+
+    fn run(&self, script: &str) -> Result<serde_json::Value, mlua::Error> {
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.lua
                 .load(script)
@@ -146,6 +173,27 @@ impl LuaEngine {
     }
 }
 
+/// Answer an allocation the memory ceiling refused as a stop. The next
+/// execution collects what the script built.
+fn memory_stop(error: mlua::Error) -> mlua::Error {
+    if is_memory_error(&error) {
+        mlua::Error::external(crate::ScriptStop::MemoryLimit)
+    } else {
+        error
+    }
+}
+
+/// A refused allocation, raised in the script or in a binding it called.
+fn is_memory_error(error: &mlua::Error) -> bool {
+    match error {
+        mlua::Error::MemoryError(_) => true,
+        mlua::Error::CallbackError { cause, .. } | mlua::Error::WithContext { cause, .. } => {
+            is_memory_error(cause)
+        }
+        _ => false,
+    }
+}
+
 /// The standard libraries a script may use. LuaJIT's base library, which mlua
 /// always opens, already provides `coroutine`.
 fn script_libraries() -> mlua::StdLib {
@@ -155,7 +203,8 @@ fn script_libraries() -> mlua::StdLib {
 /// Library tables that may stay registered in the Lua registry.
 const LOADED_LIBRARIES: [&str; 6] = ["_G", "coroutine", "table", "string", "bit", "math"];
 
-/// Globals that must not exist: process, file and library access, the debug
+/// Globals that must not exist: `print`, which writes to the server's
+/// standard output, process, file and library access, the debug
 /// and JIT controls, every way to compile or load code at run time, and the
 /// garbage collector's controls.
 ///
@@ -166,7 +215,8 @@ const LOADED_LIBRARIES: [&str; 6] = ["_G", "coroutine", "table", "string", "bit"
 /// caught by `pcall`, an integer beyond ±2^53 read from a document) have
 /// closed metatables. `collectgarbage` and
 /// `gcinfo` go with it: a script has no business steering the collector.
-const FORBIDDEN_GLOBALS: [&str; 15] = [
+const FORBIDDEN_GLOBALS: [&str; 16] = [
+    "print",
     "newproxy",
     "collectgarbage",
     "gcinfo",

@@ -183,7 +183,8 @@ The operational routes stay at the **root** by convention: `GET /health`,
   keep health checks and other requests waiting. It is ended by its time
   budget (nine tenths of the request timeout by default) or by its request
   going away. Worst-case CGQL memory is that limit times
-  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`.
+  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, which also caps what each Lua script
+  allocates.
 - Single-node by design. HA/replication is out of scope for this phase;
   disaster recovery composes tested backend recovery, an M24 artifact bundle,
   and separately retained configuration/trust/secrets. No one component is a

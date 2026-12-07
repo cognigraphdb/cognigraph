@@ -34,7 +34,6 @@ fn script_globals_are_an_exact_allow_list() {
             "next",
             "pairs",
             "pcall",
-            "print",
             "rawequal",
             "rawget",
             "rawset",

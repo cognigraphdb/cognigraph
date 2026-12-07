@@ -70,6 +70,17 @@ impl LuaExecutionControl {
         self.check()
     }
 
+    /// The ceiling on the script's Lua memory: the CGQL memory budget, or
+    /// none when the budget sets none.
+    pub(crate) fn memory_limit(&self) -> Option<u64> {
+        self.0.budget.max_memory_bytes
+    }
+
+    /// The script's row budget, the one each CGQL query it runs receives.
+    pub(crate) fn row_budget(&self) -> Option<u64> {
+        self.0.budget.max_source_rows
+    }
+
     pub(crate) fn set_instruction_limit(&self, limit: u32) {
         self.0.limit.store(limit, Ordering::Relaxed);
     }
