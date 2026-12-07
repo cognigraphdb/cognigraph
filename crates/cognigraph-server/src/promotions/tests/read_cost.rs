@@ -79,7 +79,7 @@ pub(super) async fn promoted(label: &str) -> (AppState, Arc<PromotionManager>, S
 }
 
 /// A store with the expected fact of the fixture's evaluation.
-async fn seeded(label: &str) -> AppState {
+pub(super) async fn seeded(label: &str) -> AppState {
     let raw: Arc<dyn GraphBackend> = Arc::new(NativeBackend::new());
     raw.ensure_collection("facts", CollectionType::Edge)
         .await
@@ -101,7 +101,7 @@ async fn seeded(label: &str) -> AppState {
 }
 
 /// Register candidate A against baseline 0 for the stable target.
-async fn register(
+pub(super) async fn register(
     state: &AppState,
     label: &str,
 ) -> Result<PromotionMutation<PromotionEvidence>, CogniGraphError> {

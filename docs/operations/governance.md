@@ -135,6 +135,17 @@ M20 adds exact external artifact authority around that workflow:
    `policy_revision` label: a revision's identity is its target and resolved
    policy, and it has one approval). Then evaluate the head's candidate as
    the baseline under the new authority.
+8. The server stamps each record it accepts with an acceptance time that
+   never moves backwards within a process and is held at or after the
+   newest acceptance in the stored history it has read; recovery reads that
+   history at start. A clock that steps back (an NTP step, a restored
+   virtual machine) therefore cannot date a record before the authority it
+   depends on. If the clock is behind authority the server has not read
+   yet, admission refuses with a conflict that names both times instead of
+   accepting a record that recovery would later reject. A key is revoked
+   from its revocation's effective time. A semantic repair review may be
+   signed up to five minutes, the allowed clock skew, before its revision
+   was accepted; an earlier signature is refused with both timestamps.
 
 The manifest limits are 100,000 entries, 1 TiB declared total bytes, and 16 MiB
 of canonical manifest JSON. Artifact-attestation HTTP bodies alone are capped

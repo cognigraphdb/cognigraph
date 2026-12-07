@@ -19,7 +19,7 @@ use crate::governance::{
 };
 use crate::promotions::{
     DIGEST_ALGORITHM, Fingerprint, PromotionContext, PromotionManager, PromotionPage, Remembered,
-    RevisionAttestation, canonical_digest, digest_bytes, now_millis, record_digest, scoped_key,
+    RevisionAttestation, canonical_digest, digest_bytes, record_digest, scoped_key,
     validate_idempotency_key,
 };
 
@@ -742,7 +742,7 @@ impl PromotionManager {
         self.ensure_governance_repository(tenant).await?;
         let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
-        let now = now_millis();
+        let now = self.accepted_now();
         validate_statement_scope(&request.statement, tenant, incarnation)?;
         let payload = &request.statement.payload;
         let (manifest, subject_digest) = validate_payload(payload, tenant, incarnation, now)?;
@@ -998,7 +998,7 @@ impl PromotionManager {
         request.validate()?;
         self.ensure_governance_repository(tenant).await?;
         let _guard = self.transition_lock.lock(tenant).await;
-        let now = now_millis();
+        let now = self.accepted_now();
         let mut bindings = Vec::with_capacity(5);
         for (expected_kind, id) in request.ids() {
             let record = self
@@ -1358,12 +1358,22 @@ impl PromotionManager {
             .ok_or_else(|| not_found("artifact attestation", id))?;
         self.validate_stored_artifact_attestation(&record, tenant, incarnation)
             .await?;
-        if let crate::governance::KeyUse::AcceptedAt(accepted_at_ms) = key_use
-            && record.accepted_at_ms > accepted_at_ms
-        {
-            return Err(conflict(
-                "artifact attestation was accepted after the evidence that binds it",
-            ));
+        match key_use {
+            crate::governance::KeyUse::AcceptedAt(accepted_at_ms)
+                if record.accepted_at_ms > accepted_at_ms =>
+            {
+                return Err(conflict(
+                    "artifact attestation was accepted after the evidence that binds it",
+                ));
+            }
+            crate::governance::KeyUse::ActiveAt(at_ms) => {
+                crate::promotions::require_clock_at_least(
+                    "artifact attestation",
+                    record.accepted_at_ms,
+                    at_ms,
+                )?;
+            }
+            crate::governance::KeyUse::AcceptedAt(_) => {}
         }
         self.require_key_locked(
             tenant,

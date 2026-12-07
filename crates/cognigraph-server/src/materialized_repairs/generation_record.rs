@@ -60,6 +60,7 @@ pub(super) struct GenerationRecordInputs {
     pub(super) actor: GovernanceActor,
     pub(super) idempotency_key_hash: String,
     pub(super) request_digest: String,
+    pub(super) created_at_ms: u64,
 }
 
 /// Project the derived graph, prove it reproduces both candidate receipts
@@ -144,7 +145,7 @@ pub(super) fn build_generation_record(
         materialization_plan: plan,
         projection,
         impact,
-        created_at_ms: now_millis(),
+        created_at_ms: inputs.created_at_ms,
         created_by: inputs.actor.clone(),
         idempotency_key_hash: inputs.idempotency_key_hash.clone(),
         request_digest: inputs.request_digest.clone(),

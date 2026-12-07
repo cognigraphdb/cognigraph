@@ -127,6 +127,18 @@ pub(super) async fn approve_test_semantic_repair_revision(
     revision: &SemanticRepairRevisionRecord,
     idempotency_key: &str,
 ) -> SemanticRepairReviewRecord {
+    review_semantic_repair(state, approver, revision, now_millis(), idempotency_key)
+        .await
+        .unwrap()
+}
+/// An approval of `revision` by `approver`, signed at `signed_at_ms`.
+pub(super) async fn review_semantic_repair(
+    state: &AppState,
+    approver: &TestGovernancePrincipal,
+    revision: &SemanticRepairRevisionRecord,
+    signed_at_ms: u64,
+    idempotency_key: &str,
+) -> Result<SemanticRepairReviewRecord, CogniGraphError> {
     let statement = GovernanceStatement::new(
         SEMANTIC_REPAIR_REVIEW_DOMAIN,
         TENANT,
@@ -147,7 +159,7 @@ pub(super) async fn approve_test_semantic_repair_revision(
             approver_principal_id: approver.record.principal_id.clone(),
             decision: SemanticRepairReviewDecision::Approve,
             reason: "independent M25 test approval".into(),
-            signed_at_ms: now_millis().max(revision.created_at_ms),
+            signed_at_ms,
         },
     );
     state
@@ -163,6 +175,5 @@ pub(super) async fn approve_test_semantic_repair_revision(
             },
         )
         .await
-        .unwrap()
-        .record
+        .map(|mutation| mutation.record)
 }

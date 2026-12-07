@@ -114,7 +114,7 @@ impl PromotionManager {
             }
         }
         let gate_assessment_digest = canonical_digest(&evidence.gates)?;
-        let accepted_at_ms = now_millis();
+        let accepted_at_ms = self.accepted_now();
         self.validate_evidence_artifact_authority_active(
             tenant,
             incarnation,

@@ -155,7 +155,7 @@ impl PromotionManager {
         }
         let generation = context_generation(&candidate_original.context)?;
         ensure_target_evidence_generation(generation, existing_generations)?;
-        let accepted_at_ms = now_millis();
+        let accepted_at_ms = self.accepted_now();
         if let Some(binding) = &governance {
             actor.require_role("promoter")?;
             self.validate_policy_binding_locked(

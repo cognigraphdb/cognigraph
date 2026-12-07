@@ -22,7 +22,7 @@ use crate::governance::{
 use crate::promotions::{
     DIGEST_ALGORITHM, EvidenceRunRole, Fingerprint, PromotionAction, PromotionDecision,
     PromotionHead, PromotionManager, PromotionPage, PromotionTarget, VerifiedSizes,
-    canonical_digest, canonical_json_bytes, digest_bytes, now_millis, record_digest, scoped_key,
+    canonical_digest, canonical_json_bytes, digest_bytes, record_digest, scoped_key,
     validate_idempotency_key, validate_reason,
 };
 
@@ -226,7 +226,7 @@ impl PromotionManager {
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
 
-        let now = now_millis();
+        let now = self.accepted_now();
         validate_statement_scope(
             &request.statement,
             SEMANTIC_REPAIR_REVISION_DOMAIN,
@@ -293,10 +293,17 @@ impl PromotionManager {
 
         self.reconcile_locked(tenant, incarnation, &payload.target, false)
             .await?;
-        let observed_base = self
+        let head = self
             .current_raw(tenant, incarnation, &payload.target)
-            .await?
-            .map(|head| head.applied_decision_id);
+            .await?;
+        if let Some(head) = &head {
+            crate::promotions::require_clock_at_least(
+                "current promotion head decision",
+                head.updated_at_ms,
+                now,
+            )?;
+        }
+        let observed_base = head.map(|head| head.applied_decision_id);
         if observed_base != payload.base_promotion_head_decision_id {
             return Err(conflict(
                 "semantic repair revision base does not match the current promotion head",
@@ -386,7 +393,7 @@ impl PromotionManager {
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
 
-        let now = now_millis();
+        let now = self.accepted_now();
         validate_statement_scope(
             &request.statement,
             SEMANTIC_REPAIR_REVIEW_DOMAIN,
@@ -412,6 +419,11 @@ impl PromotionManager {
                 "semantic repair review does not bind the exact revision",
             ));
         }
+        crate::promotions::require_clock_at_least(
+            "semantic repair revision",
+            revision.created_at_ms,
+            now,
+        )?;
 
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let request_digest = canonical_digest(&request)?;
@@ -1256,10 +1268,21 @@ impl PromotionManager {
             || approver.subject_user_key != record.reviewed_by.user_key
             || approver.verification_key.purpose != KeyPurpose::PolicyApprover
             || approver.principal_id == revision.author_principal_id
-            || record.signed_at_ms < revision.created_at_ms
-            || record.reviewed_at_ms < revision.created_at_ms
         {
             return Err(conflict("semantic repair review authority mismatch"));
+        }
+        if record.reviewed_at_ms < revision.created_at_ms {
+            return Err(conflict(format!(
+                "semantic repair review was accepted at {} ms, before its revision was accepted at {} ms",
+                record.reviewed_at_ms, revision.created_at_ms
+            )));
+        }
+        if record.signed_at_ms.saturating_add(MAX_CLOCK_SKEW_MS) < revision.created_at_ms {
+            return Err(conflict(format!(
+                "semantic repair review was signed at {} ms, more than the allowed clock skew \
+                 before its revision was accepted at {} ms",
+                record.signed_at_ms, revision.created_at_ms
+            )));
         }
         let statement =
             GovernanceStatement::new(SEMANTIC_REPAIR_REVIEW_DOMAIN, tenant, incarnation, payload);
@@ -1746,6 +1769,7 @@ mod tests {
         key_registration_id, key_revocation_id,
     };
     use crate::promotions::digest_bytes;
+    use crate::promotions::now_millis;
     use crate::state::AppState;
     use cognigraph_auth::User;
     use cognigraph_core::GraphBackend;
@@ -1930,7 +1954,7 @@ mod tests {
                 approver_principal_id: approver.record.principal_id.clone(),
                 decision,
                 reason: "independent semantic repair review".into(),
-                signed_at_ms: now_millis().max(revision.created_at_ms),
+                signed_at_ms: now_millis(),
             },
         );
         ReviewSemanticRepairRevisionRequest {

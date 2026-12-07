@@ -183,6 +183,9 @@ pub(crate) use verified::{Fingerprint, Remembered, VerifiedPayloads, VerifiedSiz
 mod validation;
 pub use validation::*;
 
+mod acceptance_clock;
+pub(crate) use acceptance_clock::{AcceptanceClock, require_clock_at_least};
+
 mod record_identity;
 pub use record_identity::*;
 

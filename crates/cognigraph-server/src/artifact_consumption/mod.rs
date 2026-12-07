@@ -34,7 +34,7 @@ use crate::artifact_attestations::{
 use crate::artifact_cas::{ArtifactEvaluationBudget, LocalArtifactCas};
 use crate::promotions::{
     DIGEST_ALGORITHM, PromotionContext, PromotionManager, PromotionTarget, canonical_digest,
-    canonical_json_bytes, digest_bytes, now_millis, record_digest,
+    canonical_json_bytes, digest_bytes, record_digest,
 };
 
 pub const M21_CONSUMPTION_PLAN_SCHEMA_VERSION: u32 = 1;

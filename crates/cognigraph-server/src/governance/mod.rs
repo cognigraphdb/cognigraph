@@ -25,7 +25,7 @@ use crate::artifact_attestations::{
 use crate::promotions::{
     DIGEST_ALGORITHM, Fingerprint, PolicyGovernanceBinding, PromotionActor, PromotionDecision,
     PromotionEvidence, PromotionManager, PromotionPage, PromotionTarget, ResolvedPromotionPolicy,
-    canonical_digest, digest_bytes, now_millis, record_digest, same_stored_record, scoped_key,
+    canonical_digest, digest_bytes, record_digest, same_stored_record, scoped_key,
     validate_idempotency_key, validate_reason,
 };
 use crate::semantic_repairs::{
