@@ -3,22 +3,48 @@
 use super::*;
 
 impl JobManager {
+    /// Fence the tenant and wait, without a bound, until its running step
+    /// has ended. Only for callers that hold no lock other work needs.
     pub async fn pause_tenant(&self, tenant: &str) {
-        {
-            let _guard = self.transition_lock.lock().await;
-            self.paused_tenants.lock().recover().insert(tenant.into());
-            self.park_scheduled_tenant(tenant);
+        self.fence_tenant(tenant).await;
+        while self.tenant_worker_active(tenant) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
-        loop {
-            let running = self.running_tenant.lock().recover().clone();
-            let scheduled = self
+    }
+
+    /// Fence the tenant: none of its work is admitted or scheduled from now
+    /// on. Returns at once; a step already running ends at its next
+    /// checkpoint.
+    pub async fn fence_tenant(&self, tenant: &str) {
+        let _guard = self.transition_lock.lock().await;
+        self.paused_tenants.lock().recover().insert(tenant.into());
+        self.park_scheduled_tenant(tenant);
+    }
+
+    /// Whether a step of the tenant is running or scheduled to run.
+    pub(crate) fn tenant_worker_active(&self, tenant: &str) -> bool {
+        self.running_tenant.lock().recover().as_deref() == Some(tenant)
+            || self
                 .scheduled
                 .lock()
                 .recover()
                 .iter()
-                .any(|(scheduled_tenant, _)| scheduled_tenant == tenant);
-            if running.as_deref() != Some(tenant) && !scheduled {
-                return;
+                .any(|(scheduled_tenant, _)| scheduled_tenant == tenant)
+    }
+
+    /// Wait for the fenced tenant's running step to end, for at most the
+    /// tenant drain timeout. Whether it ended. Callers wait outside the
+    /// admission lock.
+    pub async fn drain_tenant(&self, tenant: &str) -> bool {
+        let timeout =
+            std::time::Duration::from_millis(self.tenant_drain_timeout_ms.load(Ordering::Relaxed));
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if !self.tenant_worker_active(tenant) {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
             }
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }

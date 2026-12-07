@@ -16,6 +16,7 @@ mod draft_execution;
 
 mod draft_concurrency;
 mod draft_resume;
+mod model_batch;
 
 mod evaluation;
 

@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.218 - 2026-12-07
+
+- Fix (Enterprise): suspending or deleting a tenant no longer holds up every tenant's requests while that tenant's running job step finishes. The tenant is fenced at once and the wait happens outside request admission, for at most `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` (30); a deletion whose step is still running then answers 409 and is finished by repeating it, and activating a tenant whose step is still finishing answers 409.
+- `construct.draft` and `sideviews.generate` jobs now checkpoint every `COGNIGRAPH_JOB_MODEL_BATCH_SIZE` documents (default 1) instead of the ingest batch size, so cancellation, suspension and shutdown take effect within one document's model calls and an interruption loses at most that document's work.
+
 ## v2.7.217 - 2026-12-07
 
 - Fix (Enterprise): a refused or failed snapshot import no longer leaves the tenant's job queue closed because another tenant's promotion authority is degraded. Only the importing tenant's own promotion health keeps the queue fenced; `GET /api/admin/jobs/status` then reports why in the new `pause_reason` field, and a successful `POST /api/admin/promotions/recover` reopens it.

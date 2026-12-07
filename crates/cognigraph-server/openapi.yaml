@@ -4445,8 +4445,9 @@ paths:
               properties:
                 status: { type: string, enum: [active, suspended] }
       responses:
-        '200': { description: Updated tenant record }
+        '200': { description: 'Updated tenant record. A suspension fences the tenant at once and returns once its running job step has checkpointed or after COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS' }
         '404': { description: Tenant not found }
+        '409': { description: 'Activation while a job step from before the suspension is still finishing; retry once it ends' }
     delete:
       summary: Suspend the tenant and record the deletion, quarantine its store files (database last), then delete its users, tokens and record. A failed deletion stays suspended and is finished by the next DELETE or the next start.
       parameters:
@@ -4454,6 +4455,7 @@ paths:
       responses:
         '200': { description: '{deleted: bool, quarantined: [string]}' }
         '400': { description: The default tenant cannot be deleted; suspend it instead }
+        '409': { description: 'The tenant is marked for deletion and suspended, but its running job step did not end within COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS; a repeated DELETE finishes it' }
         '500': { description: A step failed; the tenant stays suspended and a repeated DELETE finishes it }
   /api/tenants/{name}/quotas:
     post:

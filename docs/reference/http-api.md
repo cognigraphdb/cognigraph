@@ -562,8 +562,8 @@ trust boundary.
 |---|---|---|
 | GET | `/api/tenants` | List tenant records and store-open state |
 | POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
-| POST | `/api/tenants/{name}` | Suspend or activate a tenant |
-| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion that fails stays suspended and is finished by the next DELETE or the next start; the default tenant cannot be deleted |
+| POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
+| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion whose running job step does not end within `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` answers 409, and one that fails stays suspended; either is finished by the next DELETE or the next start. The default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
 | Method | Path | Description |

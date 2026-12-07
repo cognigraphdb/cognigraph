@@ -131,7 +131,10 @@ async fn update(
     Path(name): Path<String>,
     Json(req): Json<UpdateRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let _guard = state.tenant_lifecycle_lock.lock().await;
+    // Every authenticated request takes this lock for admission, so nothing
+    // under it waits for a running job step: tenants are fenced here and
+    // drained after the lock is released.
+    let guard = state.tenant_lifecycle_lock.lock().await;
     require_isolated_tenant_storage(&state, &name)?;
     let previous = provider(&state)?.get_tenant(&name).await?.ok_or_else(|| {
         AppError(CogniGraphError::DocumentNotFound {
@@ -143,15 +146,23 @@ async fn update(
         // Keep admissions fenced across the control-store status flip. The
         // atomic resume/recovery path removes this fence only after rebuilding
         // durable active counts and the scheduler.
-        state.jobs.pause_tenant(&name).await;
+        state.jobs.fence_tenant(&name).await;
         state.promotions.pause_tenant(&name).await;
+        // A step that outlived the suspension's drain is still finishing;
+        // recovery needs the worker gone, and waiting here would hold
+        // admission for every tenant.
+        if state.jobs.tenant_worker_active(&name) {
+            return Err(AppError(CogniGraphError::DocumentConflict(format!(
+                "a job step of tenant `{name}` is still finishing from before its suspension; retry the activation once it ends"
+            ))));
+        }
     }
     let tenant = provider(&state)?
         .set_tenant_status(&name, req.status)
         .await?;
     match tenant.status {
         TenantStatus::Suspended => {
-            state.jobs.pause_tenant(&name).await;
+            state.jobs.fence_tenant(&name).await;
             state.promotions.pause_tenant(&name).await;
         }
         TenantStatus::Active if previous.status == TenantStatus::Suspended => {
@@ -191,7 +202,7 @@ async fn update(
                 })
                 .await
             {
-                state.jobs.pause_tenant(&name).await;
+                state.jobs.fence_tenant(&name).await;
                 provider(&state)?
                     .set_tenant_status(&name, TenantStatus::Suspended)
                     .await
@@ -205,6 +216,16 @@ async fn update(
             state.promotions.resume_tenant(&name);
         }
         TenantStatus::Active => {}
+    }
+    drop(guard);
+    // The suspension is in force: nothing of the tenant is admitted or
+    // scheduled. Its running step, if any, is given the drain timeout to
+    // checkpoint; past it the response does not wait longer.
+    if tenant.status == TenantStatus::Suspended && !state.jobs.drain_tenant(&name).await {
+        tracing::warn!(
+            tenant = %name,
+            "tenant suspended while a job step was still running; the worker stops at its next checkpoint"
+        );
     }
     Ok(Json(
         serde_json::to_value(tenant).map_err(CogniGraphError::from)?,
@@ -261,13 +282,24 @@ pub(crate) async fn remove(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let _guard = state.tenant_lifecycle_lock.lock().await;
-    require_isolated_tenant_storage(&state, &name)?;
-    if name == DEFAULT_TENANT {
-        return Err(AppError(CogniGraphError::ValidationError(
-            "the default tenant cannot be deleted — suspend it instead".into(),
-        )));
+    {
+        let _guard = state.tenant_lifecycle_lock.lock().await;
+        require_isolated_tenant_storage(&state, &name)?;
+        if name == DEFAULT_TENANT {
+            return Err(AppError(CogniGraphError::ValidationError(
+                "the default tenant cannot be deleted — suspend it instead".into(),
+            )));
+        }
+        crate::tenancy::begin_tenant_deletion(&state, provider(&state)?, &name).await?;
     }
+    // Marked and fenced; the store may be quarantined only once the worker
+    // has left it. The wait is outside the admission lock and bounded.
+    if !state.jobs.drain_tenant(&name).await {
+        return Err(AppError(CogniGraphError::DocumentConflict(format!(
+            "tenant `{name}` is marked for deletion and suspended, but its running job step did not end within the drain timeout; retry the deletion to finish it"
+        ))));
+    }
+    let _guard = state.tenant_lifecycle_lock.lock().await;
     let (deleted, quarantined) =
         crate::tenancy::delete_tenant_durably(&state, provider(&state)?, &name).await?;
     Ok(Json(
@@ -492,3 +524,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "tenants_drain_tests.rs"]
+mod drain_tests;

@@ -71,6 +71,21 @@ impl TenantRegistry {
     }
 }
 
+/// The first phase of a deletion requested over HTTP, under the lifecycle
+/// lock: record the intent and fence the tenant's jobs and promotions. The
+/// caller then waits for a running step outside the lock and finishes with
+/// `delete_tenant_durably`. Returns whether a record existed.
+pub(crate) async fn begin_tenant_deletion(
+    state: &AppState,
+    auth: &AuthProvider,
+    name: &str,
+) -> Result<bool> {
+    let existed = auth.begin_tenant_deletion(name).await?.is_some();
+    state.jobs.fence_tenant(name).await;
+    state.promotions.pause_tenant(name).await;
+    Ok(existed)
+}
+
 /// Delete `name` so that a failure at any step leaves it suspended, marked
 /// and finishable: intent, fence, quarantine (database last), then the
 /// record and users. Process-local job and promotion state is retired on
