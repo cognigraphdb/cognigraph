@@ -73,6 +73,13 @@ impl PromotionManager {
             .await?;
         self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
+        // A document that states another identity is the caller's mistake:
+        // refused here, after the record preflights that name governed
+        // records more precisely and before the import that records its
+        // failures as promotion integrity errors.
+        if let Some(collections) = snapshot.get("collections").and_then(Value::as_object) {
+            cognigraph_core::snapshot::check_document_identity(collections)?;
+        }
         // Sanitized in place: the snapshot is owned, so no copy is made.
         let sanitized = &mut snapshot;
         if let Some(collections) = sanitized

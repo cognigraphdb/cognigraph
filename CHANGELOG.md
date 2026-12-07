@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.188 - 2026-12-07
+
+- Snapshots: an imported document without `_key` or `_id` gets them from its collection and key, so search finds it; a document that states a different identity, or is not an object, refuses the import with 400 before anything is written.
+
 ## v2.7.187 - 2026-12-07
 
 - Search: text search returns documents with equal scores in document-key order in every server process, including where a tie falls on the limit; `_key_rank` is now a reserved text-search field name.
