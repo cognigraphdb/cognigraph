@@ -17,6 +17,10 @@ use crate::grounding::{
 };
 use crate::types::{Chunk, EntityDef, SpaceType};
 
+mod scope;
+pub use scope::ConstructionScope;
+use scope::{add_endpoints, entity_end, fact_owner, mention_doc, mention_owners};
+
 /// Advisory review verdicts about grounded facts, keyed by the fact's own key.
 ///
 /// Deliberately a SIDECAR, never fields on the fact edge:
@@ -137,10 +141,9 @@ pub async fn ingest_chunks(
 
 /// The mode-independent half of ingestion: reconciliation, entity and
 /// mention upserts, fact and semantics-sidecar writes, one atomic batch.
-/// `grounder` supplies the facts for a chunk — rule grounding for the
-/// classic path, gated LLM proposals for directed construction (D12).
-/// Everything downstream of it (occurrence keys, evidence offsets, the
-/// delete-and-rebuild contract) is identical by construction.
+/// `grounder` supplies the facts for a chunk. This entry point reconciles as
+/// rule grounding ([`ConstructionScope::Rules`]); directed construction uses
+/// [`ingest_chunks_grounded_within`] with its own scope.
 /// The callback receives NFC chunk text. Its spans must refer to those bytes;
 /// precomputed spans into a different representation are rejected before the batch.
 pub async fn ingest_chunks_grounded_by(
@@ -148,6 +151,38 @@ pub async fn ingest_chunks_grounded_by(
     space_id: &str,
     config: &SpaceType,
     chunks: &[Chunk],
+    grounder: &(dyn Fn(&Chunk) -> Vec<GroundedFact> + Sync),
+) -> Result<usize> {
+    ingest_chunks_grounded_within(
+        backend,
+        space_id,
+        config,
+        chunks,
+        &ConstructionScope::Rules,
+        grounder,
+    )
+    .await
+}
+
+/// [`ingest_chunks_grounded_by`] for one construction scope. Everything
+/// downstream of `grounder` (occurrence keys, evidence offsets, the atomic
+/// batch) is identical for every construction; only what is replaced differs.
+///
+/// While a chunk's stored text is unchanged, the run deletes the facts
+/// `scope` owns and leaves the others (and their semantics rows) standing; a
+/// grounded fact whose occurrence key another construction already holds is
+/// left as it is and not counted. A mention is owned by the constructions
+/// that wrote it: the run keeps its own ownership of the mentions it would
+/// write now and of the entities its kept facts name, and deletes a mention
+/// no construction owns any more. When the text changed (or was stored
+/// without a content hash), every occurrence of the chunk is deleted first,
+/// because the stored evidence spans index the old text.
+pub async fn ingest_chunks_grounded_within(
+    backend: &dyn GraphBackend,
+    space_id: &str,
+    config: &SpaceType,
+    chunks: &[Chunk],
+    scope: &ConstructionScope,
     grounder: &(dyn Fn(&Chunk) -> Vec<GroundedFact> + Sync),
 ) -> Result<usize> {
     if !backend.supports_atomic_batches() {
@@ -232,7 +267,7 @@ pub async fn ingest_chunks_grounded_by(
     // before a Replace. Older chunks did not retain chunk_id and cannot be
     // distinguished safely from a colliding id; fail closed and require a
     // derived-construction rebuild instead of guessing.
-    let mut existing_chunk_keys = HashSet::new();
+    let mut stored_hashes = HashMap::new();
     for (key, chunk) in &chunk_by_key {
         let Some(stored) = backend.get_document("chunks", key).await? else {
             continue;
@@ -251,7 +286,11 @@ pub async fn ingest_chunks_grounded_by(
                 chunk.id
             )));
         }
-        existing_chunk_keys.insert(key.clone());
+        let hash = stored
+            .get("content_hash")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        stored_hashes.insert(key.clone(), hash);
     }
 
     // Select the current occurrence rows of each chunk before constructing
@@ -261,28 +300,82 @@ pub async fn ingest_chunks_grounded_by(
     // so the first revision under this model cleans them up.
     let mut ops = Vec::new();
     let mention_matcher = MentionMatcher::new(&config.entities);
-    for chunk in chunk_by_key.values() {
-        for collection in OCCURRENCE_COLLECTIONS {
-            for row in chunk_rows(backend, collection, space_id, &chunk.id).await? {
-                ops.push(delete_stored(collection, &row)?);
-            }
-        }
-    }
-
     let mut grounded_edges = 0usize;
-    let mut new_mention_keys = HashSet::new();
     let mut new_fact_keys = HashSet::new();
     for (chunk_key, chunk) in chunk_by_key {
+        let hash = content_hash(&chunk.text);
+        let unchanged = stored_hashes
+            .get(&chunk_key)
+            .is_some_and(|stored| stored.as_deref() == Some(hash.as_str()));
+        let mut kept_facts = HashSet::new();
+        let mut kept_endpoints = HashSet::new();
+        for row in chunk_rows(backend, "facts", space_id, &chunk.id).await? {
+            if unchanged && !scope.owns_fact(&row) {
+                kept_facts.insert(stored_key("facts", &row)?.to_string());
+                if fact_owner(&row) == scope.name() {
+                    add_endpoints(&row, &mut kept_endpoints);
+                }
+            } else {
+                ops.push(delete_stored("facts", &row)?);
+            }
+        }
+        for row in chunk_rows(backend, FACT_SEMANTICS_COLLECTION, space_id, &chunk.id).await? {
+            let fact = row
+                .get("fact_key")
+                .or_else(|| row.get("_key"))
+                .and_then(serde_json::Value::as_str);
+            if !(unchanged && fact.is_some_and(|fact| kept_facts.contains(fact))) {
+                ops.push(delete_stored(FACT_SEMANTICS_COLLECTION, &row)?);
+            }
+        }
+
+        let mut wanted = BTreeMap::new();
+        for entity in mention_matcher.mentioned(&PreparedText::new(&chunk.text)) {
+            let entity_key = entity_key(&entity.name);
+            let key = occurrence_key("mention", &[space_id, &chunk.id, &entity_key]);
+            wanted.insert(key, entity_key);
+        }
+        for row in chunk_rows(backend, "mentions", space_id, &chunk.id).await? {
+            if !unchanged {
+                ops.push(delete_stored("mentions", &row)?);
+                continue;
+            }
+            let key = stored_key("mentions", &row)?.to_string();
+            let entity = entity_end(&row, "_to").map(str::to_string);
+            let before = mention_owners(&row);
+            let mut owners = before.clone();
+            owners.remove(scope.name());
+            if wanted.remove(&key).is_some()
+                || entity.as_ref().is_some_and(|e| kept_endpoints.contains(e))
+            {
+                owners.insert(scope.name().to_string());
+            }
+            match entity {
+                Some(entity) if !owners.is_empty() => {
+                    if owners != before {
+                        ops.push(BatchOp::Replace {
+                            collection: "mentions".into(),
+                            key: key.clone(),
+                            doc: mention_doc(
+                                &key, &chunk_key, &entity, space_id, &chunk.id, &owners,
+                            ),
+                        });
+                    }
+                }
+                _ => ops.push(delete_stored("mentions", &row)?),
+            }
+        }
+
         let chunk_doc = json!({
             "_key": chunk_key,
             "space_id": space_id,
             "chunk_id": chunk.id,
             "title": chunk.title,
             "text": chunk.text,
-            "content_hash": content_hash(&chunk.text),
+            "content_hash": hash,
             "construction_schema": "occurrence-v1",
         });
-        if existing_chunk_keys.contains(&chunk_key) {
+        if stored_hashes.contains_key(&chunk_key) {
             ops.push(BatchOp::Replace {
                 collection: "chunks".into(),
                 key: chunk_key.clone(),
@@ -295,23 +388,11 @@ pub async fn ingest_chunks_grounded_by(
             });
         }
 
-        for entity in mention_matcher.mentioned(&PreparedText::new(&chunk.text)) {
-            let entity_key = entity_key(&entity.name);
-            let key = occurrence_key("mention", &[space_id, &chunk.id, &entity_key]);
-            if !new_mention_keys.insert(key.clone()) {
-                continue;
-            }
+        let owner = std::collections::BTreeSet::from([scope.name().to_string()]);
+        for (key, entity_key) in wanted {
             ops.push(BatchOp::Insert {
                 collection: "mentions".into(),
-                doc: json!({
-                    "_key": key,
-                    "_from": format!("chunks/{chunk_key}"),
-                    "_to": format!("entities/{entity_key}"),
-                    "relation_type": "MENTIONS",
-                    "space_id": space_id,
-                    "evidence_chunk_id": chunk.id,
-                    "construction_schema": "occurrence-v1",
-                }),
+                doc: mention_doc(&key, &chunk_key, &entity_key, space_id, &chunk.id, &owner),
             });
         }
 
@@ -346,7 +427,7 @@ pub async fn ingest_chunks_grounded_by(
                     &grounded.trigger_span.1.to_string(),
                 ],
             );
-            if !new_fact_keys.insert(key.clone()) {
+            if !new_fact_keys.insert(key.clone()) || kept_facts.contains(&key) {
                 continue;
             }
             // Advisory review verdict, written alongside the fact but into the
@@ -449,15 +530,18 @@ async fn entity_ops(
     Ok(ops)
 }
 
-fn delete_stored(collection: &str, value: &serde_json::Value) -> Result<BatchOp> {
-    let key = value.get("_key").and_then(|v| v.as_str()).ok_or_else(|| {
+fn stored_key<'a>(collection: &str, value: &'a serde_json::Value) -> Result<&'a str> {
+    value.get("_key").and_then(|v| v.as_str()).ok_or_else(|| {
         CogniGraphError::ValidationError(format!(
             "stored {collection} occurrence is missing a string `_key`"
         ))
-    })?;
+    })
+}
+
+fn delete_stored(collection: &str, value: &serde_json::Value) -> Result<BatchOp> {
     Ok(BatchOp::Delete {
         collection: collection.into(),
-        key: key.into(),
+        key: stored_key(collection, value)?.into(),
     })
 }
 

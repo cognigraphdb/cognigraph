@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.215 - 2026-12-07
+
+- Data integrity: re-ingesting a chunk no longer deletes facts another construction built there. Rule ingestion replaces only rule-grounded facts, and a directed run replaces only its directed facts of the requested relations, so a directed run over a rule-ingested chunk or a second taxonomy over the same chunk adds facts instead of removing them. Mentions record the constructions that own them (`constructions`, absent on rule-only rows). When a chunk's text changes, every earlier occurrence of it is still removed.
+
 ## v2.7.214 - 2026-12-07
 
 - Data integrity: two entity names that reduce to the same storage key (`C++` and `C#`, `5%` and `$5`, Greek-letter or accented variants) are no longer merged silently. Directed construction refuses such a nomination with the new refusal code `entity_key_collision` (policy `directed-policy-v4`). The drafter merges only names that differ in case or spacing, keeping the other spelling as an alias, and drops a different name for review together with its rules.
