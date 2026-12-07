@@ -1,4 +1,4 @@
-CogniGraph {{ .Chart.AppVersion }} is deploying as {{ include "cognigraph.fullname" . }} (single node).
+CogniGraph ({{ include "cognigraph.image" . }}) is deploying as {{ include "cognigraph.fullname" . }} (single node).
 
 Wait for readiness:
   kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ include "cognigraph.fullname" . }}

@@ -12,6 +12,7 @@ spec:
   selector:
     matchLabels:
       {{- include "cognigraph.selectorLabels" . | nindent 6 }}
+      cognigraph.io/metrics: "true"
   endpoints:
     - port: http
       path: /metrics

@@ -88,7 +88,9 @@ Each crate's `Cargo.toml` declares its license. Enterprise crates carry a
 The server and CLI build as **Community by default**. The optional `enterprise`
 Cargo feature includes the Enterprise crates and governed/tenant execution
 modules. Enable it on both binaries for Enterprise operations. Docker follows
-the same default; Helm's `edition` value selects the matching image tag.
+the same default. The published images are `cognigraph/cognigraph`
+(Community) and `cognigraph/cognigraph-enterprise` (Enterprise) with the same
+version tags; Helm's `edition` value selects the matching repository.
 See [building and running editions](docs/operations/running.md#build-editions).
 
 Community exposes the ordinary single-tenant database API and an edition-specific
