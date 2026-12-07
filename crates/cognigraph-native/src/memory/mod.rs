@@ -27,6 +27,8 @@ mod paged_text_revision_tests;
 mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
+#[cfg(test)]
+mod sidecar_validity_tests;
 mod traversal;
 mod vector;
 
@@ -525,7 +527,6 @@ impl NativeBackend {
                         .or_default()
                         .insert(key.clone(), self.strip_embedding_if_sidecar(doc.clone()));
                 }
-                self.sidecar_apply_write(name, key, Some(doc));
             }
         }
         Ok(())
@@ -581,9 +582,11 @@ impl NativeBackend {
         };
         if self.paged() {
             if let Some(store) = &self.store {
-                for (key, edge) in store.scan_collection(collection_name).unwrap_or_default() {
+                // A failed read leaves no index behind, rather than a partial one.
+                store.for_each_document(collection_name, |key, edge| {
                     add(&key, &edge);
-                }
+                    Ok(())
+                })?;
             }
         } else if let Some(edges) = state.collections.get(collection_name) {
             for (key, edge) in edges {
@@ -677,6 +680,7 @@ impl NativeBackend {
         let committed = committed?;
         self.record_collection_writes(ops);
         session.published.record(ops, committed);
+        self.sidecars_after_commit(ops, committed.revision);
         Ok(())
     }
 

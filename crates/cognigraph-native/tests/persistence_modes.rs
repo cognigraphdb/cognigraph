@@ -77,7 +77,7 @@ async fn sidecar_mode_full_lifecycle() {
             .unwrap();
     }
 
-    // Reopen: warm-start from the mmap'd sidecar (same generation).
+    // Reopen: warm-start from the mmap'd sidecar (same collection revision).
     let backend = NativeBackend::open_with_mode(dir.db_path(), VectorMode::Sidecar).unwrap();
     let query: Vec<f64> = (0..32).map(|i| ((i as f64) / 32.0) - 0.5).collect();
 

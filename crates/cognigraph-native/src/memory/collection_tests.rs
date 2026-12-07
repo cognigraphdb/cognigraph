@@ -242,8 +242,8 @@ async fn collection_ensures_preserve_live_and_reopened_derivatives() {
                 search(&reopened).await;
                 assert_eq!(
                     reopened.sidecar_rebuild_count(),
-                    1,
-                    "real creation must invalidate"
+                    0,
+                    "creating another collection must leave this one's sidecar current"
                 );
             }
         }

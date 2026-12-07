@@ -303,7 +303,6 @@ impl NativeBackend {
                         collection_mut(&mut state, collection_name, *collection_type)
                             .insert(key.clone(), stored.clone());
                     }
-                    self.sidecar_apply_write(collection_name, key, Some(doc));
                     results.push(stored);
                 }
                 Effect::Delete => {
@@ -315,7 +314,6 @@ impl NativeBackend {
                     } else if let Some(docs) = state.collections.get_mut(collection_name) {
                         docs.remove(key);
                     }
-                    self.sidecar_apply_write(collection_name, key, None);
                     results.push(Value::Null);
                 }
             }

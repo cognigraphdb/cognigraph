@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lru::LruCache;
@@ -123,9 +122,11 @@ impl NativeBackend {
             Some(&dir),
             || Ok(store.collection_revision(collection_name)?.to_string()),
             || {
-                let (revision, docs) = store.scan_collection_at_revision(collection_name)?;
-                let docs: BTreeMap<String, Value> = docs.into_iter().collect();
-                TextIndex::build(&docs, fields, &revision.to_string(), Some(&dir), &cache_key)
+                TextIndex::build_from_rows(fields, Some(&dir), &cache_key, |add| {
+                    let revision =
+                        store.for_each_document(collection_name, |key, doc| add(&key, &doc))?;
+                    Ok(revision.to_string())
+                })
             },
         )?;
         Ok(index
