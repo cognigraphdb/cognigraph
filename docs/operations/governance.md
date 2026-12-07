@@ -111,6 +111,16 @@ M20 adds exact external artifact authority around that workflow:
    scorer, and verifier bindings; only a policy-authorized `graph_revision`
    difference may carry another graph binding. Evidence stores both sets and
    the promoter's signed intent binds their aggregate authority digest.
+6. Once a channel has a selected head, the baseline of the next evidence must
+   be the head candidate's construction: the same candidate, construction
+   configuration, corpus and graph revisions, corpus and graph bindings, and
+   the construction part of the consumption plan (resolver, loader, corpus and
+   graph slots, derivation and preparation). The oracle, scorer and verifier
+   bindings and the reproducibility environment are not part of that identity.
+   After a server upgrade, attest the scorer and verifier for the new
+   executable and re-evaluate the head's candidate on it as the baseline; the
+   channel keeps its regression-versus-baseline history. Candidate and
+   baseline of one evidence still share every environment binding.
 
 The manifest limits are 100,000 entries, 1 TiB declared total bytes, and 16 MiB
 of canonical manifest JSON. Artifact-attestation HTTP bodies alone are capped

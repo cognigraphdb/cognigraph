@@ -197,6 +197,8 @@ mod non_canonical_artifacts;
 mod oracle_binding;
 mod verified_reads;
 
+mod construction_identity;
+mod executable_upgrade;
 mod head_projection;
 mod idempotency_scan;
 mod poisoned_locks;
