@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.196 - 2026-12-07
+
+- Data integrity: a snapshot import request is checked whole and stored in one commit. A taken unique value, an existing collection of the other type, an edge without `_from` or `_to`, a document that is not an object or a conflicting index definition refuses the request with nothing written; before, rows earlier in the request stayed stored, and the type and edge cases were accepted. Large imports no longer commit (and flush) once per document while holding the write lock, and an edge upsert during an import no longer risks a duplicate edge.
+
 ## v2.7.195 - 2026-12-07
 
 - Vector search (sidecar mode): a write to one collection no longer forces every other collection's vector file to be rebuilt on its next search; an edge written with an embedding is found by vector search after later writes to its collection; a restarted server reuses current vector files without reading their collections, and index builds read a collection one row at a time instead of loading it whole; dropping a collection that does not exist changes nothing. Existing vector files are rebuilt once, on the first search after the upgrade.

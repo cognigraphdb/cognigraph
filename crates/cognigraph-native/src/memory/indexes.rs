@@ -482,58 +482,89 @@ pub(super) fn apply(
 }
 
 impl NativeBackend {
-    pub(super) fn ensure_index_impl(&self, collection: &str, def: &IndexDef) -> Result<()> {
+    /// The named definition to record for `def` on `collection` (of
+    /// `collection_type`), or `None` when the same definition is already
+    /// declared. A unique definition on an edge collection, or another
+    /// definition under the same name, is refused.
+    pub(super) fn new_definition(
+        state: &NativeState,
+        collection: &str,
+        collection_type: Option<CollectionType>,
+        def: &IndexDef,
+    ) -> Result<Option<IndexDef>> {
         validate_definition(def)?;
         let name = index_name(def);
         let stored = IndexDef {
             name: Some(name.clone()),
             ..def.clone()
         };
-        let mut state = self.write_state()?;
         // Unique constraints are a document-collection contract; non-unique
         // declarations are recorded for any collection (internal callers
         // declare them on edge collections).
-        if stored.unique && state.collection_types.get(collection) == Some(&CollectionType::Edge) {
+        if stored.unique && collection_type == Some(CollectionType::Edge) {
             return Err(CogniGraphError::ValidationError(format!(
                 "unique indexes are declared on document collections; `{collection}` is an edge collection"
             )));
         }
-        if let Some(existing) = state
+        match state
             .indexes
             .get(collection)
             .and_then(|defs| defs.iter().find(|d| d.name.as_deref() == Some(&name)))
         {
-            if *existing == stored {
-                return Ok(());
-            }
-            return Err(CogniGraphError::ValidationError(format!(
+            Some(existing) if *existing == stored => Ok(None),
+            Some(_) => Err(CogniGraphError::ValidationError(format!(
                 "index `{name}` on `{collection}` already exists with a different definition"
-            )));
+            ))),
+            None => Ok(Some(stored)),
         }
+    }
+
+    /// The entries a new unique definition `def` (named) holds over the rows
+    /// `collection` has now; a duplicate value refuses it.
+    pub(super) fn unique_entries_over_rows(
+        &self,
+        state: &NativeState,
+        collection: &str,
+        def: &IndexDef,
+    ) -> Result<HashMap<String, String>> {
+        let name = index_name(def);
+        let mut map: HashMap<String, String> = HashMap::new();
+        let mut check = |key: &str, doc: &Value| -> Result<()> {
+            if let Some(vk) = value_key(def, doc)
+                && let Some(holder) = map.insert(vk, key.to_string())
+            {
+                return Err(violation(collection, &name, &holder));
+            }
+            Ok(())
+        };
+        if self.paged() {
+            if let Some(store) = &self.store
+                && state.keys.contains_key(collection)
+            {
+                store.for_each_document(collection, |key, doc| check(&key, &doc))?;
+            }
+        } else if let Some(docs) = state.collections.get(collection) {
+            for (key, doc) in docs {
+                check(key, doc)?;
+            }
+        }
+        Ok(map)
+    }
+
+    pub(super) fn ensure_index_impl(&self, collection: &str, def: &IndexDef) -> Result<()> {
+        let mut state = self.write_state()?;
+        let collection_type = state.collection_types.get(collection).copied();
+        let Some(stored) = Self::new_definition(&state, collection, collection_type, def)? else {
+            return Ok(());
+        };
+        let name = index_name(&stored);
         // Build the entries over existing rows; any duplicate refuses the
         // whole declaration before anything is persisted.
-        let mut map: HashMap<String, String> = HashMap::new();
-        if stored.unique {
-            let mut check = |key: &str, doc: &Value| -> Result<()> {
-                if let Some(vk) = value_key(&stored, doc)
-                    && let Some(holder) = map.insert(vk, key.to_string())
-                {
-                    return Err(violation(collection, &name, &holder));
-                }
-                Ok(())
-            };
-            if self.paged() {
-                if let Some(store) = &self.store
-                    && state.keys.contains_key(collection)
-                {
-                    store.for_each_document(collection, |key, doc| check(&key, &doc))?;
-                }
-            } else if let Some(docs) = state.collections.get(collection) {
-                for (key, doc) in docs {
-                    check(key, doc)?;
-                }
-            }
-        }
+        let map = if stored.unique {
+            self.unique_entries_over_rows(&state, collection, &stored)?
+        } else {
+            HashMap::new()
+        };
         // A unique constraint on an unknown collection materializes it as a
         // document collection; a plain declaration never creates one.
         let known = state.collection_types.contains_key(collection);
