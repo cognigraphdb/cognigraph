@@ -100,20 +100,27 @@ pub(super) fn ends_word(text: &str, at: usize) -> bool {
 
 /// Whether `needle` occurs in `haystack` at word boundaries. An occurrence
 /// inside a longer word does not hide a later complete one.
-pub(super) fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
+pub(crate) fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
+    find_word_bounded(haystack, needle, 0).is_some()
+}
+
+/// Byte offset of the first occurrence of `needle` at word boundaries in
+/// `haystack`, searching from byte offset `from` (a char boundary). The
+/// boundaries are judged on the whole haystack, so the character before
+/// `from` still counts.
+pub(crate) fn find_word_bounded(haystack: &str, needle: &str, mut from: usize) -> Option<usize> {
     if needle.is_empty() {
-        return false;
+        return None;
     }
-    let mut from = 0;
     while let Some(offset) = haystack[from..].find(needle) {
         let start = from + offset;
         if is_word_bounded(haystack, start, start + needle.len()) {
-            return true;
+            return Some(start);
         }
         // The occurrence starts at a char boundary inside the haystack.
         from = start + haystack[start..].chars().next().map_or(1, char::len_utf8);
     }
-    false
+    None
 }
 
 /// Under `word_bounded` (grounding revision 4) a required surface counts only

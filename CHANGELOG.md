@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.245 - 2026-12-08
+
+- The relation-semantics detector (now `semantics-v2`) and the proposer's
+  evidence ranking count an entity name only as a whole word: "mi" inside
+  "administered" is no longer the condition MI.
+
 ## v2.7.244 - 2026-12-08
 
 - Performance: CGQL `FILTER d._key IN [...]` reads the listed documents by key instead of scanning the collection, and EXPLAIN reports it as a primary-key lookup.
