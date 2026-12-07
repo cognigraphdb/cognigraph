@@ -96,10 +96,9 @@ spec:
             - name: COGNIGRAPH_QUERY_CACHE_PATH
               value: /data/query-cache.redb
             {{- end }}
-            {{- if .Values.server.serveConsole }}
+            # The image enables its bundled console; an empty value turns it off.
             - name: COGNIGRAPH_UI_DIST
-              value: {{ .Values.server.consolePath | quote }}
-            {{- end }}
+              value: {{ ternary .Values.server.consolePath "" (include "cognigraph.flag" (list "server.serveConsole" .Values.server.serveConsole) | eq "true") | quote }}
             - name: COGNIGRAPH_AUTH_ENABLED
               value: {{ include "cognigraph.flag" (list "auth.enabled" .Values.auth.enabled) | quote }}
             {{- if .Values.auth.enabled }}

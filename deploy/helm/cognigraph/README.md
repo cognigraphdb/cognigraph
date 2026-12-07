@@ -78,16 +78,33 @@ across upgrades and uninstalls (`helm uninstall` does not delete the PVC).
 
 `enterprise.multiTenant`, `enterprise.governanceRootPublicKey` and
 `enterprise.artifactCas` require `edition: enterprise`; Community values with
-these settings fail rendering. Build the image with
-`--build-arg COGNIGRAPH_EDITION=enterprise`. Production use requires the
+these settings fail rendering. Production use requires the
 [Enterprise License](../../../LICENSE-COMMERCIAL). See
 [LICENSING.md](../../../LICENSING.md).
 
-`edition` defaults to `community`. Without an explicit `image.tag`, the chart
-selects `appVersion` for Community and `appVersion-enterprise` for Enterprise.
-An explicit tag takes precedence: the operator must supply the matching build.
-The chart selects an image; it does not compile or publish one. `/health` reports
-the running edition. Both editions remain single-writer deployments.
+## Image
+
+`edition` defaults to `community` and selects the published repository:
+`cognigraph/cognigraph` for Community, `cognigraph/cognigraph-enterprise` for
+Enterprise. Both use plain `x.y.z` version tags, and the chart's `appVersion`
+is the CogniGraph version it was released with, so the defaults run the
+published image of that version.
+
+- `image.repository` replaces the published repository, for a mirror or a
+  local build; the image must match `edition` (an Enterprise build uses
+  `--build-arg COGNIGRAPH_EDITION=enterprise`).
+- `image.tag` selects another version.
+- `image.digest` (`sha256:` and 64 hexadecimal digits) pins the image as
+  `repository@digest`, which is the recommended way to deploy a recorded
+  release; the tag then only names the `app.kubernetes.io/version` label.
+
+The chart selects an image; it does not compile or publish one. `/health`
+reports the running edition. Both editions remain single-writer deployments.
+
+The image serves the web console on the database port. `server.serveConsole`
+defaults to `false`, which clears the image's console path so the pod answers
+only the API; set it to `true` to serve the console from
+`server.consolePath` (`/ui` in the published images).
 
 ## Values
 
@@ -115,9 +132,8 @@ and rebuildable indexes are not in the snapshot; follow the
 ## Labels and verification
 
 Custom `podLabels` apply to the server pod
-and cannot replace chart identity labels. Set `image.repository` and `image.tag`
-to an image available to the cluster; this chart does not publish the local
-`cognigraph:2.7.1` image.
+and cannot replace chart identity labels. The ServiceMonitor scrapes the main
+Service only, so each pod is scraped once.
 
 From the repository root, with Task, Helm, Bun and Docker installed:
 

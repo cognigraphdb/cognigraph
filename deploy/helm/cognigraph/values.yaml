@@ -9,8 +9,9 @@
 edition: community         # community | enterprise; must match the image build
 
 image:
-  repository: cognigraph
-  tag: ""            # defaults to appVersion (Community) or appVersion-enterprise
+  repository: ""     # "" = the published image for the edition: cognigraph/cognigraph or cognigraph/cognigraph-enterprise
+  tag: ""            # "" = the chart's appVersion; both repositories use plain x.y.z tags
+  digest: ""         # sha256:<64 hex> pins the image (repository@digest); the tag then only names the version label
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

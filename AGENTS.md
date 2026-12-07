@@ -239,7 +239,9 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    `scripts/policies/pr-dispositions.json`.
 2. Bump the product version for every outgoing change set, including documentation
    and maintenance pushes. Use `[workspace.package].version` in `Cargo.toml`, keep
-   inherited member versions/internal requirements consistent, refresh `Cargo.lock`
+   inherited member versions/internal requirements consistent, refresh `Cargo.lock`,
+   set the Helm chart's `appVersion` (`deploy/helm/cognigraph/Chart.yaml`) to the
+   same version (its default image tag; a scripts test fails otherwise)
    and record the version in `CHANGELOG.md` and in a change record under
    `docs/private/changelog/`. Use a patch increment for routine
    compatible fixes/docs; features and breaking changes require the appropriate

@@ -28,7 +28,7 @@ Create a default fully qualified app name.
 {{- define "cognigraph.labels" -}}
 helm.sh/chart: {{ include "cognigraph.chart" . }}
 {{ include "cognigraph.selectorLabels" . }}
-app.kubernetes.io/version: {{ include "cognigraph.imageTag" . | quote }}
+app.kubernetes.io/version: {{ include "cognigraph.versionLabel" . | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
@@ -50,16 +50,42 @@ app.kubernetes.io/component: server
 {{- end }}
 {{- end }}
 
-{{- define "cognigraph.imageTag" -}}
-{{- $default := .Chart.AppVersion -}}
-{{- if eq .Values.edition "enterprise" -}}
-{{- $default = printf "%s-enterprise" .Chart.AppVersion -}}
+{{/*
+The published repository for the edition unless one is set: Community and
+Enterprise are separate repositories with the same version tags.
+*/}}
+{{- define "cognigraph.imageRepository" -}}
+{{- if .Values.image.repository -}}
+{{- .Values.image.repository -}}
+{{- else if eq .Values.edition "enterprise" -}}
+cognigraph/cognigraph-enterprise
+{{- else -}}
+cognigraph/cognigraph
 {{- end -}}
-{{- .Values.image.tag | default $default -}}
 {{- end }}
 
+{{- define "cognigraph.imageTag" -}}
+{{- .Values.image.tag | default .Chart.AppVersion -}}
+{{- end }}
+
+{{/*
+repository@digest when a digest pins the image, else repository:tag.
+*/}}
 {{- define "cognigraph.image" -}}
-{{- printf "%s:%s" .Values.image.repository (include "cognigraph.imageTag" .) }}
+{{- if .Values.image.digest -}}
+{{- printf "%s@%s" (include "cognigraph.imageRepository" .) .Values.image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" (include "cognigraph.imageRepository" .) (include "cognigraph.imageTag" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The version label: the tag without any "@digest", cut to the 63 characters a
+label value may hold and trimmed to start and end with a letter or digit. A
+Docker tag holds only characters a label value allows.
+*/}}
+{{- define "cognigraph.versionLabel" -}}
+{{- include "cognigraph.imageTag" . | splitList "@" | first | trunc 63 | trimAll "-_." -}}
 {{- end }}
 
 {{/*
@@ -77,6 +103,9 @@ Name of the Secret holding admin-password, host-admin-password, jwt-secret.
 Validate the values that must not be wrong silently.
 */}}
 {{- define "cognigraph.validate" -}}
+{{- if and .Values.image.digest (not (regexMatch "^sha256:[0-9a-f]{64}$" (toString .Values.image.digest))) }}
+{{- fail "cognigraph: image.digest must be sha256: followed by 64 lowercase hexadecimal digits." }}
+{{- end }}
 {{- if not (has .Values.edition (list "community" "enterprise")) }}
 {{- fail "cognigraph: edition must be community or enterprise." }}
 {{- end }}

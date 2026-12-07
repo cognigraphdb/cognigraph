@@ -8,6 +8,7 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { IMAGES } from "./docker_images";
 
 const root = resolve(import.meta.dir, "..");
 const chart = join(root, "deploy/helm/cognigraph");
@@ -84,7 +85,8 @@ const edition = enterprise ? "enterprise" : "community";
 const values = {
   auth,
   edition,
-  image: { tag: enterprise ? "ci-enterprise" : "ci" },
+  // The local CI images; the chart's defaults name the published ones.
+  image: { repository: "cognigraph", tag: enterprise ? "ci-enterprise" : "ci" },
   ingress: { enabled: true },
   metrics: { serviceMonitor: { enabled: true } },
   networkPolicy: { enabled: true },
@@ -167,11 +169,113 @@ for (const extra of rejected) {
   );
 }
 
+// The chart is released with the workspace version and, by default, runs the
+// image published for that version and edition.
+const workspaceVersion: string = (
+  Bun.TOML.parse(await Bun.file(join(root, "Cargo.toml")).text()) as {
+    workspace: { package: { version: string } };
+  }
+).workspace.package.version;
+const appVersion = String(
+  (Bun.YAML.parse(await Bun.file(join(chart, "Chart.yaml")).text()) as { appVersion: unknown })
+    .appVersion,
+);
+check(
+  appVersion === workspaceVersion,
+  `Chart.yaml appVersion ${appVersion} differs from the workspace version ${workspaceVersion}`,
+);
 for (const choice of ["community", "enterprise"]) {
   const image: string = serverContainer(render({ auth, edition: choice })).image;
+  const published = `${IMAGES[choice]?.[1]}:${workspaceVersion}`;
+  check(image === published, `edition ${choice} renders ${image}, not ${published}`);
+}
+
+// Every label value must be one Kubernetes accepts, also when the image is
+// pinned by digest (an "@" or ":" is not allowed in a label value).
+const communityRepository = IMAGES.community?.[1] ?? fail("no Community image repository");
+const LABEL_VALUE = /^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$/;
+function labelValues(object: unknown, found: string[] = []): string[] {
+  if (Array.isArray(object)) {
+    for (const item of object) labelValues(item, found);
+  } else if (object && typeof object === "object") {
+    for (const [key, value] of Object.entries(object)) {
+      if ((key === "labels" || key === "matchLabels") && value && typeof value === "object") {
+        found.push(...Object.values(value as Record<string, unknown>).map(String));
+      } else {
+        labelValues(value, found);
+      }
+    }
+  }
+  return found;
+}
+const digest = `sha256:${"0123456789abcdef".repeat(4)}`;
+// [image values, rendered image, app.kubernetes.io/version label]
+for (const [image, expected, version] of [
+  [{ digest }, `${communityRepository}@${digest}`, workspaceVersion],
+  [
+    { tag: `${workspaceVersion}@${digest}` },
+    `${communityRepository}:${workspaceVersion}@${digest}`,
+    workspaceVersion,
+  ],
+  [
+    { repository: "registry.example.test/db/cognigraph", tag: "2.7.0", digest },
+    `registry.example.test/db/cognigraph@${digest}`,
+    "2.7.0",
+  ],
+  // Docker tags may start with "_" and run to 128 characters; labels may not.
+  [{ tag: "_nightly." }, `${communityRepository}:_nightly.`, "nightly"],
+  [
+    { tag: "99999999999999999999999999999999999999999999999999999999999999-build" },
+    `${communityRepository}:99999999999999999999999999999999999999999999999999999999999999-build`,
+    "9".repeat(62),
+  ],
+] as [object, string, string][]) {
+  const pinned = render({ auth, image, metrics: { serviceMonitor: { enabled: true } } });
   check(
-    image.endsWith("-enterprise") === (choice === "enterprise"),
-    `edition ${choice} renders ${image}`,
+    serverContainer(pinned).image === expected,
+    `${JSON.stringify(image)} renders ${serverContainer(pinned).image}`,
+  );
+  for (const value of labelValues(pinned)) {
+    check(
+      value.length <= 63 && LABEL_VALUE.test(value),
+      `invalid label value ${JSON.stringify(value)} for ${JSON.stringify(image)}`,
+    );
+  }
+  const label = only(pinned, "StatefulSet").metadata.labels?.["app.kubernetes.io/version"];
+  check(label === version, `${JSON.stringify(image)} labels version ${JSON.stringify(label)}`);
+}
+check(
+  tryRender({ auth, image: { digest: "latest" } }) === null,
+  "accepted a digest that is not sha256",
+);
+
+// The image enables the console; the chart must turn it off when asked to.
+for (const [serveConsole, expected] of [
+  [false, ""],
+  [true, "/ui"],
+] as [boolean, string][]) {
+  const env = serverContainer(render({ auth, server: { serveConsole } })).env as EnvVar[];
+  const value = env.find((item) => item.name === "COGNIGRAPH_UI_DIST")?.value;
+  check(
+    value === expected,
+    `serveConsole=${serveConsole} sets COGNIGRAPH_UI_DIST=${JSON.stringify(value)}`,
+  );
+}
+
+// Each pod is scraped once: the ServiceMonitor selects one Service.
+{
+  const monitored = render({ auth, metrics: { serviceMonitor: { enabled: true } } });
+  const selector: Record<string, string> = only(monitored, "ServiceMonitor").spec.selector
+    .matchLabels;
+  const selected = monitored.filter(
+    (o) =>
+      o.kind === "Service" &&
+      Object.entries(selector).every(([k, v]) => o.metadata.labels?.[k] === v),
+  );
+  check(selected.length === 1, `the ServiceMonitor selects ${selected.length} Services`);
+  check(
+    !selected[0]?.metadata.name.endsWith("-headless"),
+    "the ServiceMonitor selects the headless Service",
   );
 }
 
@@ -234,7 +338,8 @@ for (const [extra, expected] of [
 }
 console.log(
   `PASS: ${variants.length + 1} Helm variants, ${rejected.length} rejection cases, plain-digit and ` +
-    "true/false environment values, edition image tags, server selectors",
+    "true/false environment values, published images per edition at appVersion, digest pins with " +
+    "valid labels, console switch, one monitored Service, server selectors",
 );
 
 if (live) await liveCheck();
@@ -314,6 +419,13 @@ async function liveCheck() {
     }
     check(ready, "server did not become ready");
     check((await http(base, "/health")).edition === edition, "server reports another edition");
+    // serveConsole defaults to false: the image's console must not answer.
+    const page = await fetch(`${base}/`, { signal: AbortSignal.timeout(20000) });
+    const body = await page.text();
+    check(
+      !(page.ok && /<html/i.test(body)),
+      `GET / served the console with serveConsole=false (HTTP ${page.status})`,
+    );
     const token =
       (await http(base, "/api/auth/login", { username: "admin", password })).token ??
       fail("login returned no token");

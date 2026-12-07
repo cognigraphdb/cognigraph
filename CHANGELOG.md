@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.226 - 2026-12-07
+
+- Fix: the Helm chart's default image is now the published one for the chart's version and edition (`cognigraph/cognigraph:<version>` or `cognigraph/cognigraph-enterprise:<version>`), instead of a local image name that no registry serves. `image.digest` pins an image by digest with valid labels. `server.serveConsole: false`, the default, now actually turns the bundled console off, so chart deployments that relied on it must set `server.serveConsole: true`. The ServiceMonitor scrapes each pod once.
+
 ## v2.7.225 - 2026-12-07
 
 - Security: `cognigraph import --from-arangodump` now stages in a directory only its owner can read, so other local users can no longer read the dump's documents during a run or after a killed one. A dry run stages beside `STORE`, as the import does, instead of in the shared temporary directory, so it needs the same space the import needs. A `--report` path that names the store through `..` or a symbolic link is refused instead of replacing the store.
