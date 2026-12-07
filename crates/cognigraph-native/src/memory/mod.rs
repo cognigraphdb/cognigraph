@@ -15,6 +15,7 @@ mod edges_tests;
 #[cfg(test)]
 mod group_commit_tests;
 mod helpers;
+mod import;
 mod indexes;
 mod lifecycle;
 #[cfg(test)]
@@ -36,7 +37,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
 use std::sync::atomic::AtomicU64;
 
-use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, Result};
+use cognigraph_core::{CogniGraphError, CollectionType, Result};
 use serde_json::{Map, Value, json};
 
 use crate::sidecar::VectorSidecar;
@@ -463,84 +464,9 @@ impl NativeBackend {
         entry
     }
 
-    /// Import a snapshot produced by `export_json`, creating collections and
-    /// overwriting documents with the same keys. Every document's identity is
-    /// checked first, so a document that states another one refuses the
-    /// import before anything is written.
-    pub async fn import_json(&self, data: &Value) -> Result<()> {
-        self.triples_clear();
-        let Some(collections) = data.get("collections").and_then(Value::as_object) else {
-            return Err(CogniGraphError::ValidationError(
-                "import payload must contain a `collections` object".into(),
-            ));
-        };
-        cognigraph_core::snapshot::check_document_identity(collections)?;
-        for (name, entry) in collections {
-            let collection_type = match entry.get("type").and_then(Value::as_str) {
-                Some("edge") => CollectionType::Edge,
-                _ => CollectionType::Document,
-            };
-            self.ensure_collection(name, collection_type).await?;
-            if let Some(defs) = entry.get("indexes").and_then(Value::as_array) {
-                for def in defs {
-                    let def: cognigraph_core::IndexDef = serde_json::from_value(def.clone())
-                        .map_err(|e| {
-                            CogniGraphError::ValidationError(format!(
-                                "snapshot index on `{name}` is invalid: {e}"
-                            ))
-                        })?;
-                    self.ensure_index_impl(name, &def)?;
-                }
-            }
-            let Some(docs) = entry.get("documents").and_then(Value::as_object) else {
-                continue;
-            };
-            let mut state = self.write_state()?;
-            for (key, given) in docs {
-                let identified = cognigraph_core::snapshot::identified_document(name, key, given)?;
-                let doc: &Value = &identified;
-                let previous = self.stored_document(&state, name, key)?;
-                let removed = previous
-                    .as_ref()
-                    .map(|old| indexes::entries_of(&state, name, old))
-                    .unwrap_or_default();
-                let added = indexes::check(&state, &Default::default(), name, key, doc)?;
-                let mut ops = vec![StoreOp::PutDocument {
-                    collection: name,
-                    key,
-                    doc,
-                }];
-                ops.extend(indexes::ops(name, key, &removed, &added));
-                self.persist(&mut state, &ops)?;
-                indexes::apply(&mut state, name, key, &removed, &added);
-                if self.paged() {
-                    state
-                        .keys
-                        .entry(name.clone())
-                        .or_default()
-                        .insert(key.clone());
-                    self.cache_put(name, key, &self.strip_embedding_if_sidecar(doc.clone()));
-                } else {
-                    state
-                        .collections
-                        .entry(name.clone())
-                        .or_default()
-                        .insert(key.clone(), self.strip_embedding_if_sidecar(doc.clone()));
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn triples_invalidate(&self, collection: &str) {
         if let Ok(mut triples) = self.triples.write() {
             triples.remove(collection);
-        }
-    }
-
-    fn triples_clear(&self) {
-        if let Ok(mut triples) = self.triples.write() {
-            triples.clear();
         }
     }
 

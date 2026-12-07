@@ -285,9 +285,9 @@ async fn import_snapshot(
         .promotions
         .import_snapshot(&tenant, &incarnation, snapshot)
         .await;
-    // Native snapshot import is additive and can have durable effects before
-    // a later backend or post-import validation error. Clear cached reads
-    // after every attempt, not only after the success path.
+    // The backend stores a snapshot in one commit, but post-import
+    // validation can fail after that commit. Clear cached reads after every
+    // attempt, not only after the success path.
     if let Some(cache) = &state.cache {
         cache.clear().await;
     }
