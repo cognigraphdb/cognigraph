@@ -1138,7 +1138,8 @@ The executor delegates work to the backend when semantics allow:
   as a correctness belt. Anything else (OR, functions, LET references)
   stays in-engine as a residual filter.
 - **Index lookups** — a pushed `var._key == value` reads that one
-  document, and a pushed `var.field == value` on a single-field unique
+  document, a pushed `var._key IN [...]` (literal list or bound list)
+  reads the listed keys that exist, and a pushed `var.field == value` on a single-field unique
   index reads the documents the index names, instead of scanning; the
   other pushed predicates are then checked on what was read, so results
   are those of the scan. The value must be a string, a boolean or a number
@@ -1147,8 +1148,9 @@ The executor delegates work to the backend when semantics allow:
   segment that itself contains `.` names a literal key and never uses an
   index. Pushed `==` predicates on every field of a non-unique index read
   the documents it names the same way. Compound unique constraints are not
-  used for reads. EXPLAIN reports a single-field index as `lookup`; a
-  lookup through a compound non-unique index is not shown there.
+  used for reads. EXPLAIN reports a single-field index, and the primary key
+  for a `_key` list, as `lookup`; a lookup through a compound non-unique
+  index is not shown there.
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.

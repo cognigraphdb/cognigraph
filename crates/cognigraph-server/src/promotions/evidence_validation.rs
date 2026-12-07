@@ -9,12 +9,19 @@ impl PromotionManager {
         incarnation: &str,
         evidence: &BTreeMap<String, PromotionEvidence>,
     ) -> Result<(), CogniGraphError> {
+        // Bundles compared against the same baseline name the same jobs;
+        // each job is read once and every run that names it is compared.
+        let mut authorities = BTreeMap::new();
         for record in evidence.values() {
             for run in &record.runs {
-                let authority = self
-                    .authoritative_evaluation_source(tenant, incarnation, &run.source.job_id)
-                    .await?;
-                if authority != run.source {
+                let job_id = &run.source.job_id;
+                if !authorities.contains_key(job_id) {
+                    let authority = self
+                        .authoritative_evaluation_source(tenant, incarnation, job_id)
+                        .await?;
+                    authorities.insert(job_id.clone(), authority);
+                }
+                if authorities[job_id] != run.source {
                     return Err(conflict(format!(
                         "promotion evidence source job `{}` does not match authoritative stored job data",
                         run.source.job_id

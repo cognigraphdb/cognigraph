@@ -152,3 +152,58 @@ async fn a_lookup_in_a_subquery_is_reported_on_its_own_source() {
             .all(|s| s.get("lookup").is_none())
     );
 }
+
+/// `_key IN [...]` reads the listed keys from the primary key, and EXPLAIN
+/// says so; membership in any other field still scans.
+#[tokio::test]
+async fn explain_names_the_primary_key_for_a_key_list() {
+    let backend = seeded().await;
+    let lookup = |sources: &[Value]| sources[0].get("lookup").cloned();
+    for query in [
+        r#"EXPLAIN FOR p IN people FILTER p._key IN ["p1", "p2"] RETURN p"#,
+        "EXPLAIN FOR p IN people FILTER p._key IN @keys RETURN p",
+    ] {
+        assert_eq!(
+            lookup(&sources(&backend, query, json!({})).await),
+            Some(json!({"index": "primary", "field": "_key"})),
+            "{query}"
+        );
+    }
+    // EXPLAIN ANALYZE decides for the bound value.
+    let bound_list = sources(
+        &backend,
+        "EXPLAIN ANALYZE FOR p IN people FILTER p._key IN @keys RETURN p",
+        json!({"keys": ["p1"]}),
+    )
+    .await;
+    assert_eq!(
+        lookup(&bound_list),
+        Some(json!({"index": "primary", "field": "_key"}))
+    );
+    // A bound value that is not a list matches nothing and is not a lookup.
+    let bound_text = sources(
+        &backend,
+        "EXPLAIN ANALYZE FOR p IN people FILTER p._key IN @keys RETURN p",
+        json!({"keys": "p1"}),
+    )
+    .await;
+    assert_eq!(lookup(&bound_text), None);
+    for scan in [
+        r#"EXPLAIN FOR p IN people FILTER p.email IN ["p1@x"] RETURN p"#,
+        r#"EXPLAIN FOR p IN nobody FILTER p._key IN ["x"] RETURN p"#,
+    ] {
+        assert_eq!(
+            lookup(&sources(&backend, scan, json!({})).await),
+            None,
+            "{scan}"
+        );
+    }
+    let rows = backend
+        .query(
+            r#"FOR p IN people FILTER p._key IN ["p2", "p0", "p9"] RETURN p._key"#,
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows, vec![json!("p0"), json!("p2")]);
+}

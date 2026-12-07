@@ -19,6 +19,8 @@ pub(super) struct StoreFaults {
     next_write: std::sync::Mutex<Option<String>>,
     /// Unprojected whole-collection reads, by collection.
     full_lists: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
+    /// `get_document` calls, by collection and key.
+    document_reads: std::sync::Mutex<std::collections::BTreeMap<(String, String), usize>>,
 }
 
 impl StoreFaults {
@@ -40,6 +42,25 @@ impl StoreFaults {
             .get(collection)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// How many times each key of `collection` was read by `get_document`
+    /// since the last `reset_document_reads`.
+    pub(super) fn document_reads(
+        &self,
+        collection: &str,
+    ) -> std::collections::BTreeMap<String, usize> {
+        self.document_reads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((name, _), _)| name == collection)
+            .map(|((_, key), count)| (key.clone(), *count))
+            .collect()
+    }
+
+    pub(super) fn reset_document_reads(&self) {
+        self.document_reads.lock().unwrap().clear();
     }
 
     fn count_full_list(&self, collection: &str) {
@@ -104,6 +125,13 @@ impl GraphBackend for FailNextBatchBackend {
 
     async fn get_document(&self, collection: &str, key: &str) -> BackendResult<Option<Value>> {
         self.faults.read(collection)?;
+        *self
+            .faults
+            .document_reads
+            .lock()
+            .unwrap()
+            .entry((collection.into(), key.into()))
+            .or_default() += 1;
         self.inner.get_document(collection, key).await
     }
 

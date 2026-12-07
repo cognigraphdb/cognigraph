@@ -1,7 +1,7 @@
 {
   "crates/cognigraph-server/src/promotions/tests/materialization_lifecycle.rs": {
-    "max_lines": 2042,
-    "reason": "One existing M26 lifecycle scenario preserves the complete signed build, deployment, rollback, no-write failure, snapshot tamper, and restart sequence. Splitting its shared async state/assertions requires a separate behavior-reviewed test redesign. Nine lines call the new-key rebuild checks in generation_rebuild.rs, which need the scenario's built generation. Eight lines call the in-parts restore check in import_in_parts.rs, which needs the scenario's signed snapshot. Five lines call the chain read-cost checks in chain_read_cost.rs, which need the scenario's deployed generations."
+    "max_lines": 2051,
+    "reason": "One existing M26 lifecycle scenario preserves the complete signed build, deployment, rollback, no-write failure, snapshot tamper, and restart sequence. Splitting its shared async state/assertions requires a separate behavior-reviewed test redesign. Nine lines call the new-key rebuild checks in generation_rebuild.rs, which need the scenario's built generation. Eight lines call the in-parts restore check in import_in_parts.rs, which needs the scenario's signed snapshot. Five lines call the chain read-cost checks in chain_read_cost.rs, which need the scenario's deployed generations. Nine lines share the scenario's store faults with the governed read-cost checks in governed_read_costs.rs, which count the reads of its second build and deployment head."
   },
   "crates/cognigraph-server/src/promotions/tests/durable_lifecycle.rs": {
     "max_lines": 665,

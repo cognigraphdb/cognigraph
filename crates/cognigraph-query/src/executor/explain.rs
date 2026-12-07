@@ -332,7 +332,10 @@ pub(super) async fn annotate_lookups(
             continue;
         };
         for predicate in &pushdown.predicates {
-            if predicate.op != PredicateOp::Eq {
+            // An `==`, or an `IN` list on `_key`, which the primary key
+            // answers one listed key at a time.
+            let key_list = predicate.op == PredicateOp::In && predicate.path == ["_key"];
+            if predicate.op != PredicateOp::Eq && !key_list {
                 continue;
             }
             let value = match &predicate.value {
@@ -344,6 +347,14 @@ pub(super) async fn annotate_lookups(
                     },
                     None => None,
                 },
+            };
+            let value = if key_list {
+                if value.is_some_and(|list| !list.is_array()) {
+                    continue;
+                }
+                None
+            } else {
+                value
             };
             let index = backend
                 .equality_index(&collection, &predicate.path, value)

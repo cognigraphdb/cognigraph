@@ -15,10 +15,11 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
             let lifecycle = async {
                 let cas_root = TestArtifactCasRoot::new();
                 let fail_next_batch = Arc::new(AtomicBool::new(false));
+                let faults = Arc::new(StoreFaults::default());
                 let raw: Arc<dyn GraphBackend> = Arc::new(FailNextBatchBackend {
                     inner: Arc::new(NativeBackend::new()),
                     fail_next_batch: fail_next_batch.clone(),
-                    faults: Default::default(),
+                    faults: faults.clone(),
                 });
                 let mut state = AppState::new_shared(raw.clone());
                 let live_auth = AuthProvider::new(raw.clone()).await.unwrap();
@@ -1196,6 +1197,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .await
                     .unwrap()
                     .unwrap();
+                faults.reset_document_reads();
                 let generation_b = manager
                     .build_semantic_repair_generation(
                         state.artifact_cas.as_deref().unwrap(),
@@ -1211,6 +1213,11 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .await
                     .unwrap()
                     .record;
+                super::governed_read_costs::assert_build_reads_no_stored_generation(
+                    &faults,
+                    &generation_a,
+                    &generation_b,
+                );
                 assert_eq!(generation_b.impact.added_count, 1);
                 assert_eq!(generation_b.impact.removed_count, 1);
                 assert_eq!(generation_b.impact.unchanged_count, 1);
@@ -1503,6 +1510,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     &generation_a.projection.facts,
                 )
                 .await;
+                faults.reset_document_reads();
                 assert_eq!(
                     manager
                         .current_semantic_repair_deployment(TENANT, INCARNATION, SPACE)
@@ -1510,6 +1518,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         .unwrap(),
                     Some(deployment_rollback.head.clone())
                 );
+                super::governed_read_costs::assert_no_read_per_entity(&faults, &generation_a);
                 super::chain_read_cost::assert_one_read_per_record(
                     &manager,
                     [&generation_a, &generation_b],
