@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.239 - 2026-12-07
+
+- Fix: the library degradation report no longer lists every rule with templated triggers (`{source}`, `{target}`) as a dead pathway, and now reports a rule whose trigger only appears where its sentence gate refuses it. Each rule and accepted hint is checked by grounding it as ingest does.
+
 ## v2.7.238 - 2026-12-07
 
 - Fix: a neuron proposal is always stored with the kind its path proposes (`relation_hint` or `relation_blocker`), never pre-reviewed and without alias fields or a boost, whatever the model returned; evidence quotes that do not occur in the documents are dropped, and a proposal with none left is refused.
