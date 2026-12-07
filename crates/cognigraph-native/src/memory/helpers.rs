@@ -43,6 +43,42 @@ pub(super) fn check_collection_type(
     }
 }
 
+/// The shape every stored document has, checked on every write path
+/// (create, update, replace, edge upsert, batch, bulk insert and import): a
+/// JSON object whose `_key`, when given, is a non-empty string; an edge also
+/// has string `_from` and `_to`. Update and replace check the document they
+/// would store, so a rewrite cannot take an edge's endpoints away.
+pub(super) fn check_shape(collection_type: CollectionType, doc: &Value) -> Result<()> {
+    match shape_problem(collection_type, doc) {
+        Some(problem) => Err(CogniGraphError::ValidationError(problem)),
+        None => Ok(()),
+    }
+}
+
+/// What is wrong with `doc`'s shape, for callers that word the refusal.
+pub(super) fn shape_problem(collection_type: CollectionType, doc: &Value) -> Option<String> {
+    let kind = match collection_type {
+        CollectionType::Edge => "edge",
+        CollectionType::Document => "document",
+    };
+    let Some(object) = doc.as_object() else {
+        return Some(format!("{kind} must be a JSON object"));
+    };
+    if let Some(key) = object.get("_key")
+        && !matches!(key, Value::String(key) if !key.is_empty())
+    {
+        return Some(format!("{kind} `_key` must be a non-empty string"));
+    }
+    if collection_type == CollectionType::Edge {
+        for end in ["_from", "_to"] {
+            if !object.get(end).is_some_and(Value::is_string) {
+                return Some(format!("edge missing {end}"));
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn document_key(doc: &Value) -> String {
     doc.get("_key")
         .and_then(Value::as_str)

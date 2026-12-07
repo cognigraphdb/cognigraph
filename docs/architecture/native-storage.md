@@ -87,6 +87,16 @@ Notes:
   validation error before anything is written.
 - Edges are stored identically to documents (they are JSON documents with
   `_from`/`_to`); the collection's type lives in `collections`.
+- Every stored document is a JSON object; a `_key` it gives is a non-empty
+  string, and an edge has string `_from` and `_to`. One check enforces this
+  on every write path (create, update, replace, edge upsert, atomic batch,
+  bulk insert and snapshot import): update and replace check the document
+  they would store, so a rewrite cannot take an edge's endpoints away, an
+  update's merge must itself be an object, and edge upsert data must be an
+  object. A refused write changes nothing.
+- In sidecar and paged modes a read returns a document without its
+  `embedding`, and filters and projections see that same document, so a
+  predicate or projection on `embedding` answers the same in every mode.
 - Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
   describe, so the constraint is exact after reopen in every mode without

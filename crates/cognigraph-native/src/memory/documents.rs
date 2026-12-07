@@ -13,12 +13,14 @@ use crate::storage::StoreOp;
 use cognigraph_core::{PredicateSet, project_fields};
 
 use super::helpers::{
-    check_collection_type, collection, collection_mut, document_key, merge_json, stamp_document,
+    check_collection_type, check_shape, collection, collection_mut, document_key, merge_json,
+    stamp_document,
 };
 use super::{NativeBackend, VectorMode, indexes};
 
 impl NativeBackend {
     pub(super) fn create_document_impl(&self, collection: &str, doc: Value) -> Result<DocumentId> {
+        check_shape(CollectionType::Document, &doc)?;
         let key = document_key(&doc);
         let doc = stamp_document(collection, &key, doc);
         let mut state = self.write_state()?;
@@ -142,8 +144,10 @@ impl NativeBackend {
                 .get_document_raw(collection_name, key)?
                 .ok_or_else(not_found)?;
             let removed = indexes::entries_of(&state, collection_name, &updated);
+            check_patch(&update)?;
             merge_json(&mut updated, update);
             let updated = stamp_document(collection_name, key, updated);
+            check_shape(collection_type_of(&state, collection_name), &updated)?;
             let added =
                 indexes::check(&state, &Default::default(), collection_name, key, &updated)?;
             let mut ops = vec![StoreOp::PutDocument {
@@ -182,8 +186,10 @@ impl NativeBackend {
             collection.get(key).cloned().ok_or_else(not_found)?
         };
         let removed = indexes::entries_of(&state, collection_name, &updated);
+        check_patch(&update)?;
         merge_json(&mut updated, update);
         let updated = stamp_document(collection_name, key, updated);
+        check_shape(collection_type_of(&state, collection_name), &updated)?;
         let added = indexes::check(&state, &Default::default(), collection_name, key, &updated)?;
         let mut ops = vec![StoreOp::PutDocument {
             collection: collection_name,
@@ -227,6 +233,7 @@ impl NativeBackend {
                 .as_ref()
                 .map(|old| indexes::entries_of(&state, collection_name, old))
                 .unwrap_or_default();
+            check_shape(collection_type_of(&state, collection_name), &doc)?;
             let doc = stamp_document(collection_name, key, doc);
             let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
             let mut ops = vec![StoreOp::PutDocument {
@@ -260,6 +267,7 @@ impl NativeBackend {
             .as_ref()
             .map(|old| indexes::entries_of(&state, collection_name, old))
             .unwrap_or_default();
+        check_shape(collection_type_of(&state, collection_name), &doc)?;
         let doc = stamp_document(collection_name, key, doc);
         let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
         let mut ops = vec![StoreOp::PutDocument {
@@ -387,8 +395,8 @@ impl NativeBackend {
             return Ok(self
                 .require_store()?
                 .scan_collection_page(collection_name, limit, offset)?
-                .iter()
-                .map(|doc| project_fields(doc, fields))
+                .into_iter()
+                .map(|doc| project_fields(&self.strip_embedding_if_sidecar(doc), fields))
                 .collect());
         }
         let state = self.read_state()?;
@@ -419,8 +427,8 @@ impl NativeBackend {
             return Ok(self
                 .require_store()?
                 .scan_collection_after_key(collection_name, after_key, limit)?
-                .iter()
-                .map(|doc| project_fields(doc, fields))
+                .into_iter()
+                .map(|doc| project_fields(&self.strip_embedding_if_sidecar(doc), fields))
                 .collect());
         }
 
@@ -556,14 +564,13 @@ impl NativeBackend {
             drop(state);
             return Ok(self
                 .require_store()?
-                .scan_collection_filtered(collection_name, predicates, limit, offset)?
+                .scan_collection_filtered(collection_name, predicates, limit, offset, |doc| {
+                    self.strip_embedding_if_sidecar(doc)
+                })?
                 .into_iter()
-                .map(|doc| {
-                    let doc = self.strip_embedding_if_sidecar(doc);
-                    match fields {
-                        Some(fields) => project_fields(&doc, fields),
-                        None => doc,
-                    }
+                .map(|doc| match fields {
+                    Some(fields) => project_fields(&doc, fields),
+                    None => doc,
                 })
                 .collect());
         }
@@ -576,5 +583,26 @@ impl NativeBackend {
             .take(limit.unwrap_or(usize::MAX))
             .map(select)
             .collect())
+    }
+}
+
+/// The recorded type of an existing collection (document when unrecorded).
+fn collection_type_of(state: &super::NativeState, collection: &str) -> CollectionType {
+    state
+        .collection_types
+        .get(collection)
+        .copied()
+        .unwrap_or(CollectionType::Document)
+}
+
+/// An update merges an object into the stored document; anything else was
+/// silently ignored before.
+pub(super) fn check_patch(update: &Value) -> Result<()> {
+    if update.is_object() {
+        Ok(())
+    } else {
+        Err(CogniGraphError::ValidationError(
+            "an update must be a JSON object".into(),
+        ))
     }
 }

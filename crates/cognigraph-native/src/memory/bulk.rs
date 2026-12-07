@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::storage::StoreOp;
 
-use super::helpers::collection_mut;
+use super::helpers::{collection_mut, shape_problem};
 use super::{NativeBackend, indexes};
 
 fn prepare(
@@ -23,6 +23,9 @@ fn prepare(
 ) -> Result<(String, Value)> {
     let invalid =
         |message: &str| CogniGraphError::ValidationError(format!("{collection}: {message}"));
+    if let Some(problem) = shape_problem(collection_type, &doc) {
+        return Err(invalid(&problem));
+    }
     let object = doc
         .as_object_mut()
         .ok_or_else(|| invalid("bulk insert documents must be JSON objects"))?;

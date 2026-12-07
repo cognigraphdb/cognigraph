@@ -521,6 +521,8 @@ impl RedbStore {
         predicates: &[FieldPredicate],
         limit: Option<usize>,
         offset: Option<usize>,
+        // The document as a read returns it; predicates see that document.
+        read_as: impl Fn(Value) -> Value,
     ) -> Result<Vec<Value>> {
         let txn = self.db.begin_read().map_err(store_err)?;
         let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
@@ -540,7 +542,7 @@ impl RedbStore {
             .map_err(store_err)?
         {
             let (key, value) = entry.map_err(store_err)?;
-            let document = parse_stored(key.value(), value.value())?;
+            let document = read_as(parse_stored(key.value(), value.value())?);
             if !prepared.matches(&document) {
                 continue;
             }

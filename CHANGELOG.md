@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.236 - 2026-12-07
+
+- Data integrity: every write path now enforces the same document shape. Creating, updating, replacing, upserting an edge, an atomic batch, a bulk insert and a snapshot import all refuse a document that is not a JSON object, a `_key` that is not a non-empty string, and an edge without string `_from` and `_to`; before, a single-document write could store a scalar, an empty key or an edge with no endpoints, which then dropped out of edge lookups and traversals.
+- Fix: in paged storage a filter, projection or keyset listing on `embedding` now answers as in resident sidecar mode, where documents are read without their vector.
+
 ## v2.7.235 - 2026-12-07
 
 - Data integrity: in paged storage, and for the vector sidecar's re-rank in resident storage, a stored row that cannot be read now fails the text search, vector search or traversal that needs it instead of being left out of a successful answer. A row deleted since its index was built is still skipped, and a traversal still ends at `{"_id": …}` for a vertex that does not exist.

@@ -29,6 +29,8 @@ mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
 #[cfg(test)]
+mod shape_tests;
+#[cfg(test)]
 mod sidecar_validity_tests;
 mod traversal;
 mod vector;
