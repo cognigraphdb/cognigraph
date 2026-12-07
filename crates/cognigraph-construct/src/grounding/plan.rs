@@ -15,6 +15,7 @@ pub struct PreparedText<'t> {
     folded: String,
     negated: [OnceCell<Vec<bool>>; 4],
     sentences: OnceCell<Vec<(usize, usize)>>,
+    boundaries: OnceCell<Option<Vec<bool>>>,
 }
 
 impl<'t> PreparedText<'t> {
@@ -24,6 +25,7 @@ impl<'t> PreparedText<'t> {
             folded: fold_text(text),
             negated: Default::default(),
             sentences: OnceCell::new(),
+            boundaries: OnceCell::new(),
         }
     }
 
@@ -70,6 +72,15 @@ impl<'t> PreparedText<'t> {
             GroundingRevision::V4 => &self.negated[3],
         };
         slot.get_or_init(|| clause_negation_index(&self.folded, revision))
+    }
+
+    /// Whether a folded offset maps to a position in the original text
+    /// (not inside one character's folded expansion).
+    fn on_original_boundary(&self, cf_offset: usize) -> bool {
+        self.boundaries
+            .get_or_init(|| fold_boundaries(self.text))
+            .as_ref()
+            .is_none_or(|marks| marks.get(cf_offset).copied().unwrap_or(false))
     }
 
     fn sentence_ranges(&self) -> &[(usize, usize)] {
@@ -247,7 +258,12 @@ impl<'c> GroundingPlan<'c> {
                             let bounded = !word_bounded
                                 || ((!trigger.surface_at_start || starts_word(folded, cf_start))
                                     && (!trigger.surface_at_end || ends_word(folded, cf_end)));
-                            bounded && passes_gate(cf_start)
+                            // An occurrence must map back to the original
+                            // text whole, under every revision.
+                            bounded
+                                && text.on_original_boundary(cf_start)
+                                && text.on_original_boundary(cf_end)
+                                && passes_gate(cf_start)
                         };
                         text.affirming_offset(phrase_cf, self.revision, &accept)
                             .map(|offset| {

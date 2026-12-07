@@ -42,7 +42,9 @@ vocabulary; that boundary is what makes the graph governable.
 Authoring rules that hold up in practice:
 
 - **Triggers are verbatim evidence phrases**, lowercase, matched
-  casefolded and *negation-aware*: a trigger inside a negated clause
+  casefolded (an occurrence that would begin or end inside the lower-case
+  expansion of one character, such as the `i` of `İ`, is not a match) and
+  *negation-aware*: a trigger inside a negated clause
   ("is **not** built on nimbus") does not ground. A clause ends at
   `.`, `;`, `!`, `?`, `,`, `:` or a blank line; a single line break does
   not end it, so a negation wrapped onto the next line still applies.

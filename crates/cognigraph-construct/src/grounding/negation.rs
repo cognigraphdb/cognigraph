@@ -70,6 +70,26 @@ pub(super) fn map_cf_offset(text: &str, cf_offset: usize) -> usize {
     text.len()
 }
 
+/// Which folded offsets begin one original character's folded expansion (and
+/// the folded end), or `None` for ASCII text, where every offset does. An
+/// offset inside an expansion (U+0130 folds to `i` and a combining dot) has
+/// no position in the original text: a match that starts or ends there
+/// would map to a span that does not slice to the trigger.
+pub(super) fn fold_boundaries(text: &str) -> Option<Vec<bool>> {
+    if text.is_ascii() {
+        return None;
+    }
+    let folded_len = |c: char| c.to_lowercase().map(char::len_utf8).sum::<usize>();
+    let mut marks = vec![false; text.chars().map(folded_len).sum::<usize>() + 1];
+    let mut folded = 0usize;
+    for c in text.chars() {
+        marks[folded] = true;
+        folded += folded_len(c);
+    }
+    marks[folded] = true;
+    Some(marks)
+}
+
 pub(super) fn token_is_negation(token: &str) -> bool {
     !token.is_empty() && (NEGATION_CUES.contains(&token) || token.ends_with("n't"))
 }
