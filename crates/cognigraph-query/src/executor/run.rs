@@ -627,7 +627,9 @@ fn run_ops(
             PlanOp::For { var, source } => {
                 let this_site = *site;
                 *site += 1;
-                let hint = correlated_eq_hint(plan, var);
+                let hint = rows
+                    .first()
+                    .and_then(|row| correlated_eq_hint(plan, var, row));
                 rows = expand_for(
                     var,
                     source,
@@ -781,14 +783,21 @@ fn index_site(
 }
 
 /// `var.path == <expr>` (either side) among this plan's filters, where `<expr>`
-/// does not itself reference `var` — i.e. a value fixed by the enclosing row.
+/// does not itself reference `var` and reads only names the rows reaching this
+/// `FOR` already bind (`row` is one of them; they all bind the same names) —
+/// i.e. a value fixed by the enclosing row. A conjunct over a variable bound
+/// by a later `FOR` is not a hint here.
 ///
 /// Restricted to a top-level conjunct so the surviving FILTER still applies the
 /// whole expression: the index only narrows candidates, it never decides.
-fn correlated_eq_hint(plan: &LogicalPlan, var: &str) -> Option<(Vec<String>, crate::ast::Expr)> {
+fn correlated_eq_hint(
+    plan: &LogicalPlan,
+    var: &str,
+    row: &Env,
+) -> Option<(Vec<String>, crate::ast::Expr)> {
     for op in &plan.body {
         if let PlanOp::Filter(filter) = op
-            && let Some(hint) = eq_conjunct(filter, var)
+            && let Some(hint) = eq_conjunct(filter, var, row)
         {
             return Some(hint);
         }
@@ -796,24 +805,28 @@ fn correlated_eq_hint(plan: &LogicalPlan, var: &str) -> Option<(Vec<String>, cra
     None
 }
 
-fn eq_conjunct(expr: &crate::ast::Expr, var: &str) -> Option<(Vec<String>, crate::ast::Expr)> {
+fn eq_conjunct(
+    expr: &crate::ast::Expr,
+    var: &str,
+    row: &Env,
+) -> Option<(Vec<String>, crate::ast::Expr)> {
     use crate::ast::{BinaryOp, Expr};
     match expr {
         Expr::Binary {
             left,
             op: BinaryOp::And,
             right,
-        } => eq_conjunct(left, var).or_else(|| eq_conjunct(right, var)),
+        } => eq_conjunct(left, var, row).or_else(|| eq_conjunct(right, var, row)),
         Expr::Binary {
             left,
             op: BinaryOp::Eq,
             right,
         } => scan_path(left, var)
-            .filter(|_| !mentions_var(right, var))
+            .filter(|_| !mentions_var(right, var) && bound_in(right, row))
             .map(|path| (path, (**right).clone()))
             .or_else(|| {
                 scan_path(right, var)
-                    .filter(|_| !mentions_var(left, var))
+                    .filter(|_| !mentions_var(left, var) && bound_in(left, row))
                     .map(|path| (path, (**left).clone()))
             }),
         _ => None,
@@ -825,6 +838,29 @@ fn scan_path(expr: &crate::ast::Expr, var: &str) -> Option<Vec<String>> {
         return None;
     };
     (parts.len() >= 2 && parts[0] == var).then(|| parts[1..].to_vec())
+}
+
+/// Whether every name `expr` reads is bound in `row`. Conservative like
+/// [`mentions_var`]: a subquery counts as unbound, and every variant is
+/// classified so none falls through.
+fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
+    use crate::ast::Expr;
+    match expr {
+        Expr::Identifier(parts) => parts.first().is_some_and(|p| row.contains_key(p)),
+        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => true,
+        Expr::Array(items) => items.iter().all(|i| bound_in(i, row)),
+        Expr::Object(fields) => fields.iter().all(|f| bound_in(&f.value, row)),
+        Expr::Unary { expr, .. } => bound_in(expr, row),
+        Expr::Binary { left, right, .. } => bound_in(left, row) && bound_in(right, row),
+        Expr::FunctionCall { args, .. } => args.iter().all(|a| bound_in(a, row)),
+        Expr::Field { base, .. } => bound_in(base, row),
+        Expr::Conditional {
+            condition,
+            then_branch,
+            else_branch,
+        } => bound_in(condition, row) && bound_in(then_branch, row) && bound_in(else_branch, row),
+        Expr::Subquery(_) => false,
+    }
 }
 
 /// Whether `expr` may read `var`. Conservative: a mention anywhere, or a
