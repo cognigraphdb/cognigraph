@@ -811,7 +811,7 @@
         {
           "_id": "fact_semantics/fact-1533a942b1ae39c87acabc95402f6174d35434e6accf172bcb674206b29bc0f4",
           "_key": "fact-1533a942b1ae39c87acabc95402f6174d35434e6accf172bcb674206b29bc0f4",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0031",
           "fact_key": "fact-1533a942b1ae39c87acabc95402f6174d35434e6accf172bcb674206b29bc0f4",
           "signals": [
@@ -824,7 +824,7 @@
         {
           "_id": "fact_semantics/fact-183d94b911f0c2f92f6bd4dba663ad03e886774b7bc2bd332d3ac2c96323aed0",
           "_key": "fact-183d94b911f0c2f92f6bd4dba663ad03e886774b7bc2bd332d3ac2c96323aed0",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0003",
           "fact_key": "fact-183d94b911f0c2f92f6bd4dba663ad03e886774b7bc2bd332d3ac2c96323aed0",
           "signals": [
@@ -836,7 +836,7 @@
         {
           "_id": "fact_semantics/fact-1deeddea1e0aa0ef7194fefd1a1afd25a3518edf07b291ec9093670d67393e02",
           "_key": "fact-1deeddea1e0aa0ef7194fefd1a1afd25a3518edf07b291ec9093670d67393e02",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0020",
           "fact_key": "fact-1deeddea1e0aa0ef7194fefd1a1afd25a3518edf07b291ec9093670d67393e02",
           "signals": [
@@ -848,7 +848,7 @@
         {
           "_id": "fact_semantics/fact-2f8d93f134fb61843b1c9faafb3f178056749c1201c21cbcf90d9ab8ba1bd848",
           "_key": "fact-2f8d93f134fb61843b1c9faafb3f178056749c1201c21cbcf90d9ab8ba1bd848",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0002",
           "fact_key": "fact-2f8d93f134fb61843b1c9faafb3f178056749c1201c21cbcf90d9ab8ba1bd848",
           "signals": [
@@ -860,7 +860,7 @@
         {
           "_id": "fact_semantics/fact-3e28dcfa795c2e2d6122addd95b3345a8651522b9ff303c0f1f988c8ef790411",
           "_key": "fact-3e28dcfa795c2e2d6122addd95b3345a8651522b9ff303c0f1f988c8ef790411",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0021",
           "fact_key": "fact-3e28dcfa795c2e2d6122addd95b3345a8651522b9ff303c0f1f988c8ef790411",
           "signals": [
@@ -872,7 +872,7 @@
         {
           "_id": "fact_semantics/fact-443e8d6ae349d8f27acbc3cbe58b1eb5bec946f789cddef326d356e262eb486a",
           "_key": "fact-443e8d6ae349d8f27acbc3cbe58b1eb5bec946f789cddef326d356e262eb486a",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0028",
           "fact_key": "fact-443e8d6ae349d8f27acbc3cbe58b1eb5bec946f789cddef326d356e262eb486a",
           "signals": [
@@ -884,7 +884,7 @@
         {
           "_id": "fact_semantics/fact-635714dc0eaa3d60a5da2b24d8ebd43c260bd92b41d138d47a6847e11c813786",
           "_key": "fact-635714dc0eaa3d60a5da2b24d8ebd43c260bd92b41d138d47a6847e11c813786",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0006",
           "fact_key": "fact-635714dc0eaa3d60a5da2b24d8ebd43c260bd92b41d138d47a6847e11c813786",
           "signals": [
@@ -897,7 +897,7 @@
         {
           "_id": "fact_semantics/fact-684d70e8563cf03b4a55fe20356931861fb918ec4f937619eb25c8f688386f96",
           "_key": "fact-684d70e8563cf03b4a55fe20356931861fb918ec4f937619eb25c8f688386f96",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0040",
           "fact_key": "fact-684d70e8563cf03b4a55fe20356931861fb918ec4f937619eb25c8f688386f96",
           "signals": [
@@ -910,7 +910,7 @@
         {
           "_id": "fact_semantics/fact-78f75d70d421d42ee84447adba0dc265795c205a2e6505845576e03c957a038e",
           "_key": "fact-78f75d70d421d42ee84447adba0dc265795c205a2e6505845576e03c957a038e",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0021",
           "fact_key": "fact-78f75d70d421d42ee84447adba0dc265795c205a2e6505845576e03c957a038e",
           "signals": [
@@ -922,7 +922,7 @@
         {
           "_id": "fact_semantics/fact-88fb5dd6bbddf5bc66014c589c20177140664af4781ad7fe74f2fa9f13cbdde3",
           "_key": "fact-88fb5dd6bbddf5bc66014c589c20177140664af4781ad7fe74f2fa9f13cbdde3",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0007",
           "fact_key": "fact-88fb5dd6bbddf5bc66014c589c20177140664af4781ad7fe74f2fa9f13cbdde3",
           "signals": [
@@ -934,7 +934,7 @@
         {
           "_id": "fact_semantics/fact-89e91eeb7d355ebf48cce657d72d7141d3cfbecc836bb70febc7616aa7068d46",
           "_key": "fact-89e91eeb7d355ebf48cce657d72d7141d3cfbecc836bb70febc7616aa7068d46",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0022",
           "fact_key": "fact-89e91eeb7d355ebf48cce657d72d7141d3cfbecc836bb70febc7616aa7068d46",
           "signals": [
@@ -946,7 +946,7 @@
         {
           "_id": "fact_semantics/fact-8a635edb84d01a10668eaa1d5ca8f727f8b82249cd2107f4cd81423879f8aaa8",
           "_key": "fact-8a635edb84d01a10668eaa1d5ca8f727f8b82249cd2107f4cd81423879f8aaa8",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0004",
           "fact_key": "fact-8a635edb84d01a10668eaa1d5ca8f727f8b82249cd2107f4cd81423879f8aaa8",
           "signals": [
@@ -958,7 +958,7 @@
         {
           "_id": "fact_semantics/fact-8c25006bd8e9c1059ce194a593d3eb898e5349ee20d392f534bc99969ff04e4d",
           "_key": "fact-8c25006bd8e9c1059ce194a593d3eb898e5349ee20d392f534bc99969ff04e4d",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0032",
           "fact_key": "fact-8c25006bd8e9c1059ce194a593d3eb898e5349ee20d392f534bc99969ff04e4d",
           "signals": [
@@ -971,7 +971,7 @@
         {
           "_id": "fact_semantics/fact-d4c95c5836f6165d43e418320d2392753c1f096a58689f198157b6f4f3a64525",
           "_key": "fact-d4c95c5836f6165d43e418320d2392753c1f096a58689f198157b6f4f3a64525",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0009",
           "fact_key": "fact-d4c95c5836f6165d43e418320d2392753c1f096a58689f198157b6f4f3a64525",
           "signals": [
@@ -984,7 +984,7 @@
         {
           "_id": "fact_semantics/fact-da0096e09be558174c3a71a82f2af0da96e8636308c09a9ce11591e21754a4fe",
           "_key": "fact-da0096e09be558174c3a71a82f2af0da96e8636308c09a9ce11591e21754a4fe",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0048",
           "fact_key": "fact-da0096e09be558174c3a71a82f2af0da96e8636308c09a9ce11591e21754a4fe",
           "signals": [
@@ -996,7 +996,7 @@
         {
           "_id": "fact_semantics/fact-e124f8e35c3a45aadf737adf89deeb3ed803a0d745e1aff07db0834eed5c780e",
           "_key": "fact-e124f8e35c3a45aadf737adf89deeb3ed803a0d745e1aff07db0834eed5c780e",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0047",
           "fact_key": "fact-e124f8e35c3a45aadf737adf89deeb3ed803a0d745e1aff07db0834eed5c780e",
           "signals": [
@@ -3112,7 +3112,7 @@
         {
           "_id": "fact_semantics/fact-0faf446bb2e412a4d83a0a41683c65c5017885f2b50398f8f4776f64a8e16ded",
           "_key": "fact-0faf446bb2e412a4d83a0a41683c65c5017885f2b50398f8f4776f64a8e16ded",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0001",
           "fact_key": "fact-0faf446bb2e412a4d83a0a41683c65c5017885f2b50398f8f4776f64a8e16ded",
           "signals": [
@@ -3124,7 +3124,7 @@
         {
           "_id": "fact_semantics/fact-13d5fa013952ce87eb31b4eb55a268adaeac1ddb3e5f3cefc8b0d635847bc922",
           "_key": "fact-13d5fa013952ce87eb31b4eb55a268adaeac1ddb3e5f3cefc8b0d635847bc922",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0002",
           "fact_key": "fact-13d5fa013952ce87eb31b4eb55a268adaeac1ddb3e5f3cefc8b0d635847bc922",
           "signals": [
@@ -3136,7 +3136,7 @@
         {
           "_id": "fact_semantics/fact-429e2a5a437030173ec427f76fa8d3ddd1b47491657adae405e608ea9f8e5745",
           "_key": "fact-429e2a5a437030173ec427f76fa8d3ddd1b47491657adae405e608ea9f8e5745",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0003",
           "fact_key": "fact-429e2a5a437030173ec427f76fa8d3ddd1b47491657adae405e608ea9f8e5745",
           "signals": [
@@ -3148,7 +3148,7 @@
         {
           "_id": "fact_semantics/fact-48fc2d2ca863111042024adb1c7d90fb97b6af6818290e334faf2670b0388726",
           "_key": "fact-48fc2d2ca863111042024adb1c7d90fb97b6af6818290e334faf2670b0388726",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0002",
           "fact_key": "fact-48fc2d2ca863111042024adb1c7d90fb97b6af6818290e334faf2670b0388726",
           "signals": [
@@ -3160,7 +3160,7 @@
         {
           "_id": "fact_semantics/fact-b99f414f7ad79862fe670a07516db35cb730cf6ce5351788ddfd46d420b260c8",
           "_key": "fact-b99f414f7ad79862fe670a07516db35cb730cf6ce5351788ddfd46d420b260c8",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0002",
           "fact_key": "fact-b99f414f7ad79862fe670a07516db35cb730cf6ce5351788ddfd46d420b260c8",
           "signals": [
@@ -3172,7 +3172,7 @@
         {
           "_id": "fact_semantics/fact-d2428e7cd660b9cd10be9016cc72dd74ae3216f89c6d2469ff6c742ed4abc04b",
           "_key": "fact-d2428e7cd660b9cd10be9016cc72dd74ae3216f89c6d2469ff6c742ed4abc04b",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0001",
           "fact_key": "fact-d2428e7cd660b9cd10be9016cc72dd74ae3216f89c6d2469ff6c742ed4abc04b",
           "signals": [
@@ -3184,7 +3184,7 @@
         {
           "_id": "fact_semantics/fact-f49cc9b76849cd0133a3527ac19c5d58029b86b7b39978b48b11af6505da1da6",
           "_key": "fact-f49cc9b76849cd0133a3527ac19c5d58029b86b7b39978b48b11af6505da1da6",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0001",
           "fact_key": "fact-f49cc9b76849cd0133a3527ac19c5d58029b86b7b39978b48b11af6505da1da6",
           "signals": [
@@ -3778,7 +3778,7 @@
         {
           "_id": "fact_semantics/fact-6f9b7f1b525c6bdaa0336e62480b8a9455c0063ca1d0ead9c4a875584ebc963e",
           "_key": "fact-6f9b7f1b525c6bdaa0336e62480b8a9455c0063ca1d0ead9c4a875584ebc963e",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0001",
           "fact_key": "fact-6f9b7f1b525c6bdaa0336e62480b8a9455c0063ca1d0ead9c4a875584ebc963e",
           "signals": [
@@ -3790,7 +3790,7 @@
         {
           "_id": "fact_semantics/fact-91c4c7329b8cc18adb3e54047e260119b6df3e18ca379b734ebe575046994cfd",
           "_key": "fact-91c4c7329b8cc18adb3e54047e260119b6df3e18ca379b734ebe575046994cfd",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0002",
           "fact_key": "fact-91c4c7329b8cc18adb3e54047e260119b6df3e18ca379b734ebe575046994cfd",
           "signals": [
@@ -3802,7 +3802,7 @@
         {
           "_id": "fact_semantics/fact-ac462eed2e8da34d99cecb6830f03f3968da74fbd88945f39e7fb89c4423b133",
           "_key": "fact-ac462eed2e8da34d99cecb6830f03f3968da74fbd88945f39e7fb89c4423b133",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0001",
           "fact_key": "fact-ac462eed2e8da34d99cecb6830f03f3968da74fbd88945f39e7fb89c4423b133",
           "signals": [
@@ -3814,7 +3814,7 @@
         {
           "_id": "fact_semantics/fact-f800d00c88f5478a607c1c01c5f268a248ebcd49cbdcbc6a50b6ef70cebffc48",
           "_key": "fact-f800d00c88f5478a607c1c01c5f268a248ebcd49cbdcbc6a50b6ef70cebffc48",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0004",
           "fact_key": "fact-f800d00c88f5478a607c1c01c5f268a248ebcd49cbdcbc6a50b6ef70cebffc48",
           "signals": [
@@ -4296,7 +4296,7 @@
         {
           "_id": "fact_semantics/fact-3db93c203308a6fa08ba2b37ddfd43eddf85b002628f782e9f3818e575e64d99",
           "_key": "fact-3db93c203308a6fa08ba2b37ddfd43eddf85b002628f782e9f3818e575e64d99",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "pharma_study_px101-0002",
           "fact_key": "fact-3db93c203308a6fa08ba2b37ddfd43eddf85b002628f782e9f3818e575e64d99",
           "signals": [
@@ -4308,7 +4308,7 @@
         {
           "_id": "fact_semantics/fact-890bc0861dda8dee2d520d6adf0de236ab4d4147ffc20dadc390e637d9a68e7c",
           "_key": "fact-890bc0861dda8dee2d520d6adf0de236ab4d4147ffc20dadc390e637d9a68e7c",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "pharma_study_px101-0001",
           "fact_key": "fact-890bc0861dda8dee2d520d6adf0de236ab4d4147ffc20dadc390e637d9a68e7c",
           "signals": [

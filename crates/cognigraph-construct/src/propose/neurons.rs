@@ -1,6 +1,7 @@
 //! Neuron proposal for one missed fact: candidate evidence, the LLM call, validation.
 
 use super::*;
+use crate::grounding::contains_word_bounded;
 
 fn neuron_schema() -> serde_json::Value {
     json!({
@@ -22,7 +23,7 @@ fn neuron_schema() -> serde_json::Value {
 }
 
 /// Candidate evidence: chunks mentioning the fact's endpoints (by name or
-/// alias). Chunks mentioning BOTH endpoints rank first — a chunk that names
+/// alias, as whole words). Chunks mentioning BOTH endpoints rank first — a chunk that names
 /// only the popular endpoint rarely asserts the relation, and feeding the
 /// model those makes it decline facts the document does support.
 pub(super) fn candidate_chunks<'a>(
@@ -44,8 +45,12 @@ pub(super) fn candidate_chunks<'a>(
     let mut scored: Vec<(usize, &Chunk)> = corpus
         .iter()
         .filter_map(|(chunk, text)| {
-            let hits_source = source_surfaces.iter().any(|s| text.contains(s));
-            let hits_target = target_surfaces.iter().any(|s| text.contains(s));
+            let hits_source = source_surfaces
+                .iter()
+                .any(|s| contains_word_bounded(text, s));
+            let hits_target = target_surfaces
+                .iter()
+                .any(|s| contains_word_bounded(text, s));
             match (hits_source, hits_target) {
                 (true, true) => Some((0, chunk)),
                 (true, false) | (false, true) => Some((1, chunk)),

@@ -6,7 +6,11 @@ use super::*;
 /// verdict so a consumer can tell which detector produced it (and re-run when
 /// it moves). The detector is advisory and expected to evolve; the governed
 /// fact record deliberately does not carry it.
-pub const SEMANTICS_REV: &str = "semantics-v1";
+///
+/// `semantics-v2`: entity surfaces count only at word boundaries, so a name
+/// inside a longer word (`mi` in `administered`) is neither a present
+/// target nor a co-listed endpoint.
+pub const SEMANTICS_REV: &str = "semantics-v2";
 
 /// Words carrying no relation meaning, so their absence says nothing.
 pub(super) const RELATION_STOPWORDS: [&str; 21] = [
@@ -37,7 +41,7 @@ pub(super) fn entity_surfaces<'a>(name: &'a str, entities: &'a [EntityDef]) -> V
 pub(super) fn names_entity(name: &str, entities: &[EntityDef], sentence_cf: &str) -> bool {
     entity_surfaces(name, entities)
         .iter()
-        .any(|surface| sentence_cf.contains(surface.as_str()))
+        .any(|surface| contains_word_bounded(sentence_cf, surface))
 }
 
 /// Source and target sit adjacent in a coordinated list with nothing but a
@@ -54,14 +58,14 @@ pub(super) fn merely_co_listed(
     for a in entity_surfaces(source, entities) {
         for b in entity_surfaces(target, entities) {
             for (first, second) in [(&a, &b), (&b, &a)] {
-                let Some(i) = sentence_cf.find(first.as_str()) else {
+                let Some(i) = find_word_bounded(sentence_cf, first, 0) else {
                     continue;
                 };
                 let after = i + first.len();
-                let Some(offset) = sentence_cf[after..].find(second.as_str()) else {
+                let Some(second_at) = find_word_bounded(sentence_cf, second, after) else {
                     continue;
                 };
-                let between = sentence_cf[after..after + offset]
+                let between = sentence_cf[after..second_at]
                     .trim_matches(|c: char| c.is_whitespace() || c == ',' || c == ';');
                 if between.is_empty() || between == "and" || between == "or" || between == "and/or"
                 {
@@ -129,3 +133,7 @@ pub fn relation_semantics_signals(
     }
     signals
 }
+
+#[cfg(test)]
+#[path = "semantics_tests.rs"]
+mod tests;
