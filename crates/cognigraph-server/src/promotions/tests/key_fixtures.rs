@@ -18,6 +18,20 @@ pub(super) async fn register_test_governance_principal(
     principal_id: &str,
     user_key: &str,
 ) -> TestGovernancePrincipal {
+    register_expiring_governance_principal(state, root, purpose, role, principal_id, user_key, None)
+        .await
+}
+/// [`register_test_governance_principal`] with a key that stops being valid
+/// at `not_after_ms`.
+pub(super) async fn register_expiring_governance_principal(
+    state: &AppState,
+    root: &SigningKeyMaterial,
+    purpose: KeyPurpose,
+    role: Role,
+    principal_id: &str,
+    user_key: &str,
+    not_after_ms: Option<u64>,
+) -> TestGovernancePrincipal {
     let signing_key = SigningKeyMaterial::generate(purpose).unwrap();
     let verification_key = signing_key.verification_key().unwrap();
     let now = now_millis();
@@ -35,7 +49,7 @@ pub(super) async fn register_test_governance_principal(
             subject_user_key: user_key.into(),
             verification_key,
             not_before_ms: now.saturating_sub(1),
-            not_after_ms: None,
+            not_after_ms,
             signed_at_ms: now,
         },
     );

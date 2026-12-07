@@ -88,6 +88,7 @@ mod policy_binding;
 mod promotion_intent;
 
 mod queries;
+pub(crate) use queries::KeyUse;
 
 mod key_validation;
 

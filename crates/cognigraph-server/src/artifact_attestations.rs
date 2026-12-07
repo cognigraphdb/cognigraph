@@ -1002,7 +1002,12 @@ impl PromotionManager {
         let mut bindings = Vec::with_capacity(5);
         for (expected_kind, id) in request.ids() {
             let record = self
-                .get_active_artifact_attestation_locked(tenant, incarnation, id, now)
+                .get_active_artifact_attestation_locked(
+                    tenant,
+                    incarnation,
+                    id,
+                    crate::governance::KeyUse::ActiveAt(now),
+                )
                 .await?;
             if record.artifact_kind != expected_kind {
                 return Err(validation(
@@ -1046,6 +1051,26 @@ impl PromotionManager {
         set: &ArtifactAttestationSet,
         at_ms: u64,
     ) -> Result<ActiveArtifactAttestations, CogniGraphError> {
+        self.artifact_attestations_for(
+            tenant,
+            incarnation,
+            context,
+            set,
+            crate::governance::KeyUse::ActiveAt(at_ms),
+        )
+        .await
+    }
+
+    /// The set's five signed records, each attested by a key usable as
+    /// `key_use` asks.
+    pub(crate) async fn artifact_attestations_for(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        context: &PromotionContext,
+        set: &ArtifactAttestationSet,
+        key_use: crate::governance::KeyUse,
+    ) -> Result<ActiveArtifactAttestations, CogniGraphError> {
         set.validate()?;
         validate_context_subject_bindings(context, set)?;
         let mut records = Vec::with_capacity(5);
@@ -1055,7 +1080,7 @@ impl PromotionManager {
                     tenant,
                     incarnation,
                     &binding.attestation_id,
-                    at_ms,
+                    key_use,
                 )
                 .await?;
             if record.binding() != *binding {
@@ -1320,7 +1345,7 @@ impl PromotionManager {
         tenant: &str,
         incarnation: &str,
         id: &str,
-        at_ms: u64,
+        key_use: crate::governance::KeyUse,
     ) -> Result<ArtifactAttestationRecord, CogniGraphError> {
         let key = scoped_key(tenant, incarnation, "aa", id);
         let record = self
@@ -1333,12 +1358,19 @@ impl PromotionManager {
             .ok_or_else(|| not_found("artifact attestation", id))?;
         self.validate_stored_artifact_attestation(&record, tenant, incarnation)
             .await?;
-        self.get_active_key_locked(
+        if let crate::governance::KeyUse::AcceptedAt(accepted_at_ms) = key_use
+            && record.accepted_at_ms > accepted_at_ms
+        {
+            return Err(conflict(
+                "artifact attestation was accepted after the evidence that binds it",
+            ));
+        }
+        self.require_key_locked(
             tenant,
             incarnation,
             &record.attestor_registration_id,
             KeyPurpose::ArtifactAttestor,
-            at_ms,
+            key_use,
         )
         .await?;
         Ok(record)

@@ -57,6 +57,7 @@ fn upgraded() -> PromotionContext {
 
 /// One edit to a baseline context.
 type Change = Box<dyn FnOnce(&mut PromotionContext)>;
+type BindingEdit = fn(&mut ArtifactAttestationBinding);
 
 fn differs(change: impl FnOnce(&mut PromotionContext)) -> bool {
     let mut baseline = upgraded();
@@ -140,6 +141,41 @@ fn every_construction_input_still_separates_the_baseline() {
     ];
     for (name, change) in cases {
         assert!(differs(change), "{name} must separate the baseline");
+    }
+}
+
+#[test]
+fn a_re_attestation_of_the_same_artifacts_keeps_the_construction_identity() {
+    let mut baseline = upgraded();
+    let set = attestations(&mut baseline);
+    for binding in [&mut set.corpus, &mut set.graph] {
+        binding.attestation_id = format!("rotated-{}", binding.attestation_id);
+        binding.attestation_digest = digest("rotated-attestation");
+        binding.attestor_registration_id = "rotated-attestor".into();
+        binding.attestor_registration_digest = digest("rotated-attestor");
+        binding.attestor_principal_id = "rotated-attestor-principal".into();
+    }
+    assert!(same_construction_identity(&baseline, &selected()));
+}
+
+#[test]
+fn every_content_field_of_a_construction_artifact_separates_the_baseline() {
+    let edits: Vec<(&str, BindingEdit)> = vec![
+        ("kind", |b| b.kind = ArtifactKind::Oracle),
+        ("manifest", |b| b.manifest_digest = digest("other-manifest")),
+        ("subject", |b| b.subject_digest = digest("other-subject")),
+        ("entry count", |b| b.entry_count += 1),
+        ("total bytes", |b| b.total_bytes += 1),
+    ];
+    for (name, edit) in edits {
+        assert!(
+            differs(move |c| edit(&mut attestations(c).corpus)),
+            "corpus {name} must separate the baseline"
+        );
+        assert!(
+            differs(move |c| edit(&mut attestations(c).graph)),
+            "graph {name} must separate the baseline"
+        );
     }
 }
 

@@ -9,14 +9,18 @@ fn an_m21_channel_takes_a_second_promotion_after_the_server_executable_changes()
     lifecycle(flow);
 }
 
-async fn evaluate(state: &AppState, label: &str, context: &PromotionContext) -> (String, String) {
+pub(super) async fn evaluate(
+    state: &AppState,
+    label: &str,
+    context: &PromotionContext,
+) -> (String, String) {
     (
         submit_evaluation(state, &format!("{label}-original"), context.clone()).await,
         submit_evaluation(state, &format!("{label}-replay"), context.clone()).await,
     )
 }
 
-async fn register(
+pub(super) async fn register(
     state: &AppState,
     promoter: &TestGovernancePrincipal,
     key: &str,
@@ -43,7 +47,7 @@ async fn register(
         .map(|registered| registered.record)
 }
 
-async fn promote(
+pub(super) async fn promote(
     state: &AppState,
     promoter: &TestGovernancePrincipal,
     evidence: &PromotionEvidence,
