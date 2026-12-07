@@ -19,6 +19,12 @@ pub struct JobManager {
     pub(super) running_tenant: Mutex<Option<String>>,
     pub(super) shutting_down: AtomicBool,
     pub(super) batch_size: AtomicUsize,
+    /// Documents per checkpoint of the model-bound kinds (`construct.draft`,
+    /// `sideviews.generate`), frozen into each job at submission.
+    pub(super) model_batch_size: AtomicUsize,
+    /// How long tenant suspension and deletion wait, outside the admission
+    /// lock, for a running step of the tenant to end.
+    pub(super) tenant_drain_timeout_ms: AtomicU64,
     pub(super) max_active_total: AtomicUsize,
     pub(super) max_active_per_tenant: AtomicUsize,
     pub(super) retention_secs: AtomicU64,
@@ -72,6 +78,8 @@ impl JobManager {
             running_tenant: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             batch_size: AtomicUsize::new(batch_size.max(1)),
+            model_batch_size: AtomicUsize::new(1),
+            tenant_drain_timeout_ms: AtomicU64::new(30_000),
             max_active_total: AtomicUsize::new(1_000),
             max_active_per_tenant: AtomicUsize::new(100),
             retention_secs: AtomicU64::new(30 * 24 * 60 * 60),
@@ -111,6 +119,28 @@ impl JobManager {
 
     pub fn set_batch_size(&self, batch_size: usize) {
         self.batch_size.store(batch_size.max(1), Ordering::Relaxed);
+    }
+
+    pub fn set_model_batch_size(&self, batch_size: usize) {
+        self.model_batch_size
+            .store(batch_size.max(1), Ordering::Relaxed);
+    }
+
+    /// The batch size a job of `kind` freezes at submission.
+    pub(crate) fn batch_size_for(&self, kind: JobKind) -> usize {
+        match kind {
+            JobKind::ConstructDraft | JobKind::SideviewsGenerate => {
+                self.model_batch_size.load(Ordering::Relaxed)
+            }
+            _ => self.batch_size.load(Ordering::Relaxed),
+        }
+    }
+
+    pub fn set_tenant_drain_timeout(&self, timeout: std::time::Duration) {
+        self.tenant_drain_timeout_ms.store(
+            u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
     }
 
     pub fn configure_governance(

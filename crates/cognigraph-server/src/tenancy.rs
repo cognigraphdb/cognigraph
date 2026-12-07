@@ -46,7 +46,7 @@ mod recovery_tests;
 mod recovery_unreadable_tests;
 mod request;
 pub use lifecycle::complete_interrupted_deletions;
-pub(crate) use lifecycle::{check_store_files, delete_tenant_durably};
+pub(crate) use lifecycle::{begin_tenant_deletion, check_store_files, delete_tenant_durably};
 pub use pool::PoolLimits;
 pub use recovery::{
     RecoveryLedger, ensure_recovered, mark_pending_work, recover_at_startup, retry_failed_recovery,

@@ -207,10 +207,27 @@ allowed to drain under the lower quota.
 
 One process-local dispatcher runs exactly one operation step at a time. Jobs
 are FIFO within each tenant. Ready tenants rotate round-robin after each durable
-ingest checkpoint, so one large ingest yields the singleton writer after every
-configured chunk batch. Evaluation has no intermediate checkpoint and yields
-when that evaluation finishes. This is process-local fairness, not a
-distributed scheduler.
+checkpoint, so one large job yields the singleton writer after every batch.
+An ingest batch is `COGNIGRAPH_JOB_INGEST_BATCH_SIZE` chunks (25). The
+model-bound kinds, `construct.draft` and `sideviews.generate`, checkpoint
+every `COGNIGRAPH_JOB_MODEL_BATCH_SIZE` documents (1), frozen into the job at
+submission: a draft document costs up to two completions and a side-view
+document one completion and one embedding call, each bounded by the provider
+timeout. Cancellation, pause, suspension and shutdown are observed and other
+tenants' jobs get their turn at these boundaries, so with the default a
+model-bound job stops, and yields, within one document's model calls, and a
+crash loses at most that document's calls. Evaluation has no intermediate
+checkpoint and yields when that evaluation finishes. This is process-local
+fairness, not a distributed scheduler.
+
+Tenant suspension and deletion take the lock that every authenticated
+request's admission takes only to record the change and fence the tenant;
+they wait for its running step after releasing it, for at most
+`COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` (30). A suspension returns after that
+wait either way (the step still stops at its next checkpoint); a deletion
+whose step has not ended answers 409 and stays marked and suspended, and the
+next DELETE or the next start finishes it. Activating a tenant while a step
+from before its suspension is still finishing is refused with 409.
 
 Ingest recovers **at least once**: a forced stop can replay the last uncertain
 batch, whose occurrence-replacement effects are idempotent. Cancellation takes

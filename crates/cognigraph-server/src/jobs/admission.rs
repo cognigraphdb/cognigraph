@@ -58,12 +58,7 @@ impl JobManager {
         let payload = CURRENT_TENANT
             .scope(
                 tenant.clone(),
-                prepare_payload(
-                    &state,
-                    kind,
-                    &input,
-                    self.batch_size.load(Ordering::Relaxed),
-                ),
+                prepare_payload(&state, kind, &input, self.batch_size_for(kind)),
             )
             .await?;
         let now = now_millis();

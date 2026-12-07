@@ -34,6 +34,13 @@ impl JobManager {
         self.failure_write_attempts.load(Ordering::Acquire)
     }
 
+    /// Stand in for the worker running a step of `tenant` (with worker
+    /// claims paused, nothing else sets it).
+    #[cfg(test)]
+    pub(crate) fn pretend_running(&self, tenant: Option<&str>) {
+        *self.running_tenant.lock().recover() = tenant.map(Into::into);
+    }
+
     #[cfg(test)]
     pub(crate) fn pause_worker_claims(&self) {
         self.worker_claims_paused.store(true, Ordering::Release);

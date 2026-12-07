@@ -112,6 +112,13 @@ pub struct Config {
     /// Chunks committed per durable construction checkpoint.
     #[cfg(feature = "enterprise")]
     pub job_ingest_batch_size: usize,
+    /// Documents per durable checkpoint of the model-bound job kinds
+    /// (`construct.draft`, `sideviews.generate`).
+    #[cfg(feature = "enterprise")]
+    pub job_model_batch_size: usize,
+    /// Seconds tenant suspension and deletion wait for a running job step.
+    #[cfg(feature = "enterprise")]
+    pub tenant_drain_timeout_secs: u64,
     /// Maximum number of nonterminal durable jobs across all tenants.
     #[cfg(feature = "enterprise")]
     pub job_max_active_total: usize,
@@ -298,6 +305,10 @@ impl Config {
             // setting never means something other than what was written.
             #[cfg(feature = "enterprise")]
             job_ingest_batch_size: s.whole("COGNIGRAPH_JOB_INGEST_BATCH_SIZE", 25, 1),
+            #[cfg(feature = "enterprise")]
+            job_model_batch_size: s.whole("COGNIGRAPH_JOB_MODEL_BATCH_SIZE", 1, 1),
+            #[cfg(feature = "enterprise")]
+            tenant_drain_timeout_secs: s.whole("COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS", 30, 1),
             #[cfg(feature = "enterprise")]
             job_max_active_total: s.whole("COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL", 1_000, 1),
             #[cfg(feature = "enterprise")]

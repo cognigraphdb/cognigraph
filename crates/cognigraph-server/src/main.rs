@@ -421,6 +421,12 @@ async fn serve() {
             );
         }
         state.jobs.set_batch_size(config.job_ingest_batch_size);
+        state.jobs.set_model_batch_size(config.job_model_batch_size);
+        state
+            .jobs
+            .set_tenant_drain_timeout(std::time::Duration::from_secs(
+                config.tenant_drain_timeout_secs,
+            ));
         state.jobs.configure_governance(
             config.job_max_active_total,
             config.job_max_active_per_tenant,
