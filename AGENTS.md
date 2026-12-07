@@ -69,7 +69,10 @@ Internal records live in the private records repository, checked out at
   Status, record the resolution and its measured result in the ticket itself,
   and delete its registry row. Do not delete the registry lock file.
 - Use decision records for rationale and contract amendments, indexed in
-  `docs/private/decisions/README.md` and linked from the ticket. Add a change
+  `docs/private/decisions/README.md` and linked from the ticket. A ticket
+  that chooses between alternatives (a contract, an API, a trade-off or an
+  owner's answer) gets a decision record file; a plain bug fix states its
+  decision in a short paragraph of the ticket's Resolution instead. Add a change
   record under `docs/private/changelog/` and regenerate its index with
   `bun scripts/check-docs.ts --write-changelog-index`.
 - Every released version also gets a section in the public `CHANGELOG.md`:
@@ -157,6 +160,24 @@ bun scripts/check-public-distribution.ts
 ## Feature Verification
 
 - Unit and route tests are necessary but not sufficient. After implementing a feature, live test it first — run the real binary and exercise the feature end to end (e.g. a release-build server over real HTTP with the relevant env/config) — and only then declare it done or suggest next steps and possible directions.
+- Match the verification to the risk of the change (owner policy 2026-12-07):
+  - **Full depth** for security and data-integrity fixes, P1 and P2 tickets,
+    and changes to storage, persistence, concurrency, authorization or
+    tenancy: tests written first and seen failing; the affected crates'
+    tests; a live check of a release build against the previous `develop`
+    build (before and after); and a mutation check of the changed lines.
+  - **Light depth** for other P3 tickets, tooling, documentation and console
+    copy: tests written first and seen failing, the affected crates' tests,
+    `cargo fmt` and clippy for both editions. A live check only when the
+    behaviour cannot be observed through tests, and then of the change alone,
+    without a `develop` build. No mutation check.
+  - A mutation check applies a handful of targeted mutants to the changed
+    lines, one at a time, and restores the files; never edit the tree while
+    it runs.
+- Run the full gates (`cargo fmt`, clippy and `cargo test` for both editions,
+  and `task scripts`) once per batch of up to five locally merged tickets and
+  always before a push, not after every ticket. A batch failure is fixed
+  before the next ticket starts.
 - Prefer disposable databases and isolated local configuration for verification.
   Preserve existing data unless the user has authorized the required reset or repair.
 - Run Railway tests only when the user explicitly requests them. Builds, CI,
@@ -271,9 +292,13 @@ still follow the user's requested scope; this rule does not initiate them by its
 After every merge or push, clean up what the work created before reporting it
 done. This is part of the task, not an optional follow-up.
 
-- Run `cargo clean`, and remove any extra Cargo target directory that was
-  used. `target/` grows by tens of gigabytes in a day of CI and Docker runs
-  and has filled the disk.
+- Remove any extra Cargo target directory that was used, and
+  `cargo clean --release` when release builds were made for a live check.
+  Keep the rest of `target/` between local merges so the next build is
+  incremental. Run a full `cargo clean` after a push, before the `ci` or
+  `docker` suites, and whenever free disk is under 8 GiB before a build:
+  `target/` grows by tens of gigabytes in a day of CI and Docker runs and
+  has filled the disk.
 - Remove the session's test images and containers by name or ID under
   `docs/private/operations/docker-cleanup.md`: `cognigraph:ci`,
   `cognigraph:ci-enterprise` and anything pulled only for the tests. No
