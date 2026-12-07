@@ -8,7 +8,16 @@ Bun and Node applications can use the typed
 [TypeScript client](../../clients/typescript/README.md) for the query,
 document, batch, index, auth and health routes.
 
+Every route table states the edition that serves it. The default Community
+build does not mount the Enterprise-only groups: their governed routes
+answer 404, and the tenant routes answer 403 with
+`code: enterprise_feature_required`. The server's `/openapi.yaml` lists only
+the routes of the running edition. `bun scripts/check-http-reference.ts`
+fails when this page and `openapi.yaml` list different routes.
+
 ### Documents
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/collections` | Collection catalog: names, types ("document"/"edge"), counts; system (`_`-prefixed) collections hidden |
@@ -33,15 +42,17 @@ batch, graph, Lua, and CGQL mutation paths reject writes to those names before
 backend mutation. Underscore-prefixed authority collections remain hidden from
 both reads and writes.
 
-### Search (all POST)
-| Path | Description |
-|---|---|
-| `/api/search/vector` | Pre-computed vector search |
-| `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
-| `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
-| `/api/search/semantic` | Text → embed → vector search → fetch docs |
-| `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
-| `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
+### Search
+**Edition:** Community and Enterprise
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/search/vector` | Pre-computed vector search |
+| POST | `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
+| POST | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
+| POST | `/api/search/semantic` | Text → embed → vector search → fetch docs |
+| POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
+| POST | `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
 
 The vector, semantic, hybrid and graph-augmented routes leave each returned
 document's stored vector (its top-level `embedding` field) out of the rows.
@@ -150,6 +161,8 @@ listing each such seed with a `reason`. A missing edge collection is an
 empty graph and is not reported.
 
 ### Graph
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/graph/relationships` | Create/upsert relationship |
@@ -172,6 +185,8 @@ construction retains narrow access through the server's internal managed
 backend.
 
 ### Construction & Neurons (graph scopes)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/construct/governed-ingest` | Resolve the current M25 approved revision through the existing promotion head, then explicitly ground at most 1,000 supplied chunks from its embedded typed candidate; native atomic-batch capability required. The transition lock covers one batch, not a multi-request corpus generation or head-triggered switch. |
@@ -197,6 +212,7 @@ any. A `chunks` or `neurons` collection that does not exist yet reads as
 empty.
 
 ### Side-views (graph scopes)
+**Edition:** Enterprise
 
 | Method | Path | Description |
 |---|---|---|
@@ -208,6 +224,8 @@ Side-views are retrieval aids, never governed facts. Hybrid retrieval opts in
 with `include_side_views: true`.
 
 ### Durable governed jobs (graph scopes)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/jobs` | Idempotently submit `construct.ingest`, `construct.evaluate`, `construct.draft`, or `sideviews.generate` work; M21 context v4 selects verified local-CAS evaluation/job v2, M22 context v5 selects prepared-corpus derivation/job v3, and M23 context v6 selects raw-document preparation plus derivation/job v4 |
@@ -220,6 +238,7 @@ with `include_side_views: true`.
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
+| GET | `/health/jobs` | Durable job repository readiness (unauthenticated, root path) |
 
 `GET /health/jobs` exposes collection, data, and catalog failures observed by
 startup recovery or queue/catalog operations; it does not rescan all job
@@ -235,8 +254,11 @@ write failure leaves the job and its slot conservatively occupied and degrades
 health.
 
 ### Signed evaluation and Semantic Repair governance (specialized scopes)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
+| GET | `/health/promotions` | Promotion and signed-governance repository and authoritative-chain readiness (unauthenticated, root path) |
 | GET | `/api/governance/status` | Tenant-local configured-root and actor status; never private material |
 | GET | `/api/governance/keys` | Cursor-list root-certified public registrations |
 | POST | `/api/governance/keys` | Admin submits an externally root-signed public registration |
@@ -458,7 +480,25 @@ cross-tenant read path exists for any role (host-admin manages tenant
 records under the dedicated `TenantAdmin` scope, never tenant data).
 Auth lives in a separate control store.
 
+### Verified Semantic Repair generations (M26; Promoter and governance readers)
+**Edition:** Enterprise
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/semantic-repairs/generations` | Promoter builds one immutable verified graph generation from the current M22/M23 promotion head, the approved M25 authority, their receipts and the prepared corpus in the tenant-local CAS, with its semantic impact against the baseline; building does not deploy. Authentication is required even when the rest of the server runs without it |
+| GET | `/api/semantic-repairs/generations` | List generations (governance reader) |
+| GET | `/api/semantic-repairs/generations/{id}` | One complete generation |
+| POST | `/api/semantic-repairs/generations/{id}/deploy` | Promoter-signed deployment or one-step rollback: in one atomic batch, replaces the space's chunks, mentions and fact occurrences, validates or inserts shared entities, appends the deployment decision and advances the head; rollback first needs the signed promotion rollback |
+| GET | `/api/semantic-repairs/deployments/current/{space_type}` | The space type's deployed generation, `null` before the first deployment |
+
+M26 turns an approved M25 revision into a whole deployed graph generation, as
+one atomic replacement rather than per-batch `governed-ingest` calls. The
+signing, separation of duties and rollback procedure are in the
+[deployment runbook](../operations/governance/deployment.md#m26-verified-semantic-repair-generation-and-deployment).
+
 ### Query (read-write CGQL)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/query` | CGQL including mutations (INSERT/UPDATE/REPLACE/REMOVE/UPSERT); requires `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the `documents:write` scope |
@@ -543,13 +583,18 @@ values. Direct operator database-file access is outside the HTTP/Lua product
 trust boundary.
 
 ### Sessions (unauthenticated; requires `COGNIGRAPH_AUTH_ENABLED` + `COGNIGRAPH_JWT_SECRET`)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access. When the password opens accounts of that name in more than one tenant and no `tenant` is sent, 401 with code `tenant_required` |
 | POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password`); ends the caller's sessions, keeps API tokens |
+| GET | `/api/auth/session` | The verified caller, granted scopes and server edition; any valid identity, no data or tenant-admin scope needed; `Cache-Control: no-store`. With authentication disabled `user` is `null` and `scopes` empty |
 | DELETE | `/api/auth/sessions` | End every session issued to the caller so far; API tokens are not affected |
 
 ### Users & Auth (admin scope; active when `COGNIGRAPH_AUTH_ENABLED=true`)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/users` | Create a same-tenant user (`admin`, `editor`, `viewer`, `script-runner`, `policy-author`, `policy-approver`, `promoter`, or `artifact-attestor`); tenant Admin cannot create `host-admin` |
@@ -563,25 +608,34 @@ trust boundary.
 | POST | `/api/users/{key}/tokens/{token_key}/rotate` | Rotate token in place and invalidate the old secret |
 
 ### Tenants (host-admin `TenantAdmin` scope; operational in multi-tenant mode)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/tenants` | List tenant records and store-open state |
 | POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
+| POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
 | DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion whose running job step does not end within `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` answers 409, and one that fails stays suspended; either is finished by the next DELETE or the next start. The default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert) |
 
 ### Cache
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/cache/stats` | Cache statistics (hits, misses, breakdown) |
 | POST | `/api/cache/clear` | Clear all cache entries |
 
 ### Other
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Service health check |

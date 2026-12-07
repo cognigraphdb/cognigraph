@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.227 - 2026-12-07
+
+- Docs: the HTTP API reference now lists every route the server serves, including the session, tenant Admin, job and promotion health, and Semantic Repair generation routes, and states for each group whether it is in both editions or Enterprise only. A new check fails when the reference and the OpenAPI document differ.
+
 ## v2.7.226 - 2026-12-07
 
 - Fix: the Helm chart's default image is now the published one for the chart's version and edition (`cognigraph/cognigraph:<version>` or `cognigraph/cognigraph-enterprise:<version>`), instead of a local image name that no registry serves. `image.digest` pins an image by digest with valid labels. `server.serveConsole: false`, the default, now actually turns the bundled console off, so chart deployments that relied on it must set `server.serveConsole: true`. The ServiceMonitor scrapes each pod once.
