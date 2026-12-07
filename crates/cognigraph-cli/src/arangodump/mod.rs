@@ -45,6 +45,8 @@ pub(crate) enum Stage {
     ChangeSource,
     Verified,
     Report,
+    /// Leave the staging directory behind after loading, as a killed run would.
+    Abandon,
 }
 
 pub(crate) struct Outcome {
@@ -243,7 +245,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             reason: "unsupported_metadata",
         });
     }
-    let staging = match publish::Staging::create(&options.output, options.dry_run) {
+    let staging = match publish::Staging::create(&options.output) {
         Ok(staging) => staging,
         Err(e) => {
             return failed(
@@ -375,6 +377,12 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             "injected failure after staging".into(),
         );
     }
+    if fail == Stage::Abandon {
+        let left = staging.dir.display().to_string();
+        drop(loader);
+        std::mem::forget(staging);
+        return failed(options, report, fail, format!("abandoned staging {left}"));
+    }
     if fail == Stage::ChangeSource {
         use std::io::Write;
         let _ = fs::OpenOptions::new()
@@ -443,3 +451,7 @@ mod fixtures_tests;
 #[cfg(test)]
 #[path = "publication_tests.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "staging_tests.rs"]
+mod staging_tests;

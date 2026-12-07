@@ -15,26 +15,71 @@ pub(crate) struct Staging {
 }
 
 impl Staging {
-    /// Beside `output` for an import (same filesystem, so publication is a
-    /// link), under the system temp directory for a dry run.
-    pub fn create(output: &Path, dry_run: bool) -> io::Result<Self> {
-        let id = uuid::Uuid::new_v4();
-        let dir = if dry_run {
-            std::env::temp_dir().join(format!("cognigraph-arangodump-{id}"))
-        } else {
-            let name = output
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            output.with_file_name(format!(".{name}.cg-import-{id}"))
-        };
-        fs::create_dir(&dir)?;
-        Ok(Self { dir })
+    /// Beside `output`, for a dry run as for an import: on the filesystem
+    /// the import fills (publication is a link), never in a shared temporary
+    /// directory. The directory is created owner-only and the store file is
+    /// created owner-only inside it before the store opens it, so a run that
+    /// is killed leaves nothing other users can read.
+    pub fn create(output: &Path) -> io::Result<Self> {
+        let name = output
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let dir = output.with_file_name(format!(".{name}.cg-import-{}", uuid::Uuid::new_v4()));
+        private_dir(&dir)?;
+        let staging = Self { dir };
+        private_file(&staging.store())?;
+        Ok(staging)
     }
 
     pub fn store(&self) -> PathBuf {
         self.dir.join("store.redb")
     }
+}
+
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+#[cfg(not(unix))]
+fn private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir(dir)
+}
+
+#[cfg(unix)]
+fn private_file(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map(drop)
+}
+
+#[cfg(not(unix))]
+fn private_file(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Give the closed staging store the mode any new file gets under this
+/// process's umask, which is what the store had before staging was made
+/// owner-only. A probe file in the owner-only staging directory shows it.
+#[cfg(unix)]
+fn release_mode(store: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let probe = store.with_file_name(format!(".mode-probe-{}", uuid::Uuid::new_v4()));
+    let mode = File::create(&probe).and_then(|f| f.metadata());
+    let _ = fs::remove_file(&probe);
+    let mode = mode?.permissions().mode() & 0o777;
+    fs::set_permissions(store, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn release_mode(_store: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 impl Drop for Staging {
@@ -79,7 +124,13 @@ pub(crate) fn check_paths(dump: &Path, output: &Path, report: Option<&Path>) -> 
                 parent(report).display()
             ));
         }
-        if report == output {
+        let place = |path: &Path| -> Result<PathBuf, String> {
+            let dir = parent(path)
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", parent(path).display()))?;
+            Ok(dir.join(path.file_name().unwrap_or_default()))
+        };
+        if report == output || place(report)? == place(output)? {
             return Err("--report and --output must differ".into());
         }
     }
@@ -133,6 +184,7 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 /// link fails if `output` exists, so a store that appeared meanwhile is never
 /// replaced.
 pub(crate) fn publish(store: &Path, output: &Path) -> io::Result<()> {
+    release_mode(store)?;
     File::open(store)?.sync_all()?;
     fs::hard_link(store, output)?;
     sync_dir(
