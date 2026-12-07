@@ -96,6 +96,8 @@ impl LuaEngine {
         disable_jit(&lua)?;
         sandbox(&lua)?;
         verify_sandbox(&lua)?;
+        // LuaJIT's pattern functions run in C, where the hook never fires.
+        crate::patterns::install(&lua, &lua.globals().get("string")?, control.clone())?;
         let hook_control = control.clone();
         lua.set_global_hook(
             mlua::HookTriggers::new().every_nth_instruction(1_000),
@@ -104,7 +106,7 @@ impl LuaEngine {
                     // mlua transports Rust unwinds safely across Lua callbacks.
                     // A typed unwind is caught only at execute's host boundary,
                     // so a script cannot catch its resource limit and continue.
-                    resume_unwind(Box::new(ExecutionStopped(error.to_string())));
+                    stop_script(error);
                 }
                 Ok(mlua::VmState::Continue)
             },
@@ -320,7 +322,7 @@ fn disable_jit(lua: &Lua) -> mlua::Result<()> {
 fn guard_coroutine_resume(lua: &Lua, control: LuaExecutionControl) -> mlua::Result<()> {
     let guard = lua.create_function(move |_, results: mlua::MultiValue| {
         if let Err(error) = control.check() {
-            resume_unwind(Box::new(ExecutionStopped(error.to_string())));
+            stop_script(error);
         }
         Ok(results)
     })?;
@@ -333,7 +335,14 @@ fn guard_coroutine_resume(lua: &Lua, control: LuaExecutionControl) -> mlua::Resu
     .call::<()>(guard)
 }
 
-struct ExecutionStopped(String);
+pub(crate) struct ExecutionStopped(String);
+
+/// Stop the script from inside a hook or a Rust function it called. The stop
+/// travels as an unwind: mlua carries it across Lua frames, no `pcall` can
+/// catch it, and `run` turns it back into the control's typed stop.
+pub(crate) fn stop_script(error: mlua::Error) -> ! {
+    resume_unwind(Box::new(ExecutionStopped(error.to_string())))
+}
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]

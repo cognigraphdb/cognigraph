@@ -37,6 +37,7 @@ pub mod bindings;
 mod control;
 mod failure;
 mod numbers;
+mod patterns;
 pub mod runtime;
 
 pub use control::LuaExecutionControl;

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.242 - 2026-12-08
+
+- Fix: a Lua string pattern that backtracks over a long subject (`string.find`, `match`, `gmatch`, `gsub`) now stops at the script's time budget or when the request is cancelled, instead of holding a worker thread until the request timed out and delaying shutdown. Results and error messages are unchanged; a plain `find` now takes time linear in the subject.
+
 ## v2.7.241 - 2026-12-07
 
 - Fix: `POST /api/collections` for a collection that already exists with the other type now answers 409 naming the stored type, instead of 200 with the requested type. Writing a document into an edge collection (or the reverse) is refused as "collection `x` is an edge collection, not a document collection".

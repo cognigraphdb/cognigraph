@@ -47,16 +47,23 @@
 | Resource | Bound |
 |---|---|
 | Lua instructions | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`, 1,000,000 by default, checked every 1,000 instructions |
-| Elapsed time | The CGQL time budget, one deadline for the script and every binding it calls |
+| Elapsed time | The CGQL time budget, one deadline for the script, every binding it calls and every string pattern it matches |
 | Memory | The Lua state may allocate `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` (1 GiB by default) beyond what the engine holds before the script starts. An allocation past it is refused before it is made and stops the script with `lua_limit_exceeded`; `pcall` can catch the refusal but cannot allocate past the ceiling. 0 sets no ceiling |
 | Nesting | A value crossing between the script and the host (its result, bind variables, documents it writes) is refused deeper than 128 levels, a reference cycle included. The store keeps no document deeper than 100 levels |
 | Rows from a binding | `graph.find_documents`, `graph.similarity`, `graph.text_search` and `graph.neighbors` return at most 1,000 rows, the cap of the HTTP search and relationships routes, and no more than `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` when it is set (`find_documents` counts its `offset` too). A `limit` above either, or one that is not a whole number of at least 1, is refused with the binding named, never replaced by the default. `graph.query` runs under the CGQL budgets; `graph.traverse` is capped as listed below |
 | Output | `print` does not exist |
 
-Not bounded: time spent inside one C library call. The hook does not fire
-there, so a string pattern that backtracks over a long subject runs until the
-call returns: the request ends at the request timeout (408), and the worker
-thread stays busy, holding up shutdown, until the call returns.
+The hook does not fire inside a C library function, so the string library's
+pattern functions (`string.find`, `match`, `gmatch` and `gsub`, called
+directly or as string methods) are not LuaJIT's: they are a port of its
+matcher that gives the same results and errors and checks the time budget and
+cancellation every 1,024 matching steps. A pattern that backtracks over a long
+subject stops at the time budget like any other script work, and no `pcall`
+catches the stop. A call costs the instructions a call to LuaJIT's function
+cost; matching steps do not count as instructions. A plain search (`find`
+with `plain`, or a pattern without special characters) takes time linear in
+the subject, and `gsub` builds its result under the memory ceiling, as
+`string.rep` and `table.concat` do.
 
 ### Exposed Primitives
 
