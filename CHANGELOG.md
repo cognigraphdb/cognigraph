@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.228 - 2026-12-07
+
+- Docs: the configuration reference now names every variable the server, the CLI and the container image read, and states which calls each provider base URL affects: `OPENAI_BASE_URL` also moves OpenAI embeddings, `GEMINI_BASE_URL` applies to completions only.
+- Fix: an OpenAI or Ollama embedding base URL ending in a slash no longer produces a double slash in the request path.
+
 ## v2.7.227 - 2026-12-07
 
 - Docs: the HTTP API reference now lists every route the server serves, including the session, tenant Admin, job and promotion health, and Semantic Repair generation routes, and states for each group whether it is in both editions or Enterprise only. A new check fails when the reference and the OpenAPI document differ.

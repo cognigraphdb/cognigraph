@@ -40,3 +40,7 @@ pub trait EmbeddingProvider: Send + Sync {
         "default"
     }
 }
+
+#[cfg(all(test, feature = "openai", feature = "ollama"))]
+#[path = "base_url_tests.rs"]
+mod base_url_tests;

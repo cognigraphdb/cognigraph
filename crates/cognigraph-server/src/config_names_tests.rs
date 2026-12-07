@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    KNOWN_PREFIXES, OTHER_PROGRAMS, SERVER, SERVER_ENTERPRISE, edit_distance, nearest, unknown,
+    CLI, CONTAINER, KNOWN_PREFIXES, SERVER, SERVER_ENTERPRISE, TOOLING, edit_distance, nearest,
+    unknown,
 };
 
 fn names(list: &[&str]) -> Vec<String> {
@@ -131,7 +132,9 @@ fn a_secret_pasted_as_a_name_is_not_echoed_in_the_suggestion_only_the_name() {
 fn the_registry_has_no_duplicates_and_only_prefixed_names() {
     let mut all: Vec<&str> = SERVER.to_vec();
     all.extend(SERVER_ENTERPRISE);
-    all.extend(OTHER_PROGRAMS);
+    all.extend(CLI);
+    all.extend(CONTAINER);
+    all.extend(TOOLING);
     let mut sorted = all.clone();
     sorted.sort_unstable();
     sorted.dedup();
@@ -259,10 +262,44 @@ fn every_registered_name_is_used_somewhere() {
     }
     let mut all: Vec<&str> = SERVER.to_vec();
     all.extend(SERVER_ENTERPRISE);
-    all.extend(OTHER_PROGRAMS);
+    all.extend(CLI);
+    all.extend(CONTAINER);
+    all.extend(TOOLING);
     let unused: Vec<&str> = all
         .into_iter()
         .filter(|name| !used.contains(*name))
         .collect();
     assert_eq!(unused, Vec::<&str>::new());
+}
+
+/// Read without the `COGNIGRAPH_` prefix by the server (provider keys and
+/// endpoints, `RUST_LOG`) or the container start-up (the Railway volume).
+const UNPREFIXED: &[&str] = &[
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "GEMINI_API_KEY",
+    "GEMINI_BASE_URL",
+    "OLLAMA_BASE_URL",
+    "RUST_LOG",
+    "RAILWAY_VOLUME_MOUNT_PATH",
+];
+
+#[test]
+fn the_configuration_reference_names_every_variable_the_server_the_cli_and_the_image_read() {
+    let reference =
+        std::fs::read_to_string(workspace().join("docs/operations/configuration.md")).unwrap();
+    let mut wanted: Vec<&str> = SERVER.to_vec();
+    wanted.extend(SERVER_ENTERPRISE);
+    wanted.extend(CLI);
+    wanted.extend(CONTAINER);
+    wanted.extend(UNPREFIXED);
+    let missing: Vec<&str> = wanted
+        .into_iter()
+        .filter(|name| !reference.contains(&format!("`{name}`")))
+        .collect();
+    assert_eq!(
+        missing,
+        Vec::<&str>::new(),
+        "not in docs/operations/configuration.md"
+    );
 }
