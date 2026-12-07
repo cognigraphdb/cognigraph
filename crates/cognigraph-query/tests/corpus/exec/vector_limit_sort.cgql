@@ -1,0 +1,1 @@
+FOR d IN VECTOR_SEARCH(documents, [1.0, 0.0]) SORT d.score ASC LIMIT 1 RETURN d._key

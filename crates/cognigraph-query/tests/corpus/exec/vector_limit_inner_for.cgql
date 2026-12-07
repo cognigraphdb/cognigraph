@@ -1,0 +1,1 @@
+FOR d IN VECTOR_SEARCH(documents, [0.0, 1.0]) FOR t IN d.tags LIMIT 1 RETURN [d._key, t]

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.201 - 2026-12-07
+
+- CGQL: `VECTOR_SEARCH` no longer uses `LIMIT` as the number of nearest documents it reads when a `FILTER`, `SORT`, `COLLECT` or another `FOR` comes before the `LIMIT`; it reads the 100 nearest (or more when the `LIMIT` asks for more), so such queries no longer filter, sort or group only the first `LIMIT` hits. The in-memory engine reads the same documents, and EXPLAIN shows the number as `top_k`.
+
 ## v2.7.200 - 2026-12-07
 
 - CGQL, data integrity: numbers compare by exact value. Integers above 2^53 that share a double (for example 64-bit ids one apart) are no longer equal in `==`, `IN`, `SORT`, `COLLECT`, `DISTINCT` or the match of `UPSERT`, which could update the wrong document; an integer equals a double only when the double is that integer.

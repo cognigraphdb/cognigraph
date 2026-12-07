@@ -9,6 +9,7 @@ mod mutation;
 mod pipeline;
 mod resolve;
 mod run;
+mod vector_top_k;
 
 use std::collections::HashMap;
 

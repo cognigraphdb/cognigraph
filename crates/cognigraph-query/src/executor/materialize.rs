@@ -245,7 +245,7 @@ pub(super) fn vector_threshold(plan: &LogicalPlan, var: &str) -> Option<PushValu
     None
 }
 
-fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
+pub(super) fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
     if let Expr::Binary {
         left,
         op: crate::ast::BinaryOp::And,
@@ -508,12 +508,8 @@ async fn materialize_backend_plan(
                         let fetch_started = std::time::Instant::now();
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
-                        let search_limit = plan
-                            .limit
-                            .as_ref()
-                            .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
-                            .transpose()?
-                            .map_or(100, super::limit::ResolvedLimit::fetch_len);
+                        let search_limit =
+                            super::vector_top_k::top_k(plan, index, var, cx.bind_vars)?;
                         let threshold = match vector_threshold(plan, var) {
                             Some(value) => resolve_push_number(&value, cx.bind_vars)?,
                             None => None,
@@ -658,7 +654,7 @@ fn materialize_memory_plan(
     sites: &mut Materialized,
     site: &mut usize,
 ) -> Result<(), ExecutionError> {
-    for op in &plan.body {
+    for (index, op) in plan.body.iter().enumerate() {
         match op {
             PlanOp::For { var, source } => {
                 let this_site = *site;
@@ -703,6 +699,12 @@ fn materialize_memory_plan(
                             })
                             .collect::<Vec<_>>();
                         scored.sort_by(|a, b| score_descending(a.0, b.0));
+                        scored.truncate(super::vector_top_k::top_k(
+                            plan,
+                            index,
+                            var,
+                            cx.bind_vars,
+                        )?);
                         cx.charge(scored.len())?;
                         cx.record_site(this_site, scored.len(), 0.0);
                         keep_site(
