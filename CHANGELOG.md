@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.205 - 2026-12-07
+
+- Enterprise availability: one tenant whose durable jobs or promotion records cannot be recovered no longer stops the server, or fails that tenant's every request. That tenant is fenced instead. Its durable jobs are refused and reported in `/health/jobs`, and its promotion mutations are latched. Its reads and ordinary writes, and every other tenant, are served. This also covers a missing `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` while a tenant holds signed keys. The start is aborted only when the tenant list cannot be read. `POST /api/admin/jobs/recover` and `POST /api/admin/promotions/recover` retry the failed recovery first; success lifts the fence, and a restart retries as well.
+
 ## v2.7.204 - 2026-12-07
 
 - Data integrity: neuron graduation, construct review and the neuron list no longer answer from a failed or partial read. A store error is now 503 instead of an empty list. A stored chunk without text, or a neuron that cannot be read, is refused with 503 naming its key. Before, graduation could advise retiring every blocker, and review could judge the queue against no chunks, both with status 200. Review checks every proposal in its batch before judging any.

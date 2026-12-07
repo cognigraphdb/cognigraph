@@ -414,7 +414,11 @@ replay remains available. A committed decision whose head could not be
 written also latches. An exact idempotent replay of that request, or an
 applied (not dry-run) Admin reconcile of the same target, writes the head and
 lifts that latch, unless another failure has latched the tenant since; the
-error text names both steps and recovery. `POST /api/admin/promotions/recover` fully validates tenant
+error text names both steps and recovery. Recovery at startup, or on a
+deferred tenant's first request, latches the tenant on any failure, a failed
+store read included, and so does a tenant that holds signed governance
+records while `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` is not set: that tenant
+is fenced, the server starts and the other tenants are served. `POST /api/admin/promotions/recover` fully validates tenant
 authority including registrations, prospective revocations, policies,
 approvals, artifact attestations, v2/v3/v4/v5/v6 context bindings, artifact,
 M21 consumption, M22 derivation, and M23 preparation receipts/authority digests,

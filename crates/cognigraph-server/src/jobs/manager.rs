@@ -9,6 +9,10 @@ pub struct JobManager {
     pub(super) scheduled: Mutex<HashSet<(String, String)>>,
     pub(super) active_jobs: Mutex<HashSet<(String, String, String)>>,
     pub(super) paused_tenants: Mutex<HashSet<String>>,
+    /// Tenants whose durable jobs could not be recovered, with the error.
+    /// Fenced like a paused tenant, but lifted only by a successful
+    /// recovery, so lifting it never resumes a suspended tenant.
+    pub(super) unrecovered_tenants: Mutex<HashMap<String, String>>,
     pub(super) running_tenant: Mutex<Option<String>>,
     pub(super) shutting_down: AtomicBool,
     pub(super) batch_size: AtomicUsize,
@@ -60,6 +64,7 @@ impl JobManager {
             scheduled: Mutex::new(HashSet::new()),
             active_jobs: Mutex::new(HashSet::new()),
             paused_tenants: Mutex::new(HashSet::new()),
+            unrecovered_tenants: Mutex::new(HashMap::new()),
             running_tenant: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             batch_size: AtomicUsize::new(batch_size.max(1)),
@@ -195,6 +200,13 @@ impl JobManager {
                 .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` data: {error}")),
+        );
+        errors.extend(
+            self.unrecovered_tenants
+                .lock()
+                .recover()
+                .iter()
+                .map(|(tenant, error)| format!("tenant `{tenant}` recovery: {error}")),
         );
         errors.extend(
             self.catalog_errors

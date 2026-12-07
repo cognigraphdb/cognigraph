@@ -131,7 +131,8 @@ struct RecoverJobsRequest {
 
 /// Finish this tenant's stranded jobs: records left `Running` or
 /// `CancelRequested` with no worker, typically because the failure
-/// transition could not be written. Works in single-tenant mode too.
+/// transition could not be written. Works in single-tenant mode too. A
+/// tenant fenced by a failed recovery is recovered again first.
 #[cfg(feature = "enterprise")]
 async fn recover_jobs(
     State(state): State<AppState>,
@@ -139,6 +140,7 @@ async fn recover_jobs(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let tenant = current_tenant();
     let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
+    crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
     let result = state
         .jobs
         .recover_stranded(&state, &tenant, &incarnation, request.dry_run)
@@ -644,3 +646,7 @@ mod tests {
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "admin_job_recovery_tests.rs"]
 mod job_recovery_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_fence_recovery_tests.rs"]
+mod fence_recovery_tests;

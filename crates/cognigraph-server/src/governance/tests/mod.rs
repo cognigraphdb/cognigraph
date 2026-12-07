@@ -18,3 +18,5 @@ mod domains;
 mod key_resolution;
 
 mod authority_recovery;
+
+mod startup_isolation;

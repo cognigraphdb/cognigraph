@@ -111,6 +111,9 @@ impl JobManager {
         if resume {
             self.paused_tenants.lock().recover().remove(&tenant);
         }
+        // Recovered: a fence set by an earlier failed recovery is lifted
+        // before the ready jobs are queued.
+        self.lift_recovery_fence(&tenant);
         ready.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         for (_, id) in ready {
             self.enqueue(&state, tenant.clone(), id);

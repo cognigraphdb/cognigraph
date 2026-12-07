@@ -228,8 +228,15 @@ unscheduled. In multi-tenant mode the control store records which tenants have
 durable work that is not finished; startup opens and recovers only those
 tenants, and any other tenant is checked when its first request arrives. The
 first start after an upgrade, before that record exists, recovers every tenant
-once. Startup aborts before binding HTTP if tenant enumeration or
-authoritative job recovery cannot complete. A worker error or panic clears stale
+once. Startup aborts before binding HTTP only if the tenant list cannot be
+read. A tenant whose job or promotion records cannot be recovered is fenced
+instead: its durable jobs are neither admitted nor run, `GET /health/jobs`
+(and `GET /health/promotions` for promotion records) names it with the error,
+its other requests are served, and so are the other tenants. A deferred
+tenant whose recovery fails on its first request is fenced the same way and
+that request is served. `POST /api/admin/jobs/recover` or
+`POST /api/admin/promotions/recover` runs the tenant's whole recovery again
+and lifts the fences when it succeeds; so does a restart. A worker error or panic clears stale
 running/scheduler state and attempts a durable failed transition; its slot is
 released only when that terminal write succeeds.
 
@@ -293,8 +300,9 @@ separate operator decision.
 Native stores include the live records, catalog, and archive in snapshots and
 cold backups. In-memory mode executes the API but cannot provide restart recovery.
 
-`GET /health/jobs` reports collection, data, and catalog errors latched by
-startup recovery or queue/list/archive/reconciliation operations; it is not a
+`GET /health/jobs` reports collection, data, catalog and tenant-recovery
+errors latched by startup recovery or queue/list/archive/reconciliation
+operations; it is not a
 full catalog scan on every health request. `GET /metrics`
 exposes fixed-label lifecycle, backpressure, scheduler, archive, and
 reconciliation counters and gauges. Tenant, user, job, idempotency-key, space,

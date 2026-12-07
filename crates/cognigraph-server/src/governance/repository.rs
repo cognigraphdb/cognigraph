@@ -5,7 +5,9 @@ use super::*;
 impl PromotionManager {
     /// Configure the one out-of-store trust anchor. Missing configuration is
     /// permitted for graph-only or historical M18 deployments, but all M19
-    /// mutations fail closed until a valid root is configured.
+    /// mutations fail closed until a valid root is configured, and a tenant
+    /// that holds signed governance records is latched by its recovery; the
+    /// server still starts.
     pub fn configure_governance_root(
         &self,
         public_key: Option<&str>,
