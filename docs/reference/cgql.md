@@ -188,6 +188,26 @@ is out of range. A stored embedding outside that range is never a hit, so
 the document is not returned by `VECTOR_SEARCH`. A collection that holds no
 vector returns no rows.
 
+The search reads the K nearest documents, in descending score order, and
+the rest of the query works on those. `LIMIT` is K when nothing between the
+search and `LIMIT` can drop or reorder rows: `VECTOR_SEARCH` is the query's
+only `FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
+`d._score >= x` (or `> x`) threshold. Otherwise K is 100, or the `LIMIT`'s
+`offset + count` when that is larger, so a `FILTER`, `SORT` or `COLLECT`
+works on at least the 100 nearest documents, not only on the first `LIMIT`
+of them:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+FILTER d.lang == "de"
+LIMIT 10
+RETURN d
+```
+
+returns up to 10 German documents among the 100 nearest. EXPLAIN shows K as
+`top_k` on the `vector_search` source, and `limit_pushdown` when `LIMIT` is
+K.
+
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
 function call in v1.
 
@@ -1131,6 +1151,10 @@ The executor delegates work to the backend when semantics allow:
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.
+- **Vector top-K** — on a `VECTOR_SEARCH` source, `LIMIT` becomes the
+  number of nearest hits read only under the conditions in
+  [Vector Search Source](#vector-search-source); otherwise the search reads
+  100, or `offset + count` when larger.
 - **Vector threshold pushdown** — a `var._score >= x` (or `> x`) conjunct
   on a `VECTOR_SEARCH` source becomes the backend search threshold
   (top-K-above-threshold equals filtering top-K). `model_name` is

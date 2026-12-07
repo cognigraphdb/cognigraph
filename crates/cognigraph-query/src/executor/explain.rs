@@ -155,7 +155,8 @@ fn describe_source(
             "collection": collection,
             "var": var,
             "depth": depth,
-            "limit_pushdown": plan.limit.as_ref().map(super::limit::render_pushdown),
+            "limit_pushdown": super::vector_top_k::render_limit_pushdown(plan, for_index, var),
+            "top_k": super::vector_top_k::render_top_k(plan, for_index, var),
             "threshold_pushdown": vector_threshold(plan, var).map(|v| push_value_string(&v)),
         }),
         PlanSource::Traversal {
