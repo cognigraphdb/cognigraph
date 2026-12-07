@@ -133,8 +133,13 @@ pub fn evidence_matches_in<'a>(
     let mut out = Vec::new();
     for (chunk, hay) in corpus.iter() {
         if let Some(at) = hay.find(&needle) {
-            let start = floor_boundary(&chunk.text, at.saturating_sub(240));
-            let end = floor_boundary(&chunk.text, at + needle.len() + 240);
+            // The match is found in the folded text; cut the excerpt around
+            // its position in the original, which differs once a character
+            // folds to more bytes than it has.
+            let from = crate::grounding::original_offset(&chunk.text, at);
+            let to = crate::grounding::original_offset(&chunk.text, at + needle.len());
+            let start = floor_boundary(&chunk.text, from.saturating_sub(240));
+            let end = floor_boundary(&chunk.text, to + 240);
             out.push((chunk.id.as_str(), chunk.text[start..end].to_string()));
             if out.len() >= cap {
                 break;

@@ -247,6 +247,12 @@ pub fn ground_chunk_with_revision(
     GroundingPlan::new(revision, config, vetoes).ground(chunk_id, &PreparedText::new(text))
 }
 
+/// The offset in `text` of a byte offset in its folded form (an offset
+/// inside one character's expansion resolves to that character's start).
+pub(crate) fn original_offset(text: &str, cf_offset: usize) -> usize {
+    map_cf_offset(text, cf_offset)
+}
+
 /// A chunk's text folded to lower case for matching.
 pub(crate) fn fold_text(text: &str) -> String {
     #[cfg(test)]

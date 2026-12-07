@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.240 - 2026-12-07
+
+- Fix: a chunk in which a trigger could only match up to the middle of a character whose lower case is longer (such as `İ`) no longer makes the whole ingest batch fail with "invalid evidence span"; that occurrence is skipped and the rest of the batch is ingested. Evidence excerpts in `neuron show` and the review judge are also cut around the right place in such text.
+
 ## v2.7.239 - 2026-12-07
 
 - Fix: the library degradation report no longer lists every rule with templated triggers (`{source}`, `{target}`) as a dead pathway, and now reports a rule whose trigger only appears where its sentence gate refuses it. Each rule and accepted hint is checked by grounding it as ingest does.
