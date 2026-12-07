@@ -23,6 +23,7 @@ pub struct CloudflareProvider {
     model: String,
     ai_gateway: Option<String>,
     retry: crate::RetryPolicy,
+    dimension: crate::vectors::Dimension,
 }
 
 impl CloudflareProvider {
@@ -45,6 +46,7 @@ impl CloudflareProvider {
             model: model.unwrap_or_else(|| "@cf/baai/bge-m3".to_string()),
             ai_gateway,
             retry: crate::RetryPolicy::default(),
+            dimension: crate::vectors::Dimension::new(None),
         })
     }
 
@@ -218,15 +220,8 @@ impl EmbeddingProvider for CloudflareProvider {
             .result
             .ok_or_else(|| anyhow::anyhow!("Cloudflare AI returned no result"))?;
 
-        if result.data.len() != texts.len() {
-            bail!(
-                "Cloudflare AI returned {} embeddings for {} inputs",
-                result.data.len(),
-                texts.len()
-            );
-        }
-
-        Ok(result.data)
+        self.dimension
+            .check("Cloudflare AI", result.data, texts.len())
     }
 }
 

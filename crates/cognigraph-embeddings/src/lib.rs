@@ -17,6 +17,7 @@ pub mod onnx;
 pub mod openai;
 mod provider_error;
 pub mod retry;
+mod vectors;
 
 pub use http::DEFAULT_REQUEST_TIMEOUT;
 pub use provider_error::{

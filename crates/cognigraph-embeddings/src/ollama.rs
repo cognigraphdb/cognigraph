@@ -1,6 +1,6 @@
 //! Ollama local embeddings provider.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::EmbeddingProvider;
@@ -12,6 +12,7 @@ pub struct OllamaProvider {
     model: String,
     retry: crate::RetryPolicy,
     timeout: std::time::Duration,
+    dimension: crate::vectors::Dimension,
 }
 
 impl OllamaProvider {
@@ -24,6 +25,7 @@ impl OllamaProvider {
             model: model.unwrap_or_else(|| "nomic-embed-text".to_string()),
             retry: crate::RetryPolicy::default(),
             timeout,
+            dimension: crate::vectors::Dimension::new(None),
         })
     }
 
@@ -67,6 +69,10 @@ struct OllamaError {
 impl EmbeddingProvider for OllamaProvider {
     fn model_name(&self) -> &str {
         &self.model
+    }
+
+    fn dimension(&self) -> Option<usize> {
+        self.dimension.get()
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f64>>> {
@@ -116,14 +122,7 @@ impl EmbeddingProvider for OllamaProvider {
         let parsed: EmbedResponse =
             serde_json::from_str(&body).context("Failed to parse Ollama embeddings response")?;
 
-        if parsed.embeddings.len() != texts.len() {
-            bail!(
-                "Ollama returned {} embeddings for {} inputs",
-                parsed.embeddings.len(),
-                texts.len()
-            );
-        }
-
-        Ok(parsed.embeddings)
+        self.dimension
+            .check("Ollama", parsed.embeddings, texts.len())
     }
 }

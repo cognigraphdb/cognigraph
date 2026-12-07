@@ -134,3 +134,7 @@ mod provider_error_tests;
 #[cfg(test)]
 #[path = "provider_timeout_tests.rs"]
 mod provider_timeout_tests;
+
+#[cfg(all(test, feature = "openai", feature = "oauth"))]
+#[path = "provider_response_tests.rs"]
+mod provider_response_tests;
