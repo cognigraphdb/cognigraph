@@ -64,6 +64,11 @@ const MAX_REASON_BYTES: usize = 1024;
 const MAX_URI_BYTES: usize = 2048;
 const MAX_PAGE_SIZE: usize = 200;
 pub(crate) const MAX_RECONCILE_DECISIONS: usize = 10_000;
+/// Rejections and blocked promotions one target keeps; past it, a new
+/// target channel is needed. Every reconciliation of the target reads them.
+pub(crate) const MAX_NON_ACTIONABLE_DECISIONS_PER_TARGET: usize = 1_000;
+/// Evidence bundles one target keeps; registration reads them all.
+pub(crate) const MAX_EVIDENCE_PER_TARGET: usize = 10_000;
 
 const EVIDENCE_FIELDS: &[&str] = &[
     "_key",
@@ -182,6 +187,15 @@ pub use record_identity::*;
 
 mod manager;
 pub use manager::*;
+
+mod tenant_locks;
+pub(crate) use tenant_locks::TenantLocks;
+
+pub(crate) mod authority_memo;
+pub(crate) use authority_memo::with_authority_memo;
+
+mod validated_state;
+pub(crate) use validated_state::{DeploymentChains, ValidatedState};
 
 mod repository;
 

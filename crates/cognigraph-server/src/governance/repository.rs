@@ -27,6 +27,7 @@ impl PromotionManager {
             })
             .transpose()?;
         *self.governance_root.write().recover() = root;
+        self.validated.invalidate_all();
         Ok(())
     }
 

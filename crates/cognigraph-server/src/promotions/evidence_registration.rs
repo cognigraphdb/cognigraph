@@ -16,7 +16,7 @@ impl PromotionManager {
         request.validate()?;
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = new_record_id(tenant, incarnation, "evidence", &key_hash);
@@ -145,15 +145,13 @@ impl PromotionManager {
                 ));
             }
         };
-        let existing_evidence = self
-            .all_scoped_records::<PromotionEvidence>(EVIDENCE_COLLECTION, tenant, incarnation, "e")
-            .await?;
+        // Only this target's bundles: another target's history is checked by
+        // status and recovery, not by every registration.
+        let existing_evidence = self.target_evidence(tenant, incarnation, &target).await?;
+        ensure_evidence_capacity(existing_evidence.len())?;
         let mut existing_generations = Vec::new();
         for record in &existing_evidence {
-            self.validate_stored_evidence(record, tenant, incarnation)?;
-            if record.target == target {
-                existing_generations.push(evidence_generation(record)?);
-            }
+            existing_generations.push(evidence_generation(record)?);
         }
         let generation = context_generation(&candidate_original.context)?;
         ensure_target_evidence_generation(generation, existing_generations)?;

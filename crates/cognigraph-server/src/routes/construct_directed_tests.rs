@@ -81,7 +81,13 @@ async fn undeployed_space_accepts_directed_ingestion_and_releases_transition() {
             .len(),
         1
     );
-    assert!(state.promotions.transition_lock.try_lock().is_ok());
+    assert!(
+        state
+            .promotions
+            .transition_lock
+            .try_lock(&current_tenant())
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -157,7 +163,11 @@ async fn the_completion_runs_outside_the_transition_boundary() {
     let state = AppState::new(NativeBackend::new());
     let (provider, ingestion) = directed_in_flight(&state, &current_tenant(), "cg214-open").await;
     assert!(
-        state.promotions.transition_lock.try_lock().is_ok(),
+        state
+            .promotions
+            .transition_lock
+            .try_lock(&current_tenant())
+            .is_ok(),
         "the transition boundary is held while the completion is in flight"
     );
     // Another tenant's promotion read and ingest finish while the model is

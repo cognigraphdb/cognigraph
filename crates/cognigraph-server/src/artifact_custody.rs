@@ -37,7 +37,7 @@ pub(crate) async fn derive_recovery_plan(
             "artifact recovery plan byte limit must be positive",
         ));
     }
-    let _guard = promotions.transition_lock.lock().await;
+    let _guard = promotions.transition_lock.lock(tenant).await;
     promotions.ensure_tenant_active(tenant)?;
 
     let evidence = promotions

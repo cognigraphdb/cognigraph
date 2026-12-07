@@ -67,7 +67,7 @@ impl PromotionManager {
         validate_record_id("to_evidence_id", &request.to_evidence_id)?;
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = new_record_id(tenant, incarnation, "decision", &key_hash);

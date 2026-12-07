@@ -44,6 +44,7 @@ impl PromotionManager {
         id: &str,
     ) -> Result<PromotionEvidence, CogniGraphError> {
         let key = scoped_key(tenant, incarnation, "e", id);
+        self.metrics.evidence_loads.fetch_add(1, Ordering::Relaxed);
         let record = self
             .get_authority_raw(tenant, EVIDENCE_COLLECTION, &key)
             .await?
@@ -137,6 +138,7 @@ impl PromotionManager {
     }
 
     pub(super) async fn save_head(&self, head: &PromotionHead) -> Result<(), CogniGraphError> {
+        self.validated.invalidate(&head.tenant);
         if self
             .backend
             .get_document(HEADS_COLLECTION, &head.key)

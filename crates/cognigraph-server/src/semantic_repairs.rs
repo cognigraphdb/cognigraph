@@ -222,7 +222,7 @@ impl PromotionManager {
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
         self.ensure_semantic_repair_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
 
@@ -382,7 +382,7 @@ impl PromotionManager {
         validate_idempotency_key(idempotency_key)?;
         self.ensure_governance_repository(tenant).await?;
         self.ensure_semantic_repair_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
 
@@ -636,10 +636,10 @@ impl PromotionManager {
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
         self.ensure_semantic_repair_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
-        self.reconcile_locked(tenant, incarnation, &head.target, false)
+        self.reconciled_locked(tenant, incarnation, &head.target)
             .await?;
         let current = self
             .current_raw(tenant, incarnation, &head.target)
@@ -665,7 +665,7 @@ impl PromotionManager {
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
         self.ensure_semantic_repair_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.resolve_current_semantic_repair_authority_locked(tenant, incarnation, target)
             .await
@@ -682,8 +682,7 @@ impl PromotionManager {
         target.validate()?;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
-        self.reconcile_locked(tenant, incarnation, target, false)
-            .await?;
+        self.reconciled_locked(tenant, incarnation, target).await?;
         let head = self
             .current_raw(tenant, incarnation, target)
             .await?
@@ -1170,6 +1169,20 @@ impl PromotionManager {
             &approver,
             tenant,
             incarnation,
+        )?;
+        // The tenant-wide authority pass checks every review against the
+        // revocation view, but a remembered head validation skips that
+        // pass. The review a resolution selects is therefore checked
+        // against its approver's revocation here, with one keyed read.
+        let revocation = self
+            .key_revocation_locked(tenant, incarnation, &record.approver_registration_id)
+            .await?;
+        validate_historical_key_use(
+            &approver,
+            KeyPurpose::PolicyApprover,
+            record.signed_at_ms,
+            record.reviewed_at_ms,
+            revocation.as_ref(),
         )
     }
 
@@ -1273,62 +1286,6 @@ impl PromotionManager {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) async fn semantic_repair_idempotency_hash_exists_locked(
-        &self,
-        collection: &str,
-        kind: &str,
-        tenant: &str,
-        incarnation: &str,
-        idempotency_key_hash: &str,
-    ) -> Result<bool, CogniGraphError> {
-        let prefix = scoped_key(tenant, incarnation, kind, "");
-        let fields = [
-            "_key".to_string(),
-            "tenant".to_string(),
-            "tenant_incarnation".to_string(),
-            "idempotency_key_hash".to_string(),
-        ];
-        let mut after = prefix.clone();
-        loop {
-            let rows = self
-                .backend
-                .list_documents_after_key(collection, Some(&after), &fields, 256)
-                .await?;
-            if rows.is_empty() {
-                return Ok(false);
-            }
-            let mut advanced = false;
-            for record in rows {
-                let key = record
-                    .get("_key")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| conflict("semantic repair record is missing `_key`"))?;
-                if !key.starts_with(&prefix) {
-                    return Ok(false);
-                }
-                after = key.to_string();
-                advanced = true;
-                if record.get("tenant").and_then(Value::as_str) != Some(tenant)
-                    || record.get("tenant_incarnation").and_then(Value::as_str) != Some(incarnation)
-                {
-                    return Err(conflict("semantic repair record scope is malformed"));
-                }
-                let hash = record
-                    .get("idempotency_key_hash")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        conflict("semantic repair record has no idempotency-key hash")
-                    })?;
-                if hash == idempotency_key_hash {
-                    return Ok(true);
-                }
-            }
-            if !advanced {
-                return Ok(false);
-            }
-        }
     }
 
     /// Count revisions and canonical candidate bytes without re-fetching full

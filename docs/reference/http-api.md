@@ -417,8 +417,8 @@ channel and new signed authority.
 resolves the existing head and approved revision, uses the embedded candidate
 directly, and invokes the normal atomic construction reconciler for the
 supplied chunks. Selecting a head does not call this route automatically.
-Each call is capped at 1,000 chunks and holds the promotion transition lock
-through its one atomic batch; multiple calls do not form a generation-atomic
+Each call is capped at 1,000 chunks and holds the tenant's promotion
+transition lock through its one atomic batch; multiple calls do not form a generation-atomic
 deployment and can be separated by another promotion.
 M25 adds no durable repair job, drift scheduler, signed judge qualification,
 new artifact kind, CAS write, retained graph generation, consumer switch,

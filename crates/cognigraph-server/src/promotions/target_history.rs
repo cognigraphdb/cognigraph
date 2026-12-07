@@ -9,32 +9,16 @@ impl PromotionManager {
         incarnation: &str,
         target: &PromotionTarget,
     ) -> Result<Vec<PromotionDecision>, CogniGraphError> {
-        let predicates = [
-            FieldPredicate {
-                path: vec!["tenant".into()],
-                op: PredicateOp::Eq,
-                value: json!(tenant),
-            },
-            FieldPredicate {
-                path: vec!["tenant_incarnation".into()],
-                op: PredicateOp::Eq,
-                value: json!(incarnation),
-            },
-            FieldPredicate {
-                path: vec!["target".into(), "space_type".into()],
-                op: PredicateOp::Eq,
-                value: json!(target.space_type),
-            },
-            FieldPredicate {
-                path: vec!["target".into(), "channel".into()],
-                op: PredicateOp::Eq,
-                value: json!(target.channel),
-            },
-        ];
         let fields = promotion_record_fields(DECISIONS_COLLECTION)?;
         let rows = self
             .backend
-            .list_documents_filtered(DECISIONS_COLLECTION, &predicates, Some(&fields), None, None)
+            .list_documents_filtered(
+                DECISIONS_COLLECTION,
+                &target_predicates(tenant, incarnation, target),
+                Some(&fields),
+                None,
+                None,
+            )
             .await?;
         rows.into_iter()
             .map(|value| {
@@ -47,6 +31,44 @@ impl PromotionManager {
                 if record.target != *target {
                     let error =
                         conflict("promotion target decision filter returned another target");
+                    self.record_integrity_error(tenant, &error);
+                    return Err(error);
+                }
+                Ok(record)
+            })
+            .collect()
+    }
+
+    /// Every evidence bundle of one target, validated, through a filtered
+    /// projected read rather than a scan of the tenant's bundles.
+    pub(super) async fn target_evidence(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        target: &PromotionTarget,
+    ) -> Result<Vec<PromotionEvidence>, CogniGraphError> {
+        let fields = promotion_record_fields(EVIDENCE_COLLECTION)?;
+        let rows = self
+            .backend
+            .list_documents_filtered(
+                EVIDENCE_COLLECTION,
+                &target_predicates(tenant, incarnation, target),
+                Some(&fields),
+                None,
+                None,
+            )
+            .await?;
+        rows.into_iter()
+            .map(|value| {
+                let record: PromotionEvidence = serde_json::from_value(value).map_err(|error| {
+                    let error = CogniGraphError::from(error);
+                    self.record_integrity_error(tenant, &error);
+                    error
+                })?;
+                self.validate_stored_evidence(&record, tenant, incarnation)?;
+                if record.target != *target {
+                    let error =
+                        conflict("promotion target evidence filter returned another target");
                     self.record_integrity_error(tenant, &error);
                     return Err(error);
                 }
@@ -79,6 +101,7 @@ impl PromotionManager {
         error: &CogniGraphError,
         message: String,
     ) {
+        self.validated.invalidate(tenant);
         if !is_store_access_error(error) {
             self.record_error(tenant, message);
         }
@@ -117,6 +140,7 @@ impl PromotionManager {
 
     /// Lift every fence on the tenant (recovery succeeded or it was retired).
     pub(crate) fn clear_latch(&self, tenant: &str) {
+        self.validated.invalidate(tenant);
         let mut errors = self.errors.lock().recover();
         self.head_projection_failures
             .lock()
@@ -151,4 +175,34 @@ impl PromotionManager {
 /// read and refused with another variant.
 pub(crate) fn is_store_access_error(error: &CogniGraphError) -> bool {
     matches!(error, CogniGraphError::BackendError(_))
+}
+
+/// The records of one target of one tenant incarnation.
+fn target_predicates(
+    tenant: &str,
+    incarnation: &str,
+    target: &PromotionTarget,
+) -> [FieldPredicate; 4] {
+    [
+        FieldPredicate {
+            path: vec!["tenant".into()],
+            op: PredicateOp::Eq,
+            value: json!(tenant),
+        },
+        FieldPredicate {
+            path: vec!["tenant_incarnation".into()],
+            op: PredicateOp::Eq,
+            value: json!(incarnation),
+        },
+        FieldPredicate {
+            path: vec!["target".into(), "space_type".into()],
+            op: PredicateOp::Eq,
+            value: json!(target.space_type),
+        },
+        FieldPredicate {
+            path: vec!["target".into(), "channel".into()],
+            op: PredicateOp::Eq,
+            value: json!(target.channel),
+        },
+    ]
 }

@@ -12,11 +12,16 @@ impl PromotionManager {
         validate_record_id("decision id", id)?;
         self.ensure_repository(tenant).await?;
         let key = scoped_key(tenant, incarnation, "d", id);
+        if let Some(record) = authority_memo::memo_decision(&key) {
+            return Ok(record);
+        }
+        self.metrics.decision_loads.fetch_add(1, Ordering::Relaxed);
         let record = self
             .get_authority_raw(tenant, DECISIONS_COLLECTION, &key)
             .await?
             .ok_or_else(|| not_found("promotion decision", id))?;
         self.validate_stored_decision(&record, tenant, incarnation)?;
+        authority_memo::remember_decision(&key, &record);
         Ok(record)
     }
 
@@ -47,10 +52,9 @@ impl PromotionManager {
     ) -> Result<Option<PromotionHead>, CogniGraphError> {
         target.validate()?;
         self.ensure_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
-        self.reconcile_locked(tenant, incarnation, target, false)
-            .await?;
+        self.reconciled_locked(tenant, incarnation, target).await?;
         self.current_raw(tenant, incarnation, target).await
     }
 
@@ -63,7 +67,7 @@ impl PromotionManager {
     ) -> Result<ReconcileResult, CogniGraphError> {
         target.validate()?;
         self.ensure_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.reconcile_locked(tenant, incarnation, target, dry_run)
             .await

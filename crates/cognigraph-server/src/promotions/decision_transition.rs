@@ -26,7 +26,7 @@ impl PromotionManager {
         }
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = new_record_id(tenant, incarnation, "decision", &key_hash);
@@ -229,6 +229,8 @@ impl PromotionManager {
             };
         if action == PromotionAction::Promote {
             ensure_actionable_capacity(reconciliation.decisions_scanned)?;
+        } else {
+            ensure_non_actionable_capacity(reconciliation.non_actionable_scanned)?;
         }
         let selection = if action == PromotionAction::Promote {
             Some(PromotionSelection {

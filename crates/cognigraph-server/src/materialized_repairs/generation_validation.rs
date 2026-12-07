@@ -9,6 +9,9 @@ impl PromotionManager {
         tenant: &str,
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
+        self.metrics
+            .m26_generation_validations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let result = async {
             let decision = self
                 .get_decision(tenant, incarnation, &record.promotion_head_decision_id)

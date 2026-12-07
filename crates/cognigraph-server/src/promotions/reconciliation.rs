@@ -3,6 +3,30 @@
 use super::*;
 
 impl PromotionManager {
+    /// The target's history is valid and its head projection matches it:
+    /// a full reconciliation the first time, then the remembered answer
+    /// until a governed write in the tenant (see `validated_state.rs`).
+    pub(crate) async fn reconciled_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        target: &PromotionTarget,
+    ) -> Result<(), CogniGraphError> {
+        let target_key = head_key(tenant, incarnation, target)?;
+        if self
+            .validated
+            .target_reconciled(tenant, incarnation, &target_key)
+        {
+            return Ok(());
+        }
+        let at = self.validated.epoch(tenant);
+        self.reconcile_locked(tenant, incarnation, target, false)
+            .await?;
+        self.validated
+            .remember_target(tenant, at, incarnation, &target_key);
+        Ok(())
+    }
+
     pub(crate) async fn reconcile_locked(
         &self,
         tenant: &str,
@@ -18,10 +42,12 @@ impl PromotionManager {
             self.record_integrity_error(tenant, &error);
             return Err(error);
         }
+        let total = decisions.len();
         let mut actionable = decisions
             .into_iter()
             .filter(|decision| decision.resulting_selection.is_some())
             .collect::<Vec<_>>();
+        let non_actionable_scanned = total - actionable.len();
         if actionable.len() > MAX_RECONCILE_DECISIONS {
             return Err(validation(format!(
                 "promotion target reconciliation exceeds {MAX_RECONCILE_DECISIONS} actionable decisions"
@@ -98,6 +124,7 @@ impl PromotionManager {
                 Some(head) => self.save_head(head).await?,
                 None => {
                     let key = head_key(tenant, incarnation, target)?;
+                    self.validated.invalidate(tenant);
                     self.backend.delete_document(HEADS_COLLECTION, &key).await?;
                 }
             }
@@ -111,6 +138,7 @@ impl PromotionManager {
             target: target.clone(),
             dry_run,
             decisions_scanned,
+            non_actionable_scanned,
             head_changed: changed,
             head: expected,
         })
