@@ -8,15 +8,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use argon2::Argon2;
-use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
-use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, Result};
+use cognigraph_core::{
+    CogniGraphError, CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexType,
+    PredicateOp, Result,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub mod jwt;
+mod password;
 
 pub const USERS_COLLECTION: &str = "_users";
 pub const TOKENS_COLLECTION: &str = "_tokens";
@@ -281,6 +283,14 @@ impl AuthProvider {
         backend
             .ensure_collection(TENANTS_COLLECTION, CollectionType::Document)
             .await?;
+        // A sign-in reads the accounts of one name and a token check one
+        // record, through these, instead of listing the collection.
+        backend
+            .ensure_index(USERS_COLLECTION, &lookup_index("username", false))
+            .await?;
+        backend
+            .ensure_index(TOKENS_COLLECTION, &lookup_index("token_hash", true))
+            .await?;
         Ok(Self {
             backend,
             lifecycle_lock: tokio::sync::Mutex::new(()),
@@ -394,7 +404,7 @@ impl AuthProvider {
         document: &Value,
         password: &str,
     ) -> Result<BootstrapOutcome> {
-        if password_matches(document, password)? {
+        if password::matches(stored_hash(document)?, password).await? {
             return Ok(BootstrapOutcome::Unchanged);
         }
         let key = document_key(document)?;
@@ -409,7 +419,7 @@ impl AuthProvider {
         let _guard = self.credentials_lock.lock().await;
         let document = self.user_document(key).await?;
         self.refuse_managed(&document)?;
-        if !password_matches(&document, current)? {
+        if !password::matches(stored_hash(&document)?, current).await? {
             return Err(auth_err("the current password is not correct"));
         }
         self.write_password(key, new).await
@@ -458,7 +468,7 @@ impl AuthProvider {
             ));
         }
         let document = self.user_document(key).await?;
-        let hash = hash_password(password)?;
+        let hash = password::hash(password).await?;
         self.backend
             .update_document(
                 USERS_COLLECTION,
@@ -531,7 +541,7 @@ impl AuthProvider {
                 "user `{username}` already exists"
             )));
         }
-        let hash = hash_password(password)?;
+        let hash = password::hash(password).await?;
         let id = self
             .backend
             .create_document(
@@ -876,14 +886,15 @@ impl AuthProvider {
 
     /// Every user record with this name, in any tenant.
     async fn users_named(&self, username: &str) -> Result<Vec<Value>> {
-        let docs = self
-            .backend
-            .list_documents(USERS_COLLECTION, None, None)
-            .await?;
-        Ok(docs
-            .into_iter()
-            .filter(|doc| doc.get("username").and_then(Value::as_str) == Some(username))
-            .collect())
+        self.backend
+            .list_documents_filtered(
+                USERS_COLLECTION,
+                &[equals("username", username)],
+                None,
+                None,
+                None,
+            )
+            .await
     }
 
     /// The user with this name in this tenant. Names are unique per tenant.
@@ -922,16 +933,27 @@ impl AuthProvider {
         // An unreadable record must not lock out another tenant's account
         // of the same name; it is reported only when nothing opened.
         let mut unreadable = None;
+        let mut candidates = 0;
         for doc in self.users_named(username).await? {
             let in_tenant = doc.get("tenant").and_then(Value::as_str);
             if tenant.is_some_and(|tenant| in_tenant != Some(tenant)) {
                 continue;
             }
-            match password_matches(&doc, password) {
+            candidates += 1;
+            let verified = match stored_hash(&doc) {
+                Ok(stored) => password::matches(stored, password).await,
+                Err(error) => Err(error),
+            };
+            match verified {
                 Ok(true) => opened.push(doc),
                 Ok(false) => {}
                 Err(error) => unreadable = Some(error),
             }
+        }
+        // A name with no account here costs a verification too, so the
+        // answer's timing does not tell which names exist.
+        if candidates == 0 {
+            password::verify_nothing(password).await?;
         }
         let doc = match opened.len() {
             0 => return Err(unreadable.unwrap_or_else(|| auth_err("invalid credentials"))),
@@ -1038,13 +1060,18 @@ impl AuthProvider {
     /// attackers, and the record stays visible in `list_tokens` for audit).
     pub async fn validate_token(&self, token: &str) -> Result<User> {
         let wanted = hash_token(token);
-        let tokens = self
+        let record = self
             .backend
-            .list_documents(TOKENS_COLLECTION, None, None)
-            .await?;
-        let record = tokens
+            .list_documents_filtered(
+                TOKENS_COLLECTION,
+                &[equals("token_hash", &wanted)],
+                None,
+                Some(1),
+                None,
+            )
+            .await?
             .into_iter()
-            .find(|doc| doc.get("token_hash").and_then(Value::as_str) == Some(wanted.as_str()))
+            .next()
             .ok_or_else(|| auth_err("invalid or revoked token"))?;
         if let Some(expires_at) = record.get("expires_at").and_then(Value::as_u64)
             && now_secs() > expires_at
@@ -1129,26 +1156,31 @@ fn role_name(role: Role) -> String {
         .unwrap_or_else(|| format!("{role:?}"))
 }
 
-fn hash_password(password: &str) -> Result<String> {
-    // Argon2 generates a fresh salt with the OS RNG and retains PHC parameters.
-    Ok(Argon2::default()
-        .hash_password(password.as_bytes())
-        .map_err(|e| auth_err(format!("password hashing failed: {e}")))?
-        .to_string())
+/// The account's stored password hash. A missing hash is an error, not a
+/// mismatch; so is an unparsable one, when it is verified.
+fn stored_hash(doc: &Value) -> Result<&str> {
+    doc.get("password_hash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| auth_err("user record is corrupt"))
 }
 
-/// Whether `password` verifies against the stored hash. A missing or
-/// unparsable hash is an error, not a mismatch.
-fn password_matches(doc: &Value, password: &str) -> Result<bool> {
-    let stored = doc
-        .get("password_hash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| auth_err("user record is corrupt"))?;
-    let parsed =
-        PasswordHash::new(stored).map_err(|e| auth_err(format!("stored hash invalid: {e}")))?;
-    Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok())
+/// An index that answers `field == value` without a scan.
+fn lookup_index(field: &str, unique: bool) -> IndexDef {
+    IndexDef {
+        index_type: IndexType::Persistent,
+        fields: vec![field.to_owned()],
+        unique,
+        sparse: false,
+        name: Some(field.to_owned()),
+    }
+}
+
+fn equals(field: &str, value: &str) -> FieldPredicate {
+    FieldPredicate {
+        path: vec![field.to_owned()],
+        op: PredicateOp::Eq,
+        value: Value::String(value.to_owned()),
+    }
 }
 
 /// The user's session epoch; records written before epochs existed are 0.

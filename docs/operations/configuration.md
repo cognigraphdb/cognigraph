@@ -94,7 +94,7 @@ its tuning being removed or rewritten:
 | Setting | Accepted while | Why |
 |---|---|---|
 | The other `COGNIGRAPH_QUERY_CACHE_*` settings | `COGNIGRAPH_QUERY_CACHE_ENABLED=false` | The cache is switched on and off with that setting alone |
-| `COGNIGRAPH_JWT_SECRET`, `COGNIGRAPH_TOKEN_TTL_SECS` | `COGNIGRAPH_AUTH_ENABLED=false` | Authentication is switched with that setting alone; the bootstrap passwords are refused without it, because they would create accounts |
+| `COGNIGRAPH_JWT_SECRET`, `COGNIGRAPH_TOKEN_TTL_SECS`, `COGNIGRAPH_LOGIN_FAILURE_LIMIT` | `COGNIGRAPH_AUTH_ENABLED=false` | Authentication is switched with that setting alone; the bootstrap passwords are refused without it, because they would create accounts |
 | `COGNIGRAPH_EMBEDDING_MODEL`, `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` | `COGNIGRAPH_EMBEDDING_PROVIDER=none` | Embeddings are switched with the provider alone |
 | `COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES` | Enterprise, `COGNIGRAPH_ARTIFACT_SOURCE=disabled` | Artifact consumption is switched with the source alone; the custody limit applies in either mode |
 
@@ -119,6 +119,7 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES` | 1073741824 (1 GiB) | Positive maximum cumulative declared lengths charged for actual M21-M23 verification and M26 generation-build reads after safe digest+length reuse. This variable is not a peak-memory, CPU, or elapsed-time limit. M21-M23 durable verification separately enforces 10,000 entries, 4,096 unique digest+length pairs, and a fixed 300-second operation deadline. M26 narrows its synchronous build to one at-most-64-MiB canonical prepared corpus plus its generation bounds and is canceled by the configured HTTP request timeout; there is no separate M26 300-second deadline. M22 pins corpus/candidate/graph derivation caps, and M23 additionally pins raw-document and preparation caps. |
 | `COGNIGRAPH_ARTIFACT_MAX_CUSTODY_BYTES` | 2147483648 (2 GiB) | Positive maximum distinct bytes projected into one M24 evidence recovery plan. A plan may union at most 8,192 unique candidate/baseline blobs. The offline CLI separately enforces its selected copy/verification bound. |
 | `COGNIGRAPH_TOKEN_TTL_SECS` | 0 (never) | Default expiry for new API tokens |
+| `COGNIGRAPH_LOGIN_FAILURE_LIMIT` | 5 | Failed sign-ins of one username from one client address within 15 minutes before the next sign-in for that name from that address is refused with 429 and a `Retry-After`, without checking the password; one address may fail four times as often across names. A success clears that name's failures from that address. `0` switches the throttle off. The address is the connection's peer: behind a reverse proxy every client shares the proxy's address, so raise the limit or set `0` there and throttle sign-ins at the proxy |
 | `COGNIGRAPH_JOB_INGEST_BATCH_SIZE` | 25 | Chunks per durable construction checkpoint; lower values reduce replay after interruption at the cost of more transactions |
 | `COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL` | 1000 | Process-wide admission ceiling for nonterminal durable jobs (`queued`, `running`, and `cancel_requested`) |
 | `COGNIGRAPH_JOB_MAX_ACTIVE_PER_TENANT` | 100 | Host ceiling for one tenant incarnation; a tenant `max_active_jobs` quota may lower but not raise it |

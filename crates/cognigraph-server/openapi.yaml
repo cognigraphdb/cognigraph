@@ -3935,6 +3935,7 @@ paths:
                   token: { type: string }
                   expires_in: { type: integer }
         '401': { description: 'Bad credentials; or, with code tenant_required, the password opens accounts of this name in more than one tenant and no tenant was sent', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429': { description: 'Too many failed sign-ins for this name from this address, or from this address overall, within 15 minutes; Retry-After gives the seconds to wait', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents:
     post:
       summary: Create a document in an ordinary collection; M25 semantic-control and construction-derived collections require dedicated typed paths

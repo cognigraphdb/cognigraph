@@ -44,6 +44,9 @@ pub struct Config {
     pub ollama_base_url: Option<String>,
     /// How long one embedding request may take, in seconds (1 to 3600).
     pub embedding_timeout_secs: u64,
+    /// Failed sign-ins of one account from one address before the next is
+    /// refused for a while; 0 switches the throttle off.
+    pub login_failure_limit: usize,
     pub gemini_api_key: Option<String>,
     /// The semantic query cache (`COGNIGRAPH_QUERY_CACHE_*`), checked
     /// whether or not it is enabled.
@@ -232,6 +235,11 @@ impl Config {
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
             embedding_timeout_secs: embedding_timeout_secs(&mut s),
+            login_failure_limit: s.whole(
+                "COGNIGRAPH_LOGIN_FAILURE_LIMIT",
+                crate::login_throttle::PER_ACCOUNT_AND_SOURCE,
+                0,
+            ),
             gemini_api_key: s.text("GEMINI_API_KEY"),
             query_cache: CacheConfig::from_settings(&mut s),
             native_path: s.text("COGNIGRAPH_NATIVE_PATH"),
@@ -552,3 +560,7 @@ mod validation_tests;
 #[cfg(test)]
 #[path = "config_embedding_timeout_tests.rs"]
 mod embedding_timeout_tests;
+
+#[cfg(test)]
+#[path = "config_login_failure_limit_tests.rs"]
+mod login_failure_limit_tests;

@@ -25,6 +25,7 @@ mod governance_tests;
 mod hardening;
 #[cfg(feature = "enterprise")]
 mod jobs;
+mod login_throttle;
 #[cfg(feature = "enterprise")]
 mod materialized_repairs;
 #[cfg(feature = "enterprise")]
@@ -398,6 +399,9 @@ async fn serve() {
 
     state.lua_instruction_limit = config.lua_instruction_limit;
     state.token_ttl_secs = config.token_ttl_secs;
+    state.login_throttle = std::sync::Arc::new(crate::login_throttle::LoginThrottle::new(
+        config.login_failure_limit,
+    ));
     #[cfg(feature = "enterprise")]
     {
         state.governance_root_public_key = config.governance_root_public_key.clone();
