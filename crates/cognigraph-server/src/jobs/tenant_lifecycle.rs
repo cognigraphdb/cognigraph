@@ -28,6 +28,22 @@ impl JobManager {
         self.paused_tenants.lock().recover().remove(tenant);
     }
 
+    /// Fence a tenant whose durable jobs could not be recovered: nothing of
+    /// it is admitted or run, and job health names it, until a recovery
+    /// succeeds. The other tenants are not affected.
+    pub fn fence_unrecovered(&self, tenant: &str, error: &CogniGraphError) {
+        self.unrecovered_tenants
+            .lock()
+            .recover()
+            .insert(tenant.into(), error.to_string());
+    }
+
+    /// Lift the fence set by `fence_unrecovered` after a successful recovery.
+    /// A suspension stays.
+    pub fn lift_recovery_fence(&self, tenant: &str) {
+        self.unrecovered_tenants.lock().recover().remove(tenant);
+    }
+
     /// Drop process-local queue accounting after a tenant store has been
     /// retired. `pause_tenant` must run first so no worker can still commit to
     /// the quarantined store. The paused fence remains until a new tenant
@@ -40,6 +56,7 @@ impl JobManager {
             .retain(|(active_tenant, _, _)| active_tenant != tenant);
         self.collection_errors.lock().recover().remove(tenant);
         self.data_errors.lock().recover().remove(tenant);
+        self.unrecovered_tenants.lock().recover().remove(tenant);
         self.catalog_errors.lock().recover().remove(tenant);
         self.last_reconciliation.lock().recover().remove(tenant);
     }

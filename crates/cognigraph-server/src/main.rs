@@ -545,6 +545,7 @@ async fn serve() {
             Ok(recovered) => tracing::info!(
                 recovered = recovered.len(),
                 deferred = state.tenant_recovery.deferred().len(),
+                fenced = ?state.tenant_recovery.failed(),
                 "tenant recovery at startup"
             ),
             Err(error) => panic!("{error}"),

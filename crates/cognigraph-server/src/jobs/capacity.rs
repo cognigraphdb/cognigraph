@@ -3,8 +3,14 @@
 use super::*;
 
 impl JobManager {
+    /// Suspended, or fenced because its jobs could not be recovered.
     pub(crate) fn tenant_paused(&self, tenant: &str) -> bool {
         self.paused_tenants.lock().recover().contains(tenant)
+            || self
+                .unrecovered_tenants
+                .lock()
+                .recover()
+                .contains_key(tenant)
     }
 
     pub(super) async fn tenant_active_limit(
