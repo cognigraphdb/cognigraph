@@ -16,6 +16,7 @@ mod edges_tests;
 mod group_commit_tests;
 mod helpers;
 mod indexes;
+mod lifecycle;
 #[cfg(test)]
 mod lookup_tests;
 mod paged;
@@ -38,7 +39,6 @@ use serde_json::{Map, Value, json};
 
 use crate::sidecar::VectorSidecar;
 use crate::storage::{RedbStore, StoreOp};
-use crate::text_index::TextIndex;
 
 use paged::DocCache;
 
@@ -92,7 +92,7 @@ pub struct NativeBackend {
     sidecars: RwLock<HashMap<String, std::sync::Arc<VectorSidecar>>>,
     sidecar_rebuilds: AtomicU64,
     /// Lazily built tantivy indexes, keyed by collection + field set.
-    text_indexes: RwLock<HashMap<String, std::sync::Arc<TextIndex>>>,
+    text_indexes: RwLock<HashMap<String, lifecycle::CachedText>>,
     /// One build per index identity at a time.
     text_index_gates: crate::build_gate::BuildGates,
     text_index_builds: AtomicU64,
@@ -332,6 +332,7 @@ impl NativeBackend {
             (collections, HashMap::new(), collection_types)
         };
         let published = Published::load(&store, collection_types.keys().cloned())?;
+        lifecycle::sweep_derivatives(path.as_ref(), store.database_id(), collection_types.keys());
         Ok(Self {
             writer: Default::default(),
             state: RwLock::new(NativeState {

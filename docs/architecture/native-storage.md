@@ -238,6 +238,15 @@ return 400. `_key_rank` holds each document's position in key order at build;
 the index ranks equal scores by it, so a tie that falls on the limit is cut
 the same way whichever segments the writer put the documents in.
 
+Derivatives exist only for collections that exist. A vector or text search of
+an unknown collection is refused with "collection not found" in every storage
+mode and builds nothing. Dropping a collection removes its vector file, its
+text index directories and its in-memory indexes. Opening a store removes the
+derivatives beside it that belong to no collection of that database (left by
+an earlier version, a crash, or a build that raced a drop). Each distinct
+field list searched makes one text index; a store keeps at most 32, in memory
+and on disk, and evicts the least recently used one with its directory.
+
 A text index is built by the first search that finds it stale. Searches that
 find it stale together wait for one of them: opening the saved index and
 building it both happen inside a gate keyed by the index identity, and each

@@ -156,7 +156,8 @@ impl NativeBackend {
         if let Some(index) = self.cached_text_index(cache_key, version)? {
             return Ok(index);
         }
-        self.text_index_gates.exclusive(cache_key, || {
+        let mut evicted = None;
+        let index = self.text_index_gates.exclusive(cache_key, || {
             let version = current()?;
             let version = version.as_str();
             // Checked again: the thread that held the gate before this one
@@ -175,12 +176,11 @@ impl NativeBackend {
                     build()?
                 }
             });
-            self.text_indexes
-                .write()
-                .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
-                .insert(cache_key.to_string(), index.clone());
+            evicted = self.insert_text_index(cache_key, index.clone())?;
             Ok(index)
-        })
+        });
+        self.retire_text_index(evicted);
+        index
     }
 
     fn cached_text_index(&self, cache_key: &str, version: &str) -> Result<Option<Arc<TextIndex>>> {
@@ -189,8 +189,8 @@ impl NativeBackend {
             .read()
             .map_err(|_| CogniGraphError::BackendError("text index lock poisoned".into()))?
             .get(cache_key)
-            .filter(|index| index.version == version)
-            .cloned())
+            .filter(|cached| cached.index.version == version)
+            .map(super::lifecycle::CachedText::touch))
     }
 
     /// Number of text index builds — diagnostics. Searches that miss the
@@ -268,7 +268,8 @@ impl NativeBackend {
         }
         // Writes to the collection kept outrunning the build: build and
         // search under one hold of the read lock, inside the gate.
-        self.text_index_gates.exclusive(&cache_key, || {
+        let mut evicted = None;
+        let hits = self.text_index_gates.exclusive(&cache_key, || {
             let state = self.read_state()?;
             let docs = collection(&state, collection_name)?;
             if docs.is_empty() {
@@ -286,17 +287,14 @@ impl NativeBackend {
                         index_dir.as_deref(),
                         &cache_key,
                     )?);
-                    self.text_indexes
-                        .write()
-                        .map_err(|_| {
-                            CogniGraphError::BackendError("text index lock poisoned".into())
-                        })?
-                        .insert(cache_key.clone(), index.clone());
+                    evicted = self.insert_text_index(&cache_key, index.clone())?;
                     index
                 }
             };
             text_hits(&index, docs, query, limit)
-        })
+        });
+        self.retire_text_index(evicted);
+        hits
     }
 }
 

@@ -308,9 +308,7 @@ impl GraphBackend for NativeBackend {
         state.collection_types.remove(name);
         self.indexes_forget_collection(&mut state, name);
         self.cache_remove_collection(name);
-        if let Ok(mut sidecars) = self.sidecars.write() {
-            sidecars.remove(name);
-        }
+        self.forget_derivatives(name);
         Ok(())
     }
 }
