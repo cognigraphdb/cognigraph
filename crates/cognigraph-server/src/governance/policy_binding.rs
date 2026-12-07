@@ -33,6 +33,28 @@ impl PromotionManager {
         binding: &PolicyGovernanceBinding,
         at_ms: u64,
     ) -> Result<(), CogniGraphError> {
+        self.validate_policy_binding_for(
+            tenant,
+            incarnation,
+            target,
+            policy,
+            binding,
+            KeyUse::ActiveAt(at_ms),
+        )
+        .await
+    }
+
+    /// The binding matches its signed revision and approval, whose author
+    /// and approver keys are usable as `key_use` asks.
+    pub(crate) async fn validate_policy_binding_for(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        target: &PromotionTarget,
+        policy: &ResolvedPromotionPolicy,
+        binding: &PolicyGovernanceBinding,
+        key_use: KeyUse,
+    ) -> Result<(), CogniGraphError> {
         binding.validate()?;
         let root = self.root_key()?;
         if binding.root_key_id != root.key_id {
@@ -62,20 +84,20 @@ impl PromotionManager {
                 "promotion context governance binding does not match signed authority",
             ));
         }
-        self.get_active_key_locked(
+        self.require_key_locked(
             tenant,
             incarnation,
             &binding.author_registration_id,
             KeyPurpose::PolicyAuthor,
-            at_ms,
+            key_use,
         )
         .await?;
-        self.get_active_key_locked(
+        self.require_key_locked(
             tenant,
             incarnation,
             &binding.approver_registration_id,
             KeyPurpose::PolicyApprover,
-            at_ms,
+            key_use,
         )
         .await?;
         Ok(())

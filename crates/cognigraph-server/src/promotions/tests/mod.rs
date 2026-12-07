@@ -200,6 +200,8 @@ mod verified_reads;
 mod construction_identity;
 mod executable_upgrade;
 mod head_projection;
+mod historical_key_use;
 mod idempotency_scan;
+mod key_rotation;
 mod poisoned_locks;
 mod read_cost;

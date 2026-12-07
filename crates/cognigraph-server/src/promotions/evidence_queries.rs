@@ -10,6 +10,24 @@ impl PromotionManager {
         evidence: &PromotionEvidence,
         at_ms: u64,
     ) -> Result<(), CogniGraphError> {
+        self.validate_evidence_artifact_authority(
+            tenant,
+            incarnation,
+            evidence,
+            crate::governance::KeyUse::ActiveAt(at_ms),
+        )
+        .await
+    }
+
+    /// The evidence's candidate and baseline artifact sets, attested by keys
+    /// usable as `key_use` asks.
+    pub(crate) async fn validate_evidence_artifact_authority(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        evidence: &PromotionEvidence,
+        key_use: crate::governance::KeyUse,
+    ) -> Result<(), CogniGraphError> {
         let Some(authority) = &evidence.artifact_attestations else {
             return Ok(());
         };
@@ -23,22 +41,23 @@ impl PromotionManager {
             .iter()
             .find(|run| run.role == EvidenceRunRole::BaselineOriginal)
             .ok_or_else(|| conflict("promotion evidence has no baseline original run"))?;
-        self.validate_artifact_binding_set_active(
+        self.artifact_attestations_for(
             tenant,
             incarnation,
             &candidate.source.context,
             &authority.candidate,
-            at_ms,
+            key_use,
         )
         .await?;
-        self.validate_artifact_binding_set_active(
+        self.artifact_attestations_for(
             tenant,
             incarnation,
             &baseline.source.context,
             &authority.baseline,
-            at_ms,
+            key_use,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub async fn get_evidence(

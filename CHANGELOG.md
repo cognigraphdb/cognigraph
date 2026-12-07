@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.209 - 2026-12-07
+
+- Enterprise: an expired or revoked policy or artifact-attestor key no longer freezes a promotion channel. Rollback judges its target evidence by the keys that were valid when that evidence was accepted, so a channel can return to its last good head after a key is revoked. The next promotion can run on rotated keys: the same artifacts attested again by a new key count as the same artifacts, and a new policy revision carries rotated policy keys. Promote, reject and new evidence still require active keys. The governance operations guide describes the rotation steps.
+
 ## v2.7.208 - 2026-12-07
 
 - Enterprise: a promotion channel keeps taking promotions after a server upgrade. The baseline of new evidence must match the current head's candidate on its construction inputs (candidate, construction configuration, corpus and graph and how they are loaded, derived and prepared); the oracle, scorer, verifier and runtime environment may differ, so re-attesting the scorer and verifier for the new binary and re-evaluating the head's candidate on it is enough. The governance operations guide states the rule.

@@ -151,23 +151,27 @@ impl PromotionManager {
         };
         let gate_assessment_digest = canonical_digest(&target_evidence.gates)?;
         let accepted_at_ms = now_millis();
-        self.validate_evidence_artifact_authority_active(
+        // The target is judged by the authority it was accepted under: a
+        // later expiry or revocation of its signers does not take away the
+        // way back to it. The promoter's own intent is checked as active.
+        let target_authority = crate::governance::KeyUse::AcceptedAt(target_evidence.created_at_ms);
+        self.validate_evidence_artifact_authority(
             tenant,
             incarnation,
             &target_evidence,
-            accepted_at_ms,
+            target_authority,
         )
         .await?;
         let governance = if let Some(submission) = intent_submission {
             let binding = target_evidence.governance.as_ref();
             if let Some(binding) = binding {
-                self.validate_policy_binding_locked(
+                self.validate_policy_binding_for(
                     tenant,
                     incarnation,
                     &target_evidence.target,
                     &target_evidence.policy,
                     binding,
-                    accepted_at_ms,
+                    target_authority,
                 )
                 .await?;
             }

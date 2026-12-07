@@ -42,7 +42,19 @@ pub(super) async fn governed_policy_binding(
     )
     .await;
 
-    let resolved_policy = policy();
+    let binding =
+        approved_policy_binding(state, author, approver, policy(), "test-governed-policy").await;
+    (binding, promoter, root)
+}
+/// `resolved_policy` for the stable channel, authored by `author` and
+/// approved by `approver`; `label` names the idempotency keys.
+pub(super) async fn approved_policy_binding(
+    state: &AppState,
+    author: TestGovernancePrincipal,
+    approver: TestGovernancePrincipal,
+    resolved_policy: ResolvedPromotionPolicy,
+    label: &str,
+) -> PolicyGovernanceBinding {
     let target = PromotionTarget {
         space_type: SPACE.into(),
         channel: "stable".into(),
@@ -68,7 +80,7 @@ pub(super) async fn governed_policy_binding(
             TENANT,
             INCARNATION,
             author.actor,
-            "create-test-governed-policy",
+            &format!("create-{label}"),
             CreatePolicyRevisionRequest {
                 author_signature: author.signing_key.sign(&policy_statement).unwrap(),
                 statement: policy_statement,
@@ -101,7 +113,7 @@ pub(super) async fn governed_policy_binding(
             TENANT,
             INCARNATION,
             approver.actor,
-            "approve-test-governed-policy",
+            &format!("approve-{label}"),
             ApprovePolicyRevisionRequest {
                 approval_signature: approver.signing_key.sign(&approval_statement).unwrap(),
                 statement: approval_statement,
@@ -110,10 +122,9 @@ pub(super) async fn governed_policy_binding(
         .await
         .unwrap()
         .record;
-    let binding = state
+    state
         .promotions
         .policy_binding(TENANT, INCARNATION, &approval.approval_id)
         .await
-        .unwrap();
-    (binding, promoter, root)
+        .unwrap()
 }

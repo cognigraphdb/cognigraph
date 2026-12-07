@@ -113,14 +113,28 @@ M20 adds exact external artifact authority around that workflow:
    the promoter's signed intent binds their aggregate authority digest.
 6. Once a channel has a selected head, the baseline of the next evidence must
    be the head candidate's construction: the same candidate, construction
-   configuration, corpus and graph revisions, corpus and graph bindings, and
-   the construction part of the consumption plan (resolver, loader, corpus and
+   configuration, corpus and graph revisions, the same corpus and graph
+   artifacts (manifest and subject, whichever key attested them), and the
+   construction part of the consumption plan (resolver, loader, corpus and
    graph slots, derivation and preparation). The oracle, scorer and verifier
    bindings and the reproducibility environment are not part of that identity.
    After a server upgrade, attest the scorer and verifier for the new
    executable and re-evaluate the head's candidate on it as the baseline; the
    channel keeps its regression-versus-baseline history. Candidate and
    baseline of one evidence still share every environment binding.
+7. Rollback judges its target evidence by the authority that evidence was
+   accepted under: its policy author, approver and artifact attestor keys
+   must have been usable then, and a revocation counts only if it was
+   recorded and effective before that acceptance. A later expiry or
+   revocation does not remove the way back; the promoter signing the
+   rollback must be active now. New evidence, promote and reject still
+   require every bound key to be active. To continue a channel after
+   rotating a key bound into its head, register the new key, attest the same
+   artifacts again with a rotated attestor, and, for a rotated policy author
+   or approver, author and approve a new policy revision (a new
+   `policy_revision` label: a revision's identity is its target and resolved
+   policy, and it has one approval). Then evaluate the head's candidate as
+   the baseline under the new authority.
 
 The manifest limits are 100,000 entries, 1 TiB declared total bytes, and 16 MiB
 of canonical manifest JSON. Artifact-attestation HTTP bodies alone are capped

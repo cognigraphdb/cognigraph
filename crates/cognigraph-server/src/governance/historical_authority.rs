@@ -161,12 +161,20 @@ impl PromotionManager {
             let source = evidence
                 .get(&record.evidence_id)
                 .ok_or_else(|| conflict("signed promotion references missing evidence"))?;
+            // A rollback returns to evidence under the authority that
+            // evidence was accepted with; promote and reject need it current.
+            let evidence_authority_at_ms =
+                if record.action == crate::promotions::PromotionAction::Rollback {
+                    source.created_at_ms
+                } else {
+                    record.created_at_ms
+                };
             if let Some(binding) = &source.governance {
                 self.validate_binding_against_authority(
                     &source.target,
                     &source.policy,
                     binding,
-                    record.created_at_ms,
+                    evidence_authority_at_ms,
                     authority,
                 )?;
             }
@@ -184,7 +192,7 @@ impl PromotionManager {
                             conflict("signed promotion references a missing artifact attestation")
                         })?;
                     if artifact.binding() != *artifact_binding
-                        || artifact.accepted_at_ms > record.created_at_ms
+                        || artifact.accepted_at_ms > evidence_authority_at_ms
                     {
                         return Err(conflict(
                             "signed promotion artifact binding does not match historical authority",
@@ -197,8 +205,8 @@ impl PromotionManager {
                     validate_historical_key_use(
                         attestor,
                         KeyPurpose::ArtifactAttestor,
-                        record.created_at_ms,
-                        record.created_at_ms,
+                        evidence_authority_at_ms,
+                        evidence_authority_at_ms,
                         authority.revocations.get(&attestor.registration_id),
                     )?;
                 }

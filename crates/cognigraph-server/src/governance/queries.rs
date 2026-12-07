@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// When a signer's key must have been usable.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum KeyUse {
+    /// Active at this moment, for a new authority decision.
+    ActiveAt(u64),
+    /// Usable when an existing record was accepted at this moment, given the
+    /// revocations recorded by then: the record's history, not the key's
+    /// current state.
+    AcceptedAt(u64),
+}
+
 impl PromotionManager {
     pub async fn list_governance_keys(
         &self,
@@ -169,6 +180,35 @@ impl PromotionManager {
             ));
         }
         Ok(record)
+    }
+
+    /// The registered key `id` for `purpose`, usable as `key_use` asks.
+    pub(crate) async fn require_key_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        id: &str,
+        purpose: KeyPurpose,
+        key_use: KeyUse,
+    ) -> Result<GovernanceKeyRecord, CogniGraphError> {
+        match key_use {
+            KeyUse::ActiveAt(at_ms) => {
+                self.get_active_key_locked(tenant, incarnation, id, purpose, at_ms)
+                    .await
+            }
+            KeyUse::AcceptedAt(accepted_at_ms) => {
+                let record = self.get_key_locked(tenant, incarnation, id).await?;
+                let revocation = self.key_revocation_locked(tenant, incarnation, id).await?;
+                validate_historical_key_use(
+                    &record,
+                    purpose,
+                    accepted_at_ms,
+                    accepted_at_ms,
+                    revocation.as_ref(),
+                )?;
+                Ok(record)
+            }
+        }
     }
 
     /// The validated revocation of one registered key, if any: a single
