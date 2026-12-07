@@ -84,6 +84,7 @@ pub(crate) const SERVER_ENTERPRISE: &[&str] = &[
 /// Read by other programs, which may share the server's environment.
 pub(crate) const OTHER_PROGRAMS: &[&str] = &[
     // The CLI.
+    "COGNIGRAPH_CLI_TIMEOUT_SECS",
     "COGNIGRAPH_PASSWORD",
     "COGNIGRAPH_TOKEN",
     "COGNIGRAPH_URL",

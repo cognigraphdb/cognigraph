@@ -1,10 +1,13 @@
 cognigraph — CogniGraph Community administration
 
-USAGE: cognigraph [--url URL] [--token TOKEN] <command>
+USAGE: cognigraph [--url URL] [--token TOKEN] [--timeout SECS] <command>
 
 Connection (flags override env):
   --url URL       server base URL   [env COGNIGRAPH_URL, default http://127.0.0.1:3000]
   --token TOKEN   bearer token      [env COGNIGRAPH_TOKEN]
+  --timeout SECS  total time one request may take, 0 for no limit
+                                    [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
+                                     connecting is limited to 10 seconds]
 
 COMMANDS
   health                          liveness + backend readiness

@@ -255,6 +255,24 @@ async fn import_snapshot(
     Json(snapshot): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_snapshot_admin(user)?;
+    // Once admitted, the import runs to its end in a task of its own: a
+    // client that goes away, or the request deadline, must not stop it
+    // between pausing the tenant's jobs and resuming them.
+    let context = crate::tenancy::TenantContext::capture(current_tenant());
+    tokio::spawn(context.scope(import_admitted_snapshot(state, snapshot)))
+        .await
+        .unwrap_or_else(|error| {
+            Err(AppError(CogniGraphError::BackendError(format!(
+                "snapshot import task failed: {error}"
+            ))))
+        })
+}
+
+#[cfg(feature = "enterprise")]
+async fn import_admitted_snapshot(
+    state: AppState,
+    snapshot: serde_json::Value,
+) -> Result<Json<serde_json::Value>, AppError> {
     let _neuron_guard = state.neuron_lifecycle.lock().await;
     if snapshot_has_nonterminal_jobs(&snapshot) {
         return Err(AppError(
@@ -660,3 +678,7 @@ mod fence_recovery_tests;
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "admin_import_fence_tests.rs"]
 mod import_fence_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_import_detach_tests.rs"]
+mod import_detach_tests;

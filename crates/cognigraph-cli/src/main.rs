@@ -54,7 +54,15 @@ fn main() {
             .ok()
             .filter(|v| !v.is_empty())
     });
-    let api = Api::new(url, token);
+    let timeout_env = std::env::var(client::TIMEOUT_ENV).ok();
+    let timeout = match client::request_timeout(invocation.timeout_secs, timeout_env.as_deref()) {
+        Ok(timeout) => timeout,
+        Err(message) => {
+            eprintln!("error: {message}");
+            std::process::exit(2);
+        }
+    };
+    let api = Api::new(url, token, timeout);
 
     match run(&api, invocation.command) {
         Ok(Some(output)) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
@@ -1486,7 +1494,7 @@ mod tests {
     #[cfg(not(feature = "enterprise"))]
     #[test]
     fn enterprise_commands_fail_locally_before_network_or_file_access() {
-        let api = Api::new("http://127.0.0.1:1".into(), None);
+        let api = Api::new("http://127.0.0.1:1".into(), None, None);
         for command in [
             Command::TenantList,
             Command::NeuronList {
