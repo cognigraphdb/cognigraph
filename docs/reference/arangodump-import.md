@@ -39,9 +39,12 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
 - `STORE` is the Native redb path a server later opens as `COGNIGRAPH_NATIVE_PATH`.
   It must not exist. The importer never merges into or overwrites a store.
 - `--dry-run` reads and validates everything and writes only the report. It
-  creates nothing at or beside `STORE`, stages in the system temporary
-  directory (removed afterwards) and opens no network connection. `STORE` must
-  still be an absent path in an existing directory.
+  stages beside `STORE` exactly as the import would, so it needs the same
+  space and write access there, removes the staging when it ends and opens no
+  network connection. `STORE` must still be an absent path in an existing
+  directory.
+- `--report` must name another file than `STORE`; paths are compared after
+  resolving `..` and symbolic links in their directories.
 - The existing `cognigraph import SNAPSHOT.json` (HTTP snapshot restore) is
   unchanged; the two forms cannot be combined.
 
@@ -135,15 +138,17 @@ structure with the documents themselves in place of counts.
 ## Publication
 
 The importer builds a paged staging store in `.STORE.cg-import-<uuid>/`
-beside `STORE`, declares each collection's carried constraints, streams its
-documents in bounded transactions, resolves every edge against the staged
-store, re-hashes every source file and re-lists the directory against the
-first read, closes the store, syncs it and hard-links it to `STORE`, which
-fails rather than replacing a store that appeared meanwhile. A rejection, a
-changed source or any I/O error removes this invocation's staging directory
-and leaves `STORE` absent. A process killed mid-run leaves its staging
-directory behind but never a `STORE`; delete the leftover by hand, the
-importer never removes another run's staging.
+beside `STORE`, a directory only its owner can open (0700, with the store
+file 0600 from the moment it is created), declares each collection's carried
+constraints, streams its documents in bounded transactions, resolves every
+edge against the staged store, re-hashes every source file and re-lists the
+directory against the first read, closes the store, gives it the mode any new
+file gets under the process umask, syncs it and hard-links it to `STORE`,
+which fails rather than replacing a store that appeared meanwhile. A
+rejection, a changed source or any I/O error removes this invocation's
+staging directory and leaves `STORE` absent. A process killed mid-run leaves
+its staging directory behind but never a `STORE`; delete the leftover by
+hand, the importer never removes another run's staging.
 
 ## Qualification
 
