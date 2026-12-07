@@ -176,7 +176,21 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
         }
     }
     if let Some(return_expr) = &mut query.return_expr {
-        hoist_expr(return_expr, counter, &mut after)?;
+        if query.mutation.is_some() {
+            // Lifting would run the subquery in the body, before the write,
+            // where NEW and OLD do not exist yet.
+            let mut lifted = Vec::new();
+            hoist_expr(return_expr, counter, &mut lifted)?;
+            if !lifted.is_empty() {
+                return Err(ParseError::new(
+                    "a subquery in a mutation's RETURN is not supported: it would run \
+                     before the write and could not see NEW or OLD. Return NEW or OLD \
+                     and read the related documents in a separate query.",
+                ));
+            }
+        } else {
+            hoist_expr(return_expr, counter, &mut after)?;
+        }
     }
     if post_collect && !after.is_empty() {
         return Err(ParseError::new(

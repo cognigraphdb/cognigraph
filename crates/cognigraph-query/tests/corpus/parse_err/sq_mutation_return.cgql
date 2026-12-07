@@ -1,0 +1,1 @@
+INSERT {kind: "note"} INTO documents RETURN LENGTH((FOR d IN documents RETURN 1))
