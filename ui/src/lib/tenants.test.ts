@@ -6,6 +6,7 @@ import {
   TENANT_STATUS_META,
   type TenantRecord,
   tenantActions,
+  tenantNameProblem,
   tenantState,
 } from "./tenants.ts";
 
@@ -116,5 +117,28 @@ describe("adoptionRefusal", () => {
     expect(adoptionRefusal(409, "tenant `acme` already exists", "acme")).toBeUndefined();
     expect(adoptionRefusal(400, refusal, "acme")).toBeUndefined();
     expect(adoptionRefusal(409, "tenant `acme` is being deleted", "acme")).toBeUndefined();
+  });
+});
+
+describe("tenant name rule", () => {
+  test("accepts 1-63 lowercase letters, digits and hyphens not starting with a hyphen", () => {
+    for (const name of ["a", "acme", "acme-corp", "0acme", "a-", "b".repeat(63)]) {
+      expect(tenantNameProblem(name)).toBeUndefined();
+    }
+  });
+
+  test("names what is wrong with a name the server would refuse", () => {
+    expect(tenantNameProblem("")).toBe("Name the tenant.");
+    expect(tenantNameProblem("   ")).toBe("Name the tenant.");
+    expect(tenantNameProblem("b".repeat(64))).toBe("Use at most 63 characters.");
+    expect(tenantNameProblem("-acme")).toBe("Start with a letter or a digit, not a hyphen.");
+    for (const name of ["Acme Corp", "acme corp", "Acme", "acme_corp", "acmé", "acme.io"]) {
+      expect(tenantNameProblem(name)).toBe("Use only lowercase letters a-z, digits and hyphens.");
+    }
+  });
+
+  test("checks the name as submitted, without surrounding spaces", () => {
+    expect(tenantNameProblem("  acme  ")).toBeUndefined();
+    expect(tenantNameProblem(" -acme")).toBe("Start with a letter or a digit, not a hyphen.");
   });
 });
