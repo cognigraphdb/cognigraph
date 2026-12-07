@@ -1,8 +1,9 @@
 //! `SORT` over a key whose values are of different kinds orders them on the
 //! ladder `SORTED` uses — null < bool < number < string < array < object —
 //! instead of comparing them as equal, which is not an order and made the
-//! sort panic. Within a kind the order is unchanged, and values the sort
-//! cannot tell apart (nulls, arrays, objects) keep their input order.
+//! sort panic. Within a kind numbers, strings and booleans keep their order,
+//! arrays compare element-wise and objects by key list then values, as in
+//! `SORTED`; values the sort cannot tell apart keep their input order.
 
 use std::collections::HashMap;
 
@@ -66,6 +67,15 @@ fn sorted(len: usize, direction: &str) -> (Vec<Value>, Vec<(usize, Value)>) {
     (order, keyed)
 }
 
+/// The number inside a generated array `[n]` or object `{"k": n}`.
+fn inner(value: &Value) -> f64 {
+    value
+        .get(0)
+        .or_else(|| value.get("k"))
+        .and_then(Value::as_f64)
+        .unwrap()
+}
+
 fn in_order(left: &(usize, Value), right: &(usize, Value)) -> bool {
     let (li, l) = left;
     let (ri, r) = right;
@@ -76,6 +86,10 @@ fn in_order(left: &(usize, Value), right: &(usize, Value)) -> bool {
         (Value::Bool(a), Value::Bool(b)) if a != b => a < b,
         (Value::Number(_), Value::Number(_)) if l.as_f64() != r.as_f64() => l.as_f64() < r.as_f64(),
         (Value::String(a), Value::String(b)) if a != b => a < b,
+        // The rows hold `[n]` and `{"k": n}`: by that number.
+        (Value::Array(_), Value::Array(_)) | (Value::Object(_), Value::Object(_)) if l != r => {
+            inner(l) < inner(r)
+        }
         // Equal for the sort: input order.
         _ => li < ri,
     }
@@ -103,6 +117,7 @@ fn descending_reverses_the_ladder_and_keeps_ties_in_input_order() {
                 && match (l, r) {
                     (Value::Number(_), Value::Number(_)) => l.as_f64() == r.as_f64(),
                     (Value::Bool(_) | Value::String(_), _) => l == r,
+                    (Value::Array(_) | Value::Object(_), _) => l == r,
                     _ => true,
                 };
             if tied {
@@ -119,7 +134,19 @@ fn descending_reverses_the_ladder_and_keeps_ties_in_input_order() {
 
 #[test]
 fn sort_agrees_with_sorted_on_scalars() {
-    let values = json!([3, "b", null, true, 1.5, "a", false, 0, null, "", -2]);
+    agrees_with_sorted(json!([
+        3, "b", null, true, 1.5, "a", false, 0, null, "", -2
+    ]));
+}
+
+#[test]
+fn sort_agrees_with_sorted_on_arrays_and_objects() {
+    agrees_with_sorted(json!([
+        [2], {"b": 1}, [1, 3], [], {"a": 2}, [1], {"a": 1, "b": 0}, {"a": 1}, ["x"], [1, 2], {}
+    ]));
+}
+
+fn agrees_with_sorted(values: Value) {
     let data = InMemoryDataset::new().with_collection(
         "c",
         values

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.199 - 2026-12-07
+
+- CGQL: `SORT` orders arrays element by element and objects by their keys and values, the same order `SORTED` uses, instead of keeping rows with array or object keys in input order. The Sort section of the CGQL reference documents the full order.
+
 ## v2.7.198 - 2026-12-07
 
 - CGQL: a join whose `FILTER` compares a variable with one bound by a later `FOR` (for example `FOR a IN docs FOR e IN rels FILTER a._id == e._from`) returns its rows instead of an "identifier not found" error, whatever the number of outer rows.
