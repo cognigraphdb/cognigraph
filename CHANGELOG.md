@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.204 - 2026-12-07
+
+- Data integrity: neuron graduation, construct review and the neuron list no longer answer from a failed or partial read. A store error is now 503 instead of an empty list. A stored chunk without text, or a neuron that cannot be read, is refused with 503 naming its key. Before, graduation could advise retiring every blocker, and review could judge the queue against no chunks, both with status 200. Review checks every proposal in its batch before judging any.
+- Data integrity: semantic, hybrid and graph-augmented search fail with 503 when the document a hit points to cannot be read, or when the accepted rank hints cannot be read. They no longer return the hit itself or `document: null`. A pointer to a missing or system-reserved collection is still returned as the hit itself.
+- `GET /api/neurons` returns pages: 100 neurons by default and at most 1,000 (`limit` 0 or above 1,000 is 400). The response adds `has_more`. `cognigraph neuron audit`, and `neuron pending` without `--limit`, read every page.
+- Neuron graduation grounds the corpus twice, however many neurons are accepted, and runs off the request workers.
+
 ## v2.7.203 - 2026-12-07
 
 - Security: a Lua script can no longer exhaust the server's memory. Its allocations are capped at the CGQL memory budget (`COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, 1 GiB by default), and reaching the cap stops it with 422 `lua_limit_exceeded`. `print`, which wrote to the server's standard output, is removed.

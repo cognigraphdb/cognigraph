@@ -289,6 +289,7 @@ mod semantics;
 mod sentences;
 mod triggers;
 use negation::*;
+pub(crate) use plan::folded_veto_phrases;
 pub use plan::{GroundingPlan, MentionMatcher, PreparedText};
 pub use semantics::{SEMANTICS_REV, relation_semantics_signals};
 use sentences::*;

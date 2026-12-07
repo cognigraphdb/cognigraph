@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use cognigraph_cache::{CacheHit, CacheKey, SearchMode, cache_weight, normalize_query};
-use cognigraph_core::VectorSearchOpts;
+use cognigraph_core::{CogniGraphError, VectorSearchOpts};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -228,7 +228,7 @@ pub(super) async fn hybrid_search(
     // text leg already returned keeps the text leg's document.
     for (rank, hit) in vec_results.into_iter().enumerate() {
         if let (Some(doc_id), document) =
-            super::resolve_owned_hit(&*state.backend, hit.document).await
+            super::resolve_owned_hit(&*state.backend, hit.document).await?
         {
             let rrf = req.vector_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused.entry(doc_id).or_insert((0.0, None));
@@ -264,14 +264,18 @@ pub(super) async fn hybrid_search(
         // A document only the side-view leg found is read now.
         let document = match candidate {
             Some(candidate) => Some(candidate.0),
+            // A failed read fails the search; a parent that is gone, or in a
+            // collection the API does not expose, leaves the row without a
+            // document.
             None => match doc_id.split_once('/') {
-                Some((coll, key)) => state
-                    .backend
-                    .get_document(coll, key)
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|document| Candidate::new(document, keep_vector).0),
+                Some((coll, key)) => match state.backend.get_document(coll, key).await {
+                    Ok(document) => {
+                        document.map(|document| Candidate::new(document, keep_vector).0)
+                    }
+                    Err(CogniGraphError::CollectionNotFound(_))
+                    | Err(CogniGraphError::Forbidden(_)) => None,
+                    Err(error) => return Err(error.into()),
+                },
                 None => None,
             },
         };

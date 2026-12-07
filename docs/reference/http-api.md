@@ -89,6 +89,16 @@ not help until the provider is set.
 }
 ```
 
+A result row is never built from a failed read. When a vector hit's
+`document_id` names a document in another collection and the store cannot
+read it, when hybrid search cannot read a document only the side-view leg
+found, or when graph-augmented search cannot list its accepted rank hints,
+the request fails with 503 instead of returning the hit itself or
+`document: null`. A pointer to a document or collection that does not exist,
+or into a collection the API does not expose, is ordinary data: the hit is
+returned as itself (a side-view row keeps no document). An accepted rank
+hint that does not parse is refused with 503 naming its key.
+
 A request those routes refuse anyway (a bad parameter, a managed
 collection) keeps its own answer. Full-text and vector search with a
 supplied vector need no provider.
@@ -170,9 +180,16 @@ backend.
 | POST | `/api/construct/draft` | Ontology drafter: NEW space type from chunks into `space_type_drafts` — structurally inert (write scope). `per_document` drafts each title-grouped document separately; `async: true` (with `Idempotency-Key`) enqueues a durable `construct.draft` job instead and returns the submission envelope — required for real corpora, since drafting spends two completions per document and runs past the request timeout |
 | POST | `/api/construct/draft/{id}/accept` | Attributed human acceptance: draft becomes vocabulary in `space_types` (write scope) |
 | POST | `/api/neurons` | Author a neuron (validated; always stored `proposed`) |
-| GET | `/api/neurons` | List (space/status filters) |
-| GET | `/api/neurons/graduation` | Leave-one-out redundancy candidates |
+| GET | `/api/neurons` | List (`space_type`/`status` filters). Pages of `limit` neurons, 100 by default and at most 1,000 (`0` or above 1,000 is 400), from `offset`; the response carries `count`, the effective `limit`, `offset` and `has_more` |
+| GET | `/api/neurons/graduation` | Leave-one-out redundancy candidates. The corpus is grounded twice whatever the number of accepted neurons |
 | POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions |
+
+Graduation, review and the neuron list never run on a partial read: a failed
+read of the space's chunks or neurons is 503, and so is a stored chunk
+without a key or text, or a stored neuron that does not parse (the error
+names its key). Review checks every proposal of its batch before judging
+any. A `chunks` or `neurons` collection that does not exist yet reads as
+empty.
 
 ### Side-views (graph scopes)
 
