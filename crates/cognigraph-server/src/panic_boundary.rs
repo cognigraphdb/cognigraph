@@ -4,8 +4,9 @@
 //! client sees a reset connection, other requests on that connection fail
 //! with it, and the metrics layer never sees the request. [`catch_panic`]
 //! turns the panic into a 500 for that request only, counts it and logs it;
-//! [`observe`] places it inside the metrics layer, so the 500 is counted
-//! with the other responses and appears in the recent-errors log.
+//! [`catch`] places it right around the handlers, inside the metrics layer
+//! [`record`] adds, so the 500 is counted with the other responses and
+//! appears in the recent-errors log.
 //!
 //! A `std` lock held across a panic is poisoned, and `.expect()` on it
 //! would make every later request panic in turn. The server's `std` locks
@@ -48,16 +49,21 @@ impl<Guard> Recover<Guard> for LockResult<Guard> {
     }
 }
 
-/// The metrics layer with the panic boundary inside it.
-pub fn observe<S>(app: Router<S>, observability: Observability) -> Router<S>
+/// The panic boundary alone, to sit right around the handlers.
+pub fn catch<S>(app: Router<S>, metrics: Arc<Metrics>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    app.layer(axum::middleware::from_fn_with_state(metrics, catch_panic))
+}
+
+/// The metrics layer alone: it counts and logs every answer of the layers
+/// it wraps.
+pub fn record<S>(app: Router<S>, observability: Observability) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
     app.layer(axum::middleware::from_fn_with_state(
-        observability.metrics.clone(),
-        catch_panic,
-    ))
-    .layer(axum::middleware::from_fn_with_state(
         observability,
         record_metrics,
     ))

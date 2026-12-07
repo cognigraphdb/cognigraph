@@ -81,7 +81,8 @@ cognigraph/
 │           ├── tenancy.rs        # Per-tenant backend/cache routing facade
 │           ├── error.rs          # CogniGraphError → HTTP status mapping
 │           ├── auth_middleware.rs# Bearer token + ScopePolicy checks
-│           ├── hardening.rs      # /metrics + per-IP rate limiting
+│           ├── edge.rs           # Request edge: panic boundary, trace, CORS, timeout, rate limit, metrics
+│           ├── hardening.rs      # /metrics + per-address rate limiting
 │           └── routes/
 │               ├── mod.rs
 │               ├── documents.rs  # Document CRUD

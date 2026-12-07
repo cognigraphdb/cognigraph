@@ -149,7 +149,7 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Refused together with `COGNIGRAPH_NATIVE_PATH`; with the container image, which sets that path, clear it with an empty value |
 | `COGNIGRAPH_MAX_OPEN_TENANT_STORES` | 64 | Enterprise, multi-tenant mode. Most tenant stores open at once, at least 1. A request for a tenant whose store is closed opens it, closing the least recently used store that no request is using; when every open store is in use the request answers 429 with `Retry-After`. Also divides `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES`, `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` and `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` among the stores |
 | `COGNIGRAPH_TENANT_STORE_IDLE_SECS` | 300 | Enterprise, multi-tenant mode. A tenant store unused for this many seconds is closed and reopened on the next request; `0` keeps stores open until the cap needs the room |
-| `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Per-client request cap |
+| `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` | 0 (off) | Requests a minute per client address before the rest of the minute answers 429. The address is the connection's peer, an IPv6 one by its /64 and an IPv4-mapped one as IPv4: behind a reverse proxy every client shares the proxy's address, so limit per client at the proxy and leave this off, or set it as a ceiling for the whole proxy. At most 100,000 addresses are tracked in a minute; past that a new address is refused until the minute turns. `GET /health`, `/health/database`, `/health/jobs`, `/health/promotions` and `/metrics` are not counted |
 | `COGNIGRAPH_REQUEST_TIMEOUT_SECS` | 30 | Request deadline (408 past it, also while a search, traversal, listing or export is still reading the store; the read finishes on its own thread). At least 1 |
 | `COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` | 30 | Seconds a connection has to deliver a complete request head, counted from the connection's start for its first request and, on HTTP/1, from the end of the previous response for each later one; past it the connection is closed without a response. An idle kept-alive HTTP/1 connection is closed after the same time. At least 1 |
 | `COGNIGRAPH_MAX_CONNECTIONS` | 4096 | Open client connections at most. Past it the server stops accepting until a connection closes; new clients wait in the operating system's listen backlog. Keep it below the process's file-descriptor limit. At least 1 |
@@ -162,7 +162,8 @@ Production baseline: `COGNIGRAPH_AUTH_ENABLED=true`, separate
 `COGNIGRAPH_ADMIN_PASSWORD` and `COGNIGRAPH_HOST_ADMIN_PASSWORD` secrets set,
 `COGNIGRAPH_JWT_SECRET` set, budgets on
 (`COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`, `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`; the CGQL time, intermediate-row and memory budgets are on by default),
-`COGNIGRAPH_RATE_LIMIT_PER_MINUTE` on, `COGNIGRAPH_LOG_FORMAT=json`. TLS terminates at your
+a per-client rate limit at your reverse proxy (or `COGNIGRAPH_RATE_LIMIT_PER_MINUTE` when clients
+connect directly), `COGNIGRAPH_LOG_FORMAT=json`. TLS terminates at your
 reverse proxy. An M19-M26 governed deployment also requires one externally
 managed `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY`; graph-only and historical
 M18 deployments may leave it unset, but no signed-governance mutation will

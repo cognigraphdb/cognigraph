@@ -38,7 +38,11 @@ fn router() -> (Router, Observability) {
                 "unreachable"
             }),
         );
-    (observe(app, observability.clone()), observability)
+    let metrics = observability.metrics.clone();
+    (
+        record(catch(app, metrics), observability.clone()),
+        observability,
+    )
 }
 
 async fn call(app: &Router, path: &str) -> (StatusCode, String) {
