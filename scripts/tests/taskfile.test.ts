@@ -59,6 +59,7 @@ describe("ci", () => {
       "bun scripts/check-no-python.ts",
       "bun scripts/check-arangodump-fixtures.ts",
       "bun scripts/check-docs.ts",
+      "bun scripts/check-http-reference.ts",
       "bun scripts/check-decision-index.ts",
       "bun scripts/issue.ts check",
       "cargo audit --deny unsound",
