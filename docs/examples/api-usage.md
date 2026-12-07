@@ -275,8 +275,12 @@ curl http://localhost:3000/api/documents/documents/12345
 
 ### List
 
+One page at a time: `limit` is 100 when omitted and at most 1000. The reply's
+`next_offset` is where the next page starts, `null` on the last page.
+
 ```bash
 curl "http://localhost:3000/api/documents?collection=documents&limit=10&offset=0"
+# {"results": [...], "count": 10, "next_offset": 10}
 ```
 
 ### Update (partial)

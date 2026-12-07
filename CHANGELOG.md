@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.229 - 2026-12-07
+
+- Change: `GET /api/documents` returns one page of 100 documents when `limit` is omitted instead of the whole collection, refuses a `limit` of 0 or above 1000, and adds `next_offset`, which is `null` on the last page.
+- Change: `POST /api/batch` accepts at most 10,000 operations.
+- TypeScript client 0.2.0: `documents.list` returns `{ results, count, nextOffset }`, and the new `documents.iterate` walks a whole collection page by page.
+
 ## v2.7.228 - 2026-12-07
 
 - Docs: the configuration reference now names every variable the server, the CLI and the container image read, and states which calls each provider base URL affects: `OPENAI_BASE_URL` also moves OpenAI embeddings, `GEMINI_BASE_URL` applies to completions only.

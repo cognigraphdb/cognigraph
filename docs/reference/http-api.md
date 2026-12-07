@@ -27,7 +27,7 @@ fails when this page and `openapi.yaml` list different routes.
 | POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; `unique: false` declares a non-unique index, which is not a constraint but answers equality filters on all of its fields. |
 | DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
 | POST | `/api/documents` | Create document |
-| GET | `/api/documents` | List documents |
+| GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
 | POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
@@ -623,7 +623,7 @@ trust boundary.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert) |
+| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). At most 10,000 operations; a larger batch answers 400 and writes nothing |
 
 ### Cache
 **Edition:** Community and Enterprise

@@ -420,6 +420,8 @@ COMMANDS
                                   run CGQL (EXPLAIN supported; --write for mutations)
   doc get COLLECTION KEY
   doc list COLLECTION [--limit N] [--offset N]
+                                  one page: 100 by default, at most 1000;
+                                  next_offset in the reply starts the next
   doc put COLLECTION JSON|@FILE   create a document
   doc delete COLLECTION KEY
   index list COLLECTION

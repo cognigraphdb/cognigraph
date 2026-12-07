@@ -33,9 +33,10 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 | `withToken(token)` → new client | — | — |
 | `query<T>(cgql, bindVars?)` → `T[]` | `POST /api/search/query` (read-only) | yes |
 | `mutate<T>(cgql, bindVars?)` → `T[]` | `POST /api/query` | no |
-| `batch(ops)` → results | `POST /api/batch`, all-or-nothing | no |
+| `batch(ops)` → results | `POST /api/batch`, all-or-nothing, at most 10,000 operations | no |
 | `documents.get(collection, key)` → document or `null` | `GET /api/documents/{c}/{k}` | yes |
-| `documents.list(collection, { limit, offset })` | `GET /api/documents` | yes |
+| `documents.list(collection, { limit, offset })` → `{ results, count, nextOffset }`: one page, 100 documents when `limit` is omitted, at most 1000; `nextOffset` is `null` on the last page | `GET /api/documents` | yes |
+| `documents.iterate(collection, { pageSize, offset })` → async iterator over every document, fetching pages of `pageSize` (default 100, at most 1000) | `GET /api/documents`, one request per page | yes |
 | `documents.create(collection, doc)` | `POST /api/documents` | no |
 | `documents.update` / `replace` / `delete` | `PATCH` / `PUT` / `DELETE /api/documents/{c}/{k}` | no |
 | `indexes.list` / `ensure` / `drop` | `/api/collections/{c}/indexes` | list only |

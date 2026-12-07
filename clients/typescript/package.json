@@ -1,6 +1,6 @@
 {
   "name": "@cognigraph/client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Typed HTTP client for CogniGraph: CGQL queries and mutations, documents, batches, unique constraints and health, for Bun and Node.",
   "license": "FSL-1.1-Apache-2.0",
   "type": "module",

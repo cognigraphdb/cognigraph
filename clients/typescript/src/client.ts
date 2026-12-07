@@ -13,8 +13,10 @@ import type {
   CreatedDocument,
   DatabaseHealth,
   DeletedDocument,
+  DocumentPage,
   IndexDefinition,
   IndexDescription,
+  IterateOptions,
   ListOptions,
   LoginOptions,
   LoginResult,
@@ -125,11 +127,12 @@ export class CogniGraph {
       });
       return reply.status === 404 ? null : (reply.body as StoredDocument<T>);
     },
+    /** One page; the server sends 100 documents when `limit` is omitted. */
     list: async <T extends object = Record<string, unknown>>(
       collection: string,
       page: ListOptions = {},
       options?: CallOptions,
-    ): Promise<StoredDocument<T>[]> => {
+    ): Promise<DocumentPage<T>> => {
       const query = new URLSearchParams({ collection });
       if (page.limit !== undefined) query.set("limit", String(page.limit));
       if (page.offset !== undefined) query.set("offset", String(page.offset));
@@ -137,7 +140,32 @@ export class CogniGraph {
         ...options,
         idempotent: true,
       });
-      return results<StoredDocument<T>>(body);
+      const rows = results<StoredDocument<T>>(body);
+      const next = (body as { next_offset?: unknown }).next_offset;
+      if (next !== null && !Number.isSafeInteger(next)) {
+        throw new ProtocolError("list response has no `next_offset`", { status: 200, body });
+      }
+      return { results: rows, count: rows.length, nextOffset: next as number | null };
+    },
+    /** Every document from `offset` on, fetched one bounded page at a time. */
+    iterate: <T extends object = Record<string, unknown>>(
+      collection: string,
+      walk: IterateOptions = {},
+      options?: CallOptions,
+    ): AsyncGenerator<StoredDocument<T>> => {
+      const list = this.documents.list;
+      return (async function* () {
+        const limit = walk.pageSize ?? DEFAULT_PAGE_SIZE;
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
+          throw new RangeError(`pageSize must be an integer from 1 to ${MAX_PAGE_SIZE}`);
+        }
+        let offset: number | null = walk.offset ?? 0;
+        while (offset !== null) {
+          const page: DocumentPage<T> = await list<T>(collection, { limit, offset }, options);
+          yield* page.results;
+          offset = page.nextOffset;
+        }
+      })();
     },
     /** `doc` must not have a `collection` field; the API reserves that name. */
     create: async (collection: string, doc: Record<string, unknown>, options?: CallOptions) => {
@@ -319,6 +347,10 @@ export class CogniGraph {
     );
   }
 }
+
+/** The server's default and largest `GET /api/documents` page. */
+const DEFAULT_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 1000;
 
 function noRetry(options?: CallOptions): Send {
   return { ...options, idempotent: false };

@@ -26,8 +26,22 @@ export interface DeletedDocument {
   side_views_deleted?: number;
 }
 
+/** One page of `GET /api/documents`: `limit` is 1 to 1000, 100 when omitted. */
 export interface ListOptions {
   limit?: number;
+  offset?: number;
+}
+
+/** One page of a collection; `nextOffset` is `null` on the last page. */
+export interface DocumentPage<T extends object = Record<string, unknown>> {
+  results: StoredDocument<T>[];
+  count: number;
+  nextOffset: number | null;
+}
+
+/** `documents.iterate`: pages of `pageSize` (1 to 1000, default 100) from `offset`. */
+export interface IterateOptions {
+  pageSize?: number;
   offset?: number;
 }
 
