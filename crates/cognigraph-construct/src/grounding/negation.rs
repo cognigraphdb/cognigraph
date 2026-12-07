@@ -106,7 +106,10 @@ pub(super) fn clause_negation_index(
     #[cfg(test)]
     super::cost::NEGATION_INDEXES.with(|n| n.set(n.get() + 1));
     let blank_line_ends_clause = revision != super::GroundingRevision::V1;
-    let negation_forms = revision == super::GroundingRevision::V3;
+    let negation_forms = matches!(
+        revision,
+        super::GroundingRevision::V3 | super::GroundingRevision::V4
+    );
     let is_cue = |token: &str| {
         if negation_forms {
             token_is_negation_v3(token)

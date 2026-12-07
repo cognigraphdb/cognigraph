@@ -13,4 +13,6 @@ mod line_aware;
 
 mod negation_forms;
 
+mod word_bounded;
+
 mod canonical_check;

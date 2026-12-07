@@ -95,6 +95,12 @@ pub(super) enum ReproducibleContextVariant {
     TypographicNegation {
         negation_forms: bool,
     },
+    /// A template supply rule over a sentence whose source name sits inside a
+    /// longer word. The attested graph is empty: only the word-bounded
+    /// deriver refuses the embedded surface and reproduces it.
+    EmbeddedSurface {
+        word_bounded: bool,
+    },
     /// The supply sentence in `chunks` chunks: one derived fact per chunk.
     Repeated {
         chunks: u32,
@@ -102,7 +108,8 @@ pub(super) enum ReproducibleContextVariant {
 }
 impl ReproducibleContextVariant {
     /// The deriver version the context pins: 1, 2 (line-aware, with the
-    /// line-aware preparer) or 3 (negation forms, with the same preparer).
+    /// line-aware preparer), 3 (negation forms, with the same preparer) or 4
+    /// (word-bounded surfaces, with the same preparer).
     pub(super) fn deriver_version(self) -> u8 {
         match self {
             Self::NegatedHeading { line_aware: true }
@@ -111,7 +118,11 @@ impl ReproducibleContextVariant {
             } => 2,
             Self::TypographicNegation {
                 negation_forms: true,
+            }
+            | Self::EmbeddedSurface {
+                word_bounded: false,
             } => 3,
+            Self::EmbeddedSurface { word_bounded: true } => 4,
             _ => 1,
         }
     }
@@ -122,7 +133,9 @@ impl ReproducibleContextVariant {
             Self::NegatedHeading { .. } => {
                 b"Not for external use\r\n\r\nMeridian supplies\tCompound X.".to_vec()
             }
-            Self::TypographicNegation { .. } => self.corpus_text().as_bytes().to_vec(),
+            Self::TypographicNegation { .. } | Self::EmbeddedSurface { .. } => {
+                self.corpus_text().as_bytes().to_vec()
+            }
             _ => b"\xef\xbb\xbfMeridian\r\nsupplies\tCompound X.".to_vec(),
         }
     }
@@ -155,6 +168,15 @@ impl ReproducibleContextVariant {
                 require_in_sentence: Vec::new(),
             });
         }
+        if matches!(self, Self::EmbeddedSurface { .. }) {
+            rules.push(ConstructionRelationRule {
+                source: "Meridian".into(),
+                relation: "SUPPLIES".into(),
+                target: "Compound X".into(),
+                when_any: vec!["{source} supplies {target}".into()],
+                require_in_sentence: Vec::new(),
+            });
+        }
         if matches!(self, Self::SupplyAndManufacture) {
             rules.push(ConstructionRelationRule {
                 source: "Meridian".into(),
@@ -169,7 +191,10 @@ impl ReproducibleContextVariant {
     }
 
     pub(super) fn facts(self, evidence_chunk_id: &str) -> Vec<VerifiedGraphFact> {
-        if matches!(self, Self::TypographicNegation { .. }) {
+        if matches!(
+            self,
+            Self::TypographicNegation { .. } | Self::EmbeddedSurface { .. }
+        ) {
             return Vec::new();
         }
         let chunk_ids = match self {
@@ -224,6 +249,7 @@ impl ReproducibleContextVariant {
             Self::TypographicNegation { .. } => {
                 "It isn\u{2019}t true that Meridian supplies Compound X."
             }
+            Self::EmbeddedSurface { .. } => "Submeridian supplies Compound X.",
             Self::SupplyAndDistribute => {
                 "Meridian supplies Compound X, distributes Compound X, and manufactures Compound X."
             }

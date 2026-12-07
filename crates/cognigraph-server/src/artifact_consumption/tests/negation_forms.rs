@@ -72,7 +72,7 @@ fn deriver_version_three_names_grounding_revision_three() {
         grounding_revision_for_deriver("3").unwrap(),
         GroundingRevision::V3
     );
-    assert!(grounding_revision_for_deriver("4").is_err());
+    assert!(grounding_revision_for_deriver("5").is_err());
 
     // Version 3 with another version's semantics is not a pinned plan.
     let mut derivation = ArtifactConsumptionPlan::supported_v2_negation_forms()

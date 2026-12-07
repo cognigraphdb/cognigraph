@@ -77,6 +77,12 @@ impl ArtifactConsumptionPlan {
         Self::generation_2(CorpusGraphDerivationPlan::supported_v3())
     }
 
+    /// Generation 2 with deriver version 4, which also counts an entity
+    /// surface only at word boundaries.
+    pub fn supported_v2_word_bounded() -> Self {
+        Self::generation_2(CorpusGraphDerivationPlan::supported_v4())
+    }
+
     fn generation_2(derivation: CorpusGraphDerivationPlan) -> Self {
         let slot = |artifact_kind, artifact_format: &str, entrypoint: Option<&str>, mode| {
             ArtifactConsumptionSlotPlan {
@@ -162,6 +168,15 @@ impl ArtifactConsumptionPlan {
         )
     }
 
+    /// Generation 3 with preparer version 2 (line structure kept) and deriver
+    /// version 4 (word-bounded entity surfaces).
+    pub fn supported_v3_word_bounded() -> Self {
+        Self::generation_3(
+            RawCorpusPreparationPlan::supported_v2(),
+            CorpusGraphDerivationPlan::supported_v4(),
+        )
+    }
+
     fn generation_3(
         preparation: RawCorpusPreparationPlan,
         derivation: CorpusGraphDerivationPlan,
@@ -232,7 +247,8 @@ impl ArtifactConsumptionPlan {
             M22_CONSUMPTION_PLAN_SCHEMA_VERSION
                 if self == &Self::supported_v2()
                     || self == &Self::supported_v2_line_aware()
-                    || self == &Self::supported_v2_negation_forms() =>
+                    || self == &Self::supported_v2_negation_forms()
+                    || self == &Self::supported_v2_word_bounded() =>
             {
                 self.derivation
                     .as_deref()
@@ -242,7 +258,8 @@ impl ArtifactConsumptionPlan {
             M23_CONSUMPTION_PLAN_SCHEMA_VERSION
                 if self == &Self::supported_v3()
                     || self == &Self::supported_v3_line_aware()
-                    || self == &Self::supported_v3_negation_forms() =>
+                    || self == &Self::supported_v3_negation_forms()
+                    || self == &Self::supported_v3_word_bounded() =>
             {
                 self.derivation
                     .as_deref()

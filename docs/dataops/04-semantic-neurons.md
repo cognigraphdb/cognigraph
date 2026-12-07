@@ -65,7 +65,9 @@ Two opt-in precision tools for leakage-prone rules
 
 - **Sentence-scoped endpoint gate.** `"require_in_sentence": ["source"]`
   (or `["target"]`, or both) makes the rule ground only when the
-  affirmed trigger's SENTENCE also names that endpoint (name or alias).
+  affirmed trigger's SENTENCE also names that endpoint (name or alias)
+  as a whole word: a short alias such as `AC` does not count inside
+  "accountant", while `AC's`, `AC-led` and `(AC)` do.
   Use it on rules whose trigger phrasing could appear in text about a
   DIFFERENT company/entity — the measured cross-company leakage class.
   Do not gate everything: applied globally it costs real recall (also
@@ -74,9 +76,11 @@ Two opt-in precision tools for leakage-prone rules
   "{target} was acquired by {source}"]` expands against the endpoints'
   names and aliases at grounding time and matches only
   direction-faithful phrasings — the only fix for transaction-direction
-  traps, where both endpoints legitimately share every sentence. The
-  matched expansion is recorded verbatim (with its span), so provenance
-  is unchanged.
+  traps, where both endpoints legitimately share every sentence. A
+  placeholder at either end of the phrase must match a whole word, so
+  `{source} acquired {target}` does not fire on "Megacme acquired
+  Betamax". The matched expansion is recorded verbatim (with its span),
+  so provenance is unchanged.
 
 You do not have to find the risky rules by intuition — ask the **gate
 advisor** (deterministic, no API key, runs the real gate semantics
@@ -220,7 +224,7 @@ Grounding produces four collections:
 |---|---|---|
 | `entities` | document | global `_key` = sanitized name, `{name, entity_type, aliases}`; canonical name/type must agree across spaces |
 | `chunks` | document | `_key` = `<space>-<chunk-id>`, `{chunk_id, text, content_hash, space_id, construction_schema}` — text is NFC before grounding; content_hash is SHA-256 of the stored UTF-8 bytes |
-| `mentions` | edge | deterministic occurrence per `(space, chunk, entity)`, with `evidence_chunk_id` |
+| `mentions` | edge | deterministic occurrence per `(space, chunk, entity)` where the chunk names the entity (name or alias) as a whole word, with `evidence_chunk_id` |
 | `facts` | edge | deterministic occurrence per `(space, chunk, triple, trigger span)`, `{relation_type, space_id, evidence_chunk_id, trigger, trigger_start, trigger_end, construction_schema}` — the span is the UTF-8 byte range of the affirmed trigger in the chunk's stored NFC text |
 
 `facts` remains the canonical query/evaluation collection: consumers still
@@ -625,7 +629,9 @@ deterministic grounder from the exact signed candidate, and requires its sorted
 semantic facts to equal both original and replay derivation receipts. The
 immutable generation contains the complete entity/chunk/mention/fact
 occurrence projection and exact candidate-versus-baseline added, removed, and
-unchanged fact sets. A stale head or failed CAS/derivation check stores no
+unchanged fact sets. Its mention occurrences follow the pinned materializer,
+which still counts a name or alias found inside a longer word, so generations
+built earlier keep verifying; facts follow the receipt's deriver version. A stale head or failed CAS/derivation check stores no
 generation and changes no graph rows.
 
 Building is inert. Inspect its projection and impact, complete the public
