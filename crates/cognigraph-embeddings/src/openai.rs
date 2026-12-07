@@ -1,6 +1,6 @@
 //! OpenAI embeddings provider.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::EmbeddingProvider;
@@ -15,6 +15,7 @@ pub struct OpenAiProvider {
     model: String,
     retry: crate::RetryPolicy,
     timeout: std::time::Duration,
+    dimension: crate::vectors::Dimension,
 }
 
 impl OpenAiProvider {
@@ -32,6 +33,7 @@ impl OpenAiProvider {
             model: model.unwrap_or_else(|| "text-embedding-3-small".to_string()),
             retry: crate::RetryPolicy::default(),
             timeout,
+            dimension: crate::vectors::Dimension::new(None),
         })
     }
 
@@ -68,6 +70,8 @@ struct EmbeddingResponse {
 
 #[derive(Deserialize)]
 struct EmbeddingData {
+    #[serde(default)]
+    index: Option<usize>,
     embedding: Vec<f64>,
 }
 
@@ -85,6 +89,10 @@ struct ErrorDetail {
 impl EmbeddingProvider for OpenAiProvider {
     fn model_name(&self) -> &str {
         &self.model
+    }
+
+    fn dimension(&self) -> Option<usize> {
+        self.dimension.get()
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f64>>> {
@@ -139,19 +147,12 @@ impl EmbeddingProvider for OpenAiProvider {
         let parsed: EmbeddingResponse =
             serde_json::from_str(&body).context("Failed to parse OpenAI embeddings response")?;
 
-        // OpenAI returns embeddings sorted by index, but let's be safe
-        let mut embeddings: Vec<Vec<f64>> = parsed.data.into_iter().map(|d| d.embedding).collect();
-
-        if embeddings.len() != texts.len() {
-            bail!(
-                "OpenAI returned {} embeddings for {} inputs",
-                embeddings.len(),
-                texts.len()
-            );
-        }
-
-        // Ensure ordering matches input (they should already be in order)
-        embeddings.truncate(texts.len());
-        Ok(embeddings)
+        let items = parsed
+            .data
+            .into_iter()
+            .map(|d| (d.index, d.embedding))
+            .collect();
+        let embeddings = crate::vectors::place_by_index("OpenAI", items, texts.len())?;
+        self.dimension.check("OpenAI", embeddings, texts.len())
     }
 }

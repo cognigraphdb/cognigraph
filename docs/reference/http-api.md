@@ -68,8 +68,13 @@ Hybrid search also requires `rrf_k` greater than 0 and `bm25_weight`,
 checked before the query is embedded.
 
 When the embedding provider fails or answers with something unusable (an
-error status, a missing vector), the semantic, hybrid and graph-augmented
-routes and `/api/documents/embed` answer 502 with a fixed body:
+error status, a missing, empty or repeated vector, vectors of different
+lengths, or a length other than the provider's dimension), the semantic,
+hybrid and graph-augmented routes and `/api/documents/embed` answer 502 with
+a fixed body, and `/api/documents/embed` stores nothing. Vectors are matched
+to inputs by the `index` the provider returns, not by their order in the
+answer. A provider's dimension is the configured one, or the length of the
+first answer it accepted since the server started:
 
 ```json
 {

@@ -7,7 +7,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::EmbeddingProvider;
@@ -23,6 +23,7 @@ pub struct OAuthProvider {
     model: String,
     token_cache: Mutex<Option<CachedToken>>,
     retry: crate::RetryPolicy,
+    dimension: crate::vectors::Dimension,
 }
 
 struct CachedToken {
@@ -57,6 +58,7 @@ impl OAuthProvider {
             model: model.unwrap_or_else(|| "text-embedding-3-small".to_string()),
             token_cache: Mutex::new(None),
             retry: crate::RetryPolicy::default(),
+            dimension: crate::vectors::Dimension::new(None),
         })
     }
 
@@ -159,6 +161,8 @@ struct EmbeddingResponse {
 
 #[derive(Deserialize)]
 struct EmbeddingData {
+    #[serde(default)]
+    index: Option<usize>,
     embedding: Vec<f64>,
 }
 
@@ -220,17 +224,14 @@ impl EmbeddingProvider for OAuthProvider {
         let parsed: EmbeddingResponse =
             serde_json::from_str(&body).context("Failed to parse OAuth embedding response")?;
 
-        let embeddings: Vec<Vec<f64>> = parsed.data.into_iter().map(|d| d.embedding).collect();
-
-        if embeddings.len() != texts.len() {
-            bail!(
-                "OAuth embedding API returned {} embeddings for {} inputs",
-                embeddings.len(),
-                texts.len()
-            );
-        }
-
-        Ok(embeddings)
+        let items = parsed
+            .data
+            .into_iter()
+            .map(|d| (d.index, d.embedding))
+            .collect();
+        let embeddings = crate::vectors::place_by_index("OAuth embedding API", items, texts.len())?;
+        self.dimension
+            .check("OAuth embedding API", embeddings, texts.len())
     }
 }
 

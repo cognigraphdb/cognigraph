@@ -4,7 +4,7 @@
 //! `gemini-embedding-2` model by default. Docs:
 //! https://ai.google.dev/gemini-api/docs/models/gemini-embedding-2
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::EmbeddingProvider;
@@ -18,6 +18,7 @@ pub struct GeminiProvider {
     output_dimensionality: Option<usize>,
     retry: crate::RetryPolicy,
     timeout: std::time::Duration,
+    dimension: crate::vectors::Dimension,
 }
 
 impl GeminiProvider {
@@ -38,6 +39,7 @@ impl GeminiProvider {
             output_dimensionality,
             retry: crate::RetryPolicy::default(),
             timeout,
+            dimension: crate::vectors::Dimension::new(output_dimensionality),
         })
     }
 
@@ -113,7 +115,7 @@ impl EmbeddingProvider for GeminiProvider {
     }
 
     fn dimension(&self) -> Option<usize> {
-        self.output_dimensionality
+        self.dimension.get()
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f64>>> {
@@ -176,13 +178,6 @@ impl EmbeddingProvider for GeminiProvider {
             serde_json::from_str(&body).context("Failed to parse Gemini embeddings response")?;
         let embeddings: Vec<Vec<f64>> = parsed.embeddings.into_iter().map(|e| e.values).collect();
 
-        if embeddings.len() != texts.len() {
-            bail!(
-                "Gemini returned {} embeddings for {} inputs",
-                embeddings.len(),
-                texts.len()
-            );
-        }
-        Ok(embeddings)
+        self.dimension.check("Gemini", embeddings, texts.len())
     }
 }

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.224 - 2026-12-07
+
+- Data integrity: embedding vectors are matched to their inputs by the index the provider returns, so a provider answer in another order no longer stores one document's vector on another. An answer with an empty vector, vectors of different lengths or a length other than the provider's dimension now fails with 502 and nothing is stored.
+
 ## v2.7.223 - 2026-12-07
 
 - Data integrity: `cognigraph` commands now percent-encode every key, name and ID they put in a request path or query. A key containing `?`, `#`, `%`, `/` or a space, such as `report?v=2`, previously reached another document, index or user (`cognigraph doc delete notes 'report?v=2'` deleted `report`). Keys of `.`, `..` or nothing, which no URL can carry, are refused before anything is sent.
