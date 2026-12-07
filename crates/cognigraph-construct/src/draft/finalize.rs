@@ -137,17 +137,32 @@ pub(super) fn drop_administrative_relations(
 /// in `skips`, and a type disagreement between variants is reported the same way
 /// `merge_entities` reports a same-name one: the human resolves it before
 /// acceptance.
+///
+/// Only names equal up to case and whitespace collapse, and the dropped
+/// spelling stays a surface of the keeper as an alias. Different names that
+/// share a key (`C++` and `C#`, `Alpha-1` and `Alpha 1`, Greek-letter
+/// variants) are not one entity: the later one is dropped for review, with the
+/// rules that name it, rather than merged.
 pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Vec<String>) {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     let mut canonical: HashMap<String, usize> = HashMap::new();
     let mut kept: Vec<EntityDef> = Vec::new();
     let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut dropped: HashSet<String> = HashSet::new();
 
     for entity in std::mem::take(&mut space.entities) {
         let key = entity_key(&entity.name);
         if let Some(&index) = canonical.get(&key) {
             let keeper: &mut EntityDef = &mut kept[index];
+            if !same_entity_name(&keeper.name, &entity.name) {
+                skips.push(format!(
+                    "entity `{}` dropped — shares graph identity `{}` with the different name `{}` (review)",
+                    entity.name, key, keeper.name
+                ));
+                dropped.insert(entity.name);
+                continue;
+            }
             if keeper.entity_type == entity.entity_type {
                 skips.push(format!(
                     "entity `{}` merged into `{}` — same graph identity `{}`",
@@ -166,6 +181,9 @@ pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Ve
                 ));
             }
             let keeper_name = keeper.name.clone();
+            if entity.name != keeper.name && !keeper.aliases.contains(&entity.name) {
+                keeper.aliases.push(entity.name.clone());
+            }
             for alias in entity.aliases {
                 if !keeper.aliases.contains(&alias) {
                     keeper.aliases.push(alias);
@@ -178,6 +196,18 @@ pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Ve
         }
     }
     space.entities = kept;
+    if !dropped.is_empty() {
+        space.relation_rules.retain(|rule| {
+            let keep = !dropped.contains(&rule.source) && !dropped.contains(&rule.target);
+            if !keep {
+                skips.push(format!(
+                    "rule `{} --{}--> {}` dropped — it names an entity dropped for review",
+                    rule.source, rule.relation, rule.target
+                ));
+            }
+            keep
+        });
+    }
 
     if renamed.is_empty() {
         return;

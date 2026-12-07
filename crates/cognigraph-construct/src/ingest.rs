@@ -490,6 +490,20 @@ pub fn entity_key(name: &str) -> String {
     sanitize(name)
 }
 
+/// Whether two entity names are one identity: equal after Unicode lowercasing,
+/// trimming and collapsing whitespace runs. Names that share an
+/// [`entity_key`] but differ otherwise (`C++` and `C#`, `5%` and `$5`,
+/// `Alpha-1` and `Alpha 1`) are different entities.
+pub(crate) fn same_entity_name(left: &str, right: &str) -> bool {
+    let fold = |name: &str| {
+        name.split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    fold(left) == fold(right)
+}
+
 /// The `chunks` collection key for a space's chunk — the reverse lookup
 /// from a fact edge's `evidence_chunk_id` back to the stored chunk text
 /// (used by the evidence-augmented answer trace).

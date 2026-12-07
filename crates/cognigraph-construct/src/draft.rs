@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::advisor::{GateAdvisorReport, advise_gates, advise_gates_over};
 use crate::grounding::PreparedText;
-use crate::ingest::entity_key;
+use crate::ingest::{entity_key, same_entity_name};
 use crate::types::{Chunk, EntityDef, RelationRule, SpaceType};
 use cognigraph_embeddings::completion::CompletionProvider;
 
@@ -321,3 +321,7 @@ use prompts::*;
 #[cfg(test)]
 #[path = "draft_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "draft_identity_tests.rs"]
+mod identity_tests;

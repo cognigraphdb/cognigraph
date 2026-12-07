@@ -72,6 +72,10 @@ fn each_directed_gate_yields_exactly_one_refusal_with_its_code() {
             proposal("Acme", "OWNS", "acme", text, "c1"),
         ),
         (
+            DirectedGate::EntityKeyCollision,
+            proposal("C++", "OWNS", "C#", text, "c1"),
+        ),
+        (
             DirectedGate::EvidenceTooShort,
             proposal("Ann", "OWNS", "Acme", "owns Acme", "c1"),
         ),
@@ -110,6 +114,7 @@ fn gate_codes_are_stable_snake_case_identifiers() {
         DirectedGate::EmptyEndpoint,
         DirectedGate::UnusableEndpointIdentity,
         DirectedGate::SelfLoop,
+        DirectedGate::EntityKeyCollision,
         DirectedGate::EvidenceTooShort,
         DirectedGate::EvidenceNotVerbatim,
         DirectedGate::EvidenceTooLong,
