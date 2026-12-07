@@ -83,8 +83,9 @@ pub(super) fn fn_date_add(args: &[Value]) -> Value {
     }
     let delta = Duration::milliseconds((seconds * 1000.0).round() as i64);
     match base.checked_add(delta) {
-        Some(shifted) => json!(format_rfc3339(shifted)),
-        None => Value::Null,
+        // RFC 3339 has four-digit years only.
+        Some(shifted) if (0..=9999).contains(&shifted.year()) => json!(format_rfc3339(shifted)),
+        _ => Value::Null,
     }
 }
 

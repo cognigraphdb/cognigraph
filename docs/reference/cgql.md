@@ -446,7 +446,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `UPPER(s)` / `LOWER(s)` / `TRIM(s)` | 1 | string transforms; non-string → null |
 | `CONTAINS(s, needle)` | 2 | substring test → bool |
 | `STARTS_WITH(s, prefix)` | 2 | prefix test → bool |
-| `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; clamps at the end |
+| `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | non-number → null; ROUND is half-away-from-zero |
@@ -457,7 +457,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `UNIQUE(arr)` | 1 | dedupe under `==`, first occurrence kept, input order |
 | `SORTED(arr)` | 1 | ascending, in the SORT clause's order (without collation); non-array → null |
 | `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `==` (`1` and `1.0` are one value, also inside arrays and objects), first of each tie kept |
-| `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; out-of-range clamps |
+| `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; fractions truncate toward zero; out-of-range arguments, however large, clamp |
 | `FLATTEN(arr[, depth])` | 1–2 | depth defaults to 1 |
 | `INTERSECTION(a, b, ...)` | 2+ | values in EVERY argument, deduped, first-argument order; non-array → null |
 | `MINUS(a, b, ...)` | 2+ | values in the first and in none of the others, deduped |
@@ -477,7 +477,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component; accepts RFC 3339 or `YYYY-MM-DD` (four-digit year, two-digit month and day, years 0000–9999); bad input → null |
 | `DATE_TIMESTAMP(s)` | 1 | unix epoch milliseconds |
 | `DATE_DIFF(from, to, unit)` | 3 | signed, fractional; unit: "days", "hours", "minutes", "seconds" |
-| `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds. A result after 9999-12-31 → null |
+| `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds. A fractional amount is kept to the millisecond; an amount or result outside the supported range (years 0000–9999) → null |
 
 Arithmetic producing non-finite numbers (for example division by zero)
 yields `null`.

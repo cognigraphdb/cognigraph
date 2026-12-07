@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.202 - 2026-12-07
+
+- CGQL: `SUBSTRING` and `SLICE` clamp a very large start or length at the end instead of failing with a 500 (`SUBSTRING`) or returning an empty array (`SLICE`), whether the value is a literal or a bind variable. `DATE_ADD` returns null for a result before year 0000 instead of a negative year.
+
 ## v2.7.201 - 2026-12-07
 
 - CGQL: `VECTOR_SEARCH` no longer uses `LIMIT` as the number of nearest documents it reads when a `FILTER`, `SORT`, `COLLECT` or another `FOR` comes before the `LIMIT`; it reads the 100 nearest (or more when the `LIMIT` asks for more), so such queries no longer filter, sort or group only the first `LIMIT` hits. The in-memory engine reads the same documents, and EXPLAIN shows the number as `top_k`.

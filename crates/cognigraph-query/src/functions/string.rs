@@ -49,7 +49,7 @@ pub(super) fn fn_substring(args: &[Value]) -> Value {
             if len < 0.0 {
                 return Value::Null;
             }
-            (start + len as usize).min(chars.len())
+            start.saturating_add(len as usize).min(chars.len())
         }
         None => chars.len(),
     };

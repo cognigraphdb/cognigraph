@@ -207,7 +207,7 @@ pub(super) fn fn_slice(args: &[Value]) -> Value {
                 // Negative length: stop that many before the end.
                 clamp_index(count, len).max(start)
             } else {
-                (start + count as usize).min(len)
+                start.saturating_add(count as usize).min(len)
             }
         }
     };
