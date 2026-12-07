@@ -421,46 +421,79 @@ pub struct DegradedPathway {
     pub dead_triggers: Vec<String>,
 }
 
-/// B7 detection: pathways whose triggers no longer affirm in ANY chunk.
+/// B7 detection: pathways that no longer ground their fact in ANY chunk.
 /// Checked per source — a base rule and a neuron on the same triple
 /// degrade independently (each is its own path to the fact).
+///
+/// A pathway is grounded alone, through the same plan as ingest: templated
+/// triggers expand against the endpoints' surfaces (accepted aliases
+/// included), and the rule's sentence gate applies, inherited by the hints
+/// that extend it. Blockers are not applied: a vetoed occurrence is a
+/// deliberate suppression, not a lost trigger.
 pub fn degradation_report(
     space: &SpaceType,
     neurons: &[Neuron],
     chunks: &[Chunk],
 ) -> Vec<DegradedPathway> {
-    // Each chunk is folded and negation-indexed once, for every phrase.
+    let config = effective_config(space, neurons);
+    // Each chunk is folded and negation-indexed once, for every pathway.
     let prepared: Vec<PreparedText> = chunks.iter().map(|c| PreparedText::new(&c.text)).collect();
-    let fires = |phrase: &str| prepared.iter().any(|chunk| chunk.affirms(phrase));
+    let mut alone = SpaceType {
+        relation_rules: Vec::new(),
+        ..config.clone()
+    };
+    let mut grounds = |rule: &RelationRule, triggers: &[String]| {
+        alone.relation_rules = vec![RelationRule {
+            when_any: triggers.to_vec(),
+            trigger_provenance: Default::default(),
+            ..rule.clone()
+        }];
+        let plan = GroundingPlan::new(GroundingRevision::default(), &alone, &[]);
+        chunks
+            .iter()
+            .zip(&prepared)
+            .any(|(chunk, text)| !plan.ground(&chunk.id, text).is_empty())
+    };
     let mut degraded = Vec::new();
     for (index, rule) in space.relation_rules.iter().enumerate() {
-        if !rule.when_any.is_empty() && !rule.when_any.iter().any(|p| fires(p)) {
+        // The effective rule at the same index carries the same gate.
+        if !rule.when_any.is_empty() && !grounds(&config.relation_rules[index], &rule.when_any) {
             degraded.push(DegradedPathway {
                 id: format!("rule:{index}"),
                 kind: PathwayKind::BaseRule,
-                fact: Fact {
-                    source: rule.source.clone(),
-                    relation: rule.relation.clone(),
-                    target: rule.target.clone(),
-                },
+                fact: triple_of(rule),
                 dead_triggers: rule.when_any.clone(),
             });
         }
     }
     for neuron in neurons {
-        if neuron.status == NeuronStatus::Accepted
-            && neuron.kind == NeuronKind::RelationHint
-            && !neuron.triggers.is_empty()
-            && !neuron.triggers.iter().any(|p| fires(p))
+        if neuron.status != NeuronStatus::Accepted
+            || neuron.kind != NeuronKind::RelationHint
+            || neuron.triggers.is_empty()
         {
+            continue;
+        }
+        let fact = neuron_fact(neuron);
+        // An accepted hint extends the first rule on its triple, or creates
+        // one: either way the effective config has it.
+        let rule = config
+            .relation_rules
+            .iter()
+            .find(|rule| triple_of(rule) == fact)
+            .cloned()
+            .unwrap_or_else(|| RelationRule {
+                source: fact.source.clone(),
+                relation: fact.relation.clone(),
+                target: fact.target.clone(),
+                when_any: Vec::new(),
+                require_in_sentence: Vec::new(),
+                trigger_provenance: Default::default(),
+            });
+        if !grounds(&rule, &neuron.triggers) {
             degraded.push(DegradedPathway {
                 id: neuron.id.clone(),
                 kind: PathwayKind::Neuron,
-                fact: Fact {
-                    source: neuron.source.clone(),
-                    relation: neuron.relation.clone(),
-                    target: neuron.target.clone(),
-                },
+                fact,
                 dead_triggers: neuron.triggers.clone(),
             });
         }
@@ -482,3 +515,7 @@ fn count_corpus_pass() {
 #[cfg(test)]
 #[path = "report_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "degradation_tests.rs"]
+mod degradation_tests;
