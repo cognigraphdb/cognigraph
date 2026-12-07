@@ -62,7 +62,7 @@ pub fn issue(user: &User, epoch: u64, secret: &str, ttl_secs: u64) -> String {
         role: user.role,
         tenant: user.tenant.clone(),
         iat: now,
-        exp: now + ttl_secs,
+        exp: now.saturating_add(ttl_secs),
         epoch,
     };
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).expect("claims serialize"));

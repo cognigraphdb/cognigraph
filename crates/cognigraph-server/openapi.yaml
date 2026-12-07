@@ -3899,10 +3899,10 @@ paths:
               required: [current_password, new_password]
               properties:
                 current_password: { type: string }
-                new_password: { type: string, description: Must not be empty or blank }
+                new_password: { type: string, description: At least 8 characters }
       responses:
         '200': { description: 'Changed; body is {"status":"changed","sessions_revoked":true}' }
-        '400': { description: Empty new password }
+        '400': { description: New password shorter than 8 characters }
         '401': { description: Missing identity or wrong current password }
         '403': { description: The password is owned by a configuration variable }
   /api/auth/sessions:
@@ -4504,10 +4504,11 @@ paths:
               additionalProperties: false
               required: [username, password]
               properties:
-                username: { type: string }
-                password: { type: string, format: password, writeOnly: true }
+                username: { type: string, description: Not blank; no control characters }
+                password: { type: string, format: password, writeOnly: true, description: At least 8 characters }
       responses:
         '200': { description: First tenant-local Admin user }
+        '400': { description: Blank username or password shorter than 8 characters }
         '403': { description: "Tenant is unknown or suspended, or caller is not HostAdmin" }
         '409': { description: Tenant already has an Admin or username exists }
   /api/users:
@@ -4521,12 +4522,13 @@ paths:
               type: object
               required: [username, password, role]
               properties:
-                username: { type: string }
-                password: { type: string }
+                username: { type: string, description: Not blank; no control characters }
+                password: { type: string, description: At least 8 characters }
                 role: { type: string, enum: [admin, editor, viewer, script-runner, policy-author, policy-approver, promoter, artifact-attestor] }
                 tenant: { type: string, description: Must match the caller's tenant; tenant-local admins cannot create host-admin identities. }
       responses:
         '200': { description: Created user }
+        '400': { description: Blank username or password shorter than 8 characters }
     get:
       summary: List users (admin)
       responses:
@@ -4538,6 +4540,7 @@ paths:
         - { name: key, in: path, required: true, schema: { type: string } }
       responses:
         '200': { description: Deleted }
+        '409': { description: The user is the tenant's last Admin }
   /api/users/{key}/password:
     post:
       summary: Reset a same-tenant user's password (admin)
@@ -4554,10 +4557,10 @@ paths:
               type: object
               required: [password]
               properties:
-                password: { type: string, description: Must not be empty or blank }
+                password: { type: string, description: At least 8 characters }
       responses:
         '200': { description: 'Changed; body is {"status":"changed","sessions_revoked":true}' }
-        '400': { description: Empty password }
+        '400': { description: Password shorter than 8 characters }
         '403': { description: 'Not an Admin, or the password is owned by a configuration variable' }
         '404': { description: No such user in the caller's tenant }
   /api/users/{key}/sessions:
@@ -4574,11 +4577,12 @@ paths:
       summary: >-
         Issue an API token for a user (admin); the secret is returned once.
         Optional expires_in_secs overrides COGNIGRAPH_TOKEN_TTL_SECS
-        (0 = non-expiring).
+        (0 = non-expiring; at most 3153600000, 100 years).
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       responses:
         '200': { description: Token (store it — only the hash is kept) }
+        '400': { description: expires_in_secs above 3153600000 }
     get:
       summary: List a user's tokens (admin)
       parameters:

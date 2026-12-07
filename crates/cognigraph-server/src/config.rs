@@ -277,8 +277,8 @@ impl Config {
             host_admin_password: s.text("COGNIGRAPH_HOST_ADMIN_PASSWORD"),
             jwt_secret: s.text("COGNIGRAPH_JWT_SECRET"),
             // A session that lasts zero seconds is expired when it is issued.
-            jwt_ttl_secs: s.whole("COGNIGRAPH_JWT_TTL_SECS", 3600, 1),
-            token_ttl_secs: s.whole("COGNIGRAPH_TOKEN_TTL_SECS", 0, 0),
+            jwt_ttl_secs: lifetime(&mut s, "COGNIGRAPH_JWT_TTL_SECS", 3600, 1),
+            token_ttl_secs: lifetime(&mut s, "COGNIGRAPH_TOKEN_TTL_SECS", 0, 0),
             governance_root_public_key: s.text("COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY"),
             #[cfg(feature = "enterprise")]
             allow_legacy_promotion_import: s
@@ -438,6 +438,23 @@ fn validate_artifact_config(
     }
 }
 
+/// A session or token lifetime: a whole number of at least `min` and at
+/// most `MAX_TOKEN_TTL_SECS`, so an expiry cannot overflow.
+fn lifetime(s: &mut Settings, name: &str, default: u64, min: u64) -> u64 {
+    let value = s.whole(name, default, min);
+    if value > cognigraph_auth::MAX_TOKEN_TTL_SECS {
+        s.reject(
+            name,
+            format!(
+                "must be at most {} (100 years), got {value}",
+                cognigraph_auth::MAX_TOKEN_TTL_SECS
+            ),
+        );
+        return default;
+    }
+    value
+}
+
 fn validate_bootstrap_access(
     auth_enabled: bool,
     bootstrap_password_configured: bool,
@@ -575,3 +592,7 @@ mod embedding_timeout_tests;
 #[cfg(test)]
 #[path = "config_login_failure_limit_tests.rs"]
 mod login_failure_limit_tests;
+
+#[cfg(test)]
+#[path = "config_token_ttl_tests.rs"]
+mod token_ttl_tests;

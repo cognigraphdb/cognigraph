@@ -38,6 +38,7 @@ async fn bootstrap_admin(
 ) -> Result<Json<Value>, AppError> {
     let _guard = state.tenant_lifecycle_lock.lock().await;
     require_isolated_tenant_storage(&state, &name)?;
+    cognigraph_auth::check_new_password(&req.password)?;
     let user = provider(&state)?
         .bootstrap_tenant_admin(&name, &req.username, &req.password)
         .await?;

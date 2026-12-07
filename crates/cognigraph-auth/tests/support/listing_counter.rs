@@ -1,8 +1,12 @@
 //! A Native store that counts whole-collection listings, so a test can tell
-//! a lookup that reads one record through an index from one that scans.
+//! a lookup that reads one record through an index from one that scans. It
+//! can also hold listings of one collection until a number of callers have
+//! arrived (or a timeout passes), so a test can make two operations read the
+//! same state before either writes.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use cognigraph_core::types::*;
@@ -13,6 +17,14 @@ use serde_json::Value;
 pub struct ListingCounter {
     inner: NativeBackend,
     listings: Mutex<HashMap<String, usize>>,
+    rendezvous: Mutex<Option<Rendezvous>>,
+}
+
+struct Rendezvous {
+    collection: String,
+    parties: usize,
+    arrived: usize,
+    timeout: Duration,
 }
 
 impl ListingCounter {
@@ -20,6 +32,45 @@ impl ListingCounter {
         Self {
             inner: NativeBackend::new(),
             listings: Mutex::new(HashMap::new()),
+            rendezvous: Mutex::new(None),
+        }
+    }
+
+    /// Hold each listing of `collection`, after it has read, until
+    /// `parties` listings have read, or `timeout` has passed for the one
+    /// waiting.
+    pub fn rendezvous(&self, collection: &str, parties: usize, timeout: Duration) {
+        *self.rendezvous.lock().unwrap() = Some(Rendezvous {
+            collection: collection.to_owned(),
+            parties,
+            arrived: 0,
+            timeout,
+        });
+    }
+
+    async fn arrive(&self, collection: &str) {
+        let timeout = {
+            let mut guard = self.rendezvous.lock().unwrap();
+            match guard.as_mut() {
+                Some(meeting) if meeting.collection == collection => {
+                    meeting.arrived += 1;
+                    meeting.timeout
+                }
+                _ => return,
+            }
+        };
+        let started = Instant::now();
+        while started.elapsed() < timeout {
+            let met = self
+                .rendezvous
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_none_or(|meeting| meeting.arrived >= meeting.parties);
+            if met {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -69,7 +120,10 @@ impl GraphBackend for ListingCounter {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         self.count(collection);
-        self.inner.list_documents(collection, limit, offset).await
+        // Read first, then wait: every caller that meets holds the same state.
+        let listed = self.inner.list_documents(collection, limit, offset).await;
+        self.arrive(collection).await;
+        listed
     }
     async fn list_documents_projected(
         &self,

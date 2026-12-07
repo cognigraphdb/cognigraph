@@ -57,6 +57,7 @@ async fn change_password(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let user = verified(&state, user)?;
     let auth = state.auth.as_deref().expect("checked by verified");
+    cognigraph_auth::check_new_password(&req.new_password)?;
     let _lifecycle = state.tenant_lifecycle_lock.lock().await;
     auth.change_own_password(&user.key, &req.current_password, &req.new_password)
         .await?;

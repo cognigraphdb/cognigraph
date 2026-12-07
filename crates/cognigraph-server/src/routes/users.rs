@@ -133,6 +133,7 @@ async fn create_user(
             "users can only be created in the authenticated Admin's tenant".into(),
         )));
     }
+    cognigraph_auth::check_new_password(&req.password)?;
     let created = require_auth(&state)?
         .create_user_in(&req.username, &req.password, req.role, &actor.tenant)
         .await?;
@@ -185,6 +186,7 @@ async fn reset_password(
     let (actor, _lifecycle) = require_live_admin(&state, user).await?;
     let auth = require_auth(&state)?;
     require_tenant_user(auth, &actor, &key).await?;
+    cognigraph_auth::check_new_password(&req.password)?;
     auth.reset_password(&key, &req.password).await?;
     Ok(Json(
         serde_json::json!({ "status": "changed", "sessions_revoked": true }),
@@ -279,6 +281,10 @@ async fn revoke_token(
     let revoked = auth.revoke_token(&token_key).await?;
     Ok(Json(serde_json::json!({ "revoked": revoked })))
 }
+
+#[cfg(test)]
+#[path = "users_bounds_tests.rs"]
+mod bounds_tests;
 
 #[cfg(test)]
 mod tests {
@@ -476,6 +482,10 @@ mod tests {
         let (state, auth) = state().await;
         let stale = auth
             .create_user_in("admin", "password", Role::Admin, "acme")
+            .await
+            .unwrap();
+        // The tenant keeps an Admin when this one is deleted.
+        auth.create_user_in("keeper", "password", Role::Admin, "acme")
             .await
             .unwrap();
         assert!(

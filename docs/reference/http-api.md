@@ -589,7 +589,7 @@ trust boundary.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access. When the password opens accounts of that name in more than one tenant and no `tenant` is sent, 401 with code `tenant_required` |
-| POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password`); ends the caller's sessions, keeps API tokens |
+| POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password` of at least 8 characters); ends the caller's sessions, keeps API tokens |
 | GET | `/api/auth/session` | The verified caller, granted scopes and server edition; any valid identity, no data or tenant-admin scope needed; `Cache-Control: no-store`. With authentication disabled `user` is `null` and `scopes` empty |
 | DELETE | `/api/auth/sessions` | End every session issued to the caller so far; API tokens are not affected |
 
@@ -598,12 +598,12 @@ trust boundary.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/users` | Create a same-tenant user (`admin`, `editor`, `viewer`, `script-runner`, `policy-author`, `policy-approver`, `promoter`, or `artifact-attestor`); tenant Admin cannot create `host-admin` |
+| POST | `/api/users` | Create a same-tenant user (`admin`, `editor`, `viewer`, `script-runner`, `policy-author`, `policy-approver`, `promoter`, or `artifact-attestor`); tenant Admin cannot create `host-admin`. The username must not be blank or contain control characters, and the password needs at least 8 characters |
 | GET | `/api/users` | List same-tenant users; host-level identities remain hidden |
-| DELETE | `/api/users/{key}` | Delete a same-tenant user (revokes their tokens) |
-| POST | `/api/users/{key}/password` | Reset a same-tenant user's password (`password`); ends the user's sessions, keeps API tokens |
+| DELETE | `/api/users/{key}` | Delete a same-tenant user (revokes their tokens); the tenant's last Admin is refused with 409 |
+| POST | `/api/users/{key}/password` | Reset a same-tenant user's password (`password`, at least 8 characters); ends the user's sessions, keeps API tokens |
 | DELETE | `/api/users/{key}/sessions` | End every session issued to a same-tenant user so far |
-| POST | `/api/users/{key}/tokens` | Create API token (plaintext returned once) |
+| POST | `/api/users/{key}/tokens` | Create API token (plaintext returned once); `expires_in_secs` is at most 3,153,600,000 (100 years), 0 never expires |
 | GET | `/api/users/{key}/tokens` | List tokens (names only, never hashes) |
 | DELETE | `/api/users/{key}/tokens/{token_key}` | Revoke token |
 | POST | `/api/users/{key}/tokens/{token_key}/rotate` | Rotate token in place and invalidate the old secret |
@@ -615,7 +615,7 @@ trust boundary.
 |---|---|---|
 | GET | `/api/tenants` | List tenant records and store-open state |
 | POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
-| POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin |
+| POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin; the password needs at least 8 characters |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
 | DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion whose running job step does not end within `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` answers 409, and one that fails stays suspended; either is finished by the next DELETE or the next start. The default tenant cannot be deleted |
 
