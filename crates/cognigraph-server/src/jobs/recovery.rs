@@ -110,6 +110,7 @@ impl JobManager {
         }
         if resume {
             self.paused_tenants.lock().recover().remove(&tenant);
+            self.import_fences.lock().recover().remove(&tenant);
         }
         // Recovered: a fence set by an earlier failed recovery is lifted
         // before the ready jobs are queued.

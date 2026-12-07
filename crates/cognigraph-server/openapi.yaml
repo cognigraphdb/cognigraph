@@ -6097,7 +6097,7 @@ paths:
     get:
       summary: Tenant-local durable queue, admission, scheduler, retention, and catalog status (Admin)
       responses:
-        '200': { description: '{tenant, tenant_incarnation, paused, shutting_down, queue, stranded_jobs, limits, catalog}; stranded_jobs counts jobs this process could not move out of Running or CancelRequested because the store refused the write' }
+        '200': { description: '{tenant, tenant_incarnation, paused, pause_reason, shutting_down, queue, stranded_jobs, limits, catalog}; pause_reason is null when the tenant is not paused and otherwise names each cause (a suspension or running import, failed job recovery, a failed snapshot import while its promotion authority was degraded); stranded_jobs counts jobs this process could not move out of Running or CancelRequested because the store refused the write' }
   /api/admin/jobs/recover:
     post:
       summary: Finish jobs left Running or CancelRequested with no worker (Admin)

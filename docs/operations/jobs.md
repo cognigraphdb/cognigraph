@@ -312,7 +312,13 @@ tenant-scoped event history for detailed diagnosis.
 Hot snapshot import atomically fences an idle target tenant; it rejects a
 target with nonterminal jobs without interrupting or stranding them, and also
 rejects malformed/nonterminal live or archive records. Complete or cancel
-active work first. Tenant suspension checkpoints active work and parks queued
+active work first. When an import is refused or fails, the fence is lifted
+again unless the importing tenant's own promotion authority is degraded (the
+health of other tenants plays no part). Then the tenant keeps a job fence of
+its own: `GET /api/admin/jobs/status` reports `paused: true` with a
+`pause_reason` naming the import error and the degraded authority, and a
+successful `POST /api/admin/promotions/recover` lifts it. A later successful
+import or a suspend and activate cycle lifts it too. Tenant suspension checkpoints active work and parks queued
 work; activation reconciles and reschedules it. Tenant deletion suspends and
 drains the worker before quarantining the entire tenant store.
 

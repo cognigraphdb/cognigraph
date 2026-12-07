@@ -348,6 +348,8 @@ pub(crate) async fn recover(
     // failure cannot leave cached reads ahead of durable graph state.
     state.invalidate_search_results().await;
     let repaired = recovery?;
+    // Healthy again: a job fence left by a failed snapshot import is lifted.
+    state.jobs.lift_import_fence(&tenant);
     Ok(Json(json!({
         "tenant": tenant,
         "tenant_incarnation": incarnation,
