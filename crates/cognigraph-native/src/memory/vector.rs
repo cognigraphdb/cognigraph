@@ -5,7 +5,7 @@ use cognigraph_core::scoring::{embedding_in_range, score_descending};
 use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
 use serde_json::Value;
 
-use crate::sidecar::{SidecarEntry, VectorSidecar, sidecar_path};
+use crate::sidecar::{SidecarEntry, VectorSidecar, partition, sidecar_path};
 
 use super::helpers::{collection, cosine_from_values};
 use super::{NativeBackend, VectorMode};
@@ -83,7 +83,7 @@ impl NativeBackend {
                             })
                         })
                         .collect();
-                    let dim = entries.first().map(|entry| entry.vector.len()).unwrap_or(0);
+                    let (dim, entries, extras) = partition(entries);
                     let path = sidecar_path(db_path, store.database_id(), collection_name);
                     let revision = state.published.revision.ok_or_else(|| {
                         CogniGraphError::BackendError("no published store revision".into())
@@ -99,7 +99,8 @@ impl NativeBackend {
                                 self.sidecar_rebuilds.fetch_add(1, AtomicOrdering::Relaxed);
                                 VectorSidecar::build(&path, generation, revision, dim, entries)?
                             }
-                        };
+                        }
+                        .with_extras(extras);
                     let sidecar = std::sync::Arc::new(sidecar);
                     #[cfg(test)]
                     self.pause_paged_test(super::paged_tests::PausePoint::SidecarPublication);

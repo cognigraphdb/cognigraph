@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.193 - 2026-12-07
+
+- Vector search: in sidecar mode a collection may hold embeddings of several lengths, or empty ones, as in embedded mode: a query finds the rows of its own length instead of every search of the collection failing after a restart; empty embeddings are never searchable.
+
 ## v2.7.192 - 2026-12-07
 
 - Data integrity: in paged mode, a collection created by an atomic batch is a document collection at once, as in the other modes: an edge write into it is refused instead of turning it into an edge collection.

@@ -213,7 +213,13 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    embedding whose scale or norm overflows or underflows a 32-bit float,
    or that has a non-finite component, is left out of the sidecar and of
    the embedded quantized index alike; the document itself stays in redb.
-   Query vectors outside the same range are refused.
+   Query vectors outside the same range are refused. A collection may hold
+   embeddings of several lengths (a model change, for instance): the file
+   holds the most common length, and the rows of other lengths are
+   quantized the same way and held in memory until the next rebuild. A
+   query finds the rows of its own length in every vector mode; a length
+   that no row has is refused naming the stored lengths. An empty
+   embedding is never searchable.
 4. **Full-text (tantivy)** — delivered: persistent index directories
    stamped with their collection's revision, beside the redb file,
    warm-started on reopen.

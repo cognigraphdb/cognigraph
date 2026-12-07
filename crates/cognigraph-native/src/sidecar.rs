@@ -5,6 +5,11 @@
 //! `f32 scale | f32 norm | i8[dim]`. Slot order is the collection's key
 //! order; a matching commit revision guarantees the in-memory key list
 //! reproduces it, so keys are never stored in the file.
+//!
+//! The file holds the vectors of the collection's most common length. Rows
+//! of any other length are quantized the same way and held in memory, so a
+//! query finds the rows of its own length, as in embedded mode. Empty
+//! embeddings are not searchable.
 
 use std::collections::HashMap;
 use std::fs;
@@ -44,6 +49,9 @@ pub(crate) struct VectorSidecar {
     /// the vector file. Interning costs four bytes per slot plus model names.
     model_slots: Vec<u32>,
     models: HashMap<String, u32>,
+    /// Rows built from the same revision whose length differs from `dim`;
+    /// a delta entry for the same key shadows them like a base slot.
+    extras: Vec<(String, DeltaSlot)>,
     /// Incremental writes since the base file was built: `Some` = new or
     /// changed vector (shadows the base slot for that key), `None` = the
     /// key is no longer searchable (deleted, or embedding removed).
@@ -65,6 +73,43 @@ pub(crate) struct SidecarEntry {
 
 fn slot_len(dim: usize) -> usize {
     8 + dim
+}
+
+/// The scale, norm and int8 values of one vector, as a base slot stores them.
+fn quantize(vector: &[f64], model: Option<&str>) -> DeltaSlot {
+    let max_abs = vector.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let scale = if max_abs == 0.0 { 1.0 } else { max_abs / 127.0 };
+    DeltaSlot {
+        model: model.map(str::to_owned),
+        scale,
+        norm: vector.iter().map(|v| v * v).sum::<f64>().sqrt(),
+        values: vector
+            .iter()
+            .map(|v| (v / scale).round().clamp(-127.0, 127.0) as i8)
+            .collect(),
+    }
+}
+
+/// Split non-empty vectors into those of the most common length (the
+/// longer on a tie), which go to the file, and the rest. Returns that
+/// length, 0 when there are none.
+pub(crate) fn partition(
+    entries: Vec<SidecarEntry>,
+) -> (usize, Vec<SidecarEntry>, Vec<SidecarEntry>) {
+    let mut counts: HashMap<usize, usize> = HashMap::new();
+    for entry in &entries {
+        *counts.entry(entry.vector.len()).or_default() += 1;
+    }
+    counts.remove(&0);
+    let dim = counts
+        .into_iter()
+        .max_by_key(|&(len, count)| (count, len))
+        .map_or(0, |(len, _)| len);
+    let (base, extras) = entries
+        .into_iter()
+        .filter(|entry| !entry.vector.is_empty())
+        .partition(|entry| entry.vector.len() == dim);
+    (dim, base, extras)
 }
 
 impl VectorSidecar {
@@ -148,8 +193,21 @@ impl VectorSidecar {
             keys,
             model_slots,
             models,
+            extras: Vec::new(),
             delta: RwLock::new(HashMap::new()),
         })
+    }
+
+    /// Hold `extras`, the rows of the same revision that the file does not.
+    pub(crate) fn with_extras(mut self, extras: Vec<SidecarEntry>) -> Self {
+        self.extras = extras
+            .into_iter()
+            .map(|entry| {
+                let slot = quantize(&entry.vector, entry.model.as_deref());
+                (entry.key, slot)
+            })
+            .collect();
+        self
     }
 
     /// Try to reuse an on-disk file if its stamp matches the live data.
@@ -183,29 +241,10 @@ impl VectorSidecar {
         model: Option<&str>,
         new_generation: u32,
     ) -> Result<()> {
-        let slot = match vector {
-            Some(vector) => {
-                if self.dim != 0 && vector.len() != self.dim {
-                    return Err(CogniGraphError::ValidationError(format!(
-                        "sidecar mode requires a fixed embedding dimension ({}); got {}",
-                        self.dim,
-                        vector.len()
-                    )));
-                }
-                let max_abs = vector.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-                let scale = if max_abs == 0.0 { 1.0 } else { max_abs / 127.0 };
-                Some(DeltaSlot {
-                    model: model.map(str::to_owned),
-                    scale,
-                    norm: vector.iter().map(|v| v * v).sum::<f64>().sqrt(),
-                    values: vector
-                        .iter()
-                        .map(|v| (v / scale).round().clamp(-127.0, 127.0) as i8)
-                        .collect(),
-                })
-            }
-            None => None,
-        };
+        // Any length is kept; an empty vector is not searchable.
+        let slot = vector
+            .filter(|vector| !vector.is_empty())
+            .map(|vector| quantize(vector, model));
         self.delta
             .write()
             .map_err(|_| sidecar_err("delta lock poisoned"))?
@@ -226,6 +265,7 @@ impl VectorSidecar {
         if !self.keys.is_empty() {
             dimensions.push(self.dim);
         }
+        dimensions.extend(self.extras.iter().map(|(_, slot)| slot.values.len()));
         if let Ok(delta) = self.delta.read() {
             dimensions.extend(delta.values().flatten().map(|slot| slot.values.len()));
         }
@@ -240,9 +280,6 @@ impl VectorSidecar {
         take: usize,
         model: Option<&str>,
     ) -> Vec<(f64, String)> {
-        if self.dim != 0 && query.len() != self.dim {
-            return Vec::new();
-        }
         let query_norm = query.iter().map(|v| v * v).sum::<f64>().sqrt();
         if query_norm == 0.0 {
             return Vec::new();
@@ -251,12 +288,16 @@ impl VectorSidecar {
             Ok(delta) => delta,
             Err(_) => return Vec::new(),
         };
-        // Keys are copied for the kept base candidates only.
-        let mut candidates: Vec<(f64, String)> = self
-            .scan_base(query, query_norm, &delta, model, take)
-            .into_iter()
-            .map(|(score, slot)| (score, self.keys[slot].clone()))
-            .collect();
+        // Keys are copied for the kept base candidates only. The file holds
+        // one length; a query of another searches only the rows in memory.
+        let mut candidates: Vec<(f64, String)> = if query.len() == self.dim {
+            self.scan_base(query, query_norm, &delta, model, take)
+                .into_iter()
+                .map(|(score, slot)| (score, self.keys[slot].clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Delta entries (small) scanned serially. The best `take` of base
         // and delta together are among the base's best `take` and the delta.
         let max_abs = query.iter().fold(0.0f64, |m, v| m.max(v.abs()));
@@ -265,8 +306,15 @@ impl VectorSidecar {
             .iter()
             .map(|v| (v / q_scale).round().clamp(-127.0, 127.0) as i8)
             .collect();
-        for (key, slot) in delta.iter() {
-            let Some(slot) = slot else { continue };
+        let extras = self
+            .extras
+            .iter()
+            .filter(|(key, _)| !delta.contains_key(key))
+            .map(|(key, slot)| (key, slot));
+        let written = delta
+            .iter()
+            .filter_map(|(key, slot)| slot.as_ref().map(|slot| (key, slot)));
+        for (key, slot) in extras.chain(written) {
             if model.is_some_and(|model| slot.model.as_deref() != Some(model)) {
                 continue;
             }
@@ -373,3 +421,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "sidecar_partition_tests.rs"]
+mod partition_tests;
