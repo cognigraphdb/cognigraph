@@ -8,6 +8,8 @@ pub mod construct;
 #[cfg(test)]
 mod document_lookup_tests;
 pub mod documents;
+#[cfg(test)]
+mod float_roundtrip_tests;
 #[cfg(feature = "enterprise")]
 pub mod governance;
 pub mod graph;

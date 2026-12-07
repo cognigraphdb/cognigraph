@@ -161,3 +161,36 @@ fn a_process_killed_mid_import_never_exposes_a_store() {
         "the importer never deletes another run's staging"
     );
 }
+
+#[test]
+fn imported_doubles_keep_every_digit() {
+    let doubles = include_str!("../../../fixtures/doubles.json").trim();
+    let temp = tempfile::tempdir().unwrap();
+    let dump = temp.path().join("doubles");
+    std::fs::create_dir(&dump).unwrap();
+    std::fs::write(dump.join("dump.json"), r#"{"database":"doubles"}"#).unwrap();
+    std::fs::write(
+        dump.join("m_33333333333333333333333333333333.structure.json"),
+        r#"{"parameters":{"name":"m","type":2},"indexes":[]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dump.join("m_33333333333333333333333333333333.data.json"),
+        format!("{{\"_key\":\"f\",\"values\":{doubles}}}\n"),
+    )
+    .unwrap();
+    let output = temp.path().join("store.redb");
+    let imported = import(&dump, &output, &[]);
+    assert_eq!(
+        imported.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let stored = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        use cognigraph_core::GraphBackend;
+        let backend = cognigraph_native::NativeBackend::open(&output).unwrap();
+        backend.get_document("m", "f").await.unwrap().unwrap()
+    });
+    assert_eq!(serde_json::to_string(&stored["values"]).unwrap(), doubles);
+}
