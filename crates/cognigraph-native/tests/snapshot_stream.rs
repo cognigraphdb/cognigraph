@@ -72,7 +72,7 @@ fn source() -> Value {
             "l1": {"_key": "l1", "_id": "links/l1", "_from": "notes/n001", "_to": "notes/n002"}
         }},
         "empty": {"type": "document", "documents": {}},
-        "a b \"c\"": {"type": "document", "documents": {"k": {"_key": "k", "v": "é\n\u{1}"}}}
+        "a b \"c\"": {"type": "document", "documents": {"k": {"_key": "k", "_id": "a b \"c\"/k", "v": "é\n\u{1}"}}}
     }})
 }
 

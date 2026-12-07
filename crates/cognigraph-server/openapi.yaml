@@ -6259,7 +6259,9 @@ paths:
       description: >-
         One request carries at most 1 GiB (1073741824 bytes). A larger
         snapshot is sent in parts (`cognigraph import` does this); parts
-        apply one after another.
+        apply one after another. A document's identity is its collection and
+        its key in that collection's `documents` map: a missing `_key` or
+        `_id` is filled in from them.
       requestBody:
         required: true
         content:
@@ -6267,6 +6269,7 @@ paths:
             schema: { type: object }
       responses:
         '200': { description: '{status: imported, collections: n}' }
+        '400': { description: 'A document states a different `_key` or `_id`, or is not an object; nothing was written' }
         '413': { description: The body is larger than 1 GiB; nothing was written }
   /api/admin/logs:
     get:

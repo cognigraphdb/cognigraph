@@ -1,8 +1,11 @@
 //! Facts about the snapshot format that the server and its clients share:
 //! how large one import request may be, which collections must arrive
-//! together in the last request, and how an export is written out in chunks.
+//! together in the last request, how an export is written out in chunks,
+//! and where an imported document's identity comes from.
 
-use serde_json::Value;
+use std::borrow::Cow;
+
+use serde_json::{Map, Value, json};
 
 use crate::error::{CogniGraphError, Result};
 
@@ -180,6 +183,61 @@ impl Iterator for ValueChunks {
         }
         Some(Ok(std::mem::take(&mut self.buf)))
     }
+}
+
+// A snapshot document's identity is where the snapshot puts it: its
+// collection and its key in that collection's `documents` map. A document
+// that leaves out `_key` or `_id` is given them, since search and traversal
+// read a document's identity from the document; one that states either
+// differently, or is not an object, is refused.
+
+/// Check every document of every collection, so that an import refuses
+/// before it writes anything.
+pub fn check_document_identity(collections: &Map<String, Value>) -> Result<()> {
+    for (name, entry) in collections {
+        let Some(docs) = entry.get("documents").and_then(Value::as_object) else {
+            continue;
+        };
+        for (key, doc) in docs {
+            identified_document(name, key, doc)?;
+        }
+    }
+    Ok(())
+}
+
+/// The document with its `_key` and `_id`: as given when it states both,
+/// otherwise a copy with the missing ones added.
+pub fn identified_document<'a>(
+    collection: &str,
+    key: &str,
+    doc: &'a Value,
+) -> Result<Cow<'a, Value>> {
+    let refuse = |what: String| {
+        CogniGraphError::ValidationError(format!(
+            "snapshot document `{key}` in `{collection}`: {what}"
+        ))
+    };
+    let Some(object) = doc.as_object() else {
+        return Err(refuse("must be a JSON object".into()));
+    };
+    let id = format!("{collection}/{key}");
+    match object.get("_key") {
+        None => {}
+        Some(Value::String(given)) if given == key => {}
+        Some(given) => return Err(refuse(format!("`_key` is {given}, not \"{key}\""))),
+    }
+    match object.get("_id") {
+        None => {}
+        Some(Value::String(given)) if *given == id => {}
+        Some(given) => return Err(refuse(format!("`_id` is {given}, not \"{id}\""))),
+    }
+    if object.contains_key("_key") && object.contains_key("_id") {
+        return Ok(Cow::Borrowed(doc));
+    }
+    let mut owned = object.clone();
+    owned.entry("_key").or_insert_with(|| json!(key));
+    owned.entry("_id").or_insert_with(|| json!(id));
+    Ok(Cow::Owned(Value::Object(owned)))
 }
 
 #[cfg(test)]

@@ -25,7 +25,12 @@ Two complementary mechanisms:
 
    This is the Native application snapshot surface. Import is additive: it creates collections and overwrites matching keys,
    and clears the query cache. It does not delete documents absent from the
-   snapshot. An exact copy requires a fresh Native instance and removal of its
+   snapshot. A document's identity is its place in the snapshot: its
+   collection and its key in that collection's `documents` map. A document
+   that leaves out `_key` or `_id` is imported with them; one that states
+   either differently, or is not a JSON object, refuses the whole request
+   with 400 naming the document, and nothing is written.
+   An exact copy requires a fresh Native instance and removal of its
    newly generated bootstrap account as described below. The snapshot is a
    trusted-root operator input and has no built-in signature verification;
    authenticate/sign the backup in the surrounding storage workflow.

@@ -374,6 +374,10 @@ mod import_limit_tests;
 mod export_tests;
 
 #[cfg(test)]
+#[path = "admin_import_identity_tests.rs"]
+mod import_identity_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(feature = "enterprise")]
