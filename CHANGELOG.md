@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.212 - 2026-12-07
+
+- Data integrity: a neuron whose aliases or triggers include a blank or whitespace-only entry is rejected, naming the neuron. Before, an empty alias made its entity "mentioned" in every chunk and satisfied every sentence gate, and a trigger of one space grounded its fact in any chunk. Grounding also ignores such entries in a space type. A relation-hint trigger may use the `{source}` and `{target}` placeholders of the rule it extends.
+
 ## v2.7.211 - 2026-12-07
 
 - Data integrity: grounding now treats a contraction written with a typographic apostrophe (`didn’t`, as word processors, PDFs and web pages write it) like `didn't`, treats `neither` as negation, and lets `non` negate the word it prefixes (`non-exclusive`, `nonexclusive`) without negating the rest of the sentence. Before, these negated statements could ground a fact. This applies to rule ingestion and directed construction; directed facts now carry `directed-policy-v3`.

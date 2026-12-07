@@ -320,3 +320,7 @@ mod plan_tests;
 #[cfg(test)]
 #[path = "grounding_negation_forms_tests.rs"]
 mod negation_forms_tests;
+
+#[cfg(test)]
+#[path = "grounding_blank_surfaces_tests.rs"]
+mod blank_surfaces_tests;

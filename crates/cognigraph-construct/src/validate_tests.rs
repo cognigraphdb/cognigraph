@@ -62,3 +62,98 @@ fn large_candidate_validation_uses_indexed_membership_and_conflicts() {
     )
     .unwrap();
 }
+
+fn surface_space() -> SpaceType {
+    serde_json::from_value(serde_json::json!({
+        "id": "s",
+        "entities": [
+            {"name": "Acme", "type": "org", "aliases": []},
+            {"name": "DataCloud", "type": "product", "aliases": []}
+        ],
+        "relation_rules": [
+            {"source": "Acme", "relation": "SUPPLIES", "target": "DataCloud",
+             "when_any": ["supplies DataCloud"]}
+        ]
+    }))
+    .unwrap()
+}
+
+fn one(neuron: Neuron) -> Result<(), NeuronError> {
+    validate_neurons(
+        &NeuronSet {
+            space_type: "s".into(),
+            neurons: vec![neuron],
+        },
+        &surface_space(),
+    )
+}
+
+fn alias(aliases: &[&str]) -> Neuron {
+    Neuron {
+        id: "acme-alias".into(),
+        kind: NeuronKind::Alias,
+        evidence: vec!["Acme Corp is Acme".into()],
+        entity: "Acme".into(),
+        aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+        ..Neuron::default()
+    }
+}
+
+fn triple(kind: NeuronKind, triggers: &[&str]) -> Neuron {
+    Neuron {
+        id: "acme-triple".into(),
+        kind,
+        evidence: vec!["Acme supplies DataCloud".into()],
+        source: "Acme".into(),
+        relation: "SUPPLIES".into(),
+        target: "DataCloud".into(),
+        triggers: triggers.iter().map(|trigger| trigger.to_string()).collect(),
+        ..Neuron::default()
+    }
+}
+
+#[test]
+fn every_alias_must_hold_text() {
+    one(alias(&["Acme Corp"])).unwrap();
+    for aliases in [&["Acme Corp", ""][..], &[" "], &["\t", "Acme Corp"]] {
+        assert_eq!(
+            one(alias(aliases)),
+            Err(NeuronError::BlankAlias("acme-alias".into())),
+            "{aliases:?}"
+        );
+    }
+    assert_eq!(
+        one(alias(&[])),
+        Err(NeuronError::EmptyAliases("acme-alias".into()))
+    );
+}
+
+#[test]
+fn every_hint_and_blocker_trigger_must_hold_text() {
+    for kind in [NeuronKind::RelationHint, NeuronKind::RelationBlocker] {
+        one(triple(kind, &["ships DataCloud"])).unwrap();
+        for triggers in [&["ships DataCloud", " "][..], &[""], &["\t\n"]] {
+            assert_eq!(
+                one(triple(kind, triggers)),
+                Err(NeuronError::BlankTrigger("acme-triple".into())),
+                "{kind:?} {triggers:?}"
+            );
+        }
+        assert_eq!(
+            one(triple(kind, &[])),
+            Err(NeuronError::EmptyTriggers("acme-triple".into())),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hint_may_use_the_rule_template_placeholders() {
+    // Placeholders only narrow a hint to its own triple's endpoints; signed
+    // construction candidates already carry them.
+    one(triple(
+        NeuronKind::RelationHint,
+        &["{source} ships {target}"],
+    ))
+    .unwrap();
+}

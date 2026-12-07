@@ -106,11 +106,13 @@ struct PlannedTrigger<'c> {
 impl<'c> GroundingPlan<'c> {
     pub fn new(revision: GroundingRevision, config: &'c SpaceType, vetoes: &[VetoRule]) -> Self {
         // Surfaces as written, by entity name; folded only for gated endpoints.
+        // A blank surface would be found in every sentence, so it is skipped.
         let mut raw = HashMap::<&str, Vec<&str>>::new();
         for entity in &config.entities {
             raw.entry(entity.name.as_str()).or_default().extend(
                 std::iter::once(entity.name.as_str())
-                    .chain(entity.aliases.iter().map(String::as_str)),
+                    .chain(entity.aliases.iter().map(String::as_str))
+                    .filter(|surface| !surface.trim().is_empty()),
             );
         }
         let mut folded = HashMap::<&str, Vec<String>>::new();
@@ -153,11 +155,16 @@ impl<'c> GroundingPlan<'c> {
                     .iter()
                     .map(|phrase| PlannedTrigger {
                         authored: phrase.as_str(),
+                        // A whitespace-only phrase would match at the
+                        // first space of every chunk, so it has no candidate.
                         candidates: if phrase.contains("{source}") || phrase.contains("{target}") {
                             template_expansions(phrase, rule, &raw)
                         } else {
                             vec![(phrase.clone(), phrase.to_lowercase())]
-                        },
+                        }
+                        .into_iter()
+                        .filter(|(_, folded)| !folded.trim().is_empty())
+                        .collect(),
                     })
                     .collect(),
             })
@@ -266,6 +273,7 @@ impl<'e> MentionMatcher<'e> {
                 .map(|entity| {
                     let surfaces = std::iter::once(&entity.name)
                         .chain(entity.aliases.iter())
+                        .filter(|surface| !surface.trim().is_empty())
                         .map(|surface| fold_surface(surface))
                         .collect();
                     (entity, surfaces)
