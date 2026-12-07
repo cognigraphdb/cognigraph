@@ -14,13 +14,15 @@
   `loadfile` and `dofile` are removed; host scripts are text-only. Engine
   construction fails if any of these is still reachable. `newproxy`,
   `collectgarbage` and `gcinfo` are removed as well: a script cannot write a
-  finalizer or steer the collector.
+  finalizer or steer the collector. `print`, which would write to the
+  server's standard output, does not exist: a script's only output is its
+  result.
 - **Resource limits:** A shared hook checks every 1,000 Lua instructions
   (default cap 1M), including coroutines. Limits reset per execution. Resource
   termination escapes `pcall`/`xpcall` through a typed host unwind, and
   `coroutine.resume` raises it again in the resuming thread, so a stop inside
-  a coroutine reaches the host. The hook does not fire inside C functions and
-  there is no memory ceiling. Both query
+  a coroutine reaches the host. What else is bounded, and what is not, is listed
+  under [What a script can consume](#what-a-script-can-consume). Both query
   permission modes apply the server's CGQL row budget, and all callbacks share
   one script deadline. Dropping the HTTP request signals cancellation; a
   supervisor joins the worker and invalidates the caller's result cache.
@@ -40,22 +42,38 @@
   for engine and store faults; the table is in
   [the HTTP reference](../reference/http-api.md#lua-script-errors).
 
+### What a script can consume
+
+| Resource | Bound |
+|---|---|
+| Lua instructions | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`, 1,000,000 by default, checked every 1,000 instructions |
+| Elapsed time | The CGQL time budget, one deadline for the script and every binding it calls |
+| Memory | The Lua state may allocate `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` (1 GiB by default) beyond what the engine holds before the script starts. An allocation past it is refused before it is made and stops the script with `lua_limit_exceeded`; `pcall` can catch the refusal but cannot allocate past the ceiling. 0 sets no ceiling |
+| Nesting | A value crossing between the script and the host (its result, bind variables, documents it writes) is refused deeper than 128 levels, a reference cycle included. The store keeps no document deeper than 100 levels |
+| Rows from a binding | `graph.find_documents`, `graph.similarity`, `graph.text_search` and `graph.neighbors` return at most 1,000 rows, the cap of the HTTP search and relationships routes, and no more than `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` when it is set (`find_documents` counts its `offset` too). A `limit` above either, or one that is not a whole number of at least 1, is refused with the binding named, never replaced by the default. `graph.query` runs under the CGQL budgets; `graph.traverse` is capped as listed below |
+| Output | `print` does not exist |
+
+Not bounded: time spent inside one C library call. The hook does not fire
+there, so a string pattern that backtracks over a long subject runs until the
+call returns: the request ends at the request timeout (408), and the worker
+thread stays busy, holding up shutdown, until the call returns.
+
 ### Exposed Primitives
 
 | Function | Description |
 |---|---|
 | `graph.query(query, bind_vars)` | Parsed CGQL query; mutations require the write scope |
 | `graph.get_document(collection, key)` | Fetch single document |
-| `graph.find_documents(collection, opts)` | List with limit/offset |
+| `graph.find_documents(collection, opts)` | List with `limit` (100 by default, at most 1,000) and `offset` |
 | `graph.create_document(collection, doc)` | Create document |
 | `graph.update_document(collection, key, merge)` | Partially update document |
 | `graph.replace_document(collection, key, doc)` | Replace document |
 | `graph.delete_document(collection, key)` | Delete document |
 | `graph.traverse(start_vertex, opts)` | Multi-hop traversal with scoring; `max_depth` at most 10, at most 10,000 expanded paths and 64 MiB of documents along the paths |
-| `graph.neighbors(vertex_id, direction?, collection?)` | Get edges |
+| `graph.neighbors(vertex_id, direction?, collection?, limit?)` | Get edges. Without `limit`, every edge, and a vertex with more than 1,000 is refused rather than cut; with `limit` (at most 1,000), the first `limit` edges in key order |
 | `graph.upsert_edge(from, to, type, data?, collection?)` | Create/update edge |
-| `graph.similarity(collection, vector, opts)` | Vector search |
-| `graph.text_search(collection, query, fields?, limit?)` | BM25 text search when supported by the backend |
+| `graph.similarity(collection, vector, opts)` | Vector search; `limit` 10 by default, at most 1,000 |
+| `graph.text_search(collection, query, fields?, limit?)` | BM25 text search when supported by the backend; `limit` 10 by default, at most 1,000 |
 | `graph.batch(ops)` | Execute an atomic backend batch |
 
 ### Numbers

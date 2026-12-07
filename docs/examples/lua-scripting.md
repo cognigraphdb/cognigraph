@@ -78,7 +78,7 @@ return graph.find_documents("documents", {
     limit = 5,
     offset = 0
 })
--- Returns an array of documents
+-- Returns an array of documents. limit is 100 by default and at most 1,000
 ```
 
 ### Delete a document
@@ -128,6 +128,10 @@ return graph.neighbors("documents/100", "any")
 
 -- Custom edge collection
 return graph.neighbors("documents/100", "outbound", "custom_edges")
+
+-- The first 50 edges in key order. Without a limit, a vertex with more than
+-- 1,000 edges is refused; page through larger ones with graph.query
+return graph.neighbors("documents/100", "outbound", "custom_edges", 50)
 ```
 
 ### Batch create relationships
@@ -489,12 +493,12 @@ require("socket")          -- attempt to call global 'require' (a nil value)
 | `graph.query_language` | Query language (`"cgql"`) | All |
 | `graph.query(query, bind_vars)` | Execute parsed CGQL; mutations require `documents:write`. | Native/CGQL |
 | `graph.get_document(collection, key)` | Fetch a single document | All |
-| `graph.find_documents(collection, opts)` | List documents with limit/offset | All |
+| `graph.find_documents(collection, opts)` | List documents with limit (at most 1,000) and offset | All |
 | `graph.create_document(collection, doc)` | Create a document (`documents:write`) | All |
 | `graph.update_document(collection, key, merge)` | Partially update a document (`documents:write`) | All |
 | `graph.replace_document(collection, key, doc)` | Replace a document (`documents:write`) | All |
 | `graph.delete_document(collection, key)` | Delete a document | All |
-| `graph.neighbors(vertex_id, direction?, collection?)` | Get adjacent edges | All |
+| `graph.neighbors(vertex_id, direction?, collection?, limit?)` | Get adjacent edges (at most 1,000) | All |
 | `graph.traverse(start_vertex, opts)` | Multi-hop graph traversal | All |
 | `graph.upsert_edge(from, to, type, data?, collection?)` | Create or update an edge | All |
 | `graph.similarity(collection, vector, opts)` | Vector similarity search | All |

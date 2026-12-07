@@ -147,6 +147,18 @@ async fn a_script_stopped_at_a_limit_is_unprocessable() {
         "time budget",
     )
     .await;
+
+    state.cgql_budget.time_budget_ms = None;
+    state.cgql_budget.max_memory_bytes = Some(1 << 20);
+    expect(
+        &state,
+        Some(user(Role::Editor)),
+        r#"return #string.rep("x", 1e8)"#,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Some("lua_limit_exceeded"),
+        "memory limit",
+    )
+    .await;
 }
 
 /// A binding that refuses its input answers as the same refusal does on the
@@ -166,6 +178,12 @@ async fn a_binding_refusal_keeps_its_own_status() {
             StatusCode::BAD_REQUEST,
             None,
             "graph.similarity: Validation error: the query vector's dimension is 3",
+        ),
+        (
+            r#"return graph.find_documents("vecs", {limit = 1e12})"#,
+            StatusCode::BAD_REQUEST,
+            None,
+            "graph.find_documents: Validation error: `limit` is 1000000000000; the maximum is 1000",
         ),
         (
             r#"return graph.query("FOR d IN")"#,

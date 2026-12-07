@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.203 - 2026-12-07
+
+- Security: a Lua script can no longer exhaust the server's memory. Its allocations are capped at the CGQL memory budget (`COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, 1 GiB by default), and reaching the cap stops it with 422 `lua_limit_exceeded`. `print`, which wrote to the server's standard output, is removed.
+- Lua: `graph.find_documents`, `graph.similarity`, `graph.text_search` and `graph.neighbors` return at most 1,000 rows and stay within `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`. A larger `limit`, or one that is not a whole number of at least 1, is refused with 400 instead of being passed through or replaced by the default. `graph.neighbors` takes an optional `limit`; without one it refuses a vertex with more than 1,000 edges rather than return only some of them.
+
 ## v2.7.202 - 2026-12-07
 
 - CGQL: `SUBSTRING` and `SLICE` clamp a very large start or length at the end instead of failing with a 500 (`SUBSTRING`) or returning an empty array (`SLICE`), whether the value is a literal or a bind variable. `DATE_ADD` returns null for a result before year 0000 instead of a negative year.

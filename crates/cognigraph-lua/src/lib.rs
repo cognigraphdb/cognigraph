@@ -32,6 +32,7 @@
 //! return results
 //! ```
 
+mod binding_limits;
 pub mod bindings;
 mod control;
 mod failure;

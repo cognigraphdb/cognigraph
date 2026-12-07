@@ -13,6 +13,8 @@ use cognigraph_query::ExecutionError;
 pub enum ScriptStop {
     InstructionLimit,
     TimeBudget,
+    /// The script's Lua state reached its memory ceiling.
+    MemoryLimit,
     /// The request that ran the script was dropped.
     Cancelled,
 }
@@ -22,6 +24,7 @@ impl std::fmt::Display for ScriptStop {
         formatter.write_str(match self {
             Self::InstructionLimit => "Script exceeded instruction limit",
             Self::TimeBudget => "Script exceeded time budget",
+            Self::MemoryLimit => "Script exceeded memory limit",
             Self::Cancelled => "Script execution cancelled",
         })
     }

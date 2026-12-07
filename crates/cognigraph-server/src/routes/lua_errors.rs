@@ -50,12 +50,13 @@ pub(super) fn script_error(
         ScriptFailure::Unavailable => CogniGraphError::ConnectionError(message),
         // The request was dropped, so nobody reads this answer.
         ScriptFailure::Stopped(ScriptStop::Cancelled) => CogniGraphError::LuaError(message),
-        ScriptFailure::Stopped(stop @ (ScriptStop::InstructionLimit | ScriptStop::TimeBudget)) => {
-            CogniGraphError::ScriptError {
-                kind: ScriptErrorKind::Limit,
-                message: stop.to_string(),
-            }
-        }
+        ScriptFailure::Stopped(
+            stop
+            @ (ScriptStop::InstructionLimit | ScriptStop::TimeBudget | ScriptStop::MemoryLimit),
+        ) => CogniGraphError::ScriptError {
+            kind: ScriptErrorKind::Limit,
+            message: stop.to_string(),
+        },
         ScriptFailure::Query {
             operation,
             error: ExecutionError::MutationNotAllowed,
