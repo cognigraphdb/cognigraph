@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.246 - 2026-12-08
+
+- The TypeScript client and the console refuse a key or collection name of
+  `.`, `..` or the empty string before sending: no URL can carry such a
+  path segment, so the request would have reached another resource. Use CGQL
+  for such documents.
+
 ## v2.7.245 - 2026-12-08
 
 - The relation-semantics detector (now `semantics-v2`) and the proposer's

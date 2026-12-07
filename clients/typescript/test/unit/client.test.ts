@@ -85,6 +85,36 @@ describe("requests", () => {
     expect(calls).toHaveLength(0);
   });
 
+  test("a key of . or .. or an empty one is refused before any request, naming it", async () => {
+    for (const key of [".", "..", ""]) {
+      const { db, calls } = client(ok({}));
+      const sends = [
+        () => db.documents.get("notes", key),
+        () => db.documents.update("notes", key, { title: "y" }),
+        () => db.documents.replace("notes", key, { title: "z" }),
+        () => db.documents.delete("notes", key),
+        () => db.documents.get(key, "n1"),
+        () => db.indexes.drop("users", key),
+      ];
+      for (const send of sends) {
+        const refused = await rejection<RangeError>(send());
+        expect(refused).toBeInstanceOf(RangeError);
+        expect(refused.message).toContain(JSON.stringify(key));
+      }
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  test("keys that only contain dots are ordinary segments", async () => {
+    const { db, calls } = client(ok({}), ok({}));
+    await db.documents.get("notes", "...");
+    await db.documents.delete("notes", "a..");
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://db.test:3000/api/documents/notes/...",
+      "http://db.test:3000/api/documents/notes/a..",
+    ]);
+  });
+
   test("a missing document is null, not an error; list pages with query parameters", async () => {
     const { db, calls } = client({ status: 404, json: { error: "not found" } });
     expect(await db.documents.get("notes", "gone")).toBeNull();

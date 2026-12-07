@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { SessionContext } from "../lib/access.ts";
 import { rejects } from "../testing/rejects.ts";
-import { ApiError, CogniGraphApi } from "./client.ts";
+import { ApiError, CogniGraphApi, UnsendablePathError } from "./client.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -250,5 +250,42 @@ describe("sign-in", () => {
       .login("ann", "nope")
       .catch((reason: unknown) => reason);
     expect([(wrong as ApiError).status, (wrong as ApiError).code]).toEqual([401, undefined]);
+  });
+});
+
+describe("paths a URL would rewrite", () => {
+  test("a . or .. segment, in any spelling, or an empty one is refused before sending", async () => {
+    for (const path of [
+      "/documents/notes/..",
+      "/documents/notes/.",
+      "/documents/notes/%2e%2E",
+      "/documents/notes/%2E",
+      "/documents/notes/",
+      "/documents//n1",
+      "/documents/notes/..?embed=true",
+    ]) {
+      const fetchMock = respond(200, {});
+      const refused = await rejects(api().delete(path));
+      refused.toBeInstanceOf(UnsendablePathError);
+      refused.toThrow("would reach another resource");
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  test("the refusal names the decoded segment", async () => {
+    respond(200, {});
+    (await rejects(api().get("/documents/notes/%2e%2E"))).toThrow('".."');
+  });
+
+  test("segments that only contain dots are sent", async () => {
+    for (const path of [
+      "/documents/notes/...",
+      "/documents/notes/a..",
+      "/documents/notes/%2E%2E%2E",
+    ]) {
+      const fetchMock = respond(200, {});
+      await api().get(path);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
   });
 });
