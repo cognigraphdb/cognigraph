@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.191 - 2026-12-07
+
+- Security: failed sign-ins are throttled per name and source address and per source address over 15 minutes (`COGNIGRAPH_LOGIN_FAILURE_LIMIT`, default 5, 0 to switch off), answered with 429 and `Retry-After`; a sign-in for a name with no account takes as long as a wrong password; password hashing runs off the request threads with bounded concurrency; API token checks and sign-ins read through indexes, and an unknown API token is refused without waiting for tenant lifecycle work.
+
 ## v2.7.190 - 2026-12-07
 
 - Tenants: creating a tenant with a name outside the rule, or deleting the default tenant, answers 400 instead of 401, and tenant management on a server without authentication answers 403; the console no longer signs the host admin out for these, and its create form checks the name rule before submitting.

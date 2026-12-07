@@ -20,3 +20,4 @@ hmac = "0.13"
 
 [dev-dependencies]
 cognigraph-native = { path = "../cognigraph-native" }
+async-trait = { workspace = true }

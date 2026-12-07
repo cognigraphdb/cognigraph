@@ -90,6 +90,12 @@ async fn admit_caller(
         })
         .ok_or_else(|| AppError(CogniGraphError::AuthError("missing bearer token".into())))?;
 
+    // An API token that does not exist is refused before the lock: anyone
+    // can send one, and it must not queue behind (or hold up) tenant
+    // lifecycle work. A token that exists is checked again under the lock.
+    if token.starts_with("cg_") {
+        auth.validate_token(token).await.map_err(AppError)?;
+    }
     // Identity validation, the active-tenant gate, and handle capture form one
     // admission operation relative to create/suspend/delete/recreate.
     let admission = state.tenant_lifecycle_lock.lock().await;
@@ -187,6 +193,10 @@ async fn admit_caller(
         .insert(crate::hardening::TenantTag(tenant));
     Ok(response)
 }
+
+#[cfg(test)]
+#[path = "auth_token_admission_tests.rs"]
+mod token_admission_tests;
 
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "tenant_request_tests.rs"]

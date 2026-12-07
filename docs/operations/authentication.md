@@ -37,6 +37,13 @@ account exists. Other tenants may name their own users `admin`.
 
 ### Passwords and sessions
 
+Sign-in failures are throttled per username and client address
+(`COGNIGRAPH_LOGIN_FAILURE_LIMIT`, default 5 in 15 minutes; see the
+[configuration reference](configuration.md)): a throttled sign-in answers
+429 with a `Retry-After`. A username that has no account takes as long to
+refuse as a wrong password for one that has, and password hashing runs off
+the threads that serve other requests, a few at a time.
+
 A JWT session is checked against the stored user on every request. Each user
 has a session epoch that every session carries; changing the password or
 revoking sessions moves the epoch on, and sessions issued before that are

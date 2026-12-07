@@ -1,7 +1,11 @@
 //! Session login: exchanges credentials for a short-lived JWT.
 //! Unauthenticated by necessity; requires COGNIGRAPH_AUTH_ENABLED and COGNIGRAPH_JWT_SECRET.
 
-use axum::extract::{Extension, State};
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -106,10 +110,29 @@ struct LoginRequest {
     tenant: Option<String>,
 }
 
+/// The answer to a sign-in the throttle refused, before any password check.
+fn throttled(wait: u64) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, wait.to_string())],
+        Json(serde_json::json!({
+            "error": format!("too many failed sign-ins; try again in {wait} seconds")
+        })),
+    )
+        .into_response()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
 async fn login(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<LoginRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Response, AppError> {
     let auth = state.auth.as_deref().ok_or_else(|| {
         AppError(CogniGraphError::AuthError(
             "auth is disabled (set COGNIGRAPH_AUTH_ENABLED=true)".into(),
@@ -121,10 +144,28 @@ async fn login(
         ))
     })?;
     let (secret, ttl) = (&jwt.0, jwt.1);
-    let (user, epoch) = auth
+    // Failures count per name, whatever tenant is named, so naming other
+    // tenants does not buy more attempts.
+    let source = peer.map(|Extension(ConnectInfo(peer))| peer.ip());
+    let throttle = &state.login_throttle;
+    if let Some(wait) = throttle.refused(&req.username, source, unix_now()) {
+        return Ok(throttled(wait));
+    }
+    let (user, epoch) = match auth
         .sign_in_at(req.tenant.as_deref(), &req.username, &req.password)
         .await
-        .map_err(AppError)?;
+    {
+        Ok(signed_in) => {
+            throttle.succeeded(&req.username, source);
+            signed_in
+        }
+        Err(error) => {
+            if matches!(error, CogniGraphError::AuthError(_)) {
+                throttle.failed(&req.username, source, unix_now());
+            }
+            return Err(AppError(error));
+        }
+    };
     // A suspended (or deleted) tenant's users must not receive sessions:
     // the API middleware would refuse every call anyway, but minting a
     // token here would report a misleading "successful" sign-in.
@@ -148,8 +189,13 @@ async fn login(
         // The tenant this session is scoped to — identity-scoped tenancy
         // (D2): every data call this token makes is routed to it.
         "tenant": user.tenant,
-    })))
+    }))
+    .into_response())
 }
+
+#[cfg(test)]
+#[path = "auth_login_throttle_tests.rs"]
+mod login_throttle_tests;
 
 #[cfg(test)]
 #[path = "auth_session_tests.rs"]
@@ -192,6 +238,7 @@ mod tests {
         let attempt = |state: AppState| async move {
             login(
                 State(state),
+                None,
                 Json(LoginRequest {
                     username: "bob".into(),
                     password: "hunter2hunter2".into(),
@@ -243,6 +290,7 @@ mod tests {
         assert!(
             login(
                 State(state.clone()),
+                None,
                 Json(LoginRequest {
                     username: "host".into(),
                     password: "host-secret".into(),

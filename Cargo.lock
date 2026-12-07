@@ -368,7 +368,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "cognigraph-artifacts"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "cognigraph-core",
  "cognigraph-governance",
@@ -384,9 +384,10 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-auth"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "argon2",
+ "async-trait",
  "base64 0.23.1",
  "cognigraph-core",
  "cognigraph-native",
@@ -400,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cache"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -415,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cli"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "cognigraph-artifacts",
  "cognigraph-core",
@@ -434,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-construct"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -456,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-core"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "async-trait",
  "serde",
@@ -468,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-embeddings"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -485,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-governance"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -499,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-lua"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "cognigraph-core",
  "cognigraph-native",
@@ -512,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-native"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -532,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-query"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -550,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-server"
-version = "2.7.190"
+version = "2.7.191"
 dependencies = [
  "anyhow",
  "async-trait",

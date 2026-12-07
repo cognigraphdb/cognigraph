@@ -59,6 +59,8 @@ pub struct AppState {
     /// store retirement and request admission so a recreated incarnation cannot
     /// race its predecessor. Never held while executing an admitted handler.
     pub tenant_lifecycle_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Failed sign-ins by account and source address.
+    pub login_throttle: Arc<crate::login_throttle::LoginThrottle>,
     /// (secret, ttl_secs) — JWT sessions enabled when set.
     pub jwt: Option<Arc<(String, u64)>>,
     pub cgql_budget: cognigraph_query::ExecutionBudget,
@@ -168,6 +170,7 @@ impl AppState {
             #[cfg(feature = "enterprise")]
             tenant_recovery: Arc::default(),
             tenant_lifecycle_lock: Arc::new(tokio::sync::Mutex::new(())),
+            login_throttle: Arc::default(),
             jwt: None,
             cgql_budget: cognigraph_query::ExecutionBudget::default(),
             cgql_slots: crate::cgql_runner::CgqlSlots::default(),
