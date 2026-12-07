@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.190 - 2026-12-07
+
+- Tenants: creating a tenant with a name outside the rule, or deleting the default tenant, answers 400 instead of 401, and tenant management on a server without authentication answers 403; the console no longer signs the host admin out for these, and its create form checks the name rule before submitting.
+
 ## v2.7.189 - 2026-12-07
 
 - Embeddings: `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` (default 120, from 1 to 3600) sets how long one request to the OpenAI, Ollama or Gemini embedding provider may take; a request that runs out of time is logged as a timeout instead of as a failure to connect.

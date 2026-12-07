@@ -1,7 +1,7 @@
 import { Alert, Form, Input, Modal } from "antd";
 import { useState } from "react";
 import { ApiError, type CogniGraphApi } from "../api/client.ts";
-import { adoptionRefusal } from "../lib/tenants.ts";
+import { adoptionRefusal, tenantNameProblem } from "../lib/tenants.ts";
 import type { UserAccount } from "../lib/users.ts";
 import { ErrorAlert } from "./ErrorAlert.tsx";
 
@@ -68,7 +68,15 @@ export function CreateTenantDialog({
         <Form.Item
           label="Tenant name"
           name="name"
-          rules={[{ required: true, whitespace: true, message: "Name the tenant." }]}
+          extra="1-63 lowercase letters a-z, digits and hyphens, not starting with a hyphen."
+          rules={[
+            {
+              validator: (_, value: string | undefined) => {
+                const problem = tenantNameProblem(value ?? "");
+                return problem ? Promise.reject(new Error(problem)) : Promise.resolve();
+              },
+            },
+          ]}
         >
           <Input autoFocus placeholder="acme" />
         </Form.Item>

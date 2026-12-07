@@ -94,3 +94,15 @@ export function adoptionRefusal(status: number, message: string, name: string) {
 export function canManageTenants(role: string | undefined): boolean {
   return role === "host-admin";
 }
+
+/// The server's tenant name rule: 1-63 characters of [a-z0-9-], not
+/// starting with a hyphen. Checked before submitting, so a name the server
+/// would refuse is caught in the form. Undefined when the name is allowed.
+export function tenantNameProblem(value: string): string | undefined {
+  const name = value.trim();
+  if (name === "") return "Name the tenant.";
+  if (name.length > 63) return "Use at most 63 characters.";
+  if (name.startsWith("-")) return "Start with a letter or a digit, not a hyphen.";
+  if (!/^[a-z0-9-]+$/.test(name)) return "Use only lowercase letters a-z, digits and hyphens.";
+  return undefined;
+}

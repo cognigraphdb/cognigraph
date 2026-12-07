@@ -130,4 +130,23 @@ if (edition === "enterprise") {
     await expect(dialog).toContainText("cognigraph tenant create gamma --adopt");
     await expect(dialog).not.toContainText("adopt_existing_store");
   });
+
+  test("a tenant name outside the rule is caught in the form and never sent", async ({ page }) => {
+    const calls = await serveTenants(page, []);
+    await signInAsHost(page);
+    await page.getByRole("button", { name: "Create tenant" }).click();
+    const dialog = page.getByRole("dialog", { name: "Create a tenant" });
+    const name = dialog.getByRole("textbox", { name: "Tenant name" });
+    await name.fill("Acme Corp");
+    await dialog.getByRole("button", { name: "Create tenant" }).click();
+    await expect(
+      dialog.getByText("Use only lowercase letters a-z, digits and hyphens."),
+    ).toBeVisible();
+    await name.fill("-acme");
+    await expect(dialog.getByText("Start with a letter or a digit, not a hyphen.")).toBeVisible();
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    // Still signed in: the form refused the name, not the server.
+    await expect(page.getByRole("heading", { name: "Tenants", exact: true })).toBeVisible();
+    await expect(dialog).toBeVisible();
+  });
 }

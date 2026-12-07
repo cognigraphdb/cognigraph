@@ -236,6 +236,15 @@ fn hash_token(token: &str) -> String {
         })
 }
 
+/// A tenant without a record: not found, as the routes report it, never a
+/// credential failure.
+fn unknown_tenant(name: &str) -> CogniGraphError {
+    CogniGraphError::DocumentNotFound {
+        collection: "tenants".into(),
+        key: name.into(),
+    }
+}
+
 fn being_deleted(name: &str) -> CogniGraphError {
     CogniGraphError::DocumentConflict(format!(
         "tenant `{name}` is being deleted; repeat DELETE /api/tenants/{name} to finish"
@@ -666,8 +675,8 @@ impl AuthProvider {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
             || name.starts_with('-')
         {
-            return Err(auth_err(
-                "tenant name must be 1-63 chars of [a-z0-9-], not starting with '-'",
+            return Err(CogniGraphError::ValidationError(
+                "tenant name must be 1-63 chars of [a-z0-9-], not starting with '-'".into(),
             ));
         }
         if let Some(existing) = self.get_tenant(name).await?
@@ -722,7 +731,7 @@ impl AuthProvider {
         let mut tenant = self
             .get_tenant(name)
             .await?
-            .ok_or_else(|| auth_err(format!("no tenant `{name}`")))?;
+            .ok_or_else(|| unknown_tenant(name))?;
         if tenant.deleting_since.is_some() && status == TenantStatus::Active {
             return Err(being_deleted(name));
         }
@@ -742,7 +751,7 @@ impl AuthProvider {
         let mut tenant = self
             .get_tenant(name)
             .await?
-            .ok_or_else(|| auth_err(format!("no tenant `{name}`")))?;
+            .ok_or_else(|| unknown_tenant(name))?;
         tenant.quotas = quotas.clone();
         self.backend
             .update_document(
@@ -765,8 +774,8 @@ impl AuthProvider {
     pub async fn begin_tenant_deletion(&self, name: &str) -> Result<Option<Tenant>> {
         let _guard = self.lifecycle_lock.lock().await;
         if name == DEFAULT_TENANT {
-            return Err(auth_err(
-                "the default tenant cannot be deleted — suspend it instead",
+            return Err(CogniGraphError::ValidationError(
+                "the default tenant cannot be deleted — suspend it instead".into(),
             ));
         }
         let Some(mut tenant) = self.get_tenant(name).await? else {
@@ -790,8 +799,8 @@ impl AuthProvider {
     pub async fn delete_tenant(&self, name: &str) -> Result<bool> {
         let _guard = self.lifecycle_lock.lock().await;
         if name == DEFAULT_TENANT {
-            return Err(auth_err(
-                "the default tenant cannot be deleted — suspend it instead",
+            return Err(CogniGraphError::ValidationError(
+                "the default tenant cannot be deleted — suspend it instead".into(),
             ));
         }
         for user in self.list_users().await? {

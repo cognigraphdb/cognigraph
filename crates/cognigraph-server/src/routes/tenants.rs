@@ -48,7 +48,7 @@ async fn bootstrap_admin(
 
 fn provider(state: &AppState) -> Result<&crate::state::AuthArc, AppError> {
     state.auth.as_ref().ok_or_else(|| {
-        AppError(CogniGraphError::AuthError(
+        AppError(CogniGraphError::Forbidden(
             "tenant management requires auth to be enabled".into(),
         ))
     })
@@ -264,7 +264,7 @@ pub(crate) async fn remove(
     let _guard = state.tenant_lifecycle_lock.lock().await;
     require_isolated_tenant_storage(&state, &name)?;
     if name == DEFAULT_TENANT {
-        return Err(AppError(CogniGraphError::AuthError(
+        return Err(AppError(CogniGraphError::ValidationError(
             "the default tenant cannot be deleted — suspend it instead".into(),
         )));
     }
@@ -274,6 +274,10 @@ pub(crate) async fn remove(
         json!({ "deleted": deleted, "quarantined": quarantined }),
     ))
 }
+
+#[cfg(test)]
+#[path = "tenants_status_tests.rs"]
+mod status_tests;
 
 #[cfg(test)]
 mod tests {
