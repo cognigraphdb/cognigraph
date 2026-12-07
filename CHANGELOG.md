@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.230 - 2026-12-07
+
+- Fix: requests that time out (408) or are refused by the rate limiter (429) are now counted in `/metrics` and logged like other errors, and an error body over 64 KiB reaches the client whole instead of empty.
+- Change: the rate limiter keys IPv6 clients by their /64 and dual-stack IPv4 clients by their IPv4 address, tracks at most 100,000 clients a minute, and exempts only the exact health and metrics paths. The configuration reference now says it limits per connection peer, so behind a reverse proxy limit per client at the proxy.
+
 ## v2.7.229 - 2026-12-07
 
 - Change: `GET /api/documents` returns one page of 100 documents when `limit` is omitted instead of the whole collection, refuses a `limit` of 0 or above 1000, and adds `next_offset`, which is `null` on the last page.

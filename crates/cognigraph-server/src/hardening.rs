@@ -6,15 +6,17 @@
 
 use crate::panic_boundary::Recover;
 use std::collections::{HashMap, VecDeque};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use serde::Serialize;
 
 /// A recorded non-2xx response — the raw material for the console's
@@ -208,13 +210,11 @@ pub async fn record_metrics(
             .map(|tag| tag.0.clone());
         let latency_ms = latency.as_millis() as u64;
 
-        // Consume the body to read our JSON `error` message, then rebuild
-        // the response so the client still gets it intact.
+        // Read the start of the body for our JSON `error` message, then
+        // rebuild the response so the client still gets all of it.
         let (parts, body) = response.into_parts();
-        let bytes = axum::body::to_bytes(body, 64 * 1024)
-            .await
-            .unwrap_or_default();
-        let message = error_message(&bytes);
+        let (head, body) = peek_body(body, LOGGED_BODY_BYTES).await;
+        let message = error_message(&head[..head.len().min(LOGGED_BODY_BYTES)]);
 
         if status >= 500 {
             tracing::warn!(%method, %path, status, latency_ms, tenant = ?tenant, error = %message, "request failed");
@@ -234,9 +234,38 @@ pub async fn record_metrics(
             message,
             tenant,
         });
-        return Response::from_parts(parts, axum::body::Body::from(bytes));
+        return Response::from_parts(parts, body);
     }
     response
+}
+
+/// How much of an error body is read for the logged message. A larger
+/// body still reaches the client whole; the message is then a snippet.
+const LOGGED_BODY_BYTES: usize = 64 * 1024;
+
+/// The first `limit` bytes of `body` (whole chunks, so possibly a little
+/// more), and a body that gives the client every byte of the original,
+/// including a failure partway through.
+async fn peek_body(body: Body, limit: usize) -> (Bytes, Body) {
+    let mut stream = body.into_data_stream();
+    let mut head = Vec::new();
+    while head.len() < limit {
+        match stream.next().await {
+            Some(Ok(chunk)) => head.extend_from_slice(&chunk),
+            Some(Err(error)) => {
+                let head = Bytes::from(head);
+                let failed = futures_util::stream::iter([Ok(head.clone()), Err(error)]);
+                return (head, Body::from_stream(failed));
+            }
+            None => {
+                let head = Bytes::from(head);
+                return (head.clone(), Body::from(head));
+            }
+        }
+    }
+    let head = Bytes::from(head);
+    let rest = futures_util::stream::iter([Ok::<_, axum::Error>(head.clone())]).chain(stream);
+    (head, Body::from_stream(rest))
 }
 
 /// The tenant a request resolved to, stamped onto the response by the auth
@@ -260,37 +289,96 @@ fn error_message(bytes: &[u8]) -> String {
     text.trim().chars().take(200).collect()
 }
 
-/// Fixed-window per-IP rate limiter. Window state is pruned lazily.
+/// Fixed-window rate limiter keyed by client address (see [`client_key`]).
+/// The counts are dropped all at once when the window turns, and the map
+/// holds at most `max_tracked` clients: a new client past that is refused
+/// until the next window, so a flood of addresses cannot grow it.
 pub struct RateLimiter {
     max_per_window: u32,
     window_secs: u64,
-    windows: Mutex<HashMap<IpAddr, (u64, u32)>>,
+    max_tracked: usize,
+    windows: Mutex<Window>,
+}
+
+/// The current window and each client's requests in it.
+#[derive(Default)]
+struct Window {
+    number: u64,
+    counts: HashMap<IpAddr, u32>,
+}
+
+/// Most client keys the limiter tracks in one window.
+pub(crate) const MAX_TRACKED_CLIENTS: usize = 100_000;
+
+/// The key a peer address is limited under: an IPv4 address as itself, an
+/// IPv4-mapped IPv6 address (a dual-stack listener) as its IPv4 address,
+/// and any other IPv6 address by its /64, the prefix one client is
+/// usually routed, so it cannot spread requests over fresh addresses.
+fn client_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
 }
 
 impl RateLimiter {
     pub fn new(max_per_window: u32, window_secs: u64) -> Self {
+        Self::with_max_tracked(max_per_window, window_secs, MAX_TRACKED_CLIENTS)
+    }
+
+    pub(crate) fn with_max_tracked(
+        max_per_window: u32,
+        window_secs: u64,
+        max_tracked: usize,
+    ) -> Self {
         Self {
             max_per_window,
             window_secs,
-            windows: Mutex::new(HashMap::new()),
+            max_tracked,
+            windows: Mutex::new(Window::default()),
         }
     }
 
+    /// Client keys held now.
+    #[cfg(test)]
+    pub(crate) fn tracked(&self) -> usize {
+        self.windows.lock().recover().counts.len()
+    }
+
     pub fn allow(&self, ip: IpAddr, now_unix: u64) -> bool {
-        let window = now_unix / self.window_secs;
-        let mut windows = self.windows.lock().recover();
-        // Lazy prune: drop stale windows once the map grows.
-        if windows.len() > 10_000 {
-            windows.retain(|_, (w, _)| *w == window);
+        let number = now_unix / self.window_secs;
+        let key = client_key(ip);
+        let mut window = self.windows.lock().recover();
+        if window.number != number {
+            window.number = number;
+            window.counts.clear();
         }
-        let entry = windows.entry(ip).or_insert((window, 0));
-        if entry.0 != window {
-            *entry = (window, 0);
+        let tracked = window.counts.len();
+        match window.counts.get_mut(&key) {
+            Some(count) => {
+                *count = count.saturating_add(1);
+                *count <= self.max_per_window
+            }
+            None if tracked >= self.max_tracked => false,
+            None => {
+                window.counts.insert(key, 1);
+                self.max_per_window >= 1
+            }
         }
-        entry.1 += 1;
-        entry.1 <= self.max_per_window
     }
 }
+
+/// The probe paths the rate limiter never counts, matched exactly.
+const PROBE_PATHS: &[&str] = &[
+    "/health",
+    "/health/database",
+    "/health/jobs",
+    "/health/promotions",
+    "/metrics",
+];
 
 pub async fn rate_limit(
     State(limiter): State<std::sync::Arc<RateLimiter>>,
@@ -298,9 +386,7 @@ pub async fn rate_limit(
     req: Request,
     next: Next,
 ) -> Response {
-    // Health and metrics probes are exempt.
-    let path = req.uri().path();
-    if path.starts_with("/health") || path == "/metrics" {
+    if PROBE_PATHS.contains(&req.uri().path()) {
         return next.run(req).await;
     }
     let now = SystemTime::now()
@@ -351,6 +437,10 @@ mod tests {
 #[cfg(test)]
 #[path = "hardening_log_tests.rs"]
 mod log_tests;
+
+#[cfg(test)]
+#[path = "hardening_limiter_tests.rs"]
+mod limiter_tests;
 
 #[cfg(test)]
 #[path = "hardening_poison_tests.rs"]

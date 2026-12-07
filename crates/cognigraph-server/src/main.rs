@@ -16,6 +16,7 @@ mod community_tests;
 mod config;
 mod container_init;
 mod dotenv_file;
+mod edge;
 mod edition;
 mod error;
 #[cfg(feature = "enterprise")]
@@ -59,8 +60,6 @@ mod test_counting;
 mod test_faults;
 
 use axum::Router;
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 use cognigraph_cache::InMemoryCache;
@@ -740,27 +739,22 @@ async fn serve() {
         }
     }
 
-    let mut app = panic_boundary::observe(app, observability)
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::REQUEST_TIMEOUT,
-            std::time::Duration::from_secs(config.request_timeout_secs),
-        ));
-    if config.rate_limit_per_minute > 0 {
+    let limiter = (config.rate_limit_per_minute > 0).then(|| {
         tracing::info!(
             per_minute = config.rate_limit_per_minute,
             "Rate limiting enabled"
         );
-        let limiter = std::sync::Arc::new(hardening::RateLimiter::new(
+        std::sync::Arc::new(hardening::RateLimiter::new(
             config.rate_limit_per_minute,
             60,
-        ));
-        app = app.layer(axum::middleware::from_fn_with_state(
-            limiter,
-            hardening::rate_limit,
-        ));
-    }
+        ))
+    });
+    let app = edge::edge(
+        app,
+        observability,
+        std::time::Duration::from_secs(config.request_timeout_secs),
+        limiter,
+    );
     #[cfg(feature = "enterprise")]
     let jobs = state.jobs.clone();
     let app = app.with_state(state);

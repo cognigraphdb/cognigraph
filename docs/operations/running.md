@@ -138,6 +138,8 @@ The operational routes stay at the **root** by convention: `GET /health`,
   readiness (Enterprise only); detailed tenant-local diagnostics stay behind Admin endpoints.
 - `GET /metrics` — request counts/latencies in Prometheus text format, and
   `cognigraph_handler_panics_total`, the requests whose handler panicked.
+  Every answer is counted, including a 408 from the request timeout and a
+  429 from the rate limiter.
 - Load envelope (single node, in-memory, 2026-07-03 benchmarks): ~135k
   point reads/s and ~120k pushdown CGQL queries/s at 128 concurrent
   clients with p99 < 3 ms; vector search saturates CPU around 13k req/s
@@ -148,7 +150,10 @@ The operational routes stay at the **root** by convention: `GET /health`,
 - Every **non-2xx response is logged to stdout** (structured `tracing`;
   set `COGNIGRAPH_LOG_FORMAT=json` for JSON lines) with method, path,
   status, latency, tenant, and the error message — `warn` for 5xx,
-  `info` for 4xx. In production, capture stdout (docker/journald/etc.).
+  `info` for 4xx, including 408 and 429. The message is read from the
+  first 64 KiB of the body; a longer body still reaches the client whole
+  and is logged as its opening characters. In production, capture stdout
+  (docker/journald/etc.).
 - A request whose handler panics is answered 500 with `internal error: the
   request could not be completed`; other requests, including those on the
   same connection, are not affected. It is counted with the 5xx responses
