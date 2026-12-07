@@ -29,7 +29,7 @@ pub(super) async fn tenant_identity_active(
 }
 pub(super) async fn runtime_identity_active(
     runtime: &JobRuntime,
-    job: &JobRecord,
+    job: &JobHeader,
 ) -> Result<bool, CogniGraphError> {
     let Some(auth) = &runtime.auth else {
         return Ok(true);

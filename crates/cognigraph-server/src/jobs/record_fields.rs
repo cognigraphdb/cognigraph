@@ -1,6 +1,8 @@
 //! Record fields.
 
-pub(super) fn job_record_fields() -> Vec<String> {
+/// The stored header fields: everything but the frozen input and execution
+/// payload, so scans of records in either form never carry the body.
+pub(super) fn job_header_fields() -> Vec<String> {
     [
         "id",
         "schema_version",
@@ -19,12 +21,10 @@ pub(super) fn job_record_fields() -> Vec<String> {
         "finished_at_ms",
         "archived_at_ms",
         "progress",
-        "input",
         "result",
         "error",
         "events",
         "retry_requests",
-        "_execution",
     ]
     .map(str::to_string)
     .to_vec()

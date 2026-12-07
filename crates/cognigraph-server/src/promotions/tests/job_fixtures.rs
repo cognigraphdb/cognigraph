@@ -17,7 +17,7 @@ pub(super) async fn wait_terminal(state: &AppState, id: &str) -> JobRecord {
             if job.status.terminal() {
                 return job;
             }
-            last_observed = Some((job.status, job.attempt, job.progress));
+            last_observed = Some((job.status, job.attempt, job.progress.clone()));
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -52,7 +52,7 @@ pub(super) async fn submit_evaluation(
         .await
         .expect("submit promotion evaluation");
     assert!(!submission.replayed);
-    let id = submission.job.id;
+    let id = submission.job.header.id;
     let finished = wait_terminal(state, &id).await;
     assert_eq!(
         finished.status,

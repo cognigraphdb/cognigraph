@@ -62,6 +62,7 @@ async fn submit(state: &AppState, key: &str, context: &PromotionContext) -> Stri
         .await
         .unwrap()
         .job
+        .header
         .id
 }
 

@@ -78,6 +78,23 @@ impl JobManager {
             let Some(value) = read.map_err(Store)? else {
                 continue;
             };
+            let value = if inline_body(&value) {
+                value
+            } else {
+                let body = CURRENT_TENANT
+                    .scope(
+                        tenant.into(),
+                        self.raw_backend.get_document(JOB_BODIES_COLLECTION, id),
+                    )
+                    .await;
+                self.record_data_error(tenant, &body);
+                let body = body.map_err(Store)?.ok_or_else(|| {
+                    Refused(CogniGraphError::BackendError(format!(
+                        "job `{id}` has no stored body"
+                    )))
+                })?;
+                join_body(value, &body).map_err(Refused)?
+            };
             let parsed = serde_json::from_value::<JobRecord>(value).map_err(CogniGraphError::from);
             self.record_data_error(tenant, &parsed);
             let job = parsed.map_err(Refused)?;
@@ -138,7 +155,7 @@ impl JobManager {
         let JobPayload::Evaluate {
             eval,
             promotion_context: Some(context),
-        } = &job.payload
+        } = &job.body.payload
         else {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "job `{id}` has no frozen M18 PromotionContext"
@@ -238,11 +255,11 @@ impl JobManager {
             )));
         }
         let context_digest = context.digest()?;
-        let execution_payload_digest = crate::promotions::canonical_digest(&job.payload)?;
+        let execution_payload_digest = crate::promotions::canonical_digest(&job.body.payload)?;
         let result_digest = crate::promotions::canonical_digest(result)?;
         let recomputed_input_digest = digest_json(&json!({
             "kind": &job.kind,
-            "input": &job.input,
+            "input": &job.body.input,
         }))?;
         let stored_input_digest = job
             .input_digest
@@ -264,7 +281,7 @@ impl JobManager {
             format!("sha256:{}", job.input_digest)
         };
         let source = crate::promotions::PromotionEvaluationSource {
-            job_id: job.id,
+            job_id: job.id.clone(),
             attempt: job.attempt,
             recoveries: job.recoveries,
             actor: serde_json::to_value(&job.actor)?,

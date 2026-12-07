@@ -97,12 +97,13 @@ impl JobManager {
             }
             result.eligible += 1;
             if !dry_run {
-                let mut job = self.get_raw(tenant, &key).await?.ok_or_else(|| {
-                    CogniGraphError::DocumentNotFound {
+                let mut job = self
+                    .header_with_stored_body(tenant, &key)
+                    .await?
+                    .ok_or_else(|| CogniGraphError::DocumentNotFound {
                         collection: JOBS_COLLECTION.into(),
                         key: key.clone(),
-                    }
-                })?;
+                    })?;
                 let archived_at = now_millis();
                 job.archived_at_ms = Some(archived_at);
                 job.updated_at_ms = archived_at;

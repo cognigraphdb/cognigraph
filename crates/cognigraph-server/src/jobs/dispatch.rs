@@ -141,7 +141,7 @@ impl JobManager {
                     if self.shutting_down.load(Ordering::Acquire)
                         || self.tenant_paused(&work.tenant) =>
                 {
-                    if let Ok(Some(mut job)) = self.get_raw(&work.tenant, &work.id).await
+                    if let Ok(Some(mut job)) = self.load_step(&work.tenant, &work.id).await
                         && job.status == JobStatus::Running
                         && let Err(error) = self.requeue_interrupted(&work.tenant, &mut job).await
                     {
@@ -159,7 +159,10 @@ impl JobManager {
                     if !self.shutting_down.load(Ordering::Acquire)
                         && !self.tenant_paused(&work.tenant) =>
                 {
-                    match self.get_raw(&work.tenant, &work.id).await {
+                    match self
+                        .get_header_from(&work.tenant, JOBS_COLLECTION, &work.id)
+                        .await
+                    {
                         Ok(Some(job))
                             if job.status == JobStatus::Queued
                                 && runtime_identity_active(&work.runtime, &job)

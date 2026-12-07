@@ -29,7 +29,7 @@ impl JobManager {
     pub(super) async fn repair_catalog_entry(
         &self,
         tenant: &str,
-        job: &JobRecord,
+        job: &JobHeader,
         dry_run: bool,
         result: &mut ReconcileResult,
     ) -> Result<(), CogniGraphError> {

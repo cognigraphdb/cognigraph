@@ -14,9 +14,11 @@ use draft_payload::*;
 
 mod draft_execution;
 
+mod counting_backend;
 mod draft_concurrency;
 mod draft_resume;
 mod model_batch;
+mod record_storage;
 
 mod evaluation;
 

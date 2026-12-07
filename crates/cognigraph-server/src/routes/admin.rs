@@ -358,7 +358,7 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
             return true;
         };
         if documents.values().any(|document| {
-            crate::jobs::JobRecord::deserialize(document).map_or(true, |job| {
+            crate::jobs::JobHeader::deserialize(document).map_or(true, |job| {
                 !job.status.terminal()
                     || if archived {
                         crate::jobs::validate_archive_record(&job).is_err()

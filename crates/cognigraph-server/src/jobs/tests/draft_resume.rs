@@ -81,7 +81,7 @@ async fn failed_with_answers(
         .unwrap()
         .unwrap();
     assert_eq!(stored["drafting_job"], json!(submission.job.id));
-    ((raw, state, submission.job.id), answers)
+    ((raw, state, submission.job.header.id), answers)
 }
 
 async fn resume(state: &AppState, id: &str) -> JobRecord {

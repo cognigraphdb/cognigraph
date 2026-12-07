@@ -239,7 +239,8 @@ async fn flow() {
     let mut null_plan_import = raw.export_snapshot().await.unwrap();
     let null_plan = null_plan_import
         .pointer_mut(&format!(
-            "/collections/{JOB_ARCHIVE_COLLECTION}/documents/{unreferenced_job}/_execution/promotion_context/consumption_plan"
+            "/collections/{}/documents/{unreferenced_job}/_execution/promotion_context/consumption_plan",
+            crate::jobs::JOB_BODIES_COLLECTION,
         ))
         .and_then(Value::as_object_mut)
         .unwrap();

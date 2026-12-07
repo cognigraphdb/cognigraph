@@ -288,7 +288,16 @@ fails and the remaining jobs stay as they were. A restart requeues stranded
 
 The authoritative live record and append-only transition history remain one
 protected `_cognigraph_jobs` document, keeping each state/event transition
-atomic. The protected `_cognigraph_job_catalog` is a lightweight, repairable
+atomic. That document is the job's header: status, progress, events and
+result. The submitted input and the frozen execution payload are stored once,
+at admission, in protected `_cognigraph_job_bodies` under the job id, and are
+shared by the hot and archived headers. A checkpoint rewrites only the header,
+and the worker keeps the bodies of the few jobs it stepped last in memory, so
+a long job reads its body once. Startup recovery, the idle check before a
+snapshot import and reconciliation read headers in pages; only a job that is
+still queued or running, or an evaluation, loads its body. Records written in
+the earlier single-document form stay readable, and the next write of a live
+one moves its body out. The protected `_cognigraph_job_catalog` is a lightweight, repairable
 listing index. `POST /api/admin/jobs/reconcile` scans live records, archived
 records, and catalog rows in bounded phases; use `dry_run: true` to inspect, and
 follow `next_cursor` until null for a complete pass. Safe missing, stale, orphan,
@@ -305,17 +314,19 @@ an explicit `--before-ms`. Omitted `limit` uses
 `dry_run: true` first, then repeat bounded requests or follow the HTTP
 `next_cursor` until complete.
 
-Archival is copy-first: it writes the full terminal record and an attributed
+Archival is copy-first: it writes the terminal header and an attributed
 `archived` event to protected `_cognigraph_job_archive`, updates the catalog,
-then removes the hot copy. Detail lookup, audit history, and idempotency replay
+then removes the hot copy. The body stays where it is and serves both. Detail lookup, audit history, and idempotency replay
 continue to work. Archived records are immutable, so cancel or retry returns
 HTTP 409. Retention is an eligibility cutoff, not an automatic deletion timer,
 and M17 performs **no purge**; any destructive archive-retention policy is a
 separate operator decision.
 
 `_cognigraph_jobs` is the reserved collection for durable jobs. Persistent
-Native stores include the live records, catalog, and archive in snapshots and
-cold backups. In-memory mode executes the API but cannot provide restart recovery.
+Native stores include the live records, bodies, catalog, and archive in
+snapshots and cold backups. A snapshot import validates each job with its
+body, and refuses a body for a job whose stored body differs unless the
+snapshot also carries that job's record. In-memory mode executes the API but cannot provide restart recovery.
 
 `GET /health/jobs` reports collection, data, catalog and tenant-recovery
 errors latched by startup recovery or queue/list/archive/reconciliation

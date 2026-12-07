@@ -36,7 +36,7 @@ async fn run_with_faults(
         .recover_tenant(state.clone(), "default".into(), "default".into())
         .await
         .unwrap();
-    submission.job.id
+    submission.job.header.id
 }
 
 fn holds_slot(state: &AppState, id: &str) -> bool {
@@ -230,6 +230,7 @@ async fn recovery_requeues_a_running_record_no_worker_holds_and_leaves_scheduled
                 .await
                 .unwrap()
                 .job
+                .header
                 .id,
         );
     }

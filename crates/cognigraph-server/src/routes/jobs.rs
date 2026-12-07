@@ -383,7 +383,7 @@ mod tests {
         let hidden = crate::tenancy::CURRENT_TENANT
             .scope(
                 "other".into(),
-                status(State(state.clone()), Path(submission.job.id)),
+                status(State(state.clone()), Path(submission.job.header.id)),
             )
             .await
             .unwrap_err()

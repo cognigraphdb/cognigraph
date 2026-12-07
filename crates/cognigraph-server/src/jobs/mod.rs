@@ -3,8 +3,10 @@
 //!
 //! `_cognigraph_jobs` is deliberately accessed through the raw backend retained by the
 //! server, never through `AppState::backend` (which protects every underscore
-//! collection). A job embeds its transition history so a state change and its
-//! audit event are one document replacement on every backend.
+//! collection). A job's header embeds its transition history so a state
+//! change and its audit event are one document replacement; the frozen input
+//! and execution payload live once in `_cognigraph_job_bodies` (see
+//! `records`).
 
 use crate::panic_boundary::Recover;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -37,6 +39,11 @@ use crate::tenancy::{CURRENT_TENANT, TenantScoped};
 pub const JOBS_COLLECTION: &str = "_cognigraph_jobs";
 pub const JOB_ARCHIVE_COLLECTION: &str = "_cognigraph_job_archive";
 pub const JOB_CATALOG_COLLECTION: &str = "_cognigraph_job_catalog";
+/// The frozen input and execution payload of each job, keyed by job id and
+/// shared by its hot and archived headers.
+pub const JOB_BODIES_COLLECTION: &str = "_cognigraph_job_bodies";
+/// Frozen bodies the worker keeps between the steps of the jobs it runs.
+const STEP_BODY_CACHE: usize = 4;
 const JOB_SCHEMA_VERSION: u32 = 1;
 const M21_JOB_SCHEMA_VERSION: u32 = 2;
 const M22_JOB_SCHEMA_VERSION: u32 = 3;
@@ -136,6 +143,9 @@ mod stranded;
 mod capacity;
 
 mod storage;
+
+mod bodies;
+pub(crate) use bodies::{inline_body, join_body};
 
 mod catalog_listing;
 

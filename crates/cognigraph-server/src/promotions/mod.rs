@@ -225,6 +225,8 @@ mod snapshot_import;
 
 mod snapshot_validation;
 
+mod snapshot_job_bodies;
+
 mod evidence_validation;
 
 mod decision_validation;

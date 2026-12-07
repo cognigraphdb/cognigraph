@@ -42,6 +42,7 @@ async fn a_first_pass_does_not_replace_an_accumulator_another_running_job_writes
         .await
         .unwrap()
         .job
+        .header
         .id;
     let stored = accumulator_of(&raw, &running).await;
     let scoped = TenantScoped::new("default".into(), raw.clone() as Arc<dyn GraphBackend>);

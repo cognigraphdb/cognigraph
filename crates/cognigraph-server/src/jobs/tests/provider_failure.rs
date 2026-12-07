@@ -58,7 +58,7 @@ impl cognigraph_embeddings::EmbeddingProvider for NoVectors {
 async fn failed_message(state: &AppState, id: &str) -> String {
     let job = wait_terminal(state, id).await;
     assert_eq!(job.status, JobStatus::Failed, "job: {:?}", job.error);
-    let error = job.error.expect("a failed job records its error");
+    let error = job.header.error.expect("a failed job records its error");
     assert!(!error.to_string().contains(MARKER), "{error}");
     error["message"].as_str().unwrap().to_string()
 }
@@ -118,7 +118,7 @@ async fn sideviews_job(
         )
         .await
         .unwrap();
-    (state, submission.job.id)
+    (state, submission.job.header.id)
 }
 
 #[tokio::test]
