@@ -23,6 +23,12 @@ impl NativeBackend {
         // stamp. Keep snapshot/build/publication ordered with writers; an old
         // build must not replace a sidecar that already absorbed a new delta.
         let state = self.read_state()?;
+        // Nothing is built for a collection that does not exist.
+        if !state.collection_types.contains_key(collection_name) {
+            return Err(CogniGraphError::CollectionNotFound(
+                collection_name.to_string(),
+            ));
+        }
         let store = self
             .store
             .as_ref()

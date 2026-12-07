@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.194 - 2026-12-07
+
+- Storage: dropping a collection removes its vector file, text index directories and in-memory search indexes, and opening a store removes those left by earlier drops; a vector search of a collection that does not exist answers 404 in every storage mode and creates nothing; a store keeps at most 32 text indexes (one per field list searched), evicting the least recently used.
+
 ## v2.7.193 - 2026-12-07
 
 - Vector search: in sidecar mode a collection may hold embeddings of several lengths, or empty ones, as in embedded mode: a query finds the rows of its own length instead of every search of the collection failing after a restart; empty embeddings are never searchable.

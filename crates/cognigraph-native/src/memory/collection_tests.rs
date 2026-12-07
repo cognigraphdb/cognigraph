@@ -203,6 +203,7 @@ async fn collection_ensures_preserve_live_and_reopened_derivatives() {
             .values()
             .next()
             .unwrap()
+            .index
             .clone();
         backend
             .ensure_collection("docs", CollectionType::Document)
@@ -216,7 +217,7 @@ async fn collection_ensures_preserve_live_and_reopened_derivatives() {
                 .read()
                 .unwrap()
                 .values()
-                .any(|index| Arc::ptr_eq(index, &text_index))
+                .any(|cached| Arc::ptr_eq(&cached.index, &text_index))
         );
         drop(text_index);
         if let Some((vector, _)) = mode {
