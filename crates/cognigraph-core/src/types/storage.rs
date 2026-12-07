@@ -65,6 +65,18 @@ pub enum IndexType {
     Vector,
 }
 
+/// Refuse a collection name no document id can address: an empty name, or
+/// one containing `/`, which separates a document id's collection from its
+/// key. Every path that creates a collection applies it.
+pub fn validate_collection_name(name: &str) -> crate::Result<()> {
+    if name.is_empty() || name.contains('/') {
+        return Err(crate::CogniGraphError::ValidationError(
+            "collection names must be non-empty and must not contain `/`".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

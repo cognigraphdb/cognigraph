@@ -55,7 +55,19 @@ async fn exact_unicode_source_handles_are_supported_and_slash_collections_reject
         ("cafe\u{301}", "a"),
         ("nested/source", "a"),
     ] {
-        seed(&state, collection, key, 0).await;
+        if collection.contains('/') {
+            // Such a collection can no longer be created; the side-view
+            // check still refuses the handle on its own.
+            assert!(matches!(
+                state
+                    .backend
+                    .create_document(collection, json!({"_key": key}))
+                    .await,
+                Err(CogniGraphError::ValidationError(_))
+            ));
+        } else {
+            seed(&state, collection, key, 0).await;
+        }
         let result = state
             .side_views
             .prepare(

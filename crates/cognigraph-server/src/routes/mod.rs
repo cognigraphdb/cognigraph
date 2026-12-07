@@ -2,6 +2,8 @@ pub mod admin;
 pub mod auth;
 pub mod batch;
 pub mod cache;
+#[cfg(test)]
+mod collection_name_tests;
 pub mod collections;
 #[cfg(feature = "enterprise")]
 pub mod construct;

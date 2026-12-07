@@ -76,6 +76,11 @@ Notes:
   the in-memory `BTreeMap` ordering exactly.
 - Consequently, collection names and document keys **must not contain
   `\u{0}`**. Writes reject offending names with a validation error.
+- A new collection, created explicitly or by the first write into it
+  (document, batch, edge, embedding, snapshot import), also needs a name a
+  document id can address: not empty and without `/`, which separates an
+  id's collection from its key. Every write path refuses such a name with a
+  validation error before anything is written.
 - Edges are stored identically to documents (they are JSON documents with
   `_from`/`_to`); the collection's type lives in `collections`.
 - Unique constraints are persisted, not derived: the definition and
