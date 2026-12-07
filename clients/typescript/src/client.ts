@@ -50,7 +50,20 @@ interface Received {
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-const segment = encodeURIComponent;
+/**
+ * One path segment, percent-encoded. A key of `.` or `..`, or an empty one,
+ * is refused: the URL rules every HTTP client follows drop or merge such a
+ * segment, whatever its encoding, so the request would reach another
+ * resource.
+ */
+function segment(value: string): string {
+  if (value === "" || value === "." || value === "..") {
+    throw new RangeError(
+      `${JSON.stringify(value)} cannot be sent as a path segment: URLs drop or merge it, so the request would reach another resource`,
+    );
+  }
+  return encodeURIComponent(value);
+}
 
 /**
  * A CogniGraph HTTP client for Bun and Node (20.3+). Stateless: a token is

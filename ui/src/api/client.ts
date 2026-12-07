@@ -21,6 +21,35 @@ export const REQUEST_TIMEOUT_MS = 300_000;
 /** How long one health probe waits; the console polls every 15 s. */
 export const HEALTH_TIMEOUT_MS = 10_000;
 
+/** A request path with a `.`, `..` or empty segment, refused before sending:
+ * URLs drop or merge such a segment whatever its encoding, so the request
+ * would reach another resource (a document keyed `..` would turn a delete
+ * into a call on the collection list). */
+export class UnsendablePathError extends Error {
+  constructor(readonly segment: string) {
+    super(
+      `${JSON.stringify(segment)} cannot be sent as a path segment: URLs drop or merge it, so the request would reach another resource`,
+    );
+    this.name = "UnsendablePathError";
+  }
+}
+
+/** Refuse a path whose segments a URL would rewrite. */
+function assertSendable(path: string) {
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+  for (const raw of pathname.split("/").slice(1)) {
+    let segment = raw;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      // Not valid percent-encoding: the server rejects it; no dot segment.
+    }
+    if (segment === "" || segment === "." || segment === "..") {
+      throw new UnsendablePathError(segment);
+    }
+  }
+}
+
 export class RequestTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
     super(`No answer from the server within ${Math.round(timeoutMs / 1000)} s`);
@@ -85,6 +114,7 @@ export class CogniGraphApi {
     timeoutMs: number,
     read: (response: Response) => Promise<T>,
   ): Promise<T> {
+    assertSendable(path);
     const headers = new Headers(init.headers);
     if (init.body) headers.set("Content-Type", "application/json");
     if (this.config.token) headers.set("Authorization", `Bearer ${this.config.token}`);

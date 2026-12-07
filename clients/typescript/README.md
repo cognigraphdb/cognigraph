@@ -47,7 +47,11 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 the JSON body, the text of a proxy page, or `null` for an empty body.
 
 Collection names and keys are percent-encoded, so every key character
-ArangoDB allows round-trips. A document field named `collection` is refused
+ArangoDB allows round-trips. A collection name, key or index name of `.`,
+`..` or the empty string is refused with a `RangeError` before any request:
+URLs drop or merge such a path segment whatever its encoding, so the request
+would reach another resource; address those documents with CGQL. A document
+field named `collection` is refused
 by `documents.create` because the API reserves that name; use a CGQL `INSERT`
 for such documents. Every call accepts `{ signal, timeoutMs }`.
 
