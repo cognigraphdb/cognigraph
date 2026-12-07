@@ -289,14 +289,10 @@ fn plan_collection<'a>(
     if let Some(docs) = entry.get("documents").and_then(Value::as_object) {
         for (key, given) in docs {
             let doc = cognigraph_core::snapshot::identified_document(name, key, given)?;
-            if collection_type == CollectionType::Edge {
-                for field in ["_from", "_to"] {
-                    if doc.get(field).and_then(Value::as_str).is_none() {
-                        return Err(CogniGraphError::ValidationError(format!(
-                            "snapshot edge `{key}` in `{name}` has no string `{field}`"
-                        )));
-                    }
-                }
+            if let Some(problem) = super::helpers::shape_problem(collection_type, &doc) {
+                return Err(CogniGraphError::ValidationError(format!(
+                    "snapshot document `{key}` in `{name}`: {problem}"
+                )));
             }
             documents.push((key.as_str(), doc));
         }

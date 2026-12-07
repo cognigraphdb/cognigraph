@@ -15,7 +15,8 @@ use super::indexes::{self, Entries};
 use super::{AdjacencyIndex, NativeBackend, NativeState};
 
 use super::helpers::{
-    check_collection_type, collection, collection_mut, edge_key, edge_matches, stamp_edge,
+    check_collection_type, check_shape, collection, collection_mut, edge_key, edge_matches,
+    stamp_edge,
 };
 
 impl NativeBackend {
@@ -24,6 +25,7 @@ impl NativeBackend {
         collection_name: &str,
         edge: Value,
     ) -> Result<DocumentId> {
+        check_shape(CollectionType::Edge, &edge)?;
         let from = edge
             .get("_from")
             .and_then(Value::as_str)
@@ -118,6 +120,12 @@ impl NativeBackend {
         relation_type: &str,
         mut data: Value,
     ) -> Result<Value> {
+        // The endpoints and relation are set below; the rest must be an object.
+        if !data.is_object() {
+            return Err(CogniGraphError::ValidationError(
+                "edge data must be a JSON object".into(),
+            ));
+        }
         let mut state = self.write_state()?;
         check_collection_type(&state, collection_name, CollectionType::Edge)?;
         let existing_key = self.triple_key(&state, collection_name, from, to, relation_type)?;

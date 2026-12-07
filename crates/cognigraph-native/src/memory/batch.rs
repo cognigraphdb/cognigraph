@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::storage::StoreOp;
 
-use super::helpers::{collection_mut, document_key, merge_json, stamp_document, stamp_edge};
+use super::helpers::{
+    check_shape, collection_mut, document_key, merge_json, stamp_document, stamp_edge,
+};
 use super::{NativeBackend, NativeState, VectorMode, indexes};
 
 impl NativeBackend {
@@ -43,17 +45,8 @@ impl NativeBackend {
                      collection_type: CollectionType,
                      value: Value|
          -> Result<Value> {
+            check_shape(collection_type, &value)?;
             if collection_type == CollectionType::Edge {
-                let object = value.as_object().ok_or_else(|| {
-                    CogniGraphError::ValidationError("edge must be a JSON object".into())
-                })?;
-                for field in ["_from", "_to"] {
-                    if object.get(field).and_then(Value::as_str).is_none() {
-                        return Err(CogniGraphError::ValidationError(format!(
-                            "edge missing {field}"
-                        )));
-                    }
-                }
                 Ok(stamp_edge(collection, key, value))
             } else {
                 Ok(stamp_document(collection, key, value))
