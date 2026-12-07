@@ -131,13 +131,20 @@ The operational routes stay at the **root** by convention: `GET /health`,
 
 - `GET /health` — process liveness (no auth). `GET /health/database` — backend
   readiness: HTTP 200 with `database: connected`, or HTTP 503 with
-  `database: disconnected`. Use the latter for platform readiness probes. In
-  multi-tenant mode this unauthenticated probe resolves the implicit `default`
-  tenant; it is not an aggregate check of every tenant store.
+  `database: disconnected`; the cause is logged, not returned. Use the latter
+  for platform readiness probes. In multi-tenant mode it checks the control
+  store (without authentication, that the data directory exists) and opens no
+  tenant store; it is not a check of every tenant store.
 - `GET /health/jobs` and `GET /health/promotions` — generic subsystem
-  readiness (Enterprise only); detailed tenant-local diagnostics stay behind Admin endpoints.
+  readiness (Enterprise only); they name no tenant and return no error text.
+  Detailed tenant-local diagnostics stay behind Admin endpoints and in the log.
 - `GET /metrics` — request counts/latencies in Prometheus text format, and
   `cognigraph_handler_panics_total`, the requests whose handler panicked.
+  The counters cover the whole process, so with authentication enabled the
+  route needs a credential whose role grants the Admin scope, or in
+  multi-tenant mode, where an Admin administers one tenant, the host
+  administrator's: give the scraper that account's API token (the Helm
+  chart's `metrics.serviceMonitor.bearerTokenSecret`).
   Every answer is counted, including a 408 from the request timeout and a
   429 from the rate limiter.
 - Load envelope (single node, in-memory, 2026-07-03 benchmarks): ~135k
@@ -161,7 +168,9 @@ The operational routes stay at the **root** by convention: `GET /health`,
   the panic message is logged at `error` level with the method and path. A
   panic does not leave the tenant store registry, the rate limiter or the
   recent-errors ring unusable: later requests keep using them.
-- The same events also fill a bounded in-memory ring (last 200), exposed
+- The same events also fill a bounded in-memory log (the last 200 of an
+  identified caller and, apart, the last 200 without one, so failing
+  requests without a credential cannot push a tenant's events out), exposed
   at **`GET /api/admin/logs`** (Admin scope) and shown in the console's
   Operations screen. It is scoped to the caller's tenant: a request
   rejected after its caller was identified (a 403, a suspended tenant)

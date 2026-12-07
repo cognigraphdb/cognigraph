@@ -38,6 +38,7 @@ mod panic_boundary;
 #[cfg(feature = "enterprise")]
 mod promotions;
 mod provider_failure;
+mod recent_errors;
 #[cfg(feature = "enterprise")]
 mod refusals;
 mod routes;
@@ -687,36 +688,7 @@ async fn serve() {
         }),
     );
     let metrics = std::sync::Arc::new(hardening::Metrics::new());
-    let metrics_route = metrics.clone();
-    #[cfg(feature = "enterprise")]
-    let job_metrics_route = state.jobs.clone();
-    #[cfg(feature = "enterprise")]
-    let promotion_metrics_route = state.promotions.clone();
-    app = app.route(
-        "/metrics",
-        axum::routing::get(move || {
-            let metrics = metrics_route.clone();
-            #[cfg(feature = "enterprise")]
-            let jobs = job_metrics_route.clone();
-            #[cfg(feature = "enterprise")]
-            let promotions = promotion_metrics_route.clone();
-            async move {
-                #[cfg(not(feature = "enterprise"))]
-                {
-                    metrics.render()
-                }
-                #[cfg(feature = "enterprise")]
-                {
-                    format!(
-                        "{}{}{}",
-                        metrics.render(),
-                        jobs.metrics_text(),
-                        promotions.metrics_text()
-                    )
-                }
-            }
-        }),
-    );
+    app = app.merge(routes::metrics::router(&state, metrics.clone()));
     // The metrics layer and the /api/admin/logs handler share one
     // recent-errors ring: the layer writes it, the handler reads it.
     let observability = hardening::Observability {

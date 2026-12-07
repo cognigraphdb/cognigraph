@@ -240,9 +240,10 @@ with `include_side_views: true`.
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
 | GET | `/health/jobs` | Durable job repository readiness (unauthenticated, root path) |
 
-`GET /health/jobs` exposes collection, data, and catalog failures observed by
-startup recovery or queue/catalog operations; it does not rescan all job
-history per health request. It is an operational root endpoint alongside
+`GET /health/jobs` reports failures observed by startup recovery or
+queue/catalog operations as `jobs: unavailable`; the failures themselves name
+tenants, so they go to the server log, not to the unauthenticated caller. It
+does not rescan all job history per health request. It is an operational root endpoint alongside
 `/health` and `/metrics`. Capacity exhaustion rejects new submission
 or retry admissions with HTTP 429 and `Retry-After: 1`; replaying an existing
 idempotent request does not need another slot. Quota updates and final slot
@@ -639,8 +640,8 @@ trust boundary.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Service health check |
-| GET | `/health/database` | Database readiness check via backend-agnostic `ping()`; HTTP 200 when connected, HTTP 503 when disconnected |
-| GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) |
+| GET | `/health/database` | Database readiness check via backend-agnostic `ping()`; HTTP 200 when connected, HTTP 503 when disconnected, with the cause in the server log only. In multi-tenant mode it checks the control store (without authentication, the data directory) and opens no tenant store |
+| GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) for the whole process; with authentication enabled it needs a credential with the Admin scope, or in multi-tenant mode the host administrator's |
 | GET | `/openapi.yaml` | Current OpenAPI specification |
 | POST | `/api/lua/execute` | Execute Lua script |
 | GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does) |

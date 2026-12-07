@@ -82,13 +82,14 @@ const auth = {
   jwtSecret: "synthetic-jwt-key-for-isolated-chart-verification",
 };
 const edition = enterprise ? "enterprise" : "community";
+const SCRAPE_TOKEN = { name: "cognigraph-scrape", key: "token" };
 const values = {
   auth,
   edition,
   // The local CI images; the chart's defaults name the published ones.
   image: { repository: "cognigraph", tag: enterprise ? "ci-enterprise" : "ci" },
   ingress: { enabled: true },
-  metrics: { serviceMonitor: { enabled: true } },
+  metrics: { serviceMonitor: { enabled: true, bearerTokenSecret: SCRAPE_TOKEN } },
   networkPolicy: { enabled: true },
 };
 
@@ -230,7 +231,11 @@ for (const [image, expected, version] of [
     "9".repeat(62),
   ],
 ] as [object, string, string][]) {
-  const pinned = render({ auth, image, metrics: { serviceMonitor: { enabled: true } } });
+  const pinned = render({
+    auth,
+    image,
+    metrics: { serviceMonitor: { enabled: true, bearerTokenSecret: SCRAPE_TOKEN } },
+  });
   check(
     serverContainer(pinned).image === expected,
     `${JSON.stringify(image)} renders ${serverContainer(pinned).image}`,
@@ -262,9 +267,33 @@ for (const [serveConsole, expected] of [
   );
 }
 
+// With auth on, /metrics needs an Admin token: the ServiceMonitor sends the
+// named Secret as a bearer token, and is refused without one.
+check(
+  tryRender({ auth, metrics: { serviceMonitor: { enabled: true } } }) === null,
+  "rendered an authenticated ServiceMonitor without a token Secret",
+);
+{
+  const endpoint = only(render(values), "ServiceMonitor").spec.endpoints[0];
+  check(
+    endpoint.authorization?.type === "Bearer" &&
+      endpoint.authorization?.credentials?.name === SCRAPE_TOKEN.name &&
+      endpoint.authorization?.credentials?.key === SCRAPE_TOKEN.key,
+    `the ServiceMonitor endpoint has authorization ${JSON.stringify(endpoint.authorization)}`,
+  );
+  const open = render({ auth: { enabled: false }, metrics: { serviceMonitor: { enabled: true } } });
+  check(
+    only(open, "ServiceMonitor").spec.endpoints[0].authorization === undefined,
+    "an unauthenticated ServiceMonitor carries authorization",
+  );
+}
+
 // Each pod is scraped once: the ServiceMonitor selects one Service.
 {
-  const monitored = render({ auth, metrics: { serviceMonitor: { enabled: true } } });
+  const monitored = render({
+    auth,
+    metrics: { serviceMonitor: { enabled: true, bearerTokenSecret: SCRAPE_TOKEN } },
+  });
   const selector: Record<string, string> = only(monitored, "ServiceMonitor").spec.selector
     .matchLabels;
   const selected = monitored.filter(
@@ -339,7 +368,7 @@ for (const [extra, expected] of [
 console.log(
   `PASS: ${variants.length + 1} Helm variants, ${rejected.length} rejection cases, plain-digit and ` +
     "true/false environment values, published images per edition at appVersion, digest pins with " +
-    "valid labels, console switch, one monitored Service, server selectors",
+    "valid labels, console switch, one monitored Service with an authenticated scrape, server selectors",
 );
 
 if (live) await liveCheck();

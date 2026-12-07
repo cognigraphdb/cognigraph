@@ -20,6 +20,7 @@ pub mod lua;
 mod lua_errors;
 #[cfg(feature = "enterprise")]
 pub mod materialized_repairs;
+pub mod metrics;
 #[cfg(all(test, feature = "enterprise"))]
 mod neuron_lifecycle_tests;
 #[cfg(all(test, feature = "enterprise"))]

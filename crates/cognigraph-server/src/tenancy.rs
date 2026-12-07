@@ -107,6 +107,11 @@ impl TenantRegistry {
         self
     }
 
+    /// The directory tenant stores live in, when they live on disk.
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
+        self.data_dir.as_deref()
+    }
+
     fn cache(&self, tenant: &str) -> Option<Arc<InMemoryCache>> {
         let config = self.cache_config.as_ref()?;
         if let Some(cache) = self.caches.read().recover().get(tenant) {

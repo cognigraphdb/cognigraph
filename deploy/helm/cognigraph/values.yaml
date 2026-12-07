@@ -163,6 +163,13 @@ metrics:
     enabled: false                 # requires the Prometheus Operator CRDs
     interval: 30s
     labels: {}
+    # With auth.enabled, /metrics answers only an Admin credential (the host
+    # administrator's in multi-tenant mode): name a Secret in this namespace
+    # holding that account's API token, sent as a bearer token. Required when
+    # both auth and the ServiceMonitor are enabled.
+    bearerTokenSecret:
+      name: ""
+      key: token
 
 networkPolicy:
   enabled: false

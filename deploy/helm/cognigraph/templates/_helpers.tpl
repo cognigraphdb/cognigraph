@@ -126,6 +126,9 @@ Validate the values that must not be wrong silently.
 {{- if and .Values.auth.enabled (not .Values.auth.existingSecret) (or (not .Values.auth.adminPassword) (not .Values.auth.hostAdminPassword) (not .Values.auth.jwtSecret)) }}
 {{- fail "cognigraph: auth.enabled=true requires auth.adminPassword, auth.hostAdminPassword and auth.jwtSecret, or auth.existingSecret with keys admin-password, host-admin-password, jwt-secret." }}
 {{- end }}
+{{- if and .Values.auth.enabled .Values.metrics.serviceMonitor.enabled (not (.Values.metrics.serviceMonitor.bearerTokenSecret | default dict).name) }}
+{{- fail "cognigraph: with auth.enabled, /metrics needs an Admin API token (the host administrator's in multi-tenant mode): set metrics.serviceMonitor.bearerTokenSecret.name (and .key) to a Secret holding one." }}
+{{- end }}
 {{- if and (eq .Values.storage.mode "paged") (ne .Values.storage.vectorMode "sidecar") }}
 {{- fail "cognigraph: storage.mode=paged requires storage.vectorMode=sidecar." }}
 {{- end }}

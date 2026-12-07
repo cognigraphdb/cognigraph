@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.231 - 2026-12-07
+
+- Security: with authentication on, `GET /metrics` needs an Admin API token (the host administrator's in multi-tenant mode); the Helm chart sends one from `metrics.serviceMonitor.bearerTokenSecret` and refuses to render a ServiceMonitor without it.
+- Security: `/health/jobs` and `/health/database` no longer return error text, which could name tenants; the server logs it. In multi-tenant mode the readiness probe checks the control store instead of opening the default tenant's store.
+- Fix: failed requests with no identifiable caller can no longer push a tenant's entries out of `/api/admin/logs`; they are kept apart from tenant-attributed entries.
+
 ## v2.7.230 - 2026-12-07
 
 - Fix: requests that time out (408) or are refused by the rate limiter (429) are now counted in `/metrics` and logged like other errors, and an error body over 64 KiB reaches the client whole instead of empty.

@@ -42,6 +42,9 @@ const MERGED_MODULES: &[(&str, &str)] = &[(
 )];
 
 const MAIN: &str = include_str!("main.rs");
+// Routers merged at the root, outside `/api`, like the routes main.rs
+// registers itself.
+const ROOT_MODULES: &[&str] = &[include_str!("routes/metrics.rs")];
 const SPEC: &str = crate::edition::OPENAPI;
 #[path = "edition_paths.rs"]
 mod edition_paths;
@@ -433,10 +436,12 @@ fn mounted_paths() -> Vec<String> {
             paths.push(format!("{base}{prefix}{route}"));
         }
     }
-    // Top-level routes registered directly in main.rs (`/openapi.yaml`,
-    // `/metrics`) — deliberately at root, not under `/api`.
-    for route in literal_args(MAIN, ".route(") {
-        paths.push(route);
+    // Top-level routes registered in main.rs (`/openapi.yaml`) or merged at
+    // the root (`/metrics`) — deliberately not under `/api`.
+    for source in std::iter::once(MAIN).chain(ROOT_MODULES.iter().copied()) {
+        for route in literal_args(source, ".route(") {
+            paths.push(route);
+        }
     }
     if !cfg!(feature = "enterprise") {
         paths.retain(|path| !edition_paths::enterprise_path(path));
