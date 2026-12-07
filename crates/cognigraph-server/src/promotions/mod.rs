@@ -131,6 +131,7 @@ const HEAD_FIELDS: &[&str] = &[
     "applied_decision_id",
     "selection",
     "updated_at_ms",
+    "unsigned_legacy",
     "projection_digest",
 ];
 

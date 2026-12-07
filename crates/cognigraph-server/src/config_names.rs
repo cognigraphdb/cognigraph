@@ -98,6 +98,7 @@ pub(crate) const OTHER_PROGRAMS: &[&str] = &[
     "COGNIGRAPH_LIVE_LLM",
     "COGNIGRAPH_M26_LIVE_FIXTURE_DIR",
     "COGNIGRAPH_ONNX_TEST_MODEL_DIR",
+    "COGNIGRAPH_PROMOTION_LIVE_FIXTURE_DIR",
 ];
 
 /// Families of names another program owns: the console's development

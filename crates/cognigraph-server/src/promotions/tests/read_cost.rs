@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn stable() -> PromotionTarget {
+pub(super) fn stable() -> PromotionTarget {
     PromotionTarget {
         space_type: SPACE.into(),
         channel: "stable".into(),
@@ -57,7 +57,7 @@ async fn retiring_a_tenant_forgets_its_free_lock() {
 }
 
 /// A tenant with one promoted head, built through the real flow.
-async fn promoted(label: &str) -> (AppState, Arc<PromotionManager>, String) {
+pub(super) async fn promoted(label: &str) -> (AppState, Arc<PromotionManager>, String) {
     let state = seeded(label).await;
     let manager = state.promotions.clone();
     let evidence = register(&state, label).await.unwrap();
