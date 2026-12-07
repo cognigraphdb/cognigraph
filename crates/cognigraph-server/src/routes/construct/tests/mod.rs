@@ -23,6 +23,8 @@ mod review_lanes;
 
 mod draft;
 
+mod draft_accumulator;
+
 mod answer_and_advice;
 
 mod answer_eval_scope;

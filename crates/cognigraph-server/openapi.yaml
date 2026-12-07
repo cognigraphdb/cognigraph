@@ -4847,7 +4847,7 @@ paths:
         '400': { description: "Existing space, empty corpus, too many async document groups, missing async key/provider, or invalid queued input" }
         '403': { description: Caller lacks graph-write scope }
         '408': { description: Configured request deadline exceeded }
-        '409': { description: Async idempotency key already names different input }
+        '409': { description: "Async idempotency key already names different input, or a synchronous draft while a construct.draft job for the same space is queued or running" }
         '413': { description: HTTP body exceeds 16 MiB + 64 KiB }
         '422': { description: JSON field types do not match the request }
         '429': { description: Async job capacity is full; Retry-After is returned }

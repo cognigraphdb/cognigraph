@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.216 - 2026-12-07
+
+- Data integrity (Enterprise): a resumed `construct.draft` job no longer overwrites a newer draft with an incomplete one marked complete. A resumed pass continues only the draft its own job wrote and fails without writing when that draft was deleted, replaced by a synchronous draft or another job, or accepted; retry with mode `restart` to draft from the first document. Every pass re-checks that the space is still new, a pass writes nothing when the draft changed while it ran, and a synchronous draft is refused with 409 while a draft job for the same space is queued or running.
+
 ## v2.7.215 - 2026-12-07
 
 - Data integrity: re-ingesting a chunk no longer deletes facts another construction built there. Rule ingestion replaces only rule-grounded facts, and a directed run replaces only its directed facts of the requested relations, so a directed run over a rule-ingested chunk or a second taxonomy over the same chunk adds facts instead of removing them. Mentions record the constructions that own them (`constructions`, absent on rule-only rows). When a chunk's text changes, every earlier occurrence of it is still removed.

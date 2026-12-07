@@ -110,7 +110,10 @@ curl -sS -i "$COGNIGRAPH_URL/api/construct/draft" \
 are rejected in generic job input. Async mode always groups by trimmed title,
 including one shared group for untitled chunks. It returns the job envelope,
 not a draft. The accumulator remains `drafting` and unacceptably incomplete
-until status `draft` is published. Review the artifact before explicitly using
+until status `draft` is published. While a draft job is queued or running, a
+synchronous draft of the same space is refused with 409 naming the job; a
+resumed job whose accumulator was replaced, deleted or accepted fails without
+writing. Review the artifact before explicitly using
 `cognigraph draft accept SPACE_ID`. Accepting a draft is not part of this example.
 
 Omit `async` or set it false for a synchronous result; `per_document` then selects
