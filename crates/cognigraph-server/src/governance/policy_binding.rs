@@ -19,7 +19,7 @@ impl PromotionManager {
             target,
             policy,
             binding,
-            now_millis(),
+            self.accepted_now(),
         )
         .await
     }
@@ -84,6 +84,18 @@ impl PromotionManager {
                 "promotion context governance binding does not match signed authority",
             ));
         }
+        let (crate::governance::KeyUse::ActiveAt(at_ms)
+        | crate::governance::KeyUse::AcceptedAt(at_ms)) = key_use;
+        crate::promotions::require_clock_at_least(
+            "signed policy revision",
+            revision.created_at_ms,
+            at_ms,
+        )?;
+        crate::promotions::require_clock_at_least(
+            "policy approval",
+            approval.approved_at_ms,
+            at_ms,
+        )?;
         self.require_key_locked(
             tenant,
             incarnation,
@@ -140,7 +152,7 @@ impl PromotionManager {
             &target,
             &resolved_policy,
             &binding,
-            now_millis(),
+            self.accepted_now(),
         )
         .await?;
         Ok(binding)

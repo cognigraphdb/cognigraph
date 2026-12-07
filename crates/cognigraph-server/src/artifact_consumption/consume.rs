@@ -22,7 +22,7 @@ impl PromotionManager {
         let set = context.artifact_attestations.as_ref().ok_or_else(|| {
             validation("M21 evaluation requires all five artifact attestation bindings")
         })?;
-        let started_at_ms = now_millis();
+        let started_at_ms = self.accepted_now();
         let active = self
             .active_artifact_attestations(
                 job.tenant,
@@ -258,7 +258,7 @@ impl PromotionManager {
         // released before the receipt is built.
         let completed_at_ms = {
             let _authority_guard = self.transition_lock.lock(job.tenant).await;
-            let completed_at_ms = now_millis();
+            let completed_at_ms = self.accepted_now();
             let final_active = self
                 .active_artifact_attestations(
                     job.tenant,

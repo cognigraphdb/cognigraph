@@ -171,9 +171,7 @@ impl PromotionManager {
         if self
             .key_revocation_locked(tenant, incarnation, id)
             .await?
-            .is_some_and(|revocation| {
-                revocation.recorded_at_ms <= at_ms && revocation.effective_at_ms <= at_ms
-            })
+            .is_some_and(|revocation| revocation.effective_at_ms <= at_ms)
         {
             return Err(CogniGraphError::Forbidden(
                 "governance key is revoked".into(),

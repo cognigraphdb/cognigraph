@@ -11,7 +11,9 @@ impl PromotionManager {
         let authority = self
             .load_governance_authority_locked(tenant, incarnation)
             .await?;
-        self.validate_governance_authority(tenant, incarnation, &authority)
+        self.validate_governance_authority(tenant, incarnation, &authority)?;
+        self.observe_stored_history(&authority, &BTreeMap::new(), &BTreeMap::new());
+        Ok(())
     }
 
     pub(super) async fn load_governance_authority_locked(

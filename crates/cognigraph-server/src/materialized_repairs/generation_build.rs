@@ -162,6 +162,7 @@ impl PromotionManager {
                 actor: actor.clone(),
                 idempotency_key_hash: key_hash.clone(),
                 request_digest: request_digest.clone(),
+                created_at_ms: self.accepted_now(),
             };
             cpu_stage("generation-record", move || {
                 build_generation_record(&inputs, derived)

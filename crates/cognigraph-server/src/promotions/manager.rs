@@ -67,6 +67,8 @@ pub struct PromotionManager {
         Mutex<crate::artifact_attestations::VerifiedAttestationSummaries>,
     /// Canonical sizes of repair candidates verified in this process.
     pub(crate) candidate_sizes: Mutex<VerifiedSizes>,
+    /// The time stamped on accepted records (see `acceptance_clock.rs`).
+    pub(crate) clock: AcceptanceClock,
 }
 
 impl PromotionManager {
@@ -85,7 +87,13 @@ impl PromotionManager {
             verified: VerifiedPayloads::default(),
             attestation_summaries: Mutex::default(),
             candidate_sizes: Mutex::default(),
+            clock: AcceptanceClock::default(),
         }
+    }
+
+    /// The acceptance time for a record admitted now.
+    pub(crate) fn accepted_now(&self) -> u64 {
+        self.clock.now()
     }
 
     /// Allow or forbid snapshot import of unsigned M18 promotion evidence and

@@ -150,7 +150,7 @@ impl PromotionManager {
             prior_evidence_id: Some(current.selection.evidence_id.clone()),
         };
         let gate_assessment_digest = canonical_digest(&target_evidence.gates)?;
-        let accepted_at_ms = now_millis();
+        let accepted_at_ms = self.accepted_now();
         // The target is judged by the authority it was accepted under: a
         // later expiry or revocation of its signers does not take away the
         // way back to it. The promoter's own intent is checked as active.

@@ -35,8 +35,8 @@ use crate::promotions::{
     DECISIONS_COLLECTION, DIGEST_ALGORITHM, EVIDENCE_COLLECTION, EvidenceRunRole,
     MAX_RECONCILE_DECISIONS, PromotionAction, PromotionDecision, PromotionEvidence, PromotionHead,
     PromotionManager, PromotionTarget, canonical_digest, canonical_json_bytes, digest_bytes,
-    new_record_id, now_millis, record_digest, same_stored_record, scoped_key,
-    validate_idempotency_key, validate_reason,
+    new_record_id, record_digest, same_stored_record, scoped_key, validate_idempotency_key,
+    validate_reason,
 };
 use crate::semantic_repairs::{
     ResolvedSemanticRepairAuthority, SEMANTIC_REPAIR_REVIEWS_COLLECTION,

@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.210 - 2026-12-07
+
+- Data integrity (Enterprise): a server clock that steps back (an NTP step, a restored virtual machine) can no longer stamp a governed record before the authority it depends on, which left the tenant's history unrecoverable. Acceptance times never move backwards and stay at or after the stored history the server has read; while the clock is behind authority it has not read yet, admission is refused with a conflict that names both times.
+- Security (Enterprise): a revoked governance key is unusable from the revocation's effective time, also when the server clock is behind the time the revocation was recorded.
+- Enterprise: a semantic repair review may be signed up to five minutes, the allowed clock skew, before its revision was accepted; beyond that the error names both timestamps instead of reporting an authority mismatch.
+
 ## v2.7.209 - 2026-12-07
 
 - Enterprise: an expired or revoked policy or artifact-attestor key no longer freezes a promotion channel. Rollback judges its target evidence by the keys that were valid when that evidence was accepted, so a channel can return to its last good head after a key is revoked. The next promotion can run on rotated keys: the same artifacts attested again by a new key count as the same artifacts, and a new policy revision carries rotated policy keys. Promote, reject and new evidence still require active keys. The governance operations guide describes the rotation steps.

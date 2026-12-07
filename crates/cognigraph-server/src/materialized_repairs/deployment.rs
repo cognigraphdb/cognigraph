@@ -151,7 +151,7 @@ impl PromotionManager {
             }
         }
 
-        let now = now_millis();
+        let now = self.accepted_now();
         validate_deployment_intent_payload(payload, tenant, incarnation, now)?;
         if authorization.statement.schema_version
             != cognigraph_governance::GOVERNANCE_SCHEMA_VERSION
