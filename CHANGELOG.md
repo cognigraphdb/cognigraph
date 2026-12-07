@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.192 - 2026-12-07
+
+- Data integrity: in paged mode, a collection created by an atomic batch is a document collection at once, as in the other modes: an edge write into it is refused instead of turning it into an edge collection.
+
 ## v2.7.191 - 2026-12-07
 
 - Security: failed sign-ins are throttled per name and source address and per source address over 15 minutes (`COGNIGRAPH_LOGIN_FAILURE_LIMIT`, default 5, 0 to switch off), answered with 429 and `Retry-After`; a sign-in for a name with no account takes as long as a wrong password; password hashing runs off the request threads with bounded concurrency; API token checks and sign-ins read through indexes, and an unknown API token is refused without waiting for tenant lifecycle work.
