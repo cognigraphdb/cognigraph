@@ -11,7 +11,7 @@ impl PromotionManager {
     ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
         require_native_atomic_backend(self)?;
         self.ensure_materialized_repair_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.current_semantic_repair_deployment_locked(tenant, incarnation, space_type)
             .await
     }
@@ -22,6 +22,39 @@ impl PromotionManager {
         incarnation: &str,
         space_type: &str,
     ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
+        crate::promotions::with_authority_memo(self.read_semantic_repair_deployment_locked(
+            tenant,
+            incarnation,
+            space_type,
+            false,
+        ))
+        .await
+    }
+
+    /// `current_semantic_repair_deployment_locked` with the chains validated
+    /// in full, for deployment itself.
+    pub(super) async fn validated_semantic_repair_deployment_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        space_type: &str,
+    ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
+        crate::promotions::with_authority_memo(self.read_semantic_repair_deployment_locked(
+            tenant,
+            incarnation,
+            space_type,
+            true,
+        ))
+        .await
+    }
+
+    async fn read_semantic_repair_deployment_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        space_type: &str,
+        full: bool,
+    ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
         let key = deployment_head_key(tenant, incarnation, space_type)?;
         let stored = self
             .get_authority_raw::<SemanticRepairDeploymentHead>(
@@ -30,9 +63,15 @@ impl PromotionManager {
                 &key,
             )
             .await?;
-        let chains = self
-            .validated_deployment_chains_locked(tenant, incarnation)
-            .await?;
+        let chains = if full {
+            Arc::new(
+                self.validated_deployment_chains_locked(tenant, incarnation)
+                    .await?,
+            )
+        } else {
+            self.current_deployment_chains_locked(tenant, incarnation)
+                .await?
+        };
         let Some(decision) = chains.get(space_type).and_then(|chain| chain.last()) else {
             if stored.is_some() {
                 return Err(conflict("M26 deployment head has no immutable authority"));
@@ -74,6 +113,9 @@ impl PromotionManager {
         id: &str,
     ) -> Result<SemanticRepairGenerationRecord, CogniGraphError> {
         let key = scoped_key(tenant, incarnation, "m26g", id);
+        if let Some(record) = crate::promotions::authority_memo::memo_generation(&key) {
+            return Ok(record);
+        }
         let record = self
             .get_authority_raw::<SemanticRepairGenerationRecord>(
                 tenant,
@@ -84,6 +126,7 @@ impl PromotionManager {
             .ok_or_else(|| not_found("semantic repair generations", id))?;
         self.validate_stored_semantic_repair_generation(&record, tenant, incarnation)
             .await?;
+        crate::promotions::authority_memo::remember_generation(&key, &record);
         Ok(record)
     }
 

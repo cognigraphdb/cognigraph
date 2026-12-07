@@ -257,7 +257,7 @@ impl PromotionManager {
         // receipt cutoff, so a revocation cannot commit between them, and
         // released before the receipt is built.
         let completed_at_ms = {
-            let _authority_guard = self.transition_lock.lock().await;
+            let _authority_guard = self.transition_lock.lock(job.tenant).await;
             let completed_at_ms = now_millis();
             let final_active = self
                 .active_artifact_attestations(

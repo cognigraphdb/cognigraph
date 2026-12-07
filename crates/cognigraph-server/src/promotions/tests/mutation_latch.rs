@@ -93,7 +93,7 @@ async fn promote(
 async fn assert_mutations_accepted(fixture: &Fixture, key: &str) {
     fixture.manager.health().unwrap();
     {
-        let _guard = fixture.manager.transition_lock.lock().await;
+        let _guard = fixture.manager.transition_lock.lock(TENANT).await;
         fixture
             .manager
             .ensure_unmaterialized_ingest_allowed_locked(TENANT, INCARNATION, SPACE)

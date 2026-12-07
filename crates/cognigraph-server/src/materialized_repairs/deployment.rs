@@ -32,7 +32,7 @@ impl PromotionManager {
             "authorization": authorization,
         }))?;
 
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
         if let Some(existing) = self
@@ -48,7 +48,7 @@ impl PromotionManager {
             if existing.actor == actor && existing.request_digest == request_digest {
                 // Validate the current chain and active target, but return the
                 // exact historical resulting head for this idempotent act.
-                self.current_semantic_repair_deployment_locked(
+                self.validated_semantic_repair_deployment_locked(
                     tenant,
                     incarnation,
                     &existing.space_type,
@@ -98,7 +98,7 @@ impl PromotionManager {
             ));
         }
         let current = self
-            .current_semantic_repair_deployment_locked(
+            .validated_semantic_repair_deployment_locked(
                 tenant,
                 incarnation,
                 &generation.target.space_type,
@@ -354,6 +354,7 @@ impl PromotionManager {
                 doc: serde_json::to_value(&head)?,
             }
         });
+        self.validated.invalidate(tenant);
         self.backend.execute_batch(ops).await?;
         self.record_m26_deployment(false);
         Ok(DeploymentMutation {

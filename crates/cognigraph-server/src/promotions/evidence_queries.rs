@@ -50,11 +50,16 @@ impl PromotionManager {
         validate_record_id("evidence id", id)?;
         self.ensure_repository(tenant).await?;
         let key = scoped_key(tenant, incarnation, "e", id);
+        if let Some(record) = authority_memo::memo_evidence(&key) {
+            return Ok(record);
+        }
+        self.metrics.evidence_loads.fetch_add(1, Ordering::Relaxed);
         let record = self
             .get_authority_raw(tenant, EVIDENCE_COLLECTION, &key)
             .await?
             .ok_or_else(|| not_found("promotion evidence", id))?;
         self.validate_stored_evidence(&record, tenant, incarnation)?;
+        authority_memo::remember_evidence(&key, &record);
         Ok(record)
     }
 

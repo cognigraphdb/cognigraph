@@ -17,6 +17,8 @@ pub(super) struct FailNextBatchBackend {
 pub(super) struct StoreFaults {
     next_read: std::sync::Mutex<Option<String>>,
     next_write: std::sync::Mutex<Option<String>>,
+    /// Unprojected whole-collection reads, by collection.
+    full_lists: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
 }
 
 impl StoreFaults {
@@ -28,6 +30,25 @@ impl StoreFaults {
     /// Fail the next `create_document` or `replace_document` on `collection`.
     pub(super) fn fail_next_write(&self, collection: &str) {
         *self.next_write.lock().unwrap() = Some(collection.into());
+    }
+
+    /// How many unprojected `list_documents` reads hit `collection`.
+    pub(super) fn full_lists(&self, collection: &str) -> usize {
+        self.full_lists
+            .lock()
+            .unwrap()
+            .get(collection)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn count_full_list(&self, collection: &str) {
+        *self
+            .full_lists
+            .lock()
+            .unwrap()
+            .entry(collection.into())
+            .or_default() += 1;
     }
 
     fn take(slot: &std::sync::Mutex<Option<String>>, collection: &str) -> bool {
@@ -115,6 +136,7 @@ impl GraphBackend for FailNextBatchBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> BackendResult<Vec<Value>> {
+        self.faults.count_full_list(collection);
         self.inner.list_documents(collection, limit, offset).await
     }
 

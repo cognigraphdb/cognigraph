@@ -14,7 +14,7 @@ pub struct PromotionPage<T> {
     pub next_cursor: Option<String>,
 }
 #[derive(Default)]
-pub(super) struct PromotionMetrics {
+pub(crate) struct PromotionMetrics {
     pub(super) evidence_created: AtomicU64,
     pub(super) evidence_replayed: AtomicU64,
     pub(super) decisions_created: AtomicU64,
@@ -29,13 +29,25 @@ pub(super) struct PromotionMetrics {
     pub(super) m26_deployment_replays: AtomicU64,
     pub(super) m26_reconciliations: AtomicU64,
     pub(super) m26_repairs: AtomicU64,
+    /// Stored M26 deployment decisions validated (read cost, tests).
+    pub(crate) m26_deployment_validations: AtomicU64,
+    /// Stored M26 generations validated (read cost, tests).
+    pub(crate) m26_generation_validations: AtomicU64,
+    /// Promotion evidence records read from the store (read cost, tests).
+    pub(super) evidence_loads: AtomicU64,
+    /// Promotion decisions read from the store (read cost, tests).
+    pub(super) decision_loads: AtomicU64,
 }
-/// Singleton M18 control-plane repository. The process-local transition lock
-/// is intentional: CogniGraph does not claim multi-writer/HA coordination.
+/// Singleton M18 control-plane repository. The transition locks are per
+/// tenant and process-local: CogniGraph does not claim multi-writer/HA
+/// coordination.
 pub struct PromotionManager {
     pub(crate) backend: Arc<dyn GraphBackend>,
     pub(crate) jobs: Arc<JobManager>,
-    pub(crate) transition_lock: tokio::sync::Mutex<()>,
+    pub(crate) transition_lock: TenantLocks,
+    /// What this process has validated of each tenant's governed history
+    /// (see `validated_state.rs`).
+    pub(crate) validated: ValidatedState,
     pub(crate) paused_tenants: Mutex<HashSet<String>>,
     pub(crate) errors: Mutex<HashMap<String, String>>,
     /// Tenants whose latch entry in `errors` was set by a committed decision
@@ -46,7 +58,7 @@ pub struct PromotionManager {
     /// Whether snapshot import may introduce unsigned M18 promotion records.
     /// Off unless the operator switches legacy restore on.
     pub(crate) legacy_promotion_import: std::sync::atomic::AtomicBool,
-    pub(super) metrics: PromotionMetrics,
+    pub(crate) metrics: PromotionMetrics,
     /// Signed payloads verified in this process (see `verified.rs`).
     pub(crate) verified: VerifiedPayloads,
     /// Summaries of attestations verified in this process, by record key,
@@ -62,7 +74,8 @@ impl PromotionManager {
         Self {
             backend,
             jobs,
-            transition_lock: tokio::sync::Mutex::new(()),
+            transition_lock: TenantLocks::default(),
+            validated: ValidatedState::default(),
             paused_tenants: Mutex::new(HashSet::new()),
             errors: Mutex::new(HashMap::new()),
             head_projection_failures: Mutex::new(HashMap::new()),
@@ -101,14 +114,16 @@ impl PromotionManager {
     }
 
     pub fn retire_tenant(&self, tenant: &str) {
+        // Clearing the latch also drops what was validated for the tenant.
         self.clear_latch(tenant);
+        self.transition_lock.forget(tenant);
     }
 
     /// Fence new promotion mutations and drain any request that entered before
     /// tenant suspension. The fence remains set until explicit recovery and
     /// resume, including across store quarantine and same-name recreation.
     pub async fn pause_tenant(&self, tenant: &str) {
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.paused_tenants.lock().recover().insert(tenant.into());
     }
 

@@ -169,6 +169,7 @@ mod legacy_materialization;
 
 mod raw_materialization;
 
+mod chain_read_cost;
 mod import_in_parts;
 mod materialization_lifecycle;
 
@@ -196,4 +197,6 @@ mod non_canonical_artifacts;
 mod oracle_binding;
 mod verified_reads;
 
+mod idempotency_scan;
 mod poisoned_locks;
+mod read_cost;

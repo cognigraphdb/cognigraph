@@ -43,7 +43,7 @@ pub(super) async fn directed(
     // incarnation is resolved only under the transition boundary.
     let tenant = current_tenant();
     let incarnation = {
-        let _transition = state.promotions.transition_lock.lock().await;
+        let _transition = state.promotions.transition_lock.lock(&tenant).await;
         let incarnation = JobManager::tenant_incarnation(&state, &tenant).await?;
         state
             .promotions
@@ -59,7 +59,7 @@ pub(super) async fn directed(
     // Take the boundary again and repeat admission before the first write:
     // a deployment, pause or new tenant incarnation that landed while the
     // model was answering wins, and nothing of this request is written.
-    let transition = state.promotions.transition_lock.lock().await;
+    let transition = state.promotions.transition_lock.lock(&tenant).await;
     if JobManager::tenant_incarnation(&state, &tenant).await? != incarnation {
         return Err(AppError(CogniGraphError::DocumentConflict(format!(
             "tenant `{tenant}` was re-created while the directed completion ran; nothing was written"

@@ -98,7 +98,7 @@ impl PromotionManager {
         }
         require_native_atomic_backend(self)?;
         let chains = self
-            .validated_deployment_chains_locked(tenant, incarnation)
+            .current_deployment_chains_locked(tenant, incarnation)
             .await?;
         if chains.contains_key(space_type) {
             return Err(conflict(format!(
@@ -118,7 +118,7 @@ impl PromotionManager {
         vetoes: &[VetoRule],
     ) -> Result<usize, CogniGraphError> {
         let (tenant, incarnation) = scope;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_unmaterialized_ingest_allowed_locked(tenant, incarnation, space_type)
             .await?;
         ingest_chunks(backend, space_type, config, chunks, vetoes).await

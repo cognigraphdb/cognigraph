@@ -483,20 +483,36 @@ the governed address chain upstream without changing M22 history. They do not
 prove extraction/OCR fidelity, preserve CAS custody inside the database,
 materialize full operational graph state, or independently attest execution.
 
-The process-local transition lock remains a singleton boundary, not HA,
-consensus, or a database quorum. The selected `{space_type, channel}` head is
+The transition lock is held per tenant: one tenant's reconciliation, ingest
+or deployment does not hold up another tenant's governed reads and writes.
+It is process-local and remains a singleton boundary, not HA, consensus, or
+a database quorum. The selected `{space_type, channel}` head is
 only a control-plane pointer and never triggers work. M26 provides a separate
 explicit signed Native graph-projection switch; it does not deploy a binary,
 run automatically, route external traffic, restart a service, or switch an
 external consumer.
 
-Two scale limits are explicit in the foundation. One target channel may have
-at most 10,000 actionable (head-changing promote/rollback) decisions; start a
-new channel before that lifecycle limit. Full status/recovery and snapshot
-validation currently materialize tenant-wide evidence and decision authority
-plus governance authority in memory before checking all chains. Routine target
-reconciliation uses a target index, but bounded/streaming tenant-wide authority
-recovery is future scale work.
+Scale limits are explicit in the foundation. One target channel may have at
+most 10,000 actionable (head-changing promote/rollback) decisions, 1,000
+non-actionable (rejected or blocked) decisions and 10,000 evidence bundles;
+start a new channel before those lifecycle limits. Full status/recovery and
+snapshot validation currently materialize tenant-wide evidence and decision
+authority plus governance authority in memory before checking all chains.
+Routine target reconciliation uses a target index, but bounded/streaming
+tenant-wide authority recovery is future scale work.
+
+The head read (`GET /api/promotions/current/…`), governed-ingest admission
+and `GET /api/semantic-repairs/deployments/current/…` validate a target's
+history, or the tenant's deployment chains, in full the first time and then
+answer from what that validation established until the next governed write
+in the tenant: evidence, decision, head, governance, Semantic Repair or
+deployment records, a snapshot import, the integrity latch being set or
+cleared, or a change of governance root. Governed ingest still checks the
+selected revision, its review and the review's approver against revocation
+on every call. Promote, reject, rollback, evidence registration, deploy,
+status, recovery, snapshot import and Admin reconcile always validate in
+full, so a record changed directly in the store, behind the server, is
+caught by the next of those and latches the tenant.
 
 M26 separately caps one tenant incarnation at 64 retained generations, one
 space at 16 retained generations and 10,000 deployment decisions, and all

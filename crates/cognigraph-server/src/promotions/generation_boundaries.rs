@@ -10,6 +10,25 @@ pub(super) fn ensure_actionable_capacity(decisions_scanned: usize) -> Result<(),
     }
     Ok(())
 }
+pub(super) fn ensure_non_actionable_capacity(
+    non_actionable_scanned: usize,
+) -> Result<(), CogniGraphError> {
+    if non_actionable_scanned >= MAX_NON_ACTIONABLE_DECISIONS_PER_TARGET {
+        return Err(conflict(format!(
+            "promotion target has reached its {MAX_NON_ACTIONABLE_DECISIONS_PER_TARGET} non-actionable decision limit; use a new target channel"
+        )));
+    }
+    Ok(())
+}
+/// A target holds at most `MAX_EVIDENCE_PER_TARGET` evidence bundles.
+pub(super) fn ensure_evidence_capacity(existing: usize) -> Result<(), CogniGraphError> {
+    if existing >= MAX_EVIDENCE_PER_TARGET {
+        return Err(conflict(format!(
+            "promotion target has reached its {MAX_EVIDENCE_PER_TARGET} evidence bundle limit; use a new target channel"
+        )));
+    }
+    Ok(())
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AuthorityGeneration {
     M18,

@@ -1510,6 +1510,11 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         .unwrap(),
                     Some(deployment_rollback.head.clone())
                 );
+                super::chain_read_cost::assert_one_read_per_record(
+                    &manager,
+                    [&generation_a, &generation_b],
+                )
+                .await;
                 for (collection, key, expected) in &other_rows {
                     assert_eq!(
                         raw.get_document(collection, key).await.unwrap().as_ref(),

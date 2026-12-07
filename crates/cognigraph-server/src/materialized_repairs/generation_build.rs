@@ -28,7 +28,7 @@ impl PromotionManager {
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let request_digest = canonical_digest(&request)?;
         let pinned = {
-            let _guard = self.transition_lock.lock().await;
+            let _guard = self.transition_lock.lock(tenant).await;
             if let Some(existing) = self
                 .generation_by_idempotency_locked(tenant, incarnation, &key_hash)
                 .await?
@@ -169,7 +169,7 @@ impl PromotionManager {
             .await?
         };
 
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         let current = self
             .pin_materialization_authority_locked(
                 tenant,

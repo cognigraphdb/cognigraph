@@ -157,24 +157,43 @@ impl PromotionManager {
                 "governance key is inactive or has the wrong purpose".into(),
             ));
         }
-        let revocation_id = key_revocation_id(tenant, incarnation, id);
+        if self
+            .key_revocation_locked(tenant, incarnation, id)
+            .await?
+            .is_some_and(|revocation| {
+                revocation.recorded_at_ms <= at_ms && revocation.effective_at_ms <= at_ms
+            })
+        {
+            return Err(CogniGraphError::Forbidden(
+                "governance key is revoked".into(),
+            ));
+        }
+        Ok(record)
+    }
+
+    /// The validated revocation of one registered key, if any: a single
+    /// keyed read, so a check of one signer does not load the tenant's
+    /// whole revocation list.
+    pub(crate) async fn key_revocation_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        registration_id: &str,
+    ) -> Result<Option<GovernanceKeyRevocation>, CogniGraphError> {
+        let revocation_id = key_revocation_id(tenant, incarnation, registration_id);
         let revocation_key = scoped_key(tenant, incarnation, "gkr", &revocation_id);
-        if let Some(revocation) = self
+        let Some(revocation) = self
             .get_authority_raw::<GovernanceKeyRevocation>(
                 tenant,
                 GOVERNANCE_KEY_REVOCATIONS_COLLECTION,
                 &revocation_key,
             )
             .await?
-        {
-            self.validate_stored_revocation_record(&revocation, tenant, incarnation)?;
-            if revocation.recorded_at_ms <= at_ms && revocation.effective_at_ms <= at_ms {
-                return Err(CogniGraphError::Forbidden(
-                    "governance key is revoked".into(),
-                ));
-            }
-        }
-        Ok(record)
+        else {
+            return Ok(None);
+        };
+        self.validate_stored_revocation_record(&revocation, tenant, incarnation)?;
+        Ok(Some(revocation))
     }
 
     pub(super) async fn get_policy_locked(

@@ -9,6 +9,9 @@ impl PromotionManager {
         tenant: &str,
         incarnation: &str,
     ) -> Result<(), CogniGraphError> {
+        self.metrics
+            .m26_deployment_validations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let result = async {
             let generation = self
                 .get_semantic_repair_generation_locked(

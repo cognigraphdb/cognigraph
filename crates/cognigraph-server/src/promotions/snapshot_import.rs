@@ -67,7 +67,7 @@ impl PromotionManager {
         mut snapshot: Value,
     ) -> Result<(), CogniGraphError> {
         self.ensure_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.preflight_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
@@ -90,6 +90,7 @@ impl PromotionManager {
             collections
                 .remove(crate::materialized_repairs::SEMANTIC_REPAIR_DEPLOYMENT_HEADS_COLLECTION);
         }
+        self.validated.invalidate(tenant);
         if let Err(error) = self.backend.import_snapshot(sanitized).await {
             self.record_integrity_error(tenant, &error);
             return Err(error);

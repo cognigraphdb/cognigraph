@@ -12,7 +12,7 @@ impl PromotionManager {
         binding: &PolicyGovernanceBinding,
     ) -> Result<(), CogniGraphError> {
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.validate_policy_binding_locked(
             tenant,
             incarnation,
@@ -88,7 +88,7 @@ impl PromotionManager {
         approval_id: &str,
     ) -> Result<PolicyGovernanceBinding, CogniGraphError> {
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         let approval = self
             .get_approval_locked(tenant, incarnation, approval_id)
             .await?;

@@ -35,7 +35,7 @@ pub(super) async fn governed_ingest(
         .ensure_semantic_repair_repository(&tenant)
         .await?;
 
-    let transition = state.promotions.transition_lock.lock().await;
+    let transition = state.promotions.transition_lock.lock(&tenant).await;
     state
         .promotions
         .ensure_unmaterialized_ingest_allowed_locked(&tenant, &incarnation, &req.target.space_type)

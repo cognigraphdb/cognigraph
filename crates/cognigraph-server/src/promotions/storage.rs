@@ -20,6 +20,7 @@ impl PromotionManager {
             self.record_integrity_error(tenant, &error);
             return Err(error);
         }
+        self.validated.invalidate(tenant);
         self.backend
             .create_document(collection, serde_json::to_value(record)?)
             .await?;

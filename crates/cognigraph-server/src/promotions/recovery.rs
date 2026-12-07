@@ -9,7 +9,7 @@ impl PromotionManager {
         incarnation: &str,
     ) -> Result<usize, CogniGraphError> {
         self.ensure_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         let evidence = self
             .all_scoped_records::<PromotionEvidence>(EVIDENCE_COLLECTION, tenant, incarnation, "e")
             .await?;

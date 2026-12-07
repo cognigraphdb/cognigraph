@@ -294,7 +294,10 @@ async fn flow() {
 
     // Stored authority is validated before compatibility filtering. Even
     // an unrelated target's review must therefore fail closed if its
-    // immutable bytes are corrupted.
+    // immutable bytes are corrupted. A direct-store write bypasses the
+    // governed write path, so the remembered validation of this head does
+    // not see it: the full check (reconcile, status, recovery) does, and
+    // the integrity latch it sets then refuses resolution as well.
     let mut tampered_review = serde_json::to_value(other_review.clone()).unwrap();
     tampered_review["reason"] = json!("tampered unrelated review");
     raw.replace_document(
@@ -305,10 +308,14 @@ async fn flow() {
     .await
     .unwrap();
     assert!(matches!(
+        manager.reconcile(TENANT, INCARNATION, &target, true).await,
+        Err(CogniGraphError::DocumentConflict(_))
+    ));
+    assert!(matches!(
         manager
             .resolve_current_semantic_repair_authority(TENANT, INCARNATION, &target)
             .await,
-        Err(CogniGraphError::DocumentConflict(_))
+        Err(CogniGraphError::ConnectionError(_))
     ));
 
     // Restore the unrelated record and clear the integrity latch before

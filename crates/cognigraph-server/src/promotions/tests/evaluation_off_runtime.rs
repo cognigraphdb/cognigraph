@@ -109,7 +109,7 @@ async fn lock_flow() {
     let stage = probe::install("receipt", Duration::from_secs(3));
     let id = submit(&state, "off-runtime-lock", &context).await;
     let started = stage.wait_started().await;
-    let guard = state.promotions.transition_lock.lock().await;
+    let guard = state.promotions.transition_lock.lock(TENANT).await;
     let waited = started.elapsed();
     drop(guard);
     probe::clear();

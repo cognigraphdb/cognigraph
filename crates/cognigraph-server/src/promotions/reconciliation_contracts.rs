@@ -14,6 +14,10 @@ pub struct ReconcileResult {
     pub target: PromotionTarget,
     pub dry_run: bool,
     pub decisions_scanned: usize,
+    /// Rejections and blocked promotions of the target (not part of the
+    /// public answer).
+    #[serde(skip)]
+    pub non_actionable_scanned: usize,
     pub head_changed: bool,
     pub head: Option<PromotionHead>,
 }

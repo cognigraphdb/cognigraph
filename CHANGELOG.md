@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.206 - 2026-12-07
+
+- Enterprise: promotion and Semantic Repair work is locked per tenant, so one tenant's reconciliation, ingest or deployment no longer holds up the others. The promotion head read, governed ingest and the deployment head read validate a target's history once and reuse that until the tenant's next governed write; mutations, status, recovery, snapshot import and Admin reconcile still validate in full. A promotion target now takes at most 1,000 rejected or blocked decisions and 10,000 evidence bundles (409 past either; start a new channel). The Idempotency-Key check of signed governance records reads only the tenant's own records.
+
 ## v2.7.205 - 2026-12-07
 
 - Enterprise availability: one tenant whose durable jobs or promotion records cannot be recovered no longer stops the server, or fails that tenant's every request. That tenant is fenced instead. Its durable jobs are refused and reported in `/health/jobs`, and its promotion mutations are latched. Its reads and ordinary writes, and every other tenant, are served. This also covers a missing `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` while a tenant holds signed keys. The start is aborted only when the tenant list cannot be read. `POST /api/admin/jobs/recover` and `POST /api/admin/promotions/recover` retry the failed recovery first; success lifts the fence, and a restart retries as well.

@@ -37,7 +37,43 @@ impl PromotionManager {
         Ok(records)
     }
 
+    /// The tenant's deployment chains, validated in full the first time and
+    /// then remembered until a governed write in the tenant (see
+    /// `promotions/validated_state.rs`). Status and recovery validate in
+    /// full instead.
+    pub(super) async fn current_deployment_chains_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<Arc<crate::promotions::DeploymentChains>, CogniGraphError> {
+        if let Some(chains) = self.validated.deployment_chains(tenant, incarnation) {
+            return Ok(chains);
+        }
+        let at = self.validated.epoch(tenant);
+        let chains = Arc::new(
+            self.validated_deployment_chains_locked(tenant, incarnation)
+                .await?,
+        );
+        self.validated
+            .remember_deployment_chains(tenant, at, incarnation, chains.clone());
+        Ok(chains)
+    }
+
+    /// Validate every deployment decision of the tenant and its chains. One
+    /// call reads and validates each generation, promotion decision and
+    /// evidence record once (`promotions/authority_memo.rs`).
     pub(super) async fn validated_deployment_chains_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<BTreeMap<String, Vec<SemanticRepairDeploymentDecision>>, CogniGraphError> {
+        crate::promotions::with_authority_memo(
+            self.validate_deployment_chains_locked(tenant, incarnation),
+        )
+        .await
+    }
+
+    async fn validate_deployment_chains_locked(
         &self,
         tenant: &str,
         incarnation: &str,
