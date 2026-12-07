@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.207 - 2026-12-07
+
+- Enterprise: a promotion head selected by an unsigned (pre-signing) promotion is no longer reported as malformed. `GET /api/admin/promotions/status` reports such a tenant healthy and runs its per-target checks, and a snapshot import no longer deletes and rewrites that head.
+
 ## v2.7.206 - 2026-12-07
 
 - Enterprise: promotion and Semantic Repair work is locked per tenant, so one tenant's reconciliation, ingest or deployment no longer holds up the others. The promotion head read, governed ingest and the deployment head read validate a target's history once and reuse that until the tenant's next governed write; mutations, status, recovery, snapshot import and Admin reconcile still validate in full. A promotion target now takes at most 1,000 rejected or blocked decisions and 10,000 evidence bundles (409 past either; start a new channel). The Idempotency-Key check of signed governance records reads only the tenant's own records.
