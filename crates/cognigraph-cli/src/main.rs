@@ -7,6 +7,8 @@ mod client;
 mod embed;
 #[cfg(feature = "enterprise")]
 mod neuron_evidence;
+#[cfg(feature = "enterprise")]
+mod neuron_pages;
 mod references;
 mod snapshot_export;
 mod snapshot_parts;
@@ -855,11 +857,11 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         )?)),
         #[cfg(feature = "enterprise")]
         Command::NeuronAudit { space } => {
-            let response = api.get(&format!("/neurons?space_type={space}&status=accepted"))?;
-            let samples: Vec<Value> = response["neurons"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+            let accepted = neuron_pages::all_neurons(
+                &format!("/neurons?space_type={space}&status=accepted"),
+                |path| api.get(path),
+            )?;
+            let samples: Vec<Value> = accepted
                 .into_iter()
                 .filter(|n| n["audit_sample"] == json!(true))
                 .map(|n| {
@@ -889,15 +891,19 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             if let Some(space) = &space {
                 path.push_str(&format!("&space_type={space}"));
             }
-            if let Some(limit) = limit {
-                path.push_str(&format!("&limit={limit}"));
-            }
-            let response = api.get(&path)?;
+            // Without a limit the whole queue is read, page by page.
+            let pending = match limit {
+                Some(limit) => {
+                    path.push_str(&format!("&limit={limit}"));
+                    api.get(&path)?["neurons"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                }
+                None => neuron_pages::all_neurons(&path, |path| api.get(path))?,
+            };
             // Digest: what a reviewer needs at a glance, oldest first.
-            let mut queue: Vec<Value> = response["neurons"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+            let mut queue: Vec<Value> = pending
                 .into_iter()
                 .map(|n| {
                     json!({

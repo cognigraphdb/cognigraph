@@ -197,7 +197,7 @@ pub(super) async fn graph_augmented_search(
             // arrive best first; two chunks of one source keep the better score.
             let mut resolved_seeds: Vec<(String, f64)> = Vec::new();
             for hit in &seeds {
-                let (Some(doc_id), document) = super::resolve_hit(&*backend, &hit.document).await
+                let (Some(doc_id), document) = super::resolve_hit(&*backend, &hit.document).await?
                 else {
                     continue;
                 };
@@ -300,7 +300,7 @@ pub(super) async fn graph_augmented_search(
     // by ACCEPTED relation_rank_hint neurons (see the /neurons routes;
     // proposed/rejected hints are inert).
     let (graph_facts, mut warnings) =
-        ranked_graph_facts(&state, &req, &fact_edges, &seed_ids).await;
+        ranked_graph_facts(&state, &req, &fact_edges, &seed_ids).await?;
     warnings.extend(seed_budget.warning());
 
     // Store in cache — graph_facts ride along as entry meta so cached
@@ -383,17 +383,17 @@ fn merge_graph_hit(
     }
 }
 
-/// The ranked retrieval trace plus response warnings. Absent
-/// collection or malformed neuron documents mean "no boosts, no warning",
-/// never an error: ranking must not break search. Only accepted rank hints
-/// are read, and nothing is read when there is neither a trace to rank nor
-/// a warning to give.
+/// The ranked retrieval trace plus response warnings. An absent `neurons`
+/// collection means "no boosts, no warning"; a failed read or an unreadable
+/// accepted hint is an error, since a trace ranked without its hints would
+/// look complete. Only accepted rank hints are read, and nothing is read when
+/// there is neither a trace to rank nor a warning to give.
 async fn ranked_graph_facts(
     state: &AppState,
     req: &GraphAugmentedRequest,
     fact_edges: &[GraphEdge],
     seed_ids: &std::collections::HashSet<String>,
-) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+) -> Result<(Vec<serde_json::Value>, Vec<serde_json::Value>), AppError> {
     #[cfg(not(feature = "enterprise"))]
     let (boosts, warnings) = {
         let _ = state;
@@ -408,10 +408,9 @@ async fn ranked_graph_facts(
         let backend = state.backend.clone();
         let neurons =
             crate::offload::off_runtime(
-                move || async move { Ok(accepted_rank_hints(&*backend).await) },
+                move || async move { accepted_rank_hints(&*backend).await },
             )
-            .await
-            .unwrap_or_default();
+            .await?;
         let warnings =
             super::graph_warnings::inert_rank_hint_warning(&neurons, &req.edge_collection)
                 .into_iter()
@@ -434,13 +433,17 @@ async fn ranked_graph_facts(
             })
         })
         .collect();
-    (facts, warnings)
+    Ok((facts, warnings))
 }
 
 /// The accepted `relation_rank_hint` neurons, read with a filter so the
-/// store hands back only those rows whatever else the collection holds.
+/// store hands back only those rows whatever else the collection holds. No
+/// `neurons` collection means no hints; a failed read or a row that does not
+/// parse is an error, since a search ranked without its hints looks complete.
 #[cfg(feature = "enterprise")]
-async fn accepted_rank_hints(backend: &dyn cognigraph_core::GraphBackend) -> Vec<Neuron> {
+async fn accepted_rank_hints(
+    backend: &dyn cognigraph_core::GraphBackend,
+) -> Result<Vec<Neuron>, CogniGraphError> {
     use cognigraph_core::{FieldPredicate, PredicateOp};
     let equals = |field: &str, value: &str| FieldPredicate {
         path: vec![field.to_string()],
@@ -457,9 +460,21 @@ async fn accepted_rank_hints(backend: &dyn cognigraph_core::GraphBackend) -> Vec
     {
         Ok(docs) => docs
             .into_iter()
-            .filter_map(|doc| serde_json::from_value(doc).ok())
+            .map(|doc| {
+                let key = doc
+                    .get("_key")
+                    .and_then(|k| k.as_str())
+                    .unwrap_or("?")
+                    .to_string();
+                serde_json::from_value(doc).map_err(|error| {
+                    CogniGraphError::UnreadableRecord(format!("rank hint `{key}`: {error}"))
+                })
+            })
             .collect(),
-        Err(_) => Vec::new(),
+        Err(CogniGraphError::CollectionNotFound(name)) if name == NEURONS_COLLECTION => {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -494,3 +509,7 @@ mod tie_tests;
 #[cfg(test)]
 #[path = "graph_assist_tests.rs"]
 mod assist_tests;
+
+#[cfg(test)]
+#[path = "graph_read_failure_tests.rs"]
+mod read_failure_tests;

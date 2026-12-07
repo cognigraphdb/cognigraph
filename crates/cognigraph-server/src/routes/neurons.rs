@@ -17,12 +17,13 @@ use serde_json::{Value, json};
 use cognigraph_auth::User;
 
 use cognigraph_construct::{
-    Chunk, GraduationReason, Neuron, NeuronSet, NeuronStatus, SpaceType, graduation_report,
+    GraduationReason, Neuron, NeuronSet, NeuronStatus, SpaceType, graduation_report,
     validate_neurons,
 };
 use cognigraph_core::{CogniGraphError, FieldPredicate, GraphBackend, PredicateOp};
 
 use crate::error::AppError;
+use crate::routes::stored_reads;
 use crate::state::AppState;
 
 const NEURONS: &str = "neurons";
@@ -110,7 +111,8 @@ async fn create_neuron(
 struct ListQuery {
     space_type: Option<String>,
     status: Option<String>,
-    /// Pagination for pilot-scale queues (thousands of proposals).
+    /// Pagination for pilot-scale queues (thousands of proposals):
+    /// [`DEFAULT_LIST_LIMIT`] by default, at most [`MAX_LIST_LIMIT`].
     limit: Option<usize>,
     offset: Option<usize>,
 }
@@ -134,18 +136,37 @@ async fn list_neurons(
             value: json!(status),
         });
     }
-    let neurons = state
-        .backend
-        .list_documents_filtered(NEURONS, &predicates, None, query.limit, query.offset)
-        .await
-        .unwrap_or_default();
+    let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT);
+    if limit == 0 || limit > MAX_LIST_LIMIT {
+        return Err(AppError(CogniGraphError::ValidationError(format!(
+            "`limit` is {limit}; it must be from 1 to {MAX_LIST_LIMIT}"
+        ))));
+    }
+    // One row past the page says whether another page follows.
+    let mut neurons = stored_reads::list_or_empty(
+        &*state.backend,
+        NEURONS,
+        &predicates,
+        Some(limit + 1),
+        query.offset,
+    )
+    .await?;
+    let has_more = neurons.len() > limit;
+    neurons.truncate(limit);
     Ok(Json(json!({
         "neurons": neurons,
         "count": neurons.len(),
-        "limit": query.limit,
+        "limit": limit,
         "offset": query.offset,
+        "has_more": has_more,
     })))
 }
+
+/// Neurons per list page when the caller names no `limit`.
+const DEFAULT_LIST_LIMIT: usize = 100;
+
+/// Largest neuron list page.
+const MAX_LIST_LIMIT: usize = 1_000;
 
 #[derive(Deserialize, Default)]
 struct TransitionRequest {
@@ -221,21 +242,18 @@ async fn graduation(
     Query(query): Query<GraduationQuery>,
 ) -> Result<Json<Value>, AppError> {
     let space = load_space(&*state.managed_backend, &query.space_type).await?;
-    let neuron_docs = state
-        .backend
-        .list_documents_filtered(
-            NEURONS,
-            &[FieldPredicate {
-                path: vec!["space_type".into()],
-                op: PredicateOp::Eq,
-                value: json!(query.space_type),
-            }],
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap_or_default();
+    let neuron_docs = stored_reads::list_or_empty(
+        &*state.backend,
+        NEURONS,
+        &[FieldPredicate {
+            path: vec!["space_type".into()],
+            op: PredicateOp::Eq,
+            value: json!(query.space_type),
+        }],
+        None,
+        None,
+    )
+    .await?;
     // Attribution lives on the stored docs, not the Neuron struct — keep
     // it aside so graduation candidates carry their reviewer.
     let reviewers: std::collections::HashMap<String, Value> = neuron_docs
@@ -252,38 +270,15 @@ async fn graduation(
         .collect();
     let neurons: Vec<Neuron> = neuron_docs
         .into_iter()
-        .filter_map(|doc| serde_json::from_value(doc).ok())
-        .collect();
-    let chunks: Vec<Chunk> = state
-        .backend
-        .list_documents_filtered(
-            "chunks",
-            &[FieldPredicate {
-                path: vec!["space_id".into()],
-                op: PredicateOp::Eq,
-                value: json!(space.id),
-            }],
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|doc| {
-            Some(Chunk {
-                id: doc.get("_key")?.as_str()?.to_string(),
-                title: doc
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                text: doc.get("text")?.as_str()?.to_string(),
-            })
-        })
-        .collect();
+        .map(stored_reads::parse_neuron)
+        .collect::<Result<_, _>>()?;
+    let chunks = stored_reads::space_chunks(&*state.backend, &space.id).await?;
 
-    let candidates: Vec<Value> = graduation_report(&space, &neurons, &chunks)
+    // Grounding is CPU work; it runs off the async workers.
+    let report = tokio::task::spawn_blocking(move || graduation_report(&space, &neurons, &chunks))
+        .await
+        .map_err(|error| AppError(CogniGraphError::BackendError(error.to_string())))?;
+    let candidates: Vec<Value> = report
         .into_iter()
         .map(|c| {
             json!({

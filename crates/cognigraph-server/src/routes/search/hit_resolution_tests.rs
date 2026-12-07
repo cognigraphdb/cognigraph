@@ -241,9 +241,13 @@ async fn owned_and_borrowed_resolution_agree_and_a_hit_without_an_id_is_dropped(
             (Some("docs/src".to_string()), source.clone()),
         ),
     ] {
-        assert_eq!(resolve_hit(&backend, &hit).await, expected, "{hit}");
         assert_eq!(
-            resolve_owned_hit(&backend, hit.clone()).await,
+            resolve_hit(&backend, &hit).await.unwrap(),
+            expected,
+            "{hit}"
+        );
+        assert_eq!(
+            resolve_owned_hit(&backend, hit.clone()).await.unwrap(),
             expected,
             "{hit}"
         );

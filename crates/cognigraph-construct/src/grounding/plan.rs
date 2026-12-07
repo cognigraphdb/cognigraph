@@ -137,9 +137,7 @@ impl<'c> GroundingPlan<'c> {
                             && veto.relation == rule.relation
                             && veto.target == rule.target
                     })
-                    .flat_map(|veto| veto.when_any.iter())
-                    .filter(|phrase| !phrase.trim().is_empty())
-                    .map(|phrase| phrase.to_lowercase())
+                    .flat_map(folded_veto_phrases)
                     .collect(),
                 required: rule
                     .require_in_sentence
@@ -242,6 +240,15 @@ impl<'c> GroundingPlan<'c> {
             })
             .collect()
     }
+}
+
+/// A veto's phrases as grounding checks them: non-blank and folded. A chunk
+/// whose folded text contains one is vetoed for the veto's triple.
+pub(crate) fn folded_veto_phrases(veto: &VetoRule) -> impl Iterator<Item = String> + '_ {
+    veto.when_any
+        .iter()
+        .filter(|phrase| !phrase.trim().is_empty())
+        .map(|phrase| phrase.to_lowercase())
 }
 
 /// Entities with every surface (name and aliases) folded once, for finding

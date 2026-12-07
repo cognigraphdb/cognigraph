@@ -29,7 +29,7 @@ async fn fresh_rows(
         .await?;
     let mut rows = Vec::with_capacity(hits.len());
     for hit in &hits {
-        let (doc_id, document) = super::resolve_hit(backend, &hit.document).await;
+        let (doc_id, document) = super::resolve_hit(backend, &hit.document).await?;
         rows.push(serde_json::json!({
             "score": hit.score,
             "document_id": doc_id,

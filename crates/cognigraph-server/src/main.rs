@@ -53,6 +53,8 @@ mod tenancy;
 #[cfg(not(feature = "enterprise"))]
 #[path = "tenancy/community.rs"]
 mod tenancy;
+#[cfg(test)]
+mod test_faults;
 
 use axum::Router;
 use tower_http::cors::CorsLayer;

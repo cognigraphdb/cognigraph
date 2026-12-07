@@ -117,17 +117,20 @@ fn drop_row_embeddings(rows: &mut [serde_json::Value]) {
 /// document is ordinary application data (documents stored with an inline
 /// embedding often carry an external id in that field). A chunk whose source
 /// is gone is therefore returned as itself.
+///
+/// A pointer whose read fails is an error: answering with the hit itself, or
+/// with no document, would look like a complete result.
 async fn resolve_hit(
     backend: &dyn cognigraph_core::GraphBackend,
     hit: &serde_json::Value,
-) -> (Option<String>, Option<serde_json::Value>) {
-    if let Some(source) = pointed_source(backend, hit).await {
-        return source;
+) -> Result<Resolved, cognigraph_core::CogniGraphError> {
+    if let Some(source) = pointed_source(backend, hit).await? {
+        return Ok(source);
     }
-    match own_id(hit) {
+    Ok(match own_id(hit) {
         Some(id) => (Some(id), Some(hit.clone())),
         None => (None, None),
-    }
+    })
 }
 
 /// `resolve_hit` for a hit the caller owns: a hit that is its own document
@@ -135,38 +138,53 @@ async fn resolve_hit(
 async fn resolve_owned_hit(
     backend: &dyn cognigraph_core::GraphBackend,
     hit: serde_json::Value,
-) -> (Option<String>, Option<serde_json::Value>) {
-    if let Some(source) = pointed_source(backend, &hit).await {
-        return source;
+) -> Result<Resolved, cognigraph_core::CogniGraphError> {
+    if let Some(source) = pointed_source(backend, &hit).await? {
+        return Ok(source);
     }
-    match own_id(&hit) {
+    Ok(match own_id(&hit) {
         Some(id) => (Some(id), Some(hit)),
         None => (None, None),
-    }
+    })
 }
+
+/// The id and document a hit resolves to.
+type Resolved = (Option<String>, Option<serde_json::Value>);
 
 fn own_id(hit: &serde_json::Value) -> Option<String> {
     hit.get("_id").and_then(|v| v.as_str()).map(str::to_string)
 }
 
 /// The source document a chunk hit points at, when it exists in another
-/// collection.
+/// collection. A missing document or collection, or a collection the API
+/// does not expose, is not a pointer; any other failed read is an error.
 async fn pointed_source(
     backend: &dyn cognigraph_core::GraphBackend,
     hit: &serde_json::Value,
-) -> Option<(Option<String>, Option<serde_json::Value>)> {
+) -> Result<Option<Resolved>, cognigraph_core::CogniGraphError> {
+    use cognigraph_core::CogniGraphError;
     let own_collection = hit
         .get("_id")
         .and_then(|v| v.as_str())
         .and_then(|id| id.split_once('/'))
         .map(|(c, _)| c);
-    let pointer = hit.get("document_id").and_then(|v| v.as_str())?;
-    let (collection, key) = pointer.split_once('/')?;
+    let Some((collection, key)) = hit
+        .get("document_id")
+        .and_then(|v| v.as_str())
+        .and_then(|pointer| pointer.split_once('/'))
+    else {
+        return Ok(None);
+    };
     if Some(collection) == own_collection {
-        return None;
+        return Ok(None);
     }
-    let source = backend.get_document(collection, key).await.ok().flatten()?;
-    Some((Some(pointer.to_string()), Some(source)))
+    match backend.get_document(collection, key).await {
+        Ok(Some(source)) => Ok(Some((Some(format!("{collection}/{key}")), Some(source)))),
+        Ok(None)
+        | Err(CogniGraphError::CollectionNotFound(_))
+        | Err(CogniGraphError::Forbidden(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 fn default_threshold() -> f64 {
     0.7
@@ -295,3 +313,7 @@ mod parameter_tests;
 #[cfg(test)]
 #[path = "hit_resolution_tests.rs"]
 mod hit_resolution_tests;
+
+#[cfg(test)]
+#[path = "hydration_failure_tests.rs"]
+mod hydration_failure_tests;

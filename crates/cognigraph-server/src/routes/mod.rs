@@ -22,6 +22,8 @@ mod lua_errors;
 pub mod materialized_repairs;
 #[cfg(all(test, feature = "enterprise"))]
 mod neuron_lifecycle_tests;
+#[cfg(all(test, feature = "enterprise"))]
+mod neuron_read_failure_tests;
 #[cfg(feature = "enterprise")]
 pub mod neurons;
 #[cfg(feature = "enterprise")]
@@ -32,6 +34,8 @@ pub mod search;
 pub mod semantic_repairs;
 #[cfg(feature = "enterprise")]
 pub mod sideviews;
+#[cfg(feature = "enterprise")]
+pub(crate) mod stored_reads;
 #[cfg(feature = "enterprise")]
 pub mod tenants;
 #[cfg(not(feature = "enterprise"))]
