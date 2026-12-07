@@ -115,29 +115,32 @@ impl JobManager {
             .collect();
         let mut jobs = Vec::new();
         let mut requeued = Vec::new();
-        for mut job in self.list_raw(tenant).await? {
-            if job.tenant != tenant
-                || job.tenant_incarnation != incarnation
-                || job.archived_at_ms.is_some()
-                || held.contains(&job.id)
+        for header in self.list_headers(tenant).await? {
+            if header.tenant != tenant
+                || header.tenant_incarnation != incarnation
+                || header.archived_at_ms.is_some()
+                || held.contains(&header.id)
             {
                 continue;
             }
-            let failure = remembered.get(&job.id).cloned().flatten();
-            let to = match (job.status, &failure) {
+            let failure = remembered.get(&header.id).cloned().flatten();
+            let to = match (header.status, &failure) {
                 (JobStatus::Running, Some(_)) => JobStatus::Failed,
                 (JobStatus::Running, None) => JobStatus::Queued,
                 (JobStatus::CancelRequested, _) => JobStatus::Canceled,
                 _ => continue,
             };
             jobs.push(StrandedJob {
-                id: job.id.clone(),
-                from: job.status,
+                id: header.id.clone(),
+                from: header.status,
                 to,
             });
             if dry_run {
                 continue;
             }
+            let Some(mut job) = self.get_raw(tenant, &header.id).await? else {
+                continue;
+            };
             match to {
                 JobStatus::Failed => {
                     self.fail_job_locked(tenant, &job.id, failure.unwrap_or_default())

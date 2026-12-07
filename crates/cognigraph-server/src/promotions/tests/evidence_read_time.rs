@@ -79,7 +79,7 @@ async fn measure(chunks: u32) {
         .await
         .unwrap();
     let receipt: crate::artifact_consumption::ArtifactConsumptionReceipt =
-        serde_json::from_value(job.result.unwrap()["artifact_consumption"].clone()).unwrap();
+        serde_json::from_value(job.header.result.unwrap()["artifact_consumption"].clone()).unwrap();
     let facts = receipt.derivation.unwrap().fact_count;
     assert_eq!(facts, u64::from(chunks));
     let evidence = state

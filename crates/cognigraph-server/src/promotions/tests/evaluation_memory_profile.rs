@@ -62,7 +62,8 @@ async fn profile() {
     let windows = alloc_probe::stop();
     let finished = state.jobs.get(TENANT, INCARNATION, &job).await.unwrap();
     let receipt: crate::artifact_consumption::ArtifactConsumptionReceipt =
-        serde_json::from_value(finished.result.unwrap()["artifact_consumption"].clone()).unwrap();
+        serde_json::from_value(finished.header.result.unwrap()["artifact_consumption"].clone())
+            .unwrap();
     assert_eq!(receipt.derivation.unwrap().fact_count, u64::from(CHUNKS));
 
     let above = |bytes: usize| (bytes as f64 - baseline as f64) / MIB;

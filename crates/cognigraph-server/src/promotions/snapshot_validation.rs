@@ -133,6 +133,7 @@ impl PromotionManager {
                 let Some(value) = self.backend.get_document(collection, job_id).await? else {
                     continue;
                 };
+                let value = self.inline_job_value(None, job_id, value).await?;
                 let source = self.jobs.promotion_evaluation_source_from_snapshot_value(
                     tenant,
                     incarnation,
@@ -163,6 +164,9 @@ impl PromotionManager {
                 continue;
             };
             for (key, value) in documents {
+                let value = &self
+                    .inline_job_value(Some(snapshot), key, value.clone())
+                    .await?;
                 let job = self.jobs.validate_snapshot_job_value(
                     tenant,
                     incarnation,
@@ -187,7 +191,11 @@ impl PromotionManager {
                 if !referenced_job_ids.contains(key.as_str()) {
                     continue;
                 }
-                if let Some(existing) = self.backend.get_document(collection, key).await?
+                let existing = match self.backend.get_document(collection, key).await? {
+                    Some(existing) => Some(self.inline_job_value(None, key, existing).await?),
+                    None => None,
+                };
+                if let Some(existing) = existing
                     && !same_stored_record(&existing, value)?
                 {
                     return Err(conflict(format!(
@@ -221,6 +229,8 @@ impl PromotionManager {
                 }
             }
         }
+
+        self.validate_snapshot_job_bodies(snapshot).await?;
 
         for record in evidence.values() {
             for run in &record.runs {

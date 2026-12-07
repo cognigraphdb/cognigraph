@@ -337,7 +337,10 @@ async fn sideview_clamping_defaults_and_draft_wrapper_match_schema() {
         assert_eq!(status, 202, "{body}");
         let job = state
             .managed_backend
-            .get_document(jobs::JOBS_COLLECTION, body["job"]["id"].as_str().unwrap())
+            .get_document(
+                jobs::JOB_BODIES_COLLECTION,
+                body["job"]["id"].as_str().unwrap(),
+            )
             .await
             .unwrap()
             .unwrap();

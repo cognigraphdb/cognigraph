@@ -158,7 +158,7 @@ impl JobManager {
         self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock().await;
         self.paused_tenants.lock().recover().insert(tenant.into());
-        let jobs = match self.list_raw(tenant).await {
+        let jobs = match self.list_headers(tenant).await {
             Ok(jobs) => jobs,
             Err(error) => {
                 self.paused_tenants.lock().recover().remove(tenant);

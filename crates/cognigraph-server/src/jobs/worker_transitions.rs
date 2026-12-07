@@ -9,12 +9,8 @@ impl JobManager {
         job: &mut JobRecord,
     ) -> Result<bool, CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
-        *job = self.get_raw(&job.tenant, &job.id).await?.ok_or_else(|| {
-            CogniGraphError::DocumentNotFound {
-                collection: "jobs".into(),
-                key: job.id.clone(),
-            }
-        })?;
+        let tenant = job.tenant.clone();
+        self.refresh_step(&tenant, job).await?;
         if job.status == JobStatus::CancelRequested {
             let tenant = job.tenant.clone();
             self.finish_canceled(&tenant, job, "canceled before the next operation")

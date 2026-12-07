@@ -36,6 +36,7 @@ impl JobManager {
     ) -> Result<usize, CogniGraphError> {
         self.ensure_repository(&tenant).await?;
         let _guard = self.transition_lock.lock().await;
+        self.forget_bodies(&tenant);
         let worker_active = self.running_tenant.lock().recover().as_deref()
             == Some(tenant.as_str())
             || self
@@ -52,10 +53,19 @@ impl JobManager {
         let mut recovered = 0;
         let mut ready = Vec::new();
         let mut active = HashSet::new();
-        for mut job in self.list_raw(&tenant).await? {
-            if job.tenant != tenant || job.tenant_incarnation != incarnation {
+        // Headers only: a terminal job needs nothing here, so its frozen
+        // body is never loaded. Reconciliation, which runs first, has
+        // validated the stored records.
+        for header in self.list_headers(&tenant).await? {
+            if header.tenant != tenant
+                || header.tenant_incarnation != incarnation
+                || header.status.terminal()
+            {
                 continue;
             }
+            let Some(mut job) = self.get_raw(&tenant, &header.id).await? else {
+                continue;
+            };
             self.validate_recoverable_job(&tenant, &incarnation, &job)?;
             match job.status {
                 JobStatus::Running => {
@@ -74,7 +84,7 @@ impl JobManager {
                     self.save_raw(&tenant, &job).await?;
                     self.metrics.recovered.fetch_add(1, Ordering::Relaxed);
                     active.insert((tenant.clone(), incarnation.clone(), job.id.clone()));
-                    ready.push((job.created_at_ms, job.id));
+                    ready.push((job.created_at_ms, job.id.clone()));
                     recovered += 1;
                 }
                 JobStatus::CancelRequested => {
@@ -95,7 +105,7 @@ impl JobManager {
                 }
                 JobStatus::Queued => {
                     active.insert((tenant.clone(), incarnation.clone(), job.id.clone()));
-                    ready.push((job.created_at_ms, job.id));
+                    ready.push((job.created_at_ms, job.id.clone()));
                     recovered += 1;
                 }
                 JobStatus::Succeeded | JobStatus::Failed | JobStatus::Canceled => {}

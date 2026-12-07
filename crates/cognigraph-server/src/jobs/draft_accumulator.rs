@@ -28,7 +28,7 @@ impl JobManager {
             .get_raw_any(tenant, writer)
             .await?
             .filter(|job| !job.status.terminal())
-            .map(|job| job.id))
+            .map(|job| job.header.id))
     }
 
     /// The stored draft a pass of job `job_id` starting at document `start`

@@ -31,7 +31,7 @@ fn the_same_artifacts_in_canonical_bytes_are_accepted() {
         let (_cas_root, state, context) = context(ArtifactEncoding::Canonical).await;
         let id = submit_evaluation(&state, "canonical-artifacts", context).await;
         let job = state.jobs.get(TENANT, INCARNATION, &id).await.unwrap();
-        assert!(job.result.unwrap()["artifact_consumption"]["derivation"].is_object());
+        assert!(job.header.result.unwrap()["artifact_consumption"]["derivation"].is_object());
         state.jobs.shutdown().await;
     });
 }

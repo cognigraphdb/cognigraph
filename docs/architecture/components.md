@@ -212,12 +212,14 @@ Client Request → Rate Limit → Auth/RBAC → Axum Router → Handler → Grap
 ```
 
 Durable governed work branches after authorization: the handler freezes its
-operation input and commits one protected `_cognigraph_jobs` document. A single
+operation input once, as a body in protected `_cognigraph_job_bodies`, and
+commits the job's header to protected `_cognigraph_jobs`. A single
 process-local dispatcher executes tenant queues round-robin through explicit
 `TenantScoped` backends. Native ingestion yields after each atomic chunk-batch
 checkpoint; startup requeues an interrupted record and may replay its last
 idempotent batch. Evaluations remain non-preemptible operations. Job state and
-transition history share one document so their replacement is atomic in Native.
+transition history share the header document so their replacement is atomic in
+Native; a checkpoint rewrites the header only, and startup scans headers.
 Persistent storage provides restart recovery,
 not multi-process coordination or HA.
 

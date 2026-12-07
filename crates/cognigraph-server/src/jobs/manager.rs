@@ -16,6 +16,8 @@ pub struct JobManager {
     /// Tenants whose snapshot import failed while their own promotion
     /// authority was degraded, with the reason queue status reports.
     pub(super) import_fences: Mutex<HashMap<String, String>>,
+    /// Bodies of recently stepped jobs, newest last, keyed by tenant and id.
+    pub(super) step_bodies: Mutex<VecDeque<(String, String, Arc<JobBody>)>>,
     pub(super) running_tenant: Mutex<Option<String>>,
     pub(super) shutting_down: AtomicBool,
     pub(super) batch_size: AtomicUsize,
@@ -75,6 +77,7 @@ impl JobManager {
             paused_tenants: Mutex::new(HashSet::new()),
             unrecovered_tenants: Mutex::new(HashMap::new()),
             import_fences: Mutex::new(HashMap::new()),
+            step_bodies: Mutex::new(VecDeque::new()),
             running_tenant: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             batch_size: AtomicUsize::new(batch_size.max(1)),

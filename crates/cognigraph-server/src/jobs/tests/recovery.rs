@@ -75,7 +75,7 @@ async fn restart_recovers_running_job_from_persistent_store() {
             )
             .await
             .unwrap();
-        job_id = submission.job.id;
+        job_id = submission.job.header.id;
         let mut interrupted = state.jobs.get("default", "default", &job_id).await.unwrap();
         interrupted.status = JobStatus::Running;
         interrupted.progress.phase = "running".into();

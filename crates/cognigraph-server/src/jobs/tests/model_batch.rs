@@ -49,6 +49,7 @@ async fn a_submitted_draft_job_checkpoints_each_document() {
         .await
         .unwrap()
         .job
+        .header
         .id;
     let record = state
         .jobs
@@ -56,8 +57,8 @@ async fn a_submitted_draft_job_checkpoints_each_document() {
         .await
         .unwrap()
         .unwrap();
-    match record.payload {
-        JobPayload::Draft { batch_size, .. } => assert_eq!(batch_size, 1),
+    match &record.body.payload {
+        JobPayload::Draft { batch_size, .. } => assert_eq!(*batch_size, 1),
         other => panic!("wrong variant: {other:?}"),
     }
     state.jobs.shutdown().await;

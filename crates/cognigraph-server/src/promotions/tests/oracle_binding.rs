@@ -59,6 +59,7 @@ async fn flow() {
         .await
         .unwrap()
         .job
+        .header
         .id;
     let finished = wait_terminal(&state, &id).await;
     assert_eq!(finished.status, JobStatus::Failed);

@@ -86,9 +86,8 @@ async fn flow() {
             }),
         )
         .await
-        .unwrap()
-        .job
-        .id;
+        .map(|submission| submission.job.header.id)
+        .unwrap();
     state.jobs.wait_for_artifact_consumption_started().await;
     tokio::time::timeout(Duration::from_secs(3), state.jobs.pause_tenant(TENANT))
         .await

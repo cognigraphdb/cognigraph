@@ -117,6 +117,7 @@ async fn held_at_first_checkpoint(kind: JobKind, units: usize) -> (AppState, Str
         .await
         .unwrap()
         .job
+        .header
         .id;
     state.jobs.wait_for_held_checkpoint().await;
     (state, id)

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.219 - 2026-12-07
+
+- Fix (Enterprise): durable jobs no longer rewrite their whole submitted input at every checkpoint, and startup no longer loads every job's input to recover. A job's input and frozen execution payload are now stored once, apart from its status record; checkpoints rewrite only the status record, and recovery, reconciliation and the idle check before a snapshot import read status records in pages, loading the input only for jobs still queued or running and for evaluations. Records written by earlier versions stay readable and are moved to the new form on their next write.
+
 ## v2.7.218 - 2026-12-07
 
 - Fix (Enterprise): suspending or deleting a tenant no longer holds up every tenant's requests while that tenant's running job step finishes. The tenant is fenced at once and the wait happens outside request admission, for at most `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` (30); a deletion whose step is still running then answers 409 and is finished by repeating it, and activating a tenant whose step is still finishing answers 409.

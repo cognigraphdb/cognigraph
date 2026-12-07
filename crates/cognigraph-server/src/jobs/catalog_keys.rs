@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn catalog_scope(tenant: &str, incarnation: &str) -> String {
     digest_bytes(format!("{tenant}\0{incarnation}").as_bytes())
 }
-pub(super) fn catalog_key(job: &JobRecord) -> String {
+pub(super) fn catalog_key(job: &JobHeader) -> String {
     catalog_key_fields(
         &job.tenant,
         &job.tenant_incarnation,

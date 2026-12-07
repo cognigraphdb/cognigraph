@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Headers read per page when a whole hot collection is scanned.
+const HEADER_PAGE: usize = 256;
+
+pub(super) fn header_document(header: &JobHeader) -> Result<Value, CogniGraphError> {
+    let mut document = serde_json::to_value(header)?;
+    document["_key"] = json!(header.id);
+    Ok(document)
+}
+
 impl JobManager {
     pub(super) async fn ensure_repository(&self, tenant: &str) -> Result<(), CogniGraphError> {
         let result: Result<(), CogniGraphError> = CURRENT_TENANT
@@ -10,6 +19,7 @@ impl JobManager {
                     JOBS_COLLECTION,
                     JOB_ARCHIVE_COLLECTION,
                     JOB_CATALOG_COLLECTION,
+                    JOB_BODIES_COLLECTION,
                 ] {
                     self.raw_backend
                         .ensure_collection(collection, CollectionType::Document)
@@ -33,27 +43,35 @@ impl JobManager {
         }
     }
 
+    /// Store a new job: the body first, so a crash between the two writes
+    /// leaves an unreferenced body rather than a header without one. Runs
+    /// under the transition lock after admission found no record with this
+    /// id, so a body already under the id is a leftover and is replaced.
     pub(super) async fn create_raw(
         &self,
         tenant: &str,
         job: &JobRecord,
     ) -> Result<(), CogniGraphError> {
-        let mut document = serde_json::to_value(job)?;
-        document["_key"] = json!(job.id);
+        let stored = self.put_body(tenant, &job.id, &job.body).await;
+        self.record_data_error(tenant, &stored);
+        stored?;
         let result = CURRENT_TENANT
             .scope(
                 tenant.into(),
-                self.raw_backend.create_document(JOBS_COLLECTION, document),
+                self.raw_backend
+                    .create_document(JOBS_COLLECTION, header_document(&job.header)?),
             )
             .await
             .map(|_| ());
         self.record_data_error(tenant, &result);
         if result.is_ok() {
-            self.sync_catalog_best_effort(tenant, job).await;
+            self.sync_catalog_best_effort(tenant, &job.header).await;
         }
         result
     }
 
+    /// Rewrite the job's header. A record read in the inline form moves its
+    /// body out first, so the header never refers to a body that is absent.
     pub(super) async fn save_raw(
         &self,
         tenant: &str,
@@ -67,19 +85,25 @@ impl JobManager {
             self.record_data_error(tenant, &result);
             return result;
         }
-        let mut document = serde_json::to_value(job)?;
-        document["_key"] = json!(job.id);
+        if !job.body_stored {
+            let stored = self.put_body(tenant, &job.id, &job.body).await;
+            self.record_data_error(tenant, &stored);
+            stored?;
+        }
         let result = CURRENT_TENANT
             .scope(
                 tenant.into(),
-                self.raw_backend
-                    .replace_document(JOBS_COLLECTION, &job.id, document),
+                self.raw_backend.replace_document(
+                    JOBS_COLLECTION,
+                    &job.id,
+                    header_document(&job.header)?,
+                ),
             )
             .await
             .map(|_| ());
         self.record_data_error(tenant, &result);
         if result.is_ok() {
-            self.sync_catalog_best_effort(tenant, job).await;
+            self.sync_catalog_best_effort(tenant, &job.header).await;
         }
         result
     }
@@ -111,26 +135,73 @@ impl JobManager {
         self.get_raw(tenant, id).await
     }
 
+    /// A whole record, header and body.
     pub(super) async fn get_raw_from(
         &self,
         tenant: &str,
         collection: &str,
         id: &str,
     ) -> Result<Option<JobRecord>, CogniGraphError> {
+        let Some(document) = self.stored_document(tenant, collection, id).await? else {
+            return Ok(None);
+        };
+        let result = self.record_from_document(tenant, document).await;
+        self.record_data_error(tenant, &result);
+        result.map(Some)
+    }
+
+    /// The header alone, from a record in either form.
+    pub(super) async fn get_header_from(
+        &self,
+        tenant: &str,
+        collection: &str,
+        id: &str,
+    ) -> Result<Option<JobHeader>, CogniGraphError> {
+        let Some(document) = self.stored_document(tenant, collection, id).await? else {
+            return Ok(None);
+        };
+        let result = serde_json::from_value(document).map_err(CogniGraphError::from);
+        self.record_data_error(tenant, &result);
+        result.map(Some)
+    }
+
+    /// Re-read the hot header of a record whose body is already in hand.
+    /// Returns false when the record is gone.
+    pub(super) async fn refresh_header(
+        &self,
+        tenant: &str,
+        job: &mut JobRecord,
+    ) -> Result<bool, CogniGraphError> {
+        let Some(document) = self
+            .stored_document(tenant, JOBS_COLLECTION, &job.id)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let inline = document.get("_execution").is_some();
+        let header = serde_json::from_value(document).map_err(CogniGraphError::from);
+        self.record_data_error(tenant, &header);
+        job.header = header?;
+        if !inline {
+            job.body_stored = true;
+        }
+        Ok(true)
+    }
+
+    pub(super) async fn stored_document(
+        &self,
+        tenant: &str,
+        collection: &str,
+        id: &str,
+    ) -> Result<Option<Value>, CogniGraphError> {
         let result = CURRENT_TENANT
             .scope(tenant.into(), self.raw_backend.get_document(collection, id))
-            .await
-            .and_then(|document| {
-                document
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(CogniGraphError::from)
-            });
+            .await;
         self.record_data_error(tenant, &result);
         result
     }
 
-    pub(super) async fn sync_catalog_best_effort(&self, tenant: &str, job: &JobRecord) {
+    pub(super) async fn sync_catalog_best_effort(&self, tenant: &str, job: &JobHeader) {
         if let Err(error) = self.upsert_catalog(tenant, job).await {
             tracing::warn!(tenant, job_id = job.id, %error, "job catalog update deferred");
             self.catalog_errors
@@ -143,7 +214,7 @@ impl JobManager {
     pub(super) async fn upsert_catalog(
         &self,
         tenant: &str,
-        job: &JobRecord,
+        job: &JobHeader,
     ) -> Result<(), CogniGraphError> {
         let catalog = JobCatalogRecord::from_job(job);
         let key = catalog.key.clone();
@@ -187,25 +258,25 @@ impl JobManager {
         result
     }
 
+    /// Copy a terminal header to the archive. The body stays where it is and
+    /// is shared; the caller has made sure it is stored.
     pub(super) async fn copy_to_archive(
         &self,
         tenant: &str,
-        job: &JobRecord,
-    ) -> Result<JobRecord, CogniGraphError> {
-        let mut document = serde_json::to_value(job)?;
-        document["_key"] = json!(job.id);
+        job: &JobHeader,
+    ) -> Result<JobHeader, CogniGraphError> {
         match CURRENT_TENANT
             .scope(
                 tenant.into(),
                 self.raw_backend
-                    .create_document(JOB_ARCHIVE_COLLECTION, document),
+                    .create_document(JOB_ARCHIVE_COLLECTION, header_document(job)?),
             )
             .await
         {
             Ok(_) => Ok(job.clone()),
             Err(CogniGraphError::DocumentConflict(_)) => {
                 let existing = self
-                .get_raw_from(tenant, JOB_ARCHIVE_COLLECTION, &job.id)
+                .get_header_from(tenant, JOB_ARCHIVE_COLLECTION, &job.id)
                 .await?
                 .ok_or_else(|| {
                     CogniGraphError::BackendError(format!(
@@ -226,21 +297,44 @@ impl JobManager {
         }
     }
 
-    pub(super) async fn list_raw(&self, tenant: &str) -> Result<Vec<JobRecord>, CogniGraphError> {
-        let result = CURRENT_TENANT
-            .scope(
-                tenant.into(),
-                self.raw_backend.list_documents(JOBS_COLLECTION, None, None),
-            )
-            .await
-            .and_then(|documents| {
-                documents
-                    .into_iter()
-                    .map(serde_json::from_value)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(CogniGraphError::from)
-            });
+    /// Every hot header, read in pages of projected fields so no frozen body
+    /// is loaded, whichever form the records are stored in.
+    pub(super) async fn list_headers(
+        &self,
+        tenant: &str,
+    ) -> Result<Vec<JobHeader>, CogniGraphError> {
+        let result = self.list_headers_inner(tenant).await;
         self.record_data_error(tenant, &result);
         result
+    }
+
+    async fn list_headers_inner(&self, tenant: &str) -> Result<Vec<JobHeader>, CogniGraphError> {
+        let fields = job_header_fields();
+        let mut headers = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let page = CURRENT_TENANT
+                .scope(
+                    tenant.into(),
+                    self.raw_backend.list_documents_after_key(
+                        JOBS_COLLECTION,
+                        after.as_deref(),
+                        &fields,
+                        HEADER_PAGE,
+                    ),
+                )
+                .await?;
+            let full = page.len() == HEADER_PAGE;
+            for document in page {
+                after = document
+                    .get("_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                headers.push(serde_json::from_value(document)?);
+            }
+            if !full || after.is_none() {
+                return Ok(headers);
+            }
+        }
     }
 }

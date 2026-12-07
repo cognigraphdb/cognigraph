@@ -55,7 +55,7 @@ impl JobManager {
                 } else {
                     JOB_ARCHIVE_COLLECTION
                 };
-                let fields = job_record_fields();
+                let fields = job_header_fields();
                 let page = CURRENT_TENANT
                     .scope(
                         tenant.into(),
@@ -81,17 +81,18 @@ impl JobManager {
                         .to_string();
                     last_key = Some(key);
                     result.scanned += 1;
-                    let job: JobRecord = serde_json::from_value(document)?;
+                    let job: JobHeader = serde_json::from_value(document)?;
                     if job.tenant != tenant || job.tenant_incarnation != incarnation {
                         continue;
                     }
-                    self.validate_recoverable_job(tenant, incarnation, &job)?;
+                    self.validate_stored_job(tenant, incarnation, collection, &job)
+                        .await?;
                     if phase == "archive" {
                         validate_archive_record(&job)?;
                     }
                     let expected = if phase == "live" {
                         match self
-                            .get_raw_from(tenant, JOB_ARCHIVE_COLLECTION, &job.id)
+                            .get_header_from(tenant, JOB_ARCHIVE_COLLECTION, &job.id)
                             .await?
                         {
                             Some(archived) if archive_matches_hot(&job, &archived)? => {
@@ -220,11 +221,14 @@ impl JobManager {
                             format!("invalid catalog row `{key}`: {error}"),
                         );
                     }
-                    let live = self.get_raw(tenant, &catalog.job.id).await?.filter(|job| {
-                        job.tenant == tenant && job.tenant_incarnation == incarnation
-                    });
+                    let live = self
+                        .get_header_from(tenant, JOBS_COLLECTION, &catalog.job.id)
+                        .await?
+                        .filter(|job| {
+                            job.tenant == tenant && job.tenant_incarnation == incarnation
+                        });
                     let archived = self
-                        .get_raw_from(tenant, JOB_ARCHIVE_COLLECTION, &catalog.job.id)
+                        .get_header_from(tenant, JOB_ARCHIVE_COLLECTION, &catalog.job.id)
                         .await?
                         .filter(|job| {
                             job.tenant == tenant && job.tenant_incarnation == incarnation
