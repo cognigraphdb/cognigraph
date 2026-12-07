@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.195 - 2026-12-07
+
+- Vector search (sidecar mode): a write to one collection no longer forces every other collection's vector file to be rebuilt on its next search; an edge written with an embedding is found by vector search after later writes to its collection; a restarted server reuses current vector files without reading their collections, and index builds read a collection one row at a time instead of loading it whole; dropping a collection that does not exist changes nothing. Existing vector files are rebuilt once, on the first search after the upgrade.
+
 ## v2.7.194 - 2026-12-07
 
 - Storage: dropping a collection removes its vector file, text index directories and in-memory search indexes, and opening a store removes those left by earlier drops; a vector search of a collection that does not exist answers 404 in every storage mode and creates nothing; a store keeps at most 32 text indexes (one per field list searched), evicting the least recently used.

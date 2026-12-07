@@ -301,6 +301,14 @@ impl GraphBackend for NativeBackend {
 
     async fn drop_collection(&self, name: &str) -> Result<()> {
         let mut state = self.write_state()?;
+        // Nothing to drop commits nothing, so derivatives stay current.
+        if !state.collection_types.contains_key(name)
+            && !state.collections.contains_key(name)
+            && !state.keys.contains_key(name)
+            && !state.indexes.contains_key(name)
+        {
+            return Ok(());
+        }
         self.persist(&mut state, &[StoreOp::DropCollection { name }])?;
         self.triples_invalidate(name);
         state.collections.remove(name);

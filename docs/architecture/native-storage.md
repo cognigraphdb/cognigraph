@@ -37,7 +37,7 @@ cache fill, so a fill that read the store before a publication finishes before
 that publication replaces it. Collection drop clears its cached documents and
 loaded sidecar at publication, preventing stale fills and reads across
 drop/recreate. Cold vector-sidecar builds hold the read lock from their
-generation check to their publication. Derived structures (text indexes,
+revision check to their publication. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.
 
@@ -121,10 +121,9 @@ still advances the version and revision before publishing its catalog entry.
 
 This allows authenticated startup to ensure its existing control collections
 without invalidating current vector files and Tantivy indexes. Ordinary writes
-and real collection creation still invalidate the derivatives of the
-collections they name (vector sidecar files: of every collection). Vector warm loading
-still scans redb to reconstruct key/model metadata before checking and opening
-the existing mmap file; this fix avoids its unnecessary rewrite, not that scan.
+and real collection creation invalidate only the derivatives of the
+collections they name. Dropping a collection that does not exist commits
+nothing.
 
 ## Document limits
 
@@ -220,6 +219,13 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    query finds the rows of its own length in every vector mode; a length
    that no row has is refused naming the stored lengths. An empty
    embedding is never searchable.
+   The file is stamped with its collection's revision and carries each
+   slot's key and model name and the rows of other lengths, so a store
+   reopened on the same data maps the file without reading the collection,
+   and writes to other collections leave it current. Every commit,
+   documents and edges alike, feeds the rows it wrote to the delta of the
+   cached sidecar of their collection. A build reads the collection one row
+   at a time and keeps only quantized vectors, never the parsed collection.
 4. **Full-text (tantivy)** — delivered: persistent index directories
    stamped with their collection's revision, beside the redb file,
    warm-started on reopen.

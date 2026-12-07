@@ -140,9 +140,11 @@ impl NativeBackend {
                 }
                 index.version = self.collection_version(edge_collection);
             }
-            for (key, edge) in self.require_store()?.scan_collection(edge_collection)? {
-                index.add(&key, &edge);
-            }
+            self.require_store()?
+                .for_each_document(edge_collection, |key, edge| {
+                    index.add(&key, &edge);
+                    Ok(())
+                })?;
         } else {
             let state = self.read_state()?;
             let edges = collection(&state, edge_collection)?;

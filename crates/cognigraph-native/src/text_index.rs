@@ -127,6 +127,23 @@ impl TextIndex {
         dir: Option<&Path>,
         identity: &str,
     ) -> Result<Self> {
+        Self::build_from_rows(fields, dir, identity, |add| {
+            for (key, doc) in docs {
+                add(key, doc)?;
+            }
+            Ok(version.to_string())
+        })
+    }
+
+    /// Build from the rows `feed` passes to its argument in key order, one
+    /// at a time, so the caller never holds the collection. `feed` returns
+    /// the version the rows were read at, which stamps the index.
+    pub(crate) fn build_from_rows(
+        fields: &[String],
+        dir: Option<&Path>,
+        identity: &str,
+        feed: impl FnOnce(&mut dyn FnMut(&str, &Value) -> Result<()>) -> Result<String>,
+    ) -> Result<Self> {
         validate_text_search_fields(fields)?;
         let (schema, key_field, text_fields) = build_schema(fields);
         let rank_field = schema.get_field(KEY_RANK).map_err(index_err)?;
@@ -140,11 +157,13 @@ impl TextIndex {
         };
         let mut writer = index.writer(30_000_000).map_err(index_err)?;
         // The writer spreads documents over segments in no fixed order; the
-        // rank keeps the key order the map iterates in.
-        for (rank, (key, doc)) in (0u64..).zip(docs) {
+        // rank keeps the key order the rows arrive in.
+        let mut rank = 0u64;
+        let version = feed(&mut |key, doc| {
             let mut entry = TantivyDocument::default();
             entry.add_text(key_field, key);
             entry.add_u64(rank_field, rank);
+            rank += 1;
             let mut any = false;
             for (field, name) in text_fields.iter().zip(fields) {
                 if let Some(text) = doc.get(name).and_then(Value::as_str) {
@@ -155,15 +174,16 @@ impl TextIndex {
             if any {
                 writer.add_document(entry).map_err(index_err)?;
             }
-        }
+            Ok(())
+        })?;
         writer.commit().map_err(index_err)?;
         if let Some(dir) = dir {
             std::fs::write(dir.join("IDENTITY"), identity).map_err(index_err)?;
-            std::fs::write(dir.join("REVISION"), version).map_err(index_err)?;
+            std::fs::write(dir.join("REVISION"), &version).map_err(index_err)?;
         }
         let reader = frozen_reader(&index).map_err(index_err)?;
         Ok(Self {
-            version: version.to_string(),
+            version,
             reader,
             key_field,
             text_fields,

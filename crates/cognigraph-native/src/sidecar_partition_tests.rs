@@ -5,11 +5,7 @@
 use super::{SidecarEntry, partition};
 
 fn entry(key: &str, len: usize) -> SidecarEntry {
-    SidecarEntry {
-        key: key.into(),
-        vector: vec![1.0; len],
-        model: None,
-    }
+    SidecarEntry::new(key.into(), &vec![1.0; len], None)
 }
 
 fn keys(entries: &[SidecarEntry]) -> Vec<&str> {

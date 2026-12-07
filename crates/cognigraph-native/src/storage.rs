@@ -116,6 +116,9 @@ pub(crate) struct RedbStore {
     /// made deferred ones durable.
     #[cfg(test)]
     pub(crate) durable_commits: std::sync::atomic::AtomicU64,
+    /// Tests: whole-collection reads through `for_each_document`.
+    #[cfg(test)]
+    pub(crate) document_scans: std::sync::atomic::AtomicU64,
 }
 
 fn collection_revision_key(collection: &str) -> String {
@@ -139,26 +142,6 @@ fn revision_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Uuid> {
             .to_string(),
     };
     Uuid::parse_str(&value).map_err(store_err)
-}
-
-/// The collection's documents (key order) as `txn` sees them.
-fn scan_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Vec<(String, Value)>> {
-    let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
-    let start = format!("{collection}{SEP}");
-    let end = format!("{collection}\u{1}");
-    table
-        .range(start.as_str()..end.as_str())
-        .map_err(store_err)?
-        .map(|entry| {
-            let (key, value) = entry.map_err(store_err)?;
-            let doc_key = key
-                .value()
-                .split_once(SEP)
-                .map(|(_, k)| k.to_string())
-                .unwrap_or_default();
-            Ok((doc_key, parse_stored(key.value(), value.value())?))
-        })
-        .collect()
 }
 
 pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
@@ -350,6 +333,8 @@ impl RedbStore {
             row_reads: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
             durable_commits: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            document_scans: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -376,17 +361,6 @@ impl RedbStore {
     pub(crate) fn collection_revision(&self, collection: &str) -> Result<Uuid> {
         let txn = self.db.begin_read().map_err(store_err)?;
         revision_in(&txn, collection)
-    }
-
-    /// Every document of `collection` (key order) with the collection's
-    /// revision, both read from one snapshot, so an index built from the
-    /// documents can be stamped with the revision of exactly that data.
-    pub(crate) fn scan_collection_at_revision(
-        &self,
-        collection: &str,
-    ) -> Result<(Uuid, Vec<(String, Value)>)> {
-        let txn = self.db.begin_read().map_err(store_err)?;
-        Ok((revision_in(&txn, collection)?, scan_in(&txn, collection)?))
     }
 
     /// Cheap readiness probe for the durable native store.
@@ -532,7 +506,7 @@ impl RedbStore {
     }
 
     /// Filter one collection while walking the redb range, retaining only the
-    /// requested post-filter page. Unlike [`Self::scan_collection`], this
+    /// requested post-filter page. Like [`Self::for_each_document`], this
     /// never materializes every document in the collection before applying a
     /// selective predicate or limit.
     pub(crate) fn scan_collection_filtered(
@@ -607,10 +581,47 @@ impl RedbStore {
         }
     }
 
-    /// Iterate one collection's documents (key order) from the truth store.
-    pub(crate) fn scan_collection(&self, collection: &str) -> Result<Vec<(String, Value)>> {
+    /// Visit every document of `collection` in key order, one row at a
+    /// time, from one snapshot, and return the collection's revision in that
+    /// snapshot. Only the row being visited is held, so a derivative built
+    /// this way never holds the whole collection.
+    pub(crate) fn for_each_document(
+        &self,
+        collection: &str,
+        mut visit: impl FnMut(String, Value) -> Result<()>,
+    ) -> Result<Uuid> {
+        #[cfg(test)]
+        self.document_scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let txn = self.db.begin_read().map_err(store_err)?;
-        scan_in(&txn, collection)
+        let revision = revision_in(&txn, collection)?;
+        let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
+        let start = format!("{collection}{SEP}");
+        let end = format!("{collection}\u{1}");
+        for entry in table
+            .range(start.as_str()..end.as_str())
+            .map_err(store_err)?
+        {
+            let (key, value) = entry.map_err(store_err)?;
+            let doc_key = key
+                .value()
+                .split_once(SEP)
+                .map(|(_, k)| k.to_string())
+                .unwrap_or_default();
+            visit(doc_key, parse_stored(key.value(), value.value())?)?;
+        }
+        Ok(revision)
+    }
+
+    /// Tests: one collection's documents (key order) from the truth store.
+    #[cfg(test)]
+    pub(crate) fn scan_collection(&self, collection: &str) -> Result<Vec<(String, Value)>> {
+        let mut docs = Vec::new();
+        self.for_each_document(collection, |key, doc| {
+            docs.push((key, doc));
+            Ok(())
+        })?;
+        Ok(docs)
     }
 
     /// Apply a batch of mutations in one committed transaction, made durable

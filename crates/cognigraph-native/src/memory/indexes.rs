@@ -514,25 +514,23 @@ impl NativeBackend {
         // whole declaration before anything is persisted.
         let mut map: HashMap<String, String> = HashMap::new();
         if stored.unique {
-            let rows: Vec<(String, Value)> = if self.paged() {
-                match &self.store {
-                    Some(store) if state.keys.contains_key(collection) => {
-                        store.scan_collection(collection)?
-                    }
-                    _ => Vec::new(),
-                }
-            } else {
-                state
-                    .collections
-                    .get(collection)
-                    .map(|docs| docs.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-                    .unwrap_or_default()
-            };
-            for (key, doc) in rows {
-                if let Some(vk) = value_key(&stored, &doc)
-                    && let Some(holder) = map.insert(vk, key.clone())
+            let mut check = |key: &str, doc: &Value| -> Result<()> {
+                if let Some(vk) = value_key(&stored, doc)
+                    && let Some(holder) = map.insert(vk, key.to_string())
                 {
                     return Err(violation(collection, &name, &holder));
+                }
+                Ok(())
+            };
+            if self.paged() {
+                if let Some(store) = &self.store
+                    && state.keys.contains_key(collection)
+                {
+                    store.for_each_document(collection, |key, doc| check(&key, &doc))?;
+                }
+            } else if let Some(docs) = state.collections.get(collection) {
+                for (key, doc) in docs {
+                    check(key, doc)?;
                 }
             }
         }
@@ -656,9 +654,10 @@ impl NativeBackend {
             if let Some(store) = &self.store
                 && state.keys.contains_key(collection)
             {
-                for (key, doc) in store.scan_collection(collection)? {
+                store.for_each_document(collection, |key, doc| {
                     add(&key, &doc);
-                }
+                    Ok(())
+                })?;
             }
         } else if let Some(docs) = state.collections.get(collection) {
             for (key, doc) in docs {

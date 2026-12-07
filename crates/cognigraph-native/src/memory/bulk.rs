@@ -116,7 +116,6 @@ impl NativeBackend {
             } else {
                 collection_mut(&mut state, collection, collection_type).insert(key.clone(), stored);
             }
-            self.sidecar_apply_write(collection, key, Some(doc));
         }
         Ok(())
     }
