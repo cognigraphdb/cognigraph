@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.223 - 2026-12-07
+
+- Data integrity: `cognigraph` commands now percent-encode every key, name and ID they put in a request path or query. A key containing `?`, `#`, `%`, `/` or a space, such as `report?v=2`, previously reached another document, index or user (`cognigraph doc delete notes 'report?v=2'` deleted `report`). Keys of `.`, `..` or nothing, which no URL can carry, are refused before anything is sent.
+
 ## v2.7.222 - 2026-12-07
 
 - Fix: `cognigraph` commands no longer fail after 30 seconds while the server is still working. Connecting is limited to 10 seconds; a request has no total limit by default, and `--timeout SECS` or `COGNIGRAPH_CLI_TIMEOUT_SECS` sets one (0 for none).

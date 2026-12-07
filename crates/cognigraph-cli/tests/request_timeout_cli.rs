@@ -76,24 +76,28 @@ fn a_response_slower_than_thirty_seconds_still_succeeds_by_default() {
 
 #[test]
 fn the_timeout_flag_ends_a_stalled_request() {
-    let url = slow_server(Duration::from_secs(5));
+    // The stall is far longer than the limit, so a slow first start of the
+    // binary cannot be mistaken for the limit failing to apply.
+    let url = slow_server(Duration::from_secs(30));
     let started = Instant::now();
     let output = health(&url, &["--timeout", "1"], None);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_ne!(output.status.code(), Some(0), "a stalled request must fail");
     assert!(stderr.contains("timed out"), "{stderr}");
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]
 fn the_timeout_environment_variable_ends_a_stalled_request() {
-    let url = slow_server(Duration::from_secs(5));
+    // The stall is far longer than the limit, so a slow first start of the
+    // binary cannot be mistaken for the limit failing to apply.
+    let url = slow_server(Duration::from_secs(30));
     let started = Instant::now();
     let output = health(&url, &[], Some("1"));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_ne!(output.status.code(), Some(0), "a stalled request must fail");
     assert!(stderr.contains("timed out"), "{stderr}");
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]

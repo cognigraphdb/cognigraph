@@ -70,6 +70,13 @@ env; user/token commands accept usernames or raw user keys; exit code 0 on
 success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
 everything.
 
+Collection names, keys, index names, user and token keys, tenant names,
+job IDs, space types and other identifiers are sent percent-encoded, so a
+key such as `report?v=2` or `a/b` reaches that document and no other. A
+key of `.` or `..`, or an empty one, cannot be sent in a URL path at all
+(URLs drop or merge such segments), so those commands refuse it before
+sending anything; use CGQL to read or remove such a document.
+
 Opening a connection to the server is limited to 10 seconds. Once connected,
 a request may take as long as the server needs by default, so a large import,
 export or embedding request is not cut off by the client. `--timeout SECS`,
