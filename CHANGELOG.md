@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.232 - 2026-12-07
+
+- Fix: writing a document, batch, edge, embedding or snapshot into a new collection whose name is empty or contains `/` now answers 400 instead of creating a collection that no document id or route can address. Existing collections are unaffected.
+
 ## v2.7.231 - 2026-12-07
 
 - Security: with authentication on, `GET /metrics` needs an Admin API token (the host administrator's in multi-tenant mode); the Helm chart sends one from `metrics.serviceMonitor.bearerTokenSecret` and refuses to render a ServiceMonitor without it.

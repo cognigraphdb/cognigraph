@@ -581,16 +581,25 @@ impl NativeBackend {
     /// caller's memory change. A failed commit leaves all of them untouched.
     fn persist<'a>(&'a self, session: &mut StateWriter<'a>, ops: &[StoreOp<'_>]) -> Result<()> {
         // Every write path ends here, with or without a store behind it, so
-        // this is where a document that could not be read back is refused.
-        // Nothing has been committed or counted yet.
+        // this is where a document that could not be read back, or a new
+        // collection no document id could address, is refused. Nothing has
+        // been committed or counted yet.
         for op in ops {
-            if let StoreOp::PutDocument {
-                collection,
-                key,
-                doc,
-            } = op
-            {
-                crate::storage::check_document_depth(collection, key, doc)?;
+            match op {
+                StoreOp::PutDocument {
+                    collection,
+                    key,
+                    doc,
+                } => crate::storage::check_document_depth(collection, key, doc)?,
+                StoreOp::PutCollection { name, .. }
+                    if !session
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| state.collection_types.contains_key(*name)) =>
+                {
+                    cognigraph_core::validate_collection_name(name)?
+                }
+                _ => {}
             }
         }
         let Some(store) = &self.store else {
