@@ -55,7 +55,7 @@ impl Reply {
         self
     }
 
-    fn delayed(mut self, delay: Duration) -> Self {
+    pub(crate) fn delayed(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
     }

@@ -130,3 +130,7 @@ mod provider_retry_tests;
 #[cfg(test)]
 #[path = "provider_error_tests.rs"]
 mod provider_error_tests;
+
+#[cfg(test)]
+#[path = "provider_timeout_tests.rs"]
+mod provider_timeout_tests;

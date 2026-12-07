@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.189 - 2026-12-07
+
+- Embeddings: `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` (default 120, from 1 to 3600) sets how long one request to the OpenAI, Ollama or Gemini embedding provider may take; a request that runs out of time is logged as a timeout instead of as a failure to connect.
+
 ## v2.7.188 - 2026-12-07
 
 - Snapshots: an imported document without `_key` or `_id` gets them from its collection and key, so search finds it; a document that states a different identity, or is not an object, refuses the import with 400 before anything is written.

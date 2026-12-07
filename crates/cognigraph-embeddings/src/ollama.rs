@@ -11,21 +11,33 @@ pub struct OllamaProvider {
     base_url: String,
     model: String,
     retry: crate::RetryPolicy,
+    timeout: std::time::Duration,
 }
 
 impl OllamaProvider {
     pub fn new(base_url: Option<String>, model: Option<String>) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(30))
-            .timeout(std::time::Duration::from_secs(120))
-            .build()
-            .context("Failed to build HTTP client for Ollama provider")?;
+        let timeout = crate::DEFAULT_REQUEST_TIMEOUT;
+        let client = crate::http::client("Ollama", timeout)?;
         Ok(Self {
             client,
             base_url: base_url.unwrap_or_else(|| "http://localhost:11434".to_string()),
             model: model.unwrap_or_else(|| "nomic-embed-text".to_string()),
             retry: crate::RetryPolicy::default(),
+            timeout,
         })
+    }
+
+    /// Stop each request after `timeout` (the default is
+    /// [`crate::DEFAULT_REQUEST_TIMEOUT`]); every retry gets the whole limit.
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> anyhow::Result<Self> {
+        self.client = crate::http::client("Ollama", timeout)?;
+        self.timeout = timeout;
+        Ok(self)
+    }
+
+    /// How long one request may take.
+    pub fn request_timeout(&self) -> std::time::Duration {
+        self.timeout
     }
 
     /// Replace the retry policy (the default retries twice).
@@ -73,7 +85,14 @@ impl EmbeddingProvider for OllamaProvider {
             .retry
             .send(|| self.client.post(&url).json(&request))
             .await
-            .context("Failed to connect to Ollama. Is it running?")?;
+            .map_err(|error| {
+                crate::http::send_failure(
+                    error,
+                    "Ollama",
+                    self.timeout,
+                    "Failed to connect to Ollama. Is it running?",
+                )
+            })?;
 
         let status = response.status();
         if !status.is_success() {

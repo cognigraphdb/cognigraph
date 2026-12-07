@@ -17,6 +17,7 @@ pub struct GeminiProvider {
     /// Optional embedding size (Gemini supports Matryoshka truncation).
     output_dimensionality: Option<usize>,
     retry: crate::RetryPolicy,
+    timeout: std::time::Duration,
 }
 
 impl GeminiProvider {
@@ -26,11 +27,8 @@ impl GeminiProvider {
         model: Option<String>,
         output_dimensionality: Option<usize>,
     ) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(30))
-            .timeout(std::time::Duration::from_secs(120))
-            .build()
-            .context("Failed to build HTTP client for Gemini provider")?;
+        let timeout = crate::DEFAULT_REQUEST_TIMEOUT;
+        let client = crate::http::client("Gemini", timeout)?;
         Ok(Self {
             client,
             api_key,
@@ -39,7 +37,21 @@ impl GeminiProvider {
             model: model.unwrap_or_else(|| "gemini-embedding-2".to_string()),
             output_dimensionality,
             retry: crate::RetryPolicy::default(),
+            timeout,
         })
+    }
+
+    /// Stop each request after `timeout` (the default is
+    /// [`crate::DEFAULT_REQUEST_TIMEOUT`]); every retry gets the whole limit.
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> anyhow::Result<Self> {
+        self.client = crate::http::client("Gemini", timeout)?;
+        self.timeout = timeout;
+        Ok(self)
+    }
+
+    /// How long one request may take.
+    pub fn request_timeout(&self) -> std::time::Duration {
+        self.timeout
     }
 
     /// Replace the retry policy (the default retries twice).
@@ -132,7 +144,14 @@ impl EmbeddingProvider for GeminiProvider {
                     .json(&request)
             })
             .await
-            .context("Failed to send request to Gemini embeddings API")?;
+            .map_err(|error| {
+                crate::http::send_failure(
+                    error,
+                    "Gemini",
+                    self.timeout,
+                    "Failed to send request to Gemini embeddings API",
+                )
+            })?;
 
         let status = response.status();
         if !status.is_success() {
