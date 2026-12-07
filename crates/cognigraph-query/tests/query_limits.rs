@@ -109,7 +109,7 @@ fn query_text_length_is_bounded() {
     // Exactly at the limit is accepted.
     let query = format!("RETURN 1{}", " ".repeat(MAX_QUERY_BYTES - "RETURN 1".len()));
     assert_eq!(query.len(), MAX_QUERY_BYTES);
-    assert_eq!(run(query), vec![json!(1.0)]);
+    assert_eq!(run(query), vec![json!(1)]);
 }
 
 #[test]
@@ -118,14 +118,14 @@ fn queries_at_the_limits_parse_and_execute() {
     // Brackets at the nesting limit, one construct at a time.
     assert_eq!(
         run(format!("RETURN {}1{}", "(".repeat(nest), ")".repeat(nest))),
-        vec![json!(1.0)]
+        vec![json!(1)]
     );
     let nested_array = run(format!("RETURN {}1{}", "[".repeat(nest), "]".repeat(nest)));
     let mut value = &nested_array[0];
     for _ in 0..nest {
         value = &value[0];
     }
-    assert_eq!(value, &json!(1.0));
+    assert_eq!(value, &json!(1));
     // An even number of prefix operators cancels out.
     assert_eq!(
         run(format!("RETURN {}true", "NOT ".repeat(nest))),
@@ -133,7 +133,7 @@ fn queries_at_the_limits_parse_and_execute() {
     );
     assert_eq!(
         run(format!("RETURN {}7", "true ? ".repeat(nest)) + &" : 0".repeat(nest)),
-        vec![json!(7.0)]
+        vec![json!(7)]
     );
     // One level more is refused.
     let error = rejected(format!(
@@ -147,7 +147,7 @@ fn queries_at_the_limits_parse_and_execute() {
     let terms = MAX_EXPRESSION_DEPTH;
     assert_eq!(
         run(format!("RETURN 1{}", " + 1".repeat(terms))),
-        vec![json!(terms as f64 + 1.0)]
+        vec![json!(terms + 1)]
     );
     let error = rejected(format!("RETURN 1{}", " + 1".repeat(terms + 1)));
     assert!(error.contains("depth exceeds"), "{error}");
@@ -159,7 +159,7 @@ fn queries_at_the_limits_parse_and_execute() {
             "(".repeat(nest),
             ")".repeat(nest)
         )),
-        vec![json!((MAX_EXPRESSION_DEPTH - nest) as f64 + 1.0)]
+        vec![json!(MAX_EXPRESSION_DEPTH - nest + 1)]
     );
 }
 
@@ -181,14 +181,14 @@ fn ordinary_wide_queries_are_not_mistaken_for_deep_ones() {
         .map(|n| format!("LET v{n} = d.n + 1 > 0 ? 1 : 0 "))
         .collect();
     let rows = run(format!("FOR d IN docs {lets}RETURN v299"));
-    assert_eq!(rows, vec![json!(1.0)]);
+    assert_eq!(rows, vec![json!(1)]);
 
     let fields: String = (0..500)
         .map(|n| format!("f{n}: d.n + {n}"))
         .collect::<Vec<_>>()
         .join(", ");
     let rows = run(format!("FOR d IN docs RETURN {{{fields}}}"));
-    assert_eq!(rows[0]["f499"], json!(500.0));
+    assert_eq!(rows[0]["f499"], json!(500));
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn strings_comments_and_field_names_do_not_count_as_structure() {
 
     let comment = "(".repeat(500);
     let rows = run(format!("// {comment}\nRETURN 1 // {comment}"));
-    assert_eq!(rows, vec![json!(1.0)]);
+    assert_eq!(rows, vec![json!(1)]);
 
     // `not`, `and`, `or` and `in` are ordinary field names after a dot.
     assert_eq!(

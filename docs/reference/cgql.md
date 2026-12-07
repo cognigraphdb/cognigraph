@@ -343,7 +343,10 @@ Supported literals:
 
 - strings with the full JSON escape set
   (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`)
-- numbers with required leading digits, for example `1`, `1.5`, `-1`
+- numbers with required leading digits, for example `1`, `1.5`, `-1`. A
+  number without a fraction is an integer (64-bit, signed or unsigned) and
+  stays one in results and stored documents; a number with a fraction, or an
+  integer too large for 64 bits, is a double
 - booleans: `true`, `false`
 - `null`
 - arrays
@@ -374,10 +377,23 @@ Supported operators, from highest to lowest precedence:
 | 5 | `AND` |
 | 6 | `OR` |
 
-Numbers compare by numeric value regardless of their JSON representation:
-a stored integer `2` equals the literal `2` (and `2.0`). `==`, `!=`, `IN`,
-`UNIQUE`, `SORTED_UNIQUE`, `INTERSECTION` and `MINUS` all follow this rule,
-including inside nested arrays and objects.
+Numbers compare by exact value regardless of their JSON representation: a
+stored integer `2` equals the literal `2` and `2.0`, an integer equals a
+double only when the double is exactly that integer, and integers above 2^53
+that round to the same double stay apart (`9007199254740993 !=
+9007199254740992`). `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `SORT`,
+`COLLECT`, `DISTINCT`, the match of `UPSERT`, `SORTED`, `UNIQUE`,
+`SORTED_UNIQUE`, `INTERSECTION` and `MINUS` all follow this rule, including
+inside nested arrays and objects.
+
+Arithmetic on two integers gives an integer while the result is exact: `+`,
+`-` and `*` when the 64-bit result does not overflow, `/` when it leaves no
+remainder (`6 / 2` is `3`, `7 / 2` is `3.5`). Otherwise the operation runs on
+doubles, where division by zero yields `null`. Unary `-` keeps an integer.
+
+A unique index keys a value by its JSON spelling, so it treats `7` and `7.0`
+as different values although `==` calls them equal; an equality filter
+answered from an index still finds every spelling.
 
 Comparison operators are non-associative: `a == b == c` is a parse error and
 must be written with explicit parentheses or logical operators.
@@ -411,7 +427,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `CONTAINS(s, needle)` | 2 | substring test → bool |
 | `STARTS_WITH(s, prefix)` | 2 | prefix test → bool |
 | `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; clamps at the end |
-| `CONCAT(...)` | 1+ | strings/numbers/bools concatenated; nulls skipped; arrays/objects → null |
+| `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | non-number → null; ROUND is half-away-from-zero |
 | `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements; none → null |
@@ -426,7 +442,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `INTERSECTION(a, b, ...)` | 2+ | values in EVERY argument, deduped, first-argument order; non-array → null |
 | `MINUS(a, b, ...)` | 2+ | values in the first and in none of the others, deduped |
 | `TO_NUMBER(v)` | 1 | number as-is, numeric string parsed, bool → 1/0; otherwise **null** (not 0) |
-| `TO_STRING(v)` | 1 | scalars rendered (integral numbers without a fraction); containers → null |
+| `TO_STRING(v)` | 1 | scalars rendered: an integer as itself, a double without a fraction below 2^53 in magnitude without `.0` (`4096.0` → `"4096"`), any other double as JSON writes it; containers → null |
 | `TO_BOOL(v)` | 1 | bool as-is; number ≠ 0; non-empty string; otherwise null |
 | `REGEX_TEST(s, pattern[, ci])` | 2–3 | bool; non-string or uncompilable pattern → null |
 | `REGEX_REPLACE(s, pattern, repl[, ci])` | 3–4 | replaces every match; `$1` / `${name}` reference groups |
@@ -1105,8 +1121,8 @@ The executor delegates work to the backend when semantics allow:
   index reads the documents the index names, instead of scanning; the
   other pushed predicates are then checked on what was read, so results
   are those of the scan. The value must be a string, a boolean or a number
-  of magnitude below 2^53 (stored integers and floats that equal it are
-  all found); `null`, arrays, objects and larger numbers scan. A path
+  (stored integers and doubles that equal it are all found; above 2^53 an
+  integer finds only itself); `null`, arrays and objects scan. A path
   segment that itself contains `.` names a literal key and never uses an
   index. Pushed `==` predicates on every field of a non-unique index read
   the documents it names the same way. Compound unique constraints are not

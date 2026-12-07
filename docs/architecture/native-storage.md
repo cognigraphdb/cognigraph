@@ -311,9 +311,9 @@ unique constraint, reads only the documents named by the key or by the
 constraint's entries (`unique` in `NativeState`, mirrored from
 `index_entries`), then applies every predicate to them, so the result is
 the scan's. A number has several stored spellings that CGQL calls equal
-(`7`, `7.0`; `0`, `0.0`, `-0.0`), so the lookup tries each of them; numbers
-of magnitude 2^53 or more, `null`, arrays and objects are scanned, since
-their equal values cannot be listed. `equality_index` answers which index
+(`7`, `7.0`; `0`, `0.0`, `-0.0`), so the lookup tries each of them; above
+2^53 an integer has only its own. `null`, arrays and objects are scanned,
+since their equal values cannot be listed. `equality_index` answers which index
 a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
 serves reads, for the index listing. Compound unique constraints are
 enforced only, never read.

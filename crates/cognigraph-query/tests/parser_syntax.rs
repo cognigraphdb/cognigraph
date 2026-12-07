@@ -310,13 +310,13 @@ fn parses_unary_operations() {
             ..
         })
     ));
-    assert!(matches!(
-        query.return_expr.unwrap(),
+    assert!(match query.return_expr.unwrap() {
         Expr::Unary {
-            op: UnaryOp::Neg,
-            ..
-        } | Expr::Number(-1.0)
-    ));
+            op: UnaryOp::Neg, ..
+        } => true,
+        Expr::Number(n) => n.as_i64() == Some(-1),
+        _ => false,
+    });
 }
 
 #[test]

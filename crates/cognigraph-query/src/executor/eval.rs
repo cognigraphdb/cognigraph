@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cognigraph_core::Membership;
+use cognigraph_core::{Membership, number_cmp};
 use serde_json::{Map, Value, json};
 
 use crate::ast::{BinaryOp, Expr, UnaryOp};
@@ -250,7 +250,7 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
             }
             Ok(Value::String(value.clone()))
         }
-        Expr::Number(value) => Ok(json!(value)),
+        Expr::Number(value) => Ok(Value::Number(value.clone())),
         Expr::Bool(value) => Ok(Value::Bool(*value)),
         Expr::Null => Ok(Value::Null),
         Expr::Array(items) => items
@@ -322,7 +322,10 @@ fn eval_unary(
     let value = eval_node(expr, env, ctx)?;
     match op {
         UnaryOp::Not => Ok(Value::Bool(!bool_from(&value)?)),
-        UnaryOp::Neg => Ok(json!(-number_from_value(&value)?)),
+        UnaryOp::Neg => match value.as_i64().and_then(i64::checked_neg) {
+            Some(negated) => Ok(Value::from(negated)),
+            None => Ok(json!(-number_from_value(&value)?)),
+        },
     }
 }
 
@@ -366,19 +369,36 @@ fn eval_binary(
         BinaryOp::And | BinaryOp::Or | BinaryOp::In => {
             unreachable!("handled before operand evaluation")
         }
-        BinaryOp::Add => Ok(json!(
-            number_from_value(&left_value)? + number_from_value(&right_value)?
-        )),
-        BinaryOp::Sub => Ok(json!(
-            number_from_value(&left_value)? - number_from_value(&right_value)?
-        )),
-        BinaryOp::Mul => Ok(json!(
-            number_from_value(&left_value)? * number_from_value(&right_value)?
-        )),
-        BinaryOp::Div => Ok(json!(
-            number_from_value(&left_value)? / number_from_value(&right_value)?
-        )),
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
+            arithmetic(op, &left_value, &right_value)
+        }
     }
+}
+
+/// Integer operands give an integer result while it is exact: no overflow,
+/// and a division only when it leaves no remainder. Anything else is
+/// computed as doubles, where a division by zero yields null.
+fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, ExecutionError> {
+    let l = number_from_value(left)?;
+    let r = number_from_value(right)?;
+    if let (Some(a), Some(b)) = (left.as_i64(), right.as_i64()) {
+        let exact = match op {
+            BinaryOp::Add => a.checked_add(b),
+            BinaryOp::Sub => a.checked_sub(b),
+            BinaryOp::Mul => a.checked_mul(b),
+            _ if a.checked_rem(b) == Some(0) => a.checked_div(b),
+            _ => None,
+        };
+        if let Some(value) = exact {
+            return Ok(Value::from(value));
+        }
+    }
+    Ok(json!(match op {
+        BinaryOp::Add => l + r,
+        BinaryOp::Sub => l - r,
+        BinaryOp::Mul => l * r,
+        _ => l / r,
+    }))
 }
 
 /// Null is falsy in boolean contexts (NOT/AND/OR), consistent with filters.
@@ -390,21 +410,10 @@ fn bool_from(value: &Value) -> Result<bool, ExecutionError> {
     }
 }
 
-/// Equality that compares numbers by numeric value, so a stored integer
-/// `2` equals the literal `2` even though CGQL literals parse as floats.
+/// CGQL equality, shared with filter pushdown: numbers by exact value, so a
+/// stored `2` equals the literal `2.0` and integers above 2^53 stay apart.
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
-    match (left, right) {
-        (Value::Number(_), Value::Number(_)) => left.as_f64() == right.as_f64(),
-        (Value::Array(l), Value::Array(r)) => {
-            l.len() == r.len() && l.iter().zip(r).all(|(a, b)| values_equal(a, b))
-        }
-        (Value::Object(l), Value::Object(r)) => {
-            l.len() == r.len()
-                && l.iter()
-                    .all(|(k, v)| r.get(k).is_some_and(|rv| values_equal(v, rv)))
-        }
-        _ => left == right,
-    }
+    cognigraph_core::values_equal(left, right)
 }
 
 fn compare_values(
@@ -421,11 +430,7 @@ fn compare_ordered(
     predicate: impl FnOnce(Ordering) -> bool,
 ) -> Result<Value, ExecutionError> {
     Ok(Value::Bool(match (left, right) {
-        (Value::Number(_), Value::Number(_)) => {
-            let left = number_from_value(left)?;
-            let right = number_from_value(right)?;
-            left.partial_cmp(&right).is_some_and(predicate)
-        }
+        (Value::Number(left), Value::Number(right)) => predicate(number_cmp(left, right)),
         (Value::String(left), Value::String(right)) => predicate(left.cmp(right)),
         _ => false,
     }))

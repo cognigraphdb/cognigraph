@@ -65,7 +65,7 @@ pub(super) fn fn_concat(args: &[Value]) -> Value {
         match arg {
             Value::Null => {}
             Value::String(s) => out.push_str(s),
-            Value::Number(n) => out.push_str(&n.to_string()),
+            Value::Number(n) => out.push_str(&super::value::number_text(n)),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             _ => return Value::Null,
         }

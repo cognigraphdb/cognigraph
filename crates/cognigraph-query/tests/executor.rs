@@ -450,10 +450,8 @@ fn executes_conditional_expression() {
         &HashMap::new(),
     )
     .unwrap();
-    // Numeric LITERALS are f64 throughout CGQL, so `0` renders as 0.0 while the
-    // 10 read from the document keeps its integer form. Pre-existing behaviour,
-    // unrelated to the conditional.
-    assert_eq!(rows, vec![json!(10), json!(0.0)]);
+    // An integer literal stays an integer, like the 10 read from the document.
+    assert_eq!(rows, vec![json!(10), json!(0)]);
 
     // COALESCE / NOT_NULL express the same thing without a branch.
     let rows = parse_and_execute(
@@ -464,7 +462,7 @@ fn executes_conditional_expression() {
     .unwrap();
     assert_eq!(
         rows,
-        vec![json!({ "a": 10, "b": 10 }), json!({ "a": 0.0, "b": -1.0 }),]
+        vec![json!({ "a": 10, "b": 10 }), json!({ "a": 0, "b": -1 }),]
     );
 
     // A non-boolean condition takes the else branch — same rule FILTER uses,
@@ -623,7 +621,7 @@ fn desugars_subqueries_in_expression_position() {
         &HashMap::new(),
     )
     .unwrap();
-    assert_eq!(rows, vec![json!(5.0)]);
+    assert_eq!(rows, vec![json!(5)]);
 
     // Nested: a subquery inside a subquery.
     let rows = parse_and_execute(
@@ -696,33 +694,24 @@ fn executes_array_helpers() {
         .unwrap()
     };
 
-    assert_eq!(one("SLICE([1,2,3,4,5], 1, 2)"), vec![json!([2.0, 3.0])]);
+    assert_eq!(one("SLICE([1,2,3,4,5], 1, 2)"), vec![json!([2, 3])]);
     // Negative start counts from the end.
-    assert_eq!(one("SLICE([1,2,3,4,5], -2)"), vec![json!([4.0, 5.0])]);
+    assert_eq!(one("SLICE([1,2,3,4,5], -2)"), vec![json!([4, 5])]);
     // Negative length drops from the end instead.
-    assert_eq!(
-        one("SLICE([1,2,3,4,5], 1, -1)"),
-        vec![json!([2.0, 3.0, 4.0])]
-    );
+    assert_eq!(one("SLICE([1,2,3,4,5], 1, -1)"), vec![json!([2, 3, 4])]);
     // Out of range clamps rather than erroring.
     assert_eq!(one("SLICE([1,2], 5, 3)"), vec![json!([])]);
 
-    assert_eq!(
-        one("FLATTEN([[1,2],[3,[4]]])"),
-        vec![json!([1.0, 2.0, 3.0, [4.0]])]
-    );
-    assert_eq!(
-        one("FLATTEN([[1,[2]],[3]], 2)"),
-        vec![json!([1.0, 2.0, 3.0])]
-    );
+    assert_eq!(one("FLATTEN([[1,2],[3,[4]]])"), vec![json!([1, 2, 3, [4]])]);
+    assert_eq!(one("FLATTEN([[1,[2]],[3]], 2)"), vec![json!([1, 2, 3])]);
 
     assert_eq!(
         one("INTERSECTION([1,2,3],[2,3,4],[3,2])"),
-        vec![json!([2.0, 3.0])]
+        vec![json!([2, 3])]
     );
-    assert_eq!(one("MINUS([1,2,3,4],[2],[4])"), vec![json!([1.0, 3.0])]);
+    assert_eq!(one("MINUS([1,2,3,4],[2],[4])"), vec![json!([1, 3])]);
     // Deduped, first-occurrence order preserved.
-    assert_eq!(one("MINUS([1,1,2],[9])"), vec![json!([1.0, 2.0])]);
+    assert_eq!(one("MINUS([1,1,2],[9])"), vec![json!([1, 2])]);
     // A non-array argument is null, never a silently empty result.
     assert_eq!(one("INTERSECTION([1], \"nope\")"), vec![json!(null)]);
 }
@@ -1247,11 +1236,10 @@ fn sorted_pins_mixed_types_and_sorted_unique_dedups() {
     assert_eq!(
         rows,
         vec![json!({
-            // null < bool < number < string < array < object. Numeric
-            // literals parse as f64, so the expectation spells them that way.
-            "mixed": [null, true, 1.5, 2.0, "a", "b", [1.0], {"a": 1.0}],
+            // null < bool < number < string < array < object.
+            "mixed": [null, true, 1.5, 2, "a", "b", [1], {"a": 1}],
             // 1 == 1.0 and 2.0 == 2 under UNIQUE's equality; first survives
-            "deduped": [1.0, 2.0, 3.0, "a", "b"],
+            "deduped": [1, 2.0, 3, "a", "b"],
             "not_an_array": null
         })]
     );

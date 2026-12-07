@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use cognigraph_core::values_equal;
+use cognigraph_core::{NumberIdentity, values_equal};
 use serde_json::{Value, json};
 
 pub(super) fn fn_length(args: &[Value]) -> Value {
@@ -102,7 +102,7 @@ pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
 /// Total order over values for `SORTED`/`SORTED_UNIQUE` and the SORT clause
 /// (which only swaps in a collator for top-level strings under `COLLATE`).
 ///
-/// Numbers by f64 value, strings byte-wise, `false < true`, so
+/// Numbers by exact value, strings byte-wise, `false < true`, so
 /// `FOR x IN SORTED(a)` and `FOR x IN a SORT x ASC` agree. Mixed types take
 /// the ladder:
 /// null < bool < number < string < array < object. Arrays compare
@@ -124,10 +124,7 @@ pub(crate) fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
     match (left, right) {
         (Value::Null, Value::Null) => Ordering::Equal,
         (Value::Bool(l), Value::Bool(r)) => l.cmp(r),
-        (Value::Number(_), Value::Number(_)) => left
-            .as_f64()
-            .partial_cmp(&right.as_f64())
-            .unwrap_or(Ordering::Equal),
+        (Value::Number(l), Value::Number(r)) => cognigraph_core::number_cmp(l, r),
         (Value::String(l), Value::String(r)) => l.cmp(r),
         (Value::Array(l), Value::Array(r)) => l
             .iter()
@@ -243,22 +240,25 @@ pub(super) fn fn_flatten(args: &[Value]) -> Value {
 }
 
 /// Canonical byte encoding under which two values encode identically IFF
-/// `values_equal` (CGQL `==`) holds, at every depth: numbers collapse to f64 bits (-0.0 folded into
-/// 0.0), object keys are sorted, strings and containers length-prefix.
-/// serde_json numbers cannot be NaN, so f64 equality is total here.
+/// `values_equal` (CGQL `==`) holds, at every depth: numbers encode their
+/// exact identity (an integral value as its integer, so `7` and `7.0` meet
+/// and integers above 2^53 stay apart), object keys are sorted, strings and
+/// containers length-prefix.
 pub(crate) fn write_canonical(value: &Value, out: &mut Vec<u8>) {
     match value {
         Value::Null => out.push(b'n'),
         Value::Bool(true) => out.push(b't'),
         Value::Bool(false) => out.push(b'f'),
-        Value::Number(_) => {
-            out.push(b'#');
-            let mut number = value.as_f64().unwrap_or(0.0);
-            if number == 0.0 {
-                number = 0.0; // fold -0.0: values_equal treats them equal
+        Value::Number(number) => match cognigraph_core::number_identity(number) {
+            NumberIdentity::Integral(integer) => {
+                out.push(b'#');
+                out.extend_from_slice(&integer.to_be_bytes());
             }
-            out.extend_from_slice(&number.to_bits().to_be_bytes());
-        }
+            NumberIdentity::Float(bits) => {
+                out.push(b'%');
+                out.extend_from_slice(&bits.to_be_bytes());
+            }
+        },
         Value::String(text) => {
             out.push(b's');
             out.extend_from_slice(&(text.len() as u64).to_be_bytes());
@@ -365,16 +365,23 @@ pub(super) fn fn_to_number(args: &[Value]) -> Value {
     }
 }
 
+/// How `TO_STRING` and `CONCAT` print a number: an integer as itself, a
+/// double without a fraction and below 2^53 in magnitude without its `.0`,
+/// any other double as JSON writes it.
+pub(super) fn number_text(number: &serde_json::Number) -> String {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match number.as_f64() {
+        // An integer below 2^53 prints the same either way.
+        Some(v) if v.fract() == 0.0 && v.abs() < EXACT => (v as i64).to_string(),
+        _ => number.to_string(),
+    }
+}
+
 /// `TO_STRING(v)` — scalars rendered; null stays null; arrays/objects null.
 pub(super) fn fn_to_string(args: &[Value]) -> Value {
     match &args[0] {
         Value::String(_) => args[0].clone(),
-        // Every CGQL numeric LITERAL is an f64, so a plain `42` would otherwise
-        // render as "42.0". Integral values print without the fraction.
-        Value::Number(n) => match n.as_f64() {
-            Some(v) if v.fract() == 0.0 && v.abs() < 9e15 => json!((v as i64).to_string()),
-            _ => json!(n.to_string()),
-        },
+        Value::Number(n) => json!(number_text(n)),
         Value::Bool(b) => json!(b.to_string()),
         _ => Value::Null,
     }

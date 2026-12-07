@@ -156,13 +156,49 @@ fn values_and_paths_an_index_cannot_answer_fall_back_to_the_scan() {
                     value: json!("p"),
                 }],
             ),
-            (
-                "number beyond exact doubles",
-                vec![eq(&["email"], json!(9_007_199_254_740_992_u64))],
-            ),
         ] {
             let (_, scanned) = lookup(&backend, &predicates);
             assert!(scanned, "{mode}: {label} must scan");
+        }
+    }
+}
+
+#[test]
+fn a_number_equality_uses_the_index_with_every_spelling_of_its_value() {
+    const ABOVE: u64 = 9_007_199_254_740_993;
+    const BELOW: u64 = 9_007_199_254_740_992;
+    let dir = TempDir::new();
+    for (mode, backend) in backends(&dir) {
+        seed(&backend);
+        for (key, email) in [
+            ("above", json!(ABOVE)),
+            ("below", json!(BELOW)),
+            ("seven", json!(7.0)),
+            ("zero", json!(-0.0)),
+        ] {
+            block(backend.create_document("people", json!({"_key": key, "email": email}))).unwrap();
+        }
+        for (label, probe, expected) in [
+            ("integer above 2^53", json!(ABOVE), vec!["above"]),
+            ("its neighbour", json!(BELOW), vec!["below"]),
+            (
+                "the neighbour as a double",
+                json!(BELOW as f64),
+                vec!["below"],
+            ),
+            (
+                "an integer against a stored double",
+                json!(7),
+                vec!["seven"],
+            ),
+            ("zero against a stored -0.0", json!(0), vec!["zero"]),
+            ("no holder", json!(ABOVE + 1), vec![]),
+        ] {
+            assert_eq!(
+                lookup(&backend, &[eq(&["email"], probe)]),
+                (expected.iter().map(|k| k.to_string()).collect(), false),
+                "{mode}: {label}"
+            );
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Field predicates for filter pushdown: the subset of CGQL comparison
 //! semantics a backend can apply during a scan, so non-matching documents
 //! are never cloned. Semantics MUST mirror the CGQL evaluator exactly
-//! (numbers compare by value, strings lexicographically, mixed types never
+//! (numbers compare by exact value, strings lexicographically, mixed types never
 //! order, missing paths read as null) — the dual-engine corpus enforces
 //! agreement end to end.
 
@@ -9,6 +9,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use super::{NumberIdentity, number_cmp, number_identity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PredicateOp {
@@ -66,17 +68,12 @@ impl FieldPredicate {
 #[derive(Debug, Clone, Default)]
 pub struct Membership {
     strings: HashSet<String>,
-    /// Numbers by their f64 bits, zero's sign dropped: CGQL compares
-    /// numbers as f64, where `-0.0 == 0.0`.
-    numbers: HashSet<u64>,
+    /// Numbers by exact value: an integer and a float share an identity
+    /// only when the float is that integer, and `-0.0` is `0`.
+    numbers: HashSet<NumberIdentity>,
     bools: [bool; 2],
     null: bool,
     composites: Vec<Value>,
-}
-
-fn number_key(number: &serde_json::Number) -> Option<u64> {
-    let x = number.as_f64()?;
-    Some(if x == 0.0 { 0 } else { x.to_bits() })
 }
 
 impl Membership {
@@ -87,9 +84,7 @@ impl Membership {
                 Value::Null => set.null = true,
                 Value::Bool(b) => set.bools[usize::from(*b)] = true,
                 Value::Number(n) => {
-                    if let Some(key) = number_key(n) {
-                        set.numbers.insert(key);
-                    }
+                    set.numbers.insert(number_identity(n));
                 }
                 Value::String(text) => {
                     set.strings.insert(text.clone());
@@ -104,7 +99,7 @@ impl Membership {
         match value {
             Value::Null => self.null,
             Value::Bool(b) => self.bools[usize::from(*b)],
-            Value::Number(n) => number_key(n).is_some_and(|key| self.numbers.contains(&key)),
+            Value::Number(n) => self.numbers.contains(&number_identity(n)),
             Value::String(text) => self.strings.contains(text.as_str()),
             Value::Array(_) | Value::Object(_) => {
                 self.composites.iter().any(|item| values_equal(value, item))
@@ -145,11 +140,12 @@ impl<'a> PredicateSet<'a> {
     }
 }
 
-/// CGQL equality: numbers by numeric value (stored int 2 == literal 2.0),
+/// CGQL equality: numbers by exact value (stored int 2 == literal 2.0, and
+/// integers above 2^53 stay distinct),
 /// arrays/objects element-wise, everything else strict.
 pub fn values_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
-        (Value::Number(_), Value::Number(_)) => left.as_f64() == right.as_f64(),
+        (Value::Number(l), Value::Number(r)) => number_cmp(l, r) == std::cmp::Ordering::Equal,
         (Value::Array(l), Value::Array(r)) => {
             l.len() == r.len() && l.iter().zip(r).all(|(a, b)| values_equal(a, b))
         }
@@ -162,14 +158,11 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-/// CGQL ordering: numbers numerically, strings lexicographically, any other
+/// CGQL ordering: numbers by exact value, strings lexicographically, any other
 /// combination (including null on either side) never orders — false.
 fn compare(left: &Value, right: &Value, pred: impl FnOnce(std::cmp::Ordering) -> bool) -> bool {
     match (left, right) {
-        (Value::Number(_), Value::Number(_)) => match (left.as_f64(), right.as_f64()) {
-            (Some(l), Some(r)) => l.partial_cmp(&r).is_some_and(pred),
-            _ => false,
-        },
+        (Value::Number(l), Value::Number(r)) => pred(number_cmp(l, r)),
         (Value::String(l), Value::String(r)) => pred(l.cmp(r)),
         _ => false,
     }
