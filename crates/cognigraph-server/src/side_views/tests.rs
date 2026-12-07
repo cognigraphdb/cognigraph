@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 
 mod fault_backend;
 mod isolation;
+mod lookup_cost;
 mod poison;
 use fault_backend::FaultBackend;
 
@@ -18,6 +19,12 @@ async fn seed(state: &AppState, collection: &str, key: &str, sides: usize) {
         state.managed_backend.create_document(SIDE_VIEWS_COLLECTION,
             json!({"_key":format!("{collection}-{key}-{n}"),"document_id":format!("{collection}/{key}"),"question":"Old question"})
         ).await.unwrap();
+    }
+    // As generation leaves them: the parent index is declared with the rows.
+    if sides > 0 {
+        indexed_side_views(state.managed_backend.as_ref())
+            .await
+            .unwrap();
     }
 }
 

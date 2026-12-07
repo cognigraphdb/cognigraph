@@ -11,6 +11,7 @@ use ingest::*;
 mod proposal;
 
 mod sideview_proposal;
+mod sideview_selection;
 
 mod refusals;
 

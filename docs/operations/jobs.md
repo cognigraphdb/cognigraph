@@ -101,7 +101,12 @@ provider failure preserves its earlier rows. Only source keys are frozen, not
 text, completion model, or embedding model. Newly added documents are outside
 that job. Deletes cascade through the shared lifecycle; deleting/recreating a
 source during a provider call rejects stale publication, and retry uses the
-current source. Ordinary updates require explicit regeneration. Recovery from
+current source. `side_views` carries a non-unique index on `document_id`
+(`side_views_document_id`), declared when side views are first written or, on
+a store from an earlier version or a restored snapshot, on the first lookup;
+a delete or a batch of deletes finds each parent's side views through it
+instead of reading the whole collection. Submission reads only the source's
+keys, at most one past the 10,000 cap. Ordinary updates require explicit regeneration. Recovery from
 old malformed Unicode references follows the [reference-repair procedure](reference-repair.md).
 
 The configuration table above covers independent provider/model selection.

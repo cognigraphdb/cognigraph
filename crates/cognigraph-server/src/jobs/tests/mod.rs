@@ -7,6 +7,8 @@ mod fixtures;
 use fixtures::*;
 
 mod sideviews;
+
+mod sideview_keys;
 use sideviews::*;
 
 mod draft_payload;
@@ -14,7 +16,6 @@ use draft_payload::*;
 
 mod draft_execution;
 
-mod counting_backend;
 mod draft_concurrency;
 mod draft_resume;
 mod model_batch;

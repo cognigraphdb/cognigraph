@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.221 - 2026-12-07
+
+- Fix (Enterprise): deleting documents no longer reads the whole `side_views` collection once per deleted document. Side views now carry an index on their parent, declared when they are written or on first use in an existing store, and deletes, batch deletes, regeneration and the side-view gap selection for named documents look parents up through it. `sideviews.generate` submission reads only the source collection's keys, at most one past its 10,000 cap, and a whole-collection gap selection stops reading once it passes its 10,000 limit.
+
 ## v2.7.220 - 2026-12-07
 
 - Fix (Enterprise): job archival can now be paged when the cutoff is left to the server. `POST /api/admin/jobs/archive` reports the cutoff it used as `before_ms`, and its `next_cursor` carries that cutoff, so following the cursor no longer fails as stale. `cognigraph job archive` accepts `--cursor`, and `--before-ms` is now optional. Archive cursors issued by earlier versions are refused; start again without a cursor.
