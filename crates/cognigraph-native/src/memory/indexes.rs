@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 use cognigraph_core::{
     CogniGraphError, CollectionType, FieldPredicate, IndexDef, IndexType, PredicateOp, Result,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::storage::StoreOp;
 
@@ -73,14 +73,11 @@ pub(super) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
 /// The name `equality_index` reports for a `_key` lookup.
 pub(super) const PRIMARY: &str = "primary";
 
-/// 2^53: below it every integer has an exact double, so the numbers CGQL
-/// calls equal to a probe are a few known texts.
-const EXACT_INTEGERS: f64 = 9_007_199_254_740_992.0;
-
 /// Every value key a single-field index can store for a value CGQL
 /// equality calls equal to `value`, or `None` when they cannot be listed:
-/// null (absent fields read null), arrays and objects (compared element by
-/// element) and numbers at or beyond 2^53 (several integers share a double).
+/// null (absent fields read null) and arrays and objects (compared element
+/// by element). A number lists each spelling of its exact value: `7` and
+/// `7.0`, and only the integer itself above 2^53.
 fn equal_value_keys(value: &Value) -> Option<Vec<String>> {
     equal_values(value)?
         .into_iter()
@@ -93,21 +90,12 @@ fn equal_value_keys(value: &Value) -> Option<Vec<String>> {
 fn equal_values(value: &Value) -> Option<Vec<Value>> {
     match value {
         Value::String(_) | Value::Bool(_) => Some(vec![value.clone()]),
-        Value::Number(number) => {
-            let x = number.as_f64()?;
-            if !x.is_finite() || x.abs() >= EXACT_INTEGERS {
-                return None;
-            }
-            let mut values = vec![json!(x)];
-            if x.fract() == 0.0 {
-                // Bounded above, so the cast is exact.
-                values.push(json!(x as i64));
-                if x == 0.0 {
-                    values.push(json!(-x));
-                }
-            }
-            Some(values)
-        }
+        Value::Number(number) => Some(
+            cognigraph_core::equal_numbers(number)
+                .into_iter()
+                .map(Value::Number)
+                .collect(),
+        ),
         _ => None,
     }
 }

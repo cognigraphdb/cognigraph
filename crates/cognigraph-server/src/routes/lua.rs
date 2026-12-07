@@ -149,8 +149,8 @@ mod tests {
             )
             .await
             .unwrap();
-            // CGQL array literals hold floats; Lua passes them through unchanged.
-            assert_eq!(result["result"], serde_json::json!([1.0, 2.0]));
+            // CGQL integer literals stay integers; Lua passes them through unchanged.
+            assert_eq!(result["result"], serde_json::json!([1, 2]));
         }
     }
 

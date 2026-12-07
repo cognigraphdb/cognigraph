@@ -5,6 +5,25 @@ use crate::ast::*;
 use super::limits::deeper;
 use super::{ParseError, Rule};
 
+/// A number token: digits alone are an integer (i64, else u64), anything
+/// with a fraction is a double. An integer too large for u64 is read as a
+/// double; a token too large even for that is refused.
+fn parse_number(text: &str) -> Result<serde_json::Number, ParseError> {
+    if !text.contains('.') {
+        if let Ok(value) = text.parse::<i64>() {
+            return Ok(value.into());
+        }
+        if let Ok(value) = text.parse::<u64>() {
+            return Ok(value.into());
+        }
+    }
+    let value = text
+        .parse::<f64>()
+        .map_err(|e| ParseError::new(format!("invalid number: {e}")))?;
+    serde_json::Number::from_f64(value)
+        .ok_or_else(|| ParseError::new(format!("number out of range: {text}")))
+}
+
 pub(super) fn build_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     match pair.as_rule() {
         Rule::ternary_expr => build_ternary(pair),
@@ -22,11 +41,7 @@ pub(super) fn build_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
         )),
         Rule::bind_var => Ok(Expr::BindVar(pair.as_str()[1..].to_string())),
         Rule::string => parse_string(pair.as_str()).map(Expr::String),
-        Rule::number => pair
-            .as_str()
-            .parse::<f64>()
-            .map(Expr::Number)
-            .map_err(|e| ParseError::new(format!("invalid number: {e}"))),
+        Rule::number => parse_number(pair.as_str()).map(Expr::Number),
         Rule::boolean => Ok(Expr::Bool(pair.as_str().eq_ignore_ascii_case("true"))),
         Rule::null => Ok(Expr::Null),
         Rule::array => {

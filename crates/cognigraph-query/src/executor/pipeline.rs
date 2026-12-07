@@ -6,7 +6,7 @@ use crate::ast::{SortClause, SortDirection};
 use crate::functions::{Running, write_canonical};
 use crate::planner::LogicalPlan;
 
-use super::eval::{eval_expr, number_from_value};
+use super::eval::eval_expr;
 use super::memory::weight;
 use super::run::RunCx;
 use super::{Deadline, Env, ExecutionError};
@@ -377,14 +377,7 @@ fn compare_sort_key(
     collator: Option<&icu::collator::CollatorBorrowed<'_>>,
 ) -> Ordering {
     let ord = match (left, right) {
-        (Value::Number(_), Value::Number(_)) => number_from_value(left)
-            .ok()
-            .and_then(|left| {
-                number_from_value(right)
-                    .ok()
-                    .and_then(|right| left.partial_cmp(&right))
-            })
-            .unwrap_or(Ordering::Equal),
+        (Value::Number(left), Value::Number(right)) => cognigraph_core::number_cmp(left, right),
         (Value::String(left), Value::String(right)) => match collator {
             Some(collator) => collator.compare(left, right),
             None => left.cmp(right),

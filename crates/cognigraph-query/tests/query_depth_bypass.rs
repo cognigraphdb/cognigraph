@@ -100,7 +100,7 @@ fn field_access_chains_at_the_limit_run() {
             "RETURN {nested}{}",
             ".a".repeat(MAX_EXPRESSION_NESTING)
         )),
-        vec![json!(7.0)]
+        vec![json!(7)]
     );
     // The longest accepted chain; missing fields read as null.
     assert_eq!(
@@ -230,7 +230,7 @@ fn a_variable_named_like_a_mutation_keyword_counts_as_an_operand() {
             "LET insert = 1 RETURN insert{}",
             " + insert".repeat(MAX_EXPRESSION_DEPTH)
         )),
-        vec![json!(MAX_EXPRESSION_DEPTH as f64 + 1.0)]
+        vec![json!(MAX_EXPRESSION_DEPTH + 1)]
     );
     let error = parse_error(format!(
         "LET insert = 1 RETURN insert{}",
@@ -240,7 +240,7 @@ fn a_variable_named_like_a_mutation_keyword_counts_as_an_operand() {
     // The same word as a field, a collection and a variable in one query.
     assert_eq!(
         run("FOR update IN docs LET insert = update.insert RETURN insert + update.insert".into()),
-        vec![json!(4.0)]
+        vec![json!(4)]
     );
 }
 
@@ -255,20 +255,20 @@ fn clause_keywords_in_clause_position_still_end_a_chain() {
             "FOR d IN docs {lets}FILTER d.n{chain} > 0 SORT d.n{chain} DESC LIMIT 1 \
              RETURN v39{chain}"
         )),
-        vec![json!(401.0)]
+        vec![json!(401)]
     );
     assert_eq!(
         run(format!(
             "FOR d IN docs COLLECT k = d.n{chain} AGGREGATE s = SUM(d.n{chain}) \
              RETURN k{chain}"
         )),
-        vec![json!(401.0)]
+        vec![json!(401)]
     );
     assert_eq!(
         run(format!(
             "FOR d IN docs COLLECT WITH COUNT INTO total RETURN total{chain}"
         )),
-        vec![json!(201.0)]
+        vec![json!(201)]
     );
     // Mutations parse; both documents and the RETURN carry a full chain.
     for query in [
@@ -383,7 +383,7 @@ fn a_value_at_the_depth_limit_is_usable_and_one_past_it_is_not() {
     for _ in 0..MAX_VALUE_DEPTH {
         value = &value[0];
     }
-    assert_eq!(value, &json!(1.0));
+    assert_eq!(value, &json!(1));
     // One level more may be built and returned, but not read again.
     let rows = run(format!("{lets}RETURN [a{last}]"));
     assert!(rows[0][0].is_array());
@@ -393,7 +393,7 @@ fn a_value_at_the_depth_limit_is_usable_and_one_past_it_is_not() {
     let rows = run(format!(
         "{lets}LET over = {{deep: [a{last}], flat: 5}} RETURN over.flat"
     ));
-    assert_eq!(rows, vec![json!(5.0)]);
+    assert_eq!(rows, vec![json!(5)]);
 }
 
 #[test]

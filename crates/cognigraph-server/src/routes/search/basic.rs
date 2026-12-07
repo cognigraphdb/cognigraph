@@ -329,7 +329,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(response.0["results"], serde_json::json!([1.0]));
+        assert_eq!(response.0["results"], serde_json::json!([1]));
         backend.assert_unused();
     }
 }

@@ -199,7 +199,7 @@ fn in_value(expr: &Expr) -> Option<PushValue> {
 fn push_value(expr: &Expr) -> Option<PushValue> {
     match expr {
         Expr::String(v) => Some(PushValue::Literal(Value::String(v.clone()))),
-        Expr::Number(v) => Some(PushValue::Literal(json!(v))),
+        Expr::Number(v) => Some(PushValue::Literal(Value::Number(v.clone()))),
         Expr::Bool(v) => Some(PushValue::Literal(Value::Bool(*v))),
         Expr::Null => Some(PushValue::Literal(Value::Null)),
         Expr::BindVar(name) => Some(PushValue::Bind(name.clone())),

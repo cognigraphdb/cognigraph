@@ -83,6 +83,7 @@ So a document read with `graph.get_document` and written back with
 `graph.replace_document`, `graph.update_document` or `graph.batch` keeps the
 value and the integer-or-float type of every number, whatever the script
 changed elsewhere in it. Query results are passed through as the query
-produced them: CGQL writes numeric literals as floats.
+produced them: CGQL writes an integer literal as an integer and a literal
+with a fraction as a float.
 
 ---

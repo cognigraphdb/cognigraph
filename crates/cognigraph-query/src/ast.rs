@@ -363,7 +363,7 @@ pub enum Expr {
     Identifier(Vec<String>),
     BindVar(String),
     String(String),
-    Number(f64),
+    Number(serde_json::Number),
     Bool(bool),
     Null,
     Array(Vec<Expr>),

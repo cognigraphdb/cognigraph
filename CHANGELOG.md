@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.200 - 2026-12-07
+
+- CGQL, data integrity: numbers compare by exact value. Integers above 2^53 that share a double (for example 64-bit ids one apart) are no longer equal in `==`, `IN`, `SORT`, `COLLECT`, `DISTINCT` or the match of `UPSERT`, which could update the wrong document; an integer equals a double only when the double is that integer.
+- CGQL: integer literals stay integers. `RETURN 1` and `INSERT {n: 1}` give `1`, not `1.0`; integer arithmetic stays integer while exact (`7 / 2` is still `3.5`); `CONCAT` prints numbers as `TO_STRING` does (`CONCAT("row-", 1)` is `"row-1"`). Results that were floats only because of a literal now come back as integers.
+- CGQL: an equality filter on an indexed field answers numbers above 2^53 from the index instead of scanning.
+
 ## v2.7.199 - 2026-12-07
 
 - CGQL: `SORT` orders arrays element by element and objects by their keys and values, the same order `SORTED` uses, instead of keeping rows with array or object keys in input order. The Sort section of the CGQL reference documents the full order.
