@@ -148,6 +148,7 @@ cognigraph job queue-status
 cognigraph job reconcile --dry-run --limit 100
 cognigraph job reconcile --limit 100 --cursor NEXT_CURSOR
 cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100
+cognigraph job archive --dry-run --limit 100 --cursor NEXT_CURSOR
 ```
 
 The equivalent Admin requests expose the same bounded controls and return a
@@ -307,12 +308,18 @@ skipped by listing, degrade `/health/jobs`, and are removed by an applied full
 reconciliation. Malformed authoritative records fail closed.
 
 `POST /api/admin/jobs/archive` accepts only terminal records whose
-`finished_at` is at or before `before_ms`. If HTTP clients omit `before_ms`, the
-server derives the cutoff from `COGNIGRAPH_JOB_RETENTION_SECS`; the CLI requires
-an explicit `--before-ms`. Omitted `limit` uses
-`COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE`, and every request is capped at 1000. Use
-`dry_run: true` first, then repeat bounded requests or follow the HTTP
-`next_cursor` until complete.
+`finished_at` is at or before `before_ms`. If the request omits `before_ms`
+(or the CLI omits `--before-ms`), the server derives the cutoff from
+`COGNIGRAPH_JOB_RETENTION_SECS` on the first page. Every response reports the
+cutoff it used as `before_ms`, and its `next_cursor` carries that cutoff, so
+later pages keep it without the client sending it again. A request that sends
+both a cursor and a different `before_ms` is refused, as is a cursor from a dry
+run used for a real run or the reverse. Omitted `limit` uses
+`COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE`, and every request is capped at 1000. One
+request scans at most 16 rows per requested job (at least 64), so a page can
+report `eligible: 0` with a `next_cursor` when that window holds no eligible
+record; follow `next_cursor` (HTTP `cursor`, CLI `--cursor`) until it is null.
+Use `dry_run: true` first, then follow the cursor of a real run.
 
 Archival is copy-first: it writes the terminal header and an attributed
 `archived` event to protected `_cognigraph_job_archive`, updates the catalog,

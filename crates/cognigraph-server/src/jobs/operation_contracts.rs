@@ -37,6 +37,7 @@ pub struct CursorPage {
 #[derive(Debug, Clone, Serialize)]
 pub struct ArchiveResult {
     pub dry_run: bool,
+    pub before_ms: u64,
     pub scanned: usize,
     pub eligible: usize,
     pub archived: usize,

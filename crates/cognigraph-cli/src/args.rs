@@ -175,8 +175,9 @@ pub enum Command {
         dry_run: bool,
     },
     JobArchive {
-        before_ms: u64,
+        before_ms: Option<u64>,
         limit: Option<u64>,
+        cursor: Option<String>,
         dry_run: bool,
         reason: Option<String>,
     },
@@ -459,7 +460,7 @@ COMMANDS
   job recover [--dry-run]         finish jobs left Running or CancelRequested with no worker (Admin)
   job reconcile [--dry-run] [--limit N] [--cursor C]
                                   inspect or repair tenant job catalog drift (Admin)
-  job archive --before-ms N [--limit N] [--dry-run] [--reason TEXT]
+  job archive [--before-ms N] [--limit N] [--cursor C] [--dry-run] [--reason TEXT]
                                   archive terminal jobs older than the cutoff (Admin)
   job status ID
   job cancel ID [--reason TEXT]
@@ -988,6 +989,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         ["job", "archive", tail @ ..] => {
             let mut before_ms = None;
             let mut limit = None;
+            let mut cursor: Option<String> = None;
             let mut dry_run = false;
             let mut reason = None;
             let mut iter = tail.iter();
@@ -1021,12 +1023,22 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
                             .ok_or_else(|| "--reason requires a value".to_string())?;
                         reason = Some(value.to_string());
                     }
+                    "--cursor" => {
+                        let value = iter
+                            .next()
+                            .filter(|value| !value.is_empty())
+                            .ok_or_else(|| "--cursor requires a value".to_string())?;
+                        if cursor.replace(value.to_string()).is_some() {
+                            return Err("--cursor may only be specified once".into());
+                        }
+                    }
                     other => return Err(format!("unknown flag `{other}`")),
                 }
             }
             Ok(Command::JobArchive {
-                before_ms: before_ms.ok_or("job archive requires --before-ms N")?,
+                before_ms,
                 limit,
+                cursor,
                 dry_run,
                 reason,
             })
@@ -1763,8 +1775,9 @@ mod tests {
             ])
             .command,
             Command::JobArchive {
-                before_ms: 1_780_000_000_000,
+                before_ms: Some(1_780_000_000_000),
                 limit: Some(100),
+                cursor: None,
                 dry_run: true,
                 reason: Some("retention policy".into()),
             }
@@ -1832,7 +1845,7 @@ mod tests {
             .is_err()
         );
         assert!(parse(&args(&["job", "list", "--archived", "yes"])).is_err());
-        assert!(parse(&args(&["job", "archive", "--dry-run"])).is_err());
+        assert!(parse(&args(&["job", "archive", "--before"])).is_err());
         assert!(parse(&args(&["job", "archive", "--before-ms", "yesterday"])).is_err());
         assert!(parse(&args(&["job", "reconcile", "--limit"])).is_err());
     }

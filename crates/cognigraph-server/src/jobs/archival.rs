@@ -20,18 +20,28 @@ impl JobManager {
         let limit = limit
             .unwrap_or_else(|| self.archive_batch_size.load(Ordering::Relaxed))
             .clamp(1, MAX_JOB_OPERATOR_BATCH);
-        let before_ms = before_ms.unwrap_or_else(|| {
-            now_millis().saturating_sub(
+        // The cursor carries the cutoff it was issued under, so a caller that
+        // leaves `before_ms` to the server keeps one cutoff across pages.
+        let fingerprint = digest_bytes(format!("{tenant}\0{incarnation}\0{dry_run}").as_bytes());
+        let resumed = cursor
+            .map(|cursor| decode_archive_cursor(cursor, &fingerprint))
+            .transpose()?;
+        let before_ms = match (resumed.as_ref(), before_ms) {
+            (Some((issued, _)), Some(requested)) if *issued != requested => {
+                return Err(CogniGraphError::ValidationError(
+                    "invalid or stale archive cursor: it was issued for a different before_ms"
+                        .into(),
+                ));
+            }
+            (Some((issued, _)), _) => *issued,
+            (None, Some(requested)) => requested,
+            (None, None) => now_millis().saturating_sub(
                 self.retention_secs
                     .load(Ordering::Relaxed)
                     .saturating_mul(1_000),
-            )
-        });
-        let fingerprint =
-            digest_bytes(format!("{}\0{}\0{before_ms}\0{dry_run}", tenant, incarnation).as_bytes());
-        let after = cursor
-            .map(|cursor| decode_cursor(cursor, "archive", &fingerprint))
-            .transpose()?;
+            ),
+        };
+        let after = resumed.map(|(_, key)| key);
         let scan_limit = limit.saturating_mul(16).clamp(64, MAX_JOB_CURSOR_SCAN);
         let fields = [
             "id",
@@ -57,6 +67,7 @@ impl JobManager {
         let page_len = page.len();
         let mut result = ArchiveResult {
             dry_run,
+            before_ms,
             scanned: 0,
             eligible: 0,
             archived: 0,
@@ -134,15 +145,32 @@ impl JobManager {
             if result.eligible == limit {
                 result.next_cursor = last_key
                     .as_deref()
-                    .map(|key| encode_scoped_cursor("archive", &fingerprint, key));
+                    .map(|key| encode_archive_cursor(&fingerprint, before_ms, key));
                 return Ok(result);
             }
         }
         if page_len == scan_limit {
             result.next_cursor = last_key
                 .as_deref()
-                .map(|key| encode_scoped_cursor("archive", &fingerprint, key));
+                .map(|key| encode_archive_cursor(&fingerprint, before_ms, key));
         }
         Ok(result)
     }
+}
+
+fn encode_archive_cursor(fingerprint: &str, before_ms: u64, key: &str) -> String {
+    encode_scoped_cursor("archive", fingerprint, &format!("{before_ms}:{key}"))
+}
+
+fn decode_archive_cursor(
+    cursor: &str,
+    fingerprint: &str,
+) -> Result<(u64, String), CogniGraphError> {
+    let position = decode_cursor(cursor, "archive", fingerprint)?;
+    position
+        .split_once(':')
+        .and_then(|(cutoff, key)| Some((cutoff.parse().ok()?, key)))
+        .filter(|(_, key)| !key.is_empty())
+        .map(|(cutoff, key)| (cutoff, key.to_string()))
+        .ok_or_else(|| CogniGraphError::ValidationError("invalid or stale archive cursor".into()))
 }

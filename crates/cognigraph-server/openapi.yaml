@@ -6150,7 +6150,10 @@ paths:
       description: >-
         Copy-first and resumable. No purge is performed: detail lookup,
         idempotency replay, and audit events remain available after archival.
-        Omit before_ms to use COGNIGRAPH_JOB_RETENTION_SECS.
+        Omit before_ms to use COGNIGRAPH_JOB_RETENTION_SECS. The response
+        reports the cutoff it used, and next_cursor carries it, so later pages
+        need only the cursor; a cursor sent with a different before_ms is
+        refused.
       requestBody:
         required: true
         content:
@@ -6164,8 +6167,8 @@ paths:
                 dry_run: { type: boolean, default: false }
                 reason: { type: string, maxLength: 1024 }
       responses:
-        '200': { description: '{dry_run, scanned, eligible, archived, next_cursor}' }
-        '400': { description: "Invalid limit, reason, or stale cursor" }
+        '200': { description: '{dry_run, before_ms, scanned, eligible, archived, next_cursor}' }
+        '400': { description: "Invalid limit, reason, or stale cursor, or a cursor sent with a different before_ms" }
   /api/admin/artifact-custody/evidence/{id}:
     get:
       summary: Derive a deterministic artifact recovery plan from immutable M21-M23 promotion evidence (Admin)

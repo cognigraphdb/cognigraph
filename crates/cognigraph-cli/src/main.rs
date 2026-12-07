@@ -409,11 +409,12 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         Command::JobArchive {
             before_ms,
             limit,
+            cursor,
             dry_run,
             reason,
         } => Ok(Some(api.post(
             "/admin/jobs/archive",
-            &job_archive_body(before_ms, limit, dry_run, reason),
+            &job_archive_body(before_ms, limit, cursor, dry_run, reason),
         )?)),
         #[cfg(feature = "enterprise")]
         Command::JobStatus { id } => Ok(Some(api.get(&format!("/jobs/{id}"))?)),
@@ -1322,17 +1323,21 @@ fn job_reconcile_body(dry_run: bool, limit: Option<u64>, cursor: Option<String>)
 
 #[cfg(any(test, feature = "enterprise"))]
 fn job_archive_body(
-    before_ms: u64,
+    before_ms: Option<u64>,
     limit: Option<u64>,
+    cursor: Option<String>,
     dry_run: bool,
     reason: Option<String>,
 ) -> Value {
-    let mut body = json!({
-        "before_ms": before_ms,
-        "dry_run": dry_run,
-    });
+    let mut body = json!({ "dry_run": dry_run });
+    if let Some(before_ms) = before_ms {
+        body["before_ms"] = json!(before_ms);
+    }
     if let Some(limit) = limit {
         body["limit"] = json!(limit);
+    }
+    if let Some(cursor) = cursor {
+        body["cursor"] = json!(cursor);
     }
     if let Some(reason) = reason {
         body["reason"] = json!(reason);
@@ -1540,8 +1545,9 @@ mod tests {
         );
         assert_eq!(
             job_archive_body(
-                1_780_000_000_000,
+                Some(1_780_000_000_000),
                 Some(100),
+                None,
                 false,
                 Some("retention policy".into()),
             ),
@@ -1551,6 +1557,10 @@ mod tests {
                 "dry_run": false,
                 "reason": "retention policy",
             })
+        );
+        assert_eq!(
+            job_archive_body(None, None, Some("next-2".into()), true, None),
+            json!({ "dry_run": true, "cursor": "next-2" })
         );
     }
 
