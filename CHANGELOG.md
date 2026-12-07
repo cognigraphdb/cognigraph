@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.234 - 2026-12-07
+
+- Security: the server refuses to start when `COGNIGRAPH_ADMIN_PASSWORD`, `COGNIGRAPH_HOST_ADMIN_PASSWORD` or `COGNIGRAPH_JWT_SECRET` holds a placeholder value from `.env.example`, or when `COGNIGRAPH_JWT_SECRET` is shorter than 32 bytes. `.env.example` now ships those three lines commented out; set your own values (for the session key, `openssl rand -hex 32`).
+
 ## v2.7.233 - 2026-12-07
 
 - Security: passwords set through the API (creating a user, resetting one, changing your own, provisioning a tenant's first Admin) need at least 8 characters, and usernames must not be blank or contain control characters. Passwords set by `COGNIGRAPH_ADMIN_PASSWORD` and `COGNIGRAPH_HOST_ADMIN_PASSWORD` are not checked.
