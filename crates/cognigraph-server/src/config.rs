@@ -42,6 +42,8 @@ pub struct Config {
     pub embedding_model: Option<String>,
     /// Ollama base URL override
     pub ollama_base_url: Option<String>,
+    /// How long one embedding request may take, in seconds (1 to 3600).
+    pub embedding_timeout_secs: u64,
     pub gemini_api_key: Option<String>,
     /// The semantic query cache (`COGNIGRAPH_QUERY_CACHE_*`), checked
     /// whether or not it is enabled.
@@ -229,6 +231,7 @@ impl Config {
             openai_base_url: s.text("OPENAI_BASE_URL"),
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
+            embedding_timeout_secs: embedding_timeout_secs(&mut s),
             gemini_api_key: s.text("GEMINI_API_KEY"),
             query_cache: CacheConfig::from_settings(&mut s),
             native_path: s.text("COGNIGRAPH_NATIVE_PATH"),
@@ -508,6 +511,18 @@ pub(crate) fn refuse(problems: &str) -> ! {
     std::process::exit(EXIT_CONFIGURATION)
 }
 
+/// `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS`, from 1 second to 1 hour.
+fn embedding_timeout_secs(s: &mut Settings<'_>) -> u64 {
+    const NAME: &str = "COGNIGRAPH_EMBEDDING_TIMEOUT_SECS";
+    let default = cognigraph_embeddings::DEFAULT_REQUEST_TIMEOUT.as_secs();
+    let secs = s.whole(NAME, default, 1);
+    if secs > 3600 {
+        s.reject(NAME, format!("must be at most 3600, got {secs}"));
+        return default;
+    }
+    secs
+}
+
 #[path = "config_applicable.rs"]
 mod applicable;
 
@@ -533,3 +548,7 @@ mod tenant_store_tests;
 #[cfg(test)]
 #[path = "config_validation_tests.rs"]
 mod validation_tests;
+
+#[cfg(test)]
+#[path = "config_embedding_timeout_tests.rs"]
+mod embedding_timeout_tests;

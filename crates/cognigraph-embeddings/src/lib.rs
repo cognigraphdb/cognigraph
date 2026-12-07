@@ -7,6 +7,7 @@ pub mod cloudflare;
 #[cfg(feature = "ollama")]
 pub mod completion;
 pub mod gemini;
+mod http;
 #[cfg(feature = "oauth")]
 pub mod oauth;
 pub mod ollama;
@@ -17,6 +18,7 @@ pub mod openai;
 mod provider_error;
 pub mod retry;
 
+pub use http::DEFAULT_REQUEST_TIMEOUT;
 pub use provider_error::{
     ERROR_BODY_LIMIT, LOG_DETAIL_LIMIT, ProviderError, is_provider_failure, log_excerpt, report,
 };

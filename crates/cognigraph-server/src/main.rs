@@ -303,6 +303,7 @@ async fn serve() {
     }
 
     // Configure embedding provider
+    let embedding_timeout = std::time::Duration::from_secs(config.embedding_timeout_secs);
     match config.embedding_provider {
         config::EmbeddingProvider::OpenAi => {
             let api_key = config
@@ -313,6 +314,7 @@ async fn serve() {
                 config.openai_base_url,
                 config.embedding_model,
             )
+            .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create OpenAI embedding provider");
             tracing::info!("Embedding provider: OpenAI");
             state = state.with_embedder(provider);
@@ -322,6 +324,7 @@ async fn serve() {
                 config.ollama_base_url,
                 config.embedding_model,
             )
+            .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create Ollama embedding provider");
             tracing::info!("Embedding provider: Ollama");
             state = state.with_embedder(provider);
@@ -336,6 +339,7 @@ async fn serve() {
                 config.embedding_model,
                 None,
             )
+            .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create Gemini embedding provider");
             tracing::info!("Embedding provider: Gemini");
             state = state.with_embedder(provider);
