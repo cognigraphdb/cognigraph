@@ -556,6 +556,15 @@ The four neuron types, and what accepting each means:
 A hint and a blocker for the same triple cannot both be accepted — the
 conflict is rejected at transition time.
 
+Every alias and every hint or blocker trigger must contain non-whitespace
+text; a neuron with one blank element is rejected, naming the neuron. A hint
+trigger may use the `{source}` and `{target}` placeholders of the rule it
+extends: they expand to that triple's own endpoints, so they can only narrow
+what the hint matches. A hint cannot add a sentence gate. Blocker phrases are
+matched literally. Grounding also skips a blank entity name or alias and a
+whitespace-only trigger in a space type, so such a surface is never
+"mentioned" everywhere and such a trigger never grounds.
+
 ### Authorize one exact repair candidate (M25)
 
 The mutable neuron lifecycle above is an authoring workspace. A proposed,

@@ -24,6 +24,10 @@ pub enum NeuronError {
     EmptyAliases(String),
     #[error("neuron `{0}`: triggers must not be empty")]
     EmptyTriggers(String),
+    #[error("neuron `{0}`: every alias must contain non-whitespace text")]
+    BlankAlias(String),
+    #[error("neuron `{0}`: every trigger must contain non-whitespace text")]
+    BlankTrigger(String),
     #[error("neuron `{0}`: confidence {1} out of range 0..=1")]
     BadConfidence(String, f64),
     #[error("neuron `{0}`: boost {1} must be finite and non-zero")]
@@ -125,6 +129,9 @@ fn validate_neuron(
             if neuron.aliases.is_empty() {
                 return Err(NeuronError::EmptyAliases(neuron.id.clone()));
             }
+            if neuron.aliases.iter().any(|alias| is_blank(alias)) {
+                return Err(NeuronError::BlankAlias(neuron.id.clone()));
+            }
         }
         NeuronKind::RelationHint => {
             for endpoint in [&neuron.source, &neuron.target] {
@@ -141,9 +148,7 @@ fn validate_neuron(
                     neuron.relation.clone(),
                 ));
             }
-            if neuron.triggers.is_empty() {
-                return Err(NeuronError::EmptyTriggers(neuron.id.clone()));
-            }
+            require_triggers(neuron)?;
         }
         NeuronKind::RelationBlocker => {
             // A blocker vetoes grounding of a configured triple, so it is
@@ -163,9 +168,7 @@ fn validate_neuron(
                     neuron.relation.clone(),
                 ));
             }
-            if neuron.triggers.iter().all(|t| t.trim().is_empty()) {
-                return Err(NeuronError::EmptyTriggers(neuron.id.clone()));
-            }
+            require_triggers(neuron)?;
         }
         NeuronKind::RelationRankHint => {
             // The relation must exist to be reweighted: either a configured
@@ -183,6 +186,23 @@ fn validate_neuron(
                 return Err(NeuronError::BadBoost(neuron.id.clone(), neuron.boost));
             }
         }
+    }
+    Ok(())
+}
+
+/// A surface or phrase with no non-whitespace text: it would match at every
+/// position (or every space) of every chunk.
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// At least one trigger, and every trigger holds text.
+fn require_triggers(neuron: &Neuron) -> Result<(), NeuronError> {
+    if neuron.triggers.is_empty() {
+        return Err(NeuronError::EmptyTriggers(neuron.id.clone()));
+    }
+    if neuron.triggers.iter().any(|trigger| is_blank(trigger)) {
+        return Err(NeuronError::BlankTrigger(neuron.id.clone()));
     }
     Ok(())
 }
