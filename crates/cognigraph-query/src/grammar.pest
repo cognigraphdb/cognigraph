@@ -79,7 +79,8 @@ object = { "{" ~ (object_field ~ ("," ~ object_field)*)? ~ "}" }
 object_field = { ident ~ (":" ~ expr)? }
 array = { "[" ~ (expr ~ ("," ~ expr)*)? ~ "]" }
 path = { ident ~ ("." ~ ident)* }
-bind_var = { "@" ~ ident }
+// One token: no space between `@` and the name.
+bind_var = ${ "@" ~ ident }
 
 ident = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 uint = @{ ASCII_DIGIT+ }

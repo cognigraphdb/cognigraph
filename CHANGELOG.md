@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.237 - 2026-12-07
+
+- Fix: CGQL refuses a subquery in a mutation's `RETURN` with its own error. It used to run before the write, so it could not see `NEW` or `OLD` and counted documents as they were before the change.
+- Fix: a CGQL bind variable is one token; `@ name` with a space no longer parses.
+
 ## v2.7.236 - 2026-12-07
 
 - Data integrity: every write path now enforces the same document shape. Creating, updating, replacing, upserting an edge, an atomic batch, a bulk insert and a snapshot import all refuse a document that is not a JSON object, a `_key` that is not a non-empty string, and an edge without string `_from` and `_to`; before, a single-document write could store a scalar, an empty key or an edge with no endpoints, which then dropped out of edge lookups and traversals.

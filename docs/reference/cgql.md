@@ -309,6 +309,7 @@ The current positions and restrictions are:
 | Inline subquery in `COLLECT … INTO name = expression` | Not lifted; rejected by validation: [rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_into_inline.cgql). Precompute it with `LET`, then project the variable: [working form](../../crates/cognigraph-query/tests/corpus/exec/sq_precollect_into.cgql) |
 | Inline subquery in a mutation selector or payload (`INSERT`, `UPDATE`, `REPLACE`, `REMOVE`, or an `UPSERT` operand) | Not lifted; rejected by validation: [payload rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_mutation_operand.cgql). Use the supported body forms described under [Mutations](#mutations) |
 | Mutation inside a subquery | Rejected by the read-query grammar: [rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_contains_mutation.cgql) |
+| Subquery in a mutation's `RETURN` | Rejected during parsing/desugaring: lifted, it would run before the write and could not see `NEW` or `OLD` ([rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_mutation_return.cgql)). Return `NEW` or `OLD` and read related documents in a separate query |
 
 For a post-`COLLECT` result, precompute the subquery before grouping **and carry
 its value through `COLLECT`** using a group binding, aggregate, or `INTO`
@@ -376,7 +377,7 @@ Supported references:
 
 - identifiers: `d`
 - paths: `d.title`, `d.metadata.source`
-- bind variables: `@category`
+- bind variables: `@category` (one token: `@ category` does not parse)
 
 A field may also be read off a parenthesised expression or a function result,
 not only off a variable:
