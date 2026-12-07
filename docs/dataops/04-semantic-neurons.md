@@ -46,6 +46,14 @@ Authoring rules that hold up in practice:
   ("is **not** built on nimbus") does not ground. A clause ends at
   `.`, `;`, `!`, `?`, `,`, `:` or a blank line; a single line break does
   not end it, so a negation wrapped onto the next line still applies.
+  Cues are `not`, `no`, `never`, `none`, `nor`, `neither`, `false`,
+  `untrue`, `without`, `deny`/`denies`/`denied`, `retracted`,
+  `withdrawn`, `cannot` and any `n't` contraction, whether written with a
+  straight (`'`) or typographic (`’`, `ʼ`) apostrophe. A `non` prefix
+  negates only its own word: "a non-exclusive licence" or "a nonexclusive
+  licence" does not affirm `exclusive`, while the rest of the clause stays
+  affirmative. `non` standing as a separate word ("non exclusive") is not a
+  cue, and neither are implicit negations such as "fails to" or "lacks".
   Write triggers you expect to literally appear in the text.
 - A rule licenses exactly one `source --RELATION--> target` triple.
   There is no wildcard rule — that is deliberate.

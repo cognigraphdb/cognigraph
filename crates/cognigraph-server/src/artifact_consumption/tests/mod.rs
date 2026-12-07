@@ -11,4 +11,6 @@ mod preparation;
 
 mod line_aware;
 
+mod negation_forms;
+
 mod canonical_check;

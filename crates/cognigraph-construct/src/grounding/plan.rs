@@ -13,7 +13,7 @@ use super::*;
 pub struct PreparedText<'t> {
     text: &'t str,
     folded: String,
-    negated: [OnceCell<Vec<bool>>; 2],
+    negated: [OnceCell<Vec<bool>>; 3],
     sentences: OnceCell<Vec<(usize, usize)>>,
 }
 
@@ -66,6 +66,7 @@ impl<'t> PreparedText<'t> {
         let slot = match revision {
             GroundingRevision::V1 => &self.negated[0],
             GroundingRevision::V2 => &self.negated[1],
+            GroundingRevision::V3 => &self.negated[2],
         };
         slot.get_or_init(|| clause_negation_index(&self.folded, revision))
     }

@@ -17,7 +17,12 @@ corpus and graph contracts for a new context generation:
    a blank line (two line breaks with only whitespace between them), so a
    negated heading does not suppress the paragraph after it. A single line
    break does not end the clause, so a negation wrapped onto the next line
-   still applies. Version 1 is unchanged; existing receipts keep verifying.
+   still applies. A third plan,
+   [`docs/examples/m22-negation-forms-derivation-plan.json`](../../examples/m22-negation-forms-derivation-plan.json),
+   pins deriver version 3: everything version 2 does, and it also reads a
+   contraction written with a typographic apostrophe (`didn’t`), `neither`,
+   and a word-local `non` prefix (`non-exclusive`, `nonexclusive`) as
+   negation. Versions 1 and 2 are unchanged; existing receipts keep verifying.
    The graph you attest must be the one the chosen deriver reproduces.
 2. Attest the corpus as `cognigraph.prepared-chunk-corpus.v1`, containing
    exactly one non-executable `application/json` entry named `corpus.json`.

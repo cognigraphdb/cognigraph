@@ -89,15 +89,31 @@ pub(super) enum ReproducibleContextVariant {
     NegatedHeading {
         line_aware: bool,
     },
+    /// The supply sentence after a contraction written with a typographic
+    /// apostrophe. The attested graph is empty: only the negation-forms
+    /// deriver reads the contraction as negation and reproduces it.
+    TypographicNegation {
+        negation_forms: bool,
+    },
     /// The supply sentence in `chunks` chunks: one derived fact per chunk.
     Repeated {
         chunks: u32,
     },
 }
 impl ReproducibleContextVariant {
-    /// Whether the context pins the line-aware preparer and deriver.
-    pub(super) fn line_aware(self) -> bool {
-        matches!(self, Self::NegatedHeading { line_aware: true })
+    /// The deriver version the context pins: 1, 2 (line-aware, with the
+    /// line-aware preparer) or 3 (negation forms, with the same preparer).
+    pub(super) fn deriver_version(self) -> u8 {
+        match self {
+            Self::NegatedHeading { line_aware: true }
+            | Self::TypographicNegation {
+                negation_forms: false,
+            } => 2,
+            Self::TypographicNegation {
+                negation_forms: true,
+            } => 3,
+            _ => 1,
+        }
     }
 
     /// Exact raw document bytes for the raw-document (M23) corpus package.
@@ -106,6 +122,7 @@ impl ReproducibleContextVariant {
             Self::NegatedHeading { .. } => {
                 b"Not for external use\r\n\r\nMeridian supplies\tCompound X.".to_vec()
             }
+            Self::TypographicNegation { .. } => self.corpus_text().as_bytes().to_vec(),
             _ => b"\xef\xbb\xbfMeridian\r\nsupplies\tCompound X.".to_vec(),
         }
     }
@@ -127,6 +144,7 @@ impl ReproducibleContextVariant {
                 | Self::SupplyAndDistribute
                 | Self::SupplyAndManufacture
                 | Self::NegatedHeading { .. }
+                | Self::TypographicNegation { .. }
                 | Self::Repeated { .. }
         ) {
             rules.push(ConstructionRelationRule {
@@ -151,6 +169,9 @@ impl ReproducibleContextVariant {
     }
 
     pub(super) fn facts(self, evidence_chunk_id: &str) -> Vec<VerifiedGraphFact> {
+        if matches!(self, Self::TypographicNegation { .. }) {
+            return Vec::new();
+        }
         let chunk_ids = match self {
             Self::Repeated { .. } => self.chunk_ids(),
             _ => vec![evidence_chunk_id.to_string()],
@@ -200,6 +221,9 @@ impl ReproducibleContextVariant {
             }
             Self::Supply | Self::Repeated { .. } => "Meridian supplies Compound X.",
             Self::NegatedHeading { .. } => "Not for external use\n\nMeridian supplies Compound X.",
+            Self::TypographicNegation { .. } => {
+                "It isn\u{2019}t true that Meridian supplies Compound X."
+            }
             Self::SupplyAndDistribute => {
                 "Meridian supplies Compound X, distributes Compound X, and manufactures Compound X."
             }

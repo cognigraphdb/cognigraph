@@ -71,6 +71,12 @@ impl ArtifactConsumptionPlan {
         Self::generation_2(CorpusGraphDerivationPlan::supported_v2())
     }
 
+    /// Generation 2 with deriver version 3, which also reads typographic
+    /// contractions, `neither` and a word-local `non` prefix as negation.
+    pub fn supported_v2_negation_forms() -> Self {
+        Self::generation_2(CorpusGraphDerivationPlan::supported_v3())
+    }
+
     fn generation_2(derivation: CorpusGraphDerivationPlan) -> Self {
         let slot = |artifact_kind, artifact_format: &str, entrypoint: Option<&str>, mode| {
             ArtifactConsumptionSlotPlan {
@@ -147,6 +153,15 @@ impl ArtifactConsumptionPlan {
         )
     }
 
+    /// Generation 3 with preparer version 2 (line structure kept) and deriver
+    /// version 3 (negation forms).
+    pub fn supported_v3_negation_forms() -> Self {
+        Self::generation_3(
+            RawCorpusPreparationPlan::supported_v2(),
+            CorpusGraphDerivationPlan::supported_v3(),
+        )
+    }
+
     fn generation_3(
         preparation: RawCorpusPreparationPlan,
         derivation: CorpusGraphDerivationPlan,
@@ -215,7 +230,9 @@ impl ArtifactConsumptionPlan {
         match self.schema_version {
             M21_CONSUMPTION_PLAN_SCHEMA_VERSION if self == &Self::supported_v1() => Ok(()),
             M22_CONSUMPTION_PLAN_SCHEMA_VERSION
-                if self == &Self::supported_v2() || self == &Self::supported_v2_line_aware() =>
+                if self == &Self::supported_v2()
+                    || self == &Self::supported_v2_line_aware()
+                    || self == &Self::supported_v2_negation_forms() =>
             {
                 self.derivation
                     .as_deref()
@@ -223,7 +240,9 @@ impl ArtifactConsumptionPlan {
                     .validate()
             }
             M23_CONSUMPTION_PLAN_SCHEMA_VERSION
-                if self == &Self::supported_v3() || self == &Self::supported_v3_line_aware() =>
+                if self == &Self::supported_v3()
+                    || self == &Self::supported_v3_line_aware()
+                    || self == &Self::supported_v3_negation_forms() =>
             {
                 self.derivation
                     .as_deref()

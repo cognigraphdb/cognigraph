@@ -112,7 +112,10 @@ punctuation, use the
 [line-aware plan](../examples/m23-line-aware-preparation-plan.json) instead: it
 keeps one LF between lines and one blank line between paragraphs, so each such
 line stays its own sentence for the sentence gate, and its deriver lets a blank
-line end a negation clause. See
+line end a negation clause. Its
+[negation-forms counterpart](../examples/m23-negation-forms-preparation-plan.json)
+keeps the same preparer and also reads typographic-apostrophe contractions,
+`neither` and a word-local `non` prefix as negation. See
 [Line-aware preparation](../operations/governance/raw-documents.md#line-aware-preparation).
 
 Attest `corpus.json` and `documents.json` together, in that sorted logical-path
