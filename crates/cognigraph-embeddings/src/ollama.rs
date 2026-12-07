@@ -21,7 +21,10 @@ impl OllamaProvider {
         let client = crate::http::client("Ollama", timeout)?;
         Ok(Self {
             client,
-            base_url: base_url.unwrap_or_else(|| "http://localhost:11434".to_string()),
+            // A trailing slash would make the request path `//api/embed`.
+            base_url: base_url
+                .map(|url| url.trim_end_matches('/').to_string())
+                .unwrap_or_else(|| "http://localhost:11434".to_string()),
             model: model.unwrap_or_else(|| "nomic-embed-text".to_string()),
             retry: crate::RetryPolicy::default(),
             timeout,

@@ -142,7 +142,8 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_SIDEVIEWS_PROVIDER` | inherits main provider | Optional separate `openai` / `gemini` lane; an explicit provider uses its own default model unless `COGNIGRAPH_SIDEVIEWS_MODEL` is set. |
 | `COGNIGRAPH_SIDEVIEWS_MODEL` | inherits main model | Overrides the inherited model, or the explicitly selected side-view provider's default. Invalid configuration fails startup. |
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` | unset | Each selected completion lane needs its provider's nonblank key. |
-| `OPENAI_BASE_URL` / `GEMINI_BASE_URL` | `https://api.openai.com/v1` / `https://generativelanguage.googleapis.com/v1beta` | Completion endpoint base, including separate side-view lanes; absolute HTTP(S), without query/fragment. Both dedicated OpenAI judges share `OPENAI_BASE_URL`; whitespace/trailing slashes are normalized. |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI endpoint base for every OpenAI call the server makes: completions, side-view lanes, both dedicated judges, and embeddings when `COGNIGRAPH_EMBEDDING_PROVIDER=openai`. A proxy set here for completions therefore receives the document text sent for embedding too. Absolute HTTP(S), without query or fragment; whitespace and trailing slashes are normalized |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini endpoint base for completions and side-view lanes only. Gemini embeddings always go to the public endpoint above, even when this points at a gateway. Absolute HTTP(S), without query or fragment; whitespace and trailing slashes are normalized |
 | `COGNIGRAPH_JUDGE_MODEL` | unset | Dedicated OpenAI review-judge model for `/api/construct/review`, independent of the main provider/model; uses `OPENAI_API_KEY` and `OPENAI_BASE_URL`. Unset/blank falls back to completion. A nonempty model requires a nonempty OpenAI key; invalid selected judge configuration fails startup before storage opens |
 | `COGNIGRAPH_JUDGE_PARTNER_MODEL` | unset | Dedicated OpenAI agreement-lane (Lane A+) partner with the same key/base validation. Unset/blank = A+ degrades to queue; explicit model without a nonempty key fails startup. Review-policy qualification and exact pair matching remain required |
 | `COGNIGRAPH_DATA_DIR` | unset | Multi-tenant mode: per-tenant stores at `<dir>/<tenant>.redb`, control store (auth + tenant records) at `<dir>/_control.redb`. Refused together with `COGNIGRAPH_NATIVE_PATH`; with the container image, which sets that path, clear it with an empty value |
@@ -154,6 +155,7 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_MAX_CONNECTIONS` | 4096 | Open client connections at most. Past it the server stops accepting until a connection closes; new clients wait in the operating system's listen backlog. Keep it below the process's file-descriptor limit. At least 1 |
 | `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` | 25 | On SIGTERM or SIGINT the server stops accepting, lets in-flight requests finish and, in Enterprise, waits for running job steps to checkpoint, both at once; it exits when they are done or after this many seconds, abandoning what is still running. Set it below the orchestrator's stop grace period (Kubernetes and the Helm chart: 30 s; `docker stop`: 10 s unless `--time` or `stop_grace_period` says otherwise). At least 1 |
 | `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
+| `RUST_LOG` | unset | Log filter in `tracing` directive syntax; the server adds `cognigraph=info` to it. `RUST_LOG=tower_http=info` adds a line per request ([Running](running.md)) |
 | `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, a missing top-level file answers 404, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Cache and security headers: see [Running](running.md). Unset = API-only. |
 
 Production baseline: `COGNIGRAPH_AUTH_ENABLED=true`, separate
@@ -168,13 +170,26 @@ then be accepted. M21-M23 and M26 additionally require an operator-staged read-o
 local CAS; leave `COGNIGRAPH_ARTIFACT_SOURCE=disabled` when verified
 consumption and derivation are not in use.
 
+## Variables other programs read
+
+These are read by the container start-up and by the CLI, not by the server
+itself, and may share its environment.
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `COGNIGRAPH_CONTAINER_INIT` | Container image | Set to `1` by the image. When the process starts as root with it set, start-up requires the Railway volume (`RAILWAY_VOLUME_MOUNT_PATH=/data` and `COGNIGRAPH_NATIVE_PATH=/data/native/cognigraph.redb`), creates the private `/data/native` directory once, then drops to user 10001 before the server starts. Ignored when not root |
+| `RAILWAY_VOLUME_MOUNT_PATH` | Container image | The volume mount Railway reports; checked only by the root start-up above |
+| `COGNIGRAPH_URL` / `COGNIGRAPH_TOKEN` | CLI | Server address and API token when `--url` / `--token` are not given ([CLI](cli.md)) |
+| `COGNIGRAPH_PASSWORD` | CLI | Password for `login`, `user create`, `user password` and the first tenant Admin; without it the CLI reads one line from standard input |
+| `COGNIGRAPH_CLI_TIMEOUT_SECS` | CLI | Total time limit of one CLI request when `--timeout` is not given; `0` or unset means none |
+
 ## Provider and cache details
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `COGNIGRAPH_EMBEDDING_MODEL` | Provider default | Model name override |
 | `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` | `120` | How long one request to the embedding provider (`openai`, `ollama` or `gemini`) may take, connection included, from 1 to 3600 seconds. Each retry gets the whole limit again. Raise it for a large local model that embeds a 32-text batch slowly; a request that runs out of time is logged as `… embeddings request timed out after …`, not as a connection failure |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL for embeddings when `COGNIGRAPH_EMBEDDING_PROVIDER=ollama`; a trailing slash is ignored. Ollama is not a completion provider |
 | `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries, at least 1 |
 | `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Most cached result lists, and most cached query embeddings, from 1 to 100000. Nothing is reserved up front. In multi-tenant mode it is shared among open tenant stores (at least 1 entry each) |
 | `COGNIGRAPH_QUERY_CACHE_MAX_BYTES` | 128 MiB | Byte budget of the cached result lists (rows, route metadata, keys and query vectors, estimated in memory), at least 1. The least recently used lists are evicted to make room, and a list larger than the whole budget is not cached. In multi-tenant mode it is shared among open tenant stores like `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` |

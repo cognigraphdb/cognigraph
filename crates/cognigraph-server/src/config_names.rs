@@ -81,15 +81,19 @@ pub(crate) const SERVER_ENTERPRISE: &[&str] = &[
     "COGNIGRAPH_TENANT_STORE_IDLE_SECS",
 ];
 
-/// Read by other programs, which may share the server's environment.
-pub(crate) const OTHER_PROGRAMS: &[&str] = &[
-    // The CLI.
+/// Read by the CLI, which may share the server's environment.
+pub(crate) const CLI: &[&str] = &[
     "COGNIGRAPH_CLI_TIMEOUT_SECS",
     "COGNIGRAPH_PASSWORD",
     "COGNIGRAPH_TOKEN",
     "COGNIGRAPH_URL",
-    // The container image's start-up step.
-    "COGNIGRAPH_CONTAINER_INIT",
+];
+
+/// Read by the container image's start-up step.
+pub(crate) const CONTAINER: &[&str] = &["COGNIGRAPH_CONTAINER_INIT"];
+
+/// Read by development tooling, never by a deployed program.
+pub(crate) const TOOLING: &[&str] = &[
     // Build, release and publication tooling.
     "COGNIGRAPH_EDITION",
     "COGNIGRAPH_HISTORY_REMOVAL_MANIFEST",
@@ -135,7 +139,9 @@ fn registered() -> impl Iterator<Item = &'static str> {
     SERVER
         .iter()
         .chain(SERVER_ENTERPRISE)
-        .chain(OTHER_PROGRAMS)
+        .chain(CLI)
+        .chain(CONTAINER)
+        .chain(TOOLING)
         .copied()
 }
 
