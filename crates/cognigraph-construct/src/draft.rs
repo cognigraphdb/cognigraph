@@ -90,7 +90,7 @@ pub async fn draft_space_type(
         .await
         .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let mut entities: Vec<EntityDef> = Vec::new();
-    for item in stage1["entities"].as_array().cloned().unwrap_or_default() {
+    for item in stage_items(&stage1, "entities")?.clone() {
         let name = item["name"].as_str().unwrap_or_default().trim().to_string();
         if name.is_empty() {
             continue;
@@ -153,7 +153,7 @@ pub async fn draft_space_type(
     let mut rules: Vec<RelationRule> = Vec::new();
     // Each chunk is folded and negation-indexed once, for every phrase.
     let prepared: Vec<PreparedText> = chunks.iter().map(|c| PreparedText::new(&c.text)).collect();
-    for item in stage2["rules"].as_array().cloned().unwrap_or_default() {
+    for item in stage_items(&stage2, "rules")?.clone() {
         let source = item["source"]
             .as_str()
             .unwrap_or_default()
@@ -325,3 +325,17 @@ mod tests;
 #[cfg(test)]
 #[path = "draft_identity_tests.rs"]
 mod identity_tests;
+
+/// The array a drafting stage asked for, every item an object. A response
+/// without it is an error: an empty array is the model's answer, a missing
+/// one is not, and must never become an empty draft.
+fn stage_items<'a>(response: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
+    let items = response
+        .get(field)
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("draft completion returned no `{field}` array"))?;
+    if let Some(index) = items.iter().position(|item| !item.is_object()) {
+        anyhow::bail!("draft completion returned `{field}` item {index} that is not an object");
+    }
+    Ok(items)
+}

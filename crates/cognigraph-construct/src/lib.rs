@@ -91,3 +91,7 @@ pub use webnlg::{Corpus, Lane, PredicateScore, WebnlgScore, load_corpus, score_d
 #[cfg(test)]
 #[path = "provider_failure_tests.rs"]
 mod provider_failure_tests;
+
+#[cfg(test)]
+#[path = "model_output_tests.rs"]
+mod model_output_tests;

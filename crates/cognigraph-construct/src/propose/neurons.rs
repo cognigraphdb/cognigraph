@@ -120,8 +120,11 @@ pub(super) async fn propose_one(
                 continue;
             }
         };
-        // Normalize and force the governance invariants.
+        // Normalize and force the governance invariants: this path proposes
+        // relation hints only, and a proposal is never reviewed.
+        neuron.kind = crate::types::NeuronKind::RelationHint;
         neuron.status = NeuronStatus::Proposed;
+        clear_foreign_fields(&mut neuron);
         neuron.source = fact.source.clone();
         neuron.relation = fact.relation.clone();
         neuron.target = fact.target.clone();
@@ -150,6 +153,11 @@ pub(super) async fn propose_one(
             );
             continue;
         }
+        // Evidence is shown to the reviewer as a quote, so it must be one.
+        if let Err(e) = keep_verbatim_evidence(&mut neuron, |q| corpus.contains_folded(q)) {
+            last_error = e;
+            continue;
+        }
         // Per-neuron validation: one bad proposal must not sink the batch.
         // Accepted shape exercises the full check set.
         let mut check = neuron.clone();
@@ -165,6 +173,40 @@ pub(super) async fn propose_one(
         return Ok(neuron);
     }
     Err(last_error)
+}
+
+/// Clear what a proposal path never asks the model for: the review stamp
+/// and the fields of the alias and rank-hint kinds.
+pub(super) fn clear_foreign_fields(neuron: &mut Neuron) {
+    neuron.reviewed_by = None;
+    neuron.entity.clear();
+    neuron.aliases.clear();
+    neuron.boost = 0.0;
+}
+
+/// Keep the evidence quotes `occurs` finds (given lowercased, surrounding
+/// punctuation and whitespace trimmed). A proposal
+/// that quoted something and kept nothing is refused; one that quoted
+/// nothing keeps an empty list.
+pub(super) fn keep_verbatim_evidence(
+    neuron: &mut Neuron,
+    occurs: impl Fn(&str) -> bool,
+) -> std::result::Result<(), String> {
+    let before = neuron.evidence.len();
+    neuron.evidence.retain(|quote| {
+        // Quotation marks and the closing full stop a model adds around a
+        // quote are not part of it; every word inside still has to match.
+        let quote = quote
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        !quote.is_empty() && occurs(&quote)
+    });
+    if before > 0 && neuron.evidence.is_empty() {
+        return Err(format!(
+            "all {before} evidence quotes were paraphrased (none occur verbatim in the document)"
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn kebab(raw: &str) -> String {
