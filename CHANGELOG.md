@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.217 - 2026-12-07
+
+- Fix (Enterprise): a refused or failed snapshot import no longer leaves the tenant's job queue closed because another tenant's promotion authority is degraded. Only the importing tenant's own promotion health keeps the queue fenced; `GET /api/admin/jobs/status` then reports why in the new `pause_reason` field, and a successful `POST /api/admin/promotions/recover` reopens it.
+
 ## v2.7.216 - 2026-12-07
 
 - Data integrity (Enterprise): a resumed `construct.draft` job no longer overwrites a newer draft with an incomplete one marked complete. A resumed pass continues only the draft its own job wrote and fails without writing when that draft was deleted, replaced by a synchronous draft or another job, or accepted; retry with mode `restart` to draft from the first document. Every pass re-checks that the space is still new, a pass writes nothing when the draft changed while it ran, and a synchronous draft is refused with 409 while a draft job for the same space is queued or running.

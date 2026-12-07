@@ -44,6 +44,27 @@ impl JobManager {
         self.unrecovered_tenants.lock().recover().remove(tenant);
     }
 
+    /// Settle the pause a failed snapshot import set. The import pause is
+    /// lifted; the tenant keeps a fence of its own, naming both errors, while
+    /// its own promotion authority is degraded. Another tenant's health plays
+    /// no part. The fence is set before the pause is lifted, so the tenant is
+    /// never briefly open.
+    pub fn fence_failed_import(&self, tenant: &str, import: &CogniGraphError, degraded: &str) {
+        self.import_fences.lock().recover().insert(
+            tenant.into(),
+            format!(
+                "a snapshot import failed ({import}) while the tenant's promotion authority was degraded ({degraded}); a successful POST /api/admin/promotions/recover lifts this fence"
+            ),
+        );
+        self.paused_tenants.lock().recover().remove(tenant);
+    }
+
+    /// Lift the fence set by `fence_failed_import` once promotion recovery
+    /// succeeded. A suspension and a recovery fence stay.
+    pub fn lift_import_fence(&self, tenant: &str) {
+        self.import_fences.lock().recover().remove(tenant);
+    }
+
     /// Drop process-local queue accounting after a tenant store has been
     /// retired. `pause_tenant` must run first so no worker can still commit to
     /// the quarantined store. The paused fence remains until a new tenant
@@ -57,6 +78,7 @@ impl JobManager {
         self.collection_errors.lock().recover().remove(tenant);
         self.data_errors.lock().recover().remove(tenant);
         self.unrecovered_tenants.lock().recover().remove(tenant);
+        self.import_fences.lock().recover().remove(tenant);
         self.catalog_errors.lock().recover().remove(tenant);
         self.last_reconciliation.lock().recover().remove(tenant);
     }

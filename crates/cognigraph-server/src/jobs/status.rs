@@ -43,6 +43,7 @@ impl JobManager {
             "tenant": tenant,
             "tenant_incarnation": incarnation,
             "paused": self.tenant_paused(tenant),
+            "pause_reason": self.pause_reason(tenant),
             "shutting_down": self.shutting_down.load(Ordering::Acquire),
             "queue": {
                 "active": tenant_active,

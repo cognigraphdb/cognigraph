@@ -293,9 +293,15 @@ async fn import_snapshot(
     if let Some(cache) = &state.cache {
         cache.clear().await;
     }
+    // Only the importing tenant's own promotion health decides whether its
+    // jobs may run again: another tenant's degraded authority is no reason
+    // to keep this queue closed.
     if let Err(error) = import_result {
-        if state.promotions.health().is_ok() {
-            state.jobs.resume_tenant(&tenant);
+        match state.promotions.ensure_mutations_healthy(&tenant) {
+            Ok(()) => state.jobs.resume_tenant(&tenant),
+            Err(degraded) => state
+                .jobs
+                .fence_failed_import(&tenant, &error, &degraded.to_string()),
         }
         return Err(AppError(error));
     }
@@ -650,3 +656,7 @@ mod job_recovery_tests;
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "admin_fence_recovery_tests.rs"]
 mod fence_recovery_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_import_fence_tests.rs"]
+mod import_fence_tests;

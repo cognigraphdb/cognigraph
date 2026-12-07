@@ -76,11 +76,17 @@ async fn job_recovery_retries_the_fenced_tenant() {
     let (status, body) = post(&state, "/jobs/recover").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(state.jobs.health().is_err());
+    let reason = state.jobs.pause_reason("default").unwrap_or_default();
+    assert!(
+        reason.contains("could not be recovered") && reason.contains("/api/admin/jobs/recover"),
+        "{reason}"
+    );
 
     repair(&store, &decision).await;
     let (status, body) = post(&state, "/jobs/recover").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(state.tenant_recovery.failed().is_empty());
+    assert_eq!(state.jobs.pause_reason("default"), None);
     state.jobs.health().unwrap();
     state.promotions.health().unwrap();
     state.jobs.shutdown().await;

@@ -11,6 +11,28 @@ impl JobManager {
                 .lock()
                 .recover()
                 .contains_key(tenant)
+            || self.import_fences.lock().recover().contains_key(tenant)
+    }
+
+    /// Why the tenant admits and runs no durable jobs, for queue status; none
+    /// when it is not paused.
+    pub(crate) fn pause_reason(&self, tenant: &str) -> Option<String> {
+        let mut reasons = Vec::new();
+        if self.paused_tenants.lock().recover().contains(tenant) {
+            reasons.push(
+                "the tenant is suspended or being retired, or a snapshot import is running"
+                    .to_string(),
+            );
+        }
+        if let Some(error) = self.unrecovered_tenants.lock().recover().get(tenant) {
+            reasons.push(format!(
+                "its durable jobs could not be recovered ({error}); POST /api/admin/jobs/recover retries"
+            ));
+        }
+        if let Some(reason) = self.import_fences.lock().recover().get(tenant) {
+            reasons.push(reason.clone());
+        }
+        (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 
     pub(super) async fn tenant_active_limit(
