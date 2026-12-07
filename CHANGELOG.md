@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.243 - 2026-12-08
+
+- Fix (Enterprise): a stored promotion, evidence, key or attestation record that does not parse now answers 503 naming its collection and key on the promotion status, recovery, import and mutation routes, instead of 500 with only the parser's message.
+
 ## v2.7.242 - 2026-12-08
 
 - Fix: a Lua string pattern that backtracks over a long subject (`string.find`, `match`, `gmatch`, `gsub`) now stops at the script's time budget or when the request is cancelled, instead of holding a worker thread until the request timed out and delaying shutdown. Results and error messages are unchanged; a plain `find` now takes time linear in the subject.

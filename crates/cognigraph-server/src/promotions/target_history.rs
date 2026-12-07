@@ -22,8 +22,13 @@ impl PromotionManager {
             .await?;
         rows.into_iter()
             .map(|value| {
+                let key = value
+                    .get("_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_string();
                 let record: PromotionDecision = serde_json::from_value(value).map_err(|error| {
-                    let error = CogniGraphError::from(error);
+                    let error = super::storage::unparseable(DECISIONS_COLLECTION, &key, error);
                     self.record_integrity_error(tenant, &error);
                     error
                 })?;
@@ -60,8 +65,13 @@ impl PromotionManager {
             .await?;
         rows.into_iter()
             .map(|value| {
+                let key = value
+                    .get("_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?")
+                    .to_string();
                 let record: PromotionEvidence = serde_json::from_value(value).map_err(|error| {
-                    let error = CogniGraphError::from(error);
+                    let error = super::storage::unparseable(EVIDENCE_COLLECTION, &key, error);
                     self.record_integrity_error(tenant, &error);
                     error
                 })?;

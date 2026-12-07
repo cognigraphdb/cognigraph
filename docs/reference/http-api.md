@@ -286,7 +286,7 @@ health.
 | GET | `/api/promotions/decisions/{id}` | Inspect one immutable decision and stored signed intent |
 | GET | `/api/promotions/current/{space_type}/{channel}` | Read the repairable selection projection |
 | POST | `/api/promotions/current/{space_type}/{channel}/rollback` | `promoter` submits an exact signed rollback intent |
-| GET | `/api/admin/promotions/status` | Admin authority/recovery status |
+| GET | `/api/admin/promotions/status` | Admin authority/recovery status. A stored promotion, evidence, key or attestation record that does not parse answers 503 naming its collection and key, here and on every promotion route that reads it, and fences the tenant's promotion mutations |
 | POST | `/api/admin/promotions/reconcile` | Admin dry-run/apply derived-head reconciliation |
 | POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery; a tenant fenced by a failed recovery has its jobs recovered again too |
 | GET | `/api/admin/artifact-custody/evidence/{id}` | Live Admin-only deterministic M24 recovery plan for one immutable M21-M23 evidence record; metadata only, no CAS mutation |
