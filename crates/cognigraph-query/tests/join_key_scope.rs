@@ -77,3 +77,35 @@ fn a_key_fixed_by_the_outer_row_still_joins() {
         assert_eq!(Value::Array(rows), expected, "{expr}");
     }
 }
+
+/// Rows the `FOR b` stage produced under EXPLAIN ANALYZE: the matching pairs
+/// when the join is answered by lookup, every pair when it is not.
+fn rows_of_for_b(query: &str) -> Value {
+    let report = run(&format!("EXPLAIN ANALYZE {query}"));
+    report[0]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == "FOR b")
+        .unwrap_or_else(|| panic!("{query}: no FOR b stage"))["rows"]
+        .clone()
+}
+
+#[test]
+fn a_key_bound_by_the_outer_loop_is_answered_by_lookup_in_either_order() {
+    // Three outer rows, three inner rows, two matching pairs (x and y).
+    for filter in ["b.k == a.k", "a.k == b.k"] {
+        assert_eq!(
+            rows_of_for_b(&format!(
+                "FOR a IN outer FOR b IN inner FILTER {filter} RETURN [a._key, b._key]"
+            )),
+            json!(2),
+            "{filter}"
+        );
+    }
+    // Without a usable key the inner loop expands every pair.
+    assert_eq!(
+        rows_of_for_b("FOR a IN outer FOR b IN inner FILTER (b.k == a.k) == true RETURN 1"),
+        json!(9)
+    );
+}

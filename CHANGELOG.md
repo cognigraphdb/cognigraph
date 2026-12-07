@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.198 - 2026-12-07
+
+- CGQL: a join whose `FILTER` compares a variable with one bound by a later `FOR` (for example `FOR a IN docs FOR e IN rels FILTER a._id == e._from`) returns its rows instead of an "identifier not found" error, whatever the number of outer rows.
+
 ## v2.7.197 - 2026-12-07
 
 - Data integrity: JSON numbers are parsed with correct rounding at every entry point (HTTP bodies, stored rows, snapshot import, `references repair`, the ArangoDB dump importer). Before, some doubles with 16 or 17 significant digits came back changed in the last digit.

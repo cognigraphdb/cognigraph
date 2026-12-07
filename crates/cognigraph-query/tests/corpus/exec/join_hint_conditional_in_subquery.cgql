@@ -1,0 +1,1 @@
+FOR p IN documents LET n = (FOR e IN relationships FILTER e.relation_type == (e.confidence > 0.5 ? "links" : "weak") AND e._to == p._id SORT e._key RETURN e._key) SORT p._key RETURN [p._key, n]

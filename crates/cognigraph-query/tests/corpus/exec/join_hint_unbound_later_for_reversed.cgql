@@ -1,0 +1,1 @@
+FOR x IN ["p", "q"] FOR a IN documents FOR e IN relationships FILTER e._from == a._id SORT x, e._key RETURN [x, a._key, e._key]
