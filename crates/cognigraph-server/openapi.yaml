@@ -3810,18 +3810,18 @@ paths:
         '200': { description: OK }
   /health/database:
     get:
-      summary: Backend readiness status via ping
+      summary: Backend readiness status via ping; in multi-tenant mode the control store (or, without authentication, the data directory), never a tenant store
       security: []
       responses:
         '200': { description: Backend connected }
-        '503': { description: Backend disconnected; body includes the ping error }
+        '503': { description: 'Backend disconnected; the cause is logged by the server, not returned' }
   /health/jobs:
     get:
       summary: Durable job repository readiness
       security: []
       responses:
         '200': { description: Job repository ready }
-        '503': { description: Job repository unavailable }
+        '503': { description: 'Job repository unavailable; the failures, which name tenants, are logged by the server, not returned' }
   /health/promotions:
     get:
       summary: Promotion and signed-governance repository and authoritative-chain readiness
@@ -3839,10 +3839,12 @@ paths:
               schema: { $ref: '#/components/schemas/PromotionHealth' }
   /metrics:
     get:
-      summary: Prometheus-style request metrics
-      security: []
+      summary: Prometheus-style request metrics for the whole process
+      description: With authentication enabled, requires a credential whose role grants the Admin scope, or in multi-tenant mode the host administrator's TenantAdmin scope; without authentication it is open.
       responses:
         '200': { description: Text exposition format }
+        '401': { description: Authentication enabled and no valid credential }
+        '403': { description: "The credential's role lacks the scope (Admin, or TenantAdmin in multi-tenant mode)" }
   /openapi.yaml:
     get:
       summary: This document

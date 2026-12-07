@@ -85,3 +85,35 @@ fn redaction_keeps_the_route_and_drops_the_rest() {
         assert_eq!(redacted_path(path), expected, "{path}");
     }
 }
+
+#[test]
+fn unattributed_rejections_cannot_evict_a_tenants_events() {
+    let errors = RecentErrors::new(4);
+    errors.record(event(Some("acme"), "/api/documents/acme_notes/a"));
+    for n in 0..50 {
+        errors.record(event(None, &format!("/api/auth/login/{n}")));
+    }
+    let seen = errors.snapshot(Some("acme"), false);
+    assert!(
+        paths(&seen).contains(&"/api/documents/acme_notes/a"),
+        "{:?}",
+        paths(&seen)
+    );
+    assert_eq!(
+        seen.iter().filter(|event| event.tenant.is_none()).count(),
+        4,
+        "unattributed events stay bounded by their own capacity"
+    );
+}
+
+#[test]
+fn tenant_events_stay_bounded_and_every_listing_is_newest_first() {
+    let errors = RecentErrors::new(2);
+    for n in 0..5 {
+        errors.record(event(Some("acme"), &format!("/t/{n}")));
+        errors.record(event(None, &format!("/u/{n}")));
+    }
+    let all = errors.snapshot(None, false);
+    assert_eq!(paths(&all), ["/u/4", "/t/4", "/u/3", "/t/3"]);
+    assert!(all.windows(2).all(|pair| pair[0].seq > pair[1].seq));
+}

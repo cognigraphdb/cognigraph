@@ -133,7 +133,10 @@ and rebuildable indexes are not in the snapshot; follow the
 
 Custom `podLabels` apply to the server pod
 and cannot replace chart identity labels. The ServiceMonitor scrapes the main
-Service only, so each pod is scraped once.
+Service only, so each pod is scraped once. With `auth.enabled`, `/metrics`
+answers only an Admin credential (the host administrator's in multi-tenant
+mode): create a Secret holding that account's API token and name it in `metrics.serviceMonitor.bearerTokenSecret` (`name`, `key`);
+the chart refuses to render a ServiceMonitor without it.
 
 From the repository root, with Task, Helm, Bun and Docker installed:
 

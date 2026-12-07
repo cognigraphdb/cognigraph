@@ -1055,6 +1055,11 @@ impl AuthProvider {
         Ok(Some(owner.to_string()))
     }
 
+    /// Probe the store that holds users, tokens and tenants.
+    pub async fn ping(&self) -> Result<()> {
+        self.backend.ping().await
+    }
+
     /// Resolve a bearer token to its user, or fail with an auth error.
     /// Expired tokens fail exactly like revoked ones (no oracle for
     /// attackers, and the record stays visible in `list_tokens` for audit).

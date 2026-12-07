@@ -5,7 +5,7 @@
 //! per-IP counter.
 
 use crate::panic_boundary::Recover;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,101 +17,8 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
-use serde::Serialize;
 
-/// A recorded non-2xx response — the raw material for the console's
-/// server-logs panel and, later, an outbound webhook sink.
-#[derive(Debug, Clone, Serialize)]
-pub struct ErrorEvent {
-    /// Monotonic per-process sequence — a stable unique id (timestamps
-    /// collide within a second) for ordering, client keys, and dedup.
-    pub seq: u64,
-    /// Unix seconds when the response was recorded.
-    pub at: u64,
-    pub method: String,
-    pub path: String,
-    pub status: u16,
-    pub latency_ms: u64,
-    /// The response's `error` field when it was our JSON error body, else
-    /// a short snippet; empty when the body had none.
-    pub message: String,
-    /// The tenant the request belongs to: set once the caller is identified,
-    /// whether the request was then served or rejected. `None` when no caller
-    /// could be identified (a missing or invalid token) and for routes outside
-    /// the auth gate. Such an event still records the path that was asked
-    /// for, so on a multi-tenant server it is shown to a tenant admin only
-    /// with that path redacted.
-    pub tenant: Option<String>,
-}
-
-/// Bounded in-memory ring of recent non-2xx events. Intentionally
-/// process-local and lossy: it is an at-a-glance operational aid, not an
-/// audit log. (A durable/streamed sink — e.g. forwarding each `record`
-/// to a Datadog Vector or other HTTP consumer — is the natural next step
-/// and would hang off `record`.)
-pub struct RecentErrors {
-    events: Mutex<VecDeque<ErrorEvent>>,
-    capacity: usize,
-    seq: AtomicU64,
-}
-
-impl RecentErrors {
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            events: Mutex::new(VecDeque::with_capacity(capacity)),
-            capacity,
-            seq: AtomicU64::new(0),
-        }
-    }
-
-    /// Stamp the event with the next sequence number and store it. The
-    /// caller leaves `seq` at its default (0); this owns it.
-    pub fn record(&self, mut event: ErrorEvent) {
-        event.seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let mut events = self.events.lock().recover();
-        if events.len() == self.capacity {
-            events.pop_front();
-        }
-        events.push_back(event);
-    }
-
-    /// Newest first. With a `tenant`, only that tenant's events and the
-    /// unattributed ones are returned; `None` means no filter (authentication
-    /// disabled).
-    ///
-    /// `redact_unattributed` is set on a multi-tenant server: an unattributed
-    /// event may be another tenant's request, so its path is cut down to the
-    /// route it hit before a tenant admin sees it.
-    pub fn snapshot(&self, tenant: Option<&str>, redact_unattributed: bool) -> Vec<ErrorEvent> {
-        let events = self.events.lock().recover();
-        events
-            .iter()
-            .rev()
-            .filter_map(|event| match (tenant, &event.tenant) {
-                (Some(caller), Some(event_tenant)) => {
-                    (caller == event_tenant).then(|| event.clone())
-                }
-                (Some(_), None) if redact_unattributed => Some(ErrorEvent {
-                    path: redacted_path(&event.path),
-                    ..event.clone()
-                }),
-                (Some(_), None) | (None, _) => Some(event.clone()),
-            })
-            .collect()
-    }
-}
-
-/// Keep the route, drop what was asked of it: `/api/documents/patients/p-1`
-/// becomes `/api/documents/…`. Paths of one or two segments are routes
-/// already and stay as they are.
-fn redacted_path(path: &str) -> String {
-    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
-    let kept: Vec<&str> = segments.by_ref().take(2).collect();
-    if segments.next().is_none() {
-        return path.to_string();
-    }
-    format!("/{}/…", kept.join("/"))
-}
+pub use crate::recent_errors::{ErrorEvent, RecentErrors};
 
 /// Combined state for the metrics middleware: the Prometheus counters and
 /// the recent-errors ring share one layer so every response is seen once.
@@ -433,10 +340,6 @@ mod tests {
         assert!(text.contains("cognigraph_uptime_seconds"));
     }
 }
-
-#[cfg(test)]
-#[path = "hardening_log_tests.rs"]
-mod log_tests;
 
 #[cfg(test)]
 #[path = "hardening_limiter_tests.rs"]
