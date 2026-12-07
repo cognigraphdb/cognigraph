@@ -138,8 +138,11 @@ fn neither_negates_its_clause_under_revision_three_only() {
 }
 
 #[test]
-fn live_grounding_and_affirmation_use_revision_three() {
-    assert_eq!(GroundingRevision::default(), GroundingRevision::V3);
+fn live_grounding_and_affirmation_read_the_negation_forms() {
+    assert!(matches!(
+        GroundingRevision::default(),
+        GroundingRevision::V3 | GroundingRevision::V4
+    ));
     let space = signal_space();
     assert!(
         ground_chunk(

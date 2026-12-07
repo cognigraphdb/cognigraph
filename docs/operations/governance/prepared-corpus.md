@@ -22,7 +22,15 @@ corpus and graph contracts for a new context generation:
    pins deriver version 3: everything version 2 does, and it also reads a
    contraction written with a typographic apostrophe (`didn’t`), `neither`,
    and a word-local `non` prefix (`non-exclusive`, `nonexclusive`) as
-   negation. Versions 1 and 2 are unchanged; existing receipts keep verifying.
+   negation. A fourth plan,
+   [`docs/examples/m22-word-bounded-derivation-plan.json`](../../examples/m22-word-bounded-derivation-plan.json),
+   pins deriver version 4: everything version 3 does, and an entity name or
+   alias counts only as a whole word. A surface the sentence gate requires
+   must not touch a letter, digit, mark or underscore on either side, and a
+   template trigger's `{source}` or `{target}` at the start or end of the
+   phrase must not continue into a longer word (`AC` no longer matches inside
+   `accountant`; `AC's`, `AC-led` and `(AC)` still match).
+   Versions 1 to 3 are unchanged; existing receipts keep verifying.
    The graph you attest must be the one the chosen deriver reproduces.
 2. Attest the corpus as `cognigraph.prepared-chunk-corpus.v1`, containing
    exactly one non-executable `application/json` entry named `corpus.json`.

@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.213 - 2026-12-07
+
+- Data integrity: an entity name or alias now counts only as a whole word in a rule's sentence gate, at the start or end of a `{source}`/`{target}` template trigger, and for MENTIONS edges, the same rule directed construction already used. Before, a short alias such as `AC` matched inside "accountant", and `{source} acquired {target}` fired on "Megacme acquired Betamax". Plural and demonym forms ("Americans") now need their own alias. Governed derivations choose this with the new deriver version 4 plans; earlier deriver versions and materialized generations are unchanged and keep verifying.
+
 ## v2.7.212 - 2026-12-07
 
 - Data integrity: a neuron whose aliases or triggers include a blank or whitespace-only entry is rejected, naming the neuron. Before, an empty alias made its entity "mentioned" in every chunk and satisfied every sentence gate, and a trigger of one space grounded its fact in any chunk. Grounding also ignores such entries in a space type. A relation-hint trigger may use the `{source}` and `{target}` placeholders of the rule it extends.

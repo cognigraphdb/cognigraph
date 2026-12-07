@@ -115,7 +115,9 @@ line stays its own sentence for the sentence gate, and its deriver lets a blank
 line end a negation clause. Its
 [negation-forms counterpart](../examples/m23-negation-forms-preparation-plan.json)
 keeps the same preparer and also reads typographic-apostrophe contractions,
-`neither` and a word-local `non` prefix as negation. See
+`neither` and a word-local `non` prefix as negation, and its
+[word-bounded counterpart](../examples/m23-word-bounded-preparation-plan.json)
+also counts an entity name or alias only as a whole word. See
 [Line-aware preparation](../operations/governance/raw-documents.md#line-aware-preparation).
 
 Attest `corpus.json` and `documents.json` together, in that sorted logical-path

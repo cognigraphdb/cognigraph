@@ -193,5 +193,5 @@ fn an_unpinned_revision_is_refused() {
         grounding_revision_for_deriver("2").unwrap(),
         GroundingRevision::V2
     );
-    assert!(grounding_revision_for_deriver("4").is_err());
+    assert!(grounding_revision_for_deriver("5").is_err());
 }

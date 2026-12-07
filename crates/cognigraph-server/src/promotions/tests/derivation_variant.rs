@@ -62,10 +62,12 @@ pub(super) async fn stored_reproducible_context_encoded(
         match (prepare_from_raw, variant.deriver_version()) {
             (true, 1) => ArtifactConsumptionPlan::supported_v3(),
             (true, 2) => ArtifactConsumptionPlan::supported_v3_line_aware(),
-            (true, _) => ArtifactConsumptionPlan::supported_v3_negation_forms(),
+            (true, 3) => ArtifactConsumptionPlan::supported_v3_negation_forms(),
+            (true, _) => ArtifactConsumptionPlan::supported_v3_word_bounded(),
             (false, 1) => ArtifactConsumptionPlan::supported_v2(),
             (false, 2) => ArtifactConsumptionPlan::supported_v2_line_aware(),
-            (false, _) => ArtifactConsumptionPlan::supported_v2_negation_forms(),
+            (false, 3) => ArtifactConsumptionPlan::supported_v2_negation_forms(),
+            (false, _) => ArtifactConsumptionPlan::supported_v2_word_bounded(),
         },
     ));
     if prepare_from_raw {

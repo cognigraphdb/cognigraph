@@ -26,8 +26,13 @@ pub enum GroundingRevision {
     /// `neither` is a cue, and `non` negates the word it prefixes
     /// (`non-exclusive`, `nonexclusive`) without negating the rest of the
     /// clause.
-    #[default]
     V3,
+    /// Deriver version 4: version 3, and an entity surface counts in the
+    /// sentence gate, or as a template placeholder at the edge of its match,
+    /// only at Unicode word boundaries: `AC` does not match inside
+    /// `accountant`, nor `Acme` inside `Megacme`.
+    #[default]
+    V4,
 }
 
 /// True if `phrase` appears in `text` at least once without a preceding
@@ -324,3 +329,7 @@ mod negation_forms_tests;
 #[cfg(test)]
 #[path = "grounding_blank_surfaces_tests.rs"]
 mod blank_surfaces_tests;
+
+#[cfg(test)]
+#[path = "grounding_word_boundaries_tests.rs"]
+mod word_boundaries_tests;

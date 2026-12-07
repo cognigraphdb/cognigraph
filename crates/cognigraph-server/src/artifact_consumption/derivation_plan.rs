@@ -40,6 +40,13 @@ impl CorpusGraphDerivationPlan {
         Self::pinned(M22_DERIVER_V3_VERSION, M22_DERIVER_V3_SEMANTICS)
     }
 
+    /// The pinned deriver version 4 plan: version 3, and an entity surface
+    /// counts only at word boundaries in the sentence gate and at the edges
+    /// of a template trigger. Same ABI and limits as versions 1 to 3.
+    pub(super) fn supported_v4() -> Self {
+        Self::pinned(M22_DERIVER_V4_VERSION, M22_DERIVER_V4_SEMANTICS)
+    }
+
     fn pinned(version: &str, semantics: &str) -> Self {
         let mut plan = Self {
             schema_version: M22_DERIVATION_PLAN_SCHEMA_VERSION,
@@ -73,6 +80,7 @@ impl CorpusGraphDerivationPlan {
         if self != &Self::supported_v1()
             && self != &Self::supported_v2()
             && self != &Self::supported_v3()
+            && self != &Self::supported_v4()
         {
             return Err(validation(
                 "M22 derivation plan does not match a pinned prepared-corpus grounder",
@@ -91,6 +99,7 @@ pub(crate) fn grounding_revision_for_deriver(
         M22_DERIVER_VERSION => Ok(GroundingRevision::V1),
         M22_DERIVER_V2_VERSION => Ok(GroundingRevision::V2),
         M22_DERIVER_V3_VERSION => Ok(GroundingRevision::V3),
+        M22_DERIVER_V4_VERSION => Ok(GroundingRevision::V4),
         other => Err(validation(format!(
             "derivation names unpinned deriver version `{other}`"
         ))),

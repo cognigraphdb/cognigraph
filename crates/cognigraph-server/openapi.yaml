@@ -1961,7 +1961,7 @@ components:
         derivation: { $ref: '#/components/schemas/CorpusGraphDerivationPlan' }
         plan_digest:
           type: string
-          enum: ['sha256:8bca350b68b0f6964336e495212098a6ef537a7c4456a29a11763139dc91f03e', 'sha256:b4dc27db12554290ded08c01e0c59e2d2b1a6108ac6a40dc192c8a2c541d327b', 'sha256:ff7f2a0feed3be5a15a906dc7f5a765cd1ac95a7f3acc92c8fd4ad9eb1a0c4ba']
+          enum: ['sha256:8bca350b68b0f6964336e495212098a6ef537a7c4456a29a11763139dc91f03e', 'sha256:b4dc27db12554290ded08c01e0c59e2d2b1a6108ac6a40dc192c8a2c541d327b', 'sha256:ff7f2a0feed3be5a15a906dc7f5a765cd1ac95a7f3acc92c8fd4ad9eb1a0c4ba', 'sha256:ea14ce115f157bdbe06797fcd506b634cfc45577e066915d1311150d35b97ee8']
           description: Canonical digest of this object with plan_digest removed.
       additionalProperties: false
     ArtifactConsumptionPlanV3:
@@ -1987,7 +1987,7 @@ components:
         verifier: { $ref: '#/components/schemas/ArtifactConsumptionVerifierSlotPlan' }
         derivation: { $ref: '#/components/schemas/CorpusGraphDerivationPlan' }
         preparation: { $ref: '#/components/schemas/RawCorpusPreparationPlan' }
-        plan_digest: { type: string, enum: ['sha256:8367079f692bd383b4789e69d319546b42d1b7dab794a5c142799fc2bec30a66', 'sha256:7950a0643f8df46edd29ef6334ff1eb9f1e614a0afb7b8fecd20d14bd611b7f2', 'sha256:6c716ff67b1671b9df526b67d0f657a0ccacdbf6ae2e2cb2a1f0b7e84675608f'] }
+        plan_digest: { type: string, enum: ['sha256:8367079f692bd383b4789e69d319546b42d1b7dab794a5c142799fc2bec30a66', 'sha256:7950a0643f8df46edd29ef6334ff1eb9f1e614a0afb7b8fecd20d14bd611b7f2', 'sha256:6c716ff67b1671b9df526b67d0f657a0ccacdbf6ae2e2cb2a1f0b7e84675608f', 'sha256:39b45673c4c12512ce87eecb6b23c1ca40e7a36a9c0973414ff8653a9ecdc9cc'] }
       additionalProperties: false
     RawCorpusPreparationPlan:
       type: object
@@ -2019,8 +2019,8 @@ components:
       properties:
         schema_version: { type: integer, enum: [1] }
         deriver_id: { type: string, enum: [cognigraph.prepared-corpus-grounder] }
-        deriver_version: { type: string, enum: ['1', '2', '3'] }
-        deriver_semantics_digest: { type: string, enum: ['sha256:fbcea8184ff15f198cbc22c1ffbf166cc18fa382ce554ab1fdc53f648768e5ae', 'sha256:d41645be6faece901727021742f77dd4f4c4212a5948fbf6fd963a7a3918a344', 'sha256:43a0bec02b77065b5e235552ea01aad70ab32c7b657ab886558c09a5a1cb9097'] }
+        deriver_version: { type: string, enum: ['1', '2', '3', '4'] }
+        deriver_semantics_digest: { type: string, enum: ['sha256:fbcea8184ff15f198cbc22c1ffbf166cc18fa382ce554ab1fdc53f648768e5ae', 'sha256:d41645be6faece901727021742f77dd4f4c4212a5948fbf6fd963a7a3918a344', 'sha256:43a0bec02b77065b5e235552ea01aad70ab32c7b657ab886558c09a5a1cb9097', 'sha256:c39f0778ae33e4007cff682a3698901cc87b92809541e3a99daf00dc78fa16d6'] }
         derivation_abi_digest: { type: string, enum: ['sha256:f12bdec86c2368cb3018c07dcc98cd93b68ef336483c87ab1f3846b60d1d9666'] }
         corpus_retention_bytes: { type: integer, format: int64, enum: [67108864] }
         candidate_retention_bytes: { type: integer, format: int64, enum: [8388608] }
@@ -2031,7 +2031,7 @@ components:
         max_grounding_work: { type: integer, format: int64, enum: [10000000] }
         max_chunk_grounding_work: { type: integer, format: int64, enum: [250000] }
         max_derived_facts: { type: integer, format: int64, enum: [100000] }
-        plan_digest: { type: string, enum: ['sha256:22e20e4d05fe665976c5e3201756fd22cc372f6ae635623ffb87506ea91032de', 'sha256:c1aa746591610c49cd8fa338eaa38bad7ec83046d42ef46fa5e94c7932771dde', 'sha256:4f635a00e2c3af27ba99e828a3ac6700d28ef7c7168a99fd1bab1dbd61dd9f91'] }
+        plan_digest: { type: string, enum: ['sha256:22e20e4d05fe665976c5e3201756fd22cc372f6ae635623ffb87506ea91032de', 'sha256:c1aa746591610c49cd8fa338eaa38bad7ec83046d42ef46fa5e94c7932771dde', 'sha256:4f635a00e2c3af27ba99e828a3ac6700d28ef7c7168a99fd1bab1dbd61dd9f91', 'sha256:552c376ac6dc47b603aa86722f4a3ecbb91cb70a23dfc20964aeb1060d6716a0'] }
       additionalProperties: false
     ArtifactConsumptionPurpose:
       type: string
@@ -2214,7 +2214,7 @@ components:
       properties:
         schema_version: { type: integer, enum: [1, 2] }
         deriver_id: { type: string, enum: [cognigraph.prepared-corpus-grounder] }
-        deriver_version: { type: string, enum: ['1', '2', '3'] }
+        deriver_version: { type: string, enum: ['1', '2', '3', '4'] }
         deriver_semantics_digest: { $ref: '#/components/schemas/Sha256Digest' }
         derivation_abi_digest: { $ref: '#/components/schemas/Sha256Digest' }
         derivation_plan_digest: { $ref: '#/components/schemas/Sha256Digest' }

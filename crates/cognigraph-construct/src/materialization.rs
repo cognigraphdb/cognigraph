@@ -461,7 +461,8 @@ fn invalid_row(collection: &'static str, key: &str, reason: &'static str) -> Mat
 /// target, without reading or mutating a graph backend.
 ///
 /// Keys, endpoints, content hashes, grounding, provenance, and attribution use
-/// the same algorithms as [`crate::ingest_chunks`]. Output vectors are sorted
+/// the same algorithms as [`crate::ingest_chunks`]; mentions keep materializer
+/// version 1's substring rule, so a name inside a longer word still counts. Output vectors are sorted
 /// by key and unique; a same-key/different-row collision fails closed.
 /// Evidence text is canonical NFC before grounding or byte-sensitive derivation.
 pub async fn derive_materialized_graph(
@@ -545,7 +546,8 @@ pub async fn derive_materialized_graph(
     let mut semantic_facts = BTreeSet::<DerivedFactRow>::new();
 
     let plan = GroundingPlan::new(options.grounding, effective_space_type, vetoes);
-    let mention_matcher = MentionMatcher::new(&effective_space_type.entities);
+    // Materializer version 1 pins substring mentions on every revision.
+    let mention_matcher = MentionMatcher::substring(&effective_space_type.entities);
     for (index, chunk) in chunk_rows.values().enumerate() {
         let text = PreparedText::new(&chunk.text);
         for entity in mention_matcher.mentioned(&text) {

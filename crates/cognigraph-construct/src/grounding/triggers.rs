@@ -74,12 +74,57 @@ pub(super) fn substitute_authored_placeholders(
     expanded
 }
 
+/// Whether `text[start..end]` has no Unicode word character directly before
+/// or after it (alphabetic, mark, decimal digit, connector punctuation or join
+/// control): the directed endpoint rule. Punctuation such as an apostrophe or
+/// a hyphen separates words.
+pub(super) fn is_word_bounded(text: &str, start: usize, end: usize) -> bool {
+    starts_word(text, start) && ends_word(text, end)
+}
+
+/// No word character directly before byte offset `at`.
+pub(super) fn starts_word(text: &str, at: usize) -> bool {
+    !text[..at]
+        .chars()
+        .next_back()
+        .is_some_and(regex_syntax::is_word_character)
+}
+
+/// No word character at byte offset `at`.
+pub(super) fn ends_word(text: &str, at: usize) -> bool {
+    !text[at..]
+        .chars()
+        .next()
+        .is_some_and(regex_syntax::is_word_character)
+}
+
+/// Whether `needle` occurs in `haystack` at word boundaries. An occurrence
+/// inside a longer word does not hide a later complete one.
+pub(super) fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut from = 0;
+    while let Some(offset) = haystack[from..].find(needle) {
+        let start = from + offset;
+        if is_word_bounded(haystack, start, start + needle.len()) {
+            return true;
+        }
+        // The occurrence starts at a char boundary inside the haystack.
+        from = start + haystack[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// Under `word_bounded` (grounding revision 4) a required surface counts only
+/// at word boundaries inside the sentence.
 pub(super) fn sentence_gate_accepts(
     text_cf: &str,
     required: &[&[String]],
     sentence_ranges: &[(usize, usize)],
     cache: &RefCell<HashMap<usize, bool>>,
     cf_start: usize,
+    word_bounded: bool,
 ) -> bool {
     if required.is_empty() {
         return true;
@@ -94,10 +139,15 @@ pub(super) fn sentence_gate_accepts(
     if let Some(accepted) = cache.borrow().get(&sentence_index).copied() {
         return accepted;
     }
+    let sentence = &text_cf[start..end];
     let accepted = required.iter().all(|surfaces| {
-        surfaces
-            .iter()
-            .any(|surface| text_cf[start..end].contains(surface))
+        surfaces.iter().any(|surface| {
+            if word_bounded {
+                contains_word_bounded(sentence, surface)
+            } else {
+                sentence.contains(surface.as_str())
+            }
+        })
     });
     cache.borrow_mut().insert(sentence_index, accepted);
     accepted

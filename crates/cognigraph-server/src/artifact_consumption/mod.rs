@@ -80,12 +80,17 @@ pub const M22_DERIVER_V2_VERSION: &str = "2";
 /// apostrophe, `neither`, and a word-local `non` prefix as negation;
 /// versions 1 and 2 stay pinned and verifiable.
 pub const M22_DERIVER_V3_VERSION: &str = "3";
+/// Deriver version 4 also counts an entity surface only at Unicode word
+/// boundaries, in the sentence gate and at the edges of a template trigger;
+/// versions 1 to 3 stay pinned and verifiable.
+pub const M22_DERIVER_V4_VERSION: &str = "4";
 const ARTIFACT_LOADER_SEMANTICS: &str =
     "tenant-local-cas/sha256-stream/graph-json/oracle-json/current-executable/v1";
 const M22_ARTIFACT_LOADER_SEMANTICS: &str = "tenant-local-cas/sha256-stream/canonical-prepared-corpus-json/canonical-candidate-json/canonical-derived-graph-json/oracle-json/current-executable/v2";
 const M22_DERIVER_SEMANTICS: &str = "prepared-chunks/indexed-effective-config/indexed-effective-vetoes/indexed-clause-negation/lazy-literal-template-expansion/cached-sentence-gate/text-weighted-bounded-ground-chunk/sorted-unique-evidence-facts/canonical-json/v1";
 const M22_DERIVER_V2_SEMANTICS: &str = "prepared-chunks/indexed-effective-config/indexed-effective-vetoes/indexed-clause-negation-ending-at-blank-lines/lazy-literal-template-expansion/cached-sentence-gate/text-weighted-bounded-ground-chunk/sorted-unique-evidence-facts/canonical-json/v2";
 const M22_DERIVER_V3_SEMANTICS: &str = "prepared-chunks/indexed-effective-config/indexed-effective-vetoes/indexed-clause-negation-ending-at-blank-lines/typographic-apostrophe-contractions/neither-clause-cue/word-local-non-prefix/lazy-literal-template-expansion/cached-sentence-gate/text-weighted-bounded-ground-chunk/sorted-unique-evidence-facts/canonical-json/v3";
+const M22_DERIVER_V4_SEMANTICS: &str = "prepared-chunks/indexed-effective-config/indexed-effective-vetoes/indexed-clause-negation-ending-at-blank-lines/typographic-apostrophe-contractions/neither-clause-cue/word-local-non-prefix/lazy-literal-template-expansion/template-surface-edges-at-unicode-word-boundaries/cached-sentence-gate/sentence-gate-surfaces-at-unicode-word-boundaries/text-weighted-bounded-ground-chunk/sorted-unique-evidence-facts/canonical-json/v4";
 const M22_DERIVATION_ABI: &str = "cognigraph.prepared-corpus-to-evaluation-facts.v1";
 const M23_ARTIFACT_LOADER_SEMANTICS: &str = "tenant-local-cas/sha256-stream/canonical-base64url-raw-documents-json/canonical-reproduced-prepared-corpus-json/canonical-candidate-json/canonical-derived-graph-json/oracle-json/current-executable/v3";
 const M23_PREPARER_SEMANTICS: &str = "nfc-control-free-nonblank-document-id-max-1024-bytes/nfc-control-free-title-max-1024-bytes/nonempty-exact-utf8-bytes/strip-one-leading-utf8-bom/reject-controls-except-cr-lf-tab/crlf-and-cr-to-lf/unicode-17.0.0-nfc/precollapse-per-document-normalized-byte-limit/blank-line-paragraphs/trim-line-edge-unicode-whitespace/collapse-interior-unicode-17.0.0-whitespace-runs-to-one-ascii-space/nonblank-lines-and-packed-paragraphs-joined-by-one-ascii-space/reject-no-nonblank-paragraphs/postcollapse-aggregate-normalized-byte-limit/greedy-byte-bounded-packing/sentence-punctuation-before-whitespace-then-whitespace-then-utf8-boundary-split/no-overlap/chunk-id-d-lowercase-full-sha256-of-nfc-document-id-utf8-c-zero-based-eight-digit-decimal/sorted-chunks/v1";

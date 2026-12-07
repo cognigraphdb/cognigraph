@@ -184,6 +184,42 @@ async fn rows_serialize_as_the_existing_logical_ingest_documents() {
 }
 
 #[tokio::test]
+async fn materialized_mentions_keep_the_substring_rule_that_live_ingest_left() {
+    // The pinned materializer counts a name inside a longer word, so earlier
+    // generations stay verifiable; live ingest counts whole words only.
+    let backend = NativeBackend::new();
+    let config = config();
+    let chunks = vec![Chunk {
+        id: "embedded".into(),
+        title: "Embedded".into(),
+        text: "Alphabet connects Beta.".into(),
+    }];
+    let projection = derive_materialized_graph("target-space", &chunks, &config, &[], options())
+        .await
+        .unwrap();
+    projection.validate().unwrap();
+    let mut materialized: Vec<&str> = projection
+        .mentions
+        .iter()
+        .map(|row| row.to.as_str())
+        .collect();
+    materialized.sort_unstable();
+    assert_eq!(materialized, ["entities/alpha", "entities/beta"]);
+
+    ingest_chunks(&backend, "target-space", &config, &chunks, &[])
+        .await
+        .unwrap();
+    let live: Vec<String> = backend
+        .list_documents("mentions", None, None)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row["_to"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(live, ["entities/beta"]);
+}
+
+#[tokio::test]
 async fn closed_projection_validation_rejects_forged_rows_and_links() {
     let original = derive_materialized_graph("target-space", &chunks(), &config(), &[], options())
         .await

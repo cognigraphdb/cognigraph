@@ -20,7 +20,11 @@ exact, already extracted UTF-8 plain-text bytes.
    which pairs preparer version 2 with deriver version 2, and the
    negation-forms plan in
    [`docs/examples/m23-negation-forms-preparation-plan.json`](../../examples/m23-negation-forms-preparation-plan.json),
-   which pairs the same preparer with deriver version 3; see
+   which pairs the same preparer with deriver version 3, and the
+   word-bounded plan in
+   [`docs/examples/m23-word-bounded-preparation-plan.json`](../../examples/m23-word-bounded-preparation-plan.json),
+   which pairs it with deriver version 4 (entity surfaces only as whole
+   words); see
    [Line-aware preparation](#line-aware-preparation). No other pairing is
    accepted.
 2. Attest the corpus as

@@ -13,7 +13,7 @@ use super::*;
 pub struct PreparedText<'t> {
     text: &'t str,
     folded: String,
-    negated: [OnceCell<Vec<bool>>; 3],
+    negated: [OnceCell<Vec<bool>>; 4],
     sentences: OnceCell<Vec<(usize, usize)>>,
 }
 
@@ -67,6 +67,7 @@ impl<'t> PreparedText<'t> {
             GroundingRevision::V1 => &self.negated[0],
             GroundingRevision::V2 => &self.negated[1],
             GroundingRevision::V3 => &self.negated[2],
+            GroundingRevision::V4 => &self.negated[3],
         };
         slot.get_or_init(|| clause_negation_index(&self.folded, revision))
     }
@@ -101,6 +102,26 @@ struct PlannedTrigger<'c> {
     /// What may match, in order, as written and folded: the phrase itself, or
     /// every expansion of a template (source surfaces outer, target inner).
     candidates: Vec<(String, String)>,
+    /// The template starts (ends) with a placeholder, so its match starts
+    /// (ends) with an entity surface: under revision 4 that edge must be a
+    /// word boundary.
+    surface_at_start: bool,
+    surface_at_end: bool,
+}
+
+/// Whether entity surfaces count only at word boundaries.
+fn surfaces_word_bounded(revision: GroundingRevision) -> bool {
+    revision == GroundingRevision::V4
+}
+
+fn is_placeholder_edge(phrase: &str, at_start: bool) -> bool {
+    ["{source}", "{target}"].iter().any(|placeholder| {
+        if at_start {
+            phrase.starts_with(placeholder)
+        } else {
+            phrase.ends_with(placeholder)
+        }
+    })
 }
 
 impl<'c> GroundingPlan<'c> {
@@ -155,6 +176,8 @@ impl<'c> GroundingPlan<'c> {
                     .iter()
                     .map(|phrase| PlannedTrigger {
                         authored: phrase.as_str(),
+                        surface_at_start: is_placeholder_edge(phrase, true),
+                        surface_at_end: is_placeholder_edge(phrase, false),
                         // A whitespace-only phrase would match at the
                         // first space of every chunk, so it has no candidate.
                         candidates: if phrase.contains("{source}") || phrase.contains("{target}") {
@@ -203,6 +226,7 @@ impl<'c> GroundingPlan<'c> {
                 // D1: sentence-scoped endpoint gate, checked per occurrence.
                 let required: Vec<&[String]> = planned.required.iter().map(Vec::as_slice).collect();
                 let cache = RefCell::new(HashMap::new());
+                let word_bounded = surfaces_word_bounded(self.revision);
                 let passes_gate = |cf_start: usize| {
                     required.is_empty()
                         || sentence_gate_accepts(
@@ -211,13 +235,21 @@ impl<'c> GroundingPlan<'c> {
                             text.sentence_ranges(),
                             &cache,
                             cf_start,
+                            word_bounded,
                         )
                 };
                 // D2: the first trigger, in authored order, with an affirmed
                 // candidate; a template's candidates are its expansions.
                 let (matched, span, authored) = planned.triggers.iter().find_map(|trigger| {
                     trigger.candidates.iter().find_map(|(matched, phrase_cf)| {
-                        text.affirming_offset(phrase_cf, self.revision, &passes_gate)
+                        let accept = |cf_start: usize| {
+                            let cf_end = cf_start + phrase_cf.len();
+                            let bounded = !word_bounded
+                                || ((!trigger.surface_at_start || starts_word(folded, cf_start))
+                                    && (!trigger.surface_at_end || ends_word(folded, cf_end)));
+                            bounded && passes_gate(cf_start)
+                        };
+                        text.affirming_offset(phrase_cf, self.revision, &accept)
                             .map(|offset| {
                                 (
                                     matched,
@@ -263,11 +295,23 @@ pub(crate) fn folded_veto_phrases(veto: &VetoRule) -> impl Iterator<Item = Strin
 /// which of them a text mentions.
 pub struct MentionMatcher<'e> {
     entities: Vec<(&'e EntityDef, Vec<String>)>,
+    word_bounded: bool,
 }
 
 impl<'e> MentionMatcher<'e> {
+    /// Substring matching, which governed materialization (materializer
+    /// version 1) pins for its mention rows.
+    pub fn substring(entities: &'e [EntityDef]) -> Self {
+        Self {
+            word_bounded: false,
+            ..Self::new(entities)
+        }
+    }
+
+    /// Live matching: a surface counts only at Unicode word boundaries.
     pub fn new(entities: &'e [EntityDef]) -> Self {
         Self {
+            word_bounded: true,
             entities: entities
                 .iter()
                 .map(|entity| {
@@ -288,9 +332,13 @@ impl<'e> MentionMatcher<'e> {
         self.entities
             .iter()
             .filter(|(_, surfaces)| {
-                surfaces
-                    .iter()
-                    .any(|surface| folded.contains(surface.as_str()))
+                surfaces.iter().any(|surface| {
+                    if self.word_bounded {
+                        contains_word_bounded(folded, surface)
+                    } else {
+                        folded.contains(surface.as_str())
+                    }
+                })
             })
             .map(|(entity, _)| *entity)
             .collect()
