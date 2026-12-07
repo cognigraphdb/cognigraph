@@ -273,6 +273,14 @@ impl NativeBackend {
             store_ops.extend(indexes::ops(collection, key, removed, added));
         }
         self.persist(&mut state, &store_ops)?;
+        // Memory records the type the store just recorded, in every mode:
+        // paged mode keeps no collection maps that would record it later.
+        for collection in &implicit_collections {
+            state
+                .collection_types
+                .entry(collection.clone())
+                .or_insert(CollectionType::Document);
+        }
 
         // Phase 3: apply to memory, cache, and sidecar delta.
         let mut results = Vec::with_capacity(planned.len());
