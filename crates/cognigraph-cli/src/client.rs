@@ -2,6 +2,52 @@
 //! surfaces non-2xx responses as readable errors, parses JSON.
 
 use serde_json::Value;
+use std::time::Duration;
+
+/// How long the client waits to open a connection to the server. A server
+/// that cannot be reached fails fast; one that is working on a slow request
+/// is governed by the total timeout instead.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Environment variable that sets the total request timeout, in seconds,
+/// when `--timeout` is not given.
+pub const TIMEOUT_ENV: &str = "COGNIGRAPH_CLI_TIMEOUT_SECS";
+
+const TIMEOUT_HINT: &str =
+    "; set a longer limit with --timeout SECS or COGNIGRAPH_CLI_TIMEOUT_SECS (0 for none)";
+
+/// The total time one request may take: the `--timeout` flag, else
+/// `COGNIGRAPH_CLI_TIMEOUT_SECS`, else none. Zero means none, so a slow
+/// import, export or embedding run is never cut off by the client by
+/// default; the server's own request deadline still applies.
+pub fn request_timeout(flag: Option<u64>, env: Option<&str>) -> Result<Option<Duration>, String> {
+    let seconds = match (flag, env.map(str::trim)) {
+        (Some(seconds), _) => seconds,
+        (None, None | Some("")) => 0,
+        (None, Some(value)) => value.parse::<u64>().map_err(|_| {
+            format!(
+                "{TIMEOUT_ENV} must be a whole number of seconds (0 for no limit), got {value:?}"
+            )
+        })?,
+    };
+    Ok((seconds > 0).then(|| Duration::from_secs(seconds)))
+}
+
+fn request_failed(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        format!("request failed: {error} (timed out){TIMEOUT_HINT}")
+    } else {
+        format!("request failed: {error}")
+    }
+}
+
+/// The client settings: a fixed connect timeout and the given total request
+/// timeout, `None` letting a request take as long as the server needs.
+fn http_client_builder(timeout: Option<Duration>) -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(timeout)
+}
 
 pub struct Api {
     base: String,
@@ -10,12 +56,12 @@ pub struct Api {
 }
 
 impl Api {
-    pub fn new(base: String, token: Option<String>) -> Self {
-        Self {
-            base,
-            token,
-            http: reqwest::blocking::Client::new(),
-        }
+    /// A client built by [`http_client_builder`].
+    pub fn new(base: String, token: Option<String>, timeout: Option<Duration>) -> Self {
+        let http = http_client_builder(timeout)
+            .build()
+            .expect("the HTTP client could not be built");
+        Self { base, token, http }
     }
 
     /// GET an application endpoint (served under `/api`).
@@ -88,7 +134,7 @@ impl Api {
         let response = self
             .authorized(self.http.get(self.api_url(path)))
             .send()
-            .map_err(|e| format!("request failed: {e}"))?;
+            .map_err(request_failed)?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -108,16 +154,14 @@ impl Api {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<Value, String> {
-        let response = self
-            .authorized(request)
-            .send()
-            .map_err(|e| format!("request failed: {e}"))?;
+        let response = self.authorized(request).send().map_err(request_failed)?;
         let status = response.status();
         // A success status proves nothing about the body: the connection can
         // drop half-way, and a proxy or the console fallback can answer 200
         // with HTML. Either must fail the command.
         let text = response.text().map_err(|error| {
-            format!("HTTP {status}: the response body could not be read: {error}")
+            let hint = if error.is_timeout() { TIMEOUT_HINT } else { "" };
+            format!("HTTP {status}: the response body could not be read: {error}{hint}")
         })?;
         if !status.is_success() {
             return Err(format!("HTTP {status}: {}", error_detail(&text)));
@@ -191,7 +235,7 @@ mod tests {
     /// the console's index.html (or a 404) instead of API JSON.
     #[test]
     fn application_paths_get_the_api_prefix_and_health_stays_at_root() {
-        let api = Api::new("http://localhost:3000/".into(), None);
+        let api = Api::new("http://localhost:3000/".into(), None, None);
         assert_eq!(
             api.api_url("/admin/export"),
             "http://localhost:3000/api/admin/export"
@@ -205,7 +249,7 @@ mod tests {
 
     #[test]
     fn idempotent_posts_carry_the_replay_key() {
-        let api = Api::new("http://localhost:3000".into(), None);
+        let api = Api::new("http://localhost:3000".into(), None, None);
         let request = api
             .idempotent_post_request(
                 "/jobs",
@@ -225,3 +269,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "client_timeout_tests.rs"]
+mod timeout_tests;

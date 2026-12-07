@@ -60,6 +60,7 @@ fn names_owned_by_the_cli_the_image_and_the_tooling_are_known() {
         "COGNIGRAPH_URL",
         "COGNIGRAPH_TOKEN",
         "COGNIGRAPH_PASSWORD",
+        "COGNIGRAPH_CLI_TIMEOUT_SECS",
         "COGNIGRAPH_CONTAINER_INIT",
         "COGNIGRAPH_EDITION",
         "COGNIGRAPH_LIVE_LLM",

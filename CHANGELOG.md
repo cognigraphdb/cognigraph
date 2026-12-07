@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.222 - 2026-12-07
+
+- Fix: `cognigraph` commands no longer fail after 30 seconds while the server is still working. Connecting is limited to 10 seconds; a request has no total limit by default, and `--timeout SECS` or `COGNIGRAPH_CLI_TIMEOUT_SECS` sets one (0 for none).
+- Fix (Enterprise): a snapshot import whose client disconnects, or whose request deadline passes, now runs to its end on the server and reopens the job queue it paused, instead of stopping part-way and leaving the queue closed.
+
 ## v2.7.221 - 2026-12-07
 
 - Fix (Enterprise): deleting documents no longer reads the whole `side_views` collection once per deleted document. Side views now carry an index on their parent, declared when they are written or on first use in an existing store, and deletes, batch deletes, regeneration and the side-view gap selection for named documents look parents up through it. `sideviews.generate` submission reads only the source collection's keys, at most one past its 10,000 cap, and a whole-collection gap selection stops reading once it passes its 10,000 limit.

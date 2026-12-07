@@ -68,7 +68,27 @@ empty file sends nothing and reports `stored: 0`.
 Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
 env; user/token commands accept usernames or raw user keys; exit code 0 on
 success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
-everything. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md).
+everything.
+
+Opening a connection to the server is limited to 10 seconds. Once connected,
+a request may take as long as the server needs by default, so a large import,
+export or embedding request is not cut off by the client. `--timeout SECS`,
+or `COGNIGRAPH_CLI_TIMEOUT_SECS` when the flag is not given, sets a total
+limit per request; 0 means no limit, and a value that is not a whole number
+of seconds is a usage error (exit code 2). A request that passes the limit
+fails with an error that says it timed out. The server's own request deadline
+(`COGNIGRAPH_REQUEST_TIMEOUT_SECS`, 30 seconds by default) still applies and
+answers 408 when it passes.
+
+When the client gives up or disconnects, or the server's deadline passes,
+what the server has started is handled as follows. An Enterprise snapshot
+import that was admitted runs to its end on the server, including reopening
+the job queue it paused, so the store is either fully imported or left as
+the import's own error leaves it; check the result with `cognigraph job
+queue-status` and the imported collections before retrying. A Community import is
+one store transaction and is either applied or not. An embedding request
+stops starting provider calls and stores nothing, because its documents are
+written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md).
 
 ## ArangoDB dump import
 

@@ -7,6 +7,9 @@ pub struct Invocation {
     pub url: Option<String>,
     /// Bearer token (--token / COGNIGRAPH_TOKEN).
     pub token: Option<String>,
+    /// Total request timeout in seconds, 0 for none (--timeout /
+    /// COGNIGRAPH_CLI_TIMEOUT_SECS / none).
+    pub timeout_secs: Option<u64>,
     pub command: Command,
 }
 
@@ -394,11 +397,14 @@ pub const USAGE: &str = include_str!("usage-community.txt");
 pub const USAGE: &str = "\
 cognigraph — CogniGraph server administration
 
-USAGE: cognigraph [--url URL] [--token TOKEN] <command>
+USAGE: cognigraph [--url URL] [--token TOKEN] [--timeout SECS] <command>
 
 Connection (flags override env):
   --url URL       server base URL   [env COGNIGRAPH_URL, default http://127.0.0.1:3000]
   --token TOKEN   bearer token      [env COGNIGRAPH_TOKEN]
+  --timeout SECS  total time one request may take, 0 for no limit
+                                    [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
+                                     connecting is limited to 10 seconds]
 
 COMMANDS
   health                          liveness + backend readiness
@@ -527,16 +533,24 @@ COMMANDS
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut url = None;
     let mut token = None;
+    let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
     let mut iter = args.iter().map(String::as_str);
     while let Some(arg) = iter.next() {
         match arg {
             "--url" => url = Some(required_value(&mut iter, "--url")?),
             "--token" => token = Some(required_value(&mut iter, "--token")?),
+            "--timeout" => {
+                let value = required_value(&mut iter, "--timeout")?;
+                timeout_secs = Some(value.parse::<u64>().map_err(|_| {
+                    format!("--timeout must be a whole number of seconds (0 for no limit), got {value:?}")
+                })?);
+            }
             "--help" | "-h" | "help" if rest.is_empty() => {
                 return Ok(Invocation {
                     url: None,
                     token: None,
+                    timeout_secs: None,
                     command: Command::Help,
                 });
             }
@@ -547,6 +561,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
     Ok(Invocation {
         url,
         token,
+        timeout_secs,
         command,
     })
 }
@@ -2800,3 +2815,7 @@ mod user_tests;
 #[cfg(test)]
 #[path = "args_embed_tests.rs"]
 mod embed_tests;
+
+#[cfg(test)]
+#[path = "args_connection_tests.rs"]
+mod connection_tests;
