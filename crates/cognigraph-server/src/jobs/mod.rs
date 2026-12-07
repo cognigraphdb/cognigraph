@@ -124,6 +124,8 @@ mod scheduled_work;
 
 mod worker;
 
+mod draft_accumulator;
+
 mod draft_final_pass;
 use draft_final_pass::*;
 

@@ -490,18 +490,15 @@ impl JobManager {
                     // it back before checkpointing progress, so a restart
                     // continues from the completions already paid for instead of
                     // re-spending them. Only a draft this job itself
-                    // checkpointed is resumed: a first pass always starts clean
-                    // and replaces any prior unaccepted draft, exactly as
-                    // re-drafting does synchronously.
-                    let stored = scoped.get_document(SPACE_TYPE_DRAFTS, &space_type).await?;
-                    let resumable =
-                        (start > 0)
-                            .then_some(stored.as_ref())
-                            .flatten()
-                            .filter(|doc| {
-                                doc.get("drafting_job").and_then(Value::as_str)
-                                    == Some(job.id.as_str())
-                            });
+                    // checkpointed is resumed; a resumed pass whose accumulator
+                    // is gone or belongs to someone else fails closed. A first
+                    // pass starts clean and replaces a prior unaccepted draft,
+                    // as re-drafting does synchronously, unless another job is
+                    // still writing it. Checked before any completion is spent.
+                    let stored = self
+                        .claim_draft_accumulator(tenant, &scoped, &space_type, &job.id, start)
+                        .await?;
+                    let resumable = (start > 0).then_some(stored.as_ref()).flatten();
                     let (mut space, mut skips, mut sampled_chunks) = match resumable {
                         Some(doc) => {
                             let space: SpaceType =
@@ -599,6 +596,10 @@ impl JobManager {
                     if let Some(advisor) = &advisor {
                         fields.insert("advisor".into(), serde_json::to_value(&advisor.rules)?);
                     }
+                    // A draft, edit, deletion or acceptance that landed while the
+                    // completions ran wins: nothing of this pass is written.
+                    self.ensure_draft_unchanged(&scoped, &space_type, &stored)
+                        .await?;
                     // Written BEFORE the progress checkpoint: an interruption in
                     // between re-drafts this batch, and merging is idempotent
                     // (entities keyed by name, rules by source/relation/target,
