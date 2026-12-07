@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.233 - 2026-12-07
+
+- Security: passwords set through the API (creating a user, resetting one, changing your own, provisioning a tenant's first Admin) need at least 8 characters, and usernames must not be blank or contain control characters. Passwords set by `COGNIGRAPH_ADMIN_PASSWORD` and `COGNIGRAPH_HOST_ADMIN_PASSWORD` are not checked.
+- Change: deleting a tenant's last Admin is refused with 409.
+- Fix: an API token lifetime (`expires_in_secs`) above 100 years is refused with 400 instead of producing an already-expired token or a 500, and `COGNIGRAPH_JWT_TTL_SECS` and `COGNIGRAPH_TOKEN_TTL_SECS` above 100 years stop the server at start. A lifetime of 0 still never expires.
+
 ## v2.7.232 - 2026-12-07
 
 - Fix: writing a document, batch, edge, embedding or snapshot into a new collection whose name is empty or contains `/` now answers 400 instead of creating a collection that no document id or route can address. Existing collections are unaffected.

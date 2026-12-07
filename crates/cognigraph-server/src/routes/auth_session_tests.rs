@@ -44,6 +44,10 @@ async fn every_role_can_inspect_only_its_own_verified_identity_and_scopes() {
         read(&state, Some("invalid")).await.0,
         StatusCode::UNAUTHORIZED
     );
+    // The tenant keeps an Admin when the Admin under test is deleted.
+    auth.create_user("keeper", "synthetic-session-test", Role::Admin)
+        .await
+        .unwrap();
     for role in [
         Role::Admin,
         Role::Editor,

@@ -44,6 +44,14 @@ pub const BOOTSTRAP_ADMIN: &str = "admin";
 /// in the default tenant may hold it.
 pub const BOOTSTRAP_HOST_ADMIN: &str = "host-admin";
 
+/// The longest lifetime an API token or a session may be given: 100 years
+/// of 365 days. A lifetime of 0 means a token never expires.
+pub const MAX_TOKEN_TTL_SECS: u64 = 100 * 365 * 24 * 60 * 60;
+
+/// The fewest characters a password set through the API may have. A
+/// password set by a configuration variable is the operator's choice.
+pub const MIN_PASSWORD_CHARS: usize = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
@@ -535,6 +543,7 @@ impl AuthProvider {
         role: Role,
         tenant: &str,
     ) -> Result<User> {
+        check_username(username)?;
         reserved_name(username, role, tenant)?;
         if self.find_user(tenant, username).await?.is_some() {
             return Err(CogniGraphError::DocumentConflict(format!(
@@ -815,7 +824,7 @@ impl AuthProvider {
         }
         for user in self.list_users().await? {
             if user.tenant == name {
-                self.delete_user(&user.key).await?;
+                self.remove_user(&user.key).await?;
             }
         }
         self.backend.delete_document(TENANTS_COLLECTION, name).await
@@ -866,7 +875,33 @@ impl AuthProvider {
             .transpose()
     }
 
+    /// Delete a user and revoke their tokens. The last Admin of a tenant is
+    /// kept: without one nobody could administer the tenant's users through
+    /// the API. The check and the deletion share the lifecycle lock, so two
+    /// Admins deleting each other at once leave one.
     pub async fn delete_user(&self, key: &str) -> Result<bool> {
+        let _guard = self.lifecycle_lock.lock().await;
+        if let Some(user) = self.get_user(key).await?
+            && user.role == Role::Admin
+            && self
+                .list_users()
+                .await?
+                .iter()
+                .filter(|other| other.tenant == user.tenant && other.role == Role::Admin)
+                .count()
+                <= 1
+        {
+            return Err(CogniGraphError::DocumentConflict(format!(
+                "`{}` is the last Admin of tenant `{}`; create another Admin first",
+                user.username, user.tenant
+            )));
+        }
+        self.remove_user(key).await
+    }
+
+    /// Delete a user and their tokens without the last-Admin check (tenant
+    /// deletion removes every user). Callers hold the lifecycle lock.
+    async fn remove_user(&self, key: &str) -> Result<bool> {
         // Revoke the user's tokens as well.
         for token in self
             .backend
@@ -979,7 +1014,7 @@ impl AuthProvider {
             .ok_or_else(|| auth_err(format!("user `{user_key}` not found")))?;
         let plaintext = format!("cg_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let created_at = now_secs();
-        let expires_at = ttl_secs.filter(|ttl| *ttl > 0).map(|ttl| created_at + ttl);
+        let expires_at = token_expiry(created_at, ttl_secs)?;
         let id = self
             .backend
             .create_document(
@@ -1011,7 +1046,7 @@ impl AuthProvider {
             .ok_or_else(|| auth_err(format!("token `{token_key}` not found")))?;
         let plaintext = format!("cg_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let created_at = now_secs();
-        let expires_at = ttl_secs.filter(|ttl| *ttl > 0).map(|ttl| created_at + ttl);
+        let expires_at = token_expiry(created_at, ttl_secs)?;
         self.backend
             .update_document(
                 TOKENS_COLLECTION,
@@ -1138,6 +1173,40 @@ impl AuthProvider {
 /// Refuse a bootstrap name for an account the bootstrap would not create.
 /// The answer depends on the name, role and tenant only, never on which
 /// accounts exist.
+/// Refuse a password shorter than [`MIN_PASSWORD_CHARS`] characters. The
+/// server applies it to every password set through the API; a password set
+/// by a configuration variable is not checked.
+pub fn check_new_password(password: &str) -> Result<()> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(CogniGraphError::ValidationError(format!(
+            "a password must have at least {MIN_PASSWORD_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// A username is not blank and holds no control character.
+fn check_username(username: &str) -> Result<()> {
+    if username.trim().is_empty() || username.chars().any(char::is_control) {
+        return Err(CogniGraphError::ValidationError(
+            "a username must not be blank or contain control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// When a token issued at `created_at` with this lifetime expires: `None`
+/// for no lifetime or 0, refused above [`MAX_TOKEN_TTL_SECS`].
+fn token_expiry(created_at: u64, ttl_secs: Option<u64>) -> Result<Option<u64>> {
+    match ttl_secs.filter(|ttl| *ttl > 0) {
+        None => Ok(None),
+        Some(ttl) if ttl > MAX_TOKEN_TTL_SECS => Err(CogniGraphError::ValidationError(format!(
+            "a token lifetime must be at most {MAX_TOKEN_TTL_SECS} seconds (100 years), or 0 for no expiry; got {ttl}"
+        ))),
+        Some(ttl) => Ok(Some(created_at.saturating_add(ttl))),
+    }
+}
+
 fn reserved_name(username: &str, role: Role, tenant: &str) -> Result<()> {
     let allowed = match username {
         BOOTSTRAP_HOST_ADMIN => role == Role::HostAdmin && tenant == DEFAULT_TENANT,
