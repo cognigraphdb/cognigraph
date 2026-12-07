@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const PASSWORD = "synthetic-cg45-password";
-export const SECRET = "synthetic-cg45-jwt-secret";
+export const SECRET = "synthetic-probe-jwt-secret-of-at-least-32-bytes";
 const DROPPED = ["COGNIGRAPH_", "OPENAI_", "GEMINI_", "DEEPSEEK_", "ZHIPU_", "OLLAMA_", "ARANGO_"];
 
 // Responses are checked field by field by the callers' assertions.

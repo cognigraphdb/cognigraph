@@ -273,9 +273,9 @@ impl Config {
             tenant_store_idle_secs: s.whole("COGNIGRAPH_TENANT_STORE_IDLE_SECS", 300, 0),
             cgql_mutations_enabled: s.flag("COGNIGRAPH_CGQL_MUTATIONS_ENABLED", false),
             auth_enabled: s.flag("COGNIGRAPH_AUTH_ENABLED", false),
-            admin_password: s.text("COGNIGRAPH_ADMIN_PASSWORD"),
-            host_admin_password: s.text("COGNIGRAPH_HOST_ADMIN_PASSWORD"),
-            jwt_secret: s.text("COGNIGRAPH_JWT_SECRET"),
+            admin_password: secret(&mut s, "COGNIGRAPH_ADMIN_PASSWORD", 1),
+            host_admin_password: secret(&mut s, "COGNIGRAPH_HOST_ADMIN_PASSWORD", 1),
+            jwt_secret: secret(&mut s, "COGNIGRAPH_JWT_SECRET", MIN_JWT_SECRET_BYTES),
             // A session that lasts zero seconds is expired when it is issued.
             jwt_ttl_secs: lifetime(&mut s, "COGNIGRAPH_JWT_TTL_SECS", 3600, 1),
             token_ttl_secs: lifetime(&mut s, "COGNIGRAPH_TOKEN_TTL_SECS", 0, 0),
@@ -438,6 +438,39 @@ fn validate_artifact_config(
     }
 }
 
+/// The HS256 key signs every session, so it is at least as long as the
+/// hash it keys.
+pub(crate) const MIN_JWT_SECRET_BYTES: usize = 32;
+
+/// Values `.env.example` once shipped for the secrets. A server that finds
+/// one was configured by copying the example, and its key is public.
+const PUBLISHED_PLACEHOLDERS: [&str; 3] = [
+    "change-me",
+    "use-a-different-secret",
+    "replace-with-at-least-32-random-bytes",
+];
+
+/// A secret setting: refused when it is a published placeholder or shorter
+/// than `min_bytes`. The refusal never shows the value.
+fn secret(s: &mut Settings, name: &str, min_bytes: usize) -> Option<String> {
+    let value = s.text(name)?;
+    if PUBLISHED_PLACEHOLDERS.contains(&value.as_str()) {
+        s.reject(
+            name,
+            "is a placeholder published in .env.example; set a secret of your own",
+        );
+        return None;
+    }
+    if value.len() < min_bytes {
+        s.reject(
+            name,
+            format!("must be at least {min_bytes} bytes, got {}", value.len()),
+        );
+        return None;
+    }
+    Some(value)
+}
+
 /// A session or token lifetime: a whole number of at least `min` and at
 /// most `MAX_TOKEN_TTL_SECS`, so an expiry cannot overflow.
 fn lifetime(s: &mut Settings, name: &str, default: u64, min: u64) -> u64 {
@@ -596,3 +629,7 @@ mod login_failure_limit_tests;
 #[cfg(test)]
 #[path = "config_token_ttl_tests.rs"]
 mod token_ttl_tests;
+
+#[cfg(test)]
+#[path = "config_secrets_tests.rs"]
+mod secrets_tests;

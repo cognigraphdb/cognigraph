@@ -6,6 +6,9 @@ With auth enabled, `COGNIGRAPH_ADMIN_PASSWORD` bootstraps the default tenant's
 `admin` identity and the separate `COGNIGRAPH_HOST_ADMIN_PASSWORD` bootstraps
 the control-plane-only `host-admin` identity. Either bootstrap password also
 requires `COGNIGRAPH_JWT_SECRET` at startup. Never reuse those passwords.
+The server refuses to start with a session secret shorter than 32 bytes, or
+with any of these three set to a value `.env.example` once shipped as a
+placeholder; the refusal names the setting, never its value.
 Issue API tokens (the secret is shown once; only its hash is stored) or use JWT
 sessions:
 

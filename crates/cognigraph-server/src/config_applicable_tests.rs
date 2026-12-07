@@ -196,7 +196,7 @@ fn a_session_lifetime_without_a_session_secret_is_refused() {
         ["COGNIGRAPH_JWT_TTL_SECS"]
     );
     let config = load(&[
-        ("COGNIGRAPH_JWT_SECRET", "synthetic-jwt-secret"),
+        ("COGNIGRAPH_JWT_SECRET", "synthetic-jwt-secret-32-bytes-min"),
         ("COGNIGRAPH_JWT_TTL_SECS", "600"),
     ])
     .unwrap();
@@ -293,7 +293,7 @@ fn the_shipped_deployment_settings_are_accepted() {
         ("COGNIGRAPH_AUTH_ENABLED", "true"),
         ("COGNIGRAPH_ADMIN_PASSWORD", "synthetic-admin"),
         ("COGNIGRAPH_HOST_ADMIN_PASSWORD", "synthetic-host-admin"),
-        ("COGNIGRAPH_JWT_SECRET", "synthetic-jwt-secret"),
+        ("COGNIGRAPH_JWT_SECRET", "synthetic-jwt-secret-32-bytes-min"),
         ("COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY", ""),
         ("COGNIGRAPH_QUERY_CACHE_ENABLED", "true"),
         ("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", "600"),
@@ -324,7 +324,7 @@ fn the_shipped_deployment_settings_are_accepted() {
         ("COGNIGRAPH_JWT_TTL_SECS", "3600"),
         ("COGNIGRAPH_ADMIN_PASSWORD", "synthetic-admin"),
         ("COGNIGRAPH_HOST_ADMIN_PASSWORD", "synthetic-host-admin"),
-        ("COGNIGRAPH_JWT_SECRET", "synthetic-jwt-secret"),
+        ("COGNIGRAPH_JWT_SECRET", "synthetic-jwt-secret-32-bytes-min"),
         ("COGNIGRAPH_EMBEDDING_PROVIDER", "none"),
     ])
     .unwrap();
