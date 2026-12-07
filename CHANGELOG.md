@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.197 - 2026-12-07
+
+- Data integrity: JSON numbers are parsed with correct rounding at every entry point (HTTP bodies, stored rows, snapshot import, `references repair`, the ArangoDB dump importer). Before, some doubles with 16 or 17 significant digits came back changed in the last digit.
+
 ## v2.7.196 - 2026-12-07
 
 - Data integrity: a snapshot import request is checked whole and stored in one commit. A taken unique value, an existing collection of the other type, an edge without `_from` or `_to`, a document that is not an object or a conflicting index definition refuses the request with nothing written; before, rows earlier in the request stayed stored, and the type and edge cases were accepted. Large imports no longer commit (and flush) once per document while holding the write lock, and an edge upsert during an import no longer risks a duplicate edge.

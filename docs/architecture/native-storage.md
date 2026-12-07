@@ -139,6 +139,11 @@ stops at 128 nested containers. It leaves room for the envelopes around a
 document in a snapshot or an API response. A row that cannot be parsed makes
 the store fail closed, and the error names the row.
 
+Numbers keep their exact value. Every JSON entry point (HTTP bodies, stored
+rows, snapshot import, `references repair`, the ArangoDB dump importer) parses
+a number with correct rounding, so a double written in its shortest form reads
+back with the same digits.
+
 ## Configuration
 
 - `COGNIGRAPH_NATIVE_PATH=/path/to/data.redb` — the server opens the native
