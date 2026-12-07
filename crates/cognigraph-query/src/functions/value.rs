@@ -99,17 +99,17 @@ pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
     }
 }
 
-/// Total order over values for `SORTED`/`SORTED_UNIQUE`.
+/// Total order over values for `SORTED`/`SORTED_UNIQUE` and the SORT clause
+/// (which only swaps in a collator for top-level strings under `COLLATE`).
 ///
-/// Same-type comparison is exactly the SORT clause's — numbers by f64 value,
-/// strings byte-wise, `false < true` — so `FOR x IN SORTED(a)` and
-/// `FOR x IN a SORT x ASC` agree wherever the clause defines an order. Mixed
-/// types take the ladder both use:
+/// Numbers by f64 value, strings byte-wise, `false < true`, so
+/// `FOR x IN SORTED(a)` and `FOR x IN a SORT x ASC` agree. Mixed types take
+/// the ladder:
 /// null < bool < number < string < array < object. Arrays compare
 /// element-wise then by length, objects by sorted key list then per-key
 /// value, which makes `==`-equal elements compare Equal — the sort
 /// keeps them adjacent for `SORTED_UNIQUE`'s dedup pass.
-fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
+pub(crate) fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     fn rank(value: &Value) -> u8 {
         match value {

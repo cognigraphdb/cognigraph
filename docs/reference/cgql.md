@@ -215,12 +215,15 @@ SORT d.category ASC, d.score DESC
 Multiple keys compare lexicographically, each with its own direction.
 If no direction is provided, a key sorts ascending.
 
-Numbers compare by value, strings by codepoint (or by `COLLATE`), and
-`false < true`. Values of different kinds are ordered null < bool < number
-< string < array < object, as `SORTED` orders them, and a missing attribute
-reads as null. Two arrays or two objects compare equal. The sort is stable:
-rows whose keys compare equal keep the order they arrived in. `DESC`
-reverses all of this except that order of equal rows.
+SORT uses the same total order as `SORTED`. Numbers compare by value,
+strings by codepoint (or by `COLLATE`), and `false < true`. Arrays compare
+element by element, then the shorter first; objects compare by their sorted
+key lists, then value by value (strings inside arrays and objects compare by
+codepoint, also under `COLLATE`). Values of different kinds are ordered
+null < bool < number < string < array < object, and a missing attribute
+reads as null, so it sorts first ascending and last descending. The sort
+is stable: rows whose keys compare equal keep the order they arrived in.
+`DESC` reverses all of this except that order of equal rows.
 
 ## Limit
 
@@ -416,7 +419,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `AVG(arr)` | 1 | mean of numeric elements; none → null; never a negative zero |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
 | `UNIQUE(arr)` | 1 | dedupe under `==`, first occurrence kept, input order |
-| `SORTED(arr)` | 1 | ascending; the SORT clause's order, except that arrays compare element-wise then by length and objects by key list then values; non-array → null |
+| `SORTED(arr)` | 1 | ascending, in the SORT clause's order (without collation); non-array → null |
 | `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `==` (`1` and `1.0` are one value, also inside arrays and objects), first of each tie kept |
 | `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; out-of-range clamps |
 | `FLATTEN(arr[, depth])` | 1–2 | depth defaults to 1 |

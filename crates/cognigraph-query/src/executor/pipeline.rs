@@ -370,18 +370,6 @@ fn merge_runs<T>(
     Ok(out)
 }
 
-/// null < bool < number < string < array < object.
-fn kind_rank(value: &Value) -> u8 {
-    match value {
-        Value::Null => 0,
-        Value::Bool(_) => 1,
-        Value::Number(_) => 2,
-        Value::String(_) => 3,
-        Value::Array(_) => 4,
-        Value::Object(_) => 5,
-    }
-}
-
 fn compare_sort_key(
     left: &Value,
     right: &Value,
@@ -402,13 +390,13 @@ fn compare_sort_key(
             None => left.cmp(right),
         },
         (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
-        // Two nulls, two arrays or two objects: the sort cannot tell them
-        // apart, and the stable sort keeps their input order.
-        _ if kind_rank(left) == kind_rank(right) => Ordering::Equal,
-        // Different kinds take the ladder `SORTED` uses. Comparing them as
-        // equal is not an order (1 = null = 2 but 1 < 2), and the standard
-        // sort panics on such a comparison.
-        _ => kind_rank(left).cmp(&kind_rank(right)),
+        // Everything else takes the total order `SORTED` uses: nulls compare
+        // equal (the stable sort keeps their input order), arrays element-wise
+        // then by length, objects by key list then values, and different
+        // kinds on the ladder null < bool < number < string < array < object.
+        // Comparing different kinds as equal is not an order (1 = null = 2 but
+        // 1 < 2), and the standard sort panics on such a comparison.
+        _ => crate::functions::total_order(left, right),
     };
     match direction {
         SortDirection::Asc => ord,
