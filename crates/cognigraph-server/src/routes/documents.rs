@@ -51,6 +51,11 @@ async fn create_document(
     })))
 }
 
+/// Documents in one `GET /api/documents` page when `limit` is omitted.
+pub(crate) const DEFAULT_LIST_LIMIT: usize = 100;
+/// Largest `limit` the list route accepts.
+pub(crate) const MAX_LIST_LIMIT: usize = 1000;
+
 #[derive(Deserialize)]
 struct ListQuery {
     collection: String,
@@ -58,21 +63,38 @@ struct ListQuery {
     offset: Option<usize>,
 }
 
+/// One page of a collection. An omitted `limit` is one default page, never
+/// the whole collection. One row past the page is read to tell whether
+/// another page follows, so `next_offset` is null exactly on the last page.
 async fn list_documents(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let limit = q.limit.unwrap_or(DEFAULT_LIST_LIMIT);
+    if !(1..=MAX_LIST_LIMIT).contains(&limit) {
+        return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
+            format!("limit must be from 1 to {MAX_LIST_LIMIT}, got {limit}"),
+        )));
+    }
+    let offset = q.offset.unwrap_or(0);
     let backend = state.backend.clone();
-    let docs = crate::offload::off_runtime(move || async move {
+    let mut docs = crate::offload::off_runtime(move || async move {
         backend
-            .list_documents(&q.collection, q.limit, q.offset)
+            .list_documents(&q.collection, Some(limit + 1), Some(offset))
             .await
     })
     .await?;
+    let next_offset = if docs.len() > limit {
+        docs.truncate(limit);
+        Some(offset + limit)
+    } else {
+        None
+    };
 
     Ok(Json(serde_json::json!({
         "results": docs,
         "count": docs.len(),
+        "next_offset": next_offset,
     })))
 }
 
@@ -851,3 +873,7 @@ mod tests {
 #[cfg(test)]
 #[path = "documents_embed_tests.rs"]
 mod embed_tests;
+
+#[cfg(test)]
+#[path = "documents_list_tests.rs"]
+mod list_tests;

@@ -88,14 +88,62 @@ describe("requests", () => {
   test("a missing document is null, not an error; list pages with query parameters", async () => {
     const { db, calls } = client({ status: 404, json: { error: "not found" } });
     expect(await db.documents.get("notes", "gone")).toBeNull();
-    const listing = client(ok({ results: [{ _key: "a" }], count: 1 }));
+    const listing = client(ok({ results: [{ _key: "a" }], count: 1, next_offset: 21 }));
     expect(
       (await listing.db.documents.list("my notes", { limit: 10, offset: 20 })) as unknown,
-    ).toEqual([{ _key: "a" }]);
+    ).toEqual({ results: [{ _key: "a" }], count: 1, nextOffset: 21 });
     expect(listing.calls[0]?.url).toBe(
       "http://db.test:3000/api/documents?collection=my+notes&limit=10&offset=20",
     );
     expect(calls).toHaveLength(1);
+  });
+
+  test("the last page of a list has no next offset", async () => {
+    const { db } = client(ok({ results: [], count: 0, next_offset: null }));
+    expect((await db.documents.list("notes")).nextOffset).toBeNull();
+  });
+
+  test("a list reply without next_offset is a protocol error, not a silent last page", async () => {
+    for (const reply of [
+      { results: [], count: 0 },
+      { results: [], count: 0, next_offset: "2" },
+    ]) {
+      const { db } = client(ok(reply));
+      (await rejects(db.documents.list("notes"))).toBeInstanceOf(ProtocolError);
+    }
+  });
+
+  test("iterate walks every page by next_offset with a bounded page size", async () => {
+    const { db, calls } = client(
+      ok({ results: [{ _key: "a" }, { _key: "b" }], count: 2, next_offset: 2 }),
+      ok({ results: [{ _key: "c" }], count: 1, next_offset: null }),
+    );
+    const keys: string[] = [];
+    for await (const doc of db.documents.iterate("notes", { pageSize: 2 })) keys.push(doc._key);
+    expect(keys).toEqual(["a", "b", "c"]);
+    expect(calls.map((call) => call.url)).toEqual([
+      "http://db.test:3000/api/documents?collection=notes&limit=2&offset=0",
+      "http://db.test:3000/api/documents?collection=notes&limit=2&offset=2",
+    ]);
+  });
+
+  test("iterate asks for pages of 100 by default and can start at an offset", async () => {
+    const { db, calls } = client(ok({ results: [], count: 0, next_offset: null }));
+    for await (const _ of db.documents.iterate("notes", { offset: 300 })) {
+      throw new Error("no rows expected");
+    }
+    expect(calls[0]?.url).toBe(
+      "http://db.test:3000/api/documents?collection=notes&limit=100&offset=300",
+    );
+  });
+
+  test("iterate refuses a page size outside 1 to 1000 before any request", async () => {
+    for (const pageSize of [0, 1001, 1.5, Number.NaN]) {
+      const { db, calls } = client(ok({ results: [], count: 0, next_offset: null }));
+      const walk = db.documents.iterate("notes", { pageSize });
+      (await rejects(walk.next())).toBeInstanceOf(RangeError);
+      expect(calls).toHaveLength(0);
+    }
   });
 
   test("batch, indexes, health and the raw escape hatch", async () => {

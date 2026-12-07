@@ -3957,13 +3957,25 @@ paths:
         '403': { description: "Generic mutation targets a protected M25 collection (space_types, neurons, review_policies, eval_specs, entities, chunks, mentions, or facts) or a system collection" }
         '409': { description: Key conflict }
     get:
-      summary: List documents, including compatible reads of protected ordinary M25 collections
+      summary: List one page of documents, including compatible reads of protected ordinary M25 collections
+      description: An omitted limit is one page of 100 documents, never the whole collection. next_offset is the offset of the following page, or null on the last page.
       parameters:
         - { name: collection, in: query, required: true, schema: { type: string } }
-        - { name: limit, in: query, schema: { type: integer } }
-        - { name: offset, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Documents, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
+        '200':
+          description: One page of documents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, count, next_offset]
+                properties:
+                  results: { type: array, items: { type: object } }
+                  count: { type: integer, description: Documents in this page }
+                  next_offset: { type: integer, nullable: true, description: Offset of the next page; null when this page is the last }
+        '400': { description: 'limit is 0 or above 1000', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/embed:
     post:
       summary: >-
@@ -4281,7 +4293,7 @@ paths:
   /api/batch:
     post:
       summary: Capability-dependent atomic batch of document operations
-      description: Native executes the batch in one all-or-nothing transaction; backends without atomic-batch capability reject it.
+      description: Native executes the batch in one all-or-nothing transaction; backends without atomic-batch capability reject it. A batch carries at most 10,000 operations.
       requestBody:
         required: true
         content:
@@ -4302,6 +4314,7 @@ paths:
                   description: Legacy hint accepted for compatibility; M15 invalidates all result entries dependency-safely
       responses:
         '200': { description: Per-op results; all-or-nothing }
+        '400': { description: 'More than 10,000 operations; no operation executes', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Batch preflight found any mutation targeting a protected M25 or system collection; no operation executes }
         '500': { description: "Active backend does not provide atomic batches, or the transaction failed" }
   /api/lua/execute:

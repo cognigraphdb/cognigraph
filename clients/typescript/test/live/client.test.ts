@@ -72,7 +72,13 @@ test("document CRUD with every key punctuation class, and a missing document is 
 test("list pages and CGQL LIMIT binds page the same rows", async () => {
   for (const n of [1, 2, 3, 4, 5]) await db.documents.create("cg84_pages", { _key: `p${n}`, n });
   const page = await db.documents.list("cg84_pages", { limit: 2, offset: 1 });
-  expect(page).toHaveLength(2);
+  expect(page.results).toHaveLength(2);
+  expect(page.nextOffset).toBe(3);
+  expect((await db.documents.list("cg84_pages", { offset: 3 })).nextOffset).toBeNull();
+  const walked: string[] = [];
+  for await (const doc of db.documents.iterate("cg84_pages", { pageSize: 2 }))
+    walked.push(doc._key);
+  expect(walked.sort()).toEqual(["p1", "p2", "p3", "p4", "p5"]);
   const keys = await db.query<string>(
     "FOR d IN cg84_pages SORT d.n LIMIT @offset, @count RETURN d._key",
     { offset: 1, count: 2 },
