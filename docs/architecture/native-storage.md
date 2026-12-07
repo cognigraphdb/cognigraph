@@ -36,7 +36,11 @@ resident key/catalog state and hold the read lock through any redb fetch and
 cache fill, so a fill that read the store before a publication finishes before
 that publication replaces it. Collection drop clears its cached documents and
 loaded sidecar at publication, preventing stale fills and reads across
-drop/recreate. Cold vector-sidecar builds hold the read lock from their
+drop/recreate. A row that exists and cannot be read (an I/O error, an
+unreadable value) fails the search, traversal or edge upsert that needs it;
+only a row that no longer exists is skipped: a text hit or vector candidate
+deleted since its index was built, or the vertex at the end of a dangling
+edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
 revision check to their publication. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.

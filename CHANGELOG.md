@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.235 - 2026-12-07
+
+- Data integrity: in paged storage, and for the vector sidecar's re-rank in resident storage, a stored row that cannot be read now fails the text search, vector search or traversal that needs it instead of being left out of a successful answer. A row deleted since its index was built is still skipped, and a traversal still ends at `{"_id": …}` for a vertex that does not exist.
+
 ## v2.7.234 - 2026-12-07
 
 - Security: the server refuses to start when `COGNIGRAPH_ADMIN_PASSWORD`, `COGNIGRAPH_HOST_ADMIN_PASSWORD` or `COGNIGRAPH_JWT_SECRET` holds a placeholder value from `.env.example`, or when `COGNIGRAPH_JWT_SECRET` is shorter than 32 bytes. `.env.example` now ships those three lines commented out; set your own values (for the session key, `openssl rand -hex 32`).

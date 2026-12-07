@@ -33,8 +33,9 @@ struct Node {
 
 /// Where the walk reads its documents from.
 pub(super) trait TraversalSource {
-    /// The vertex document for `vertex_id`; a placeholder when it is absent.
-    fn vertex(&self, vertex_id: &str) -> Value;
+    /// The vertex document for `vertex_id`; a placeholder when it is
+    /// absent, an error when it exists and cannot be read.
+    fn vertex(&self, vertex_id: &str) -> Result<Value>;
     /// Keys of the edges to follow from `vertex_id`, in expansion order.
     fn edge_keys(&self, vertex_id: &str) -> Vec<String>;
     /// The edge document for `key`, if it still exists.
@@ -50,14 +51,16 @@ pub(super) fn walk(
 ) -> Result<Vec<TraversalPath>> {
     let mut vertices: HashMap<String, Shared> = HashMap::new();
     let mut edges: HashMap<String, Option<Shared>> = HashMap::new();
-    let mut vertex = |id: &str| -> Shared {
-        vertices
-            .entry(id.to_string())
-            .or_insert_with(|| shared(source.vertex(id)))
-            .clone()
+    let mut vertex = |id: &str| -> Result<Shared> {
+        if let Some(found) = vertices.get(id) {
+            return Ok(found.clone());
+        }
+        let found = shared(source.vertex(id)?);
+        vertices.insert(id.to_string(), found.clone());
+        Ok(found)
     };
 
-    let (start, start_bytes) = vertex(start_vertex);
+    let (start, start_bytes) = vertex(start_vertex)?;
     let mut nodes = vec![Node {
         vertex_id: start_vertex.to_string(),
         vertex: start,
@@ -111,7 +114,7 @@ pub(super) fn walk(
             if expanded > MAX_TRAVERSAL_PATHS {
                 return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
             }
-            let (next_doc, vertex_bytes) = vertex(&next);
+            let (next_doc, vertex_bytes) = vertex(&next)?;
             let bytes = nodes[index]
                 .bytes
                 .saturating_add(edge_bytes)

@@ -129,18 +129,22 @@ impl NativeBackend {
                 })
             },
         )?;
-        Ok(index
-            .search(query, limit)?
-            .into_iter()
-            .filter_map(|(score, key)| {
-                Some(SearchHit {
-                    document: self.fetch_paged(collection_name, &key).ok().flatten()?,
+        // A hit deleted since the index was built is skipped; one that
+        // exists and cannot be read fails the search.
+        let mut hits = Vec::new();
+        for (score, key) in index.search(query, limit)? {
+            if hits.len() == limit {
+                break;
+            }
+            if let Some(document) = self.fetch_paged(collection_name, &key)? {
+                hits.push(SearchHit {
+                    document,
                     score,
                     source: Some("text".into()),
-                })
-            })
-            .take(limit)
-            .collect())
+                });
+            }
+        }
+        Ok(hits)
     }
 
     /// Paged traversal: adjacency built from a redb scan (stamped per edge
@@ -268,6 +272,10 @@ impl NativeBackend {
 #[path = "paged_cache_tests.rs"]
 mod cache_tests;
 
+#[cfg(test)]
+#[path = "paged_read_error_tests.rs"]
+mod read_error_tests;
+
 /// Paged documents for the shared traversal walk.
 struct PagedSource<'a> {
     backend: &'a NativeBackend,
@@ -276,11 +284,12 @@ struct PagedSource<'a> {
 }
 
 impl super::traversal::TraversalSource for PagedSource<'_> {
-    fn vertex(&self, vertex_id: &str) -> Value {
-        vertex_id
-            .split_once('/')
-            .and_then(|(collection, key)| self.backend.fetch_paged(collection, key).ok().flatten())
-            .unwrap_or_else(|| json!({ "_id": vertex_id }))
+    fn vertex(&self, vertex_id: &str) -> Result<Value> {
+        let found = match vertex_id.split_once('/') {
+            Some((collection, key)) => self.backend.fetch_paged(collection, key)?,
+            None => None,
+        };
+        Ok(found.unwrap_or_else(|| json!({ "_id": vertex_id })))
     }
 
     fn edge_keys(&self, vertex_id: &str) -> Vec<String> {

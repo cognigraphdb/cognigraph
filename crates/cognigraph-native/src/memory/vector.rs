@@ -109,24 +109,29 @@ impl NativeBackend {
         );
 
         if self.paged() {
-            let mut scored: Vec<(f64, Value)> = candidates
-                .into_iter()
-                .filter_map(|(_, key)| {
-                    // One read: the stored row gives the exact vector, and
-                    // the returned document is that row without it.
-                    let row = self.fetch_paged_row(collection_name, &key).ok().flatten()?;
-                    if !opts.model_name.as_ref().is_none_or(|model| {
-                        row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
-                    }) {
-                        return None;
-                    }
-                    let score =
-                        cosine_from_values(query_vector, row.get("embedding")?.as_array()?)?;
-                    opts.threshold
-                        .is_none_or(|t| score >= t)
-                        .then(|| (score, self.strip_embedding_if_sidecar(row)))
-                })
-                .collect();
+            let mut scored: Vec<(f64, Value)> = Vec::new();
+            for (_, key) in candidates {
+                // One read: the stored row gives the exact vector, and the
+                // returned document is that row without it. A candidate
+                // deleted since the scan is skipped; an unreadable one fails.
+                let Some(row) = self.fetch_paged_row(collection_name, &key)? else {
+                    continue;
+                };
+                if !opts.model_name.as_ref().is_none_or(|model| {
+                    row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
+                }) {
+                    continue;
+                }
+                let score = row
+                    .get("embedding")
+                    .and_then(Value::as_array)
+                    .and_then(|embedding| cosine_from_values(query_vector, embedding));
+                if let Some(score) = score
+                    && opts.threshold.is_none_or(|t| score >= t)
+                {
+                    scored.push((score, self.strip_embedding_if_sidecar(row)));
+                }
+            }
             scored.sort_by(|a, b| score_descending(a.0, b.0));
             scored.truncate(opts.limit);
             return Ok(scored
@@ -140,22 +145,31 @@ impl NativeBackend {
         }
         let state = self.read_state()?;
         let docs = collection(&state, collection_name)?;
-        let mut scored: Vec<(f64, &Value)> = candidates
-            .into_iter()
-            .filter_map(|(_, key)| {
-                let doc = docs.get(&key)?;
-                if !opts.model_name.as_ref().is_none_or(|model| {
-                    doc.get("model_name").and_then(Value::as_str) == Some(model.as_str())
-                }) {
-                    return None;
-                }
-                let truth = store.get_document_raw(collection_name, &key).ok()??;
-                let score = cosine_from_values(query_vector, truth.get("embedding")?.as_array()?)?;
-                opts.threshold
-                    .is_none_or(|t| score >= t)
-                    .then_some((score, doc))
-            })
-            .collect();
+        let mut scored: Vec<(f64, &Value)> = Vec::new();
+        for (_, key) in candidates {
+            let Some(doc) = docs.get(&key) else {
+                continue;
+            };
+            if !opts.model_name.as_ref().is_none_or(|model| {
+                doc.get("model_name").and_then(Value::as_str) == Some(model.as_str())
+            }) {
+                continue;
+            }
+            // The stored row holds the exact vector; a row that cannot be
+            // read fails the search rather than dropping the candidate.
+            let Some(truth) = store.get_document_raw(collection_name, &key)? else {
+                continue;
+            };
+            let score = truth
+                .get("embedding")
+                .and_then(Value::as_array)
+                .and_then(|embedding| cosine_from_values(query_vector, embedding));
+            if let Some(score) = score
+                && opts.threshold.is_none_or(|t| score >= t)
+            {
+                scored.push((score, doc));
+            }
+        }
         scored.sort_by(|a, b| score_descending(a.0, b.0));
         scored.truncate(opts.limit);
         Ok(scored

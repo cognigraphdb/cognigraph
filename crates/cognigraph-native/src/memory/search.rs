@@ -371,8 +371,8 @@ struct ResidentSource<'a> {
 }
 
 impl super::traversal::TraversalSource for ResidentSource<'_> {
-    fn vertex(&self, vertex_id: &str) -> Value {
-        full_vertex_doc(self.state, vertex_id)
+    fn vertex(&self, vertex_id: &str) -> Result<Value> {
+        Ok(full_vertex_doc(self.state, vertex_id))
     }
 
     fn edge_keys(&self, vertex_id: &str) -> Vec<String> {

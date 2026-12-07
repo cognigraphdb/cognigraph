@@ -112,6 +112,10 @@ pub(crate) struct RedbStore {
     /// Tests: document rows read through `get_document_raw`.
     #[cfg(test)]
     pub(crate) row_reads: std::sync::atomic::AtomicU64,
+    /// Tests: a (collection, key) row whose every read fails, as an I/O
+    /// error or an unreadable row would.
+    #[cfg(test)]
+    pub(crate) failing_row: std::sync::Mutex<Option<(String, String)>>,
     /// Tests: commits made durable as they committed, plus the commits that
     /// made deferred ones durable.
     #[cfg(test)]
@@ -331,6 +335,8 @@ impl RedbStore {
             database_id,
             #[cfg(test)]
             row_reads: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            failing_row: std::sync::Mutex::new(None),
             #[cfg(test)]
             durable_commits: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
@@ -568,6 +574,8 @@ impl RedbStore {
         #[cfg(test)]
         self.row_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        self.injected_read_failure(collection, key)?;
         let txn = self.db.begin_read().map_err(store_err)?;
         let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
         match table
@@ -608,9 +616,26 @@ impl RedbStore {
                 .split_once(SEP)
                 .map(|(_, k)| k.to_string())
                 .unwrap_or_default();
+            #[cfg(test)]
+            self.injected_read_failure(collection, &doc_key)?;
             visit(doc_key, parse_stored(key.value(), value.value())?)?;
         }
         Ok(revision)
+    }
+
+    /// Tests: fail a read of the row `failing_row` names.
+    #[cfg(test)]
+    fn injected_read_failure(&self, collection: &str, key: &str) -> Result<()> {
+        let failing = self.failing_row.lock().unwrap();
+        if failing
+            .as_ref()
+            .is_some_and(|(c, k)| c == collection && k == key)
+        {
+            return Err(cognigraph_core::CogniGraphError::BackendError(format!(
+                "injected read failure for {collection}/{key}"
+            )));
+        }
+        Ok(())
     }
 
     /// Tests: one collection's documents (key order) from the truth store.
