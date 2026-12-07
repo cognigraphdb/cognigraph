@@ -143,6 +143,18 @@ pub fn gate_directed_proposals(
     proposals: &[DirectedProposal],
     extracted_by: &str,
 ) -> (Vec<(String, GroundedFact)>, Vec<EntityDef>, Vec<Refusal>) {
+    gate_directed_proposals_against(chunks, taxonomy, proposals, extracted_by, &BTreeMap::new())
+}
+
+/// [`gate_directed_proposals`] against the names already stored, by entity
+/// key: an endpoint whose key holds a different name is refused.
+pub(super) fn gate_directed_proposals_against(
+    chunks: &[Chunk],
+    taxonomy: &[DirectedRelation],
+    proposals: &[DirectedProposal],
+    extracted_by: &str,
+    stored: &BTreeMap<String, String>,
+) -> (Vec<(String, GroundedFact)>, Vec<EntityDef>, Vec<Refusal>) {
     let chunks = canonical_chunks(chunks);
     let by_id: BTreeMap<&str, &Chunk> = chunks.iter().map(|c| (c.id.as_str(), c)).collect();
     let by_relation: BTreeMap<&str, &DirectedRelation> =
@@ -205,9 +217,41 @@ pub fn gate_directed_proposals(
             continue;
         }
         if entity_key(&p.source) == entity_key(&p.target) {
+            skips.push(if same_entity_name(&p.source, &p.target) {
+                refusal(
+                    DirectedGate::SelfLoop,
+                    format!("`{label}`: source and target are the same entity — dropped"),
+                )
+            } else {
+                refusal(
+                    DirectedGate::EntityKeyCollision,
+                    format!(
+                        "`{label}`: source and target are different names with one entity key \
+                         `{}` — dropped",
+                        entity_key(&p.source)
+                    ),
+                )
+            });
+            continue;
+        }
+        // One entity key holds one name (up to case and whitespace): the
+        // stored one, else the first nominated in this request.
+        let collision = [&p.source, &p.target].into_iter().find_map(|name| {
+            let key = entity_key(name);
+            let held = stored
+                .get(&key)
+                .map(String::as_str)
+                .or_else(|| entities.get(&key).map(|entity| entity.name.as_str()))?;
+            (!same_entity_name(name, held))
+                .then(|| (name.trim().to_string(), key, held.to_string()))
+        });
+        if let Some((name, key, held)) = collision {
             skips.push(refusal(
-                DirectedGate::SelfLoop,
-                format!("`{label}`: source and target are the same entity — dropped"),
+                DirectedGate::EntityKeyCollision,
+                format!(
+                    "`{label}`: `{name}` shares entity key `{key}` with the different name \
+                     `{held}` — dropped"
+                ),
             ));
             continue;
         }

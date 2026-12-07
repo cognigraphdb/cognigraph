@@ -73,5 +73,5 @@ fn a_non_prefix_on_another_word_leaves_the_vocabulary_affirmed() {
 
 #[test]
 fn the_negation_forms_gate_is_a_new_directed_policy_revision() {
-    assert_eq!(DIRECTED_POLICY, "directed-policy-v3");
+    assert_ne!(DIRECTED_POLICY, "directed-policy-v2");
 }

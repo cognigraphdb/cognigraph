@@ -222,7 +222,7 @@ Grounding produces four collections:
 
 | Collection | Kind | Shape |
 |---|---|---|
-| `entities` | document | global `_key` = sanitized name, `{name, entity_type, aliases}`; canonical name/type must agree across spaces |
+| `entities` | document | global `_key` = sanitized name, `{name, entity_type, aliases}`; canonical name/type must agree across spaces. Names that share a key are one entity only when they are equal up to case and whitespace: rule ingestion fails closed on any other pair, directed construction refuses the nomination (`entity_key_collision`), and the drafter keeps the first and drops the other for review |
 | `chunks` | document | `_key` = `<space>-<chunk-id>`, `{chunk_id, text, content_hash, space_id, construction_schema}` — text is NFC before grounding; content_hash is SHA-256 of the stored UTF-8 bytes |
 | `mentions` | edge | deterministic occurrence per `(space, chunk, entity)` where the chunk names the entity (name or alias) as a whole word, with `evidence_chunk_id` |
 | `facts` | edge | deterministic occurrence per `(space, chunk, triple, trigger span)`, `{relation_type, space_id, evidence_chunk_id, trigger, trigger_start, trigger_end, construction_schema}` — the span is the UTF-8 byte range of the affirmed trigger in the chunk's stored NFC text |
@@ -720,7 +720,7 @@ FOR r IN construction_refusals
 
 Directed gate codes, in gate order: `relation_not_in_taxonomy`,
 `chunk_not_in_request`, `empty_endpoint`, `unusable_endpoint_identity`,
-`self_loop`, `evidence_too_short`, `evidence_not_verbatim`, `evidence_too_long`,
+`self_loop`, `entity_key_collision`, `evidence_too_short`, `evidence_not_verbatim`, `evidence_too_long`,
 `source_not_in_sentence`, `target_not_in_sentence`, `vocabulary_not_affirmed`.
 An evidence quote needs at least three words and may reach at most into the
 sentence after the one it starts in. Every occurrence of the quote in the

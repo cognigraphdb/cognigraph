@@ -36,7 +36,11 @@ space (409), a suspended tenant (403) or a tenant re-created meanwhile (409)
 that lands during the call wins, and the request writes nothing.
 
 Response fields are `space_type`, `chunks`, `proposed`, `facts_grounded`, `skips`,
-and `extracted_by`. Text is NFC before evidence hashes and spans. These gates
+and `extracted_by`. A nominated entity name that shares its storage key with a
+different name (`C++` and `C#`, `5%` and `$5`, Greek-letter variants), whether
+stored, nominated earlier in the request or the other endpoint, is refused with
+`entity_key_collision`; names equal up to case and whitespace adopt the stored
+entity. Text is NFC before evidence hashes and spans. These gates
 constrain grounding; this request is not a benchmark or model qualification.
 Changing the requested taxonomy does not isolate replacement to those relations.
 

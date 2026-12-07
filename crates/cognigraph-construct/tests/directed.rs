@@ -117,7 +117,7 @@ async fn grounds_good_proposals_and_rejects_each_gate_violation() {
     assert!(
         outcome
             .extracted_by
-            .starts_with("directed:canned@directed-policy-v3")
+            .starts_with("directed:canned@directed-policy-v4")
     );
 
     // The written rows are ordinary occurrence-v1 facts with recovered
@@ -132,7 +132,7 @@ async fn grounds_good_proposals_and_rejects_each_gate_violation() {
     assert_eq!(exclusivity["construction_schema"], "occurrence-v1");
     assert_eq!(
         exclusivity["reviewed_by"],
-        "directed:canned@directed-policy-v3"
+        "directed:canned@directed-policy-v4"
     );
     let start = exclusivity["trigger_start"].as_u64().unwrap() as usize;
     let end = exclusivity["trigger_end"].as_u64().unwrap() as usize;

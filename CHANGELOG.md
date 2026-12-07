@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.214 - 2026-12-07
+
+- Data integrity: two entity names that reduce to the same storage key (`C++` and `C#`, `5%` and `$5`, Greek-letter or accented variants) are no longer merged silently. Directed construction refuses such a nomination with the new refusal code `entity_key_collision` (policy `directed-policy-v4`). The drafter merges only names that differ in case or spacing, keeping the other spelling as an alias, and drops a different name for review together with its rules.
+
 ## v2.7.213 - 2026-12-07
 
 - Data integrity: an entity name or alias now counts only as a whole word in a rule's sentence gate, at the start or end of a `{source}`/`{target}` template trigger, and for MENTIONS edges, the same rule directed construction already used. Before, a short alias such as `AC` matched inside "accountant", and `{source} acquired {target}` fired on "Megacme acquired Betamax". Plural and demonym forms ("Americans") now need their own alias. Governed derivations choose this with the new deriver version 4 plans; earlier deriver versions and materialized generations are unchanged and keep verifying.

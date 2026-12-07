@@ -25,7 +25,7 @@
 //! writer as rule grounding (`ingest_chunks_grounded_by`): same
 //! occurrence-v1 rows, same delete-and-rebuild reconciliation, same
 //! semantics sidecar. A directed fact is distinguishable by its
-//! `reviewed_by` attribution (`directed:<model>@directed-policy-v3`), not
+//! `reviewed_by` attribution (`directed:<model>@directed-policy-v4`), not
 //! by a parallel schema.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,12 +38,12 @@ use cognigraph_embeddings::completion::CompletionProvider;
 
 use crate::evidence::{canonical_chunks, canonical_text};
 use crate::grounding::{GroundedFact, affirms_phrase, sentence_bounds};
-use crate::ingest::{entity_key, ingest_chunks_grounded_by};
+use crate::ingest::{entity_key, ingest_chunks_grounded_by, same_entity_name};
 use crate::refusals::{DirectedGate, Refusal};
 use crate::types::{Chunk, EntityDef, Fact, SpaceType};
 
 /// The extraction policy revision, stamped into `reviewed_by` attribution.
-pub const DIRECTED_POLICY: &str = "directed-policy-v3";
+pub const DIRECTED_POLICY: &str = "directed-policy-v4";
 
 /// One relation the caller wants facts for.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,11 +192,32 @@ pub async fn directed_apply(
         extracted_by,
     } = extraction;
     let chunks = chunks.as_slice();
+    // The names already stored under every endpoint's key, so a different
+    // name sharing a key is refused rather than merged into the stored one.
+    let mut stored = BTreeMap::new();
+    for proposal in proposals {
+        for name in [&proposal.source, &proposal.target] {
+            let key = entity_key(&canonical_text(name));
+            if stored.contains_key(&key) {
+                continue;
+            }
+            if let Some(name) = backend
+                .get_document("entities", &key)
+                .await?
+                .as_ref()
+                .and_then(|stored| stored.get("name"))
+                .and_then(Value::as_str)
+            {
+                stored.insert(key, name.to_string());
+            }
+        }
+    }
     let (grounded, mut entities, refusals) =
-        gate_directed_proposals(chunks, taxonomy, proposals, extracted_by);
+        gates::gate_directed_proposals_against(chunks, taxonomy, proposals, extracted_by, &stored);
 
     // Entity identity is first-writer-wins across the store: when a key
-    // already exists, adopt the stored name and type so a later document's
+    // already holds the same name up to case and whitespace (the gates refused
+    // any other), adopt the stored name and type so a later document's
     // wording cannot fork (or fail) an identity the graph already holds.
     for entity in &mut entities {
         if let Some(stored) = backend

@@ -88,7 +88,7 @@ async fn directed_records_every_gate_refusal_and_keeps_the_skip_strings() {
             .expect("row persisted in the same request");
         assert_eq!(stored["origin"], "directed");
         assert_eq!(stored["space_type"], "dir");
-        assert_eq!(stored["policy"], "directed-policy-v3");
+        assert_eq!(stored["policy"], "directed-policy-v4");
         assert_eq!(stored["attribution"], response["extracted_by"]);
         assert_eq!(stored["chunk_id"], refusal["chunk_id"]);
         assert_eq!(stored["evidence"], text);
