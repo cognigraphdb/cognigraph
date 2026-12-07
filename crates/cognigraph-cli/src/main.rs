@@ -1,6 +1,7 @@
 //! `cognigraph` — administration CLI for a running CogniGraph server.
 //! Connection via --url/--token or COGNIGRAPH_URL/COGNIGRAPH_TOKEN.
 
+mod api_path;
 mod arangodump;
 mod args;
 mod client;
@@ -13,6 +14,7 @@ mod references;
 mod snapshot_export;
 mod snapshot_parts;
 
+use api_path::api_path;
 use args::{Command, USAGE, parse};
 use client::{Api, read_password};
 use serde_json::{Value, json};
@@ -161,22 +163,22 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             let path = if write { "/query" } else { "/search/query" };
             Ok(Some(api.post(path, &body)?))
         }
-        Command::DocGet { collection, key } => {
-            Ok(Some(api.get(&format!("/documents/{collection}/{key}"))?))
-        }
+        Command::DocGet { collection, key } => Ok(Some(
+            api.get(&api_path(&["documents", &collection, &key], &[])?)?,
+        )),
         Command::DocList {
             collection,
             limit,
             offset,
         } => {
-            let mut path = format!("/documents?collection={collection}");
+            let mut query = vec![("collection", collection)];
             if let Some(limit) = limit {
-                path.push_str(&format!("&limit={limit}"));
+                query.push(("limit", limit.to_string()));
             }
             if let Some(offset) = offset {
-                path.push_str(&format!("&offset={offset}"));
+                query.push(("offset", offset.to_string()));
             }
-            Ok(Some(api.get(&path)?))
+            Ok(Some(api.get(&api_path(&["documents"], &query)?)?))
         }
         Command::DocPut {
             collection,
@@ -196,11 +198,11 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             fields.insert("collection".into(), json!(collection));
             Ok(Some(api.post("/documents", &body)?))
         }
-        Command::DocDelete { collection, key } => {
-            Ok(Some(api.delete(&format!("/documents/{collection}/{key}"))?))
-        }
+        Command::DocDelete { collection, key } => Ok(Some(
+            api.delete(&api_path(&["documents", &collection, &key], &[])?)?,
+        )),
         Command::IndexList { collection } => Ok(Some(
-            api.get(&format!("/collections/{collection}/indexes"))?,
+            api.get(&api_path(&["collections", &collection, "indexes"], &[])?)?,
         )),
         Command::IndexEnsure {
             collection,
@@ -214,13 +216,14 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 body["name"] = json!(name);
             }
             Ok(Some(api.post(
-                &format!("/collections/{collection}/indexes"),
+                &api_path(&["collections", &collection, "indexes"], &[])?,
                 &body,
             )?))
         }
-        Command::IndexDrop { collection, name } => Ok(Some(
-            api.delete(&format!("/collections/{collection}/indexes/{name}"))?,
-        )),
+        Command::IndexDrop { collection, name } => Ok(Some(api.delete(&api_path(
+            &["collections", &collection, "indexes", &name],
+            &[],
+        )?)?)),
         Command::UserCreate {
             username,
             role,
@@ -236,19 +239,21 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         Command::UserList => Ok(Some(api.get("/users")?)),
         Command::UserDelete { key } => {
             let key = resolve_user_key(api, &key)?;
-            Ok(Some(api.delete(&format!("/users/{key}"))?))
+            Ok(Some(api.delete(&api_path(&["users", &key], &[])?)?))
         }
         Command::UserPassword { key } => {
             let key = resolve_user_key(api, &key)?;
             let password = read_password()?;
             Ok(Some(api.post(
-                &format!("/users/{key}/password"),
+                &api_path(&["users", &key, "password"], &[])?,
                 &json!({ "password": password }),
             )?))
         }
         Command::UserRevokeSessions { key } => {
             let key = resolve_user_key(api, &key)?;
-            Ok(Some(api.delete(&format!("/users/{key}/sessions"))?))
+            Ok(Some(
+                api.delete(&api_path(&["users", &key, "sessions"], &[])?)?,
+            ))
         }
         Command::TokenIssue { user, ttl_secs } => {
             let key = resolve_user_key(api, &user)?;
@@ -256,15 +261,21 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             if let Some(ttl) = ttl_secs {
                 body["expires_in_secs"] = json!(ttl);
             }
-            Ok(Some(api.post(&format!("/users/{key}/tokens"), &body)?))
+            Ok(Some(api.post(
+                &api_path(&["users", &key, "tokens"], &[])?,
+                &body,
+            )?))
         }
         Command::TokenList { user } => {
             let key = resolve_user_key(api, &user)?;
-            Ok(Some(api.get(&format!("/users/{key}/tokens"))?))
+            Ok(Some(api.get(&api_path(&["users", &key, "tokens"], &[])?)?))
         }
         Command::TokenRevoke { user, token } => {
             let key = resolve_user_key(api, &user)?;
-            Ok(Some(api.delete(&format!("/users/{key}/tokens/{token}"))?))
+            Ok(Some(api.delete(&api_path(
+                &["users", &key, "tokens", &token],
+                &[],
+            )?)?))
         }
         Command::Embed(options) => embed::run(api, &options).map(Some),
         Command::TokenRotate {
@@ -278,20 +289,20 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 body["expires_in_secs"] = json!(ttl);
             }
             Ok(Some(api.post(
-                &format!("/users/{key}/tokens/{token}/rotate"),
+                &api_path(&["users", &key, "tokens", &token, "rotate"], &[])?,
                 &body,
             )?))
         }
         #[cfg(feature = "enterprise")]
         Command::NeuronList { space, status } => {
-            let mut path = "/neurons?".to_string();
+            let mut query = Vec::new();
             if let Some(space) = space {
-                path.push_str(&format!("space_type={space}&"));
+                query.push(("space_type", space));
             }
             if let Some(status) = status {
-                path.push_str(&format!("status={status}"));
+                query.push(("status", status));
             }
-            Ok(Some(api.get(path.trim_end_matches(['&', '?']))?))
+            Ok(Some(api.get(&api_path(&["neurons"], &query)?)?))
         }
         #[cfg(feature = "enterprise")]
         Command::NeuronPropose { document } => {
@@ -311,12 +322,16 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             if let Some(note) = note {
                 body["note"] = json!(note);
             }
-            Ok(Some(api.post(&format!("/neurons/{key}/{action}"), &body)?))
+            Ok(Some(api.post(
+                &api_path(&["neurons", &key, &action], &[])?,
+                &body,
+            )?))
         }
         #[cfg(feature = "enterprise")]
-        Command::NeuronGraduation { space } => Ok(Some(
-            api.get(&format!("/neurons/graduation?space_type={space}"))?,
-        )),
+        Command::NeuronGraduation { space } => Ok(Some(api.get(&api_path(
+            &["neurons", "graduation"],
+            &[("space_type", space)],
+        )?)?)),
         #[cfg(feature = "enterprise")]
         Command::NeuronReview { space } => Ok(Some(
             api.post("/construct/review", &json!({ "space_type": space }))?,
@@ -342,9 +357,10 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             )?))
         }
         #[cfg(feature = "enterprise")]
-        Command::DraftAccept { space } => Ok(Some(
-            api.post(&format!("/construct/draft/{space}/accept"), &json!({}))?,
-        )),
+        Command::DraftAccept { space } => Ok(Some(api.post(
+            &api_path(&["construct", "draft", &space, "accept"], &[])?,
+            &json!({}),
+        )?)),
         #[cfg(feature = "enterprise")]
         Command::TenantList => Ok(Some(api.get("/tenants")?)),
         #[cfg(feature = "enterprise")]
@@ -356,16 +372,19 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         Command::TenantBootstrapAdmin { name, username } => {
             let password = read_password()?;
             Ok(Some(api.post(
-                &format!("/tenants/{name}/admin"),
+                &api_path(&["tenants", &name, "admin"], &[])?,
                 &json!({ "username": username, "password": password }),
             )?))
         }
         #[cfg(feature = "enterprise")]
-        Command::TenantStatus { name, status } => Ok(Some(
-            api.post(&format!("/tenants/{name}"), &json!({ "status": status }))?,
-        )),
+        Command::TenantStatus { name, status } => Ok(Some(api.post(
+            &api_path(&["tenants", &name], &[])?,
+            &json!({ "status": status }),
+        )?)),
         #[cfg(feature = "enterprise")]
-        Command::TenantDelete { name } => Ok(Some(api.delete(&format!("/tenants/{name}"))?)),
+        Command::TenantDelete { name } => {
+            Ok(Some(api.delete(&api_path(&["tenants", &name], &[])?)?))
+        }
         #[cfg(feature = "enterprise")]
         Command::JobSubmit {
             kind,
@@ -395,7 +414,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 cursor.as_deref(),
                 archived.as_deref(),
                 offset,
-            );
+            )?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -425,14 +444,16 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             &job_archive_body(before_ms, limit, cursor, dry_run, reason),
         )?)),
         #[cfg(feature = "enterprise")]
-        Command::JobStatus { id } => Ok(Some(api.get(&format!("/jobs/{id}"))?)),
+        Command::JobStatus { id } => Ok(Some(api.get(&api_path(&["jobs", &id], &[])?)?)),
         #[cfg(feature = "enterprise")]
         Command::JobCancel { id, reason } => {
             let mut body = json!({});
             if let Some(reason) = reason {
                 body["reason"] = json!(reason);
             }
-            Ok(Some(api.post(&format!("/jobs/{id}/cancel"), &body)?))
+            Ok(Some(
+                api.post(&api_path(&["jobs", &id, "cancel"], &[])?, &body)?,
+            ))
         }
         #[cfg(feature = "enterprise")]
         Command::JobRetry {
@@ -449,7 +470,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 body["reason"] = json!(reason);
             }
             Ok(Some(api.post_idempotent(
-                &format!("/jobs/{id}/retry"),
+                &api_path(&["jobs", &id, "retry"], &[])?,
                 &body,
                 &idempotency_key,
             )?))
@@ -460,17 +481,17 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             idempotency_key,
         } => {
             let body = read_json_argument(&evidence, "promotion evidence")?;
-            let path = encoded_api_path(&["promotions", "evidence"], &[]);
+            let path = api_path(&["promotions", "evidence"], &[])?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
         #[cfg(feature = "enterprise")]
         Command::PromotionEvidenceList { limit, cursor } => {
-            let path = promotion_page_path(&["promotions", "evidence"], limit, cursor.as_deref());
+            let path = promotion_page_path(&["promotions", "evidence"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::PromotionEvidenceShow { id } => {
-            let path = encoded_api_path(&["promotions", "evidence", &id], &[]);
+            let path = api_path(&["promotions", "evidence", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -479,7 +500,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             intent,
             idempotency_key,
         } => {
-            let path = encoded_api_path(&["promotions", "evidence", &evidence_id, "promote"], &[]);
+            let path = api_path(&["promotions", "evidence", &evidence_id, "promote"], &[])?;
             let body = read_public_governance_json_argument(&intent, "signed promotion intent")?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
@@ -489,18 +510,18 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             intent,
             idempotency_key,
         } => {
-            let path = encoded_api_path(&["promotions", "evidence", &evidence_id, "reject"], &[]);
+            let path = api_path(&["promotions", "evidence", &evidence_id, "reject"], &[])?;
             let body = read_public_governance_json_argument(&intent, "signed promotion intent")?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
         #[cfg(feature = "enterprise")]
         Command::PromotionDecisions { limit, cursor } => {
-            let path = promotion_page_path(&["promotions", "decisions"], limit, cursor.as_deref());
+            let path = promotion_page_path(&["promotions", "decisions"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::PromotionDecisionShow { id } => {
-            let path = encoded_api_path(&["promotions", "decisions", &id], &[]);
+            let path = api_path(&["promotions", "decisions", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -508,7 +529,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             space_type,
             channel,
         } => {
-            let path = encoded_api_path(&["promotions", "current", &space_type, &channel], &[]);
+            let path = api_path(&["promotions", "current", &space_type, &channel], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -518,10 +539,10 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             intent,
             idempotency_key,
         } => {
-            let path = encoded_api_path(
+            let path = api_path(
                 &["promotions", "current", &space_type, &channel, "rollback"],
                 &[],
-            );
+            )?;
             let body = read_public_governance_json_argument(&intent, "signed promotion intent")?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
@@ -529,7 +550,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         Command::GovernanceStatus => Ok(Some(api.get("/governance/status")?)),
         #[cfg(feature = "enterprise")]
         Command::GovernanceKeyList { limit, cursor } => {
-            let path = promotion_page_path(&["governance", "keys"], limit, cursor.as_deref());
+            let path = promotion_page_path(&["governance", "keys"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -549,7 +570,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         #[cfg(feature = "enterprise")]
         Command::GovernanceKeyShow { id } => {
-            let path = encoded_api_path(&["governance", "keys", &id], &[]);
+            let path = api_path(&["governance", "keys", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -558,7 +579,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             request,
             idempotency_key,
         } => {
-            let path = encoded_api_path(&["governance", "keys", &registration_id, "revoke"], &[]);
+            let path = api_path(&["governance", "keys", &registration_id, "revoke"], &[])?;
             let body =
                 read_public_governance_json_argument(&request, "signed governance key revocation")?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
@@ -566,17 +587,17 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         #[cfg(feature = "enterprise")]
         Command::GovernanceRevocationList { limit, cursor } => {
             let path =
-                promotion_page_path(&["governance", "revocations"], limit, cursor.as_deref());
+                promotion_page_path(&["governance", "revocations"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::GovernanceRevocationShow { id } => {
-            let path = encoded_api_path(&["governance", "revocations", &id], &[]);
+            let path = api_path(&["governance", "revocations", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::GovernancePolicyList { limit, cursor } => {
-            let path = promotion_page_path(&["governance", "policies"], limit, cursor.as_deref());
+            let path = promotion_page_path(&["governance", "policies"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -593,7 +614,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         #[cfg(feature = "enterprise")]
         Command::GovernancePolicyShow { id } => {
-            let path = encoded_api_path(&["governance", "policies", &id], &[]);
+            let path = api_path(&["governance", "policies", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -602,18 +623,18 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             request,
             idempotency_key,
         } => {
-            let path = encoded_api_path(&["governance", "policies", &id, "approve"], &[]);
+            let path = api_path(&["governance", "policies", &id, "approve"], &[])?;
             let body = read_public_governance_json_argument(&request, "signed policy approval")?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
         #[cfg(feature = "enterprise")]
         Command::GovernanceApprovalShow { id } => {
-            let path = encoded_api_path(&["governance", "approvals", &id], &[]);
+            let path = api_path(&["governance", "approvals", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::GovernanceBindingResolve { approval_id } => {
-            let path = encoded_api_path(&["governance", "bindings", &approval_id], &[]);
+            let path = api_path(&["governance", "bindings", &approval_id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -635,12 +656,12 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 &["governance", "artifact-attestations"],
                 limit,
                 cursor.as_deref(),
-            );
+            )?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::GovernanceArtifactShow { id } => {
-            let path = encoded_api_path(&["governance", "artifact-attestations", &id], &[]);
+            let path = api_path(&["governance", "artifact-attestations", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -666,12 +687,12 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         #[cfg(feature = "enterprise")]
         Command::SemanticRepairRevisionList { limit, cursor } => {
             let path =
-                promotion_page_path(&["semantic-repairs", "revisions"], limit, cursor.as_deref());
+                promotion_page_path(&["semantic-repairs", "revisions"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::SemanticRepairRevisionShow { id } => {
-            let path = encoded_api_path(&["semantic-repairs", "revisions", &id], &[]);
+            let path = api_path(&["semantic-repairs", "revisions", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -682,21 +703,21 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         } => {
             let body =
                 read_public_governance_json_argument(&request, "signed semantic repair review")?;
-            let path = encoded_api_path(
+            let path = api_path(
                 &["semantic-repairs", "revisions", &revision_id, "review"],
                 &[],
-            );
+            )?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
         #[cfg(feature = "enterprise")]
         Command::SemanticRepairReviewList { limit, cursor } => {
             let path =
-                promotion_page_path(&["semantic-repairs", "reviews"], limit, cursor.as_deref());
+                promotion_page_path(&["semantic-repairs", "reviews"], limit, cursor.as_deref())?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::SemanticRepairReviewShow { id } => {
-            let path = encoded_api_path(&["semantic-repairs", "reviews", &id], &[]);
+            let path = api_path(&["semantic-repairs", "reviews", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -704,8 +725,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             space_type,
             channel,
         } => {
-            let path =
-                encoded_api_path(&["semantic-repairs", "current", &space_type, &channel], &[]);
+            let path = api_path(&["semantic-repairs", "current", &space_type, &channel], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -732,12 +752,12 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 &["semantic-repairs", "generations"],
                 limit,
                 cursor.as_deref(),
-            );
+            )?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
         Command::SemanticRepairGenerationShow { id } => {
-            let path = encoded_api_path(&["semantic-repairs", "generations", &id], &[]);
+            let path = api_path(&["semantic-repairs", "generations", &id], &[])?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -750,15 +770,15 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 &request,
                 "signed semantic repair deployment intent",
             )?;
-            let path = encoded_api_path(&["semantic-repairs", "generations", &id, "deploy"], &[]);
+            let path = api_path(&["semantic-repairs", "generations", &id, "deploy"], &[])?;
             Ok(Some(api.post_idempotent(&path, &body, &idempotency_key)?))
         }
         #[cfg(feature = "enterprise")]
         Command::SemanticRepairDeploymentCurrent { space_type } => {
-            let path = encoded_api_path(
+            let path = api_path(
                 &["semantic-repairs", "deployments", "current", &space_type],
                 &[],
-            );
+            )?;
             Ok(Some(api.get(&path)?))
         }
         #[cfg(feature = "enterprise")]
@@ -867,7 +887,10 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         #[cfg(feature = "enterprise")]
         Command::NeuronAudit { space } => {
             let accepted = neuron_pages::all_neurons(
-                &format!("/neurons?space_type={space}&status=accepted"),
+                &api_path(
+                    &["neurons"],
+                    &[("space_type", space), ("status", "accepted".into())],
+                )?,
                 |path| api.get(path),
             )?;
             let samples: Vec<Value> = accepted
@@ -896,20 +919,22 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         #[cfg(feature = "enterprise")]
         Command::NeuronPending { space, limit } => {
-            let mut path = "/neurons?status=proposed".to_string();
+            let mut query = vec![("status", "proposed".to_string())];
             if let Some(space) = &space {
-                path.push_str(&format!("&space_type={space}"));
+                query.push(("space_type", space.clone()));
             }
             // Without a limit the whole queue is read, page by page.
             let pending = match limit {
                 Some(limit) => {
-                    path.push_str(&format!("&limit={limit}"));
-                    api.get(&path)?["neurons"]
+                    query.push(("limit", limit.to_string()));
+                    api.get(&api_path(&["neurons"], &query)?)?["neurons"]
                         .as_array()
                         .cloned()
                         .unwrap_or_default()
                 }
-                None => neuron_pages::all_neurons(&path, |path| api.get(path))?,
+                None => neuron_pages::all_neurons(&api_path(&["neurons"], &query)?, |path| {
+                    api.get(path)
+                })?,
             };
             // Digest: what a reviewer needs at a glance, oldest first.
             let mut queue: Vec<Value> = pending
@@ -937,7 +962,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         }
         #[cfg(feature = "enterprise")]
         Command::NeuronShow { key } => {
-            let neuron = api.get(&format!("/documents/neurons/{key}"))?;
+            let neuron = api.get(&api_path(&["documents", "neurons", &key], &[])?)?;
             let space = neuron["space_type"]
                 .as_str()
                 .unwrap_or_default()
@@ -994,7 +1019,7 @@ fn fetch_artifact_recovery_plan(
     api: &Api,
     evidence_id: &str,
 ) -> Result<cognigraph_artifacts::ArtifactRecoveryPlanV1, String> {
-    let path = encoded_api_path(&["admin", "artifact-custody", "evidence", evidence_id], &[]);
+    let path = api_path(&["admin", "artifact-custody", "evidence", evidence_id], &[])?;
     let plan: cognigraph_artifacts::ArtifactRecoveryPlanV1 =
         serde_json::from_value(api.get(&path)?).map_err(|error| {
             format!("server returned an invalid artifact recovery plan: {error}")
@@ -1290,31 +1315,27 @@ fn job_list_path(
     cursor: Option<&str>,
     archived: Option<&str>,
     offset: Option<u64>,
-) -> String {
+) -> Result<String, String> {
     let mut query = Vec::new();
     if let Some(kind) = kind {
-        query.push(format!("kind={kind}"));
+        query.push(("kind", kind.to_string()));
     }
     if let Some(status) = status {
-        query.push(format!("status={status}"));
+        query.push(("status", status.to_string()));
     }
     if let Some(limit) = limit {
-        query.push(format!("limit={limit}"));
+        query.push(("limit", limit.to_string()));
     }
     if let Some(cursor) = cursor {
-        query.push(format!("cursor={cursor}"));
+        query.push(("cursor", cursor.to_string()));
     }
     if let Some(archived) = archived {
-        query.push(format!("archived={archived}"));
+        query.push(("archived", archived.to_string()));
     }
     if let Some(offset) = offset {
-        query.push(format!("offset={offset}"));
+        query.push(("offset", offset.to_string()));
     }
-    if query.is_empty() {
-        "/jobs".to_string()
-    } else {
-        format!("/jobs?{}", query.join("&"))
-    }
+    api_path(&["jobs"], &query)
 }
 
 #[cfg(any(test, feature = "enterprise"))]
@@ -1354,34 +1375,11 @@ fn job_archive_body(
 }
 
 #[cfg(any(test, feature = "enterprise"))]
-fn encoded_api_path(segments: &[&str], query: &[(&str, String)]) -> String {
-    let mut url = reqwest::Url::parse("http://cognigraph.invalid/")
-        .expect("the internal CLI URL base is valid");
-    {
-        let mut path = url
-            .path_segments_mut()
-            .expect("the internal CLI URL base supports path segments");
-        path.clear();
-        for segment in segments {
-            path.push(segment);
-        }
-    }
-    if !query.is_empty() {
-        let mut pairs = url.query_pairs_mut();
-        for (name, value) in query {
-            pairs.append_pair(name, value);
-        }
-    }
-    let mut path = url.path().to_string();
-    if let Some(query) = url.query() {
-        path.push('?');
-        path.push_str(query);
-    }
-    path
-}
-
-#[cfg(any(test, feature = "enterprise"))]
-fn promotion_page_path(segments: &[&str], limit: Option<u64>, cursor: Option<&str>) -> String {
+fn promotion_page_path(
+    segments: &[&str],
+    limit: Option<u64>,
+    cursor: Option<&str>,
+) -> Result<String, String> {
     let mut query = Vec::new();
     if let Some(limit) = limit {
         query.push(("limit", limit.to_string()));
@@ -1389,7 +1387,7 @@ fn promotion_page_path(segments: &[&str], limit: Option<u64>, cursor: Option<&st
     if let Some(cursor) = cursor {
         query.push(("cursor", cursor.to_string()));
     }
-    encoded_api_path(segments, &query)
+    api_path(segments, &query)
 }
 
 #[cfg(any(test, feature = "enterprise"))]
@@ -1531,14 +1529,18 @@ mod tests {
                 Some("v1.next_page-2"),
                 Some("include"),
                 None,
-            ),
+            )
+            .unwrap(),
             "/jobs?kind=construct.evaluate&status=failed&limit=25&cursor=v1.next_page-2&archived=include"
         );
         assert_eq!(
-            job_list_path(None, None, None, None, None, Some(10)),
+            job_list_path(None, None, None, None, None, Some(10)).unwrap(),
             "/jobs?offset=10"
         );
-        assert_eq!(job_list_path(None, None, None, None, None, None), "/jobs");
+        assert_eq!(
+            job_list_path(None, None, None, None, None, None).unwrap(),
+            "/jobs"
+        );
     }
 
     #[test]
@@ -1575,38 +1577,39 @@ mod tests {
     #[test]
     fn m18_promotion_paths_encode_segments_and_pagination() {
         assert_eq!(
-            encoded_api_path(&["promotions", "evidence"], &[]),
+            api_path(&["promotions", "evidence"], &[]).unwrap(),
             "/promotions/evidence"
         );
         assert_eq!(
-            encoded_api_path(&["promotions", "evidence", "evidence-1"], &[]),
+            api_path(&["promotions", "evidence", "evidence-1"], &[]).unwrap(),
             "/promotions/evidence/evidence-1"
         );
         assert_eq!(
-            encoded_api_path(&["promotions", "evidence", "evidence-1", "promote"], &[],),
+            api_path(&["promotions", "evidence", "evidence-1", "promote"], &[],).unwrap(),
             "/promotions/evidence/evidence-1/promote"
         );
         assert_eq!(
-            encoded_api_path(&["promotions", "evidence", "evidence-1", "reject"], &[],),
+            api_path(&["promotions", "evidence", "evidence-1", "reject"], &[],).unwrap(),
             "/promotions/evidence/evidence-1/reject"
         );
         assert_eq!(
-            encoded_api_path(&["promotions", "decisions"], &[]),
+            api_path(&["promotions", "decisions"], &[]).unwrap(),
             "/promotions/decisions"
         );
         assert_eq!(
-            encoded_api_path(&["promotions", "decisions", "decision-1"], &[]),
+            api_path(&["promotions", "decisions", "decision-1"], &[]).unwrap(),
             "/promotions/decisions/decision-1"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &["promotions", "current", "clinical-pharma", "canary-east"],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/promotions/current/clinical-pharma/canary-east"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &[
                     "promotions",
                     "current",
@@ -1615,7 +1618,8 @@ mod tests {
                     "rollback",
                 ],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/promotions/current/clinical-pharma/canary-east/rollback"
         );
         assert_eq!(PROMOTION_STATUS_PATH, "/admin/promotions/status");
@@ -1625,14 +1629,15 @@ mod tests {
         // Dynamic segments are encoded exactly once before Axum percent-decodes
         // them and the promotion manager applies its stricter segment policy.
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &["promotions", "current", "clinical/pharma", "canary east"],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/promotions/current/clinical%2Fpharma/canary%20east"
         );
         assert_eq!(
-            encoded_api_path(&["promotions", "decisions", "decision/1?review"], &[],),
+            api_path(&["promotions", "decisions", "decision/1?review"], &[],).unwrap(),
             "/promotions/decisions/decision%2F1%3Freview"
         );
         assert_eq!(
@@ -1640,7 +1645,8 @@ mod tests {
                 &["promotions", "evidence"],
                 Some(25),
                 Some("v1.next_page-2"),
-            ),
+            )
+            .unwrap(),
             "/promotions/evidence?limit=25&cursor=v1.next_page-2"
         );
     }
@@ -1648,11 +1654,11 @@ mod tests {
     #[test]
     fn m19_governance_paths_and_signed_intent_safety_match_server_contract() {
         assert_eq!(
-            encoded_api_path(&["governance", "keys", "registration-1"], &[]),
+            api_path(&["governance", "keys", "registration-1"], &[]).unwrap(),
             "/governance/keys/registration-1"
         );
         assert_eq!(
-            encoded_api_path(&["governance", "keys", "registration/1", "revoke"], &[]),
+            api_path(&["governance", "keys", "registration/1", "revoke"], &[]).unwrap(),
             "/governance/keys/registration%2F1/revoke"
         );
         assert_eq!(
@@ -1660,19 +1666,21 @@ mod tests {
                 &["governance", "revocations"],
                 Some(10),
                 Some("v1.revocation-2")
-            ),
+            )
+            .unwrap(),
             "/governance/revocations?limit=10&cursor=v1.revocation-2"
         );
         assert_eq!(
-            encoded_api_path(&["governance", "approvals", "approval/1"], &[]),
+            api_path(&["governance", "approvals", "approval/1"], &[]).unwrap(),
             "/governance/approvals/approval%2F1"
         );
         assert_eq!(
-            encoded_api_path(&["governance", "bindings", "approval-1"], &[]),
+            api_path(&["governance", "bindings", "approval-1"], &[]).unwrap(),
             "/governance/bindings/approval-1"
         );
         assert_eq!(
-            promotion_page_path(&["governance", "policies"], Some(25), Some("v1.policy-2")),
+            promotion_page_path(&["governance", "policies"], Some(25), Some("v1.policy-2"))
+                .unwrap(),
             "/governance/policies?limit=25&cursor=v1.policy-2"
         );
         assert_eq!(
@@ -1720,14 +1728,16 @@ mod tests {
                 &["governance", "artifact-attestations"],
                 Some(25),
                 Some("v1.artifact-2"),
-            ),
+            )
+            .unwrap(),
             "/governance/artifact-attestations?limit=25&cursor=v1.artifact-2"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &["governance", "artifact-attestations", "attestation/1?audit"],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/governance/artifact-attestations/attestation%2F1%3Faudit"
         );
         assert_eq!(
@@ -1758,11 +1768,12 @@ mod tests {
                 &["semantic-repairs", "revisions"],
                 Some(8),
                 Some("v1.revision-2"),
-            ),
+            )
+            .unwrap(),
             "/semantic-repairs/revisions?limit=8&cursor=v1.revision-2"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &[
                     "semantic-repairs",
                     "revisions",
@@ -1770,11 +1781,12 @@ mod tests {
                     "review",
                 ],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/semantic-repairs/revisions/revision%2F1%3Faudit/review"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &[
                     "semantic-repairs",
                     "current",
@@ -1782,7 +1794,8 @@ mod tests {
                     "canary east",
                 ],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/semantic-repairs/current/clinical%2Fpharma/canary%20east"
         );
         assert_eq!(
@@ -1824,11 +1837,12 @@ mod tests {
                 &["semantic-repairs", "generations"],
                 Some(12),
                 Some("v1.generation-2"),
-            ),
+            )
+            .unwrap(),
             "/semantic-repairs/generations?limit=12&cursor=v1.generation-2"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &[
                     "semantic-repairs",
                     "generations",
@@ -1836,11 +1850,12 @@ mod tests {
                     "deploy",
                 ],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/semantic-repairs/generations/generation%2F1%3Faudit/deploy"
         );
         assert_eq!(
-            encoded_api_path(
+            api_path(
                 &[
                     "semantic-repairs",
                     "deployments",
@@ -1848,7 +1863,8 @@ mod tests {
                     "clinical/pharma",
                 ],
                 &[],
-            ),
+            )
+            .unwrap(),
             "/semantic-repairs/deployments/current/clinical%2Fpharma"
         );
         assert_eq!(
@@ -1933,3 +1949,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "main_paths_tests.rs"]
+mod paths_tests;
