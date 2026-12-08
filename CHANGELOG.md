@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.13 - 2026-12-08
+
+- The Docker image builds compile both editions in one shared builder stage,
+  so building the Community and Enterprise images together compiles the
+  dependencies once. Every base image is pinned by digest, and
+  `task dependencies` reports a pin that has fallen behind its tag.
+
 ## v2.9.12 - 2026-12-08
 
 - The embedding recall harness can measure a model served by a local
