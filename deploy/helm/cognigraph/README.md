@@ -47,8 +47,9 @@ store is open), startup probe allows five minutes for a large resident store.
 For datasets larger than memory set `storage.mode=paged` and
 `storage.vectorMode=sidecar`, then size `storage.cacheBytes` and
 `resources.limits.memory` together. The volume holds `cognigraph.redb` plus
-rebuildable `*.sidecar` and `*.tantivy/` derivatives; budget roughly 2× the
-raw JSON size.
+rebuildable derivatives next to it: `.vectors` sidecars, unfinished
+`.vectors.tmp` builds and `.tantivy` directories, each named
+`cognigraph.redb.<hash>.<kind>`. Budget roughly 2× the raw JSON size.
 
 ## Values the server reads
 

@@ -92,7 +92,7 @@ fn schema_one_upgrade_preserves_rows_and_commits_identity_atomically() {
 }
 
 #[test]
-fn schema_two_missing_or_corrupt_identity_fails_closed() {
+fn schema_three_missing_or_corrupt_identity_fails_closed() {
     for missing in [true, false] {
         let dir = TempDir::new();
         let path = dir.0.join("corrupt.redb");

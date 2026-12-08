@@ -77,10 +77,11 @@ Two complementary mechanisms:
    redb file is the single source of truth. Do NOT copy it while the server
    runs (writes are transactional but the file may be mid-commit).
 
-Derivative files next to the redb file — `*.sidecar` (int8 vectors) and
-`*.tantivy/` (text indexes) — are rebuildable caches, safe to exclude from
-backups and safe to delete; they regenerate on demand (first query pays the
-rebuild).
+Derivative files next to the redb file are rebuildable caches: `.vectors`
+sidecars (int8 vectors), unfinished `.vectors.tmp` builds and `.tantivy`
+directories (text indexes), each named `<database file>.<hash>.<kind>`, for
+example `cognigraph.redb.3f…a9.vectors`. They are safe to exclude from backups
+and safe to delete; they regenerate on demand (first query pays the rebuild).
 
 Neither Native mechanism includes the M21-M24 external artifact CAS; pair it
 with the matching M24 bundle and separately retained configuration, trust

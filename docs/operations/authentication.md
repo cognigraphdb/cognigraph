@@ -273,11 +273,12 @@ version that wrote it or by restoring the control store.
 - **Backup/restore per tenant**: `cognigraph export/import` under a
   tenant user operates on that tenant's store by construction (the
   facade routes it). File-level: each tenant is one redb file.
-- **Native schema-2 upgrade**: opening a schema-1 database atomically
-  adds a database UUID and commit-revision UUID without rewriting documents.
-  Older binaries reject the upgraded file. Retain a pre-upgrade backup for
-  binary rollback, or use JSON export/import into a separate older database.
-  Derivatives rebuild once under database-scoped names; normal restarts retain
+- **Native schema upgrade**: a newer binary upgrades each tenant database in
+  place the first time it opens it, older binaries then refuse that file, and
+  its derivatives rebuild once; see
+  [schema upgrade and rollback](../architecture/native-storage.md#schema-upgrade-and-rollback).
+  Retain a pre-upgrade backup of every tenant file for binary rollback, or use
+  JSON export/import into a separate older database. Normal restarts retain
   identity. Restoring a physical backup preserves its UUIDs, and new commits
   get new revisions so divergent restores cannot reuse obsolete indexes.
 - **Caches** are per-tenant in-memory (a shared cache would be a
