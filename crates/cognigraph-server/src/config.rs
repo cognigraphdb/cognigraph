@@ -59,9 +59,9 @@ pub struct Config {
     /// `<dir>/_control.redb`. Mutually exclusive with the single-store
     /// COGNIGRAPH_NATIVE_PATH.
     pub data_dir: Option<String>,
-    /// Embedded (default) or sidecar — see docs/vector-sidecar-design.md.
+    /// Embedded (default) or sidecar — see docs/architecture/native-storage.md.
     pub vector_mode: VectorMode,
-    /// Resident (default) or paged — see docs/redb-primary-design.md.
+    /// Resident (default) or paged — see docs/architecture/native-storage.md.
     pub storage_mode: StorageMode,
     /// Paged-mode document cache bound in bytes. With COGNIGRAPH_DATA_DIR it
     /// is the budget for all open tenant stores together.

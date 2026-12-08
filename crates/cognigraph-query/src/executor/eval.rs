@@ -283,7 +283,8 @@ fn identifier_ref<'v>(parts: &[String], env: &'v Env) -> Result<&'v Value, Execu
     };
     // Walk by reference and clone only the accessed leaf — cloning the
     // root first would copy the whole document per identifier access
-    // (measured ~2-4x on scan/COLLECT benchmarks; see benchmarks.md).
+    // (measured ~2-4x on scan/COLLECT benchmarks; see
+    // docs/research/benchmarks/native-backend.md).
     let mut value: &Value = env
         .get(root)
         .ok_or_else(|| ExecutionError::IdentifierNotFound(root.clone()))?;

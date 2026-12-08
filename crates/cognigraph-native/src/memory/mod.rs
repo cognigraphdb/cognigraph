@@ -52,10 +52,10 @@ use paged::DocCache;
 ///
 /// All reads are served from memory. When opened with a storage path, every
 /// write is committed to redb before the in-memory state mutates — see
-/// `docs/native-storage-model.md`.
+/// `docs/architecture/native-storage.md`.
 /// Where embeddings live. `Sidecar` (persistent backends only) strips
 /// `embedding` from in-memory documents — redb keeps the truth, searches
-/// scan a memory-mapped int8 file. See docs/vector-sidecar-design.md.
+/// scan a memory-mapped int8 file. See docs/architecture/native-storage.md.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VectorMode {
     #[default]
@@ -65,7 +65,7 @@ pub enum VectorMode {
 
 /// Where documents live at read time. `Paged` keeps only key sets in RAM
 /// plus a bytes-bounded LRU cache; documents page in from redb. Requires
-/// `VectorMode::Sidecar`. See docs/redb-primary-design.md.
+/// `VectorMode::Sidecar`. See docs/architecture/native-storage.md.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StorageMode {
     #[default]
@@ -402,7 +402,7 @@ impl NativeBackend {
     }
 
     /// Snapshot the entire backend as a JSON document (see
-    /// `docs/native-storage-model.md` for the shape). A store-backed backend
+    /// `docs/architecture/native-storage.md` for the shape). A store-backed backend
     /// reads it from one store read transaction, so it is consistent without
     /// the state lock; see `export_chunks`.
     pub async fn export_json(&self) -> Result<Value> {

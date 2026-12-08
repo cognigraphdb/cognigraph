@@ -4,7 +4,7 @@ use super::neurons::{ATTEMPTS, kebab};
 use super::*;
 use crate::grounding::{GroundedFact, GroundingPlan, GroundingRevision, PreparedText};
 
-/// B3 (roadmap-2026-h2.md): the symmetric loop — a restraint violation
+/// The symmetric loop — a restraint violation
 /// proposes a `relation_blocker`, exactly as a coverage gap proposes a
 /// `relation_hint`. Per violated forbidden fact: find the chunks that
 /// ground it (with the trigger that fired), ask for veto phrases copied

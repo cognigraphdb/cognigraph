@@ -929,7 +929,8 @@ fn expand_for(
         PlanSource::CollectionScan { collection } => {
             // Single-pass bodies consume the site by move: the common
             // single-FOR scan binds each fetched document without cloning
-            // it (measured ~25% on 10k-row scans; see benchmarks.md).
+            // it (measured ~25% on 10k-row scans; see
+            // docs/research/benchmarks/native-backend.md).
             if single_pass && rows.len() == 1 {
                 let Some(SiteRows::Docs(docs)) = materialized.remove(&this_site) else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));

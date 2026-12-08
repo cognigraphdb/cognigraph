@@ -1,4 +1,4 @@
-//! B2 (roadmap-2026-h2.md): end-to-end answer quality. Construction
+//! End-to-end answer quality. Construction
 //! metrics prove the right edges exist; this module measures whether they
 //! carry through retrieval into ANSWERS: build a ranked graph-facts trace
 //! per eval question (the same ranking the graph-augmented route uses,

@@ -42,8 +42,13 @@ const FENCE = new RegExp(`^[${SPACE}]{0,3}(\`{3,}|~{3,})`);
 const FIELD = /(?<![^\n])- (Date|Status|Kind): ([^\n]+)(?![^\n])/g;
 const STATUS = /^(?:Unreleased|Historical|v\p{Nd}+\.\p{Nd}+\.\p{Nd}+)$/u;
 const BODY = new RegExp(`(?<![^\\n])## [^${SPACE}]`);
-const PUBLIC_FOLDERS = ["docs/", "crates/", "ui/", ".claude/skills/", ".agents/skills/"];
 const BUILD_FOLDERS = ["node_modules", "dist", "target"];
+const VENDORED = "vendor/";
+/** Inputs the checker tests read; their broken links are deliberate. */
+const FIXTURES = "scripts/tests/fixtures/";
+/** A repository path to a Markdown page under docs/, as cited in prose or comments. */
+const CITED = /(?<![A-Za-z0-9_.\/-])docs\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]\.md(?![A-Za-z0-9_\/-])/g;
+const CITED_SPAN = /^docs\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]\.md$/;
 
 const stat = (path: string, follow = true) => {
   try {
@@ -57,8 +62,8 @@ const isDir = (path: string) => stat(path)?.isDirectory() === true;
 const exists = (path: string) => stat(path) !== undefined;
 const name = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
-/** Numbered lines outside code fences, with backtick literals removed. */
-export function* activeLines(text: string): Generator<[number, string]> {
+/** Numbered lines outside code fences, as written. */
+function* proseLines(text: string): Generator<[number, string]> {
   let fence: string | undefined;
   for (const [index, line] of splitlines(text).entries()) {
     const marker = line.match(FENCE);
@@ -67,10 +72,41 @@ export function* activeLines(text: string): Generator<[number, string]> {
       if (fence === undefined) fence = value;
       else if (value[0] === fence[0] && value.length >= fence.length) fence = undefined;
     } else if (fence === undefined) {
-      // Backtick literals are source references, not Markdown navigation.
-      yield [index + 1, line.replace(/(`+).*?\1/g, "")];
+      yield [index + 1, line];
     }
   }
+}
+
+/** Numbered lines outside code fences, with backtick literals removed. */
+export function* activeLines(text: string): Generator<[number, string]> {
+  for (const [number, line] of proseLines(text)) {
+    // Backtick literals are source references, not Markdown navigation.
+    yield [number, line.replace(/(`+).*?\1/g, "")];
+  }
+}
+
+/** Backtick spans of a prose line that are exactly a docs/ Markdown path. */
+function citedSpans(line: string): string[] {
+  return [...line.matchAll(/(`+)(.*?)\1/g)]
+    .map((match) => (match[2] as string).trim())
+    .filter((span) => CITED_SPAN.test(span));
+}
+
+/** The comment of a Rust source line: what follows the first `//` outside a string. */
+export function rustComment(line: string): string {
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === "/" && line[i + 1] === "/") {
+      return line.slice(i);
+    }
+  }
+  return "";
 }
 
 export type ChangeRecord = {
@@ -181,7 +217,7 @@ function documents(root: string, includeProduct: boolean): [string[], string[]] 
   for (const file of listed(root)) {
     const path = file ? `${root}/${file}` : root;
     if (!isFile(path) || suffix(path) !== ".md") continue;
-    if (!PUBLIC_FOLDERS.some((folder) => file.startsWith(folder))) continue;
+    if (file.startsWith(VENDORED) || file.startsWith(FIXTURES)) continue;
     if (file.split("/").some((part) => BUILD_FOLDERS.includes(part))) continue;
     paths.push(path);
   }
@@ -280,6 +316,7 @@ export type Report = {
   private_documents: number;
   private_records_checked: boolean;
   local_links_checked: number;
+  cited_paths_checked: number;
   frozen_documents_skipped: number;
   optional_product_links_skipped: number;
   changelog_records: number;
@@ -315,13 +352,25 @@ export function check(
     errors.push("--include-product requires the sibling product docs checkout");
   }
   const cache = new Map<string, Set<string>>();
+  let cited = 0;
+  // A docs/ path cited in public prose or a Rust comment names a page of this
+  // repository; the private records are not public navigation and are skipped.
+  const cite = (where: string, path: string) => {
+    if (path.startsWith(`${PRIVATE}/`)) return;
+    cited++;
+    if (!exists(`${root}/${path}`)) errors.push(`${where}: cites missing ${path}`);
+  };
   let links = 0;
   let optionalLinks = 0;
   const [publicDocs, privateDocs] = documents(root, includeProduct);
+  const publicSet = new Set(publicDocs);
   for (const source of [...publicDocs, ...privateDocs]) {
     if (exempt.has(source)) continue;
     const label = parent === "/" ? source.slice(1) : source.slice(parent.length + 1);
-    for (const [number, line] of activeLines(readText(source))) {
+    const ours = publicSet.has(source) && isRelativeTo(source, root);
+    for (const [number, prose] of proseLines(readText(source))) {
+      if (ours) for (const path of citedSpans(prose)) cite(`${label}:${number}`, path);
+      const line = prose.replace(/(`+).*?\1/g, "");
       for (const match of line.matchAll(LINK)) {
         const raw = match[1] as string;
         let value: string;
@@ -373,11 +422,24 @@ export function check(
       }
     }
   }
+  for (const file of listed(root)) {
+    if (suffix(file) !== ".rs" || file.startsWith(VENDORED)) continue;
+    if (file.split("/").some((part) => BUILD_FOLDERS.includes(part))) continue;
+    const path = `${root}/${file}`;
+    if (!isFile(path)) continue;
+    const label = parent === "/" ? path.slice(1) : path.slice(parent.length + 1);
+    for (const [index, line] of splitlines(readText(path)).entries()) {
+      for (const match of rustComment(line).matchAll(CITED)) {
+        cite(`${label}:${index + 1}`, match[0]);
+      }
+    }
+  }
   return {
     documents: publicDocs.length,
     private_documents: privateDocs.length,
     private_records_checked: privateRecords,
     local_links_checked: links,
+    cited_paths_checked: cited,
     frozen_documents_skipped: exempt.size,
     optional_product_links_skipped: optionalLinks,
     changelog_records: records.length,

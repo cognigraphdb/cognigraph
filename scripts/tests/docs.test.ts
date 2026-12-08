@@ -142,8 +142,11 @@ describe("public documents", () => {
     ]);
   });
 
-  test("documents outside the listed folders, untracked ignored ones and build folders are skipped", () => {
+  test("every tracked document is checked; ignored ones, build folders, test fixtures and the vendored tree are not", () => {
     write("notes/elsewhere.md", "[x](missing.md)\n");
+    write("LICENSING.md", "[x](gone-licence.md)\n");
+    write("vendor/lib/README.md", "[x](missing.md)\n");
+    write("scripts/tests/fixtures/set/page.md", "[x](missing.md) `docs/gone.md`\n");
     write("ui/node_modules/pkg/README.md", "[x](missing.md)\n");
     write("crates/a/target/doc.md", "[x](missing.md)\n");
     write("ui/dist/x.md", "[x](missing.md)\n");
@@ -154,7 +157,39 @@ describe("public documents", () => {
     write("docs/notes.txt", "[x](missing.md)\n");
     expect(errors()).toEqual([
       "code/.claude/skills/s/SKILL.md:1: missing gone.md",
+      "code/LICENSING.md:1: missing gone-licence.md",
       "code/crates/a/README.md:1: missing missing.md",
+      "code/notes/elsewhere.md:1: missing missing.md",
+    ]);
+  });
+
+  test("a docs path cited in backticks must exist", () => {
+    write("docs/reference/b.md", "# B\n");
+    write(
+      "docs/reference/a.md",
+      "See `docs/reference/b.md`, `docs/gone.md` and `docs/private/notes.md`.\n" +
+        "```sh\ncat docs/fenced-gone.md `docs/fenced-gone.md`\n```\n" +
+        "Not a path: `cat docs/reference/b.md | wc`, `docs/`, `ui/x.md`.\n",
+    );
+    expect(errors()).toEqual(["code/docs/reference/a.md:1: cites missing docs/gone.md"]);
+  });
+
+  test("a docs path cited in a Rust comment must exist; strings are not comments", () => {
+    write("docs/reference/b.md", "# B\n");
+    write(
+      "crates/a/src/lib.rs",
+      "//! See docs/reference/b.md.\n" +
+        "// and docs/gone.md, docs/private/x.md\n" +
+        'let s = "docs/string-gone.md";\n' +
+        "/// `docs/also-gone.md`\n" +
+        "fn f() {} // trailing docs/trailing-gone.md\n",
+    );
+    write("crates/a/src/untracked.rs", "// docs/ignored-gone.md\n");
+    write(".gitignore", "/docs/private/\n/crates/a/src/untracked.rs\n");
+    expect(errors()).toEqual([
+      "code/crates/a/src/lib.rs:2: cites missing docs/gone.md",
+      "code/crates/a/src/lib.rs:4: cites missing docs/also-gone.md",
+      "code/crates/a/src/lib.rs:5: cites missing docs/trailing-gone.md",
     ]);
   });
 
@@ -189,6 +224,7 @@ describe("public documents", () => {
       private_documents: 0,
       private_records_checked: false,
       local_links_checked: 2,
+      cited_paths_checked: 0,
       frozen_documents_skipped: 0,
       optional_product_links_skipped: 0,
       changelog_records: 0,
@@ -576,7 +612,7 @@ describe("command line", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString()).toBe(
       '{\n  "documents": 4,\n  "private_documents": 0,\n  "private_records_checked": false,\n' +
-        '  "local_links_checked": 1,\n  "frozen_documents_skipped": 0,\n' +
+        '  "local_links_checked": 1,\n  "cited_paths_checked": 0,\n  "frozen_documents_skipped": 0,\n' +
         '  "optional_product_links_skipped": 0,\n  "changelog_records": 0,\n' +
         '  "errors": [\n    "code/docs/\\u00fc.md:1: missing gone.md"\n  ]\n}\n',
     );

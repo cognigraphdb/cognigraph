@@ -381,7 +381,7 @@ Env handling above ~30%.
 - VECTOR_SEARCH threshold pushdown and depth-1..1 traversal
   min_confidence carry no dedicated bench rows (they reduce candidate
   sets; correctness pinned by dual-engine corpus cases). Semantics
-  boundaries documented in cgql-v1.md: no model_name pushdown (scoping,
+  boundaries documented in the CGQL reference: no model_name pushdown (scoping,
   not filtering), no deep-traversal confidence pushdown (prunes paths
   through weak edges).
 

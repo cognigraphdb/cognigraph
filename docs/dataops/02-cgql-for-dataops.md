@@ -1,7 +1,7 @@
 # 02 — CGQL for DataOps
 
 CGQL is the audit tool for everything the other guides build. The full
-language spec is [../cgql-v1.md](../reference/cgql.md); this page is the working
+language spec is [CGQL reference](../reference/cgql.md); this page is the working
 subset a data operator reaches for, with runnable examples. All queries
 go through:
 

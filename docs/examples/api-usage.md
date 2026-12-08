@@ -442,7 +442,7 @@ curl -X POST http://localhost:3000/api/search/query \
 ### CGQL feature tour
 
 Grouping, aggregates, LET bindings, and 30+ built-ins — see
-`docs/cgql-v1.md` for the full language:
+[`docs/reference/cgql.md`](../reference/cgql.md) for the full language:
 
 ```bash
 curl -X POST http://localhost:3000/api/search/query \

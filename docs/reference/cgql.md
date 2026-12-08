@@ -1,7 +1,7 @@
 # CGQL Specification
 
-(Referenced elsewhere as "cgql-v1" — the filename is stable; the language
-has grown well past its v1 read-only scope and this document tracks it.)
+The language has grown well past its v1 read-only scope; this document
+tracks it.
 
 CogniGraph Query Language (CGQL) is the native query language for CogniGraph:
 an executable, read-write language covering iteration, filtering, LET
@@ -99,7 +99,7 @@ RETURN { vertex: v, edge: e, path: p }
 Only the vertex is required — `FOR v IN …` and `FOR v, e IN …` are both legal.
 Nothing is bound for a variable that is not named, and the engine skips building
 it, which matters most for the path: it carries every vertex and edge along the
-way (see `benchmarks.md`).
+way (see the [native backend benchmarks](../research/benchmarks/native-backend.md)).
 
 Traversal directions:
 
@@ -155,7 +155,8 @@ knowing before reaching for it:
   as fast** for a 1-hop question at that scale, because the edge site is grouped
   once and answered by hash lookup. Prefer the traversal when the outer side is
   bounded, when the depth exceeds 1 — which no single join clause expresses — or
-  for readability. Measured numbers are in `benchmarks.md`.
+  for readability. Measured numbers are in the
+  [native backend benchmarks](../research/benchmarks/native-backend.md).
 
 `EXPLAIN` reports `correlated` on each traversal source, which is the quickest
 way to tell which of the two costs a query has.

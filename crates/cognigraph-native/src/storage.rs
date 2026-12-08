@@ -1,7 +1,7 @@
 //! redb-backed durable storage for the native backend.
 //!
 //! Storage model: memory-primary, redb-durable — see
-//! `docs/native-storage-model.md`. One write transaction per backend
+//! `docs/architecture/native-storage.md`. One write transaction per backend
 //! operation, committed before the in-memory state is mutated.
 
 use std::collections::{BTreeMap, HashMap};
