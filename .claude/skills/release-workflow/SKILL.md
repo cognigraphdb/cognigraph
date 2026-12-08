@@ -74,9 +74,11 @@ Run the repository Rust gates and build release artifacts:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all
-cargo build --release
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all
+cargo clippy --locked --all-targets --features enterprise -- -D warnings
+cargo test --locked --all --features enterprise
+cargo build --locked --release
 bun scripts/check-docs.ts
 bun scripts/check-decision-index.ts
 ```
@@ -139,6 +141,16 @@ or registry packages were actually produced.
 members and dependency order, run `cargo publish --dry-run -p <crate>` for each
 applicable package, then obtain missing publication approval. Publish from the
 verified tagged commit and confirm registry results. A tag is not package publication.
+
+**Gate — Docker images:** Only for requested image publication. Images are
+published only by a manual `workflow_dispatch` run of
+[ci.yml](../../../.github/workflows/ci.yml) on `main` with
+`publish_images: true`; pushes, tags and PRs never publish. Its `publish` job
+needs the `gates` and `docker` jobs of the same run, so it publishes the images
+that run tested. Obtain missing publication approval and confirm the publisher
+credential is current before dispatching. Afterwards record the pushed tags and
+digests and pull each one to check it. A tag, GitHub release or crates.io
+package is not image publication.
 
 ## Recovery
 

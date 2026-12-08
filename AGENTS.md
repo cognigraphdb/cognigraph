@@ -124,7 +124,11 @@ Internal records live in the private records repository, checked out at
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all
+cargo clippy --locked --all-targets --features enterprise -- -D warnings
+cargo test --locked --all --features enterprise
 ```
+
+`task rust` runs the four clippy and test commands (both editions).
 
 - If formatting fails because code needs rewriting, run `cargo fmt --all`, then rerun the validation commands.
 - When changing the governed server modules covered by the size guard, also run
@@ -327,7 +331,7 @@ Project workflow procedures live in `.claude/skills/`:
 - [/rust-release-workflow](.claude/skills/release-workflow/SKILL.md) handles release preparation and must respect its confirmation gates.
 - [/cgql-dev](.claude/skills/cgql-dev/SKILL.md) guides CGQL grammar, validation, planner, executor, and documentation work.
 - [/native-backend-dev](.claude/skills/native-backend-dev/SKILL.md) guides Native storage, traversal, vector search, and query routing work.
-- [/backend-contract](.claude/skills/backend-contract/SKILL.md) checks shared `GraphBackend` semantics across backend implementations.
+- [/backend-contract](.claude/skills/backend-contract/SKILL.md) checks shared `GraphBackend` semantics across Native storage modes, the server's wrappers and the capability test doubles.
 
 The [cognigraph-ui-qa](.agents/skills/cognigraph-ui-qa/SKILL.md) skill lives in
 `.agents/skills/` for Codex discovery. Its

@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.265 - 2026-12-08
+
+- Documentation: the Lua examples and components guide describe Native as the
+  only backend with its storage modes, the components tree matches the source,
+  and the contributor instructions run the locked checks for both editions.
+
 ## v2.7.264 - 2026-12-08
 
 - Operator documents now name the real derivative files next to a database

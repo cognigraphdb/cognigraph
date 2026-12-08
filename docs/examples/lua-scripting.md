@@ -11,12 +11,12 @@ curl -X POST http://localhost:3000/api/lua/execute \
   -d '{"script": "<lua code here>"}'
 ```
 
-## Backend Detection
+## Runtime identity
 
-The `graph.backend` field tells your script which backend is active. The
-`graph.query_language` field reports the active backend language.
-`graph.query()` is available only for parsed CGQL backends and is read-only by
-default. With auth enabled, `documents:write` permits CGQL mutations and every
+`graph.backend` is always `"native"` and `graph.query_language` is always
+`"cgql"`; the storage mode (resident or paged documents, embedded or sidecar
+vectors) does not change what a script sees. `graph.query()` runs parsed CGQL
+and is read-only by default. With auth enabled, `documents:write` permits CGQL mutations and every
 typed direct CRUD, edge, and batch primitive. All query text is parsed CGQL.
 `script-runner` retains the
 read-only scripting surface without an opaque-query side door. With auth
@@ -159,7 +159,7 @@ return { created = #results, edge_ids = results }
 
 ## Graph Traversal
 
-These examples work on **all backends**.
+These examples work in every Native storage mode.
 
 ### Basic traversal
 
@@ -217,7 +217,7 @@ return results
 
 ## Vector Similarity Search
 
-These examples work on **all backends**.
+These examples work in every Native storage mode.
 
 ### Search by embedding vector
 

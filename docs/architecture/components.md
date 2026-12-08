@@ -51,6 +51,10 @@ cognigraph/
 │   │       ├── openai.rs
 │   │       ├── ollama.rs
 │   │       ├── gemini.rs
+│   │       ├── http.rs           # Provider HTTP client and send-failure reporting
+│   │       ├── retry.rs          # Bounded retry for provider calls
+│   │       ├── vectors.rs        # Checks on returned vectors before use
+│   │       ├── provider_error.rs # Upstream text to the log, never to a client
 │   │       └── completion.rs     # Structured OpenAI/Gemini completion providers
 │   ├── cognigraph-construct/     # Semantic Neurons construction plus deterministic UTF-8 preparation
 │   ├── cognigraph-governance/    # Canonical Ed25519 statements/signing/verification primitives
@@ -85,22 +89,31 @@ cognigraph/
 │           ├── hardening.rs      # /metrics + per-address rate limiting
 │           └── routes/
 │               ├── mod.rs
+│               ├── auth.rs       # Session login (JWT)
+│               ├── collections.rs # Collection catalog and explicit creation
 │               ├── documents.rs  # Document CRUD
 │               ├── graph.rs      # Relationship upsert, edges, traversal
 │               ├── search/       # Vector, semantic, hybrid, graph-augmented search
 │               ├── construct/    # Ground/evaluate/propose/review/draft routes
 │               ├── neurons.rs    # Neuron lifecycle and graduation routes
+│               ├── stored_reads.rs # Stored neuron and chunk reads
+│               ├── sideviews.rs  # Side-view generation batches
 │               ├── query.rs      # Read-write CGQL (mutations)
 │               ├── batch.rs      # Atomic backend batches
 │               ├── tenants.rs    # Host-admin tenant lifecycle
-│               ├── admin/      # Snapshot export/import
+│               ├── tenants_community.rs # Tenant routes refused in Community
+│               ├── admin.rs      # Snapshot export/import
 │               ├── users.rs      # User + API token management
 │               ├── cache.rs      # Cache stats and clear endpoints
 │               ├── health.rs     # Health check, database connectivity
-│               ├── jobs/       # Submit/list/status/cancel/retry API
-│               ├── governance/ # Signed key/policy/artifact authority API
-│               ├── promotions/ # Evidence, decision, head, and rollback API
-│               └── lua.rs        # Lua script execution
+│               ├── metrics.rs    # Prometheus counters
+│               ├── jobs.rs       # Submit/list/status/cancel/retry API
+│               ├── governance.rs # Signed key/policy/artifact authority API
+│               ├── promotions.rs # Evidence, decision, head, and rollback API
+│               ├── semantic_repairs.rs # M25 signed repair authority API
+│               ├── materialized_repairs.rs # M26 generation and deployment API
+│               ├── lua.rs        # Lua script execution
+│               └── lua_errors.rs # HTTP meaning of a failed script
 ```
 
 ---
@@ -113,7 +126,11 @@ modules.
 
 ### GraphBackend
 
-The central storage abstraction. Every database backend implements this trait, making the rest of the system database-agnostic.
+The central storage abstraction. Native implements it in every storage mode
+(resident or paged documents, embedded or sidecar vectors, memory-only or
+redb-backed); the server's guarded, routed and tenant-scoped wrappers implement
+it around Native, and test doubles implement it to expose missing capabilities
+and count storage access. Native is the only runtime backend.
 
 ```rust
 #[async_trait]

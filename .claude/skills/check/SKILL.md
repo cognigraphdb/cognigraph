@@ -12,14 +12,16 @@ allowed-tools: Bash
 Run this workflow from the project root:
 
 1. `cargo fmt --all -- --check`
-2. `cargo clippy --all-targets -- -D warnings`
-3. `cargo test --all`
+2. `cargo clippy --locked --all-targets -- -D warnings`
+3. `cargo test --locked --all`
+4. `cargo clippy --locked --all-targets --features enterprise -- -D warnings`
+5. `cargo test --locked --all --features enterprise`
 
 Rules:
 
 - Execute the commands in that order.
-- Stop immediately if `cargo fmt --all -- --check` or `cargo clippy --all-targets -- -D warnings` fails, and report the failing command plus the key error output.
-- If `cargo test --all` fails, report the failing tests and the most relevant error output.
+- Stop immediately if formatting or either clippy command fails, and report the failing command plus the key error output.
+- If either test command fails, report the failing tests and the most relevant error output.
 - Do not change files automatically as part of `/check` unless the user explicitly asks for fixes.
 - Keep the final report concise: one line per command with `PASS` or `FAIL`, then the most important failure details if any.
 - If an earlier failure stops the sequence, label remaining commands `NOT RUN`.
