@@ -33,11 +33,11 @@ import {
   parseArgs,
   rankOf,
   SIDECAR_EMBEDDERS,
+  searchBody,
   selectLabels,
   serverEnv,
   summarize,
   transient,
-  searchBody,
   writeReport,
 } from "../../docs/verification/harnesses/embedding-recall-benchmark";
 import { dumps, floatRepr, PyFloat } from "../lib/pyjson";
