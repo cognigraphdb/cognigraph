@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.255 - 2026-12-08
+
+- The OpenAPI agreement tests now compare the HTTP methods of every route in
+  both editions and cover router fragments merged inside route modules.
+
 ## v2.7.254 - 2026-12-08
 
 - Artifact custody `create` and `restore` remove the partial stage a killed
