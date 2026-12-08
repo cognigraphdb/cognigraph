@@ -151,12 +151,15 @@ score exactly the same.
 
 In hybrid search a chunk row or side view counts for the parent document its
 `document_id` names, so the vector and side-view legs can return one parent
-several times. `parent_hits` says how those hits count: `sum` (the default)
-adds every hit at its own rank, so a document with many matching chunks
-collects several contributions while the text leg gives it at most one;
-`best` counts only the parent's best hit, at that hit's rank in the leg;
-`collapsed` first reduces each leg to its distinct parents and ranks them 1,
-2, 3 and so on. Any other value is refused.
+several times. `parent_hits` says how those hits count: `best` (the
+default) counts only the parent's best hit, at that hit's rank in the leg, so
+every leg gives a document at most one contribution, as the text leg does;
+`sum` adds every hit at its own rank, so a document with many matching chunks
+collects several contributions; `collapsed` first reduces each leg to its
+distinct parents and ranks them 1, 2, 3 and so on. Any other value is
+refused. `best` ranks better when queries and documents share a language;
+when they do not, the text leg matches poorly, and `sum` or a lower
+`bm25_weight` can rank better. Before 2.9.15 the default was `sum`.
 
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and

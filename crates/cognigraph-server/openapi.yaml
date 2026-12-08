@@ -4212,7 +4212,7 @@ paths:
                 include_side_views: { type: boolean, default: false, description: 'Add the side-view vector leg; a missing side-view collection is skipped and reported in side_views' }
                 side_views_collection: { type: string, default: side_views }
                 side_view_weight: { type: number, default: 0.5, minimum: 0 }
-                parent_hits: { type: string, enum: [sum, best, collapsed], default: sum, description: 'How one leg''s several hits for the same parent document count: every hit at its own rank (sum), only the best hit (best), or the leg reduced to its distinct parents first (collapsed)' }
+                parent_hits: { type: string, enum: [sum, best, collapsed], default: best, description: 'How one leg''s several hits for the same parent document count: only the best hit (best, the default), every hit at its own rank (sum), or the leg reduced to its distinct parents first (collapsed)' }
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Fused hits }

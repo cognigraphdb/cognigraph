@@ -102,16 +102,23 @@ fn assert_scores(actual: &[(String, f64)], expected: &[(&str, f64)]) {
 }
 
 #[tokio::test]
-async fn sum_adds_every_chunk_hit_and_is_the_default() {
+async fn sum_adds_every_chunk_hit() {
     let state = state().await;
-    let b = rrf(0) + rrf(1) + rrf(3);
-    let a = rrf(0) + rrf(2);
-    let expected = [("documents/b", b), ("documents/a", a)];
-    assert_scores(&scores(&state, json!({})).await, &expected);
     assert_scores(
         &scores(&state, json!({"parent_hits": "sum"})).await,
-        &expected,
+        &[
+            ("documents/b", rrf(0) + rrf(1) + rrf(3)),
+            ("documents/a", rrf(0) + rrf(2)),
+        ],
     );
+}
+
+#[tokio::test]
+async fn best_is_the_default() {
+    let state = state().await;
+    let best = [("documents/a", rrf(0) + rrf(2)), ("documents/b", rrf(0))];
+    assert_scores(&scores(&state, json!({})).await, &best);
+    assert_scores(&scores(&state, json!({"parent_hits": "best"})).await, &best);
 }
 
 #[tokio::test]
@@ -173,7 +180,7 @@ fn an_unknown_value_is_refused() {
 }
 
 #[test]
-fn the_default_keeps_the_former_cache_key_and_other_values_change_it() {
+fn every_cache_key_names_the_mode_so_entries_cached_under_the_old_default_never_match() {
     let request = |extra: Value| {
         let mut body = json!({"query": "alpha"});
         body.as_object_mut()
@@ -185,12 +192,13 @@ fn the_default_keeps_the_former_cache_key_and_other_values_change_it() {
             .unwrap()
             .params
     };
+    // Keys written before the default changed held no `parent_hits` and
+    // were computed with `sum`; a key without the field must never be made.
     let default = request(json!({}));
-    assert!(!default.contains("parent_hits"), "{default}");
-    assert_eq!(default, request(json!({"parent_hits": "sum"})));
-    assert_ne!(default, request(json!({"parent_hits": "best"})));
-    assert_ne!(
-        request(json!({"parent_hits": "best"})),
-        request(json!({"parent_hits": "collapsed"}))
-    );
+    assert!(default.contains(r#""parent_hits":"best""#), "{default}");
+    assert_eq!(default, request(json!({"parent_hits": "best"})));
+    let sum = request(json!({"parent_hits": "sum"}));
+    assert!(sum.contains(r#""parent_hits":"sum""#), "{sum}");
+    assert_ne!(default, sum);
+    assert_ne!(default, request(json!({"parent_hits": "collapsed"})));
 }
