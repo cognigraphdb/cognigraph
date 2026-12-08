@@ -224,10 +224,14 @@ async fn export_snapshot(
     use axum::response::IntoResponse as _;
 
     require_snapshot_admin(user)?;
+    let filter = crate::snapshot_host_rows::HostRows::read(state.auth.as_deref())
+        .await?
+        .export_filter();
     let backend = state.backend.clone();
-    let chunks =
-        crate::offload::off_runtime(move || async move { backend.export_snapshot_chunks().await })
-            .await?;
+    let chunks = crate::offload::off_runtime(move || async move {
+        backend.export_snapshot_chunks_where(filter).await
+    })
+    .await?;
     let stream = futures_util::stream::unfold(Some(chunks), |chunks| async move {
         let mut chunks = chunks?;
         let (next, chunks) = tokio::task::spawn_blocking(move || (chunks.next(), chunks))
@@ -255,6 +259,9 @@ async fn import_snapshot(
     Json(snapshot): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_snapshot_admin(user)?;
+    crate::snapshot_host_rows::HostRows::read(state.auth.as_deref())
+        .await?
+        .refuse_import(&snapshot)?;
     // Once admitted, the import runs to its end in a task of its own: a
     // client that goes away, or the request deadline, must not stop it
     // between pausing the tenant's jobs and resuming them.
@@ -340,6 +347,9 @@ async fn import_snapshot(
     Json(snapshot): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_snapshot_admin(user)?;
+    crate::snapshot_host_rows::HostRows::read(state.auth.as_deref())
+        .await?
+        .refuse_import(&snapshot)?;
     crate::edition::validate_snapshot(&snapshot)?;
     let result = state.backend.import_snapshot(&snapshot).await;
     if let Some(cache) = &state.cache {
@@ -402,6 +412,10 @@ mod export_tests;
 #[cfg(test)]
 #[path = "admin_import_identity_tests.rs"]
 mod import_identity_tests;
+
+#[cfg(test)]
+#[path = "admin_host_rows_tests.rs"]
+mod host_rows_tests;
 
 #[cfg(test)]
 mod tests {

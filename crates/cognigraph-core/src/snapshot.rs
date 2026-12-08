@@ -4,6 +4,8 @@
 //! and where an imported document's identity comes from.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
@@ -54,6 +56,60 @@ pub fn imported_last(name: &str) -> bool {
 /// them without building the whole snapshot or holding a lock while they
 /// are consumed.
 pub type SnapshotChunks = Box<dyn Iterator<Item = Result<Vec<u8>>> + Send>;
+
+type Keep = dyn Fn(&str, &str, &Value) -> bool + Send + Sync;
+
+/// Which documents of some collections an export leaves out. Documents of
+/// other collections are always kept, and a backend reads only the named
+/// collections' documents to decide; the collections themselves (type and
+/// indexes) are always written.
+#[derive(Clone)]
+pub struct DocumentFilter {
+    collections: BTreeSet<String>,
+    keep: Arc<Keep>,
+}
+
+impl DocumentFilter {
+    /// `keep(collection, key, document)` decides for the documents of
+    /// `collections`.
+    pub fn new(
+        collections: impl IntoIterator<Item = impl Into<String>>,
+        keep: impl Fn(&str, &str, &Value) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            collections: collections.into_iter().map(Into::into).collect(),
+            keep: Arc::new(keep),
+        }
+    }
+
+    /// Whether the documents of `collection` are decided by this filter.
+    pub fn applies_to(&self, collection: &str) -> bool {
+        self.collections.contains(collection)
+    }
+
+    /// Whether the export keeps this document.
+    pub fn keeps(&self, collection: &str, key: &str, document: &Value) -> bool {
+        !self.applies_to(collection) || (self.keep)(collection, key, document)
+    }
+
+    /// Remove from a built snapshot the documents this filter does not keep.
+    pub fn retain(&self, snapshot: &mut Value) {
+        let Some(collections) = snapshot
+            .get_mut("collections")
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        for (name, entry) in collections.iter_mut() {
+            if !self.applies_to(name) {
+                continue;
+            }
+            if let Some(documents) = entry.get_mut("documents").and_then(Value::as_object_mut) {
+                documents.retain(|key, document| self.keeps(name, key, document));
+            }
+        }
+    }
+}
 
 /// The size a chunk is filled to before it is handed out. A chunk is larger
 /// only by the one document that crossed this size.

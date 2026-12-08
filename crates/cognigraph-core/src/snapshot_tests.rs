@@ -105,3 +105,43 @@ fn value_chunks_pass_through_anything_that_is_not_a_snapshot() {
         );
     }
 }
+
+fn host_filter() -> DocumentFilter {
+    DocumentFilter::new(["_users", "_tenants"], |collection, _key, document| {
+        collection == "_users" && document["role"] != "host-admin"
+    })
+}
+
+#[test]
+fn a_document_filter_applies_only_to_its_collections() {
+    let filter = host_filter();
+    assert!(filter.applies_to("_users"));
+    assert!(!filter.applies_to("notes"));
+    assert!(filter.keeps("notes", "a", &json!({"role": "host-admin"})));
+    assert!(filter.keeps("_users", "a", &json!({"role": "admin"})));
+    assert!(!filter.keeps("_users", "h", &json!({"role": "host-admin"})));
+    assert!(!filter.keeps("_tenants", "t", &json!({})));
+}
+
+#[test]
+fn retain_drops_refused_documents_and_keeps_collection_entries() {
+    let mut snapshot = json!({"collections": {
+        "_users": {"type": "document", "indexes": [{"fields": ["username"]}], "documents": {
+            "a": {"_key": "a", "role": "admin"},
+            "h": {"_key": "h", "role": "host-admin"},
+        }},
+        "_tenants": {"type": "document", "documents": {"t": {"_key": "t"}}},
+        "notes": {"type": "document", "documents": {"n": {"role": "host-admin"}}},
+    }});
+    host_filter().retain(&mut snapshot);
+    assert_eq!(
+        snapshot,
+        json!({"collections": {
+            "_users": {"type": "document", "indexes": [{"fields": ["username"]}], "documents": {
+                "a": {"_key": "a", "role": "admin"},
+            }},
+            "_tenants": {"type": "document", "documents": {}},
+            "notes": {"type": "document", "documents": {"n": {"role": "host-admin"}}},
+        }})
+    );
+}

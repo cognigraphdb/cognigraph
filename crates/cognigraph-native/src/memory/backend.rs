@@ -199,7 +199,14 @@ impl GraphBackend for NativeBackend {
     }
 
     async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
-        self.export_chunks()
+        self.export_chunks(None)
+    }
+
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.export_chunks(Some(filter))
     }
 
     async fn import_snapshot(&self, data: &Value) -> Result<()> {

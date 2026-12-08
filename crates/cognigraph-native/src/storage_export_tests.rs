@@ -41,7 +41,7 @@ fn documents_without_a_type_row_are_a_document_collection_in_name_order() {
         ])
         .unwrap();
     let mut text = Vec::new();
-    for chunk in store.export_chunks().unwrap() {
+    for chunk in store.export_chunks(None).unwrap() {
         text.extend_from_slice(&chunk.unwrap());
     }
     let snapshot: Value = serde_json::from_slice(&text).unwrap();

@@ -408,7 +408,7 @@ impl NativeBackend {
     pub async fn export_json(&self) -> Result<Value> {
         if self.store.is_some() {
             let mut text = Vec::new();
-            for chunk in self.export_chunks()? {
+            for chunk in self.export_chunks(None)? {
                 text.extend_from_slice(&chunk?);
             }
             return serde_json::from_slice(&text).map_err(|e| {
@@ -442,13 +442,18 @@ impl NativeBackend {
     /// state lock and copying stored document text as it is; in-memory, the
     /// snapshot is built under the state lock and written out one document
     /// at a time.
-    pub fn export_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+    pub fn export_chunks(
+        &self,
+        filter: Option<cognigraph_core::snapshot::DocumentFilter>,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
         if let Some(store) = &self.store {
-            return Ok(Box::new(store.export_chunks()?));
+            return Ok(Box::new(store.export_chunks(filter)?));
         }
-        Ok(cognigraph_core::snapshot::value_chunks(
-            self.memory_snapshot()?,
-        ))
+        let mut snapshot = self.memory_snapshot()?;
+        if let Some(filter) = filter {
+            filter.retain(&mut snapshot);
+        }
+        Ok(cognigraph_core::snapshot::value_chunks(snapshot))
     }
 
     /// One snapshot collection; `indexes` is present only when declared.
