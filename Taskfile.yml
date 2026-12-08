@@ -60,13 +60,17 @@ tasks:
   client:
     desc: TypeScript client checks, then its live tests against a fresh Community server
     dir: clients/typescript
+    vars:
+      # Where cargo builds, so a CARGO_TARGET_DIR shared between worktrees works.
+      TARGET_DIR:
+        sh: cargo metadata --format-version 1 --no-deps | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).target_directory)'
     cmds:
       - bun install --frozen-lockfile
       - bun run check
       - bun test test/unit
       - bun run build
       - cd "{{.ROOT_DIR}}" && cargo build --locked --release --no-default-features -p cognigraph-server
-      - CG_CLIENT_SERVER_BIN="{{.ROOT_DIR}}/target/release/cognigraph-server" bun test test/live
+      - CG_CLIENT_SERVER_BIN="{{.TARGET_DIR}}/release/cognigraph-server" bun test test/live
 
   scripts:
     desc: Tests and type checks for the repository tooling in scripts/

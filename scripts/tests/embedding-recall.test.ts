@@ -24,13 +24,16 @@ import {
   drugKey,
   EMBEDDER_SETTINGS,
   EMBEDDERS,
+  embeddingEndpoint,
   fakeEmbedding,
   fold,
+  HOSTED_ENDPOINTS,
   leaks,
   metrics,
   nameTokens,
   pairedDelta,
   parseArgs,
+  providerBatchFor,
   rankOf,
   SIDECAR_EMBEDDERS,
   searchBody,
@@ -477,15 +480,31 @@ describe("api", () => {
 });
 
 describe("embedders", () => {
-  test("gemini-2-hints is gemini-2 with query and document hints on; no other embedder sets them", () => {
+  test("each -hints embedder is its base embedder with input hints on; no other embedder sets them", () => {
     expect(EMBEDDERS["gemini-2-hints"]).toEqual(EMBEDDERS["gemini-2"]);
+    expect(EMBEDDERS["qwen3-8b-sidecar-hints"]).toEqual(EMBEDDERS["qwen3-8b-sidecar"]);
     expect(EMBEDDER_SETTINGS).toEqual({
       "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+      "qwen3-8b-sidecar-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
     });
   });
 
-  test("the Granite R2 embedders reach a sidecar through the OpenAI-compatible provider", () => {
-    expect([...SIDECAR_EMBEDDERS].sort()).toEqual(["granite-r2-311m", "granite-r2-97m"]);
+  test("the Qwen3 sidecar entries use the Hugging Face name, which the server recognises as Qwen3", () => {
+    expect(EMBEDDERS["qwen3-8b-sidecar"]).toEqual(["openai", "Qwen/Qwen3-Embedding-8B"]);
+    expect((EMBEDDERS["qwen3-8b-sidecar"] as string[])[1]?.toLowerCase()).toContain(
+      "qwen3-embedding",
+    );
+  });
+
+  test("the Granite R2 and Qwen3 sidecar embedders reach a sidecar through the OpenAI-compatible provider", () => {
+    expect([...SIDECAR_EMBEDDERS].sort()).toEqual([
+      "bge-m3-sidecar",
+      "granite-r2-311m",
+      "granite-r2-97m",
+      "qwen3-8b-sidecar",
+      "qwen3-8b-sidecar-hints",
+    ]);
+    expect(EMBEDDERS["bge-m3-sidecar"]).toEqual(["openai", "BAAI/bge-m3"]);
     expect(EMBEDDERS["granite-r2-311m"]).toEqual([
       "openai",
       "ibm-granite/granite-embedding-311m-multilingual-r2",
@@ -494,6 +513,57 @@ describe("embedders", () => {
       "openai",
       "ibm-granite/granite-embedding-97m-multilingual-r2",
     ]);
+  });
+});
+
+describe("embedding endpoints", () => {
+  const env = { DASHSCOPE_API_URL: "https://compat.example/v1", DASHSCOPE_API_KEY: "k-1" };
+
+  test("DashScope v4 and v3 use the OpenAI-compatible provider at the endpoint named in the environment", () => {
+    expect(EMBEDDERS["dashscope-v4"]).toEqual(["openai", "text-embedding-v4"]);
+    expect(EMBEDDERS["dashscope-v3"]).toEqual(["openai", "text-embedding-v3"]);
+    expect(HOSTED_ENDPOINTS).toEqual({
+      "dashscope-v4": { prefix: "DASHSCOPE_API", batch: 10 },
+      "dashscope-v3": { prefix: "DASHSCOPE_API", batch: 10 },
+    });
+    expect(embeddingEndpoint("dashscope-v4", env, "http://sidecar/v1")).toEqual({
+      COGNIGRAPH_EMBEDDING_BASE_URL: "https://compat.example/v1",
+      COGNIGRAPH_EMBEDDING_API_KEY: "k-1",
+    });
+  });
+
+  test("a sidecar embedder gets the sidecar URL and no key; a provider embedder gets nothing", () => {
+    expect(embeddingEndpoint("granite-r2-311m", env, "http://sidecar/v1")).toEqual({
+      COGNIGRAPH_EMBEDDING_BASE_URL: "http://sidecar/v1",
+    });
+    expect(embeddingEndpoint("openai-small", env, "http://sidecar/v1")).toEqual({});
+    expect(embeddingEndpoint("qwen3-8b", env, "http://sidecar/v1")).toEqual({});
+  });
+
+  test("a hosted endpoint without both settings is refused without naming the key", () => {
+    expect(() => embeddingEndpoint("dashscope-v3", { DASHSCOPE_API_KEY: "k-secret" }, "s")).toThrow(
+      "DASHSCOPE_API_URL and DASHSCOPE_API_KEY must both be set",
+    );
+    expect(() =>
+      embeddingEndpoint(
+        "dashscope-v3",
+        { DASHSCOPE_API_URL: "https://x/v1", DASHSCOPE_API_KEY: "" },
+        "s",
+      ),
+    ).toThrow("must both be set");
+    try {
+      embeddingEndpoint("dashscope-v3", { DASHSCOPE_API_KEY: "k-secret" }, "s");
+    } catch (error) {
+      expect((error as Error).message).not.toContain("k-secret");
+    }
+  });
+
+  test("provider batches: Ollama 8, a hosted endpoint its own limit, everything else 32", () => {
+    expect(providerBatchFor("qwen3-8b")).toBe(8);
+    expect(providerBatchFor("dashscope-v4")).toBe(10);
+    expect(providerBatchFor("dashscope-v3")).toBe(10);
+    expect(providerBatchFor("openai-small")).toBe(32);
+    expect(providerBatchFor("qwen3-8b-sidecar")).toBe(32);
   });
 });
 

@@ -56,6 +56,9 @@ pub struct Config {
     /// Whether the embedding provider marks queries and documents the way its
     /// model expects (`COGNIGRAPH_EMBEDDING_INPUT_HINTS`, off by default).
     pub embedding_input_hints: bool,
+    /// The vector size requested from the embedding model
+    /// (`COGNIGRAPH_EMBEDDING_DIMENSIONS`); unset, the model's own size.
+    pub embedding_dimensions: Option<usize>,
     /// Failed sign-ins of one account from one address before the next is
     /// refused for a while; 0 switches the throttle off.
     pub login_failure_limit: usize,
@@ -259,6 +262,7 @@ impl Config {
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
             embedding_timeout_secs: embedding_timeout_secs(&mut s),
             embedding_input_hints: s.flag("COGNIGRAPH_EMBEDDING_INPUT_HINTS", false),
+            embedding_dimensions: s.optional_whole("COGNIGRAPH_EMBEDDING_DIMENSIONS", 1),
             login_failure_limit: s.whole(
                 "COGNIGRAPH_LOGIN_FAILURE_LIMIT",
                 crate::login_throttle::PER_ACCOUNT_AND_SOURCE,
@@ -376,6 +380,17 @@ impl Config {
         ) {
             Ok(endpoint) => config.openai_embedding = endpoint,
             Err(error) => s.reject(&error.name, error.problem),
+        }
+        // Ollama's embedding API takes no output size; the other providers
+        // send it, and an unconfigured provider checks it like its other settings.
+        if config.embedding_dimensions.is_some()
+            && config.embedding_provider == EmbeddingProvider::Ollama
+        {
+            s.reject(
+                "COGNIGRAPH_EMBEDDING_DIMENSIONS",
+                "cannot be honoured by the ollama embedding provider; use openai \
+                 (including an OpenAI-compatible endpoint) or gemini",
+            );
         }
         match crate::cors::parse(s.text(crate::cors::SETTING).as_deref()) {
             Ok(origins) => config.cors_allowed_origins = origins,
@@ -662,6 +677,10 @@ mod input_hints_tests;
 #[cfg(test)]
 #[path = "config_embedding_endpoint_tests.rs"]
 mod embedding_endpoint_tests;
+
+#[cfg(test)]
+#[path = "config_embedding_dimensions_tests.rs"]
+mod embedding_dimensions_tests;
 
 #[cfg(test)]
 #[path = "config_cors_tests.rs"]

@@ -3,6 +3,40 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.21 - 2026-12-08
+
+- Dependencies: `schannel` 0.1.31, the Windows TLS crate, which is not
+  compiled into the Linux or macOS builds.
+- The pre-push gate no longer passes git's repository variables to the
+  suites it runs. A push from a linked worktree could otherwise let the
+  tooling tests write commits and settings into the real repository.
+- `task client` runs its live tests against the server where cargo built it,
+  including under `CARGO_TARGET_DIR`.
+
+## v2.9.20 - 2026-12-08
+
+- `COGNIGRAPH_EMBEDDING_DIMENSIONS` asks the embedding model for vectors of
+  that size, for stored texts and search queries alike, with the `openai`
+  provider (including OpenAI-compatible endpoints) and `gemini`. Smaller
+  vectors use less memory; re-embed what the provider stored after changing
+  it. A response of another size is refused, and the `ollama` provider
+  with the setting stops the start.
+
+## v2.9.19 - 2026-12-08
+
+- The embedding recall harness has entries for Qwen3-Embedding 8B and BGE-M3
+  served by a local OpenAI-compatible sidecar (Qwen3 with and without input
+  hints) and for DashScope `text-embedding-v4` and `text-embedding-v3`
+  through their OpenAI-compatible endpoint, read from `DASHSCOPE_API_URL`
+  and `DASHSCOPE_API_KEY`.
+
+## v2.9.18 - 2026-12-08
+
+- A verification harness checks Enterprise side views against a local
+  OpenAI-compatible embedding sidecar: side-view generation, hybrid search
+  and directed construction, with the completion provider on its own
+  endpoint and no credentials sent to the sidecar.
+
 ## v2.9.17 - 2026-12-08
 
 - Signed promotion governance (Enterprise): a rejection is now final for its
