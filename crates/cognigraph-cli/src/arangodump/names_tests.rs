@@ -30,30 +30,16 @@ fn reserved_words_match_the_cgql_validator() {
 }
 
 #[test]
-fn server_owned_names_match_the_managed_and_generated_lists() {
-    let source = include_str!("../../../cognigraph-server/src/system_collections.rs");
-    let mut expected = BTreeSet::new();
-    for list in ["const MANAGED_COLLECTIONS", "const GENERATED_COLLECTIONS"] {
-        let block = source
-            .split(list)
-            .nth(1)
-            .unwrap()
-            .split("];")
-            .next()
-            .unwrap();
-        expected.extend(quoted(block));
-        for constant in ["SIDE_VIEWS_COLLECTION", "REFUSALS_COLLECTION"] {
-            if block.contains(constant) {
-                let definition = source
-                    .split(&format!("const {constant}: &str = "))
-                    .nth(1)
-                    .unwrap();
-                expected.extend(quoted(definition.split(';').next().unwrap()));
-            }
-        }
+fn every_managed_and_generated_collection_is_owned_by_the_server() {
+    use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
+    for name in MANAGED_COLLECTIONS.iter().chain(&GENERATED_COLLECTIONS) {
+        assert_eq!(
+            check(name).map(|p| p.code),
+            Some("reserved_collection_name"),
+            "{name}"
+        );
     }
-    let ours: BTreeSet<String> = SERVER_OWNED.iter().map(|w| w.to_string()).collect();
-    assert_eq!(ours, expected);
+    assert_eq!(MANAGED_COLLECTIONS.len() + GENERATED_COLLECTIONS.len(), 11);
 }
 
 #[test]

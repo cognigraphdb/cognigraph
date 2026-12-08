@@ -22,7 +22,7 @@ use crate::artifact_consumption::{
     M23_PREPARATION_RECEIPT_SCHEMA_VERSION, ORACLE_ARTIFACT_FORMAT, ORACLE_ENTRYPOINT,
     PreparedChunkArtifact, PreparedChunkCorpusArtifact, PromotionOracleArtifact,
     RawDocumentArtifact, RawDocumentSetArtifact, ReproducibleEvaluationGraphArtifact,
-    ResolvedConstructionConfig, VerifiedGraphFact, current_executable_digest,
+    ResolvedConstructionConfig, VerifiedGraphFact,
 };
 use crate::governance::{
     ApprovePolicyRevisionRequest, CreatePolicyRevisionRequest, GOVERNANCE_KEYS_COLLECTION,
@@ -127,6 +127,9 @@ use attestation_fixtures::*;
 mod cas_fixtures;
 use cas_fixtures::*;
 
+mod executable_fixtures;
+use executable_fixtures::*;
+
 mod consumption_fixtures;
 use consumption_fixtures::*;
 
@@ -136,8 +139,14 @@ use derivation_fixtures::*;
 mod derivation_variant;
 use derivation_variant::*;
 
+mod derivation_oracle;
+use derivation_oracle::*;
+
 mod materialization_fixtures;
 use materialization_fixtures::*;
+
+mod generation_rebuild;
+use generation_rebuild::*;
 
 mod stored_attestation;
 use stored_attestation::*;
@@ -150,6 +159,11 @@ mod artifact_lifecycle;
 
 mod raw_document_lifecycle;
 
+mod line_aware_lifecycle;
+
+mod negation_forms_lifecycle;
+mod word_bounded_lifecycle;
+
 mod derivation_lifecycle;
 
 mod consumption_lifecycle;
@@ -158,6 +172,8 @@ mod legacy_materialization;
 
 mod raw_materialization;
 
+mod chain_read_cost;
+mod import_in_parts;
 mod materialization_lifecycle;
 
 mod repair_lifecycle;
@@ -166,9 +182,33 @@ mod governed_lifecycle;
 
 mod durable_lifecycle;
 
+mod mutation_latch;
+
 mod idempotency_fixtures;
 use idempotency_fixtures::*;
 
 mod idempotency_namespace;
 
 mod legacy_import;
+
+mod creation_passes;
+mod evaluation_export;
+mod evaluation_memory_profile;
+mod evaluation_off_runtime;
+mod evidence_read_time;
+mod non_canonical_artifacts;
+mod oracle_binding;
+mod verified_reads;
+
+mod clock_ordering;
+mod construction_identity;
+mod executable_upgrade;
+mod governed_read_costs;
+mod head_projection;
+mod historical_key_use;
+mod idempotency_scan;
+mod key_rotation;
+mod poisoned_locks;
+mod read_cost;
+mod repair_clock;
+mod unreadable_records;

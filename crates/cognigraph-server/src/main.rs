@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod alloc_probe;
 #[cfg(feature = "enterprise")]
 mod artifact_attestations;
 #[cfg(feature = "enterprise")]
@@ -14,6 +16,7 @@ mod community_tests;
 mod config;
 mod container_init;
 mod dotenv_file;
+mod edge;
 mod edition;
 mod error;
 #[cfg(feature = "enterprise")]
@@ -23,21 +26,28 @@ mod governance_tests;
 mod hardening;
 #[cfg(feature = "enterprise")]
 mod jobs;
+mod login_throttle;
 #[cfg(feature = "enterprise")]
 mod materialized_repairs;
 #[cfg(feature = "enterprise")]
 mod neuron_lifecycle;
+mod offload;
 #[cfg(test)]
 mod openapi_drift;
+mod panic_boundary;
 #[cfg(feature = "enterprise")]
 mod promotions;
+mod provider_failure;
+mod recent_errors;
 #[cfg(feature = "enterprise")]
 mod refusals;
 mod routes;
 #[cfg(feature = "enterprise")]
 mod semantic_repairs;
+mod serve;
 #[cfg(feature = "enterprise")]
 mod side_views;
+mod snapshot_host_rows;
 mod spa;
 mod state;
 mod system_collections;
@@ -46,10 +56,12 @@ mod tenancy;
 #[cfg(not(feature = "enterprise"))]
 #[path = "tenancy/community.rs"]
 mod tenancy;
+#[cfg(all(test, feature = "enterprise"))]
+mod test_counting;
+#[cfg(test)]
+mod test_faults;
 
 use axum::Router;
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 use cognigraph_cache::InMemoryCache;
@@ -60,9 +72,43 @@ use crate::config::Config;
 use crate::state::AppState;
 
 // Static (musl) builds only: see the allocator note in Cargo.toml.
-#[cfg(target_env = "musl")]
+#[cfg(all(target_env = "musl", not(test)))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+// Tests count heap bytes, so a profiling test can read them per stage.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: alloc_probe::Counting = alloc_probe::Counting;
+
+/// Report what a bootstrap did with its configured password. A changed
+/// variable is never applied silently.
+/// Log what a bootstrap did. A bootstrap name held by an account of
+/// another role stops the start as a configuration error naming it.
+fn log_bootstrap(
+    username: &str,
+    variable: &str,
+    outcome: cognigraph_core::Result<cognigraph_auth::BootstrapOutcome>,
+) {
+    use cognigraph_auth::BootstrapOutcome;
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(cognigraph_core::CogniGraphError::DocumentConflict(conflict)) => {
+            config::refuse(&conflict)
+        }
+        Err(error) => panic!("Failed to bootstrap the `{username}` user: {error}"),
+    };
+    match outcome {
+        BootstrapOutcome::Created => {
+            tracing::info!("bootstrap: created `{username}` with the password from {variable}")
+        }
+        BootstrapOutcome::Unchanged => {}
+        BootstrapOutcome::Applied => tracing::warn!(
+            "bootstrap: {variable} differs from the stored password of `{username}`; \
+             applied it and revoked the account's sessions"
+        ),
+    }
+}
 
 fn main() {
     // Root start-up in the container must finish while the process is still
@@ -77,10 +123,9 @@ fn main() {
 
 async fn serve() {
     // Load .env if present, before reading config. A file that exists but
-    // cannot be read or parsed is refused (see `dotenv_file`).
-    if let Err(problem) = dotenv_file::load() {
-        config::refuse(&problem);
-    }
+    // cannot be read or parsed, or that another user could have written,
+    // is refused (see `dotenv_file`). Its path is logged once logging runs.
+    let dotenv = dotenv_file::load().unwrap_or_else(|problem| config::refuse(&problem));
 
     let config = Config::from_env().unwrap_or_else(|error| config::refuse(&error.to_string()));
     // Read before `config` is taken apart below.
@@ -119,6 +164,9 @@ async fn serve() {
     } else {
         subscriber.init();
     }
+    if let Some(path) = &dotenv {
+        tracing::info!(path = %path.display(), "loaded settings from .env");
+    }
 
     // Multi-tenant mode: one store per
     // tenant under COGNIGRAPH_DATA_DIR, control store separate, and the
@@ -132,28 +180,46 @@ async fn serve() {
             std::fs::create_dir_all(&dir).expect("Failed to create COGNIGRAPH_DATA_DIR");
             let mode = config.vector_mode;
             let storage = config.storage_mode;
-            let cache_bytes = config.cache_bytes;
+            let share = config.tenant_store_share();
             let factory_dir = dir.clone();
             let cache_config = config
                 .query_cache
                 .enabled
-                .then(|| config.query_cache.clone());
-            tracing::info!(dir = %dir.display(), "Multi-tenant mode: per-tenant stores");
+                .then(|| cognigraph_cache::CacheConfig {
+                    max_entries: share.query_cache_entries,
+                    max_bytes: share.query_cache_bytes,
+                    ..config.query_cache.clone()
+                });
+            let limits = tenancy::PoolLimits {
+                max_open: config.max_open_tenant_stores,
+                idle: (config.tenant_store_idle_secs > 0)
+                    .then(|| std::time::Duration::from_secs(config.tenant_store_idle_secs)),
+            };
+            tracing::info!(
+                dir = %dir.display(),
+                max_open = limits.max_open,
+                idle_secs = config.tenant_store_idle_secs,
+                document_cache_bytes = share.document_cache_bytes,
+                page_cache_bytes = share.page_cache_bytes,
+                "Multi-tenant mode: per-tenant stores, each with its share of the cache budgets"
+            );
             std::sync::Arc::new(
                 tenancy::TenantRegistry::new(
                     Box::new(move |tenant| {
                         let file = tenancy::safe_tenant_file(tenant)?;
                         let path = factory_dir.join(file);
-                        let backend = cognigraph_native::NativeBackend::open_with_modes(
+                        let backend = cognigraph_native::NativeBackend::open_with_budget(
                             path.to_string_lossy().as_ref(),
                             mode,
                             storage,
-                            cache_bytes,
+                            share.document_cache_bytes,
+                            share.page_cache_bytes,
                         )?;
                         Ok(std::sync::Arc::new(backend) as std::sync::Arc<dyn GraphBackend>)
                     }),
                     cache_config,
                 )
+                .with_limits(limits)
                 .with_data_dir(dir),
             )
         });
@@ -181,8 +247,14 @@ async fn serve() {
                 let mode = config.vector_mode;
                 let storage = config.storage_mode;
                 tracing::info!(path, vector_mode = ?mode, storage_mode = ?storage, "Opening native backend with persistent storage");
-                NativeBackend::open_with_modes(path, mode, storage, config.cache_bytes)
-                    .unwrap_or_else(|e| panic!("Failed to open native storage at {path}: {e}"))
+                NativeBackend::open_with_budget(
+                    path,
+                    mode,
+                    storage,
+                    config.cache_bytes,
+                    config.page_cache_bytes,
+                )
+                .unwrap_or_else(|e| panic!("Failed to open native storage at {path}: {e}"))
             }
             None => {
                 tracing::info!("Opening native in-memory backend");
@@ -237,6 +309,7 @@ async fn serve() {
     }
 
     // Configure embedding provider
+    let embedding_timeout = std::time::Duration::from_secs(config.embedding_timeout_secs);
     match config.embedding_provider {
         config::EmbeddingProvider::OpenAi => {
             let api_key = config
@@ -247,6 +320,7 @@ async fn serve() {
                 config.openai_base_url,
                 config.embedding_model,
             )
+            .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create OpenAI embedding provider");
             tracing::info!("Embedding provider: OpenAI");
             state = state.with_embedder(provider);
@@ -256,6 +330,7 @@ async fn serve() {
                 config.ollama_base_url,
                 config.embedding_model,
             )
+            .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create Ollama embedding provider");
             tracing::info!("Embedding provider: Ollama");
             state = state.with_embedder(provider);
@@ -270,6 +345,7 @@ async fn serve() {
                 config.embedding_model,
                 None,
             )
+            .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create Gemini embedding provider");
             tracing::info!("Embedding provider: Gemini");
             state = state.with_embedder(provider);
@@ -328,6 +404,9 @@ async fn serve() {
 
     state.lua_instruction_limit = config.lua_instruction_limit;
     state.token_ttl_secs = config.token_ttl_secs;
+    state.login_throttle = std::sync::Arc::new(crate::login_throttle::LoginThrottle::new(
+        config.login_failure_limit,
+    ));
     #[cfg(feature = "enterprise")]
     {
         state.governance_root_public_key = config.governance_root_public_key.clone();
@@ -345,6 +424,12 @@ async fn serve() {
             );
         }
         state.jobs.set_batch_size(config.job_ingest_batch_size);
+        state.jobs.set_model_batch_size(config.job_model_batch_size);
+        state
+            .jobs
+            .set_tenant_drain_timeout(std::time::Duration::from_secs(
+                config.tenant_drain_timeout_secs,
+            ));
         state.jobs.configure_governance(
             config.job_max_active_total,
             config.job_max_active_per_tenant,
@@ -374,14 +459,16 @@ async fn serve() {
             .await
             .expect("Failed to initialize auth collections");
         if let Some(password) = &config.admin_password {
-            auth.bootstrap_admin(password)
-                .await
-                .expect("Failed to bootstrap admin user");
+            let outcome = auth
+                .bootstrap_admin(password, "COGNIGRAPH_ADMIN_PASSWORD")
+                .await;
+            log_bootstrap("admin", "COGNIGRAPH_ADMIN_PASSWORD", outcome);
         }
         if let Some(password) = &config.host_admin_password {
-            auth.bootstrap_host_admin(password)
-                .await
-                .expect("Failed to bootstrap host-admin user");
+            let outcome = auth
+                .bootstrap_host_admin(password, "COGNIGRAPH_HOST_ADMIN_PASSWORD")
+                .await;
+            log_bootstrap("host-admin", "COGNIGRAPH_HOST_ADMIN_PASSWORD", outcome);
         }
         tracing::info!("Auth enabled (bearer tokens + RBAC)");
         state = state.with_auth(auth);
@@ -409,6 +496,7 @@ async fn serve() {
             backend = %cache_config.backend,
             ttl_secs = cache_config.ttl_secs,
             max_entries = cache_config.max_entries,
+            max_bytes = cache_config.max_bytes,
             similarity_floor = cache_config.similarity_floor,
             strong_threshold = cache_config.strong_threshold,
             "Query cache enabled"
@@ -434,79 +522,56 @@ async fn serve() {
     // before its terminal checkpoint and are returned to queued here.
     #[cfg(feature = "enterprise")]
     {
-        let mut recovery_targets = Vec::new();
-        if let Some(auth) = &state.auth {
-            match auth.list_tenants().await {
-                Ok(tenants) => {
-                    let mut saw_default = false;
-                    for tenant in tenants {
-                        if tenant.name == cognigraph_auth::DEFAULT_TENANT {
-                            saw_default = true;
+        // A tenant deletion that a previous process began but did not finish
+        // is completed before recovery, so its store is never reopened as a
+        // live tenant. One that still fails stays suspended and marked.
+        if state.tenant_registry.is_some() {
+            match tenancy::complete_interrupted_deletions(&state).await {
+                Ok(outcomes) => {
+                    for (tenant, outcome) in outcomes {
+                        match outcome {
+                            Ok(quarantined) => tracing::info!(
+                                tenant = %tenant,
+                                quarantined = ?quarantined,
+                                "finished an interrupted tenant deletion"
+                            ),
+                            Err(error) => tracing::error!(
+                                tenant = %tenant,
+                                error = %error,
+                                "could not finish an interrupted tenant deletion; the tenant stays suspended until DELETE /api/tenants/{{name}} succeeds"
+                            ),
                         }
-                        let paused = tenant.status == cognigraph_auth::TenantStatus::Suspended;
-                        let incarnation = if tenant.name == cognigraph_auth::DEFAULT_TENANT {
-                            cognigraph_auth::DEFAULT_TENANT.to_string()
-                        } else if tenant.incarnation.is_empty() {
-                            format!("legacy:{}", tenant.created_at)
-                        } else {
-                            tenant.incarnation
-                        };
-                        recovery_targets.push((tenant.name, incarnation, paused));
-                    }
-                    if !saw_default {
-                        recovery_targets.push((
-                            cognigraph_auth::DEFAULT_TENANT.to_string(),
-                            cognigraph_auth::DEFAULT_TENANT.to_string(),
-                            false,
-                        ));
                     }
                 }
                 Err(error) => {
-                    panic!("failed to enumerate tenants for durable job recovery: {error}")
+                    panic!("failed to enumerate tenants for interrupted deletions: {error}")
                 }
             }
-        } else {
-            recovery_targets.push((
-                cognigraph_auth::DEFAULT_TENANT.to_string(),
-                cognigraph_auth::DEFAULT_TENANT.to_string(),
-                false,
-            ));
         }
-        for (tenant, incarnation, paused) in recovery_targets {
-            if paused {
-                // Suspended work still consumes global admission capacity. Fence
-                // it before rebuilding the authoritative active set so a later
-                // activation cannot create an admission window.
-                state.jobs.pause_tenant(&tenant).await;
-            }
-            match state
-                .jobs
-                .recover_tenant(state.clone(), tenant.clone(), incarnation.clone())
-                .await
-            {
-                Ok(count) if count > 0 => {
-                    tracing::info!(tenant, count, paused, "recovered durable jobs")
+        // Only tenants marked as holding recoverable work are opened here;
+        // the rest are recovered on their first admitted request.
+        match tenancy::recover_at_startup(&state).await {
+            Ok(recovered) => tracing::info!(
+                recovered = recovered.len(),
+                deferred = state.tenant_recovery.deferred().len(),
+                fenced = ?state.tenant_recovery.failed(),
+                "tenant recovery at startup"
+            ),
+            Err(error) => panic!("{error}"),
+        }
+        if let Some(registry) = state.tenant_registry.clone()
+            && let Some(every) = registry.sweep_interval()
+        {
+            tokio::spawn(async move {
+                let mut ticks = tokio::time::interval(every);
+                loop {
+                    ticks.tick().await;
+                    let closed = registry.evict_idle();
+                    if !closed.is_empty() {
+                        tracing::debug!(?closed, "closed idle tenant stores");
+                    }
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    panic!("durable job recovery failed for tenant `{tenant}`: {error}")
-                }
-            }
-            match tenancy::CURRENT_TENANT
-                .scope(
-                    tenant.clone(),
-                    state.promotions.recover_tenant(&tenant, &incarnation),
-                )
-                .await
-            {
-                Ok(count) if count > 0 => {
-                    tracing::info!(tenant, count, "repaired derived promotion heads")
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    panic!("promotion recovery failed for tenant `{tenant}`: {error}")
-                }
-            }
+            });
         }
     }
 
@@ -594,17 +659,7 @@ async fn serve() {
                 "/neurons",
                 routes::neurons::router().route_layer(guard(Scope::GraphRead, Scope::GraphWrite)),
             )
-            .nest(
-                "/construct",
-                routes::construct::router()
-                    .route_layer(guard(Scope::GraphRead, Scope::GraphWrite))
-                    // evaluate is a POST (spec in the body) but read-only in
-                    // effect — viewers may measure.
-                    .merge(
-                        routes::construct::eval_router()
-                            .route_layer(guard(Scope::GraphRead, Scope::GraphRead)),
-                    ),
-            )
+            .nest("/construct", routes::construct::guarded_router(&state))
             .nest(
                 "/sideviews",
                 routes::sideviews::router().route_layer(guard(Scope::GraphRead, Scope::GraphWrite)),
@@ -634,36 +689,7 @@ async fn serve() {
         }),
     );
     let metrics = std::sync::Arc::new(hardening::Metrics::new());
-    let metrics_route = metrics.clone();
-    #[cfg(feature = "enterprise")]
-    let job_metrics_route = state.jobs.clone();
-    #[cfg(feature = "enterprise")]
-    let promotion_metrics_route = state.promotions.clone();
-    app = app.route(
-        "/metrics",
-        axum::routing::get(move || {
-            let metrics = metrics_route.clone();
-            #[cfg(feature = "enterprise")]
-            let jobs = job_metrics_route.clone();
-            #[cfg(feature = "enterprise")]
-            let promotions = promotion_metrics_route.clone();
-            async move {
-                #[cfg(not(feature = "enterprise"))]
-                {
-                    metrics.render()
-                }
-                #[cfg(feature = "enterprise")]
-                {
-                    format!(
-                        "{}{}{}",
-                        metrics.render(),
-                        jobs.metrics_text(),
-                        promotions.metrics_text()
-                    )
-                }
-            }
-        }),
-    );
+    app = app.merge(routes::metrics::router(&state, metrics.clone()));
     // The metrics layer and the /api/admin/logs handler share one
     // recent-errors ring: the layer writes it, the handler reads it.
     let observability = hardening::Observability {
@@ -686,31 +712,22 @@ async fn serve() {
         }
     }
 
-    let mut app = app
-        .layer(axum::middleware::from_fn_with_state(
-            observability,
-            hardening::record_metrics,
-        ))
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::REQUEST_TIMEOUT,
-            std::time::Duration::from_secs(config.request_timeout_secs),
-        ));
-    if config.rate_limit_per_minute > 0 {
+    let limiter = (config.rate_limit_per_minute > 0).then(|| {
         tracing::info!(
             per_minute = config.rate_limit_per_minute,
             "Rate limiting enabled"
         );
-        let limiter = std::sync::Arc::new(hardening::RateLimiter::new(
+        std::sync::Arc::new(hardening::RateLimiter::new(
             config.rate_limit_per_minute,
             60,
-        ));
-        app = app.layer(axum::middleware::from_fn_with_state(
-            limiter,
-            hardening::rate_limit,
-        ));
-    }
+        ))
+    });
+    let app = edge::edge(
+        app,
+        observability,
+        std::time::Duration::from_secs(config.request_timeout_secs),
+        limiter,
+    );
     #[cfg(feature = "enterprise")]
     let jobs = state.jobs.clone();
     let app = app.with_state(state);
@@ -725,13 +742,14 @@ async fn serve() {
         "CogniGraph server listening"
     );
 
+    let limits = serve::ServeLimits {
+        header_read_timeout: std::time::Duration::from_secs(config.header_read_timeout_secs),
+        max_connections: config.max_connections,
+        shutdown_timeout: std::time::Duration::from_secs(config.shutdown_timeout_secs),
+    };
     #[cfg(feature = "enterprise")]
     let shutdown_jobs = jobs.clone();
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
+    let signal = async move {
         let ctrl_c = tokio::signal::ctrl_c();
         #[cfg(unix)]
         {
@@ -747,12 +765,15 @@ async fn serve() {
         {
             ctrl_c.await.ok();
         }
+        // Jobs stop taking steps at the signal; their checkpoints are
+        // awaited alongside the connection drain.
         #[cfg(feature = "enterprise")]
         shutdown_jobs.begin_shutdown();
-        tracing::info!("shutdown signal received, draining connections and checkpointing jobs");
+    };
+    let shutdown = serve::serve(listener, app, limits, signal, move || async move {
+        #[cfg(feature = "enterprise")]
+        jobs.shutdown().await;
     })
-    .await
-    .expect("Server error");
-    #[cfg(feature = "enterprise")]
-    jobs.shutdown().await;
+    .await;
+    tracing::info!(?shutdown, "server stopped");
 }

@@ -1,8 +1,12 @@
 //! Session login: exchanges credentials for a short-lived JWT.
 //! Unauthenticated by necessity; requires COGNIGRAPH_AUTH_ENABLED and COGNIGRAPH_JWT_SECRET.
 
-use axum::extract::{Extension, State};
-use axum::routing::{get, post};
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 
@@ -15,13 +19,64 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router<AppState> {
-    Router::new().route("/login", post(login)).route(
-        "/session",
-        get(session).route_layer(axum::middleware::from_fn_with_state(
-            state,
-            crate::auth_middleware::identify,
-        )),
-    )
+    let identify =
+        || axum::middleware::from_fn_with_state(state.clone(), crate::auth_middleware::identify);
+    Router::new()
+        .route("/login", post(login))
+        .route("/session", get(session).route_layer(identify()))
+        .route("/password", post(change_password).route_layer(identify()))
+        .route("/sessions", delete(revoke_sessions).route_layer(identify()))
+}
+
+fn verified(state: &AppState, user: Option<Extension<User>>) -> Result<User, AppError> {
+    if state.auth.is_none() {
+        return Err(AppError(CogniGraphError::AuthError(
+            "auth is disabled (set COGNIGRAPH_AUTH_ENABLED=true)".into(),
+        )));
+    }
+    user.map(|Extension(user)| user).ok_or_else(|| {
+        AppError(CogniGraphError::AuthError(
+            "missing verified identity".into(),
+        ))
+    })
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    current_password: String,
+    new_password: String,
+}
+
+/// Change the caller's own password. The current password is required even
+/// for a session, so a stolen session alone cannot take the account over.
+/// Every session of the caller issued so far ends; API tokens are kept.
+async fn change_password(
+    State(state): State<AppState>,
+    user: Option<Extension<User>>,
+    Json(req): Json<ChangePasswordRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let user = verified(&state, user)?;
+    let auth = state.auth.as_deref().expect("checked by verified");
+    cognigraph_auth::check_new_password(&req.new_password)?;
+    let _lifecycle = state.tenant_lifecycle_lock.lock().await;
+    auth.change_own_password(&user.key, &req.current_password, &req.new_password)
+        .await?;
+    Ok(Json(
+        serde_json::json!({ "status": "changed", "sessions_revoked": true }),
+    ))
+}
+
+/// End every session the caller has been issued so far ("sign out
+/// everywhere"). API tokens are revoked one by one through user management.
+async fn revoke_sessions(
+    State(state): State<AppState>,
+    user: Option<Extension<User>>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let user = verified(&state, user)?;
+    let auth = state.auth.as_deref().expect("checked by verified");
+    let _lifecycle = state.tenant_lifecycle_lock.lock().await;
+    auth.revoke_sessions(&user.key).await?;
+    Ok(Json(serde_json::json!({ "status": "revoked" })))
 }
 
 async fn session(
@@ -50,12 +105,35 @@ async fn session(
 struct LoginRequest {
     username: String,
     password: String,
+    /// The tenant whose account to sign in to. Usernames are unique per
+    /// tenant; without it, the one account the password opens is used.
+    #[serde(default)]
+    tenant: Option<String>,
+}
+
+/// The answer to a sign-in the throttle refused, before any password check.
+fn throttled(wait: u64) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, wait.to_string())],
+        Json(serde_json::json!({
+            "error": format!("too many failed sign-ins; try again in {wait} seconds")
+        })),
+    )
+        .into_response()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 async fn login(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(req): Json<LoginRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Response, AppError> {
     let auth = state.auth.as_deref().ok_or_else(|| {
         AppError(CogniGraphError::AuthError(
             "auth is disabled (set COGNIGRAPH_AUTH_ENABLED=true)".into(),
@@ -67,10 +145,28 @@ async fn login(
         ))
     })?;
     let (secret, ttl) = (&jwt.0, jwt.1);
-    let user = auth
-        .verify_password(&req.username, &req.password)
+    // Failures count per name, whatever tenant is named, so naming other
+    // tenants does not buy more attempts.
+    let source = peer.map(|Extension(ConnectInfo(peer))| peer.ip());
+    let throttle = &state.login_throttle;
+    if let Some(wait) = throttle.refused(&req.username, source, unix_now()) {
+        return Ok(throttled(wait));
+    }
+    let (user, epoch) = match auth
+        .sign_in_at(req.tenant.as_deref(), &req.username, &req.password)
         .await
-        .map_err(AppError)?;
+    {
+        Ok(signed_in) => {
+            throttle.succeeded(&req.username, source);
+            signed_in
+        }
+        Err(error) => {
+            if matches!(error, CogniGraphError::AuthError(_)) {
+                throttle.failed(&req.username, source, unix_now());
+            }
+            return Err(AppError(error));
+        }
+    };
     // A suspended (or deleted) tenant's users must not receive sessions:
     // the API middleware would refuse every call anyway, but minting a
     // token here would report a misleading "successful" sign-in.
@@ -85,7 +181,7 @@ async fn login(
         }
         auth.tenant_allowed(&user.tenant).await.map_err(AppError)?;
     }
-    let token = cognigraph_auth::jwt::issue(&user, secret, ttl);
+    let token = cognigraph_auth::jwt::issue(&user, epoch, secret, ttl);
     Ok(Json(serde_json::json!({
         "token": token,
         "token_type": "Bearer",
@@ -94,12 +190,25 @@ async fn login(
         // The tenant this session is scoped to — identity-scoped tenancy
         // (D2): every data call this token makes is routed to it.
         "tenant": user.tenant,
-    })))
+    }))
+    .into_response())
 }
+
+#[cfg(test)]
+#[path = "auth_login_throttle_tests.rs"]
+mod login_throttle_tests;
 
 #[cfg(test)]
 #[path = "auth_session_tests.rs"]
 mod session_tests;
+
+#[cfg(test)]
+#[path = "auth_password_tests.rs"]
+mod password_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "auth_tenant_login_tests.rs"]
+mod tenant_login_tests;
 
 #[cfg(test)]
 mod tests {
@@ -130,9 +239,11 @@ mod tests {
         let attempt = |state: AppState| async move {
             login(
                 State(state),
+                None,
                 Json(LoginRequest {
                     username: "bob".into(),
                     password: "hunter2hunter2".into(),
+                    tenant: None,
                 }),
             )
             .await
@@ -180,9 +291,11 @@ mod tests {
         assert!(
             login(
                 State(state.clone()),
+                None,
                 Json(LoginRequest {
                     username: "host".into(),
                     password: "host-secret".into(),
+                    tenant: None,
                 }),
             )
             .await

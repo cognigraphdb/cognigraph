@@ -68,9 +68,9 @@ pub(super) async fn propose(
         Some(lines) => lines
             .iter()
             .map(|line| {
-                Fact::parse(line).ok_or_else(|| {
+                Fact::parse_strict(line).map_err(|reason| {
                     AppError(CogniGraphError::ValidationError(format!(
-                        "gap `{line}` is not `A --REL--> B`"
+                        "gap `{line}` is not `A --REL--> B` ({reason})"
                     )))
                 })
             })
@@ -109,7 +109,12 @@ pub(super) async fn propose(
         &req.space_type,
     )
     .await
-    .map_err(|e| AppError(CogniGraphError::BackendError(format!("proposing: {e}"))))?;
+    .map_err(|e| {
+        AppError(crate::provider_failure::completion_step_failure(
+            "proposing",
+            &e,
+        ))
+    })?;
 
     // Store every proposal as `proposed` with authorship — the same shape
     // POST /api/neurons writes, so the review queue and acceptance validation
@@ -140,6 +145,9 @@ pub(super) async fn propose(
             )
         })
         .collect();
+    // A store error stops the loop, but what was refused before it is
+    // still recorded before the error is returned.
+    let mut storage_error = None;
     for mut neuron in report.set.neurons {
         neuron.status = NeuronStatus::Proposed;
         let set = NeuronSet {
@@ -191,7 +199,10 @@ pub(super) async fn propose(
                     "neuron id already exists",
                 ));
             }
-            Err(e) => return Err(AppError(e)),
+            Err(e) => {
+                storage_error = Some(e);
+                break;
+            }
         }
     }
     let attribution = format!("propose:{}", provider.model_name());
@@ -207,6 +218,12 @@ pub(super) async fn propose(
         &refusals,
     )
     .await;
+    if let Some(error) = storage_error {
+        if let Some(ledger_error) = &ledger.error {
+            tracing::warn!(error = %ledger_error, "construction refusal ledger write failed");
+        }
+        return Err(AppError(error));
+    }
     let mut response = json!({
         "space_type": req.space_type,
         "source": source,

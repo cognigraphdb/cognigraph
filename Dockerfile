@@ -3,7 +3,7 @@ FROM oven/bun:latest AS console
 WORKDIR /ui
 COPY ui/package.json ui/bun.lock ./
 RUN bun install --frozen-lockfile
-COPY ui/index.html ./
+COPY ui/index.html ui/build.ts ./
 COPY ui/src/ src/
 RUN bun run build
 
@@ -65,6 +65,8 @@ ENV COGNIGRAPH_HOST=0.0.0.0 \
 # Railway rejects Docker's VOLUME instruction; the image must remain portable.
 EXPOSE 3000
 # The bundled CLI checks liveness and database readiness; no curl is shipped.
+# Without --url it probes 127.0.0.1 on COGNIGRAPH_PORT, the port the server
+# listens on, so the check follows a changed port.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s \
-    CMD ["/usr/local/bin/cognigraph", "--url", "http://127.0.0.1:3000", "health"]
+    CMD ["/usr/local/bin/cognigraph", "health"]
 ENTRYPOINT ["/usr/local/bin/cognigraph-server"]

@@ -22,12 +22,37 @@ pub struct CorpusGraphDerivationPlan {
     pub plan_digest: String,
 }
 impl CorpusGraphDerivationPlan {
+    /// The pinned deriver version 1 plan.
     pub(super) fn supported_v1() -> Self {
+        Self::pinned(M22_DERIVER_VERSION, M22_DERIVER_SEMANTICS)
+    }
+
+    /// The pinned deriver version 2 plan: a blank line also ends a negation
+    /// clause. Same ABI and limits as version 1.
+    pub(super) fn supported_v2() -> Self {
+        Self::pinned(M22_DERIVER_V2_VERSION, M22_DERIVER_V2_SEMANTICS)
+    }
+
+    /// The pinned deriver version 3 plan: a contraction written with a
+    /// typographic apostrophe, `neither`, and a word-local `non` prefix
+    /// also negate. Same ABI and limits as versions 1 and 2.
+    pub(super) fn supported_v3() -> Self {
+        Self::pinned(M22_DERIVER_V3_VERSION, M22_DERIVER_V3_SEMANTICS)
+    }
+
+    /// The pinned deriver version 4 plan: version 3, and an entity surface
+    /// counts only at word boundaries in the sentence gate and at the edges
+    /// of a template trigger. Same ABI and limits as versions 1 to 3.
+    pub(super) fn supported_v4() -> Self {
+        Self::pinned(M22_DERIVER_V4_VERSION, M22_DERIVER_V4_SEMANTICS)
+    }
+
+    fn pinned(version: &str, semantics: &str) -> Self {
         let mut plan = Self {
             schema_version: M22_DERIVATION_PLAN_SCHEMA_VERSION,
             deriver_id: M22_DERIVER_ID.into(),
-            deriver_version: M22_DERIVER_VERSION.into(),
-            deriver_semantics_digest: digest_bytes(M22_DERIVER_SEMANTICS.as_bytes()),
+            deriver_version: version.into(),
+            deriver_semantics_digest: digest_bytes(semantics.as_bytes()),
             derivation_abi_digest: digest_bytes(M22_DERIVATION_ABI.as_bytes()),
             corpus_retention_bytes: MAX_M22_CORPUS_ARTIFACT_BYTES,
             candidate_retention_bytes: MAX_M22_CANDIDATE_ARTIFACT_BYTES,
@@ -45,12 +70,38 @@ impl CorpusGraphDerivationPlan {
         plan
     }
 
+    /// The grounding revision this plan pins. Call only on a validated plan.
+    pub(crate) fn grounding_revision(&self) -> GroundingRevision {
+        grounding_revision_for_deriver(&self.deriver_version)
+            .expect("a validated derivation plan names a pinned deriver version")
+    }
+
     pub(super) fn validate(&self) -> Result<(), CogniGraphError> {
-        if self != &Self::supported_v1() {
+        if self != &Self::supported_v1()
+            && self != &Self::supported_v2()
+            && self != &Self::supported_v3()
+            && self != &Self::supported_v4()
+        {
             return Err(validation(
-                "M22 derivation plan does not match the pinned prepared-corpus grounder",
+                "M22 derivation plan does not match a pinned prepared-corpus grounder",
             ));
         }
         Ok(())
+    }
+}
+
+/// The grounding revision a pinned deriver version names, for consumers that
+/// reproduce a derivation from its receipt.
+pub(crate) fn grounding_revision_for_deriver(
+    deriver_version: &str,
+) -> Result<GroundingRevision, CogniGraphError> {
+    match deriver_version {
+        M22_DERIVER_VERSION => Ok(GroundingRevision::V1),
+        M22_DERIVER_V2_VERSION => Ok(GroundingRevision::V2),
+        M22_DERIVER_V3_VERSION => Ok(GroundingRevision::V3),
+        M22_DERIVER_V4_VERSION => Ok(GroundingRevision::V4),
+        other => Err(validation(format!(
+            "derivation names unpinned deriver version `{other}`"
+        ))),
     }
 }

@@ -38,6 +38,20 @@ pub struct PreparedChunkRow {
     pub text: String,
 }
 
+/// Which pinned preparation function to run. Governed plans name it by
+/// preparer version, so each revision's output is frozen once released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparationRevision {
+    /// Preparer version 1: every line join and packed-paragraph join is one
+    /// ASCII space, so prepared text never contains a line break.
+    V1,
+    /// Preparer version 2: the lines of a paragraph are joined by one LF and
+    /// packed paragraphs by one blank line (two LFs), so a heading, bullet or
+    /// table line stays its own sentence for grounding. A split piece is
+    /// rejoined by the whitespace character it was cut at.
+    V2,
+}
+
 /// Resource limits and cooperative scheduling for one preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreparationOptions {
@@ -50,6 +64,7 @@ pub struct PreparationOptions {
     pub max_chunk_count: usize,
     pub max_total_prepared_bytes: usize,
     pub yield_every_documents: usize,
+    pub revision: PreparationRevision,
 }
 
 /// Closed failures produced by deterministic preparation.
@@ -120,7 +135,9 @@ pub enum PreparationError {
 /// 4. treat blank lines as paragraph boundaries, trim Unicode whitespace at
 ///    each line edge, collapse interior runs to one ASCII space, and reject a
 ///    document with no non-blank paragraph;
-/// 5. greedily pack paragraphs to `max_chunk_bytes`; overlong paragraphs split
+/// 5. join the lines of a paragraph, and later the packed paragraphs, as the
+///    [`PreparationRevision`] says;
+/// 6. greedily pack paragraphs to `max_chunk_bytes`; overlong paragraphs split
 ///    first after `.`, `!`, or `?` followed by whitespace or end of input, then
 ///    at whitespace, then at the largest valid UTF-8 boundary that fits.
 ///
@@ -200,8 +217,28 @@ pub async fn prepare_documents(
             });
         }
 
-        let normalized = normalize_document(document, options.max_normalized_document_bytes)?;
-        total_normalized_bytes = total_normalized_bytes.checked_add(normalized.len()).ok_or(
+        let paragraphs = normalize_document(
+            document,
+            options.max_normalized_document_bytes,
+            options.revision,
+        )?;
+        let paragraph_join = match options.revision {
+            PreparationRevision::V1 => " ",
+            PreparationRevision::V2 => "\n\n",
+        };
+        // Revision 1 measured the paragraphs joined by one LF; revision 2
+        // measures them as they are packed, joined by one blank line.
+        let normalized_len = paragraphs
+            .iter()
+            .map(String::len)
+            .sum::<usize>()
+            .saturating_add(
+                (paragraphs.len() - 1).saturating_mul(match options.revision {
+                    PreparationRevision::V1 => 1,
+                    PreparationRevision::V2 => paragraph_join.len(),
+                }),
+            );
+        total_normalized_bytes = total_normalized_bytes.checked_add(normalized_len).ok_or(
             PreparationError::TotalNormalizedBytesExceeded {
                 max_total_normalized_bytes: options.max_total_normalized_bytes,
             },
@@ -211,13 +248,18 @@ pub async fn prepare_documents(
                 max_total_normalized_bytes: options.max_total_normalized_bytes,
             });
         }
-        let paragraphs = normalized.split('\n').filter(|part| !part.is_empty());
         let mut current = String::new();
         let document_key = digest_hex(document.id.as_bytes());
         let mut ordinal = 0_usize;
-        for paragraph in paragraphs {
-            visit_bounded_pieces(paragraph, options.max_chunk_bytes, |piece| {
-                let separator = usize::from(!current.is_empty());
+        for paragraph in &paragraphs {
+            visit_bounded_pieces(paragraph, options.max_chunk_bytes, |piece, cut_at| {
+                let join = match (options.revision, cut_at) {
+                    (PreparationRevision::V1, _) => " ",
+                    (PreparationRevision::V2, Cut::ParagraphStart) => paragraph_join,
+                    (PreparationRevision::V2, Cut::Whitespace('\n')) => "\n",
+                    (PreparationRevision::V2, _) => " ",
+                };
+                let separator = if current.is_empty() { 0 } else { join.len() };
                 if !current.is_empty()
                     && current.len() + separator + piece.len() > options.max_chunk_bytes
                 {
@@ -233,7 +275,7 @@ pub async fn prepare_documents(
                     ordinal += 1;
                 }
                 if !current.is_empty() {
-                    current.push(' ');
+                    current.push_str(join);
                 }
                 current.push_str(piece);
                 Ok(())
@@ -260,10 +302,13 @@ pub async fn prepare_documents(
     Ok(chunks)
 }
 
+/// The non-blank paragraphs of a document, each with its lines collapsed and
+/// joined as the revision says. Never empty.
 fn normalize_document(
     document: &RawDocumentBytes,
     max_normalized_document_bytes: usize,
-) -> Result<String, PreparationError> {
+    revision: PreparationRevision,
+) -> Result<Vec<String>, PreparationError> {
     let raw = std::str::from_utf8(&document.bytes).map_err(|_| PreparationError::InvalidUtf8 {
         document_id: document.id.clone(),
     })?;
@@ -302,7 +347,10 @@ fn normalize_document(
             }
         } else {
             if !paragraph.is_empty() {
-                paragraph.push(' ');
+                paragraph.push(match revision {
+                    PreparationRevision::V1 => ' ',
+                    PreparationRevision::V2 => '\n',
+                });
             }
             paragraph.push_str(&collapsed);
         }
@@ -315,7 +363,7 @@ fn normalize_document(
             document_id: document.id.clone(),
         });
     }
-    Ok(paragraphs.join("\n"))
+    Ok(paragraphs)
 }
 
 fn collapse_whitespace(value: &str) -> String {
@@ -335,12 +383,24 @@ fn collapse_whitespace(value: &str) -> String {
     output
 }
 
+/// Where a piece begins relative to the text before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// The first piece of a paragraph.
+    ParagraphStart,
+    /// A later piece, cut where this whitespace character was removed.
+    Whitespace(char),
+    /// A later piece, cut inside a token with no whitespace removed.
+    Hard,
+}
+
 fn visit_bounded_pieces<E>(
     value: &str,
     max_bytes: usize,
-    mut visit: impl FnMut(&str) -> Result<(), E>,
+    mut visit: impl FnMut(&str, Cut) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut remaining = value;
+    let mut cut_at = Cut::ParagraphStart;
     while remaining.len() > max_bytes {
         let hard = largest_boundary_at_or_before(remaining, max_bytes);
         let prefix = &remaining[..hard];
@@ -366,12 +426,19 @@ fn visit_bounded_pieces<E>(
             .unwrap_or(hard);
         let piece = remaining[..cut].trim_end();
         if !piece.is_empty() {
-            visit(piece)?;
+            visit(piece, cut_at)?;
         }
+        // Collapsed text holds at most one whitespace character at a cut, and
+        // it is the first character after the trimmed piece.
+        cut_at = remaining[piece.len()..]
+            .chars()
+            .next()
+            .filter(|character| character.is_whitespace())
+            .map_or(Cut::Hard, Cut::Whitespace);
         remaining = remaining[cut..].trim_start();
     }
     if !remaining.is_empty() {
-        visit(remaining)?;
+        visit(remaining, cut_at)?;
     }
     Ok(())
 }
@@ -429,3 +496,7 @@ fn digest_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[path = "preparation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "preparation_line_tests.rs"]
+mod line_tests;

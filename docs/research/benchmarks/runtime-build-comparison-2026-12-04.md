@@ -16,8 +16,12 @@ arm64. jemalloc matched mimalloc's speed and held about twice the memory.
   run on `static-debian13`; they differ only in the server's global
   allocator: musl's own, mimalloc 0.1.52 or tikv-jemallocator 0.6.1.
 - **Harness:**
-  [`runtime-build-comparison.py`](../../verification/harnesses/runtime-build-comparison.py).
-  Each image starts as the packaged check starts it (read-only root, no
+  [`runtime-build-comparison.ts`](../../verification/harnesses/runtime-build-comparison.ts).
+  These results were produced with its earlier Python version; the Bun
+  harness sends the same requests, byte for byte, and reports in the same
+  form. It sends them faster, and the server's CPU for the short point-read
+  and search phases rises with the rate, so compare images within runs of
+  one harness. Each image starts as the packaged check starts it (read-only root, no
   capabilities, a private volume, authentication on, the persistent Native
   store) and gets the same fixed work over HTTP on a loopback port:
   4,000 documents of 120 words written by 8 clients; then, from 16 clients,

@@ -120,7 +120,7 @@ scenario successfully on the replacement dependency/bundler versions.
 ## Tracking
 
 - Keep planned UI work in `docs/private/ui/TODO.md`. Record defects in the shared
-  ticket registry (`python3 scripts/issue.py new`) and name them in the tracker
+  ticket registry (`bun scripts/issue.ts new`) and name them in the tracker
   when relevant; avoid a second independent defect list.
 - Tick completed items in the commit that lands the work. Git blame identifies
   that commit; add inline hashes only when referring to already-existing commits.

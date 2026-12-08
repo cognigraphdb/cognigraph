@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AuthenticationError,
   BadRequestError,
   CogniGraph,
   CogniGraphError,
@@ -14,6 +15,7 @@ import {
   UnavailableError,
   UniqueViolationError,
 } from "../../src/index.js";
+import { rejects } from "../rejects.js";
 import { fakeFetch } from "./fake.js";
 
 const BASE = "http://db.test:3000/";
@@ -79,23 +81,99 @@ describe("requests", () => {
 
   test("a document field named collection is refused before any request", async () => {
     const { db, calls } = client(ok({}));
-    await expect(db.documents.create("notes", { collection: "x" })).rejects.toBeInstanceOf(
-      TypeError,
-    );
+    (await rejects(db.documents.create("notes", { collection: "x" }))).toBeInstanceOf(TypeError);
     expect(calls).toHaveLength(0);
+  });
+
+  test("a key of . or .. or an empty one is refused before any request, naming it", async () => {
+    for (const key of [".", "..", ""]) {
+      const { db, calls } = client(ok({}));
+      const sends = [
+        () => db.documents.get("notes", key),
+        () => db.documents.update("notes", key, { title: "y" }),
+        () => db.documents.replace("notes", key, { title: "z" }),
+        () => db.documents.delete("notes", key),
+        () => db.documents.get(key, "n1"),
+        () => db.indexes.drop("users", key),
+      ];
+      for (const send of sends) {
+        const refused = await rejection<RangeError>(send());
+        expect(refused).toBeInstanceOf(RangeError);
+        expect(refused.message).toContain(JSON.stringify(key));
+      }
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  test("keys that only contain dots are ordinary segments", async () => {
+    const { db, calls } = client(ok({}), ok({}));
+    await db.documents.get("notes", "...");
+    await db.documents.delete("notes", "a..");
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://db.test:3000/api/documents/notes/...",
+      "http://db.test:3000/api/documents/notes/a..",
+    ]);
   });
 
   test("a missing document is null, not an error; list pages with query parameters", async () => {
     const { db, calls } = client({ status: 404, json: { error: "not found" } });
     expect(await db.documents.get("notes", "gone")).toBeNull();
-    const listing = client(ok({ results: [{ _key: "a" }], count: 1 }));
+    const listing = client(ok({ results: [{ _key: "a" }], count: 1, next_offset: 21 }));
     expect(
       (await listing.db.documents.list("my notes", { limit: 10, offset: 20 })) as unknown,
-    ).toEqual([{ _key: "a" }]);
+    ).toEqual({ results: [{ _key: "a" }], count: 1, nextOffset: 21 });
     expect(listing.calls[0]?.url).toBe(
       "http://db.test:3000/api/documents?collection=my+notes&limit=10&offset=20",
     );
     expect(calls).toHaveLength(1);
+  });
+
+  test("the last page of a list has no next offset", async () => {
+    const { db } = client(ok({ results: [], count: 0, next_offset: null }));
+    expect((await db.documents.list("notes")).nextOffset).toBeNull();
+  });
+
+  test("a list reply without next_offset is a protocol error, not a silent last page", async () => {
+    for (const reply of [
+      { results: [], count: 0 },
+      { results: [], count: 0, next_offset: "2" },
+    ]) {
+      const { db } = client(ok(reply));
+      (await rejects(db.documents.list("notes"))).toBeInstanceOf(ProtocolError);
+    }
+  });
+
+  test("iterate walks every page by next_offset with a bounded page size", async () => {
+    const { db, calls } = client(
+      ok({ results: [{ _key: "a" }, { _key: "b" }], count: 2, next_offset: 2 }),
+      ok({ results: [{ _key: "c" }], count: 1, next_offset: null }),
+    );
+    const keys: string[] = [];
+    for await (const doc of db.documents.iterate("notes", { pageSize: 2 })) keys.push(doc._key);
+    expect(keys).toEqual(["a", "b", "c"]);
+    expect(calls.map((call) => call.url)).toEqual([
+      "http://db.test:3000/api/documents?collection=notes&limit=2&offset=0",
+      "http://db.test:3000/api/documents?collection=notes&limit=2&offset=2",
+    ]);
+  });
+
+  test("iterate asks for pages of 100 by default and can start at an offset", async () => {
+    const { db, calls } = client(ok({ results: [], count: 0, next_offset: null }));
+    for await (const _ of db.documents.iterate("notes", { offset: 300 })) {
+      throw new Error("no rows expected");
+    }
+    expect(calls[0]?.url).toBe(
+      "http://db.test:3000/api/documents?collection=notes&limit=100&offset=300",
+    );
+  });
+
+  test("iterate refuses a page size outside 1 to 1000 before any request", async () => {
+    for (const pageSize of [0, 1001, 1.5, Number.NaN]) {
+      const { db, calls } = client(ok({ results: [], count: 0, next_offset: null }));
+      const walk = db.documents.iterate("notes", { pageSize });
+      (await rejects(walk.next())).toBeInstanceOf(RangeError);
+      expect(calls).toHaveLength(0);
+    }
   });
 
   test("batch, indexes, health and the raw escape hatch", async () => {
@@ -146,6 +224,36 @@ describe("requests", () => {
     expect(anonymous.options.token).toBeUndefined();
   });
 
+  test("login sends a tenant only when one is given; the server's request for one keeps its code", async () => {
+    const ambiguous = {
+      error:
+        "Authentication error: these credentials open accounts in more than one tenant; sign in with `tenant`",
+      code: "tenant_required",
+    };
+    const { fetch, calls } = client(
+      { status: 401, json: ambiguous },
+      ok({ token: "jwt-acme", expires_in: 900, tenant: "acme" }),
+      ok({ token: "jwt-bravo", expires_in: 900, tenant: "bravo" }),
+    );
+    const anonymous = new CogniGraph({ baseUrl: BASE, fetch });
+    const refused = await rejection<AuthenticationError>(anonymous.login("ann", "shared"));
+    expect(refused).toBeInstanceOf(AuthenticationError);
+    expect([refused.status, refused.code]).toEqual([401, "tenant_required"]);
+    expect(await anonymous.login("ann", "shared", { tenant: "acme" })).toEqual({
+      token: "jwt-acme",
+      expiresIn: 900,
+    });
+    expect(await anonymous.login("ann", "shared", { tenant: "bravo" })).toEqual({
+      token: "jwt-bravo",
+      expiresIn: 900,
+    });
+    expect(calls.map((call) => call.body)).toEqual([
+      { username: "ann", password: "shared" },
+      { username: "ann", password: "shared", tenant: "acme" },
+      { username: "ann", password: "shared", tenant: "bravo" },
+    ]);
+  });
+
   test("custom headers are sent, and an empty base path segment is not doubled", async () => {
     const fake = fakeFetch(ok({ results: [] }));
     const db = new CogniGraph({
@@ -193,9 +301,7 @@ describe("errors", () => {
 
   test("a unique violation is also a conflict", async () => {
     const { db } = client({ status: 409, json: { error: "dup", code: "unique_violation" } });
-    await expect(db.documents.create("users", { email: "a" })).rejects.toBeInstanceOf(
-      ConflictError,
-    );
+    (await rejects(db.documents.create("users", { email: "a" }))).toBeInstanceOf(ConflictError);
   });
 
   test("Retry-After in seconds and as an HTTP date", async () => {
@@ -241,7 +347,7 @@ describe("errors", () => {
     const controller = new AbortController();
     const pending = db.query("RETURN 1", {}, { signal: controller.signal });
     controller.abort(new Error("user navigated away"));
-    await expect(pending).rejects.toThrow("user navigated away");
+    (await rejects(pending)).toThrow("user navigated away");
     expect(fake.calls).toHaveLength(1);
   });
 });
@@ -251,7 +357,7 @@ describe("opt-in retries", () => {
 
   test("off by default: one attempt even for a retryable read", async () => {
     const { db, calls } = client({ status: 503, json: { error: "down" } }, ok({ results: [] }));
-    await expect(db.query("RETURN 1")).rejects.toBeInstanceOf(UnavailableError);
+    (await rejects(db.query("RETURN 1"))).toBeInstanceOf(UnavailableError);
     expect(calls).toHaveLength(1);
   });
 
@@ -275,7 +381,7 @@ describe("opt-in retries", () => {
   test("attempts are bounded and the last error is thrown", async () => {
     const fake = fakeFetch({ status: 503, json: { error: "down" } });
     const db = new CogniGraph({ baseUrl: BASE, fetch: fake.fetch, retry: fast });
-    await expect(db.documents.list("notes")).rejects.toBeInstanceOf(UnavailableError);
+    (await rejects(db.documents.list("notes"))).toBeInstanceOf(UnavailableError);
     expect(fake.calls).toHaveLength(3);
   });
 

@@ -1,5 +1,5 @@
 {
-  "space_type": "cg22-demo",
+  "space_type": "example-space",
   "taxonomy": [
     {
       "relation": "SUPPLIES",
@@ -11,7 +11,7 @@
   ],
   "chunks": [
     {
-      "id": "cg22-chunk-1",
+      "id": "example-chunk-1",
       "title": "Synthetic supply note",
       "text": "Alpha supplies Beta."
     }

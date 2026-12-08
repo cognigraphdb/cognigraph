@@ -22,3 +22,7 @@ tempfile = "3"
 [[bench]]
 name = "persistent"
 harness = false
+
+[[bench]]
+name = "lookup"
+harness = false

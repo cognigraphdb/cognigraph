@@ -1,4 +1,4 @@
-//! B2 (roadmap-2026-h2.md): end-to-end answer quality. Construction
+//! End-to-end answer quality. Construction
 //! metrics prove the right edges exist; this module measures whether they
 //! carry through retrieval into ANSWERS: build a ranked graph-facts trace
 //! per eval question (the same ranking the graph-augmented route uses,
@@ -106,6 +106,8 @@ pub async fn answer_eval_with(
     provider: &dyn CompletionProvider,
     opts: AnswerOpts,
 ) -> Result<AnswerOutcome> {
+    // Refuse a malformed spec before any provider spend.
+    spec.check_fact_lines()?;
     use cognigraph_core::{FieldPredicate, PredicateOp};
     let predicate = [FieldPredicate {
         path: vec!["space_id".into()],
@@ -139,14 +141,18 @@ pub async fn answer_eval_with(
 
     // Edge endpoints are entity keys ("entities/<sanitized>"); the trace
     // shows canonical names so answers and eval notation line up.
+    let mut names: std::collections::HashMap<String, &str> =
+        std::collections::HashMap::with_capacity(space.entities.len());
+    for entity in &space.entities {
+        names
+            .entry(entity_key(&entity.name))
+            .or_insert(entity.name.as_str());
+    }
     let display = |vertex: &str| -> String {
         let key = vertex.strip_prefix("entities/").unwrap_or(vertex);
-        space
-            .entities
-            .iter()
-            .find(|e| entity_key(&e.name) == key)
-            .map(|e| e.name.clone())
-            .unwrap_or_else(|| key.to_string())
+        names
+            .get(key)
+            .map_or_else(|| key.to_string(), |name| name.to_string())
     };
 
     // The answerer's trace is its ENTIRE world — unlike the compact
@@ -235,17 +241,9 @@ pub async fn answer_eval_with(
                       facts. Never invent facts; never reword them.";
         let response = provider
             .complete_json(system, &user, &answer_schema())
-            .await?;
-        let mut asserted: Vec<String> = response
-            .get("facts")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+            .await
+            .map_err(cognigraph_embeddings::ProviderError::wrap)?;
+        let mut asserted = asserted_facts(&response)?;
         if opts.two_pass {
             // Completeness critic: same trace, the first-pass selection
             // shown, additions only. It can never REMOVE an assertion —
@@ -273,12 +271,11 @@ pub async fn answer_eval_with(
             );
             let additions = provider
                 .complete_json(system, &critic, &answer_schema())
-                .await?;
-            if let Some(items) = additions.get("facts").and_then(Value::as_array) {
-                for item in items.iter().filter_map(|v| v.as_str()) {
-                    if !asserted.iter().any(|have| have == item) {
-                        asserted.push(item.to_string());
-                    }
+                .await
+                .map_err(cognigraph_embeddings::ProviderError::wrap)?;
+            for item in asserted_facts(&additions)? {
+                if !asserted.contains(&item) {
+                    asserted.push(item);
                 }
             }
         }
@@ -333,4 +330,24 @@ fn answer_schema() -> Value {
         "required": ["facts"],
         "additionalProperties": false
     })
+}
+
+/// The `facts` array an answering pass asked for, every item a string. A
+/// response without it is an error, never an answer that asserted nothing.
+fn asserted_facts(response: &Value) -> Result<Vec<String>> {
+    let items = response
+        .get("facts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("answer completion returned no `facts` array"))?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.as_str().map(str::to_string).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "answer completion returned `facts` item {index} that is not a string"
+                )
+            })
+        })
+        .collect()
 }

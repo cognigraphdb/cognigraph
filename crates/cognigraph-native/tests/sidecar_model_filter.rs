@@ -49,7 +49,9 @@ async fn check(backend: &NativeBackend, phase: &Value) {
 async fn lifecycle(vector: VectorMode, storage: StorageMode) {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/sidecar-model-filter.json")).unwrap();
-    let dir = TempDir(std::env::temp_dir().join(format!("cg34-{}", uuid::Uuid::new_v4())));
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("sidecar-model-filter-{}", uuid::Uuid::new_v4())),
+    );
     std::fs::create_dir_all(&dir.0).unwrap();
     let open =
         || NativeBackend::open_with_modes(dir.0.join("db.redb"), vector, storage, 1 << 20).unwrap();

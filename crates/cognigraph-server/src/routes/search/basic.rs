@@ -28,23 +28,35 @@ pub(super) struct VectorSearchRequest {
     limit: usize,
     #[serde(default)]
     model_name: Option<String>,
+    /// Refused when true: reads never return a stored vector.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 pub(super) async fn vector_search(
     State(state): State<AppState>,
     Json(req): Json<VectorSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     check_limit("limit", req.limit, MAX_SEARCH_LIMIT)?;
+    super::check_threshold(req.threshold)?;
     let opts = VectorSearchOpts {
         threshold: Some(req.threshold),
         limit: req.limit,
         model_name: req.model_name,
     };
 
-    let hits = state
-        .backend
-        .vector_search(&req.collection, &req.vector, &opts)
-        .await?;
+    let backend = state.backend.clone();
+    let (collection, vector) = (req.collection, req.vector);
+    let mut hits = crate::offload::off_runtime(move || async move {
+        backend.vector_search(&collection, &vector, &opts).await
+    })
+    .await?;
+    if !req.include_embedding {
+        for hit in &mut hits {
+            super::drop_embedding(&mut hit.document);
+        }
+    }
 
     Ok(Json(serde_json::json!({
         "results": hits,
@@ -77,10 +89,19 @@ pub(super) async fn text_search(
     Json(req): Json<TextSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     check_limit("limit", req.limit, MAX_SEARCH_LIMIT)?;
-    let hits = state
-        .backend
-        .text_search(&req.collection, &req.query, &req.fields, req.limit)
-        .await?;
+    let backend = state.backend.clone();
+    let TextSearchRequest {
+        collection,
+        query,
+        fields,
+        limit,
+    } = req;
+    let hits = crate::offload::off_runtime(move || async move {
+        backend
+            .text_search(&collection, &query, &fields, limit)
+            .await
+    })
+    .await?;
 
     let results: Vec<serde_json::Value> = hits
         .iter()
@@ -226,6 +247,7 @@ mod tests {
                     threshold: 0.0,
                     limit: 5,
                     model_name: None,
+                    include_embedding: false,
                 }),
             )
             .await
@@ -308,7 +330,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(response.0["results"], serde_json::json!([1.0]));
+        assert_eq!(response.0["results"], serde_json::json!([1]));
         backend.assert_unused();
     }
 }

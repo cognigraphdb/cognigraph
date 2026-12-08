@@ -18,6 +18,7 @@ uuid = { workspace = true }
 time = { workspace = true }
 tracing = { workspace = true }
 rayon = { workspace = true }
+lru = { workspace = true }
 redb = "5.0.1"
 memmap2 = "0.9.11"
 tantivy = "0.27.0"
@@ -27,4 +28,52 @@ tokio = { workspace = true }
 
 [[bench]]
 name = "perf"
+harness = false
+
+[[bench]]
+name = "churn"
+harness = false
+
+[[bench]]
+name = "edge_lookup"
+harness = false
+
+[[bench]]
+name = "paged_cache"
+harness = false
+
+[[bench]]
+name = "write_contention"
+harness = false
+
+[[bench]]
+name = "equality_lookup"
+harness = false
+
+[[bench]]
+name = "cgql_costs"
+harness = false
+
+[[bench]]
+name = "tail_costs"
+harness = false
+
+[[bench]]
+name = "mutation_costs"
+harness = false
+
+[[bench]]
+name = "vector_candidates"
+harness = false
+
+[[bench]]
+name = "traversal_memory"
+harness = false
+
+[[bench]]
+name = "join_copies"
+harness = false
+
+[[bench]]
+name = "mutation_commits"
 harness = false

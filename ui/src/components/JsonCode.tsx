@@ -1,3 +1,6 @@
+import { memo, useMemo } from "react";
+import { jsonView } from "../lib/json-view.ts";
+
 interface JsonCodeProps {
   value: string;
 }
@@ -30,23 +33,56 @@ function highlightLine(line: string) {
   });
 }
 
-function linesWithOffsets(value: string) {
+function linesWithOffsets(lines: string[]) {
   let offset = 0;
-  return value.split("\n").map((line) => {
+  return lines.map((line) => {
     const item = { id: `${offset}-${line}`, line };
     offset += line.length + 1;
     return item;
   });
 }
 
-export function JsonCode({ value }: JsonCodeProps) {
-  return (
-    <ol className="json-code">
-      {linesWithOffsets(value).map(({ id, line }) => (
-        <li key={id}>
-          <code>{highlightLine(line)}</code>
-        </li>
-      ))}
-    </ol>
-  );
+function downloadJson(value: string) {
+  const url = URL.createObjectURL(new Blob([value], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "result.json";
+  link.click();
+  URL.revokeObjectURL(url);
 }
+
+const count = (value: number) => value.toLocaleString("en-US");
+
+/** Pretty-printed JSON, at most the console's line budget of it. A longer
+ * value says how much is not shown and offers the whole value as a file.
+ * Memoised on the text, so a parent re-render with the same text is free. */
+export const JsonCode = memo(function JsonCode({ value }: JsonCodeProps) {
+  const view = useMemo(() => jsonView(value), [value]);
+  const lines = useMemo(() => linesWithOffsets(view.lines), [view]);
+  return (
+    <>
+      <ol className="json-code">
+        {lines.map(({ id, line }) => (
+          <li key={id}>
+            <code>{highlightLine(line)}</code>
+          </li>
+        ))}
+      </ol>
+      {view.omittedLines > 0 ? (
+        <div className="json-budget" role="status">
+          <span>
+            Showing the first {count(view.lines.length)} of {count(view.totalLines)} lines;{" "}
+            {count(view.omittedLines)} more are in the download.
+          </span>
+          <button
+            className="json-budget-download"
+            onClick={() => downloadJson(value)}
+            type="button"
+          >
+            Download full JSON
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+});

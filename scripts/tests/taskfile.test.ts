@@ -37,7 +37,7 @@ describe("ci", () => {
       "bun run build",
     ]);
     expect(planned("ci")[0]?.[0]).toBe("ui");
-    expect(ci.at(-1)).toBe("python3 scripts/ui_browser.py");
+    expect(ci.at(-1)).toBe("bun scripts/ui_browser.ts");
   });
 
   test("includes every suite CI depends on", () => {
@@ -55,11 +55,13 @@ describe("ci", () => {
     for (const command of [
       "cargo fmt --all -- --check",
       "actionlint",
-      "python3 scripts/check-public-distribution.py",
-      "python3 scripts/check-arangodump-fixtures.py",
-      "python3 scripts/check-docs.py",
-      "python3 scripts/check-decision-index.py",
-      "python3 scripts/issue.py check",
+      "bun scripts/check-public-distribution.ts",
+      "bun scripts/check-no-python.ts",
+      "bun scripts/check-arangodump-fixtures.ts",
+      "bun scripts/check-docs.ts",
+      "bun scripts/check-http-reference.ts",
+      "bun scripts/check-decision-index.ts",
+      "bun scripts/issue.ts check",
       "cargo audit --deny unsound",
     ]) {
       expect(ci).toContain(command);
@@ -132,9 +134,9 @@ test("docker builds both editions fresh and labelled, then checks them and the c
   }
   const lastBuild = Math.max(...builds.map((b) => docker.indexOf(b)));
   for (const check of [
-    "python3 scripts/check-image-vulnerabilities.py",
-    "python3 scripts/docker_images.py check",
-    "python3 scripts/check-container-startup.py",
+    "bun scripts/check-image-vulnerabilities.ts",
+    "bun scripts/docker_images.ts check",
+    "bun scripts/check-container-startup.ts",
     "bun scripts/check-helm.ts --live",
     "bun scripts/check-helm.ts --live --enterprise",
   ]) {
@@ -146,7 +148,14 @@ test("nothing outside the publish task publishes an image", () => {
   for (const name of ["ci", "docker", "images:preflight", "images:export"]) {
     for (const command of commands(name)) {
       expect(command).not.toContain("docker push");
-      expect(command).not.toContain("docker_images.py publish");
+      expect(command).not.toContain("docker_images.ts publish");
+      expect(command).not.toContain("publish");
     }
+  }
+});
+
+test("the image tasks run the Bun publication tool", () => {
+  for (const command of ["preflight", "export", "publish"]) {
+    expect(commands(`images:${command}`)).toEqual([`bun scripts/docker_images.ts ${command}`]);
   }
 });

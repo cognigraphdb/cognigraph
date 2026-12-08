@@ -22,32 +22,41 @@ async fn summary_listing_is_bounded_sorted_and_paged_across_storage_pages() {
             .unwrap();
     }
     wait_unscheduled(&state).await;
-    let (all, total) = state
-        .jobs
-        .list("default", "default", None, None, 200, 0)
-        .await
-        .unwrap();
-    let (page, page_total) = state
-        .jobs
-        .list("default", "default", None, None, 5, 3)
-        .await
-        .unwrap();
-    assert_eq!(total, 20);
-    assert_eq!(page_total, total);
-    let expected = all[3..8]
-        .iter()
-        .map(|job| job.id.as_str())
-        .collect::<Vec<_>>();
-    let actual = page.iter().map(|job| job.id.as_str()).collect::<Vec<_>>();
+    let page = |limit, cursor: Option<String>| {
+        let state = state.clone();
+        async move {
+            state
+                .jobs
+                .list_cursor(
+                    "default",
+                    "default",
+                    None,
+                    None,
+                    ArchiveFilter::Exclude,
+                    limit,
+                    cursor.as_deref(),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let all = page(200, None).await.jobs;
+    assert_eq!(all.len(), 20);
+    let mut paged = Vec::new();
+    let mut cursor = None;
+    loop {
+        let next = page(5, cursor).await;
+        assert!(next.jobs.len() <= 5);
+        paged.extend(next.jobs);
+        cursor = next.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let expected = all.iter().map(|job| job.id.as_str()).collect::<Vec<_>>();
+    let actual = paged.iter().map(|job| job.id.as_str()).collect::<Vec<_>>();
     assert_eq!(actual, expected);
-    assert!(page[0].public_value().get("input").is_none());
-    assert!(
-        state
-            .jobs
-            .list("default", "default", None, None, 5, MAX_JOB_LIST_OFFSET + 1,)
-            .await
-            .is_err()
-    );
+    assert!(paged[0].public_value().get("input").is_none());
 }
 #[tokio::test]
 async fn restart_recovers_running_job_from_persistent_store() {
@@ -75,7 +84,7 @@ async fn restart_recovers_running_job_from_persistent_store() {
             )
             .await
             .unwrap();
-        job_id = submission.job.id;
+        job_id = submission.job.header.id;
         let mut interrupted = state.jobs.get("default", "default", &job_id).await.unwrap();
         interrupted.status = JobStatus::Running;
         interrupted.progress.phase = "running".into();

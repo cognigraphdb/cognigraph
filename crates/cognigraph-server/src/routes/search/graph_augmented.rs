@@ -7,7 +7,7 @@ use cognigraph_cache::{CacheHit, CacheKey, SearchMode, cache_weight, normalize_q
 #[cfg(feature = "enterprise")]
 use cognigraph_construct::{Neuron, rank_boosts};
 use cognigraph_core::graph_ranking::{EdgeSelectOpts, GraphEdge, select_graph_edges};
-use cognigraph_core::{Direction, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{CogniGraphError, Direction, TraversalOpts, VectorSearchOpts};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -20,6 +20,9 @@ use super::{
 // ---------------------------------------------------------------------------
 // Graph-augmented search (semantic + multi-hop graph expansion)
 // ---------------------------------------------------------------------------
+
+/// Rank-fusion constant for a cache-assisted reorder.
+const RRF_K: f64 = 60.0;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct GraphAugmentedRequest {
@@ -45,13 +48,18 @@ pub(super) struct GraphAugmentedRequest {
     min_confidence: Option<f64>,
     #[serde(default = "default_path_decay")]
     path_decay: f64,
-    /// Collection holding neuron documents (accepted `relation_rank_hint`
-    /// neurons reweight the graph-facts ranking; everything else is inert).
+    /// Kept for clients that send it: neurons live only in the managed
+    /// `neurons` collection, so any other name is refused. Accepted
+    /// `relation_rank_hint` neurons reweight the graph-facts ranking;
+    /// everything else is inert.
     #[cfg(feature = "enterprise")]
     #[serde(default = "default_neurons_collection")]
     neurons_collection: String,
     #[serde(default = "default_graph_facts_limit")]
     graph_facts_limit: usize,
+    /// Refused when true: reads never return a stored vector.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 impl GraphAugmentedRequest {
@@ -77,9 +85,14 @@ fn default_max_depth() -> u32 {
 fn default_path_decay() -> f64 {
     0.8
 }
+/// The managed collection the neuron routes write; the only one rank
+/// boosts are read from.
+#[cfg(feature = "enterprise")]
+const NEURONS_COLLECTION: &str = "neurons";
+
 #[cfg(feature = "enterprise")]
 fn default_neurons_collection() -> String {
-    "neurons".into()
+    NEURONS_COLLECTION.into()
 }
 fn default_graph_facts_limit() -> usize {
     EdgeSelectOpts::default().limit
@@ -89,6 +102,7 @@ pub(super) async fn graph_augmented_search(
     State(state): State<AppState>,
     Json(req): Json<GraphAugmentedRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
     super::check_limit("seed_limit", req.seed_limit, super::MAX_SEARCH_LIMIT)?;
     super::check_limit(
@@ -97,6 +111,15 @@ pub(super) async fn graph_augmented_search(
         super::MAX_GRAPH_FACTS_LIMIT,
     )?;
     cognigraph_core::check_traversal_depth(req.max_depth)?;
+    super::check_threshold(req.threshold)?;
+    #[cfg(feature = "enterprise")]
+    if req.neurons_collection != NEURONS_COLLECTION {
+        return Err(cognigraph_core::CogniGraphError::ValidationError(format!(
+            "neurons_collection must be `{NEURONS_COLLECTION}`: neurons live only in the \
+             managed `{NEURONS_COLLECTION}` collection"
+        ))
+        .into());
+    }
     let embedder = require_embedder(&state)?;
     let cache = state.cache.as_deref();
     let result_generation = cache.map(cognigraph_cache::QueryCache::result_generation);
@@ -142,11 +165,6 @@ pub(super) async fn graph_augmented_search(
         model_name: None,
     };
 
-    let seeds = state
-        .backend
-        .vector_search(&req.collection, &query_vector, &opts)
-        .await?;
-
     let traversal_opts = TraversalOpts {
         max_depth: req.max_depth,
         min_depth: 1,
@@ -155,86 +173,136 @@ pub(super) async fn graph_augmented_search(
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
     };
+    // The seed scan, the seed lookups and one traversal per seed run
+    // together on the blocking pool.
+    let (seed_count, all_results, fact_edges, seed_ids, seed_budget) = {
+        let backend = state.backend.clone();
+        let collection = req.collection.clone();
+        let query_vector = query_vector.clone();
+        crate::offload::off_runtime(move || async move {
+            let seeds = backend
+                .vector_search(&collection, &query_vector, &opts)
+                .await?;
 
-    let mut all_results: HashMap<String, serde_json::Value> = HashMap::new();
-    let mut fact_edges: Vec<GraphEdge> = Vec::new();
-    let mut seed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut all_results: HashMap<String, serde_json::Value> = HashMap::new();
+            let mut fact_edges: Vec<GraphEdge> = Vec::new();
+            // Paths repeat their prefixes; the ranking keeps the first of
+            // identical edges, so later copies are dropped here.
+            let mut seen_edges: std::collections::HashSet<GraphEdge> =
+                std::collections::HashSet::new();
+            let mut seed_budget = super::graph_seeds::SeedBudget::default();
+            let mut seed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    for hit in &seeds {
-        let doc_id = super::result_doc_id(&hit.document)
-            .unwrap_or_default()
-            .to_string();
-
-        if doc_id.is_empty() {
-            continue;
-        }
-
-        let full_doc = if let Some((coll, key)) = doc_id.split_once('/') {
-            state.backend.get_document(coll, key).await.ok().flatten()
-        } else {
-            None
-        };
-
-        all_results.entry(doc_id.clone()).or_insert_with(|| {
-            serde_json::json!({
-                "document_id": doc_id,
-                "score": hit.score,
-                "source": "semantic",
-                "document": full_doc,
-            })
-        });
-
-        let paths = match state.backend.traverse(&doc_id, &traversal_opts).await {
-            Ok(paths) => paths,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    seed = %doc_id,
-                    "graph augmentation traversal failed; seed kept without expansion"
-                );
-                Vec::new()
-            }
-        };
-        seed_ids.insert(doc_id.clone());
-        for path in paths {
-            fact_edges.extend(path.edges.iter().filter_map(GraphEdge::from_value));
-            for vertex in &path.vertices {
-                let vertex_id = vertex["_id"].as_str().unwrap_or_default().to_string();
-                if vertex_id.is_empty() {
+            // Every seed is entered before any traversal, so a seed that another seed
+            // also reaches keeps its own cosine score and `source: "semantic"`. Seeds
+            // arrive best first; two chunks of one source keep the better score.
+            let mut resolved_seeds: Vec<(String, f64)> = Vec::new();
+            for hit in &seeds {
+                let (Some(doc_id), document) = super::resolve_hit(&*backend, &hit.document).await?
+                else {
+                    continue;
+                };
+                if doc_id.is_empty() || all_results.contains_key(&doc_id) {
                     continue;
                 }
-                all_results.entry(vertex_id.clone()).or_insert_with(|| {
+                all_results.insert(
+                    doc_id.clone(),
                     serde_json::json!({
-                        "document_id": vertex_id,
-                        "score": path.score * hit.score,
-                        "source": "graph",
-                        "depth": path.vertices.len() - 1,
-                        "document": vertex,
-                    })
-                });
+                        "document_id": doc_id,
+                        "score": hit.score,
+                        "source": "semantic",
+                        "document": document,
+                    }),
+                );
+                resolved_seeds.push((doc_id, hit.score));
             }
-        }
-    }
+
+            for (doc_id, seed_score) in &resolved_seeds {
+                seed_ids.insert(doc_id.clone());
+                if !seed_budget.admits(doc_id) {
+                    continue;
+                }
+                let paths = match backend.traverse(doc_id, &traversal_opts).await {
+                    Ok(paths) => paths,
+                    // No edge collection is an empty graph, not a failure.
+                    Err(CogniGraphError::CollectionNotFound(_)) => continue,
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            seed = %doc_id,
+                            "graph augmentation traversal failed; seed kept without expansion"
+                        );
+                        seed_budget.failed(doc_id, &e);
+                        continue;
+                    }
+                };
+                if !seed_budget.charge(doc_id, &paths) {
+                    continue;
+                }
+                for path in paths {
+                    for edge in path
+                        .edges
+                        .iter()
+                        .filter_map(|edge| GraphEdge::from_value(edge))
+                    {
+                        if seen_edges.insert(edge.clone()) {
+                            fact_edges.push(edge);
+                        }
+                    }
+                    // Traversal returns every path prefix from depth 1, so each reached
+                    // vertex is the last vertex of a path of its own.
+                    let Some(vertex) = path.vertices.last() else {
+                        continue;
+                    };
+                    let vertex_id = vertex["_id"].as_str().unwrap_or_default().to_string();
+                    if vertex_id.is_empty() {
+                        continue;
+                    }
+                    merge_graph_hit(
+                        &mut all_results,
+                        vertex_id,
+                        path.score * seed_score,
+                        path.vertices.len() - 1,
+                        vertex,
+                    );
+                }
+            }
+
+            Ok((seeds.len(), all_results, fact_edges, seed_ids, seed_budget))
+        })
+        .await?
+    };
 
     let mut fresh_results: Vec<_> = all_results.into_values().collect();
+    // Best score first; equal scores in document order, so the result does
+    // not depend on map iteration order.
     fresh_results.sort_by(|a, b| {
         let sa = a["score"].as_f64().unwrap_or(0.0);
         let sb = b["score"].as_f64().unwrap_or(0.0);
-        sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+        sb.total_cmp(&sa)
+            .then_with(|| a["document_id"].as_str().cmp(&b["document_id"].as_str()))
     });
-    let results = merge_assisted_results(
-        &*state.backend,
-        fresh_results,
-        assisted_cache.as_ref(),
-        req.limit,
-    )
-    .await;
+    // A weak cache hit only reorders this answer (see `reorder_by_cache`);
+    // stale cached graph-fact metadata is ignored, since the live graph was
+    // just traversed.
+    let mut results: Vec<_> = fresh_results.into_iter().take(req.limit).collect();
+    if let Some((cache_hit, weight)) = assisted_cache.as_ref().filter(|(_, weight)| *weight > 0.0) {
+        results =
+            super::reorder_by_cache(results, &cache_hit.results, *weight, RRF_K, |rank, _| {
+                1.0 / (RRF_K + rank as f64 + 1.0)
+            });
+    }
+    if !req.include_embedding {
+        super::drop_row_embeddings(&mut results);
+    }
 
     // Graph facts: the traversed edges ranked for a retrieval trace —
     // configured relations beat MENTIONS beat other low-signal, reweighted
     // by ACCEPTED relation_rank_hint neurons (see the /neurons routes;
     // proposed/rejected hints are inert).
-    let (graph_facts, warnings) = ranked_graph_facts(&state, &req, &fact_edges, &seed_ids).await;
+    let (graph_facts, mut warnings) =
+        ranked_graph_facts(&state, &req, &fact_edges, &seed_ids).await?;
+    warnings.extend(seed_budget.warning());
 
     // Store in cache — graph_facts ride along as entry meta so cached
     // responses keep the trace.
@@ -260,7 +328,7 @@ pub(super) async fn graph_augmented_search(
     let mut response = serde_json::json!({
         "results": results,
         "count": results.len(),
-        "seeds": seeds.len(),
+        "seeds": seed_count,
         "graph_facts": graph_facts,
     });
     if let Some((cache_hit, weight)) = assisted_cache {
@@ -276,100 +344,74 @@ pub(super) async fn graph_augmented_search(
     Ok(Json(response))
 }
 
-/// Fuse a weak cached ranking with the newly computed semantic+graph ranking.
-/// Cached-only documents are re-fetched, and stale cached graph-fact metadata
-/// is deliberately ignored: the caller has just traversed the live graph.
-async fn merge_assisted_results(
-    backend: &dyn cognigraph_core::GraphBackend,
-    fresh: Vec<serde_json::Value>,
-    assisted: Option<&(CacheHit, f64)>,
-    limit: usize,
-) -> Vec<serde_json::Value> {
-    if limit == 0 {
-        return Vec::new();
-    }
-    let Some((cache_hit, weight)) = assisted.filter(|(_, weight)| *weight > 0.0) else {
-        return fresh.into_iter().take(limit).collect();
-    };
-
-    const RRF_K: f64 = 60.0;
-    let mut fused: HashMap<String, (f64, Option<serde_json::Value>)> = HashMap::new();
-    for (rank, row) in fresh.into_iter().enumerate() {
-        if let Some(id) = super::result_doc_id(&row).map(str::to_string) {
-            let score = 1.0 / (RRF_K + rank as f64 + 1.0);
-            fused.insert(id, (score, Some(row)));
+/// Record a vertex reached through the graph. A semantic seed keeps its own
+/// row; a vertex reached by several paths or seeds keeps the highest path
+/// score and the smallest depth, whichever order the seeds were expanded in.
+fn merge_graph_hit(
+    results: &mut HashMap<String, serde_json::Value>,
+    vertex_id: String,
+    score: f64,
+    depth: usize,
+    vertex: &serde_json::Value,
+) {
+    use std::collections::hash_map::Entry;
+    match results.entry(vertex_id) {
+        Entry::Occupied(mut entry) => {
+            let row = entry.get_mut();
+            if row["source"] == "semantic" {
+                return;
+            }
+            if score > row["score"].as_f64().unwrap_or(f64::NEG_INFINITY) {
+                row["score"] = serde_json::json!(score);
+            }
+            if row["depth"]
+                .as_u64()
+                .is_none_or(|known| depth < known as usize)
+            {
+                row["depth"] = serde_json::json!(depth);
+            }
+        }
+        Entry::Vacant(entry) => {
+            let vertex_id = entry.key().clone();
+            entry.insert(serde_json::json!({
+                "document_id": vertex_id,
+                "score": score,
+                "source": "graph",
+                "depth": depth,
+                "document": vertex,
+            }));
         }
     }
-    for (rank, hit) in cache_hit.results.iter().enumerate() {
-        if let Some(id) = super::result_doc_id(&hit.document) {
-            let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
-            let score = (weight * rank_decay) / (RRF_K + rank as f64 + 1.0);
-            fused.entry(id.to_string()).or_insert((0.0, None)).0 += score;
-        }
-    }
-
-    let mut ranked: Vec<_> = fused.into_iter().collect();
-    ranked.sort_by(|a, b| {
-        b.1.0
-            .partial_cmp(&a.1.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    let mut results = Vec::with_capacity(limit.min(ranked.len()));
-    for (id, (score, fresh_row)) in ranked {
-        let mut row = if let Some(row) = fresh_row {
-            row
-        } else {
-            let document = if let Some((collection, key)) = id.split_once('/') {
-                backend.get_document(collection, key).await.ok().flatten()
-            } else {
-                None
-            };
-            let Some(document) = document else {
-                continue;
-            };
-            serde_json::json!({
-                "document_id": id,
-                "source": "cache-assisted",
-                "document": document,
-            })
-        };
-        row["score"] = serde_json::json!(score);
-        results.push(row);
-        if results.len() == limit {
-            break;
-        }
-    }
-    results
 }
 
-/// The ranked retrieval trace plus response warnings. Absent
-/// collection or malformed neuron documents mean "no boosts, no warning",
-/// never an error: ranking must not break search.
+/// The ranked retrieval trace plus response warnings. An absent `neurons`
+/// collection means "no boosts, no warning"; a failed read or an unreadable
+/// accepted hint is an error, since a trace ranked without its hints would
+/// look complete. Only accepted rank hints are read, and nothing is read when
+/// there is neither a trace to rank nor a warning to give.
 async fn ranked_graph_facts(
     state: &AppState,
     req: &GraphAugmentedRequest,
     fact_edges: &[GraphEdge],
     seed_ids: &std::collections::HashSet<String>,
-) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+) -> Result<(Vec<serde_json::Value>, Vec<serde_json::Value>), AppError> {
     #[cfg(not(feature = "enterprise"))]
     let (boosts, warnings) = {
         let _ = state;
         (HashMap::new(), Vec::new())
     };
     #[cfg(feature = "enterprise")]
-    let (boosts, warnings) = {
-        let neurons: Vec<Neuron> = match state
-            .backend
-            .list_documents(&req.neurons_collection, None, None)
-            .await
-        {
-            Ok(docs) => docs
-                .into_iter()
-                .filter_map(|doc| serde_json::from_value(doc).ok())
-                .collect(),
-            Err(_) => Vec::new(),
-        };
+    let (boosts, warnings) = if fact_edges.is_empty()
+        && !super::graph_warnings::rank_hints_inert_on(&req.edge_collection)
+    {
+        (HashMap::new(), Vec::new())
+    } else {
+        let backend = state.backend.clone();
+        let neurons =
+            crate::offload::off_runtime(
+                move || async move { accepted_rank_hints(&*backend).await },
+            )
+            .await?;
         let warnings =
             super::graph_warnings::inert_rank_hint_warning(&neurons, &req.edge_collection)
                 .into_iter()
@@ -392,12 +434,58 @@ async fn ranked_graph_facts(
             })
         })
         .collect();
-    (facts, warnings)
+    Ok((facts, warnings))
+}
+
+/// The accepted `relation_rank_hint` neurons, read with a filter so the
+/// store hands back only those rows whatever else the collection holds. No
+/// `neurons` collection means no hints; a failed read or a row that does not
+/// parse is an error, since a search ranked without its hints looks complete.
+#[cfg(feature = "enterprise")]
+async fn accepted_rank_hints(
+    backend: &dyn cognigraph_core::GraphBackend,
+) -> Result<Vec<Neuron>, CogniGraphError> {
+    use cognigraph_core::{FieldPredicate, PredicateOp};
+    let equals = |field: &str, value: &str| FieldPredicate {
+        path: vec![field.to_string()],
+        op: PredicateOp::Eq,
+        value: serde_json::json!(value),
+    };
+    let predicates = [
+        equals("type", "relation_rank_hint"),
+        equals("status", "accepted"),
+    ];
+    match backend
+        .list_documents_filtered(NEURONS_COLLECTION, &predicates, None, None, None)
+        .await
+    {
+        Ok(docs) => docs
+            .into_iter()
+            .map(|doc| {
+                let key = doc
+                    .get("_key")
+                    .and_then(|k| k.as_str())
+                    .unwrap_or("?")
+                    .to_string();
+                serde_json::from_value(doc).map_err(|error| {
+                    CogniGraphError::UnreadableRecord(format!("rank hint `{key}`: {error}"))
+                })
+            })
+            .collect(),
+        Err(CogniGraphError::CollectionNotFound(name)) if name == NEURONS_COLLECTION => {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
 #[path = "graph_cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "graph_neuron_read_tests.rs"]
+mod neuron_read_tests;
 
 #[cfg(test)]
 #[path = "graph_augmented_tests.rs"]
@@ -406,3 +494,23 @@ mod tests;
 #[cfg(test)]
 #[path = "graph_augmented_warning_tests.rs"]
 mod warning_tests;
+
+#[cfg(test)]
+#[path = "graph_seed_tests.rs"]
+mod seed_tests;
+
+#[cfg(test)]
+#[path = "graph_seed_budget_tests.rs"]
+mod seed_budget_tests;
+
+#[cfg(test)]
+#[path = "graph_tie_tests.rs"]
+mod tie_tests;
+
+#[cfg(test)]
+#[path = "graph_assist_tests.rs"]
+mod assist_tests;
+
+#[cfg(test)]
+#[path = "graph_read_failure_tests.rs"]
+mod read_failure_tests;

@@ -10,15 +10,17 @@ use tracing::debug;
 
 use crate::storage::StoreOp;
 
-use cognigraph_core::project_fields;
+use cognigraph_core::{PredicateSet, project_fields};
 
 use super::helpers::{
-    check_collection_type, collection, collection_mut, document_key, merge_json, stamp_document,
+    check_collection_type, check_shape, collection, collection_mut, document_key, merge_json,
+    stamp_document,
 };
-use super::{NativeBackend, VectorMode, indexes};
+use super::{NativeBackend, VectorMode, indexes, vectors};
 
 impl NativeBackend {
     pub(super) fn create_document_impl(&self, collection: &str, doc: Value) -> Result<DocumentId> {
+        check_shape(CollectionType::Document, &doc)?;
         let key = document_key(&doc);
         let doc = stamp_document(collection, &key, doc);
         let mut state = self.write_state()?;
@@ -49,7 +51,7 @@ impl NativeBackend {
                 },
             ];
             ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
-            self.persist(&ops)?;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection, &key, &indexes::NONE, &added);
             state
                 .collection_types
@@ -60,12 +62,7 @@ impl NativeBackend {
                 .entry(collection.to_string())
                 .or_default()
                 .insert(key.clone());
-            self.cache_put(
-                collection,
-                &key,
-                &self.strip_embedding_if_sidecar(doc.clone()),
-            );
-            self.sidecar_apply_write(collection, &key, Some(&doc));
+            self.cache_put(collection, &key, &self.without_vector(doc.clone()));
             return Ok(DocumentId::new(collection, key));
         }
         if state
@@ -94,11 +91,10 @@ impl NativeBackend {
             },
         ];
         ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection, &key, &indexes::NONE, &added);
-        collection_mut(&mut state, collection, CollectionType::Document)
-            .insert(key.clone(), self.strip_embedding_if_sidecar(doc.clone()));
-        self.sidecar_apply_write(collection, &key, Some(&doc));
+        collection_mut(&mut state, collection, CollectionType::Document);
+        state.put_resident(collection, &key, doc, self.keeps_vectors());
         debug!(collection, key, "native document created");
         Ok(DocumentId::new(collection, key))
     }
@@ -144,8 +140,10 @@ impl NativeBackend {
                 .get_document_raw(collection_name, key)?
                 .ok_or_else(not_found)?;
             let removed = indexes::entries_of(&state, collection_name, &updated);
+            check_patch(&update)?;
             merge_json(&mut updated, update);
             let updated = stamp_document(collection_name, key, updated);
+            check_shape(collection_type_of(&state, collection_name), &updated)?;
             let added =
                 indexes::check(&state, &Default::default(), collection_name, key, &updated)?;
             let mut ops = vec![StoreOp::PutDocument {
@@ -154,11 +152,10 @@ impl NativeBackend {
                 doc: &updated,
             }];
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
-            self.persist(&ops)?;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.strip_embedding_if_sidecar(updated.clone());
+            let stored = self.without_vector(updated.clone());
             self.cache_put(collection_name, key, &stored);
-            self.sidecar_apply_write(collection_name, key, Some(&updated));
             self.triples_invalidate(collection_name);
             drop(state);
             return Ok(stored);
@@ -166,14 +163,14 @@ impl NativeBackend {
         let mut state = self.write_state()?;
         let collection = state
             .collections
-            .get_mut(collection_name)
+            .get(collection_name)
             .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?;
+        if !collection.contains_key(key) {
+            return Err(not_found());
+        }
+        // Merge against the whole stored document, so a partial update
+        // cannot drop the vector the resident tree leaves out.
         let mut updated = if self.vector_mode == VectorMode::Sidecar {
-            // Merge against the redb truth so a partial update cannot
-            // silently drop the (stripped) embedding.
-            if !collection.contains_key(key) {
-                return Err(not_found());
-            }
             self.store
                 .as_ref()
                 .ok_or_else(|| {
@@ -182,11 +179,15 @@ impl NativeBackend {
                 .get_document_raw(collection_name, key)?
                 .ok_or_else(not_found)?
         } else {
-            collection.get(key).cloned().ok_or_else(not_found)?
+            state
+                .whole_document(collection_name, key)
+                .ok_or_else(not_found)?
         };
         let removed = indexes::entries_of(&state, collection_name, &updated);
+        check_patch(&update)?;
         merge_json(&mut updated, update);
         let updated = stamp_document(collection_name, key, updated);
+        check_shape(collection_type_of(&state, collection_name), &updated)?;
         let added = indexes::check(&state, &Default::default(), collection_name, key, &updated)?;
         let mut ops = vec![StoreOp::PutDocument {
             collection: collection_name,
@@ -194,15 +195,11 @@ impl NativeBackend {
             doc: &updated,
         }];
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
-        let stored = self.strip_embedding_if_sidecar(updated.clone());
-        state
-            .collections
-            .get_mut(collection_name)
-            .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?
-            .insert(key.to_string(), stored.clone());
-        self.sidecar_apply_write(collection_name, key, Some(&updated));
+        let stored = state
+            .put_resident(collection_name, key, updated, self.keeps_vectors())
+            .clone();
         self.triples_invalidate(collection_name);
         Ok(stored)
     }
@@ -214,7 +211,7 @@ impl NativeBackend {
         doc: Value,
     ) -> Result<Value> {
         if self.paged() {
-            let state = self.write_state()?;
+            let mut state = self.write_state()?;
             let Some(keys) = state.keys.get(collection_name) else {
                 return Err(CogniGraphError::CollectionNotFound(
                     collection_name.to_string(),
@@ -231,6 +228,9 @@ impl NativeBackend {
                 .as_ref()
                 .map(|old| indexes::entries_of(&state, collection_name, old))
                 .unwrap_or_default();
+            let mut doc = doc;
+            vectors::keep_read_vector(&mut doc, previous.as_ref());
+            check_shape(collection_type_of(&state, collection_name), &doc)?;
             let doc = stamp_document(collection_name, key, doc);
             let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
             let mut ops = vec![StoreOp::PutDocument {
@@ -239,12 +239,10 @@ impl NativeBackend {
                 doc: &doc,
             }];
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
-            self.persist(&ops)?;
-            let mut state = state;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.strip_embedding_if_sidecar(doc.clone());
+            let stored = self.without_vector(doc);
             self.cache_put(collection_name, key, &stored);
-            self.sidecar_apply_write(collection_name, key, Some(&doc));
             self.triples_invalidate(collection_name);
             drop(state);
             return Ok(stored);
@@ -266,6 +264,9 @@ impl NativeBackend {
             .as_ref()
             .map(|old| indexes::entries_of(&state, collection_name, old))
             .unwrap_or_default();
+        let mut doc = doc;
+        vectors::keep_read_vector(&mut doc, previous.as_ref());
+        check_shape(collection_type_of(&state, collection_name), &doc)?;
         let doc = stamp_document(collection_name, key, doc);
         let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
         let mut ops = vec![StoreOp::PutDocument {
@@ -274,15 +275,11 @@ impl NativeBackend {
             doc: &doc,
         }];
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
-        let stored = self.strip_embedding_if_sidecar(doc.clone());
-        state
-            .collections
-            .get_mut(collection_name)
-            .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?
-            .insert(key.to_string(), stored.clone());
-        self.sidecar_apply_write(collection_name, key, Some(&doc));
+        let stored = state
+            .put_resident(collection_name, key, doc, self.keeps_vectors())
+            .clone();
         self.triples_invalidate(collection_name);
         Ok(stored)
     }
@@ -306,7 +303,7 @@ impl NativeBackend {
                 key,
             }];
             ops.extend(indexes::ops(collection_name, key, &removed, &indexes::NONE));
-            self.persist(&ops)?;
+            self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &indexes::NONE);
             state
                 .keys
@@ -314,7 +311,6 @@ impl NativeBackend {
                 .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?
                 .remove(key);
             self.cache_remove(collection_name, key);
-            self.sidecar_apply_write(collection_name, key, None);
             self.triples_invalidate(collection_name);
             drop(state);
             return Ok(true);
@@ -336,13 +332,9 @@ impl NativeBackend {
             key,
         }];
         ops.extend(indexes::ops(collection_name, key, &freed, &indexes::NONE));
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &freed, &indexes::NONE);
-        let removed = state
-            .collections
-            .get_mut(collection_name)
-            .is_some_and(|docs| docs.remove(key).is_some());
-        self.sidecar_apply_write(collection_name, key, None);
+        let removed = state.remove_resident(collection_name, key);
         self.triples_invalidate(collection_name);
         Ok(removed)
     }
@@ -365,7 +357,7 @@ impl NativeBackend {
                 .require_store()?
                 .scan_collection_page(collection_name, limit, offset)?
                 .into_iter()
-                .map(|doc| self.strip_embedding_if_sidecar(doc))
+                .map(|doc| self.without_vector(doc))
                 .collect());
         }
         let state = self.read_state()?;
@@ -396,8 +388,8 @@ impl NativeBackend {
             return Ok(self
                 .require_store()?
                 .scan_collection_page(collection_name, limit, offset)?
-                .iter()
-                .map(|doc| project_fields(doc, fields))
+                .into_iter()
+                .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
         }
         let state = self.read_state()?;
@@ -408,6 +400,24 @@ impl NativeBackend {
             .take(limit.unwrap_or(usize::MAX))
             .map(|doc| project_fields(doc, fields))
             .collect())
+    }
+
+    /// Whether `collection` holds a document with `key`, answered from the
+    /// key set without reading or parsing the document. An unknown collection
+    /// holds nothing.
+    pub fn contains_document(&self, collection: &str, key: &str) -> Result<bool> {
+        let state = self.read_state()?;
+        Ok(if self.paged() {
+            state
+                .keys
+                .get(collection)
+                .is_some_and(|keys| keys.contains(key))
+        } else {
+            state
+                .collections
+                .get(collection)
+                .is_some_and(|documents| documents.contains_key(key))
+        })
     }
 
     pub(super) fn list_documents_after_key_impl(
@@ -428,8 +438,8 @@ impl NativeBackend {
             return Ok(self
                 .require_store()?
                 .scan_collection_after_key(collection_name, after_key, limit)?
-                .iter()
-                .map(|doc| project_fields(doc, fields))
+                .into_iter()
+                .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
         }
 
@@ -505,7 +515,29 @@ impl NativeBackend {
         // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
         // collection the scan cost ~49 ms per outer row against ~3 ms for the
         // indexed lookup.
-        if let Some(candidates) = self.adjacency_candidates(collection_name, predicates)? {
+        // An equality on `_key`, on a single-field unique index or on every
+        // field of a non-unique index reads the holders the index names, the
+        // same way.
+        let candidates = match self.adjacency_candidates(collection_name, predicates)? {
+            Some(candidates) => Some(candidates),
+            None => {
+                let found = {
+                    let state = self.read_state()?;
+                    super::indexes::equality_candidates(&state, collection_name, predicates)
+                };
+                match found {
+                    Some(candidates) => Some(candidates),
+                    // A non-unique index that can answer is built on first use.
+                    None if self.build_lookups(collection_name, predicates)? => {
+                        let state = self.read_state()?;
+                        super::indexes::equality_candidates(&state, collection_name, predicates)
+                    }
+                    None => None,
+                }
+            }
+        };
+        let prepared = PredicateSet::new(predicates);
+        if let Some(candidates) = candidates {
             let mut rows = Vec::new();
             let mut skipped = 0usize;
             let offset = offset.unwrap_or(0);
@@ -514,9 +546,9 @@ impl NativeBackend {
                 let Some(doc) = self.get_document_impl(collection_name, &key)? else {
                     continue;
                 };
-                // The index narrows by endpoint only; every predicate is still
-                // applied, so results are identical to the scan path.
-                if !predicates.iter().all(|p| p.matches(&doc)) {
+                // An index narrows by one predicate only; every predicate is
+                // still applied, so results are identical to the scan path.
+                if !prepared.matches(&doc) {
                     continue;
                 }
                 if skipped < offset {
@@ -530,6 +562,9 @@ impl NativeBackend {
             }
             return Ok(rows);
         }
+        #[cfg(test)]
+        self.filtered_scans
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.paged() {
             let state = self.read_state()?;
             if !state.keys.contains_key(collection_name) {
@@ -540,14 +575,13 @@ impl NativeBackend {
             drop(state);
             return Ok(self
                 .require_store()?
-                .scan_collection_filtered(collection_name, predicates, limit, offset)?
+                .scan_collection_filtered(collection_name, predicates, limit, offset, |doc| {
+                    self.without_vector(doc)
+                })?
                 .into_iter()
-                .map(|doc| {
-                    let doc = self.strip_embedding_if_sidecar(doc);
-                    match fields {
-                        Some(fields) => project_fields(&doc, fields),
-                        None => doc,
-                    }
+                .map(|doc| match fields {
+                    Some(fields) => project_fields(&doc, fields),
+                    None => doc,
                 })
                 .collect());
         }
@@ -555,10 +589,31 @@ impl NativeBackend {
         let collection = collection(&state, collection_name)?;
         Ok(collection
             .values()
-            .filter(|doc| predicates.iter().all(|p| p.matches(doc)))
+            .filter(|doc| prepared.matches(doc))
             .skip(offset.unwrap_or(0))
             .take(limit.unwrap_or(usize::MAX))
             .map(select)
             .collect())
+    }
+}
+
+/// The recorded type of an existing collection (document when unrecorded).
+fn collection_type_of(state: &super::NativeState, collection: &str) -> CollectionType {
+    state
+        .collection_types
+        .get(collection)
+        .copied()
+        .unwrap_or(CollectionType::Document)
+}
+
+/// An update merges an object into the stored document; anything else was
+/// silently ignored before.
+pub(super) fn check_patch(update: &Value) -> Result<()> {
+    if update.is_object() {
+        Ok(())
+    } else {
+        Err(CogniGraphError::ValidationError(
+            "an update must be a JSON object".into(),
+        ))
     }
 }

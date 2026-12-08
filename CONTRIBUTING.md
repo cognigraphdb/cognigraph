@@ -31,7 +31,7 @@ version:
 - Defects are reported with reproduction evidence.
 - Claims about measured behavior cite their fixture, corpus, model and unit.
 - Server modules stay within the modularity convention checked by
-  `scripts/check-server-modularity.py`.
+  `scripts/check-server-modularity.ts`.
 
 ## Local gate before pushing
 

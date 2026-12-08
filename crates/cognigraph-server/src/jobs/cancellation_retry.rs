@@ -46,7 +46,8 @@ impl JobManager {
             }
         }
         job.updated_at_ms = now_millis();
-        job.push_event(event, actor, Some(from), Some(job.status), reason);
+        let to = job.status;
+        job.push_event(event, actor, Some(from), Some(to), reason);
         self.save_raw(tenant, &job).await?;
         self.metrics.cancel_requests.fetch_add(1, Ordering::Relaxed);
         if job.status == JobStatus::CancelRequested {

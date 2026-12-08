@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Routes that mutate the graph (write scope in main.rs).
+/// Routes that mutate the graph or spend model calls (write scope).
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ingest", post(ingest))
@@ -21,11 +21,31 @@ pub fn router() -> Router<AppState> {
         )
         .route("/draft/{id}/accept", post(draft_accept))
         .route("/directed", post(directed))
+        // Asks the completion provider once or twice per question: it
+        // spends model budget, so it needs write scope like the other
+        // provider-backed routes.
+        .route("/answer-eval", post(answer_eval_route))
 }
-/// Read-effect routes (read scope in main.rs, despite the POST verb).
+/// The construct routes with their scopes, as the server mounts them.
+pub fn guarded_router(state: &AppState) -> Router<AppState> {
+    use crate::auth_middleware::{self, ScopePolicy};
+    use cognigraph_auth::Scope;
+    let guard = |read: Scope, write: Scope| {
+        axum::middleware::from_fn_with_state(
+            (state.clone(), ScopePolicy { read, write }),
+            auth_middleware::check,
+        )
+    };
+    router()
+        .route_layer(guard(Scope::GraphRead, Scope::GraphWrite))
+        // evaluate is a POST (spec in the body) but read-only in
+        // effect — viewers may measure.
+        .merge(eval_router().route_layer(guard(Scope::GraphRead, Scope::GraphRead)))
+}
+
+/// Read-effect routes that call no model (read scope, despite the POST verb).
 pub fn eval_router() -> Router<AppState> {
     Router::new()
         .route("/evaluate", post(evaluate_space))
         .route("/advise", post(advise))
-        .route("/answer-eval", post(answer_eval_route))
 }

@@ -1,0 +1,53 @@
+// JSON numbers as the server wrote them. `JSON.parse` turns an integer past
+// 2^53 into a nearby double and prints `1.0` as `1`; document data shown or
+// edited in the console keeps such a number as a raw JSON value instead
+// (`JSON.rawJSON`), which `JSON.stringify` writes back with its original
+// text. Numbers JavaScript holds exactly stay plain numbers.
+//
+// Browsers without `JSON.rawJSON` or the reviver's source text fall back to
+// a plain parse, as before.
+
+interface RawJson {
+  readonly rawJSON: string;
+}
+
+interface ExactJsonApi {
+  rawJSON?: (text: string) => RawJson;
+  isRawJSON?: (value: unknown) => value is RawJson;
+}
+
+const exactJson = JSON as unknown as ExactJsonApi;
+
+/** Parse JSON, keeping every number whose text a JavaScript number would
+ * change as a raw JSON value. */
+export function parseExactJson(text: string): unknown {
+  const raw = exactJson.rawJSON;
+  if (!raw) return JSON.parse(text);
+  return JSON.parse(text, function (this: unknown, _key, value, context?: { source?: string }) {
+    const source = context?.source;
+    if (typeof value === "number" && source !== undefined && String(value) !== source) {
+      return raw(source);
+    }
+    return value;
+  } as (this: unknown, key: string, value: unknown) => unknown);
+}
+
+/** A number kept with its original JSON text. */
+export function isExactNumber(value: unknown): value is RawJson {
+  return exactJson.isRawJSON?.(value) ?? false;
+}
+
+/** Display text: an exact number's original text, anything else through `String`. */
+export function exactText(value: unknown): string {
+  return isExactNumber(value) ? value.rawJSON : String(value);
+}
+
+/** A deep copy that keeps exact numbers (`structuredClone` turns them into
+ * plain `{rawJSON}` objects). */
+export function cloneExact<T>(value: T): T {
+  if (isExactNumber(value) || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(cloneExact) as T;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, cloneExact(item)]),
+  ) as T;
+}

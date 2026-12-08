@@ -39,31 +39,31 @@ async fn legacy_store() -> (Arc<dyn GraphBackend>, AppState, PromotionTarget) {
     raw.create_edge(
         "facts",
         json!({
-            "_key": "cg113-expected-fact",
+            "_key": "legacy-expected-fact",
             "_from": "entities/meridian",
             "_to": "entities/compound-x",
             "relation_type": "SUPPLIES",
             "space_id": SPACE,
-            "evidence_chunk_id": "cg113-chunk-1",
+            "evidence_chunk_id": "legacy-chunk-1",
         }),
     )
     .await
     .unwrap();
     let state = AppState::new_shared(raw.clone());
-    let baseline = promotion_context("cg113-baseline", &eval_spec());
-    let candidate = promotion_context("cg113-candidate", &eval_spec());
-    let baseline_original = submit_evaluation(&state, "cg113-baseline-a", baseline.clone()).await;
-    let baseline_replay = submit_evaluation(&state, "cg113-baseline-b", baseline).await;
+    let baseline = promotion_context("legacy-baseline", &eval_spec());
+    let candidate = promotion_context("legacy-candidate", &eval_spec());
+    let baseline_original = submit_evaluation(&state, "legacy-baseline-a", baseline.clone()).await;
+    let baseline_replay = submit_evaluation(&state, "legacy-baseline-b", baseline).await;
     let candidate_original =
-        submit_evaluation(&state, "cg113-candidate-a", candidate.clone()).await;
-    let candidate_replay = submit_evaluation(&state, "cg113-candidate-b", candidate).await;
+        submit_evaluation(&state, "legacy-candidate-a", candidate.clone()).await;
+    let candidate_replay = submit_evaluation(&state, "legacy-candidate-b", candidate).await;
     let evidence = state
         .promotions
         .register_evidence(
             TENANT,
             INCARNATION,
             admin(),
-            "cg113-evidence",
+            "legacy-evidence",
             RegisterEvidenceRequest {
                 candidate_original_job_id: candidate_original,
                 candidate_replay_job_id: candidate_replay,
@@ -83,7 +83,7 @@ async fn legacy_store() -> (Arc<dyn GraphBackend>, AppState, PromotionTarget) {
             INCARNATION,
             &evidence.id,
             admin(),
-            "cg113-promote",
+            "legacy-promote",
             PromoteRequest {
                 expected_head_decision_id: None,
                 reason: "unsigned M18 selection".into(),
@@ -104,7 +104,7 @@ async fn legacy_store() -> (Arc<dyn GraphBackend>, AppState, PromotionTarget) {
 async fn flow() {
     let (source_raw, source, target) = legacy_store().await;
     let mut snapshot = source_raw.export_snapshot().await.unwrap();
-    snapshot["collections"]["cg113_marker"] = json!({
+    snapshot["collections"]["legacy_marker"] = json!({
         "type": "document",
         "documents": {"marker": {"_key": "marker", "value": 1}}
     });
@@ -125,7 +125,7 @@ async fn flow() {
     refused(
         fresh
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &snapshot)
+            .import_snapshot(TENANT, INCARNATION, snapshot.clone())
             .await,
         "evidence",
         "fresh store",
@@ -136,7 +136,7 @@ async fn flow() {
         HEADS_COLLECTION,
         JOBS_COLLECTION,
         "facts",
-        "cg113_marker",
+        "legacy_marker",
     ] {
         assert_eq!(stored(&fresh_raw, collection).await, 0, "{collection}");
     }
@@ -160,7 +160,7 @@ async fn flow() {
     refused(
         fresh
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &decision_only)
+            .import_snapshot(TENANT, INCARNATION, decision_only.clone())
             .await,
         "decision",
         "decision without its evidence",
@@ -171,7 +171,7 @@ async fn flow() {
     // nothing new is introduced.
     source
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
 
@@ -187,10 +187,10 @@ async fn flow() {
     let plain_state = AppState::new_shared(plain_raw.clone());
     plain_state
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &plain)
+        .import_snapshot(TENANT, INCARNATION, plain.clone())
         .await
         .unwrap();
-    assert_eq!(stored(&plain_raw, "cg113_marker").await, 1);
+    assert_eq!(stored(&plain_raw, "legacy_marker").await, 1);
 
     // With legacy restore switched on by the operator the chain imports,
     // and the rebuilt head is still marked unsigned.
@@ -199,7 +199,7 @@ async fn flow() {
     restored.promotions.configure_legacy_promotion_import(true);
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
     let restored_head = restored
@@ -221,7 +221,7 @@ async fn flow() {
         .unwrap();
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
 

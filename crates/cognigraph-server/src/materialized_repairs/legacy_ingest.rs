@@ -76,8 +76,10 @@ impl PromotionManager {
     }
 
     /// Admission for every server-side occurrence writer. The caller must hold
-    /// `transition_lock` through reconciliation, including any provider calls,
-    /// so deployment and tenant retirement cannot overtake an admitted write.
+    /// `transition_lock` from this check through reconciliation, so deployment
+    /// and tenant retirement cannot overtake an admitted write. A provider call
+    /// is not made under the lock: directed construction checks admission,
+    /// releases the lock for the completion, and checks again before writing.
     pub(crate) async fn ensure_unmaterialized_ingest_allowed_locked(
         &self,
         tenant: &str,
@@ -96,7 +98,7 @@ impl PromotionManager {
         }
         require_native_atomic_backend(self)?;
         let chains = self
-            .validated_deployment_chains_locked(tenant, incarnation)
+            .current_deployment_chains_locked(tenant, incarnation)
             .await?;
         if chains.contains_key(space_type) {
             return Err(conflict(format!(
@@ -116,7 +118,7 @@ impl PromotionManager {
         vetoes: &[VetoRule],
     ) -> Result<usize, CogniGraphError> {
         let (tenant, incarnation) = scope;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_unmaterialized_ingest_allowed_locked(tenant, incarnation, space_type)
             .await?;
         ingest_chunks(backend, space_type, config, chunks, vetoes).await

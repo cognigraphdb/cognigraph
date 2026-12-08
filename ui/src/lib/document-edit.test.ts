@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { normalizeDocument } from "./api-documents.ts";
 import { editedDocument } from "./document-edit.ts";
 import { documentJson } from "./documents.ts";
+import { parseExactJson } from "./exact-json.ts";
 
 const raw = {
   _id: "qa/original",
@@ -76,5 +77,47 @@ describe("raw document editing", () => {
     for (const draft of ["{bad", "null", "[]", "true", "1", '"text"']) {
       expect(() => editedDocument(normalizeDocument(raw), draft)).toThrow();
     }
+  });
+});
+
+describe("exact numbers in an edit", () => {
+  // Read as the console reads a stored document.
+  const stored = parseExactJson(
+    '{"_id": "qa/wide", "_key": "wide", "stats": {"big": 9007199254740993, ' +
+      '"negative": -9007199254740993, "ratio": 1.0, "note": "before"}, "top": 9007199254740993}',
+  ) as Record<string, unknown>;
+
+  it("the editor shows the stored numbers", () => {
+    const text = documentJson(normalizeDocument(stored, "qa"));
+    for (const literal of [
+      '"big": 9007199254740993',
+      '"negative": -9007199254740993',
+      '"ratio": 1.0',
+    ])
+      expect(text).toContain(literal);
+  });
+
+  it("editing a sibling resends the object with the stored numbers unchanged", () => {
+    const document = normalizeDocument(stored, "qa");
+    const draft = documentJson(document).replace('"note": "before"', '"note": "after"');
+    const edit = editedDocument(document, draft);
+    expect(Object.keys(edit.patch)).toEqual(["stats"]);
+    expect(JSON.stringify(edit.patch)).toBe(
+      '{"stats":{"big":9007199254740993,"negative":-9007199254740993,"ratio":1.0,"note":"after"}}',
+    );
+  });
+
+  it("an unedited exact number is not sent", () => {
+    const document = normalizeDocument(stored, "qa");
+    expect(editedDocument(document, documentJson(document)).patch).toEqual({});
+  });
+
+  it("changing an exact number sends its new text", () => {
+    const document = normalizeDocument(stored, "qa");
+    const draft = documentJson(document).replace(
+      '"top": 9007199254740993',
+      '"top": 9007199254740995',
+    );
+    expect(JSON.stringify(editedDocument(document, draft).patch)).toBe('{"top":9007199254740995}');
   });
 });

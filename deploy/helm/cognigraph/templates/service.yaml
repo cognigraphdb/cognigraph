@@ -4,6 +4,9 @@ metadata:
   name: {{ include "cognigraph.fullname" . }}
   labels:
     {{- include "cognigraph.labels" . | nindent 4 }}
+    # Marks the Service the ServiceMonitor scrapes, so the headless one is not
+    # scraped a second time.
+    cognigraph.io/metrics: "true"
   {{- with .Values.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}

@@ -14,10 +14,10 @@ impl PromotionManager {
         actor.require_role(Role::PolicyApprover)?;
         validate_idempotency_key(idempotency_key)?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
-        let now = now_millis();
+        let now = self.accepted_now();
         validate_statement_scope(
             &request.statement,
             POLICY_APPROVAL_DOMAIN,

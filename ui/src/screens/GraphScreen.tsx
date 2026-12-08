@@ -11,12 +11,13 @@ import { PageHeader } from "../components/PageHeader.tsx";
 import { RequestFeedback } from "../components/RequestFeedback.tsx";
 import { SelectedGraphPath } from "../components/SelectedGraphPath.tsx";
 import { useRequestResult } from "../hooks/useRequestResult.ts";
+import { admitTraversal, GRAPH_NODE_BUDGET } from "../lib/graph-budget.ts";
 import {
   type ExplorerGraph,
-  mergeExplorerGraphs,
   parseTraversalResponse,
   pathForSelection,
 } from "../lib/graph-explorer.ts";
+import { type Positions, placeNodes } from "../lib/graph-layout.ts";
 import type { Notify } from "../types.ts";
 
 interface GraphScreenProps {
@@ -39,11 +40,15 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
   const inputKey = JSON.stringify([startVertex, edgeCollection, direction, depth, minConfidence]);
   const { state: result, run: runResult } = useRequestResult<{
     graph: ExplorerGraph;
+    positions: Positions;
     rootId: string;
     vertexId: string;
-    emptyExpansion: boolean;
+    added: number;
+    omittedNodes: number;
+    omittedEdges: number;
   }>(api, inputKey);
   const graph = result.status === "success" ? result.data.graph : undefined;
+  const positions = result.status === "success" ? result.data.positions : undefined;
   const rootId = result.status === "success" ? result.data.rootId : "";
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
@@ -62,38 +67,65 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
   const loadTraversal = useCallback(
     (vertexId: string, merge = false) =>
       runResult(
-        async () => {
-          const response = await api.post("/graph/traverse", {
-            start_vertex: vertexId,
-            edge_collection: edgeCollection,
-            direction,
-            min_depth: 1,
-            max_depth: depth,
-            min_confidence: minConfidence,
-            path_decay: 0.8,
-          });
-          const incoming = parseTraversalResponse(response);
+        async (signal) => {
+          const response = await api.post(
+            "/graph/traverse",
+            {
+              start_vertex: vertexId,
+              edge_collection: edgeCollection,
+              direction,
+              min_depth: 1,
+              max_depth: depth,
+              min_confidence: minConfidence,
+              path_decay: 0.8,
+            },
+            { signal },
+          );
+          // Within the node budget, and placed once: an expansion keeps the
+          // nodes already shown where they are and places only new ones.
+          const current = merge ? graph : undefined;
+          const admitted = admitTraversal(current, parseTraversalResponse(response), vertexId);
+          const root = merge ? rootId : vertexId;
           return {
-            graph: merge ? mergeExplorerGraphs(graph, incoming, vertexId) : incoming,
-            rootId: merge ? rootId : vertexId,
+            graph: admitted.graph,
+            positions: placeNodes(admitted.graph, root, current ? positions : undefined, vertexId),
+            rootId: root,
             vertexId,
-            emptyExpansion: merge && incoming.nodes.length === 0,
+            added: admitted.graph.nodes.length - (current?.nodes.length ?? 0),
+            omittedNodes: admitted.omittedNodes,
+            omittedEdges: admitted.omittedEdges,
           };
         },
         (completed) => {
           setSelectedNodeId(vertexId);
           setSelectedEdgeId(undefined);
           setSelectedPathId(pathForSelection(completed.graph, vertexId)?.id);
+          const leftOut =
+            completed.omittedNodes > 0
+              ? `; ${completed.omittedNodes.toLocaleString("en-US")} nodes left out at the ${GRAPH_NODE_BUDGET}-node limit`
+              : "";
           notify(
-            completed.emptyExpansion
-              ? "No additional neighbors found from this node"
-              : merge
-                ? "Neighborhood added to the graph"
-                : "Graph traversal completed",
+            merge && completed.added === 0
+              ? completed.omittedNodes > 0
+                ? `Node limit reached${leftOut}`
+                : "No additional neighbors found from this node"
+              : `${merge ? "Neighborhood added to the graph" : "Graph traversal completed"}${leftOut}`,
+            completed.omittedNodes > 0 ? "warning" : "success",
           );
         },
       ),
-    [api, depth, direction, edgeCollection, minConfidence, notify, graph, rootId, runResult],
+    [
+      api,
+      depth,
+      direction,
+      edgeCollection,
+      minConfidence,
+      notify,
+      graph,
+      positions,
+      rootId,
+      runResult,
+    ],
   );
 
   // A newly created relationship may change the toolbar's input scope. Start
@@ -239,6 +271,9 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
         {result.status !== "success" ? null : mode === "visual" ? (
           <VisualExplorer
             graph={graph}
+            omittedEdges={result.data.omittedEdges}
+            omittedNodes={result.data.omittedNodes}
+            positions={positions}
             onEdge={selectEdge}
             onNode={selectNode}
             rootId={rootId}
@@ -290,6 +325,9 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
 
 function VisualExplorer({
   graph,
+  positions,
+  omittedNodes,
+  omittedEdges,
   rootId,
   selectedNodeId,
   selectedEdgeId,
@@ -298,6 +336,9 @@ function VisualExplorer({
   onEdge,
 }: {
   graph?: ExplorerGraph;
+  positions?: Positions;
+  omittedNodes: number;
+  omittedEdges: number;
   rootId: string;
   selectedNodeId?: string;
   selectedEdgeId?: string;
@@ -305,7 +346,7 @@ function VisualExplorer({
   onNode: (id: string) => void;
   onEdge: (id: string) => void;
 }) {
-  if (!graph || graph.nodes.length === 0) {
+  if (!graph || !positions || graph.nodes.length === 0) {
     return (
       <div className="empty-state-base graph-empty-state">
         <Graph aria-hidden="true" size={42} />
@@ -319,8 +360,17 @@ function VisualExplorer({
   }
   return (
     <div className="graph-canvas-wrap">
+      {omittedNodes > 0 ? (
+        <p className="graph-budget-note" role="status">
+          Showing {graph.nodes.length.toLocaleString("en-US")} nodes, the explorer's limit of{" "}
+          {GRAPH_NODE_BUDGET}. The last traversal left out {omittedNodes.toLocaleString("en-US")}{" "}
+          nodes and {omittedEdges.toLocaleString("en-US")} edges; the JSON view has its full
+          response.
+        </p>
+      ) : null}
       <GraphCanvas
         graph={graph}
+        positions={positions}
         onEdge={onEdge}
         onNode={onNode}
         rootId={rootId}

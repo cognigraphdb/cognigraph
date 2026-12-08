@@ -27,7 +27,7 @@ pub struct RefusalContext<'a> {
     pub origin: &'a str,
     /// Extraction policy revision when the origin has one.
     pub policy: Option<&'a str>,
-    /// Model attribution, e.g. `directed:<model>@directed-policy-v2`.
+    /// Model attribution, e.g. `directed:<model>@directed-policy-v4`.
     pub attribution: &'a str,
     pub actor: &'a str,
 }
@@ -65,6 +65,8 @@ pub struct LedgerOutcome {
     pub rows: Vec<Value>,
     pub stored: usize,
     pub dropped: usize,
+    /// Why some rows could not be written, when a store error stopped them.
+    pub error: Option<String>,
 }
 
 /// Identity of a refusal: origin, space, gate, triple, chunk and evidence.
@@ -103,21 +105,85 @@ pub async fn record_refusals(
     backend: &dyn GraphBackend,
     ctx: &RefusalContext<'_>,
     refusals: &[RefusalRow],
-) -> Result<LedgerOutcome> {
+) -> LedgerOutcome {
     record_refusals_capped(backend, ctx, refusals, MAX_REFUSALS_PER_TENANT).await
 }
 
 /// Append with an explicit cap (tests exercise the boundary directly).
+///
+/// Never fails: a store error is reported in [`LedgerOutcome::error`] and
+/// every row it kept from the ledger comes back with `stored: false`, counted
+/// as dropped. A row another request stored first counts as stored.
 pub async fn record_refusals_capped(
     backend: &dyn GraphBackend,
     ctx: &RefusalContext<'_>,
     refusals: &[RefusalRow],
     cap: usize,
-) -> Result<LedgerOutcome> {
-    let mut outcome = LedgerOutcome::default();
+) -> LedgerOutcome {
     if refusals.is_empty() {
-        return Ok(outcome);
+        return LedgerOutcome::default();
     }
+    let recorded_at = now_secs();
+    let docs: Vec<Value> = refusals
+        .iter()
+        .map(|row| refusal_doc(ctx, row, recorded_at))
+        .collect();
+    let (mut outcome, pending) = match plan(backend, &docs, cap).await {
+        Ok(planned) => planned,
+        Err(error) => {
+            let mut outcome = LedgerOutcome {
+                rows: docs,
+                ..LedgerOutcome::default()
+            };
+            let all: Vec<usize> = (0..outcome.rows.len()).collect();
+            outcome.unstore(&all, &error);
+            return outcome;
+        }
+    };
+    if let Err((written, error)) = write(backend, &docs, &pending).await {
+        outcome.unstore(&pending[written..], &error);
+    }
+    outcome
+}
+
+impl LedgerOutcome {
+    /// Mark the rows at `indices`, and the repeats of their keys in the
+    /// same request, as kept from the ledger by `error`.
+    fn unstore(&mut self, indices: &[usize], error: &cognigraph_core::CogniGraphError) {
+        let keys: HashSet<String> = indices
+            .iter()
+            .filter_map(|&i| self.rows[i]["_key"].as_str().map(str::to_string))
+            .collect();
+        let mut uncounted: HashSet<String> = HashSet::new();
+        for row in &mut self.rows {
+            let Some(key) = row["_key"]
+                .as_str()
+                .filter(|k| keys.contains(*k))
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            if row["stored"] == json!(true) && uncounted.insert(key) {
+                self.stored = self.stored.saturating_sub(1);
+            }
+            if row["stored"] != json!(false) {
+                row["stored"] = json!(false);
+                self.dropped += 1;
+            }
+        }
+        self.error = Some(error.to_string());
+    }
+}
+
+/// Decide each row's fate before writing: already recorded, new within the
+/// cap, or dropped at the cap. Returns the outcome with `stored` flags set
+/// as if every new row lands, and the indices of the rows to insert.
+async fn plan(
+    backend: &dyn GraphBackend,
+    docs: &[Value],
+    cap: usize,
+) -> Result<(LedgerOutcome, Vec<usize>)> {
+    let mut outcome = LedgerOutcome::default();
     let existing = backend
         .list_collections()
         .await?
@@ -125,32 +191,15 @@ pub async fn record_refusals_capped(
         .find(|c| c.name == REFUSALS_COLLECTION)
         .map(|c| usize::try_from(c.count).unwrap_or(usize::MAX));
     let mut capacity = cap.saturating_sub(existing.unwrap_or(0));
-    let recorded_at = now_secs();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut ops = Vec::new();
-    for row in refusals {
-        let key = refusal_key(ctx, row);
-        let mut doc = json!({
-            "_key": key,
-            "space_type": ctx.space_type,
-            "origin": ctx.origin,
-            "gate": row.gate,
-            "source": row.source,
-            "relation": row.relation,
-            "target": row.target,
-            "chunk_id": row.chunk_id,
-            "evidence": row.evidence,
-            "reason": row.reason,
-            "policy": ctx.policy,
-            "attribution": ctx.attribution,
-            "actor": ctx.actor,
-            "recorded_at": recorded_at,
-        });
-        let stored = if seen.contains(&key) {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut pending = Vec::new();
+    for (i, doc) in docs.iter().enumerate() {
+        let key = doc["_key"].as_str().unwrap_or_default();
+        let stored = if seen.contains(key) {
             true
         } else if existing.is_some()
             && backend
-                .get_document(REFUSALS_COLLECTION, &key)
+                .get_document(REFUSALS_COLLECTION, key)
                 .await?
                 .is_some()
         {
@@ -161,38 +210,83 @@ pub async fn record_refusals_capped(
             capacity -= 1;
             seen.insert(key);
             outcome.stored += 1;
-            ops.push(BatchOp::Insert {
-                collection: REFUSALS_COLLECTION.into(),
-                doc: doc.clone(),
-            });
+            pending.push(i);
             true
         } else {
             outcome.dropped += 1;
             false
         };
-        doc["stored"] = json!(stored);
-        outcome.rows.push(doc);
+        let mut row = doc.clone();
+        row["stored"] = json!(stored);
+        outcome.rows.push(row);
     }
-    if !ops.is_empty() {
-        backend
-            .ensure_collection(REFUSALS_COLLECTION, CollectionType::Document)
-            .await?;
-        backend.execute_batch(ops).await?;
+    Ok((outcome, pending))
+}
+
+/// Insert the planned rows in one batch. When the batch fails (a concurrent
+/// request stored one of the rows first, or the store refuses batches), each
+/// row is inserted on its own and a row already present counts as written.
+/// On error, returns how many of `pending` were written before it.
+async fn write(
+    backend: &dyn GraphBackend,
+    docs: &[Value],
+    pending: &[usize],
+) -> std::result::Result<(), (usize, cognigraph_core::CogniGraphError)> {
+    if pending.is_empty() {
+        return Ok(());
     }
-    Ok(outcome)
+    backend
+        .ensure_collection(REFUSALS_COLLECTION, CollectionType::Document)
+        .await
+        .map_err(|error| (0, error))?;
+    let ops = pending
+        .iter()
+        .map(|&i| BatchOp::Insert {
+            collection: REFUSALS_COLLECTION.into(),
+            doc: docs[i].clone(),
+        })
+        .collect();
+    if backend.execute_batch(ops).await.is_ok() {
+        return Ok(());
+    }
+    for (written, &i) in pending.iter().enumerate() {
+        match backend
+            .create_document(REFUSALS_COLLECTION, docs[i].clone())
+            .await
+        {
+            Ok(_) | Err(cognigraph_core::CogniGraphError::DocumentConflict(_)) => {}
+            Err(error) => return Err((written, error)),
+        }
+    }
+    Ok(())
+}
+
+fn refusal_doc(ctx: &RefusalContext<'_>, row: &RefusalRow, recorded_at: f64) -> Value {
+    json!({
+        "_key": refusal_key(ctx, row),
+        "space_type": ctx.space_type,
+        "origin": ctx.origin,
+        "gate": row.gate,
+        "source": row.source,
+        "relation": row.relation,
+        "target": row.target,
+        "chunk_id": row.chunk_id,
+        "evidence": row.evidence,
+        "reason": row.reason,
+        "policy": ctx.policy,
+        "attribution": ctx.attribution,
+        "actor": ctx.actor,
+        "recorded_at": recorded_at,
+    })
 }
 
 /// Put the ledger outcome on a construction response. A ledger failure is
 /// reported, never allowed to fail the construction that already happened.
-pub fn attach(response: &mut Value, outcome: Result<LedgerOutcome>) {
-    let outcome = match outcome {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            tracing::warn!(error = %error, "construction refusal ledger write failed");
-            response["refusals_error"] = json!(error.to_string());
-            LedgerOutcome::default()
-        }
-    };
+pub fn attach(response: &mut Value, outcome: LedgerOutcome) {
+    if let Some(error) = &outcome.error {
+        tracing::warn!(error = %error, "construction refusal ledger write failed");
+        response["refusals_error"] = json!(error);
+    }
     response["refusals"] = json!(outcome.rows);
     response["refusals_stored"] = json!(outcome.stored);
     response["refusals_dropped"] = json!(outcome.dropped);

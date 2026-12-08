@@ -169,3 +169,50 @@ async fn refusals_happen_before_any_constraint_is_stored() {
         .unwrap();
     assert_eq!(none["count"], 0);
 }
+
+/// The listing says which declarations answer equality reads: a
+/// single-field unique constraint and every non-unique index do; a compound
+/// unique constraint is enforced but never read.
+#[tokio::test]
+async fn listing_reports_which_indexes_serve_reads() {
+    let state = AppState::new(NativeBackend::new());
+    for body in [
+        json!({ "fields": ["email"] }),
+        json!({ "fields": ["first", "last"] }),
+        json!({ "fields": ["team"], "unique": false }),
+        json!({ "fields": ["profile.handle"], "sparse": true }),
+        json!({ "fields": ["org", "role"], "unique": false }),
+    ] {
+        let Json(_) = ensure_index(
+            State(state.clone()),
+            Path("users".into()),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+        .await
+        .unwrap();
+    }
+    let Json(listed) = list_indexes(State(state), Path("users".into()))
+        .await
+        .unwrap();
+    let reads: Vec<(String, bool)> = listed["indexes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|index| {
+            (
+                index["name"].as_str().unwrap().to_string(),
+                index["used_for_reads"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            ("email_unique".to_string(), true),
+            ("first_last_unique".to_string(), false),
+            ("team_idx".to_string(), true),
+            ("profile.handle_unique".to_string(), true),
+            ("org_role_idx".to_string(), true),
+        ]
+    );
+}

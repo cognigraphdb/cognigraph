@@ -1,0 +1,150 @@
+{
+  "host": {
+    "machine": "arm64",
+    "system": "Darwin",
+    "docker": "29.10.1",
+    "image_platform": "linux/amd64"
+  },
+  "work": {
+    "documents": 4000,
+    "writers": 8,
+    "readers": 16,
+    "point_reads": 8000,
+    "cgql_queries": 2400,
+    "text_searches": 2400,
+    "lua_scripts": 800,
+    "rounds": 4
+  },
+  "images": {
+    "cognigraph:a": {
+      "id": "sha256:0123456789abcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "summary": {
+        "write_wall_s": {
+          "median": 1.317,
+          "min": 1.1,
+          "max": 1.5
+        },
+        "write_cpu_s": {
+          "median": 2.375,
+          "min": 2.0,
+          "max": 3.0
+        },
+        "point_read_wall_s": {
+          "median": 0.575,
+          "min": 0.5,
+          "max": 0.75
+        },
+        "point_read_cpu_s": {
+          "median": 0.188,
+          "min": 0.0,
+          "max": 0.5
+        },
+        "cgql_wall_s": {
+          "median": 3.05,
+          "min": 2.999,
+          "max": 3.25
+        },
+        "cgql_cpu_s": {
+          "median": 1.25,
+          "min": 1.0,
+          "max": 2.0
+        },
+        "text_search_wall_s": {
+          "median": 10.025,
+          "min": 9.9,
+          "max": 10.1
+        },
+        "text_search_cpu_s": {
+          "median": 0.135,
+          "min": 0.1,
+          "max": 0.2
+        },
+        "lua_wall_s": {
+          "median": 7.639,
+          "min": 7.0,
+          "max": 8.0
+        },
+        "lua_cpu_s": {
+          "median": 0.305,
+          "min": 0.29,
+          "max": 0.35
+        },
+        "rss_mib": {
+          "median": 120.25,
+          "min": 119.75,
+          "max": 121.0
+        },
+        "peak_rss_mib": {
+          "median": 140.125,
+          "min": 139.5,
+          "max": 141.0
+        }
+      }
+    },
+    "example.org/cognigraph:b": {
+      "id": "sha256:fedcba987654cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "summary": {
+        "write_wall_s": {
+          "median": 0.001,
+          "min": 0.0,
+          "max": 0.001
+        },
+        "write_cpu_s": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "point_read_wall_s": {
+          "median": 123456.788,
+          "min": 123456.786,
+          "max": 123456.789
+        },
+        "point_read_cpu_s": {
+          "median": 4.0,
+          "min": 2.5,
+          "max": 5.5
+        },
+        "cgql_wall_s": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "cgql_cpu_s": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "text_search_wall_s": {
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "text_search_cpu_s": {
+          "median": 1.0,
+          "min": 1.0,
+          "max": 1.0
+        },
+        "lua_wall_s": {
+          "median": 2.0,
+          "min": 2.0,
+          "max": 2.0
+        },
+        "lua_cpu_s": {
+          "median": 2.0,
+          "min": 2.0,
+          "max": 2.0
+        },
+        "rss_mib": {
+          "median": 64.0,
+          "min": 64.0,
+          "max": 64.0
+        },
+        "peak_rss_mib": {
+          "median": 65.5,
+          "min": 64.0,
+          "max": 67.0
+        }
+      }
+    }
+  }
+}

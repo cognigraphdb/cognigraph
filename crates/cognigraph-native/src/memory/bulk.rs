@@ -3,7 +3,8 @@
 //! Unlike the ordinary write path, documents are stored exactly as given: no
 //! `created_at`/`updated_at` stamps and no edge `relation_type`/`confidence`
 //! defaults, because an importer must preserve the source's JSON values. Only
-//! `_id` is derived from the collection and `_key`. Every document is checked
+//! `_id` is derived from the collection and `_key`, and a read-only `_vector`
+//! marker is dropped. Every document is checked
 //! under the single write lock (shape, existing and repeated keys, unique
 //! constraints against the store and earlier documents in the call) before
 //! one store transaction persists them all; a refusal changes nothing.
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::storage::StoreOp;
 
-use super::helpers::collection_mut;
+use super::helpers::{collection_mut, shape_problem};
 use super::{NativeBackend, indexes};
 
 fn prepare(
@@ -23,6 +24,9 @@ fn prepare(
 ) -> Result<(String, Value)> {
     let invalid =
         |message: &str| CogniGraphError::ValidationError(format!("{collection}: {message}"));
+    if let Some(problem) = shape_problem(collection_type, &doc) {
+        return Err(invalid(&problem));
+    }
     let object = doc
         .as_object_mut()
         .ok_or_else(|| invalid("bulk insert documents must be JSON objects"))?;
@@ -46,7 +50,24 @@ fn prepare(
         }
     }
     object.insert("_id".into(), json!(id));
+    // The one field not stored as given: the vector marker is read-only.
+    super::vectors::drop_marker(&mut doc);
     Ok((key, doc))
+}
+
+/// A refused bulk insert: the error, and the position in the call of the
+/// document it stopped at when the refusal belongs to one document (shape,
+/// existing or repeated key, unique constraint). Nothing was written.
+#[derive(Debug)]
+pub struct BulkInsertRefusal {
+    pub index: Option<usize>,
+    pub error: CogniGraphError,
+}
+
+impl From<CogniGraphError> for BulkInsertRefusal {
+    fn from(error: CogniGraphError) -> Self {
+        Self { index: None, error }
+    }
 }
 
 impl NativeBackend {
@@ -55,6 +76,19 @@ impl NativeBackend {
     /// malformed, its key already exists or repeats within the call, or it
     /// violates a declared unique constraint.
     pub fn bulk_insert(&self, collection: &str, docs: Vec<Value>) -> Result<()> {
+        self.bulk_insert_locating(collection, docs)
+            .map_err(|refusal| refusal.error)
+    }
+
+    /// [`Self::bulk_insert`] that also says which document a refusal stopped
+    /// at. Documents are checked in order, so that is the first offending one,
+    /// and a caller that moved its documents in need not keep copies to find
+    /// it.
+    pub fn bulk_insert_locating(
+        &self,
+        collection: &str,
+        docs: Vec<Value>,
+    ) -> std::result::Result<(), BulkInsertRefusal> {
         let mut state = self.write_state()?;
         let collection_type = *state
             .collection_types
@@ -63,8 +97,12 @@ impl NativeBackend {
         let mut shadow: indexes::Shadow = Default::default();
         let mut seen = std::collections::HashSet::new();
         let mut planned = Vec::with_capacity(docs.len());
-        for doc in docs {
-            let (key, doc) = prepare(collection, collection_type, doc)?;
+        for (index, doc) in docs.into_iter().enumerate() {
+            let at = |error: CogniGraphError| BulkInsertRefusal {
+                index: Some(index),
+                error,
+            };
+            let (key, doc) = prepare(collection, collection_type, doc).map_err(at)?;
             let exists = if self.paged() {
                 state
                     .keys
@@ -77,11 +115,11 @@ impl NativeBackend {
                     .is_some_and(|stored| stored.contains_key(&key))
             };
             if exists || !seen.insert(key.clone()) {
-                return Err(CogniGraphError::DocumentConflict(format!(
+                return Err(at(CogniGraphError::DocumentConflict(format!(
                     "{collection}/{key}"
-                )));
+                ))));
             }
-            let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
+            let added = indexes::check(&state, &shadow, collection, &key, &doc).map_err(at)?;
             indexes::shadow_write(&mut shadow, collection, &key, &indexes::NONE, &added);
             planned.push((key, doc, added));
         }
@@ -100,13 +138,13 @@ impl NativeBackend {
         for (key, _, added) in &planned {
             ops.extend(indexes::ops(collection, key, &indexes::NONE, added));
         }
-        self.persist(&ops)?;
+        self.persist(&mut state, &ops)?;
 
         self.triples_invalidate(collection);
         for (key, doc, added) in &planned {
             indexes::apply(&mut state, collection, key, &indexes::NONE, added);
-            let stored = self.strip_embedding_if_sidecar(doc.clone());
             if self.paged() {
+                let stored = self.without_vector(doc.clone());
                 state
                     .keys
                     .entry(collection.to_string())
@@ -114,9 +152,9 @@ impl NativeBackend {
                     .insert(key.clone());
                 self.cache_put(collection, key, &stored);
             } else {
-                collection_mut(&mut state, collection, collection_type).insert(key.clone(), stored);
+                collection_mut(&mut state, collection, collection_type);
+                state.put_resident(collection, key, doc.clone(), self.keeps_vectors());
             }
-            self.sidecar_apply_write(collection, key, Some(doc));
         }
         Ok(())
     }

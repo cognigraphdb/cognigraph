@@ -5,6 +5,7 @@
 //! mutations share `PromotionManager::transition_lock`, preserving the
 //! singleton/non-HA boundary used by M18 promotion decisions.
 
+use crate::panic_boundary::Recover;
 use std::collections::{BTreeMap, HashSet};
 
 use cognigraph_auth::{Role, User};
@@ -22,10 +23,10 @@ use crate::artifact_attestations::{
     MAX_ARTIFACT_ATTESTATIONS_PER_TENANT, MAX_ARTIFACT_MANIFEST_BYTES_PER_TENANT,
 };
 use crate::promotions::{
-    DIGEST_ALGORITHM, PolicyGovernanceBinding, PromotionActor, PromotionDecision,
+    DIGEST_ALGORITHM, Fingerprint, PolicyGovernanceBinding, PromotionActor, PromotionDecision,
     PromotionEvidence, PromotionManager, PromotionPage, PromotionTarget, ResolvedPromotionPolicy,
-    canonical_digest, canonical_json_bytes, digest_bytes, now_millis, record_digest,
-    same_stored_record, scoped_key, validate_idempotency_key, validate_reason,
+    canonical_digest, digest_bytes, record_digest, same_stored_record, scoped_key,
+    validate_idempotency_key, validate_reason,
 };
 use crate::semantic_repairs::{
     MAX_SEMANTIC_REPAIR_CANDIDATE_BYTES_PER_TENANT, MAX_SEMANTIC_REPAIR_REVIEWS_PER_TENANT,
@@ -87,6 +88,7 @@ mod policy_binding;
 mod promotion_intent;
 
 mod queries;
+pub(crate) use queries::KeyUse;
 
 mod key_validation;
 

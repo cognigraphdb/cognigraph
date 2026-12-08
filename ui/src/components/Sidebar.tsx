@@ -15,6 +15,7 @@ import {
 import { Tooltip } from "antd";
 import { NavLink } from "react-router";
 import { routeAccess } from "../lib/access.ts";
+import { healthView } from "../lib/health-view.ts";
 import type { HealthSnapshot } from "../types.ts";
 import { useAccess } from "./AccessBoundary.tsx";
 import { BrandMark } from "./BrandMark.tsx";
@@ -43,6 +44,7 @@ const tenantsEntry = { label: "Tenants", path: "/tenants", icon: Buildings };
 
 export function Sidebar({ collapsed, health, onToggle }: SidebarProps) {
   const access = useAccess();
+  const view = healthView(health);
   const items = [...navigation, tenantsEntry].filter(
     ({ path }) => routeAccess(path, access).allowed,
   );
@@ -69,15 +71,9 @@ export function Sidebar({ collapsed, health, onToggle }: SidebarProps) {
       </nav>
 
       <div className="sidebar-footer">
-        <div className="health-line">
+        <div className="health-line" data-health={view.tone}>
           <Circle aria-hidden="true" className="health-dot" size={9} weight="fill" />
-          <span>
-            {health.status === "online"
-              ? "System healthy"
-              : health.status === "checking"
-                ? "Checking system"
-                : "System offline"}
-          </span>
+          <span>{view.system}</span>
         </div>
         <small>Version {health.version ?? "—"}</small>
         <button

@@ -51,6 +51,11 @@ async fn create_document(
     })))
 }
 
+/// Documents in one `GET /api/documents` page when `limit` is omitted.
+pub(crate) const DEFAULT_LIST_LIMIT: usize = 100;
+/// Largest `limit` the list route accepts.
+pub(crate) const MAX_LIST_LIMIT: usize = 1000;
+
 #[derive(Deserialize)]
 struct ListQuery {
     collection: String,
@@ -58,18 +63,38 @@ struct ListQuery {
     offset: Option<usize>,
 }
 
+/// One page of a collection. An omitted `limit` is one default page, never
+/// the whole collection. One row past the page is read to tell whether
+/// another page follows, so `next_offset` is null exactly on the last page.
 async fn list_documents(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let docs = state
-        .backend
-        .list_documents(&q.collection, q.limit, q.offset)
-        .await?;
+    let limit = q.limit.unwrap_or(DEFAULT_LIST_LIMIT);
+    if !(1..=MAX_LIST_LIMIT).contains(&limit) {
+        return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
+            format!("limit must be from 1 to {MAX_LIST_LIMIT}, got {limit}"),
+        )));
+    }
+    let offset = q.offset.unwrap_or(0);
+    let backend = state.backend.clone();
+    let mut docs = crate::offload::off_runtime(move || async move {
+        backend
+            .list_documents(&q.collection, Some(limit + 1), Some(offset))
+            .await
+    })
+    .await?;
+    let next_offset = if docs.len() > limit {
+        docs.truncate(limit);
+        Some(offset + limit)
+    } else {
+        None
+    };
 
     Ok(Json(serde_json::json!({
         "results": docs,
         "count": docs.len(),
+        "next_offset": next_offset,
     })))
 }
 
@@ -170,6 +195,29 @@ fn default_batch_size() -> usize {
     64
 }
 
+/// Refuse an `embedding_field` that would overwrite the text being embedded
+/// or a field the store manages (`_key`, `_id`, edge ends, timestamps).
+fn check_embedding_field(text_field: &str, embedding_field: &str) -> Result<(), AppError> {
+    use cognigraph_core::CogniGraphError;
+    let reason = if embedding_field.trim().is_empty() {
+        Some("must not be empty")
+    } else if embedding_field == text_field {
+        Some("must differ from text_field")
+    } else if embedding_field.starts_with('_')
+        || matches!(embedding_field, "created_at" | "updated_at")
+    {
+        Some("names a field the store manages")
+    } else {
+        None
+    };
+    match reason {
+        Some(reason) => Err(AppError(CogniGraphError::ValidationError(format!(
+            "embedding_field `{embedding_field}` {reason}"
+        )))),
+        None => Ok(()),
+    }
+}
+
 #[derive(Deserialize)]
 struct EmbedBatchRequest {
     collection: String,
@@ -202,16 +250,16 @@ async fn embed_documents(
     // preflight so managed/system collection requests do no external work.
     crate::system_collections::deny_public_collection_mutation(&req.collection)?;
 
-    let embedder = state.embedder.clone().ok_or_else(|| {
-        AppError(CogniGraphError::BackendError(
-            "No embedding provider configured. Set COGNIGRAPH_EMBEDDING_PROVIDER env var.".into(),
-        ))
-    })?;
+    let embedder = state
+        .embedder
+        .clone()
+        .ok_or_else(|| AppError(crate::provider_failure::embedding_not_configured()))?;
     if req.items.is_empty() {
         return Err(AppError(CogniGraphError::ValidationError(
             "items is empty".into(),
         )));
     }
+    check_embedding_field(&req.text_field, &req.embedding_field)?;
     let batch_size = req.batch_size.clamp(1, 2048);
 
     // Validate everything BEFORE the first provider call.
@@ -233,37 +281,50 @@ async fn embed_documents(
         }
     }
 
-    // Embed in provider batches, up to EMBED_CONCURRENCY requests in
-    // flight; order restored by batch index.
-    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(EMBED_CONCURRENCY));
-    let mut handles = Vec::new();
-    for (index, chunk) in texts.chunks(batch_size).enumerate() {
-        let chunk: Vec<String> = chunk.to_vec();
-        let embedder = embedder.clone();
-        let semaphore = semaphore.clone();
-        handles.push(tokio::spawn(async move {
-            let _permit = semaphore.acquire().await;
-            let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
-            embedder.embed(&refs).await.map(|vectors| (index, vectors))
-        }));
-    }
-    let batches = handles.len();
+    // Embed in provider batches, at most EMBED_CONCURRENCY calls in flight.
+    // The JoinSet owns every call: returning early (a failed batch) or the
+    // request being dropped aborts the calls in flight, and batches not yet
+    // started never start.
+    let batches = texts.len().div_ceil(batch_size);
+    let mut chunks = texts.chunks(batch_size).enumerate();
+    let mut pending = tokio::task::JoinSet::new();
     let mut embedded: Vec<(usize, Vec<Vec<f64>>)> = Vec::with_capacity(batches);
-    for handle in handles {
-        let result = handle
-            .await
+    loop {
+        while pending.len() < EMBED_CONCURRENCY {
+            let Some((index, chunk)) = chunks.next() else {
+                break;
+            };
+            let chunk: Vec<String> = chunk.to_vec();
+            let embedder = embedder.clone();
+            pending.spawn(async move {
+                let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+                embedder.embed(&refs).await.map(|vectors| (index, vectors))
+            });
+        }
+        let Some(joined) = pending.join_next().await else {
+            break;
+        };
+        let result = joined
             .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?
-            .map_err(|e| AppError(CogniGraphError::EmbeddingError(e.to_string())))?;
+            .map_err(|e| {
+                AppError(crate::provider_failure::embedding_failure(
+                    "document embedding",
+                    &e,
+                ))
+            })?;
         embedded.push(result);
     }
     embedded.sort_by_key(|(index, _)| *index);
     let vectors: Vec<Vec<f64>> = embedded.into_iter().flat_map(|(_, v)| v).collect();
     if vectors.len() != req.items.len() {
-        return Err(AppError(CogniGraphError::EmbeddingError(format!(
-            "provider returned {} vectors for {} items",
-            vectors.len(),
-            req.items.len()
-        ))));
+        return Err(AppError(crate::provider_failure::embedding_failure(
+            "document embedding",
+            &anyhow::anyhow!(
+                "the provider returned {} vectors for {} items",
+                vectors.len(),
+                req.items.len()
+            ),
+        )));
     }
 
     // Store: one atomic transaction for the whole batch (H4: this is the
@@ -271,32 +332,19 @@ async fn embed_documents(
     let mut ops: Vec<cognigraph_core::BatchOp> = Vec::with_capacity(req.items.len());
     for (mut item, vector) in req.items.into_iter().zip(vectors) {
         item[req.embedding_field.as_str()] = serde_json::json!(vector);
-        let existing_key = if req.upsert {
-            match item.get("_key").and_then(|v| v.as_str()) {
-                Some(key)
-                    if state
-                        .backend
-                        .get_document(&req.collection, key)
-                        .await?
-                        .is_some() =>
-                {
-                    Some(key.to_string())
-                }
-                _ => None,
+        let collection = req.collection.clone();
+        // Upsert is decided inside the batch transaction, so a concurrent
+        // insert or delete of the same key cannot slip in between.
+        ops.push(if req.upsert {
+            cognigraph_core::BatchOp::Upsert {
+                collection,
+                doc: item,
             }
         } else {
-            None
-        };
-        ops.push(match existing_key {
-            Some(key) => cognigraph_core::BatchOp::Update {
-                collection: req.collection.clone(),
-                key,
-                merge: item,
-            },
-            None => cognigraph_core::BatchOp::Insert {
-                collection: req.collection.clone(),
+            cognigraph_core::BatchOp::Insert {
+                collection,
                 doc: item,
-            },
+            }
         });
     }
     let stored = state.backend.execute_batch(ops).await?;
@@ -339,6 +387,14 @@ mod tests {
 
     fn state() -> AppState {
         AppState::new(NativeBackend::new()).with_embedder(MockEmbedder)
+    }
+
+    /// The stored vector of `documents/{key}`: reads leave it out, the
+    /// snapshot export has it.
+    async fn stored_vector(state: &AppState, key: &str) -> serde_json::Value {
+        state.backend.export_snapshot().await.unwrap()["collections"]["documents"]["documents"][key]
+            ["embedding"]
+            .clone()
     }
 
     fn request(items: Vec<serde_json::Value>, batch_size: usize) -> EmbedBatchRequest {
@@ -388,7 +444,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(doc["embedding"], json!([5.0, 1.0, 0.0]));
+        assert!(doc.get("embedding").is_none(), "{doc}");
+        assert_eq!(stored_vector(&state, "doc1").await, json!([5.0, 1.0, 0.0]));
         assert_eq!(doc["title"], "Original title", "{doc}");
         assert_eq!(doc["kept"], true, "{doc}");
         assert_eq!(doc["text"], "alpha");
@@ -419,20 +476,8 @@ mod tests {
         assert_eq!(response["batches"], 2); // 3 items, batch_size 2
 
         // Embeddings landed per item, order preserved across batches.
-        let doc = state
-            .backend
-            .get_document("documents", "c2")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc["embedding"], json!([9.0, 1.0, 0.0]));
-        let doc = state
-            .backend
-            .get_document("documents", "c3")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc["embedding"], json!([1.0, 1.0, 0.0]));
+        assert_eq!(stored_vector(&state, "c2").await, json!([9.0, 1.0, 0.0]));
+        assert_eq!(stored_vector(&state, "c3").await, json!([1.0, 1.0, 0.0]));
     }
 
     #[tokio::test]
@@ -821,3 +866,15 @@ mod tests {
         assert_eq!(response["side_views_deleted"], json!(0));
     }
 }
+
+#[cfg(test)]
+#[path = "documents_embed_tests.rs"]
+mod embed_tests;
+
+#[cfg(test)]
+#[path = "documents_list_tests.rs"]
+mod list_tests;
+
+#[cfg(test)]
+#[path = "documents_vector_marker_tests.rs"]
+mod vector_marker_tests;

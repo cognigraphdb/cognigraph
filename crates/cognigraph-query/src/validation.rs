@@ -67,11 +67,26 @@ pub enum ValidationError {
     #[error("mutations cannot be combined with COLLECT")]
     MutationWithCollect,
 
+    #[error("UPSERT search object must name at least one field")]
+    EmptyUpsertSearch,
+
     #[error("DOCUMENT() is not supported in mutation queries")]
     DocumentInMutation,
 
     #[error("correlated traversal starts are not supported in mutation queries")]
     CorrelatedTraversalInMutation,
+
+    /// A start that reads no variable is evaluated once, before any document
+    /// is read, so a `DOCUMENT()` call in it could never resolve.
+    #[error(
+        "DOCUMENT() is not supported in a traversal start that reads no variable: pass the start id, or bind the document with LET and start from that variable"
+    )]
+    DocumentInUncorrelatedTraversalStart,
+
+    /// A literal traversal start that is not a string; the payload names what
+    /// it is.
+    #[error("traversal start must be a document id string, got {0}")]
+    TraversalStartNotId(String),
 
     #[error("invalid COLLATE locale `{0}`")]
     InvalidCollation(String),
@@ -113,11 +128,17 @@ pub fn validate_query_with_options(
     query: &Query,
     options: ValidationOptions,
 ) -> Result<(), ValidationError> {
-    validate_query_at_depth(query, options, 0)?;
+    let body = validate_query_at_depth(query, options, 0);
     if query.mutation.is_some() {
-        mutation::validate_backend_reads(query)?;
+        // A mutation refuses DOCUMENT() wherever it appears, so that is the
+        // rule to name, not the narrower one about traversal starts.
+        if body == Err(ValidationError::DocumentInUncorrelatedTraversalStart) {
+            return Err(ValidationError::DocumentInMutation);
+        }
+        body?;
+        return mutation::validate_backend_reads(query);
     }
-    Ok(())
+    body
 }
 
 /// v2 positional semantics: the body is walked in written order and every
@@ -189,6 +210,9 @@ fn validate_query_tail(
                 update,
                 ..
             } => {
+                if matches!(search, Expr::Object(fields) if fields.is_empty()) {
+                    return Err(ValidationError::EmptyUpsertSearch);
+                }
                 validate_expr(search, &scope)?;
                 validate_expr(insert, &scope)?;
                 validate_expr(update, &scope)?;
@@ -377,14 +401,71 @@ fn is_numeric_literal_expr(expr: &Expr) -> bool {
 /// Reject a start vertex that cannot be an identifier no matter what the data
 /// says. Anything that could evaluate to a string — a variable, a field, a bind
 /// variable, a call — is left to the run; a numeric or boolean literal is a
-/// mistake the query author can be told about now rather than at runtime.
+/// mistake the query author can be told about now rather than at runtime. So is
+/// `DOCUMENT()` in a start that reads no variable: such a start is evaluated
+/// once before the run, when no document has been read.
 fn validate_traversal_start(expr: &Expr) -> Result<(), ValidationError> {
-    match expr {
-        Expr::Number(_) | Expr::Bool(_) | Expr::Null | Expr::Array(_) | Expr::Object(_) => Err(
-            ValidationError::UnknownIdentifier("traversal start".to_string()),
-        ),
-        _ => Ok(()),
-    }
+    let got = match expr {
+        Expr::Number(_) => "a number",
+        Expr::Unary { expr, .. } if matches!(expr.as_ref(), Expr::Number(_)) => "a number",
+        Expr::Bool(_) => "a boolean",
+        Expr::Null => "null",
+        Expr::Array(_) => "an array",
+        Expr::Object(_) => "an object",
+        _ => {
+            if !reads_variable(expr)
+                && any_expr(
+                    expr,
+                    &|node| matches!(node, Expr::FunctionCall { name, .. } if name.eq_ignore_ascii_case("DOCUMENT")),
+                )
+            {
+                return Err(ValidationError::DocumentInUncorrelatedTraversalStart);
+            }
+            return Ok(());
+        }
+    };
+    Err(ValidationError::TraversalStartNotId(got.to_string()))
+}
+
+/// Does this expression read a variable bound above it?
+///
+/// An expression that names no variable — a literal or a bind variable — has
+/// the same value for every row, so a traversal start like that is evaluated
+/// once before the run. Anything that reaches for an identifier is correlated
+/// and can only be resolved per row. Erring toward "correlated" is the safe
+/// direction: it costs a per-row resolution, while erring the other way would
+/// evaluate the start against an environment that does not have the variable.
+pub(crate) fn reads_variable(expr: &Expr) -> bool {
+    any_expr(expr, &|node| matches!(node, Expr::Identifier(_)))
+}
+
+/// Does `expr` or any expression inside it satisfy `hit`? Subqueries are not
+/// entered: the grammar only allows them as LET values, never inside a
+/// traversal start. Recursion is bounded by the parser's expression depth cap.
+fn any_expr(expr: &Expr, hit: &impl Fn(&Expr) -> bool) -> bool {
+    hit(expr)
+        || match expr {
+            Expr::Unary { expr, .. } => any_expr(expr, hit),
+            Expr::Binary { left, right, .. } => any_expr(left, hit) || any_expr(right, hit),
+            Expr::FunctionCall { args, .. } => args.iter().any(|arg| any_expr(arg, hit)),
+            Expr::Field { base, .. } => any_expr(base, hit),
+            Expr::Array(items) => items.iter().any(|item| any_expr(item, hit)),
+            Expr::Object(fields) => fields.iter().any(|field| any_expr(&field.value, hit)),
+            Expr::Conditional {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                any_expr(condition, hit) || any_expr(then_branch, hit) || any_expr(else_branch, hit)
+            }
+            Expr::Identifier(_)
+            | Expr::BindVar(_)
+            | Expr::String(_)
+            | Expr::Number(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::Subquery(_) => false,
+        }
 }
 
 /// Literal operands are checked here; bound operands are checked with the

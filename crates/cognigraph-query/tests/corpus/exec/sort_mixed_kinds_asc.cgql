@@ -1,0 +1,1 @@
+FOR d IN documents LET k = d.active == null ? d.category : d.score SORT k RETURN d._key

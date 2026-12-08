@@ -6,6 +6,7 @@
 //! and can then receive an attributed Admin decision. Immutable evidence and
 //! decisions are authority; the current target head is a repairable projection.
 
+use crate::panic_boundary::Recover;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
-use crate::jobs::{JOB_ARCHIVE_COLLECTION, JOBS_COLLECTION, JobManager};
+use crate::jobs::{EvaluationSourceError, JOB_ARCHIVE_COLLECTION, JOBS_COLLECTION, JobManager};
 
 pub const EVIDENCE_COLLECTION: &str = "_cognigraph_evaluation_evidence";
 pub const DECISIONS_COLLECTION: &str = "_cognigraph_promotion_decisions";
@@ -63,6 +64,11 @@ const MAX_REASON_BYTES: usize = 1024;
 const MAX_URI_BYTES: usize = 2048;
 const MAX_PAGE_SIZE: usize = 200;
 pub(crate) const MAX_RECONCILE_DECISIONS: usize = 10_000;
+/// Rejections and blocked promotions one target keeps; past it, a new
+/// target channel is needed. Every reconciliation of the target reads them.
+pub(crate) const MAX_NON_ACTIONABLE_DECISIONS_PER_TARGET: usize = 1_000;
+/// Evidence bundles one target keeps; registration reads them all.
+pub(crate) const MAX_EVIDENCE_PER_TARGET: usize = 10_000;
 
 const EVIDENCE_FIELDS: &[&str] = &[
     "_key",
@@ -125,6 +131,7 @@ const HEAD_FIELDS: &[&str] = &[
     "applied_decision_id",
     "selection",
     "updated_at_ms",
+    "unsigned_legacy",
     "projection_digest",
 ];
 
@@ -170,14 +177,29 @@ use comparison::*;
 mod canonical;
 pub use canonical::*;
 
+mod verified;
+pub(crate) use verified::{Fingerprint, Remembered, VerifiedPayloads, VerifiedSizes};
+
 mod validation;
 pub use validation::*;
+
+mod acceptance_clock;
+pub(crate) use acceptance_clock::{AcceptanceClock, require_clock_at_least};
 
 mod record_identity;
 pub use record_identity::*;
 
 mod manager;
 pub use manager::*;
+
+mod tenant_locks;
+pub(crate) use tenant_locks::TenantLocks;
+
+pub(crate) mod authority_memo;
+pub(crate) use authority_memo::with_authority_memo;
+
+mod validated_state;
+pub(crate) use validated_state::{DeploymentChains, ValidatedState};
 
 mod repository;
 
@@ -203,6 +225,8 @@ mod snapshot_import;
 
 mod snapshot_validation;
 
+mod snapshot_job_bodies;
+
 mod evidence_validation;
 
 mod decision_validation;
@@ -212,6 +236,7 @@ mod chain_validation;
 mod heads;
 
 mod storage;
+pub(crate) use storage::unparseable;
 
 mod target_history;
 

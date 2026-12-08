@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { rejects } from "../testing/rejects.ts";
 import { createExecutionGuard, type IsCurrentExecution } from "./execution-guard.ts";
 
 function deferred() {
@@ -50,12 +51,14 @@ describe("console execution ownership", () => {
     const response = deferred();
     const first = guard.run(() => response.promise);
     response.reject(new Error("offline"));
-    await expect(first).rejects.toThrow("offline");
-    await expect(
-      guard.run(() => {
-        throw new Error("invalid input");
-      }),
-    ).rejects.toThrow("invalid input");
+    (await rejects(first)).toThrow("offline");
+    (
+      await rejects(
+        guard.run(() => {
+          throw new Error("invalid input");
+        }),
+      )
+    ).toThrow("invalid input");
     expect(await guard.run(async () => {})).toBe(true);
   });
 

@@ -1315,3 +1315,6 @@ async fn independent_policy_authority_survives_later_revocation_but_cannot_be_re
 
     state.jobs.shutdown().await;
 }
+
+#[path = "governance_nfc_tests.rs"]
+mod nfc;

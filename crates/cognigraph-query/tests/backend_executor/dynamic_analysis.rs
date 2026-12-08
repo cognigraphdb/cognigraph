@@ -274,14 +274,17 @@ async fn correlated_traversal_fetch_statistics_count_distinct_starts() {
 }
 
 #[tokio::test]
-async fn document_resolution_preserves_deadline_and_convergence_errors_under_analysis() {
+async fn document_resolution_preserves_deadline_errors_and_settles_deep_chains_under_analysis() {
     for prefix in ["", "EXPLAIN ANALYZE "] {
         let backend = DocumentLookupBackend {
             fetch_delay: Some(std::time::Duration::from_millis(50)),
             ..Default::default()
         };
+        // Twelve lookups, at most eight in flight: the deadline passes while
+        // the first eight are out, and no further lookup starts.
+        let ids: Vec<String> = (0..12).map(|i| format!(r#""persons/x{i}""#)).collect();
         let err = parse_and_execute_backend_with_options(
-            &format!(r#"{prefix}RETURN DOCUMENT(["persons/p1","persons/p2"])"#),
+            &format!("{prefix}RETURN DOCUMENT([{}])", ids.join(",")),
             &backend,
             &HashMap::new(),
             QueryMode::ReadOnly,
@@ -295,17 +298,20 @@ async fn document_resolution_preserves_deadline_and_convergence_errors_under_ana
         .unwrap_err();
         assert_eq!(err, ExecutionError::TimeBudgetExceeded);
         assert!(
-            backend.fetches.lock().unwrap().len() <= 1,
+            backend.fetches.lock().unwrap().len() <= 8,
             "deadline stops the lookup batch"
         );
-        let err = parse_and_execute_backend(
+        // Each nesting level resolves in its own round; the round limit
+        // follows the number of reads in the query, so the chain settles.
+        let rows = parse_and_execute_backend(
             &format!(r#"{prefix}RETURN DOCUMENT(DOCUMENT(DOCUMENT(DOCUMENT(DOCUMENT("chain/0").ref).ref).ref).ref)._id"#),
             &DocumentLookupBackend::default(), &HashMap::new(),
-        ).await.unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("did not resolve within the allowed rounds")
-        );
+        ).await.unwrap();
+        if prefix.is_empty() {
+            assert_eq!(rows, [json!("chain/4")]);
+        } else {
+            assert_eq!(rows[0]["stats"]["document_fetches"], 5, "{rows:?}");
+        }
     }
 }
 
@@ -327,6 +333,31 @@ async fn document_budget_stops_fetching_at_the_limit_including_missing_ids() {
         )
         .await;
         assert_eq!(result.unwrap_err(), ExecutionError::RowBudgetExceeded(1));
-        assert_eq!(*backend.fetches.lock().unwrap(), vec!["persons/gone"]);
+        // A lookup is charged before it is sent: the second is refused, so
+        // at most the first reaches the backend.
+        let fetches = backend.fetches.lock().unwrap().clone();
+        assert!(
+            fetches.len() <= 1 && fetches.iter().all(|id| id == "persons/gone"),
+            "{fetches:?}"
+        );
+
+        // A missing id still costs a unit: two units cover both lookups.
+        let backend = DocumentLookupBackend::default();
+        parse_and_execute_backend_with_options(
+            &format!(r#"{prefix}RETURN DOCUMENT(["persons/gone","persons/p1"] )"#),
+            &backend,
+            &HashMap::new(),
+            QueryMode::ReadOnly,
+            ExecutionBudget {
+                max_source_rows: Some(2),
+                time_budget_ms: None,
+                ..ExecutionBudget::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut fetches = backend.fetches.lock().unwrap().clone();
+        fetches.sort();
+        assert_eq!(fetches, ["persons/gone", "persons/p1"]);
     }
 }

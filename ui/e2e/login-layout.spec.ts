@@ -18,15 +18,19 @@ async function expectCentered(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
 }
 
+// Scrolling moves in whole pixels while layout can end a fraction of a pixel
+// further (it does with Linux font metrics), so an edge may sit up to 1 px out.
+const SUBPIXEL = 1;
+
 async function expectReachable(page: Page, control: Locator) {
   await control.scrollIntoViewIfNeeded();
   const box = await control.boundingBox();
   const viewport = page.viewportSize();
   if (!box || !viewport) throw new Error("Control geometry is unavailable");
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.y).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
-  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+  expect(box.x).toBeGreaterThanOrEqual(-SUBPIXEL);
+  expect(box.y).toBeGreaterThanOrEqual(-SUBPIXEL);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + SUBPIXEL);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + SUBPIXEL);
 }
 
 test("login fits narrow viewports while the authenticated workspace keeps its desktop width", async ({

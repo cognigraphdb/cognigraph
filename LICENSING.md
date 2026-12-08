@@ -32,10 +32,13 @@ a Permitted Purpose. A hosted "CogniGraph as a service" is not.
 - Native storage backend (redb primary, resident and paged modes, rebuildable
   derivatives)
 - CGQL v2: `FOR`/`FILTER`/`SORT`/`LIMIT`/`LET`/`COLLECT`, subqueries, joins,
-  traversals, mutations, `EXPLAIN ANALYZE`, index-assisted planning
+  traversals, mutations, `EXPLAIN ANALYZE`, equality lookups on declared
+  indexes, and filter, projection and limit pushdown into scans
 - Full-text (tantivy) and vector search, hybrid retrieval, semantic query cache
 - Lua scripting with `graph.query()` and the instruction/time budgets
-- Embedding providers (OpenAI-compatible, Ollama, Cloudflare, ONNX)
+- Embedding providers selected at start with `COGNIGRAPH_EMBEDDING_PROVIDER`
+  (the [configuration reference](docs/operations/configuration.md#configuration-reference)
+  lists them)
 - Authentication, JWT, RBAC, rate limiting, request timeouts
 - The HTTP API, OpenAPI document, CLI, management console, Docker image and
   Helm chart
@@ -88,7 +91,9 @@ Each crate's `Cargo.toml` declares its license. Enterprise crates carry a
 The server and CLI build as **Community by default**. The optional `enterprise`
 Cargo feature includes the Enterprise crates and governed/tenant execution
 modules. Enable it on both binaries for Enterprise operations. Docker follows
-the same default; Helm's `edition` value selects the matching image tag.
+the same default. The published images are `cognigraph/cognigraph`
+(Community) and `cognigraph/cognigraph-enterprise` (Enterprise) with the same
+version tags; Helm's `edition` value selects the matching repository.
 See [building and running editions](docs/operations/running.md#build-editions).
 
 Community exposes the ordinary single-tenant database API and an edition-specific

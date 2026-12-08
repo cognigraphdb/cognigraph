@@ -1,0 +1,186 @@
+//! A stored promotion record that does not parse is unreadable (503) and
+//! names its collection and key on every read path that meets it, and the
+//! tenant's mutation latch is still set where it was before.
+
+use super::read_cost::{register, seeded};
+use super::*;
+
+/// A well-formed record id, so the read reaches the store.
+const PLANTED: &str = "ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01";
+
+/// A row in the tenant's scope that is not a record of its collection.
+async fn plant(state: &AppState, collection: &str, kind: &str, id: &str) -> String {
+    let key = scoped_key(TENANT, INCARNATION, kind, id);
+    state.promotions.ensure_repository(TENANT).await.unwrap();
+    state
+        .promotions
+        .backend
+        .create_document(
+            collection,
+            json!({
+                "_key": key,
+                "tenant": TENANT,
+                "tenant_incarnation": INCARNATION,
+                "target": {"space_type": SPACE, "channel": "stable"},
+                "garbage": true,
+            }),
+        )
+        .await
+        .unwrap();
+    key
+}
+
+/// The error is `UnreadableRecord`, answers 503 and names collection and key.
+fn assert_unreadable(error: CogniGraphError, collection: &str, key: &str) {
+    let message = error.to_string();
+    assert!(
+        matches!(error, CogniGraphError::UnreadableRecord(_)),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("`{collection}/{key}`")),
+        "{message}"
+    );
+    let response = axum::response::IntoResponse::into_response(crate::error::AppError(error));
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+fn latched(state: &AppState) -> bool {
+    state.promotions.ensure_mutations_healthy(TENANT).is_err()
+}
+
+#[test]
+fn status_names_an_unparseable_decision() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-status").await;
+        let key = plant(&state, DECISIONS_COLLECTION, "d", PLANTED).await;
+        let error = state
+            .promotions
+            .operator_status(TENANT, INCARNATION)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, DECISIONS_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}
+
+#[test]
+fn status_names_an_unparseable_head() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-head").await;
+        let key = plant(&state, HEADS_COLLECTION, "h", PLANTED).await;
+        let error = state
+            .promotions
+            .operator_status(TENANT, INCARNATION)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, HEADS_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}
+
+#[test]
+fn recovery_names_an_unparseable_evidence_bundle() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-recover").await;
+        let key = plant(&state, EVIDENCE_COLLECTION, "e", PLANTED).await;
+        let error = state
+            .promotions
+            .recover_tenant(TENANT, INCARNATION)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, EVIDENCE_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}
+
+#[test]
+fn import_validation_names_an_unparseable_stored_decision() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-import").await;
+        let key = plant(&state, DECISIONS_COLLECTION, "d", PLANTED).await;
+        let error = state
+            .promotions
+            .preflight_snapshot_locked(TENANT, INCARNATION, &json!({"collections": {}}))
+            .await
+            .unwrap_err();
+        assert_unreadable(error, DECISIONS_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}
+
+#[test]
+fn registering_evidence_names_an_unparseable_bundle_of_its_target() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-register").await;
+        let key = plant(&state, EVIDENCE_COLLECTION, "e", PLANTED).await;
+        let error = register(&state, "unreadable-register").await.unwrap_err();
+        assert_unreadable(error, EVIDENCE_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}
+
+#[test]
+fn promoting_names_an_unparseable_decision_of_its_target() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-promote").await;
+        let evidence = register(&state, "unreadable-promote").await.unwrap();
+        let key = plant(&state, DECISIONS_COLLECTION, "d", PLANTED).await;
+        let error = state
+            .promotions
+            .promote(
+                TENANT,
+                INCARNATION,
+                &evidence.record.id,
+                admin(),
+                "unreadable-promote-promote",
+                PromoteRequest {
+                    expected_head_decision_id: None,
+                    reason: "candidate A passed the frozen gates".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_unreadable(error, DECISIONS_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}
+
+#[test]
+fn reading_one_record_names_it() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-get").await;
+        let key = plant(&state, DECISIONS_COLLECTION, "d", PLANTED).await;
+        let error = state
+            .promotions
+            .get_decision(TENANT, INCARNATION, PLANTED)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, DECISIONS_COLLECTION, &key);
+        assert!(latched(&state));
+        let error = state
+            .promotions
+            .get_raw::<PromotionDecision>(DECISIONS_COLLECTION, &key)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, DECISIONS_COLLECTION, &key);
+    });
+}
+
+#[test]
+fn listing_names_an_unparseable_record() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-list").await;
+        let key = plant(&state, EVIDENCE_COLLECTION, "e", PLANTED).await;
+        let error = state
+            .promotions
+            .list_evidence(TENANT, INCARNATION, 10, None)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, EVIDENCE_COLLECTION, &key);
+        assert!(latched(&state));
+    });
+}

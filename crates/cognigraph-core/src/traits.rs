@@ -153,9 +153,10 @@ pub trait GraphBackend: Send + Sync {
         offset: Option<usize>,
     ) -> Result<Vec<serde_json::Value>> {
         let rows = self.list_documents(collection, None, None).await?;
+        let prepared = crate::types::PredicateSet::new(predicates);
         Ok(rows
             .into_iter()
-            .filter(|doc| predicates.iter().all(|p| p.matches(doc)))
+            .filter(|doc| prepared.matches(doc))
             .skip(offset.unwrap_or(0))
             .take(limit.unwrap_or(usize::MAX))
             .map(|doc| match fields {
@@ -184,6 +185,28 @@ pub trait GraphBackend: Send + Sync {
             "backend `{}` does not support snapshots",
             self.backend_name()
         )))
+    }
+
+    /// The same snapshot as `export_snapshot`, as consecutive pieces of its
+    /// JSON text, for streaming it out. Default: the built snapshot, written
+    /// one document at a time. A backend that can read a consistent view of
+    /// its data without building it opts in to bound the memory an export
+    /// takes and to keep writers from waiting while it is read.
+    async fn export_snapshot_chunks(&self) -> Result<crate::snapshot::SnapshotChunks> {
+        Ok(crate::snapshot::value_chunks(self.export_snapshot().await?))
+    }
+
+    /// `export_snapshot_chunks` without the documents `filter` leaves out.
+    /// Default: the built snapshot, filtered, then written out. A wrapper
+    /// forwards it; a backend that streams its export applies the filter
+    /// while it writes.
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: crate::snapshot::DocumentFilter,
+    ) -> Result<crate::snapshot::SnapshotChunks> {
+        let mut snapshot = self.export_snapshot().await?;
+        filter.retain(&mut snapshot);
+        Ok(crate::snapshot::value_chunks(snapshot))
     }
 
     /// Restore a snapshot produced by `export_snapshot`: creates collections
@@ -219,6 +242,50 @@ pub trait GraphBackend: Send + Sync {
         vertex_id: &str,
         direction: Direction,
     ) -> Result<Vec<serde_json::Value>>;
+
+    /// One page of the edges [`GraphBackend::get_edges`] returns, in `_key`
+    /// order: the first `limit` edges whose key sorts after `after_key`
+    /// (from the start when `None`), and whether more remain.
+    ///
+    /// Backends with an ordered adjacency index should override this so a
+    /// page fetches only its own edges. The default is correctness-first: it
+    /// reads every edge of the vertex, sorts by `_key`, then applies the
+    /// cursor and the limit.
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        let edges = self.get_edges(collection, vertex_id, direction).await?;
+        let mut keyed = edges
+            .into_iter()
+            .map(|edge| {
+                let key = edge
+                    .get("_key")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        crate::error::CogniGraphError::BackendError(format!(
+                            "backend `{}` returned an edge without a string `_key`",
+                            self.backend_name()
+                        ))
+                    })?
+                    .to_string();
+                Ok((key, edge))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        let after = |key: &str| after_key.is_none_or(|cursor| key > cursor);
+        Ok(EdgePage::take(
+            keyed
+                .into_iter()
+                .filter(|(key, _)| after(key))
+                .map(|(_, edge)| edge),
+            limit,
+        ))
+    }
 
     /// Execute a batch of writes atomically: either every operation
     /// applies or none does. Backends without transactional batches keep
@@ -297,6 +364,28 @@ pub trait GraphBackend: Send + Sync {
     /// Index definitions recorded for a collection, names resolved.
     async fn list_indexes(&self, _collection: &str) -> Result<Vec<IndexDef>> {
         Ok(Vec::new())
+    }
+
+    /// The index `list_documents_filtered` reads instead of scanning when a
+    /// predicate is `path == value`: `"primary"` for `_key`, otherwise an
+    /// index name from `list_indexes`. `value` is `None` when it is not yet
+    /// known (EXPLAIN over a bind variable); the answer then covers the
+    /// values the backend can look up. Results never depend on it — it
+    /// describes the access path, nothing more. The default is a scan.
+    async fn equality_index(
+        &self,
+        _collection: &str,
+        _path: &[String],
+        _value: Option<&serde_json::Value>,
+    ) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Whether the named index answers equality filters (the index
+    /// listing's `used_for_reads`). It describes the access path only;
+    /// results never depend on it. The default is a backend that reads none.
+    async fn index_answers_equality(&self, _collection: &str, _name: &str) -> Result<bool> {
+        Ok(false)
     }
 
     /// Drop an index by name; `Ok(false)` when it did not exist.

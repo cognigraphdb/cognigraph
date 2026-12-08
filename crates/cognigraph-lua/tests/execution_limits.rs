@@ -94,6 +94,7 @@ async fn both_query_permissions_receive_row_limits_and_share_elapsed_time() {
                 engine
                     .execute(r#"return graph.query("FOR n IN [1,2] RETURN n")"#)
                     .unwrap(),
+                // CGQL array literals hold floats; Lua passes them through unchanged.
                 json!([1, 2])
             );
             let start = Instant::now();

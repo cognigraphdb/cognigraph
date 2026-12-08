@@ -47,8 +47,9 @@ store is open), startup probe allows five minutes for a large resident store.
 For datasets larger than memory set `storage.mode=paged` and
 `storage.vectorMode=sidecar`, then size `storage.cacheBytes` and
 `resources.limits.memory` together. The volume holds `cognigraph.redb` plus
-rebuildable `*.sidecar` and `*.tantivy/` derivatives; budget roughly 2× the
-raw JSON size.
+rebuildable derivatives next to it: `.vectors` sidecars, unfinished
+`.vectors.tmp` builds and `.tantivy` directories, each named
+`cognigraph.redb.<hash>.<kind>`. Budget roughly 2× the raw JSON size.
 
 ## Values the server reads
 
@@ -59,8 +60,14 @@ and the chart refuses the same values at render time. Numbers such as
 whole numbers; they are rendered in plain digits, never as `1e+06`. The
 switches `auth.enabled`, `server.cgql.mutationsEnabled` and
 `server.queryCache.enabled` must be YAML booleans: with `--set-string`, or
-quoted in a values file, the render fails. Variables passed through
-`extraEnv` are not checked by the chart; the server checks them at startup.
+quoted in a values file, the render fails. The server also refuses a
+setting that cannot take effect, and so does the chart: `storage.cacheBytes`
+without `storage.mode=paged`, and `server.queryCache.backend=persistent`
+with `enterprise.multiTenant` (each tenant's query cache is kept in memory).
+In multi-tenant mode the chart clears the image's single-store path,
+because the server refuses both storage roots together. Variables passed
+through `extraEnv` are not checked by the chart; the server checks them at
+startup, including their names: a misspelt `COGNIGRAPH_*` name stops it.
 
 ## Upgrades
 
@@ -72,16 +79,33 @@ across upgrades and uninstalls (`helm uninstall` does not delete the PVC).
 
 `enterprise.multiTenant`, `enterprise.governanceRootPublicKey` and
 `enterprise.artifactCas` require `edition: enterprise`; Community values with
-these settings fail rendering. Build the image with
-`--build-arg COGNIGRAPH_EDITION=enterprise`. Production use requires the
+these settings fail rendering. Production use requires the
 [Enterprise License](../../../LICENSE-COMMERCIAL). See
 [LICENSING.md](../../../LICENSING.md).
 
-`edition` defaults to `community`. Without an explicit `image.tag`, the chart
-selects `appVersion` for Community and `appVersion-enterprise` for Enterprise.
-An explicit tag takes precedence: the operator must supply the matching build.
-The chart selects an image; it does not compile or publish one. `/health` reports
-the running edition. Both editions remain single-writer deployments.
+## Image
+
+`edition` defaults to `community` and selects the published repository:
+`cognigraph/cognigraph` for Community, `cognigraph/cognigraph-enterprise` for
+Enterprise. Both use plain `x.y.z` version tags, and the chart's `appVersion`
+is the CogniGraph version it was released with, so the defaults run the
+published image of that version.
+
+- `image.repository` replaces the published repository, for a mirror or a
+  local build; the image must match `edition` (an Enterprise build uses
+  `--build-arg COGNIGRAPH_EDITION=enterprise`).
+- `image.tag` selects another version.
+- `image.digest` (`sha256:` and 64 hexadecimal digits) pins the image as
+  `repository@digest`, which is the recommended way to deploy a recorded
+  release; the tag then only names the `app.kubernetes.io/version` label.
+
+The chart selects an image; it does not compile or publish one. `/health`
+reports the running edition. Both editions remain single-writer deployments.
+
+The image serves the web console on the database port. `server.serveConsole`
+defaults to `false`, which clears the image's console path so the pod answers
+only the API; set it to `true` to serve the console from
+`server.consolePath` (`/ui` in the published images).
 
 ## Values
 
@@ -95,10 +119,13 @@ private and never replaces an existing one. Run it on a schedule you control
 with an admin token, for example from outside the cluster:
 
 ```sh
-kubectl exec -n cognigraph cognigraph-0 -- cognigraph --token "$TOKEN" export > snapshot.json
+printf '%s\n' "$TOKEN" | kubectl exec -i -n cognigraph cognigraph-0 -- cognigraph --token-file - export > snapshot.json
 ```
 
-or snapshot the data volume with your storage tooling. External artifact CAS
+or snapshot the data volume with your storage tooling. With Enterprise
+multi-tenancy, `export` covers the store of the token user's tenant, so export
+each tenant under one of its own users; a volume snapshot holds every tenant
+(one store file each) and the control store. External artifact CAS
 and rebuildable indexes are not in the snapshot; follow the
 [recovery guide](../../../docs/operations/recovery.md). Values that still set
 `backup.enabled=true` are refused, so an upgrade cannot drop a backup silently.
@@ -106,9 +133,11 @@ and rebuildable indexes are not in the snapshot; follow the
 ## Labels and verification
 
 Custom `podLabels` apply to the server pod
-and cannot replace chart identity labels. Set `image.repository` and `image.tag`
-to an image available to the cluster; this chart does not publish the local
-`cognigraph:2.7.1` image.
+and cannot replace chart identity labels. The ServiceMonitor scrapes the main
+Service only, so each pod is scraped once. With `auth.enabled`, `/metrics`
+answers only an Admin credential (the host administrator's in multi-tenant
+mode): create a Secret holding that account's API token and name it in `metrics.serviceMonitor.bearerTokenSecret` (`name`, `key`);
+the chart refuses to render a ServiceMonitor without it.
 
 From the repository root, with Task, Helm, Bun and Docker installed:
 

@@ -811,7 +811,7 @@
         {
           "_id": "fact_semantics/fact-1533a942b1ae39c87acabc95402f6174d35434e6accf172bcb674206b29bc0f4",
           "_key": "fact-1533a942b1ae39c87acabc95402f6174d35434e6accf172bcb674206b29bc0f4",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0031",
           "fact_key": "fact-1533a942b1ae39c87acabc95402f6174d35434e6accf172bcb674206b29bc0f4",
           "signals": [
@@ -824,7 +824,7 @@
         {
           "_id": "fact_semantics/fact-183d94b911f0c2f92f6bd4dba663ad03e886774b7bc2bd332d3ac2c96323aed0",
           "_key": "fact-183d94b911f0c2f92f6bd4dba663ad03e886774b7bc2bd332d3ac2c96323aed0",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0003",
           "fact_key": "fact-183d94b911f0c2f92f6bd4dba663ad03e886774b7bc2bd332d3ac2c96323aed0",
           "signals": [
@@ -836,7 +836,7 @@
         {
           "_id": "fact_semantics/fact-1deeddea1e0aa0ef7194fefd1a1afd25a3518edf07b291ec9093670d67393e02",
           "_key": "fact-1deeddea1e0aa0ef7194fefd1a1afd25a3518edf07b291ec9093670d67393e02",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0020",
           "fact_key": "fact-1deeddea1e0aa0ef7194fefd1a1afd25a3518edf07b291ec9093670d67393e02",
           "signals": [
@@ -848,7 +848,7 @@
         {
           "_id": "fact_semantics/fact-2f8d93f134fb61843b1c9faafb3f178056749c1201c21cbcf90d9ab8ba1bd848",
           "_key": "fact-2f8d93f134fb61843b1c9faafb3f178056749c1201c21cbcf90d9ab8ba1bd848",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0002",
           "fact_key": "fact-2f8d93f134fb61843b1c9faafb3f178056749c1201c21cbcf90d9ab8ba1bd848",
           "signals": [
@@ -860,7 +860,7 @@
         {
           "_id": "fact_semantics/fact-3e28dcfa795c2e2d6122addd95b3345a8651522b9ff303c0f1f988c8ef790411",
           "_key": "fact-3e28dcfa795c2e2d6122addd95b3345a8651522b9ff303c0f1f988c8ef790411",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0021",
           "fact_key": "fact-3e28dcfa795c2e2d6122addd95b3345a8651522b9ff303c0f1f988c8ef790411",
           "signals": [
@@ -872,7 +872,7 @@
         {
           "_id": "fact_semantics/fact-443e8d6ae349d8f27acbc3cbe58b1eb5bec946f789cddef326d356e262eb486a",
           "_key": "fact-443e8d6ae349d8f27acbc3cbe58b1eb5bec946f789cddef326d356e262eb486a",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0028",
           "fact_key": "fact-443e8d6ae349d8f27acbc3cbe58b1eb5bec946f789cddef326d356e262eb486a",
           "signals": [
@@ -884,7 +884,7 @@
         {
           "_id": "fact_semantics/fact-635714dc0eaa3d60a5da2b24d8ebd43c260bd92b41d138d47a6847e11c813786",
           "_key": "fact-635714dc0eaa3d60a5da2b24d8ebd43c260bd92b41d138d47a6847e11c813786",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0006",
           "fact_key": "fact-635714dc0eaa3d60a5da2b24d8ebd43c260bd92b41d138d47a6847e11c813786",
           "signals": [
@@ -897,7 +897,7 @@
         {
           "_id": "fact_semantics/fact-684d70e8563cf03b4a55fe20356931861fb918ec4f937619eb25c8f688386f96",
           "_key": "fact-684d70e8563cf03b4a55fe20356931861fb918ec4f937619eb25c8f688386f96",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0040",
           "fact_key": "fact-684d70e8563cf03b4a55fe20356931861fb918ec4f937619eb25c8f688386f96",
           "signals": [
@@ -910,7 +910,7 @@
         {
           "_id": "fact_semantics/fact-78f75d70d421d42ee84447adba0dc265795c205a2e6505845576e03c957a038e",
           "_key": "fact-78f75d70d421d42ee84447adba0dc265795c205a2e6505845576e03c957a038e",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0021",
           "fact_key": "fact-78f75d70d421d42ee84447adba0dc265795c205a2e6505845576e03c957a038e",
           "signals": [
@@ -922,7 +922,7 @@
         {
           "_id": "fact_semantics/fact-88fb5dd6bbddf5bc66014c589c20177140664af4781ad7fe74f2fa9f13cbdde3",
           "_key": "fact-88fb5dd6bbddf5bc66014c589c20177140664af4781ad7fe74f2fa9f13cbdde3",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0007",
           "fact_key": "fact-88fb5dd6bbddf5bc66014c589c20177140664af4781ad7fe74f2fa9f13cbdde3",
           "signals": [
@@ -934,7 +934,7 @@
         {
           "_id": "fact_semantics/fact-89e91eeb7d355ebf48cce657d72d7141d3cfbecc836bb70febc7616aa7068d46",
           "_key": "fact-89e91eeb7d355ebf48cce657d72d7141d3cfbecc836bb70febc7616aa7068d46",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0022",
           "fact_key": "fact-89e91eeb7d355ebf48cce657d72d7141d3cfbecc836bb70febc7616aa7068d46",
           "signals": [
@@ -946,7 +946,7 @@
         {
           "_id": "fact_semantics/fact-8a635edb84d01a10668eaa1d5ca8f727f8b82249cd2107f4cd81423879f8aaa8",
           "_key": "fact-8a635edb84d01a10668eaa1d5ca8f727f8b82249cd2107f4cd81423879f8aaa8",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0004",
           "fact_key": "fact-8a635edb84d01a10668eaa1d5ca8f727f8b82249cd2107f4cd81423879f8aaa8",
           "signals": [
@@ -958,7 +958,7 @@
         {
           "_id": "fact_semantics/fact-8c25006bd8e9c1059ce194a593d3eb898e5349ee20d392f534bc99969ff04e4d",
           "_key": "fact-8c25006bd8e9c1059ce194a593d3eb898e5349ee20d392f534bc99969ff04e4d",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0032",
           "fact_key": "fact-8c25006bd8e9c1059ce194a593d3eb898e5349ee20d392f534bc99969ff04e4d",
           "signals": [
@@ -971,7 +971,7 @@
         {
           "_id": "fact_semantics/fact-d4c95c5836f6165d43e418320d2392753c1f096a58689f198157b6f4f3a64525",
           "_key": "fact-d4c95c5836f6165d43e418320d2392753c1f096a58689f198157b6f4f3a64525",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0009",
           "fact_key": "fact-d4c95c5836f6165d43e418320d2392753c1f096a58689f198157b6f4f3a64525",
           "signals": [
@@ -984,7 +984,7 @@
         {
           "_id": "fact_semantics/fact-da0096e09be558174c3a71a82f2af0da96e8636308c09a9ce11591e21754a4fe",
           "_key": "fact-da0096e09be558174c3a71a82f2af0da96e8636308c09a9ce11591e21754a4fe",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0048",
           "fact_key": "fact-da0096e09be558174c3a71a82f2af0da96e8636308c09a9ce11591e21754a4fe",
           "signals": [
@@ -996,7 +996,7 @@
         {
           "_id": "fact_semantics/fact-e124f8e35c3a45aadf737adf89deeb3ed803a0d745e1aff07db0834eed5c780e",
           "_key": "fact-e124f8e35c3a45aadf737adf89deeb3ed803a0d745e1aff07db0834eed5c780e",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "state_of_the_union_2024-0047",
           "fact_key": "fact-e124f8e35c3a45aadf737adf89deeb3ed803a0d745e1aff07db0834eed5c780e",
           "signals": [
@@ -1032,7 +1032,7 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0003",
-          "neuron_id": "us-supports-ukraine-001",
+          "neuron_id": null,
           "provenance": "narrative",
           "relation_type": "SUPPORTS",
           "reviewed_by": null,
@@ -1066,7 +1066,7 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0002",
-          "neuron_id": "us-supports-ukraine-001",
+          "neuron_id": null,
           "provenance": "narrative",
           "relation_type": "SUPPORTS",
           "reviewed_by": null,
@@ -1185,7 +1185,7 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0007",
-          "neuron_id": "alabama-ivf-location",
+          "neuron_id": null,
           "provenance": "narrative",
           "relation_type": "LOCATION",
           "reviewed_by": null,
@@ -1316,17 +1316,6 @@
       ],
       "mentions": [
         {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0032",
-          "_id": "mentions/mention-01a6c9d0be3fbe4499310695dda46917d8e6585a6e025975023066580d1018dc",
-          "_key": "mention-01a6c9d0be3fbe4499310695dda46917d8e6585a6e025975023066580d1018dc",
-          "_to": "entities/tax-code",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0032",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
           "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0028",
           "_id": "mentions/mention-07bf21e51189006e93418931e898666f1000aac7bf9620140c84570fcdeafac1",
           "_key": "mention-07bf21e51189006e93418931e898666f1000aac7bf9620140c84570fcdeafac1",
@@ -1349,17 +1338,6 @@
           "space_id": "demo:sotu-2024"
         },
         {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0035",
-          "_id": "mentions/mention-0d0e26d7e3d2661ea3305eaaeafa27a9ed881afe5a30dea56555589dcaf34153",
-          "_key": "mention-0d0e26d7e3d2661ea3305eaaeafa27a9ed881afe5a30dea56555589dcaf34153",
-          "_to": "entities/nato",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0035",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
           "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0001",
           "_id": "mentions/mention-0fe009fcdb95b1837cde84605e029b88bf0b838a8d975e1cb600287ef045e46c",
           "_key": "mention-0fe009fcdb95b1837cde84605e029b88bf0b838a8d975e1cb600287ef045e46c",
@@ -1367,17 +1345,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0001",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0047",
-          "_id": "mentions/mention-11f432e76eb20658513e29a7ea123eb2747a1c91b5430993cbe994f856acf749",
-          "_key": "mention-11f432e76eb20658513e29a7ea123eb2747a1c91b5430993cbe994f856acf749",
-          "_to": "entities/russia",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0047",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -1411,17 +1378,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0041",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0004",
-          "_id": "mentions/mention-1509178d4c1559bcbb91c6a5d3b91d12b0de797d2826cc6ba217f7012715cfe5",
-          "_key": "mention-1509178d4c1559bcbb91c6a5d3b91d12b0de797d2826cc6ba217f7012715cfe5",
-          "_to": "entities/russia",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0004",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -1532,17 +1488,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0046",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0045",
-          "_id": "mentions/mention-260707b2ce30f42acf7995161a429897d5c6a23dc67ef0fe2000728ba914090a",
-          "_key": "mention-260707b2ce30f42acf7995161a429897d5c6a23dc67ef0fe2000728ba914090a",
-          "_to": "entities/nato",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0045",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -1690,17 +1635,6 @@
           "space_id": "demo:sotu-2024"
         },
         {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0003",
-          "_id": "mentions/mention-35f2fb7c198c385aea9f939b0cf7bd81f047a1569f4e15e6133d490ec1f4a142",
-          "_key": "mention-35f2fb7c198c385aea9f939b0cf7bd81f047a1569f4e15e6133d490ec1f4a142",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0003",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
           "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0053",
           "_id": "mentions/mention-3af7e24e09ef1a93cbf9160af76718fc7fa52f4272149d1179355015318e0070",
           "_key": "mention-3af7e24e09ef1a93cbf9160af76718fc7fa52f4272149d1179355015318e0070",
@@ -1730,17 +1664,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0014",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0035",
-          "_id": "mentions/mention-3d2de484e1d0669396a32bdb4f5d268631a5d226e05b48618f0ea6fb7c96313a",
-          "_key": "mention-3d2de484e1d0669396a32bdb4f5d268631a5d226e05b48618f0ea6fb7c96313a",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0035",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -1818,17 +1741,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0004",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0013",
-          "_id": "mentions/mention-477a079850d97ff87b86a4ca48d36f4cb2e659344a1e5ee7640cedf3815f331a",
-          "_key": "mention-477a079850d97ff87b86a4ca48d36f4cb2e659344a1e5ee7640cedf3815f331a",
-          "_to": "entities/administration",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0013",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -1950,28 +1862,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0012",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0034",
-          "_id": "mentions/mention-5f024eb613f2b0ebd14858c55bb1722bef108b3505c687760ae6c93a6b71f7ed",
-          "_key": "mention-5f024eb613f2b0ebd14858c55bb1722bef108b3505c687760ae6c93a6b71f7ed",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0034",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0038",
-          "_id": "mentions/mention-6094167df45ef7993da6d1d0bad15a9bb5dda75439f52a4c6ed3beee0e75fa39",
-          "_key": "mention-6094167df45ef7993da6d1d0bad15a9bb5dda75439f52a4c6ed3beee0e75fa39",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0038",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -2251,17 +2141,6 @@
           "space_id": "demo:sotu-2024"
         },
         {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0044",
-          "_id": "mentions/mention-87fc506b0b210385d57113ce3ba270bc393bbac4fbef3f1c6e0916305ff73f7c",
-          "_key": "mention-87fc506b0b210385d57113ce3ba270bc393bbac4fbef3f1c6e0916305ff73f7c",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0044",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
           "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0057",
           "_id": "mentions/mention-88046a8771f06c84b9c892fd3f3af1fd6bc324402e5cca17c911712adbc5143d",
           "_key": "mention-88046a8771f06c84b9c892fd3f3af1fd6bc324402e5cca17c911712adbc5143d",
@@ -2317,17 +2196,6 @@
           "space_id": "demo:sotu-2024"
         },
         {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0015",
-          "_id": "mentions/mention-923d02103e8ccf95acc38e08cb452951b5bfa46993bf0923234badb1cee1b76b",
-          "_key": "mention-923d02103e8ccf95acc38e08cb452951b5bfa46993bf0923234badb1cee1b76b",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0015",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
           "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0040",
           "_id": "mentions/mention-9342a3ace0ebf36f4486908a9040d96ea5decf3d335e5c3bb51d4bcae77a3b1f",
           "_key": "mention-9342a3ace0ebf36f4486908a9040d96ea5decf3d335e5c3bb51d4bcae77a3b1f",
@@ -2335,17 +2203,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0040",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0002",
-          "_id": "mentions/mention-93fb7b1a7d290527085cfd712c52ce80450de1c088516d6a183c722d86ef0841",
-          "_key": "mention-93fb7b1a7d290527085cfd712c52ce80450de1c088516d6a183c722d86ef0841",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0002",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -2423,17 +2280,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0040",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0010",
-          "_id": "mentions/mention-9c0535a15d2421da2e69487fb8e4322ef76ef90af1ad4de67f763874de401d8e",
-          "_key": "mention-9c0535a15d2421da2e69487fb8e4322ef76ef90af1ad4de67f763874de401d8e",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0010",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -2533,28 +2379,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0013",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0033",
-          "_id": "mentions/mention-a8a5f8581089becdfd75c30ae4aabf1205c0c3da5ec7e76f260ad86404733f93",
-          "_key": "mention-a8a5f8581089becdfd75c30ae4aabf1205c0c3da5ec7e76f260ad86404733f93",
-          "_to": "entities/tax-code",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0033",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0050",
-          "_id": "mentions/mention-ab737d3321a65b3aecbfd67e3c78ae002c2f5404b7c7999fc0c20e175d2c0d47",
-          "_key": "mention-ab737d3321a65b3aecbfd67e3c78ae002c2f5404b7c7999fc0c20e175d2c0d47",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0050",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -2746,17 +2570,6 @@
           "space_id": "demo:sotu-2024"
         },
         {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0019",
-          "_id": "mentions/mention-bd3c848161c6ff269e91458581c7b01864de1d9a6dc77cb18a3739bce89818fb",
-          "_key": "mention-bd3c848161c6ff269e91458581c7b01864de1d9a6dc77cb18a3739bce89818fb",
-          "_to": "entities/tax-code",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0019",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
           "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0050",
           "_id": "mentions/mention-be1e685c710a31340dae47546520fb6a6c773c8eb7f252a236dc5f609b0b076d",
           "_key": "mention-be1e685c710a31340dae47546520fb6a6c773c8eb7f252a236dc5f609b0b076d",
@@ -2863,17 +2676,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0007",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0003",
-          "_id": "mentions/mention-ce4dfbd287fe6f80285f5675ea3154282df89fde70a5f62d6f3dbb9213a6e865",
-          "_key": "mention-ce4dfbd287fe6f80285f5675ea3154282df89fde70a5f62d6f3dbb9213a6e865",
-          "_to": "entities/russia",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0003",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -3050,17 +2852,6 @@
           "confidence": 1.0,
           "construction_schema": "occurrence-v1",
           "evidence_chunk_id": "state_of_the_union_2024-0024",
-          "relation_type": "MENTIONS",
-          "space_id": "demo:sotu-2024"
-        },
-        {
-          "_from": "chunks/demo-sotu-2024-state-of-the-union-2024-0029",
-          "_id": "mentions/mention-e8bd1e878ede73478be60e37ba6e074587a175727225ebc6c86a2068f8fa3b2c",
-          "_key": "mention-e8bd1e878ede73478be60e37ba6e074587a175727225ebc6c86a2068f8fa3b2c",
-          "_to": "entities/america",
-          "confidence": 1.0,
-          "construction_schema": "occurrence-v1",
-          "evidence_chunk_id": "state_of_the_union_2024-0029",
           "relation_type": "MENTIONS",
           "space_id": "demo:sotu-2024"
         },
@@ -3321,7 +3112,7 @@
         {
           "_id": "fact_semantics/fact-0faf446bb2e412a4d83a0a41683c65c5017885f2b50398f8f4776f64a8e16ded",
           "_key": "fact-0faf446bb2e412a4d83a0a41683c65c5017885f2b50398f8f4776f64a8e16ded",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0001",
           "fact_key": "fact-0faf446bb2e412a4d83a0a41683c65c5017885f2b50398f8f4776f64a8e16ded",
           "signals": [
@@ -3333,7 +3124,7 @@
         {
           "_id": "fact_semantics/fact-13d5fa013952ce87eb31b4eb55a268adaeac1ddb3e5f3cefc8b0d635847bc922",
           "_key": "fact-13d5fa013952ce87eb31b4eb55a268adaeac1ddb3e5f3cefc8b0d635847bc922",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0002",
           "fact_key": "fact-13d5fa013952ce87eb31b4eb55a268adaeac1ddb3e5f3cefc8b0d635847bc922",
           "signals": [
@@ -3345,7 +3136,7 @@
         {
           "_id": "fact_semantics/fact-429e2a5a437030173ec427f76fa8d3ddd1b47491657adae405e608ea9f8e5745",
           "_key": "fact-429e2a5a437030173ec427f76fa8d3ddd1b47491657adae405e608ea9f8e5745",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0003",
           "fact_key": "fact-429e2a5a437030173ec427f76fa8d3ddd1b47491657adae405e608ea9f8e5745",
           "signals": [
@@ -3357,7 +3148,7 @@
         {
           "_id": "fact_semantics/fact-48fc2d2ca863111042024adb1c7d90fb97b6af6818290e334faf2670b0388726",
           "_key": "fact-48fc2d2ca863111042024adb1c7d90fb97b6af6818290e334faf2670b0388726",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0002",
           "fact_key": "fact-48fc2d2ca863111042024adb1c7d90fb97b6af6818290e334faf2670b0388726",
           "signals": [
@@ -3369,7 +3160,7 @@
         {
           "_id": "fact_semantics/fact-b99f414f7ad79862fe670a07516db35cb730cf6ce5351788ddfd46d420b260c8",
           "_key": "fact-b99f414f7ad79862fe670a07516db35cb730cf6ce5351788ddfd46d420b260c8",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0002",
           "fact_key": "fact-b99f414f7ad79862fe670a07516db35cb730cf6ce5351788ddfd46d420b260c8",
           "signals": [
@@ -3381,7 +3172,7 @@
         {
           "_id": "fact_semantics/fact-d2428e7cd660b9cd10be9016cc72dd74ae3216f89c6d2469ff6c742ed4abc04b",
           "_key": "fact-d2428e7cd660b9cd10be9016cc72dd74ae3216f89c6d2469ff6c742ed4abc04b",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0001",
           "fact_key": "fact-d2428e7cd660b9cd10be9016cc72dd74ae3216f89c6d2469ff6c742ed4abc04b",
           "signals": [
@@ -3393,7 +3184,7 @@
         {
           "_id": "fact_semantics/fact-f49cc9b76849cd0133a3527ac19c5d58029b86b7b39978b48b11af6505da1da6",
           "_key": "fact-f49cc9b76849cd0133a3527ac19c5d58029b86b7b39978b48b11af6505da1da6",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_alpha-0001",
           "fact_key": "fact-f49cc9b76849cd0133a3527ac19c5d58029b86b7b39978b48b11af6505da1da6",
           "signals": [
@@ -3987,7 +3778,7 @@
         {
           "_id": "fact_semantics/fact-6f9b7f1b525c6bdaa0336e62480b8a9455c0063ca1d0ead9c4a875584ebc963e",
           "_key": "fact-6f9b7f1b525c6bdaa0336e62480b8a9455c0063ca1d0ead9c4a875584ebc963e",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0001",
           "fact_key": "fact-6f9b7f1b525c6bdaa0336e62480b8a9455c0063ca1d0ead9c4a875584ebc963e",
           "signals": [
@@ -3999,7 +3790,7 @@
         {
           "_id": "fact_semantics/fact-91c4c7329b8cc18adb3e54047e260119b6df3e18ca379b734ebe575046994cfd",
           "_key": "fact-91c4c7329b8cc18adb3e54047e260119b6df3e18ca379b734ebe575046994cfd",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0002",
           "fact_key": "fact-91c4c7329b8cc18adb3e54047e260119b6df3e18ca379b734ebe575046994cfd",
           "signals": [
@@ -4011,7 +3802,7 @@
         {
           "_id": "fact_semantics/fact-ac462eed2e8da34d99cecb6830f03f3968da74fbd88945f39e7fb89c4423b133",
           "_key": "fact-ac462eed2e8da34d99cecb6830f03f3968da74fbd88945f39e7fb89c4423b133",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0001",
           "fact_key": "fact-ac462eed2e8da34d99cecb6830f03f3968da74fbd88945f39e7fb89c4423b133",
           "signals": [
@@ -4023,7 +3814,7 @@
         {
           "_id": "fact_semantics/fact-f800d00c88f5478a607c1c01c5f268a248ebcd49cbdcbc6a50b6ef70cebffc48",
           "_key": "fact-f800d00c88f5478a607c1c01c5f268a248ebcd49cbdcbc6a50b6ef70cebffc48",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "digital_forensics_case_bravo-0004",
           "fact_key": "fact-f800d00c88f5478a607c1c01c5f268a248ebcd49cbdcbc6a50b6ef70cebffc48",
           "signals": [
@@ -4505,7 +4296,7 @@
         {
           "_id": "fact_semantics/fact-3db93c203308a6fa08ba2b37ddfd43eddf85b002628f782e9f3818e575e64d99",
           "_key": "fact-3db93c203308a6fa08ba2b37ddfd43eddf85b002628f782e9f3818e575e64d99",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "pharma_study_px101-0002",
           "fact_key": "fact-3db93c203308a6fa08ba2b37ddfd43eddf85b002628f782e9f3818e575e64d99",
           "signals": [
@@ -4517,7 +4308,7 @@
         {
           "_id": "fact_semantics/fact-890bc0861dda8dee2d520d6adf0de236ab4d4147ffc20dadc390e637d9a68e7c",
           "_key": "fact-890bc0861dda8dee2d520d6adf0de236ab4d4147ffc20dadc390e637d9a68e7c",
-          "detector_rev": "semantics-v1",
+          "detector_rev": "semantics-v2",
           "evidence_chunk_id": "pharma_study_px101-0001",
           "fact_key": "fact-890bc0861dda8dee2d520d6adf0de236ab4d4147ffc20dadc390e637d9a68e7c",
           "signals": [

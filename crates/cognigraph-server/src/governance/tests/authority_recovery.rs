@@ -45,7 +45,7 @@ async fn recovery_and_snapshot_preflight_reject_tampered_root_authority() {
         .unwrap();
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &valid_snapshot)
+        .import_snapshot(TENANT, INCARNATION, valid_snapshot.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -90,7 +90,7 @@ async fn recovery_and_snapshot_preflight_reject_tampered_root_authority() {
     assert!(
         target
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &snapshot)
+            .import_snapshot(TENANT, INCARNATION, snapshot.clone())
             .await
             .is_err()
     );

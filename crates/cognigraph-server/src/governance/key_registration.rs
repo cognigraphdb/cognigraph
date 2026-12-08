@@ -15,10 +15,10 @@ impl PromotionManager {
         actor.require_role(Role::Admin)?;
         validate_idempotency_key(idempotency_key)?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         self.ensure_mutations_healthy(tenant)?;
-        let now = now_millis();
+        let now = self.accepted_now();
         let payload = &request.statement.payload;
         let registration_domain = key_registration_domain(payload.verification_key.purpose);
         validate_statement_scope(&request.statement, registration_domain, tenant, incarnation)?;

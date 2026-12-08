@@ -152,7 +152,7 @@ async fn a_query_beyond_the_limit_waits_and_then_has_its_whole_time_budget() {
         // A query that waited behind them is answered, not refused.
         let (status, body) = cheap.await.unwrap();
         assert_eq!(status, StatusCode::OK, "{route} {body}");
-        assert_eq!(body["results"], json!([1.0]), "{route}");
+        assert_eq!(body["results"], json!([1]), "{route}");
         assert_eq!(state.cgql_slots.free(), 1, "{route}");
     }
 }

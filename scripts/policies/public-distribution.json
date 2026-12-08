@@ -28,9 +28,24 @@
     "ui/TODO.md"
   ],
   "internal_reference_exempt": [
-    "scripts/issue.py",
+    "scripts/issue.ts",
     "scripts/tests/"
   ],
+  "ticket_number_fixed_bytes": {
+    "crates/cognigraph-auth/tests/password_compatibility.rs": {
+      "literals": [
+        "legacy-CG83-"
+      ],
+      "reason": "The stored legacy hash was generated with Argon2 0.5.3 (the workspace now uses 0.6) from this password; another password would need a new hash and the test would no longer hold a legacy artifact."
+    },
+    "docs/verification/harnesses/embedding-recall-benchmark.ts": {
+      "literals": [
+        "cognigraph-cg98-embedding-recall-v1",
+        "2026-09-23-cg-98-embedding-recall"
+      ],
+      "reason": "The seed selects the labels of the published embedding-recall benchmark and the folder names its sealed input package; both must stay byte-identical for the published run to be reproducible."
+    }
+  },
   "semantic_neuron_test_inputs": {
     "fixtures/semantic-neurons/blind/TEMPLATE/chunks.jsonl": {
       "sha256": "884b8f14e2d195a05ba5ab490c77e83bd7794c15f407c8546d308d044189d7af",

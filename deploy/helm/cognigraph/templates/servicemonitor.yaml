@@ -12,8 +12,18 @@ spec:
   selector:
     matchLabels:
       {{- include "cognigraph.selectorLabels" . | nindent 6 }}
+      cognigraph.io/metrics: "true"
   endpoints:
     - port: http
       path: /metrics
       interval: {{ .Values.metrics.serviceMonitor.interval }}
+      {{- with .Values.metrics.serviceMonitor.bearerTokenSecret }}
+      {{- if .name }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ .name | quote }}
+          key: {{ .key | quote }}
+      {{- end }}
+      {{- end }}
 {{- end }}

@@ -1,0 +1,322 @@
+{
+  "embedders": {
+    "gemini-2": {
+      "model": "m-gemini-2",
+      "chunks": 9,
+      "side_views": 4,
+      "metrics": {
+        "de/hybrid": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.3667,
+          "recall@10": 0.7333,
+          "mrr@10": 0.2075,
+          "mrr@10_ci": [
+            0.1244,
+            0.3029
+          ],
+          "recall@5_ci": [
+            0.2,
+            0.5333
+          ]
+        },
+        "de/hybrid+sv0.35": {
+          "n": 30,
+          "recall@1": 0.1,
+          "recall@5": 0.3667,
+          "recall@10": 0.7667,
+          "mrr@10": 0.2389,
+          "mrr@10_ci": [
+            0.1446,
+            0.3484
+          ],
+          "recall@5_ci": [
+            0.2,
+            0.5333
+          ]
+        },
+        "de/vector": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.7667,
+          "mrr@10": 0.218,
+          "mrr@10_ci": [
+            0.1347,
+            0.3075
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "de/vector+sv": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.7333,
+          "mrr@10": 0.2103,
+          "mrr@10_ci": [
+            0.1318,
+            0.3053
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "en/hybrid": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.8,
+          "mrr@10": 0.2301,
+          "mrr@10_ci": [
+            0.1476,
+            0.3226
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "en/hybrid+sv0.35": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.7667,
+          "mrr@10": 0.218,
+          "mrr@10_ci": [
+            0.1347,
+            0.3075
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "en/vector": {
+          "n": 30,
+          "recall@1": 0.1,
+          "recall@5": 0.3667,
+          "recall@10": 0.7667,
+          "mrr@10": 0.2375,
+          "mrr@10_ci": [
+            0.145,
+            0.3481
+          ],
+          "recall@5_ci": [
+            0.2,
+            0.5667
+          ]
+        },
+        "en/vector+sv": {
+          "n": 30,
+          "recall@1": 0.1,
+          "recall@5": 0.4,
+          "recall@10": 0.8,
+          "mrr@10": 0.2531,
+          "mrr@10_ci": [
+            0.1618,
+            0.357
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        }
+      }
+    },
+    "openai-small": {
+      "model": "m-openai-small",
+      "chunks": 9,
+      "side_views": 4,
+      "metrics": {
+        "de/hybrid": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.7667,
+          "mrr@10": 0.2136,
+          "mrr@10_ci": [
+            0.1352,
+            0.3119
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "de/hybrid+sv0.35": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.3667,
+          "recall@10": 0.7333,
+          "mrr@10": 0.2075,
+          "mrr@10_ci": [
+            0.1289,
+            0.307
+          ],
+          "recall@5_ci": [
+            0.2,
+            0.5333
+          ]
+        },
+        "de/vector": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.8,
+          "mrr@10": 0.2309,
+          "mrr@10_ci": [
+            0.1513,
+            0.323
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "de/vector+sv": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.8,
+          "mrr@10": 0.2217,
+          "mrr@10_ci": [
+            0.1434,
+            0.3124
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "en/hybrid": {
+          "n": 30,
+          "recall@1": 0.1,
+          "recall@5": 0.4,
+          "recall@10": 0.8,
+          "mrr@10": 0.2542,
+          "mrr@10_ci": [
+            0.1574,
+            0.3638
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "en/hybrid+sv0.35": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.4,
+          "recall@10": 0.8,
+          "mrr@10": 0.2309,
+          "mrr@10_ci": [
+            0.1513,
+            0.323
+          ],
+          "recall@5_ci": [
+            0.2333,
+            0.5667
+          ]
+        },
+        "en/vector": {
+          "n": 30,
+          "recall@1": 0.0667,
+          "recall@5": 0.3667,
+          "recall@10": 0.7333,
+          "mrr@10": 0.2075,
+          "mrr@10_ci": [
+            0.1244,
+            0.3029
+          ],
+          "recall@5_ci": [
+            0.2,
+            0.5333
+          ]
+        },
+        "en/vector+sv": {
+          "n": 30,
+          "recall@1": 0.1,
+          "recall@5": 0.3667,
+          "recall@10": 0.7667,
+          "mrr@10": 0.2389,
+          "mrr@10_ci": [
+            0.1446,
+            0.3484
+          ],
+          "recall@5_ci": [
+            0.2,
+            0.5333
+          ]
+        }
+      }
+    }
+  },
+  "paired_vs_gemini-2": {
+    "openai-small/de/hybrid": [
+      0.0061,
+      -0.1303,
+      0.145
+    ],
+    "openai-small/de/hybrid+sv0.35": [
+      -0.0314,
+      -0.1772,
+      0.1179
+    ],
+    "openai-small/de/vector": [
+      0.0129,
+      -0.1182,
+      0.1582
+    ],
+    "openai-small/de/vector+sv": [
+      0.0115,
+      -0.1196,
+      0.1435
+    ],
+    "openai-small/en/hybrid": [
+      0.0241,
+      -0.1239,
+      0.182
+    ],
+    "openai-small/en/hybrid+sv0.35": [
+      0.0129,
+      -0.1182,
+      0.1582
+    ],
+    "openai-small/en/vector": [
+      -0.03,
+      -0.1749,
+      0.1156
+    ],
+    "openai-small/en/vector+sv": [
+      -0.0142,
+      -0.1848,
+      0.1471
+    ]
+  },
+  "side_view_lift": {
+    "gemini-2/de/vector+sv": [
+      -0.0078,
+      -0.1007,
+      0.1104
+    ],
+    "gemini-2/en/vector+sv": [
+      0.0156,
+      -0.1078,
+      0.1493
+    ],
+    "openai-small/de/vector+sv": [
+      -0.0092,
+      -0.1018,
+      0.1081
+    ],
+    "openai-small/en/vector+sv": [
+      0.0314,
+      -0.0816,
+      0.1606
+    ]
+  }
+}

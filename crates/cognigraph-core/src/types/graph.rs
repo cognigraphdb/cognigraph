@@ -82,6 +82,44 @@ pub const MAX_TRAVERSAL_DEPTH: u32 = 10;
 /// graph from exhausting the process whatever depth is asked for.
 pub const MAX_TRAVERSAL_PATHS: usize = 10_000;
 
+/// Largest number of bytes of vertex and edge documents one traversal may
+/// return, counted as their JSON text once per path they appear on.
+///
+/// The path budget alone does not bound a traversal's size: every path
+/// carries its whole vertex and edge prefix, so the same number of paths
+/// costs far more when the documents are large, for example when vertices
+/// carry embeddings. Every path is serialized in full in an HTTP response,
+/// so this is also the bound on that response's documents.
+pub const MAX_TRAVERSAL_BYTES: usize = 64 << 20;
+
+/// Length of the JSON text of `value`, without building the text. Traversal
+/// byte budgets count documents with it.
+pub fn json_text_len(value: &serde_json::Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+/// The error a backend returns when a traversal returns more document bytes
+/// than [`MAX_TRAVERSAL_BYTES`].
+pub fn traversal_bytes_exceeded(start_vertex: &str) -> crate::CogniGraphError {
+    crate::CogniGraphError::ValidationError(format!(
+        "traversal from `{start_vertex}` returns more than {} MiB of documents along its paths; \
+         lower the depth, narrow the direction or raise the minimum confidence",
+        MAX_TRAVERSAL_BYTES >> 20
+    ))
+}
+
 /// The error a backend returns when a traversal runs past its path budget.
 pub fn traversal_budget_exceeded(start_vertex: &str) -> crate::CogniGraphError {
     crate::CogniGraphError::ValidationError(format!(
@@ -144,14 +182,36 @@ fn default_path_decay() -> f64 {
 /// A path discovered during graph traversal
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraversalPath {
-    /// Vertices along the path
-    pub vertices: Vec<serde_json::Value>,
-    /// Edges along the path
-    pub edges: Vec<serde_json::Value>,
+    /// Vertices along the path. A document on several paths of one
+    /// traversal is one shared value.
+    pub vertices: Vec<std::sync::Arc<serde_json::Value>>,
+    /// Edges along the path, shared the same way.
+    pub edges: Vec<std::sync::Arc<serde_json::Value>>,
     /// Path length (number of edges)
     pub depth: usize,
     /// `product(edge confidence, default 1.0) * path_decay.pow(depth)`.
     pub score: f64,
+}
+
+/// One page of a vertex's edges in `_key` order, from
+/// [`GraphBackend::get_edges_page`](crate::GraphBackend::get_edges_page).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EdgePage {
+    /// Whole stored edge documents, at most the page's limit.
+    pub edges: Vec<serde_json::Value>,
+    /// Whether edges remain after the last one in `edges`.
+    pub has_more: bool,
+}
+
+impl EdgePage {
+    /// The first `limit` edges of `ordered`, reading at most one more to
+    /// learn whether any remain.
+    pub fn take(ordered: impl IntoIterator<Item = serde_json::Value>, limit: usize) -> Self {
+        let mut edges: Vec<_> = ordered.into_iter().take(limit.saturating_add(1)).collect();
+        let has_more = edges.len() > limit;
+        edges.truncate(limit);
+        Self { edges, has_more }
+    }
 }
 
 #[cfg(test)]

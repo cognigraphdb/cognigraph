@@ -76,7 +76,9 @@ export function SearchPanel({ api, mode }: SearchPanelProps) {
     (mode !== "graph-augmented" || Boolean(values.edgeCollection));
 
   const run = () =>
-    runResult(async () => api.post<JsonObject>(meta.endpoint, buildSearchRequest(mode, values)));
+    runResult(async (signal) =>
+      api.post<JsonObject>(meta.endpoint, buildSearchRequest(mode, values), { signal }),
+    );
 
   const columns: TableColumnsType<SearchHit> = [
     {

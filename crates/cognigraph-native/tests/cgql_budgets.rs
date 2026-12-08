@@ -379,10 +379,229 @@ async fn a_round_repeated_for_document_lookups_is_not_charged_twice() {
             .len(),
         300
     );
+    // The same lookups and the same scanned fields without `big`. A head
+    // that reads the backend borrows the scanned documents for every round,
+    // so its rows hold charged copies of them; the looked-up documents are
+    // charged too.
+    let lookups_only = "FOR r IN refs \
+                        LET d = DOCUMENT(r.target) \
+                        LET small = CONCAT(r._key, d._key) \
+                        RETURN LENGTH(r.pad) + LENGTH(small)";
     let once = smallest_passing_budget(&backend, plain).await;
+    let lookups = smallest_passing_budget(&backend, lookups_only).await;
     let repeated = smallest_passing_budget(&backend, looked_up).await;
     assert!(once > 2_000_000, "{once}");
-    // The looked-up documents and their keys add a little; a second charge
-    // for `big` would nearly double it.
-    assert!(repeated < once + once / 3, "{repeated} against {once}");
+    // `big` is 8,192 bytes on each of 300 rows. It is charged once over the
+    // same lookups; a second charge for it would add as much again.
+    let big = 300 * 2 * 4_096;
+    assert!(repeated > lookups + big / 2, "{repeated} against {lookups}");
+    assert!(
+        repeated < lookups + big + big / 3,
+        "{repeated} against {lookups} + {big}"
+    );
+}
+
+fn semi_join_data(roles: usize, users: usize) -> (Vec<Value>, Vec<Value>) {
+    let role_docs = (0..roles)
+        .map(|n| json!({"_key": format!("role-{n:06}-of-the-catalogue"), "active": n % 2 == 0}))
+        .collect();
+    let user_docs = (0..users)
+        .map(|n| {
+            json!({"_key": format!("u{n}"), "name": format!("user {n}"),
+                   "role": format!("role-{:06}-of-the-catalogue", n % roles)})
+        })
+        .collect();
+    (role_docs, user_docs)
+}
+
+const SEMI_JOIN: &str = "LET allowed = (FOR r IN roles FILTER r.active == true RETURN r._key) \
+                         FOR u IN users FILTER u.role IN allowed RETURN u.name";
+
+#[tokio::test]
+async fn a_query_level_let_is_held_once_not_once_per_row() {
+    let budgets = {
+        let mut out = Vec::new();
+        for users in [200, 800] {
+            let backend = NativeBackend::new();
+            let (roles, people) = semi_join_data(1_000, users);
+            collection(&backend, "roles", roles).await;
+            collection(&backend, "users", people).await;
+            out.push(smallest_passing_budget(&backend, SEMI_JOIN).await);
+        }
+        out
+    };
+    // The list of 500 role keys weighs about 37 KB. Copied into every row,
+    // 600 more rows would need about 22 MB more; held once, the extra rows
+    // cost what the rows themselves weigh.
+    let per_extra_row = (budgets[1] - budgets[0]) / 600;
+    assert!(
+        per_extra_row < 4_096,
+        "{per_extra_row} bytes per extra row ({budgets:?})"
+    );
+}
+
+#[tokio::test]
+async fn a_semi_join_whose_result_fits_runs_within_the_default_budget() {
+    let backend = NativeBackend::new();
+    let (roles, people) = semi_join_data(10_000, 6_000);
+    collection(&backend, "roles", roles).await;
+    collection(&backend, "users", people).await;
+    let names = run(&backend, SEMI_JOIN, ExecutionBudget::default())
+        .await
+        .unwrap();
+    assert_eq!(names.len(), 3_000);
+}
+
+#[tokio::test]
+async fn an_aggregate_only_collect_keeps_one_running_value_per_group() {
+    // The same scan without the COLLECT is the baseline, so what the
+    // documents themselves weigh cancels out. Each aggregate input is a
+    // string-free number; kept per row it would cost 32 bytes per row and
+    // aggregate.
+    const COLLECT: &str = "FOR d IN c COLLECT g = d.g \
+        AGGREGATE s = SUM(d.n), a = AVG(d.n), lo = MIN(d.n), hi = MAX(d.n) \
+        RETURN [g, s, a, lo, hi]";
+    const BASELINE: &str = "FOR d IN c FILTER d.n + d.g < 0 RETURN 1";
+    let mut excess = Vec::new();
+    for count in [2_000, 20_000] {
+        let backend = NativeBackend::new();
+        collection(&backend, "c", numbered(count)).await;
+        let grouped = smallest_passing_budget(&backend, COLLECT).await;
+        let baseline = smallest_passing_budget(&backend, BASELINE).await;
+        excess.push(grouped.saturating_sub(baseline));
+    }
+    // 18,000 more rows: four inputs each kept per row would be 2.3 MB more.
+    assert!(
+        excess[1] < excess[0] + 64 * 1024,
+        "COLLECT beyond the scan grows with the rows: {excess:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_join_holds_the_outer_document_once_not_once_per_inner_row() {
+    // Forty outer documents, each joined to a hundred inner rows, through
+    // the three ways a FOR expands an outer row: the cross product, the
+    // join index, and an array the outer row holds. Each query reads the
+    // padding, so the scan cannot leave it out of the outer rows.
+    const OUTER: usize = 40;
+    const INNER: usize = 100;
+    let queries = [
+        "FOR a IN outer FOR b IN inner RETURN LENGTH(a.pad)",
+        "FOR a IN outer FOR b IN inner FILTER b.k == a.k RETURN LENGTH(a.pad)",
+        "FOR a IN outer FOR x IN a.items RETURN LENGTH(a.pad) + x",
+    ];
+    let mut budgets = Vec::new();
+    for pad in [0usize, 4_096] {
+        let backend = NativeBackend::new();
+        let padding = "p".repeat(pad);
+        let items: Vec<usize> = (0..INNER).collect();
+        collection(
+            &backend,
+            "outer",
+            (0..OUTER)
+                .map(|n| json!({"_key": format!("a{n}"), "k": "same", "pad": padding, "items": items}))
+                .collect(),
+        )
+        .await;
+        collection(
+            &backend,
+            "inner",
+            (0..INNER)
+                .map(|n| json!({"_key": format!("b{n}"), "k": "same"}))
+                .collect(),
+        )
+        .await;
+        let mut row = Vec::new();
+        for query in queries {
+            let result = run(&backend, query, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert_eq!(result.len(), OUTER * INNER, "{query}");
+            row.push(smallest_passing_budget(&backend, query).await);
+        }
+        budgets.push(row);
+    }
+    // The padding is charged once per outer document where it is fetched.
+    // Copied into every joined row it would cost OUTER x INNER x 4 KB, about
+    // 16 MB; held once, the joins cost about OUTER x 4 KB more, plus the
+    // kilobyte the budget search rounds to.
+    for (i, query) in queries.iter().enumerate() {
+        let extra = budgets[1][i].saturating_sub(budgets[0][i]);
+        assert!(
+            extra < 3 * (OUTER as u64) * 4_096 + 2 * 1_024,
+            "{query}: {extra} bytes more for padded outer documents ({budgets:?})"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_join_holds_each_inner_document_once_not_once_per_outer_row() {
+    // Forty outer rows, each joined to a hundred padded inner documents,
+    // through the ways an inner FOR binds a document it did not move: the
+    // cross product, the join index, the full expansion a non-string key
+    // falls back to, and a traversal materialized before the run. Each query
+    // reads the padding, so the scan cannot leave it out of the inner rows.
+    const OUTER: usize = 40;
+    const INNER: usize = 100;
+    let queries = [
+        "FOR a IN outer FOR b IN inner RETURN LENGTH(b.pad)",
+        "FOR a IN outer FOR b IN inner FILTER b.k == a.k RETURN LENGTH(b.pad)",
+        "FOR a IN outer FOR b IN inner FILTER b.n == a.n RETURN LENGTH(b.pad)",
+        r#"FOR a IN outer FOR v IN 1..1 OUTBOUND "hubs/h" links RETURN LENGTH(v.pad)"#,
+    ];
+    let mut budgets = Vec::new();
+    for pad in [0usize, 4_096] {
+        let backend = NativeBackend::new();
+        let padding = "p".repeat(pad);
+        collection(
+            &backend,
+            "outer",
+            (0..OUTER)
+                .map(|n| json!({"_key": format!("a{n}"), "k": "same", "n": 1}))
+                .collect(),
+        )
+        .await;
+        collection(
+            &backend,
+            "inner",
+            (0..INNER)
+                .map(|n| json!({"_key": format!("b{n}"), "k": "same", "n": 1, "pad": padding}))
+                .collect(),
+        )
+        .await;
+        collection(&backend, "hubs", vec![json!({"_key": "h"})]).await;
+        backend
+            .ensure_collection("links", CollectionType::Edge)
+            .await
+            .unwrap();
+        backend
+            .bulk_insert(
+                "links",
+                (0..INNER)
+                    .map(|n| json!({"_key": format!("l{n}"), "_from": "hubs/h", "_to": format!("inner/b{n}")}))
+                    .collect(),
+            )
+            .unwrap();
+        let mut row = Vec::new();
+        for query in queries {
+            let result = run(&backend, query, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert_eq!(result.len(), OUTER * INNER, "{query}");
+            assert!(result.iter().all(|length| length == &json!(pad)), "{query}");
+            row.push(smallest_passing_budget(&backend, query).await);
+        }
+        budgets.push(row);
+    }
+    // The padding is charged once per inner document where it is fetched.
+    // Copied into every joined row it would cost OUTER x INNER x 4 KB, about
+    // 16 MB; held once, the joins cost about INNER x 4 KB more, plus the
+    // kilobyte the budget search rounds to.
+    for (i, query) in queries.iter().enumerate() {
+        let extra = budgets[1][i].saturating_sub(budgets[0][i]);
+        assert!(
+            extra < 3 * (INNER as u64) * 4_096 + 2 * 1_024,
+            "{query}: {extra} bytes more for padded inner documents ({budgets:?})"
+        );
+    }
 }

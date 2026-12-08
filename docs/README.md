@@ -22,5 +22,5 @@ Put each contract or measurement in one owning guide and link to it. Keep
 dated claims and sealed fixture bytes as they are. Validate navigation with:
 
 ```sh
-python3 scripts/check-docs.py
+bun scripts/check-docs.ts
 ```

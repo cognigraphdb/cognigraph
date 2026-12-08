@@ -32,11 +32,16 @@
 //! return results
 //! ```
 
+mod binding_limits;
 pub mod bindings;
 mod control;
+mod failure;
+mod numbers;
+mod patterns;
 pub mod runtime;
 
 pub use control::LuaExecutionControl;
+pub use failure::{ScriptFailure, ScriptStop};
 pub use runtime::LuaEngine;
 
 /// Private marker preserved through mlua's `CallbackError` wrapper when a

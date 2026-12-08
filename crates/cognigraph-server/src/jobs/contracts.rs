@@ -164,7 +164,7 @@ pub(super) struct JobCatalogRecord {
     pub(super) archived: bool,
 }
 impl JobCatalogRecord {
-    pub(super) fn from_job(job: &JobRecord) -> Self {
+    pub(super) fn from_job(job: &JobHeader) -> Self {
         Self {
             key: catalog_key(job),
             schema_version: JOB_CATALOG_SCHEMA_VERSION,
@@ -173,8 +173,8 @@ impl JobCatalogRecord {
         }
     }
 }
-impl From<&JobRecord> for JobSummaryRecord {
-    fn from(job: &JobRecord) -> Self {
+impl From<&JobHeader> for JobSummaryRecord {
+    fn from(job: &JobHeader) -> Self {
         Self {
             id: job.id.clone(),
             schema_version: job.schema_version,

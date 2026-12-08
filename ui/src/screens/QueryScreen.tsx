@@ -1,6 +1,6 @@
-import { CircleNotch, ClockCounterClockwise, Play } from "@phosphor-icons/react";
+import { CircleNotch, ClockCounterClockwise, Play, Stop } from "@phosphor-icons/react";
 import { Button, Form, Input, Tabs, Tag } from "antd";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, type CogniGraphApi } from "../api/client.ts";
 import { CgqlEditor } from "../components/CgqlEditor.tsx";
 import { JsonResult } from "../components/JsonResult.tsx";
@@ -25,14 +25,18 @@ const defaultQuery = "FOR d IN documents\n  SORT d.updatedAt DESC\n  LIMIT 25\n 
 export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notify }) {
   const [query, setQuery] = useState(defaultQuery);
   const [bindVars, setBindVars] = useState("{}");
-  const { state: result, run: runResult } = useRequestResult<unknown>(
-    api,
-    JSON.stringify([query, bindVars]),
-  );
+  const {
+    state: result,
+    run: runResult,
+    cancel: cancelQuery,
+  } = useRequestResult<unknown>(api, JSON.stringify([query, bindVars]));
   const { running, execute } = useExecution(api);
   const elapsed = "elapsed" in result ? result.elapsed : undefined;
   const [history, setHistory] = useState<string[]>([]);
   const parsedBindVars = useMemo(() => parseBindVariables(bindVars), [bindVars]);
+  // Each validation supersedes the one before; leaving the screen ends it.
+  const lint = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => lint.current?.abort(), []);
 
   const validate = useCallback(
     async (candidate: string) => {
@@ -41,14 +45,18 @@ export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notif
       const missingBinds = missingBindVariableDiagnostics(candidate, parsedBindVars.value);
       if (missingBinds.length > 0) return missingBinds;
       const prepared = prepareCgqlValidation(candidate);
+      lint.current?.abort();
+      const controller = new AbortController();
+      lint.current = controller;
       try {
-        await api.post("/search/query", {
-          query: prepared.query,
-          bind_vars: parsedBindVars.value,
-          language: "cgql",
-        });
+        await api.post(
+          "/search/query",
+          { query: prepared.query, bind_vars: parsedBindVars.value, language: "cgql" },
+          { signal: controller.signal },
+        );
         return [];
       } catch (error) {
+        if (controller.signal.aborted) return [];
         if (error instanceof ApiError) {
           return [diagnosticFromCgqlError(candidate, error.message, prepared.lineOffset)];
         }
@@ -66,13 +74,16 @@ export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notif
   const runQuery = () =>
     execute(() =>
       runResult(
-        async () => {
+        async (signal) => {
           if ("error" in parsedBindVars) throw new Error(parsedBindVars.error);
-          return api.post("/search/query", {
-            query,
-            bind_vars: parsedBindVars.value,
-            language: "cgql",
-          });
+          // Results are shown as JSON: numbers keep the server's text. The
+          // query is a read: Cancel, a newer run or leaving the screen aborts
+          // it, and the server stops it.
+          return api.postExact(
+            "/search/query",
+            { query, bind_vars: parsedBindVars.value, language: "cgql" },
+            { signal },
+          );
         },
         () => {
           setHistory((current) => [query, ...current.filter((item) => item !== query)].slice(0, 5));
@@ -148,6 +159,15 @@ export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notif
                   >
                     {running ? "Running…" : "Run query"}
                   </Button>
+                  {running ? (
+                    <Button
+                      className="cancel-button"
+                      icon={<Stop aria-hidden="true" size={17} weight="fill" />}
+                      onClick={cancelQuery}
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
                   <div className="query-history">
                     <span>
                       <ClockCounterClockwise aria-hidden="true" size={16} /> Recent

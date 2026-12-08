@@ -77,7 +77,8 @@ fn document(
     Ok((key, Value::Object(object)))
 }
 
-/// Read every part of one collection in order. `seen` holds the collection's
+/// Read every part of one collection in order, handing each document, its
+/// key and the bytes of its line to `sink`. `seen` holds the collection's
 /// keys so a repeated key is refused at the line where it repeats.
 pub(crate) fn read(
     directory: &Path,
@@ -85,7 +86,7 @@ pub(crate) fn read(
     collection: &Collection<'_>,
     limits: &Limits,
     budget: &mut Budget,
-    mut sink: impl FnMut(String, Value) -> Result<(), Problem>,
+    mut sink: impl FnMut(String, Value, u64) -> Result<(), Problem>,
 ) -> Result<(), Problem> {
     let mut seen = HashSet::new();
     for file in files {
@@ -130,7 +131,7 @@ pub(crate) fn read(
             }
             let has_revision = record.get("_rev").is_some();
             let (key, doc) = document(collection, record, file, line, &mut seen)?;
-            sink(key, doc)?;
+            sink(key, doc, read)?;
             budget.revisions += u64::from(has_revision);
         }
     }

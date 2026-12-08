@@ -101,24 +101,19 @@ fn arrow(fact: &Fact) -> String {
     format!("{} --{}--> {}", fact.source, fact.relation, fact.target)
 }
 
-async fn selected_side_views(
+/// Side views read per page when a whole collection is selected.
+const SELECTION_PAGE: usize = 1_024;
+
+/// The selected side views, sorted by key. Named documents are looked up by
+/// parent through the `document_id` index; a whole collection is read in
+/// pages of projected rows and refused as soon as it passes the limit.
+pub(super) async fn selected_side_views(
     backend: &dyn GraphBackend,
     selection: &SideViewSelection,
 ) -> Result<Vec<SideViewText>, AppError> {
-    let exists = backend
-        .list_collections()
-        .await?
-        .iter()
-        .any(|info| info.name == SIDE_VIEWS_COLLECTION);
-    if !exists {
+    if !crate::side_views::indexed_side_views(backend).await? {
         return Ok(Vec::new());
     }
-    let parents: Option<BTreeSet<String>> = selection.documents.as_ref().map(|keys| {
-        keys.iter()
-            .map(|key| format!("{}/{key}", selection.collection))
-            .collect()
-    });
-    let prefix = format!("{}/", selection.collection);
     let fields = ["_key", "document_id", "question", "answer"].map(String::from);
     let text = |row: &Value, field: &str| {
         row.get(field)
@@ -126,30 +121,62 @@ async fn selected_side_views(
             .unwrap_or_default()
             .to_string()
     };
-    let mut views: Vec<SideViewText> = backend
-        .list_documents_projected(SIDE_VIEWS_COLLECTION, &fields, None, None)
-        .await?
-        .into_iter()
-        .filter(|row| {
-            row.get("document_id")
+    let view = |row: &Value| SideViewText {
+        id: text(row, "_key"),
+        question: text(row, "question"),
+        answer: text(row, "answer"),
+    };
+    let over_limit = || {
+        invalid(format!(
+            "the selection covers more than {MAX_SCANNED_SIDE_VIEWS} side views, the limit \
+             (narrow it with side_views.documents)"
+        ))
+    };
+    let mut views: Vec<SideViewText> = Vec::new();
+    if let Some(keys) = &selection.documents {
+        let keys: BTreeSet<&String> = keys.iter().collect();
+        for key in keys {
+            let parent = cognigraph_core::DocumentId::new(&selection.collection, key);
+            let rows = crate::side_views::lookup_parent(backend, &parent, &fields).await?;
+            views.extend(rows.iter().map(view));
+            if views.len() > MAX_SCANNED_SIDE_VIEWS {
+                return Err(over_limit());
+            }
+        }
+    } else {
+        let prefix = format!("{}/", selection.collection);
+        let mut after: Option<String> = None;
+        loop {
+            let page = backend
+                .list_documents_after_key(
+                    SIDE_VIEWS_COLLECTION,
+                    after.as_deref(),
+                    &fields,
+                    SELECTION_PAGE,
+                )
+                .await?;
+            let full = page.len() == SELECTION_PAGE;
+            after = page
+                .last()
+                .and_then(|row| row.get("_key"))
                 .and_then(Value::as_str)
-                .is_some_and(|parent| match &parents {
-                    Some(parents) => parents.contains(parent),
-                    None => parent.starts_with(&prefix),
-                })
-        })
-        .map(|row| SideViewText {
-            id: text(&row, "_key"),
-            question: text(&row, "question"),
-            answer: text(&row, "answer"),
-        })
-        .collect();
-    if views.len() > MAX_SCANNED_SIDE_VIEWS {
-        return Err(invalid(format!(
-            "the selection covers {} side views; the limit is {MAX_SCANNED_SIDE_VIEWS} \
-             (narrow it with side_views.documents)",
-            views.len()
-        )));
+                .map(str::to_string);
+            views.extend(
+                page.iter()
+                    .filter(|row| {
+                        row.get("document_id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|parent| parent.starts_with(&prefix))
+                    })
+                    .map(view),
+            );
+            if views.len() > MAX_SCANNED_SIDE_VIEWS {
+                return Err(over_limit());
+            }
+            if !full || after.is_none() {
+                break;
+            }
+        }
     }
     views.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(views)

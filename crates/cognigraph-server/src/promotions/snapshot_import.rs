@@ -64,16 +64,24 @@ impl PromotionManager {
         &self,
         tenant: &str,
         incarnation: &str,
-        snapshot: &Value,
+        mut snapshot: Value,
     ) -> Result<(), CogniGraphError> {
         self.ensure_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
-        self.preflight_snapshot_locked(tenant, incarnation, snapshot)
+        self.preflight_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
-        self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, snapshot)
+        self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
-        let mut sanitized = snapshot.clone();
+        // A document that states another identity is the caller's mistake:
+        // refused here, after the record preflights that name governed
+        // records more precisely and before the import that records its
+        // failures as promotion integrity errors.
+        if let Some(collections) = snapshot.get("collections").and_then(Value::as_object) {
+            cognigraph_core::snapshot::check_document_identity(collections)?;
+        }
+        // Sanitized in place: the snapshot is owned, so no copy is made.
+        let sanitized = &mut snapshot;
         if let Some(collections) = sanitized
             .get_mut("collections")
             .and_then(Value::as_object_mut)
@@ -82,8 +90,9 @@ impl PromotionManager {
             collections
                 .remove(crate::materialized_repairs::SEMANTIC_REPAIR_DEPLOYMENT_HEADS_COLLECTION);
         }
-        if let Err(error) = self.backend.import_snapshot(&sanitized).await {
-            self.record_error(tenant, error.to_string());
+        self.validated.invalidate(tenant);
+        if let Err(error) = self.backend.import_snapshot(sanitized).await {
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
 
@@ -150,7 +159,7 @@ impl PromotionManager {
         }
         .await;
         if let Err(error) = &post_import {
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, error);
         }
         post_import
     }

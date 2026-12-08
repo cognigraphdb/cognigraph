@@ -34,8 +34,8 @@ use serde_json::{Value, json};
 use cognigraph_auth::User;
 use cognigraph_construct::{
     AnswerOpts, Chunk, DirectedRelation, EvalSpec, Fact, Neuron, NeuronKind, NeuronSet,
-    NeuronStatus, POLICY_REV, SpaceType, advise_gates, answer_eval_with, directed_ingest,
-    effective_config, effective_vetoes, evaluate, ingest_chunks, judge_neuron,
+    NeuronStatus, POLICY_REV, SpaceType, advise_gates, answer_eval_with, directed_apply,
+    directed_extract, effective_config, effective_vetoes, evaluate, ingest_chunks, judge_neuron_in,
     propose_neurons_via_backend, validate_neurons,
 };
 use cognigraph_core::CogniGraphError;
@@ -59,6 +59,10 @@ const MAX_GOVERNED_INGEST_CHUNKS: usize = 1_000;
 /// submitted as consecutive slices (reconciliation is per chunk, so slicing
 /// is safe and re-runs are idempotent).
 const MAX_DIRECTED_CHUNKS: usize = 32;
+
+/// Most questions one answer evaluation may ask; each costs one completion
+/// call, two with `two_pass`.
+pub(crate) const MAX_ANSWER_EVAL_QUESTIONS: usize = 100;
 
 #[cfg(test)]
 #[path = "../construct_directed_tests.rs"]

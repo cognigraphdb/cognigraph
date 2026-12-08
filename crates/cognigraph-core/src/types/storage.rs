@@ -23,6 +23,13 @@ pub enum BatchOp {
         collection: String,
         key: String,
     },
+    /// Insert `doc`, or merge it into the document with the same `_key`
+    /// when one exists, decided inside the batch (earlier operations of the
+    /// same batch count). Without `_key` it inserts under a generated key.
+    Upsert {
+        collection: String,
+        doc: serde_json::Value,
+    },
 }
 
 /// Index definition for a collection. Unique `persistent`/`hash`
@@ -56,6 +63,18 @@ pub enum IndexType {
     Ttl,
     Inverted,
     Vector,
+}
+
+/// Refuse a collection name no document id can address: an empty name, or
+/// one containing `/`, which separates a document id's collection from its
+/// key. Every path that creates a collection applies it.
+pub fn validate_collection_name(name: &str) -> crate::Result<()> {
+    if name.is_empty() || name.contains('/') {
+        return Err(crate::CogniGraphError::ValidationError(
+            "collection names must be non-empty and must not contain `/`".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

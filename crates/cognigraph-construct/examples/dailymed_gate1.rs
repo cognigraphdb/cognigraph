@@ -1,4 +1,4 @@
-//! DailyMed pilot, gate 1 (docs/dailymed-pilot.md): run 100 documents to
+//! DailyMed pilot, gate 1: run 100 documents to
 //! validate section-aware chunking and the bounded ontology BEFORE the
 //! 1,000-document calibration gate spends anything.
 //!

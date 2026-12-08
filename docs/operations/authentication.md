@@ -6,6 +6,9 @@ With auth enabled, `COGNIGRAPH_ADMIN_PASSWORD` bootstraps the default tenant's
 `admin` identity and the separate `COGNIGRAPH_HOST_ADMIN_PASSWORD` bootstraps
 the control-plane-only `host-admin` identity. Either bootstrap password also
 requires `COGNIGRAPH_JWT_SECRET` at startup. Never reuse those passwords.
+The server refuses to start with a session secret shorter than 32 bytes, or
+with any of these three set to a value `.env.example` once shipped as a
+placeholder; the refusal names the setting, never its value.
 Issue API tokens (the secret is shown once; only its hash is stored) or use JWT
 sessions:
 
@@ -14,6 +17,68 @@ TOKEN=$(curl -s -X POST :3000/api/auth/login \
   -d '{"username":"admin","password":"..."}' -H 'content-type: application/json' | jq -r .token)
 curl -H "Authorization: Bearer $TOKEN" ':3000/api/documents?collection=docs'
 ```
+
+### Usernames and tenants
+
+A username is unique within its tenant; two tenants may each have an `ann`.
+The login body takes an optional `tenant` (`{"username":"ann","password":"...","tenant":"acme"}`).
+Without it, the server signs in to the one account of that name whose password
+matches. If the same password opens accounts in more than one tenant, the
+answer is 401 with the code `tenant_required`, asking for `tenant`; a wrong
+password is always reported as invalid credentials, without a code, so
+sign-in does not reveal which tenants hold a name.
+
+The clients send the tenant too: the console's login form has a **Tenant**
+field (shown on Enterprise, and on any server that asks for it),
+`cognigraph login USERNAME --tenant acme` and the TypeScript client's
+`login(username, password, { tenant: "acme" })`.
+
+The bootstrap names are reserved: `host-admin` belongs only to the bootstrap
+HostAdmin, in every tenant, and in the default tenant `admin` may only be an
+Admin. Creating a user with a reserved name answers 409 whether or not the
+account exists. Other tenants may name their own users `admin`.
+
+### Passwords and sessions
+
+Sign-in failures are throttled per username and client address
+(`COGNIGRAPH_LOGIN_FAILURE_LIMIT`, default 5 in 15 minutes; see the
+[configuration reference](configuration.md)): a throttled sign-in answers
+429 with a `Retry-After`. A username that has no account takes as long to
+refuse as a wrong password for one that has, and password hashing runs off
+the threads that serve other requests, a few at a time.
+
+A JWT session is checked against the stored user on every request. Each user
+has a session epoch that every session carries; changing the password or
+revoking sessions moves the epoch on, and sessions issued before that are
+refused with 401. API tokens are separate credentials: a password change or a
+session revoke leaves them working, and they are revoked one by one.
+
+In the console, a change of your own password or a sign out everywhere ends
+the console's session too, so it asks you to sign in again. A wrong current
+password (401) keeps you signed in. An Admin's user page resets other users'
+passwords and ends their sessions; for the Admin's own account it points to
+the account menu, which asks for the current password.
+
+| Who | Change | How |
+|---|---|---|
+| Any user | Own password | `POST /api/auth/password` with `current_password` and `new_password`, or the console's account menu (Change password) |
+| Any user | Sign out everywhere | `DELETE /api/auth/sessions`, or the console's account menu (Sign out everywhere) |
+| Tenant Admin | Reset a user's password in the tenant | `POST /api/users/{key}/password` with `password`, or `cognigraph user password KEY` (password from `COGNIGRAPH_PASSWORD` or stdin), or Reset password on the user's console page |
+| Tenant Admin | End a user's sessions | `DELETE /api/users/{key}/sessions`, or `cognigraph user revoke-sessions KEY`, or End sessions on the user's console page |
+| Operator | `admin` or `host-admin` password | Change `COGNIGRAPH_ADMIN_PASSWORD` or `COGNIGRAPH_HOST_ADMIN_PASSWORD` and restart |
+
+While a bootstrap variable is set it owns that account's password. At start-up
+a value that no longer matches the stored password is applied, the account's
+sessions are revoked and the log says so, naming the variable. The API refuses
+to change that password with 403 and names the variable to change instead.
+Unset the variable to manage the account's password through the API; the last
+applied password stays. Changing `COGNIGRAPH_HOST_ADMIN_PASSWORD` and
+restarting is the host-level reset for a lost `host-admin` password. Each
+bootstrap looks only at the default tenant. If its name is held there by an
+account of another role (only a store written by an older version can hold
+one), the server does not start: it exits with the configuration-error code
+and names the user, its role and the variable, so the user can be renamed or
+deleted, or the variable unset.
 
 `GET /api/auth/session` reports the verified user, granted scopes (kebab-case
 wire names), server edition and `auth_enabled`. Every valid role can inspect
@@ -40,7 +105,9 @@ is forbidden even for Admin. Lua `graph.query()` is
 available to callers with `lua:execute`: it is read-only unless the caller also
 has `documents:write`, which enables permission-gated CGQL mutations. Auth-disabled Lua
 stays read-only, so disabling RBAC does not silently enable a scripting
-mutation surface. Use typed APIs or explicit CGQL.
+mutation surface; a refused write answers 403 with
+"<binding> is refused: Lua is read-only when authentication is disabled".
+Use typed APIs or explicit CGQL.
 
 Lua scripts cannot access `jit`, `loadstring`, or the other disabled loaders.
 JIT disabling and hook installation fail closed. Instruction checks run every
@@ -68,8 +135,8 @@ than overwritten ambiguously.
 ### Console tenant onboarding
 
 On an Enterprise multi-tenant server, sign in as `host-admin` and open **Tenants**.
-Create a tenant, then complete **Set up first administrator** with a globally
-unique username and a password. If you close this step, the tenant remains;
+Create a tenant, then complete **Set up first administrator** with a username
+(unique within that tenant) and a password. If you close this step, the tenant remains;
 use **Set up admin** on its active tenant row to resume. The server refuses setup
 if any Admin already exists in that tenant. This is an initial bootstrap step,
 not a password-reset or additional-user endpoint.
@@ -88,6 +155,14 @@ Onboarding leaves the host-admin session unchanged and does not retain the new
 password after completion. The tenant form uses server-default quotas;
 `max_active_jobs` is enforced.
 
+A tenant whose deletion started but did not finish (see **Delete** below) is
+listed as **Deleting**, not Suspended. Its row offers only **Finish deletion**,
+which repeats the deletion; it cannot be resumed or given an administrator.
+Creating a tenant whose store files are already in the data directory is
+refused, and the dialog says so: the console never attaches existing files.
+Adopt them with `cognigraph tenant create NAME --adopt`, or have an operator
+move them away first.
+
 ### Console capability policy
 
 The console verifies `/api/auth/session` before mounting pages and periodically
@@ -99,8 +174,9 @@ context while the normal health indicator reports availability. API authorizatio
 still governs every request.
 
 Readers can browse documents and run read queries. Enterprise readers can also
-inspect neurons and run construction evaluation/advice, while graph-writing
-roles can propose/review neurons and run mutation stages. The current Graph
+inspect neurons and run construction evaluation and gate advice, which call no
+model, while graph-writing roles can propose/review neurons, run mutation
+stages and run answer evaluation, which spends completion calls. The current Graph
 explorer calls POST `/api/graph/traverse`, which requires GraphWrite under the
 server's existing method-based route policy. Read-only users can use Query.
 Host-admin can manage Enterprise tenants without acquiring tenant data access.
@@ -141,6 +217,13 @@ COGNIGRAPH_JWT_SECRET=... \
 cognigraph-server
 ```
 
+A tenant or user record that this version cannot read (one written by a
+newer version, or restored or edited outside the server) is never treated as
+absent. Requests that depend on it answer 503 naming the record: every
+request of that tenant, the default tenant included, and listing users. The
+start stops at tenant recovery, naming it. Repair the record by running the
+version that wrote it or by restoring the control store.
+
 - **Tenant lifecycle** (host-admin role, `TenantAdmin` scope — manages
   tenants, never reads their data): `cognigraph tenant list | create
   NAME | suspend NAME | activate NAME | delete NAME`.
@@ -158,7 +241,15 @@ cognigraph-server
     sidecars, and unfinished `.vectors.tmp` builds, including legacy names.
     They are renamed to `<entry>.deleted-{millis}` in `COGNIGRAPH_DATA_DIR`. Recreating the
     name starts empty — it never reattaches to quarantined data. The
-    default tenant cannot be deleted (suspend it instead). Admitted requests are
+    default tenant cannot be deleted (suspend it instead).
+    The steps run in a fixed order: the record is suspended and marked with
+    `deleting_since`, the files move (the database last), and only then do
+    the record, users and tokens go. If a step fails (the data directory is
+    not writable, an I/O error) DELETE answers 500 and the tenant stays
+    suspended and marked: it cannot be reactivated or recreated, and
+    repeating DELETE finishes it. A deletion interrupted by a stop is
+    finished at the next start, before job recovery; one that still fails
+    there is logged and stays suspended. Admitted requests are
     pinned to the original incarnation/store/cache, so a delayed provider or
     Lua result cannot write into a replacement tenant or reopen an absent name.
     Such requests may still write the quarantined database until they drain;
@@ -168,7 +259,11 @@ cognigraph-server
     administrator after any lifecycle wait.
   - **Recover a deleted tenant**: before recreating the name, rename
     the quarantined files back (`mv acme.redb.deleted-1752… acme.redb`)
-    and `cognigraph tenant create acme` — users must be recreated.
+    and `cognigraph tenant create acme --adopt` (HTTP:
+    `"adopt_existing_store": true`) — users must be recreated. Without the
+    flag, creation refuses a name whose store files are already in the data
+    directory, so leftover files are never attached by accident; with it,
+    creation refuses when there is no `{name}.redb` to adopt.
     **Purge** (actual data removal) is deliberately manual: inspect the
     quarantined entries and remove the selected files and directories under
     your retention policy. Tantivy quarantines are directories.
@@ -178,11 +273,12 @@ cognigraph-server
 - **Backup/restore per tenant**: `cognigraph export/import` under a
   tenant user operates on that tenant's store by construction (the
   facade routes it). File-level: each tenant is one redb file.
-- **Native schema-2 upgrade**: opening a schema-1 database atomically
-  adds a database UUID and commit-revision UUID without rewriting documents.
-  Older binaries reject the upgraded file. Retain a pre-upgrade backup for
-  binary rollback, or use JSON export/import into a separate older database.
-  Derivatives rebuild once under database-scoped names; normal restarts retain
+- **Native schema upgrade**: a newer binary upgrades each tenant database in
+  place the first time it opens it, older binaries then refuse that file, and
+  its derivatives rebuild once; see
+  [schema upgrade and rollback](../architecture/native-storage.md#schema-upgrade-and-rollback).
+  Retain a pre-upgrade backup of every tenant file for binary rollback, or use
+  JSON export/import into a separate older database. Normal restarts retain
   identity. Restoring a physical backup preserves its UUIDs, and new commits
   get new revisions so divergent restores cannot reuse obsolete indexes.
 - **Caches** are per-tenant in-memory (a shared cache would be a
@@ -190,7 +286,7 @@ cognigraph-server
   supported in multi-tenant mode.
 - **Migration of an existing single-store deployment**: stop the
   server, `mv store.redb $DATA_DIR/mytenant.redb`, start with
-  `COGNIGRAPH_DATA_DIR`, `cognigraph tenant create mytenant`, and
+  `COGNIGRAPH_DATA_DIR`, `cognigraph tenant create mytenant --adopt`, and
   point its users at the tenant (`--tenant mytenant` on creation, or
   patch the user documents). Reversible by moving the file back.
 - **Overhead** (measured): ~30 ms one-time lazy open per tenant store;

@@ -27,41 +27,47 @@ impl PromotionManager {
                 .await;
         }
         let prefix = scoped_key(tenant, incarnation, kind, "");
-        let mut after = cursor.unwrap_or(&prefix).to_string();
+        let after = cursor.unwrap_or(&prefix);
         if !after.starts_with(&prefix) {
             return Err(validation("governance cursor belongs to another scope"));
         }
-        let mut rows = self.backend.list_documents(collection, None, None).await?;
-        rows.sort_by(|left, right| {
-            left.get("_key")
-                .and_then(Value::as_str)
-                .cmp(&right.get("_key").and_then(Value::as_str))
-        });
-        let mut records = Vec::new();
-        let mut keys = Vec::new();
+        // A keyset page: the next `limit + 1` keys of the tenant's range,
+        // then each record of the page read alone.
+        let rows = self
+            .backend
+            .list_documents_after_key(
+                collection,
+                Some(after),
+                &["_key".into()],
+                limit.saturating_add(1),
+            )
+            .await?;
+        let mut keys = Vec::with_capacity(rows.len());
         for value in rows {
             let Some(key) = value.get("_key").and_then(Value::as_str) else {
                 let error = conflict("governance record is missing `_key`");
-                self.record_error(tenant, error.to_string());
+                self.record_integrity_error(tenant, &error);
                 return Err(error);
             };
-            let key = key.to_string();
-            if !key.starts_with(&prefix) || key <= after {
-                continue;
-            }
-            after.clone_from(&key);
-            let record: T = deserialize_stored(value)
-                .inspect_err(|error| self.record_error(tenant, error.to_string()))?;
-            keys.push(key);
-            records.push(record);
-            if records.len() > limit {
+            if !key.starts_with(&prefix) {
                 break;
             }
+            keys.push(key.to_string());
         }
-        let has_more = records.len() > limit;
+        let has_more = keys.len() > limit;
         if has_more {
-            records.truncate(limit);
             keys.truncate(limit);
+        }
+        let mut records = Vec::with_capacity(keys.len());
+        for key in &keys {
+            // A record removed since its key was listed (a retired tenant
+            // or an import) is left out, as a later listing would.
+            let Some(value) = self.backend.get_document(collection, key).await? else {
+                continue;
+            };
+            let record: T = deserialize_stored(value)
+                .inspect_err(|error| self.record_integrity_error(tenant, error))?;
+            records.push(record);
         }
         Ok(PromotionPage {
             records,

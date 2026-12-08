@@ -15,9 +15,9 @@ base64 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
-tracing = { workspace = true }
 tokio = { workspace = true }
 hmac = "0.13"
 
 [dev-dependencies]
 cognigraph-native = { path = "../cognigraph-native" }
+async-trait = { workspace = true }

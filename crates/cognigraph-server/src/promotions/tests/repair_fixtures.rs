@@ -61,14 +61,12 @@ pub(super) fn governed_semantic_context(
     context.revisions.graph.candidate_digest = Some(candidate_digest);
     (context, artifact)
 }
-pub(super) async fn create_test_semantic_repair_revision(
-    state: &AppState,
+pub(super) fn signed_semantic_repair_revision_request(
     author: &TestGovernancePrincipal,
     target: &PromotionTarget,
     base_promotion_head_decision_id: Option<&str>,
     candidate: ConstructionCandidateArtifact,
-    idempotency_key: &str,
-) -> SemanticRepairRevisionRecord {
+) -> CreateSemanticRepairRevisionRequest {
     let candidate_digest = canonical_digest(&candidate).unwrap();
     let statement = GovernanceStatement::new(
         SEMANTIC_REPAIR_REVISION_DOMAIN,
@@ -92,6 +90,19 @@ pub(super) async fn create_test_semantic_repair_revision(
             signed_at_ms: now_millis(),
         },
     );
+    CreateSemanticRepairRevisionRequest {
+        author_signature: author.signing_key.sign(&statement).unwrap(),
+        statement,
+    }
+}
+pub(super) async fn create_test_semantic_repair_revision(
+    state: &AppState,
+    author: &TestGovernancePrincipal,
+    target: &PromotionTarget,
+    base_promotion_head_decision_id: Option<&str>,
+    candidate: ConstructionCandidateArtifact,
+    idempotency_key: &str,
+) -> SemanticRepairRevisionRecord {
     state
         .promotions
         .create_semantic_repair_revision(
@@ -99,10 +110,12 @@ pub(super) async fn create_test_semantic_repair_revision(
             INCARNATION,
             author.actor.clone(),
             idempotency_key,
-            CreateSemanticRepairRevisionRequest {
-                author_signature: author.signing_key.sign(&statement).unwrap(),
-                statement,
-            },
+            signed_semantic_repair_revision_request(
+                author,
+                target,
+                base_promotion_head_decision_id,
+                candidate,
+            ),
         )
         .await
         .unwrap()
@@ -114,6 +127,18 @@ pub(super) async fn approve_test_semantic_repair_revision(
     revision: &SemanticRepairRevisionRecord,
     idempotency_key: &str,
 ) -> SemanticRepairReviewRecord {
+    review_semantic_repair(state, approver, revision, now_millis(), idempotency_key)
+        .await
+        .unwrap()
+}
+/// An approval of `revision` by `approver`, signed at `signed_at_ms`.
+pub(super) async fn review_semantic_repair(
+    state: &AppState,
+    approver: &TestGovernancePrincipal,
+    revision: &SemanticRepairRevisionRecord,
+    signed_at_ms: u64,
+    idempotency_key: &str,
+) -> Result<SemanticRepairReviewRecord, CogniGraphError> {
     let statement = GovernanceStatement::new(
         SEMANTIC_REPAIR_REVIEW_DOMAIN,
         TENANT,
@@ -134,7 +159,7 @@ pub(super) async fn approve_test_semantic_repair_revision(
             approver_principal_id: approver.record.principal_id.clone(),
             decision: SemanticRepairReviewDecision::Approve,
             reason: "independent M25 test approval".into(),
-            signed_at_ms: now_millis().max(revision.created_at_ms),
+            signed_at_ms,
         },
     );
     state
@@ -150,6 +175,5 @@ pub(super) async fn approve_test_semantic_repair_revision(
             },
         )
         .await
-        .unwrap()
-        .record
+        .map(|mutation| mutation.record)
 }

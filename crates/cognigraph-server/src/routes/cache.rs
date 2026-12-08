@@ -29,6 +29,7 @@ async fn cache_stats(State(state): State<AppState>) -> Json<serde_json::Value> {
         "enabled": true,
         "entries": entries,
         "max_entries": config.max_entries,
+        "max_bytes": config.max_bytes,
         "ttl_secs": config.ttl_secs,
         "similarity_floor": config.similarity_floor,
         "strong_threshold": config.strong_threshold,

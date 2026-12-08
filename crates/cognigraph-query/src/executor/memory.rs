@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-use super::{Env, ExecutionError};
+use super::{Binding, Env, ExecutionError};
 
 /// One JSON value: a scalar, or the fixed part of a string or container.
 const VALUE: u64 = 32;
@@ -175,14 +175,26 @@ pub(super) fn weight(value: &Value) -> u64 {
 }
 
 /// Approximate memory of one row: per variable 160 bytes, its name's length
-/// plus 16, and whatever the value holds beyond its 32 bytes. A row with no
-/// variables weighs nothing.
+/// plus 16, and whatever the value holds beyond its 32 bytes. A value held by
+/// pointer (one shared by every row, or one a join shares between the rows it
+/// builds from a row) is held once and counted where it was made, not here. A
+/// row with no variables weighs nothing.
 pub(super) fn env_weight(env: &Env) -> u64 {
-    env.iter().fold(0, |total, (name, value)| {
+    env.iter().fold(0, |total, (name, binding)| {
+        let held = match binding {
+            Binding::Owned(value) => weight(value) - VALUE,
+            Binding::Shared(_) | Binding::Row(_) => 0,
+        };
         total
-            .saturating_add(BINDING + ALLOCATION + name.len() as u64)
-            .saturating_add(weight(value) - VALUE)
+            .saturating_add(binding_weight(name))
+            .saturating_add(held)
     })
+}
+
+/// Approximate memory of one variable named `name` whose value is held by
+/// pointer: its slot in the row and its name, nothing of the value.
+pub(super) fn binding_weight(name: &str) -> u64 {
+    BINDING + ALLOCATION + name.len() as u64
 }
 
 #[cfg(test)]

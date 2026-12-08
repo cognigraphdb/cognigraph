@@ -13,7 +13,10 @@ use thiserror::Error;
 
 use crate::evidence::canonical_chunks;
 use crate::ingest::{chunk_key, content_hash, entity_key, occurrence_key, sanitize};
-use crate::{Chunk, DerivedFactRow, SpaceType, VetoRule, ground_chunk, mentions};
+use crate::{
+    Chunk, DerivedFactRow, GroundingPlan, GroundingRevision, MentionMatcher, PreparedText,
+    SpaceType, VetoRule,
+};
 
 const CONSTRUCTION_SCHEMA: &str = "occurrence-v1";
 const NARRATIVE_PROVENANCE: &str = "narrative";
@@ -31,6 +34,8 @@ pub struct MaterializationOptions {
     pub max_fact_occurrence_count: usize,
     pub max_semantic_fact_count: usize,
     pub yield_every_chunks: usize,
+    /// The grounding revision of the derivation being materialized.
+    pub grounding: GroundingRevision,
 }
 
 /// One logical `entities` document, before backend-generated metadata.
@@ -456,7 +461,8 @@ fn invalid_row(collection: &'static str, key: &str, reason: &'static str) -> Mat
 /// target, without reading or mutating a graph backend.
 ///
 /// Keys, endpoints, content hashes, grounding, provenance, and attribution use
-/// the same algorithms as [`crate::ingest_chunks`]. Output vectors are sorted
+/// the same algorithms as [`crate::ingest_chunks`]; mentions keep materializer
+/// version 1's substring rule, so a name inside a longer word still counts. Output vectors are sorted
 /// by key and unique; a same-key/different-row collision fails closed.
 /// Evidence text is canonical NFC before grounding or byte-sensitive derivation.
 pub async fn derive_materialized_graph(
@@ -539,8 +545,12 @@ pub async fn derive_materialized_graph(
     let mut fact_rows = BTreeMap::<String, MaterializedFactOccurrenceRow>::new();
     let mut semantic_facts = BTreeSet::<DerivedFactRow>::new();
 
+    let plan = GroundingPlan::new(options.grounding, effective_space_type, vetoes);
+    // Materializer version 1 pins substring mentions on every revision.
+    let mention_matcher = MentionMatcher::substring(&effective_space_type.entities);
     for (index, chunk) in chunk_rows.values().enumerate() {
-        for entity in mentions(&chunk.text, &effective_space_type.entities) {
+        let text = PreparedText::new(&chunk.text);
+        for entity in mention_matcher.mentioned(&text) {
             let entity_key = entity_keys_by_name.get(&entity.name).ok_or_else(|| {
                 MaterializationError::MissingEntityDefinition {
                     name: entity.name.clone(),
@@ -572,7 +582,7 @@ pub async fn derive_materialized_graph(
             }
         }
 
-        for grounded in ground_chunk(&chunk.chunk_id, &chunk.text, effective_space_type, vetoes) {
+        for grounded in plan.ground(&chunk.chunk_id, &text) {
             let source_key = entity_keys_by_name
                 .get(&grounded.fact.source)
                 .ok_or_else(|| MaterializationError::MissingEntityDefinition {

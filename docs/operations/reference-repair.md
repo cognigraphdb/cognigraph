@@ -13,13 +13,16 @@ store.
 
 1. Use the corrected release. Prevent concurrent writes and new job submissions;
    complete or cancel active jobs before the snapshot. Keep the affected tenant
-   quiescent through import, including direct database writers. An import replaces
-   snapshot state; importing an old snapshot after new writes can discard them.
+   quiescent through import, including direct database writers. Import is
+   additive: it creates collections and overwrites documents whose keys match,
+   and never deletes a document the snapshot lacks. Importing an old snapshot
+   after new writes overwrites those writes for every key it contains.
 2. Export the affected Native store using `cognigraph export --out snapshot.json`
    with the usual server URL/token configuration. Preserve that original and its
    access restrictions. Work on a bounded export, at most 64 MiB and 100,000
    documents. Do not split a snapshot arbitrarily: referenced targets must remain
-   present for exact validation, and importing a partial snapshot can remove data.
+   present for exact validation. A partial snapshot removes nothing on import, but
+   it also cannot remove a stale document: delete those through the API.
 3. Run the audit locally:
 
    ```bash
@@ -86,9 +89,11 @@ validation and job-quiescence checks; this repair command cannot waive them.
 
 ## Protected records and missing intent
 
-The repair command refuses underscore-prefixed system collections and managed
+The repair command refuses the same collections the server's public write
+guard refuses: underscore-prefixed system collections, the managed
 `space_types`, `neurons`, `review_policies`, `eval_specs`, `entities`, `chunks`,
-`mentions`, `facts`, `side_views`, and `fact_semantics`. It never edits signed
+`mentions` and `facts`, and the generated `side_views`, `fact_semantics` and
+`construction_refusals`. It never edits signed
 authority, custody, generated projections, or durable job payloads there.
 
 Cancel affected queued/running jobs and resubmit from the exact source under a

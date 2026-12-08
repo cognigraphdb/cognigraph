@@ -26,7 +26,7 @@ impl PromotionManager {
         }
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = new_record_id(tenant, incarnation, "decision", &key_hash);
@@ -114,7 +114,7 @@ impl PromotionManager {
             }
         }
         let gate_assessment_digest = canonical_digest(&evidence.gates)?;
-        let accepted_at_ms = now_millis();
+        let accepted_at_ms = self.accepted_now();
         self.validate_evidence_artifact_authority_active(
             tenant,
             incarnation,
@@ -229,6 +229,8 @@ impl PromotionManager {
             };
         if action == PromotionAction::Promote {
             ensure_actionable_capacity(reconciliation.decisions_scanned)?;
+        } else {
+            ensure_non_actionable_capacity(reconciliation.non_actionable_scanned)?;
         }
         let selection = if action == PromotionAction::Promote {
             Some(PromotionSelection {
@@ -306,10 +308,14 @@ impl PromotionManager {
             && let Err(error) = self.ensure_head_from_decision(&decision, selection).await
         {
             let committed = conflict(format!(
-                "promotion decision {} committed but its head projection failed: {error}; replay the same idempotent request or run reconciliation",
+                "promotion decision {} committed but its head projection failed: {error}; replay the same idempotent request or reconcile the target to write the head, which also lifts this block; if promotion mutations stay blocked, run POST /api/admin/promotions/recover",
                 decision.id
             ));
-            self.record_error(tenant, committed.to_string());
+            self.record_head_projection_failure(
+                tenant,
+                head_key(tenant, incarnation, &decision.target)?,
+                committed.to_string(),
+            );
             return Err(committed);
         }
         if action == PromotionAction::Blocked {

@@ -90,6 +90,7 @@ impl PromotionManager {
         }
         let repaired = repairs.len();
         for ops in repairs {
+            self.validated.invalidate(tenant);
             self.backend.execute_batch(ops).await?;
         }
         self.record_m26_reconciliation(repaired);

@@ -1,12 +1,13 @@
 use cognigraph_construct::{
-    Chunk, DerivationError, DerivationOptions, DerivedFactRow, SpaceType, VetoRule,
-    derive_fact_rows,
+    Chunk, DerivationError, DerivationOptions, DerivedFactRow, GroundingRevision, SpaceType,
+    VetoRule, derive_fact_rows,
 };
 
 fn options(max_fact_count: usize) -> DerivationOptions {
     DerivationOptions {
         max_fact_count,
         yield_every_chunks: 1,
+        grounding: GroundingRevision::default(),
     }
 }
 
@@ -211,6 +212,7 @@ async fn derivation_fails_closed_at_its_unique_fact_limit() {
             DerivationOptions {
                 max_fact_count: 2,
                 yield_every_chunks: 0,
+                grounding: GroundingRevision::default(),
             },
         )
         .await,

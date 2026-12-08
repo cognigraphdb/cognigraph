@@ -33,6 +33,21 @@ impl PromotionManager {
         Ok(())
     }
 
+    /// For a read: whether the tenant has a repository, completed and with
+    /// its index when it has. A tenant that never built or deployed gets
+    /// `false` and nothing is created, so reading never turns the
+    /// repository (and the ingest admission scan) on.
+    pub(super) async fn repository_for_reading(
+        &self,
+        tenant: &str,
+    ) -> Result<bool, CogniGraphError> {
+        if !self.materialized_repair_repository_present(tenant).await? {
+            return Ok(false);
+        }
+        self.ensure_materialized_repair_repository(tenant).await?;
+        Ok(true)
+    }
+
     pub(crate) async fn ensure_materialized_repair_repository(
         &self,
         tenant: &str,
@@ -48,8 +63,9 @@ impl PromotionManager {
                 .ensure_collection(collection, CollectionType::Document)
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("M26 materialization repository initialization failed: {error}"),
                 );
                 return Err(error);
@@ -73,8 +89,9 @@ impl PromotionManager {
             )
             .await
         {
-            self.record_error(
+            self.record_integrity_failure(
                 tenant,
+                &error,
                 format!("M26 materialization repository index initialization failed: {error}"),
             );
             return Err(error);
@@ -109,8 +126,9 @@ impl PromotionManager {
         ];
         for (collection, kind) in expected {
             if let Err(error) = self.backend.ensure_collection(collection, kind).await {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("M26 target collection initialization failed: {error}"),
                 );
                 return Err(error);
@@ -131,8 +149,9 @@ impl PromotionManager {
                 )
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("M26 target index initialization failed: {error}"),
                 );
                 return Err(error);

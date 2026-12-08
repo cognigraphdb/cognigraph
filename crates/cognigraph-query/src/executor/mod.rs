@@ -1,6 +1,7 @@
 mod depth;
 mod eval;
 mod explain;
+mod fetch_together;
 mod limit;
 mod materialize;
 mod memory;
@@ -8,6 +9,7 @@ mod mutation;
 mod pipeline;
 mod resolve;
 mod run;
+mod vector_top_k;
 
 use std::collections::HashMap;
 
@@ -36,18 +38,27 @@ async fn analyze_backend(
     let results = resolve::execute_read(plan, backend, &cx).await?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
     let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
-    let state = cx
-        .analyze
-        .as_ref()
-        .and_then(|a| a.lock().ok())
-        .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
-    Ok(explain::analyze_report(
-        plan,
-        &state,
-        total_ms,
-        source_rows,
-        results.len(),
-    ))
+    let mut report = {
+        let state = cx
+            .analyze
+            .as_ref()
+            .and_then(|a| a.lock().ok())
+            .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
+        explain::analyze_report(plan, &state, total_ms, source_rows, results.len())
+    };
+    explain::annotate_lookups(plan, backend, Some(bind_vars), &mut report).await?;
+    Ok(report)
+}
+
+/// Plain EXPLAIN against a backend: the static plan plus the index each
+/// pushed equality reads.
+async fn explain_backend(
+    plan: &LogicalPlan,
+    backend: &dyn GraphBackend,
+) -> Result<Vec<Value>, ExecutionError> {
+    let mut report = explain::explain_plan(plan);
+    explain::annotate_lookups(plan, backend, None, &mut report).await?;
+    Ok(report)
 }
 
 /// Execute under EXPLAIN ANALYZE (in-memory).
@@ -159,6 +170,11 @@ pub enum ExecutionError {
 
     #[error("identifier `{0}` not found")]
     IdentifierNotFound(String),
+
+    /// A traversal start that is uncorrelated (it reads no variable) evaluated
+    /// to something other than an id string; the payload names what it got.
+    #[error("traversal start must be a document id string, got {0}")]
+    TraversalStartNotId(String),
 
     #[error("expected numeric value")]
     ExpectedNumber,
@@ -360,7 +376,38 @@ impl Deadline {
 }
 
 type BindVars = HashMap<String, Value>;
-type Env = HashMap<String, Value>;
+type Env = HashMap<String, Binding>;
+
+/// One variable of a row. A value that is the same for every row, such as
+/// the result of an uncorrelated subquery, is shared by the rows instead of
+/// copied into each, and the memory budget holds it once.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Binding {
+    Owned(Value),
+    /// The same value for every row of the query, so a list cache may key on
+    /// it.
+    Shared(std::sync::Arc<Value>),
+    /// One row's value, held by pointer so the rows a join builds from that
+    /// row share it instead of each holding a copy.
+    Row(std::sync::Arc<Value>),
+}
+
+impl std::ops::Deref for Binding {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        match self {
+            Binding::Owned(value) => value,
+            Binding::Shared(value) | Binding::Row(value) => value,
+        }
+    }
+}
+
+impl From<Value> for Binding {
+    fn from(value: Value) -> Self {
+        Binding::Owned(value)
+    }
+}
 
 pub(super) fn backend_execution_error(error: CogniGraphError) -> ExecutionError {
     match error {
@@ -472,7 +519,7 @@ async fn execute_backend(
     // EXPLAIN ANALYZE executes (validation already rejected mutations),
     // so bind variables and budgets apply as usual.
     if plan.explain && !plan.analyze {
-        return Ok(explain::explain_plan(&plan));
+        return explain_backend(&plan, backend).await;
     }
     if plan.analyze {
         check_bind_vars(&plan.bind_vars, bind_vars)?;
@@ -500,7 +547,7 @@ pub async fn execute_backend_plan(
     bind_vars: &BindVars,
 ) -> Result<Vec<Value>, ExecutionError> {
     if plan.explain && !plan.analyze {
-        return Ok(explain::explain_plan(plan));
+        return explain_backend(plan, backend).await;
     }
     if plan.mutation.is_some() {
         return Err(ExecutionError::MutationNotAllowed);

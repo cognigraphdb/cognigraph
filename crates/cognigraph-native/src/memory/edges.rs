@@ -1,16 +1,22 @@
 //! Edge write/read bodies for the `GraphBackend` impl — synchronous inherent
 //! methods; `backend.rs` delegates to them.
 
-use cognigraph_core::{CogniGraphError, CollectionType, Direction, DocumentId, Result};
+use std::collections::BTreeSet;
+use std::ops::Bound;
+
+use cognigraph_core::{CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, Result};
 use serde_json::{Value, json};
 use tracing::debug;
 use uuid::Uuid;
 
 use crate::storage::StoreOp;
 
-use super::NativeBackend;
+use super::indexes::{self, Entries};
+use super::{AdjacencyIndex, NativeBackend, NativeState};
+
 use super::helpers::{
-    check_collection_type, collection, collection_mut, edge_key, edge_matches, stamp_edge,
+    check_collection_type, check_shape, collection, collection_mut, edge_key, edge_matches,
+    stamp_edge,
 };
 
 impl NativeBackend {
@@ -19,6 +25,7 @@ impl NativeBackend {
         collection_name: &str,
         edge: Value,
     ) -> Result<DocumentId> {
+        check_shape(CollectionType::Edge, &edge)?;
         let from = edge
             .get("_from")
             .and_then(Value::as_str)
@@ -33,6 +40,7 @@ impl NativeBackend {
         let edge = stamp_edge(collection_name, &key, edge);
         let mut state = self.write_state()?;
         check_collection_type(&state, collection_name, CollectionType::Edge)?;
+        let added = indexes::entries_of(&state, collection_name, &edge);
         if self.paged() {
             if state
                 .keys
@@ -43,17 +51,20 @@ impl NativeBackend {
                     "{collection_name}/{key}"
                 )));
             }
-            self.persist(&[
-                StoreOp::PutCollection {
-                    name: collection_name,
-                    collection_type: CollectionType::Edge,
-                },
-                StoreOp::PutDocument {
-                    collection: collection_name,
-                    key: &key,
-                    doc: &edge,
-                },
-            ])?;
+            self.persist(
+                &mut state,
+                &[
+                    StoreOp::PutCollection {
+                        name: collection_name,
+                        collection_type: CollectionType::Edge,
+                    },
+                    StoreOp::PutDocument {
+                        collection: collection_name,
+                        key: &key,
+                        doc: &edge,
+                    },
+                ],
+            )?;
             state
                 .collection_types
                 .entry(collection_name.to_string())
@@ -63,7 +74,8 @@ impl NativeBackend {
                 .entry(collection_name.to_string())
                 .or_default()
                 .insert(key.clone());
-            self.cache_put(collection_name, &key, &edge);
+            indexes::apply(&mut state, collection_name, &key, &indexes::NONE, &added);
+            self.cache_put(collection_name, &key, &self.without_vector(edge));
             self.triples_invalidate(collection_name);
             return Ok(DocumentId::new(collection_name, key));
         }
@@ -76,18 +88,23 @@ impl NativeBackend {
                 "{collection_name}/{key}"
             )));
         }
-        self.persist(&[
-            StoreOp::PutCollection {
-                name: collection_name,
-                collection_type: CollectionType::Edge,
-            },
-            StoreOp::PutDocument {
-                collection: collection_name,
-                key: &key,
-                doc: &edge,
-            },
-        ])?;
-        collection_mut(&mut state, collection_name, CollectionType::Edge).insert(key.clone(), edge);
+        self.persist(
+            &mut state,
+            &[
+                StoreOp::PutCollection {
+                    name: collection_name,
+                    collection_type: CollectionType::Edge,
+                },
+                StoreOp::PutDocument {
+                    collection: collection_name,
+                    key: &key,
+                    doc: &edge,
+                },
+            ],
+        )?;
+        collection_mut(&mut state, collection_name, CollectionType::Edge);
+        state.put_resident(collection_name, &key, edge, self.keeps_vectors());
+        indexes::apply(&mut state, collection_name, &key, &indexes::NONE, &added);
         self.triples_invalidate(collection_name);
         debug!(
             collection = collection_name,
@@ -104,6 +121,12 @@ impl NativeBackend {
         relation_type: &str,
         mut data: Value,
     ) -> Result<Value> {
+        // The endpoints and relation are set below; the rest must be an object.
+        if !data.is_object() {
+            return Err(CogniGraphError::ValidationError(
+                "edge data must be a JSON object".into(),
+            ));
+        }
         let mut state = self.write_state()?;
         check_collection_type(&state, collection_name, CollectionType::Edge)?;
         let existing_key = self.triple_key(&state, collection_name, from, to, relation_type)?;
@@ -115,17 +138,21 @@ impl NativeBackend {
             }
             let key = existing_key.unwrap_or_else(|| Uuid::new_v4().to_string());
             let edge = stamp_edge(collection_name, &key, data);
-            self.persist(&[
-                StoreOp::PutCollection {
-                    name: collection_name,
-                    collection_type: CollectionType::Edge,
-                },
-                StoreOp::PutDocument {
-                    collection: collection_name,
-                    key: &key,
-                    doc: &edge,
-                },
-            ])?;
+            let (removed, added) = self.edge_index_delta(&state, collection_name, &key, &edge)?;
+            self.persist(
+                &mut state,
+                &[
+                    StoreOp::PutCollection {
+                        name: collection_name,
+                        collection_type: CollectionType::Edge,
+                    },
+                    StoreOp::PutDocument {
+                        collection: collection_name,
+                        key: &key,
+                        doc: &edge,
+                    },
+                ],
+            )?;
             state
                 .collection_types
                 .entry(collection_name.to_string())
@@ -135,11 +162,12 @@ impl NativeBackend {
                 .entry(collection_name.to_string())
                 .or_default()
                 .insert(key.clone());
-            self.cache_put(collection_name, &key, &edge);
+            indexes::apply(&mut state, collection_name, &key, &removed, &added);
+            let stored = self.without_vector(edge);
+            self.cache_put(collection_name, &key, &stored);
             self.triple_record(collection_name, from, to, relation_type, &key);
-            return Ok(edge);
+            return Ok(stored);
         }
-        let collection = collection_mut(&mut state, collection_name, CollectionType::Edge);
         if let Value::Object(obj) = &mut data {
             obj.insert("_from".into(), json!(from));
             obj.insert("_to".into(), json!(to));
@@ -147,50 +175,162 @@ impl NativeBackend {
         }
         let key = existing_key.unwrap_or_else(|| Uuid::new_v4().to_string());
         let edge = stamp_edge(collection_name, &key, data);
-        self.persist(&[
-            StoreOp::PutCollection {
-                name: collection_name,
-                collection_type: CollectionType::Edge,
-            },
-            StoreOp::PutDocument {
-                collection: collection_name,
-                key: &key,
-                doc: &edge,
-            },
-        ])?;
-        collection.insert(key.clone(), edge.clone());
+        let (removed, added) = self.edge_index_delta(&state, collection_name, &key, &edge)?;
+        self.persist(
+            &mut state,
+            &[
+                StoreOp::PutCollection {
+                    name: collection_name,
+                    collection_type: CollectionType::Edge,
+                },
+                StoreOp::PutDocument {
+                    collection: collection_name,
+                    key: &key,
+                    doc: &edge,
+                },
+            ],
+        )?;
+        collection_mut(&mut state, collection_name, CollectionType::Edge);
+        let stored = state
+            .put_resident(collection_name, &key, edge, self.keeps_vectors())
+            .clone();
+        indexes::apply(&mut state, collection_name, &key, &removed, &added);
         self.triple_record(collection_name, from, to, relation_type, &key);
-        Ok(edge)
+        Ok(stored)
     }
 
+    /// The built index entries an upsert removes and adds. Edge collections
+    /// carry no unique entries, so the stored edge is read only when one of
+    /// the collection's non-unique indexes is built.
+    fn edge_index_delta(
+        &self,
+        state: &NativeState,
+        collection_name: &str,
+        key: &str,
+        edge: &Value,
+    ) -> Result<(Entries, Entries)> {
+        let added = indexes::entries_of(state, collection_name, edge);
+        if !state.lookups.contains_key(collection_name) {
+            return Ok((Vec::new(), added));
+        }
+        let removed = self
+            .stored_document(state, collection_name, key)?
+            .map(|old| indexes::entries_of(state, collection_name, &old))
+            .unwrap_or_default();
+        Ok((removed, added))
+    }
+
+    /// Edges touching `vertex_id`, in key order, answered from the adjacency
+    /// index so the cost follows the vertex's degree, not the collection's
+    /// size. Each candidate is re-checked against its stored endpoints, so a
+    /// result never depends on how current the index is.
     pub(super) fn get_edges_impl(
         &self,
         collection_name: &str,
         vertex_id: &str,
         direction: Direction,
     ) -> Result<Vec<Value>> {
+        let index = self.edge_adjacency(collection_name)?;
+        let keys = adjacency_keys(&index, vertex_id, direction);
+        self.matching_edges(
+            collection_name,
+            vertex_id,
+            direction,
+            keys.into_iter(),
+            usize::MAX,
+        )
+    }
+
+    /// One page of [`Self::get_edges_impl`]: the candidate keys after the
+    /// cursor are walked in order and only the page's edges, plus one to
+    /// learn whether more remain, are fetched, re-checked and cloned.
+    pub(super) fn get_edges_page_impl(
+        &self,
+        collection_name: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        let index = self.edge_adjacency(collection_name)?;
+        let keys = adjacency_keys(&index, vertex_id, direction);
+        let lower = after_key.map_or(Bound::Unbounded, Bound::Excluded);
+        let candidates = keys.range::<str, _>((lower, Bound::Unbounded)).copied();
+        let edges = self.matching_edges(
+            collection_name,
+            vertex_id,
+            direction,
+            candidates,
+            limit.saturating_add(1),
+        )?;
+        Ok(EdgePage::take(edges, limit))
+    }
+
+    /// The stored edges among `candidates` (in their order) that still touch
+    /// `vertex_id` in `direction`, stopping after `at_most`.
+    fn matching_edges<'k>(
+        &self,
+        collection_name: &str,
+        vertex_id: &str,
+        direction: Direction,
+        candidates: impl Iterator<Item = &'k str>,
+        at_most: usize,
+    ) -> Result<Vec<Value>> {
+        let matching = |edge: &Value| edge_matches(edge, vertex_id, direction);
+        let mut edges = Vec::new();
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
+            for key in candidates {
+                if edges.len() == at_most {
+                    break;
+                }
+                if let Some(edge) = self.fetch_paged(collection_name, key)?
+                    && matching(&edge)
+                {
+                    edges.push(edge);
+                }
             }
-            drop(state);
-            return Ok(self
-                .require_store()?
-                .scan_collection(collection_name)?
-                .into_iter()
-                .map(|(_, edge)| edge)
-                .filter(|edge| edge_matches(edge, vertex_id, direction))
-                .collect());
+            return Ok(edges);
         }
         let state = self.read_state()?;
         let collection = collection(&state, collection_name)?;
-        Ok(collection
-            .values()
-            .filter(|edge| edge_matches(edge, vertex_id, direction))
-            .cloned()
-            .collect())
+        edges.extend(
+            candidates
+                .filter_map(|key| collection.get(key))
+                .filter(|edge| matching(edge))
+                .take(at_most)
+                .cloned(),
+        );
+        Ok(edges)
     }
+}
+
+/// The keys of the edges the adjacency index lists for `vertex_id` in
+/// `direction`, each once, in key order.
+fn adjacency_keys<'i>(
+    index: &'i AdjacencyIndex,
+    vertex_id: &str,
+    direction: Direction,
+) -> BTreeSet<&'i str> {
+    let mut keys = BTreeSet::new();
+    if matches!(direction, Direction::Outbound | Direction::Any) {
+        keys.extend(
+            index
+                .from
+                .get(vertex_id)
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        );
+    }
+    if matches!(direction, Direction::Inbound | Direction::Any) {
+        keys.extend(
+            index
+                .to
+                .get(vertex_id)
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        );
+    }
+    keys
 }

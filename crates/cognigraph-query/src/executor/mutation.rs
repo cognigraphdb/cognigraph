@@ -2,16 +2,22 @@ use serde_json::Value;
 
 use crate::ast::MutationClause;
 use crate::planner::LogicalPlan;
-use cognigraph_core::GraphBackend;
+use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp};
 
 use super::eval::{eval_expr, values_equal};
 use super::materialize::materialize_backend;
-use super::run::{RunCx, run_body};
+use super::run::{RunCx, mentions_var, run_body};
 use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Execute a mutation plan: the positional body produces the row set (or
 /// one synthetic row for standalone mutations), then one backend operation
-/// runs per row. Atomicity is per document.
+/// runs per row. Atomicity is per document. `OLD` and `NEW` are read from
+/// the backend only when `RETURN` may use them.
+///
+/// A statement of more than one row still commits each row on its own, so a
+/// row reads what the rows before it wrote and a failing row keeps them, but
+/// a backend that supports it makes the rows durable together, once, when
+/// the statement ends, whether it succeeded or failed.
 pub(super) async fn execute_mutation(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
@@ -29,138 +35,205 @@ pub(super) async fn execute_mutation(
     let kept = run_body(plan, Env::new(), &mut materialized, &mut site, &cx, true)?;
 
     let backend_err = super::backend_execution_error;
-    let mut out = Vec::new();
-    for mut env in kept {
-        deadline.check()?;
-        let (old, new) = match mutation {
-            MutationClause::Insert { doc, collection } => {
-                let doc_value = eval_expr(doc, &env, &cx.eval())?;
-                let id = backend
-                    .create_document(collection, doc_value)
-                    .await
-                    .map_err(backend_err)?;
-                let new = backend
-                    .get_document(collection, &id.key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
-                (Value::Null, new)
-            }
-            MutationClause::Update {
-                key,
-                with,
-                collection,
-            } => {
-                let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                let old = backend
-                    .get_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
-                let new = backend
-                    .update_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
-                    .await
-                    .map_err(backend_err)?;
-                (old, new)
-            }
-            MutationClause::Replace {
-                key,
-                with,
-                collection,
-            } => {
-                let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                let old = backend
-                    .get_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
-                let new = backend
-                    .replace_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
-                    .await
-                    .map_err(backend_err)?;
-                (old, new)
-            }
-            MutationClause::Remove { key, collection } => {
-                let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                let old = backend
-                    .get_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?
-                    .unwrap_or(Value::Null);
-                backend
-                    .delete_document(collection, &key)
-                    .await
-                    .map_err(backend_err)?;
-                (old, Value::Null)
-            }
-            MutationClause::Upsert {
-                search,
-                insert,
-                update,
-                collection,
-            } => {
-                let search_value = eval_expr(search, &env, &cx.eval())?;
-                let Value::Object(search_fields) = &search_value else {
-                    return Err(ExecutionError::InvalidInput(
-                        "UPSERT search expression must be an object".into(),
-                    ));
-                };
-                let matches_search = |doc: &Value| {
-                    search_fields.iter().all(|(field, expected)| {
-                        doc.get(field)
-                            .is_some_and(|actual| values_equal(actual, expected))
-                    })
-                };
-                // _key narrows the candidates; every search predicate
-                // still applies, using the same equality as the scan.
-                let existing = match search_fields.get("_key").and_then(Value::as_str) {
-                    Some(key) => backend
-                        .get_document(collection, key)
+    let returns = |var: &str| {
+        plan.projection
+            .as_ref()
+            .is_some_and(|projection| mentions_var(projection, var))
+    };
+    let (wants_old, wants_new) = (returns("OLD"), returns("NEW"));
+    let many = kept.len() > 1;
+    let rows = async {
+        let mut out = Vec::new();
+        for mut env in kept {
+            deadline.check()?;
+            let (old, new) = match mutation {
+                MutationClause::Insert { doc, collection } => {
+                    let doc_value = eval_expr(doc, &env, &cx.eval())?;
+                    let id = backend
+                        .create_document(collection, doc_value)
                         .await
-                        .map_err(backend_err)?
-                        .filter(matches_search),
-                    None => backend
-                        .list_documents(collection, None, None)
+                        .map_err(backend_err)?;
+                    let new = if wants_new {
+                        read(backend, collection, &id.key).await?
+                    } else {
+                        Value::Null
+                    };
+                    (Value::Null, new)
+                }
+                MutationClause::Update {
+                    key,
+                    with,
+                    collection,
+                } => {
+                    let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
+                    let old = if wants_old {
+                        read(backend, collection, &key).await?
+                    } else {
+                        Value::Null
+                    };
+                    let new = backend
+                        .update_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
                         .await
-                        .map_err(backend_err)?
-                        .into_iter()
-                        .find(matches_search),
-                };
-                match existing {
-                    Some(old) => {
-                        let key = old
-                            .get("_key")
-                            .and_then(Value::as_str)
-                            .ok_or(ExecutionError::InvalidDocumentKey)?
-                            .to_string();
-                        let new = backend
-                            .update_document(collection, &key, eval_expr(update, &env, &cx.eval())?)
-                            .await
-                            .map_err(backend_err)?;
-                        (old, new)
+                        .map_err(backend_err)?;
+                    (old, new)
+                }
+                MutationClause::Replace {
+                    key,
+                    with,
+                    collection,
+                } => {
+                    let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
+                    let old = if wants_old {
+                        read(backend, collection, &key).await?
+                    } else {
+                        Value::Null
+                    };
+                    let new = backend
+                        .replace_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
+                        .await
+                        .map_err(backend_err)?;
+                    (old, new)
+                }
+                MutationClause::Remove { key, collection } => {
+                    let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
+                    let old = if wants_old {
+                        read(backend, collection, &key).await?
+                    } else {
+                        Value::Null
+                    };
+                    backend
+                        .delete_document(collection, &key)
+                        .await
+                        .map_err(backend_err)?;
+                    (old, Value::Null)
+                }
+                MutationClause::Upsert {
+                    search,
+                    insert,
+                    update,
+                    collection,
+                } => {
+                    let search_value = eval_expr(search, &env, &cx.eval())?;
+                    let Value::Object(search_fields) = &search_value else {
+                        return Err(ExecutionError::InvalidInput(
+                            "UPSERT search expression must be an object".into(),
+                        ));
+                    };
+                    if search_fields.is_empty() {
+                        return Err(ExecutionError::InvalidInput(
+                            "UPSERT search object must name at least one field".into(),
+                        ));
                     }
-                    None => {
-                        let id = backend
-                            .create_document(collection, eval_expr(insert, &env, &cx.eval())?)
-                            .await
-                            .map_err(backend_err)?;
-                        let new = backend
-                            .get_document(collection, &id.key)
-                            .await
-                            .map_err(backend_err)?
-                            .unwrap_or(Value::Null);
-                        (Value::Null, new)
+                    let matches_search = |doc: &Value| {
+                        search_fields.iter().all(|(field, expected)| {
+                            doc.get(field)
+                                .is_some_and(|actual| values_equal(actual, expected))
+                        })
+                    };
+                    // _key narrows the candidates; every search predicate
+                    // still applies, using the same equality as the scan.
+                    // Each search counts as one source row, plus any further
+                    // candidate it reads.
+                    let existing = match search_fields.get("_key").and_then(Value::as_str) {
+                        Some(key) => {
+                            cx.charge(1)?;
+                            backend
+                                .get_document(collection, key)
+                                .await
+                                .map_err(backend_err)?
+                                .filter(matches_search)
+                        }
+                        None => {
+                            // A pushed `== null` also matches a missing field,
+                            // which the search does not: null fields are checked
+                            // only here, and then the first candidate may not be
+                            // the match, so the listing is not cut to one.
+                            let predicates: Vec<FieldPredicate> = search_fields
+                                .iter()
+                                .filter(|(_, value)| !value.is_null())
+                                .map(|(field, value)| FieldPredicate {
+                                    path: vec![field.clone()],
+                                    op: PredicateOp::Eq,
+                                    value: value.clone(),
+                                })
+                                .collect();
+                            let exact = predicates.len() == search_fields.len();
+                            let candidates = backend
+                                .list_documents_filtered(
+                                    collection,
+                                    &predicates,
+                                    None,
+                                    exact.then_some(1),
+                                    None,
+                                )
+                                .await
+                                .map_err(backend_err)?;
+                            cx.charge(candidates.len().max(1))?;
+                            candidates.into_iter().find(matches_search)
+                        }
+                    };
+                    match existing {
+                        Some(old) => {
+                            let key = old
+                                .get("_key")
+                                .and_then(Value::as_str)
+                                .ok_or(ExecutionError::InvalidDocumentKey)?
+                                .to_string();
+                            let new = backend
+                                .update_document(
+                                    collection,
+                                    &key,
+                                    eval_expr(update, &env, &cx.eval())?,
+                                )
+                                .await
+                                .map_err(backend_err)?;
+                            (old, new)
+                        }
+                        None => {
+                            let id = backend
+                                .create_document(collection, eval_expr(insert, &env, &cx.eval())?)
+                                .await
+                                .map_err(backend_err)?;
+                            let new = if wants_new {
+                                read(backend, collection, &id.key).await?
+                            } else {
+                                Value::Null
+                            };
+                            (Value::Null, new)
+                        }
                     }
                 }
+            };
+            if let Some(projection) = &plan.projection {
+                env.insert("OLD".to_string(), old.into());
+                env.insert("NEW".to_string(), new.into());
+                out.push(eval_expr(projection, &env, &cx.eval())?);
             }
-        };
-        if let Some(projection) = &plan.projection {
-            env.insert("OLD".to_string(), old);
-            env.insert("NEW".to_string(), new);
-            out.push(eval_expr(projection, &env, &cx.eval())?);
         }
+        Ok(out)
+    };
+    if !many {
+        return rows.await;
     }
+    let (out, durable) = cognigraph_core::durability::with_deferred_durability(rows).await;
+    // A failed row is the statement's error; making the rows before it
+    // durable is still attempted, and its own failure reported otherwise.
+    let out = out?;
+    durable.map_err(backend_err)?;
     Ok(out)
+}
+
+/// The stored document, or null when there is none.
+async fn read(
+    backend: &dyn GraphBackend,
+    collection: &str,
+    key: &str,
+) -> Result<Value, ExecutionError> {
+    Ok(backend
+        .get_document(collection, key)
+        .await
+        .map_err(super::backend_execution_error)?
+        .unwrap_or(Value::Null))
 }
 
 /// Accepts a plain key or a full `collection/key` id of the mutation's own

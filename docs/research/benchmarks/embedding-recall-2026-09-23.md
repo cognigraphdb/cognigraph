@@ -40,8 +40,10 @@ reported.
 - **Metrics:** MRR@10, recall@1, recall@5 and recall@10 against the single
   target label. Intervals are 95% bootstrap intervals over queries. Model
   differences are paired, on the same queries.
-- **Harness:** [`embedding-recall-benchmark.py`](../../verification/harnesses/embedding-recall-benchmark.py),
-  with a provider-free `preflight` mode.
+- **Harness:** [`embedding-recall-benchmark.ts`](../../verification/harnesses/embedding-recall-benchmark.ts),
+  with a provider-free `preflight` mode. These results were produced with its
+  earlier Python version; the Bun harness writes the same report, byte for
+  byte, from the same results.
 
 ## Results
 

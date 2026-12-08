@@ -1,6 +1,6 @@
 use cognigraph_construct::{
-    Chunk, DerivationOptions, MaterializationError, MaterializationOptions, SpaceType,
-    derive_fact_rows, derive_materialized_graph, ingest_chunks,
+    Chunk, DerivationOptions, GroundingRevision, MaterializationError, MaterializationOptions,
+    SpaceType, derive_fact_rows, derive_materialized_graph, ingest_chunks,
 };
 use cognigraph_core::GraphBackend;
 use cognigraph_native::NativeBackend;
@@ -52,6 +52,7 @@ fn options() -> MaterializationOptions {
         max_fact_occurrence_count: 20,
         max_semantic_fact_count: 20,
         yield_every_chunks: 1,
+        grounding: GroundingRevision::default(),
     }
 }
 
@@ -96,6 +97,7 @@ async fn projection_is_sorted_deterministic_and_matches_fact_derivation() {
         DerivationOptions {
             max_fact_count: 20,
             yield_every_chunks: 1,
+            grounding: GroundingRevision::default(),
         },
     )
     .await
@@ -179,6 +181,42 @@ async fn rows_serialize_as_the_existing_logical_ingest_documents() {
             "{collection} projection must be the exact pre-stamp ingest payload"
         );
     }
+}
+
+#[tokio::test]
+async fn materialized_mentions_keep_the_substring_rule_that_live_ingest_left() {
+    // The pinned materializer counts a name inside a longer word, so earlier
+    // generations stay verifiable; live ingest counts whole words only.
+    let backend = NativeBackend::new();
+    let config = config();
+    let chunks = vec![Chunk {
+        id: "embedded".into(),
+        title: "Embedded".into(),
+        text: "Alphabet connects Beta.".into(),
+    }];
+    let projection = derive_materialized_graph("target-space", &chunks, &config, &[], options())
+        .await
+        .unwrap();
+    projection.validate().unwrap();
+    let mut materialized: Vec<&str> = projection
+        .mentions
+        .iter()
+        .map(|row| row.to.as_str())
+        .collect();
+    materialized.sort_unstable();
+    assert_eq!(materialized, ["entities/alpha", "entities/beta"]);
+
+    ingest_chunks(&backend, "target-space", &config, &chunks, &[])
+        .await
+        .unwrap();
+    let live: Vec<String> = backend
+        .list_documents("mentions", None, None)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row["_to"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(live, ["entities/beta"]);
 }
 
 #[tokio::test]
@@ -283,6 +321,7 @@ async fn full_occurrences_remain_distinct_while_semantic_facts_collapse() {
             DerivationOptions {
                 max_fact_count: 1,
                 yield_every_chunks: 1,
+                grounding: GroundingRevision::default(),
             },
         )
         .await
@@ -405,5 +444,110 @@ async fn every_output_class_and_the_yield_interval_are_bounded() {
     assert_eq!(
         derive_materialized_graph("target", &chunks, &config, &[], bounded).await,
         Err(MaterializationError::InvalidYieldInterval)
+    );
+}
+
+#[tokio::test]
+async fn materialization_grounds_with_the_revision_of_the_derivation_it_reproduces() {
+    let config = config();
+    let chunks = vec![Chunk {
+        id: "negated-heading".into(),
+        title: String::new(),
+        text: "Not for external use\n\nAlpha connects Beta.".into(),
+    }];
+    let mut semantic = Vec::new();
+    for grounding in [GroundingRevision::V1, GroundingRevision::V2] {
+        let projection = derive_materialized_graph(
+            "target-space",
+            &chunks,
+            &config,
+            &[],
+            MaterializationOptions {
+                grounding,
+                ..options()
+            },
+        )
+        .await
+        .unwrap();
+        let derived = derive_fact_rows(
+            &chunks,
+            &config,
+            &[],
+            DerivationOptions {
+                max_fact_count: 20,
+                yield_every_chunks: 1,
+                grounding,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            projection.semantic_facts().unwrap(),
+            derived,
+            "{grounding:?}"
+        );
+        semantic.push(derived);
+    }
+    assert!(
+        semantic[0].is_empty(),
+        "version 1 keeps the heading's negation"
+    );
+    assert_eq!(semantic[1].len(), 1);
+}
+
+/// An edited space type renamed an entity but not the rule naming it: ingest
+/// refuses it before writing anything, as materialization does.
+#[tokio::test]
+async fn a_rule_naming_an_undeclared_entity_fails_ingest_and_materialization_alike() {
+    let dangling = space(json!({
+        "id": "dangling",
+        "entities": [{"name": "Alpha", "type": "company", "aliases": []}],
+        "relation_rules": [{
+            "source": "Alpha", "relation": "CONNECTS", "target": "Beta",
+            "when_any": ["connects"]
+        }]
+    }));
+    let chunks = vec![Chunk {
+        id: "c1".into(),
+        title: String::new(),
+        text: "Alpha connects Beta.".into(),
+    }];
+    let backend = NativeBackend::new();
+    let error = ingest_chunks(&backend, "dangling", &dangling, &chunks, &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("`Beta`") && error.contains("not a declared entity"),
+        "{error}"
+    );
+    assert!(
+        !matches!(backend.get_document("entities", "alpha").await, Ok(Some(_))),
+        "nothing is written"
+    );
+    assert_eq!(
+        derive_materialized_graph("dangling", &chunks, &dangling, &[], options()).await,
+        Err(MaterializationError::MissingEntityDefinition {
+            name: "Beta".into()
+        })
+    );
+
+    // An endpoint with no ASCII letter or digit has no entity key at all.
+    let unkeyed = space(json!({
+        "id": "unkeyed",
+        "entities": [{"name": "Alpha", "type": "company", "aliases": []}],
+        "relation_rules": [{
+            "source": "Alpha", "relation": "CONNECTS", "target": "!!!",
+            "when_any": ["connects"]
+        }]
+    }));
+    let error = ingest_chunks(&backend, "unkeyed", &unkeyed, &chunks, &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("`!!!`"), "{error}");
+    assert_eq!(
+        derive_materialized_graph("unkeyed", &chunks, &unkeyed, &[], options()).await,
+        Err(MaterializationError::MissingEntityDefinition { name: "!!!".into() })
     );
 }

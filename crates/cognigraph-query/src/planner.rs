@@ -414,68 +414,48 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
     }
 }
 
-/// Identifier roots a query reads that it does not bind itself — used for
-/// correlation detection. Binding is over-approximated order-insensitively;
-/// use-before-definition inside the subquery is a validation error anyway.
+/// Identifier roots a query reads before binding them itself, used for
+/// correlation detection. Names are bound in clause order, as validation
+/// scopes them: each clause's expressions see only the names bound above
+/// it, so an outer variable read before a later clause (a `LET`, a `FOR`
+/// or a `COLLECT` name) rebinds it still counts as free. After `COLLECT`
+/// only the group names are in scope for `SORT` and `RETURN`.
 fn free_var_roots(query: &Query) -> BTreeSet<String> {
     let mut bound = BTreeSet::new();
+    let mut free = BTreeSet::new();
     for clause in &query.body {
         match clause {
-            BodyClause::For(ForClause::Collection { var, .. })
-            | BodyClause::For(ForClause::Expression { var, .. })
-            | BodyClause::For(ForClause::VectorSearch { var, .. }) => {
+            BodyClause::For(ForClause::Collection { var, collection }) => {
+                // A bare source name may itself be an outer variable.
+                if !bound.contains(collection) {
+                    free.insert(collection.clone());
+                }
+                bound.insert(var.clone());
+            }
+            BodyClause::For(ForClause::Expression { var, expr }) => {
+                collect_free(expr, &bound, &mut free);
+                bound.insert(var.clone());
+            }
+            BodyClause::For(ForClause::VectorSearch { var, vector, .. }) => {
+                collect_free(vector, &bound, &mut free);
                 bound.insert(var.clone());
             }
             BodyClause::For(ForClause::Traversal {
                 vertex_var,
                 edge_var,
                 path_var,
+                start,
                 ..
             }) => {
+                collect_free(start, &bound, &mut free);
                 bound.insert(vertex_var.clone());
                 bound.insert(edge_var.clone());
                 bound.insert(path_var.clone());
             }
             BodyClause::Let(let_clause) => {
+                collect_free(&let_clause.expr, &bound, &mut free);
                 bound.insert(let_clause.name.clone());
             }
-            BodyClause::Filter(_) => {}
-        }
-    }
-    if let Some(collect) = &query.collect {
-        for binding in &collect.bindings {
-            bound.insert(binding.name.clone());
-        }
-        for aggregate in &collect.aggregates {
-            bound.insert(aggregate.name.clone());
-        }
-        if let Some(into) = &collect.into {
-            bound.insert(into.name.clone());
-        }
-        if let Some(count_var) = &collect.count_into {
-            bound.insert(count_var.clone());
-        }
-    }
-
-    let mut free = BTreeSet::new();
-    for clause in &query.body {
-        match clause {
-            BodyClause::For(ForClause::Expression { expr, .. }) => {
-                collect_free(expr, &bound, &mut free)
-            }
-            BodyClause::For(ForClause::VectorSearch { vector, .. }) => {
-                collect_free(vector, &bound, &mut free)
-            }
-            BodyClause::For(ForClause::Traversal { start, .. }) => {
-                collect_free(start, &bound, &mut free)
-            }
-            BodyClause::For(ForClause::Collection { collection, .. }) => {
-                // A bare source name may itself be an outer variable.
-                if !bound.contains(collection) {
-                    free.insert(collection.clone());
-                }
-            }
-            BodyClause::Let(let_clause) => collect_free(&let_clause.expr, &bound, &mut free),
             BodyClause::Filter(filter) => collect_free(filter, &bound, &mut free),
         }
     }
@@ -491,6 +471,19 @@ fn free_var_roots(query: &Query) -> BTreeSet<String> {
         {
             collect_free(projection, &bound, &mut free);
         }
+        bound = collect
+            .bindings
+            .iter()
+            .map(|binding| binding.name.clone())
+            .chain(
+                collect
+                    .aggregates
+                    .iter()
+                    .map(|aggregate| aggregate.name.clone()),
+            )
+            .chain(collect.into.iter().map(|into| into.name.clone()))
+            .chain(collect.count_into.iter().cloned())
+            .collect();
     }
     if let Some(sort) = &query.sort {
         for key in &sort.keys {

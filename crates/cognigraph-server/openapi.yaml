@@ -190,10 +190,9 @@ components:
       properties:
         jobs: { type: array, items: { $ref: '#/components/schemas/JobSummary' } }
         count: { type: integer, minimum: 0 }
-        total: { type: integer, minimum: 0, nullable: true, description: Exact only for deprecated offset mode; null for bounded cursor mode. }
+        total: { type: integer, minimum: 0, nullable: true, description: Always null; the bounded cursor list does not count the whole tenant. }
         limit: { type: integer, minimum: 1 }
-        pagination: { type: string, enum: [cursor, offset] }
-        offset: { type: integer, minimum: 0, nullable: true }
+        pagination: { type: string, enum: [cursor] }
         next_cursor: { type: string, nullable: true }
         scanned: { type: integer, minimum: 0, nullable: true, description: Lightweight catalog rows inspected by this bounded cursor request. }
     Sha256Digest:
@@ -1939,6 +1938,11 @@ components:
       additionalProperties: false
     ArtifactConsumptionPlanV2:
       type: object
+      description: >-
+        One of exactly three pinned plans, differing only in the nested deriver
+        (version 1; version 2, in which a blank line ends a negation clause; or
+        version 3, which also reads a contraction written with a typographic
+        apostrophe, `neither`, and a word-local `non` prefix as negation).
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [2] }
@@ -1956,11 +1960,16 @@ components:
         derivation: { $ref: '#/components/schemas/CorpusGraphDerivationPlan' }
         plan_digest:
           type: string
-          enum: ['sha256:8bca350b68b0f6964336e495212098a6ef537a7c4456a29a11763139dc91f03e']
+          enum: ['sha256:8bca350b68b0f6964336e495212098a6ef537a7c4456a29a11763139dc91f03e', 'sha256:b4dc27db12554290ded08c01e0c59e2d2b1a6108ac6a40dc192c8a2c541d327b', 'sha256:ff7f2a0feed3be5a15a906dc7f5a765cd1ac95a7f3acc92c8fd4ad9eb1a0c4ba', 'sha256:ea14ce115f157bdbe06797fcd506b634cfc45577e066915d1311150d35b97ee8']
           description: Canonical digest of this object with plan_digest removed.
       additionalProperties: false
     ArtifactConsumptionPlanV3:
       type: object
+      description: >-
+        One of exactly three pinned plans: preparer version 1 with deriver
+        version 1, the line-aware preparer version 2 with deriver version 2, or
+        the same preparer with deriver version 3 (negation forms). Any other
+        pairing is rejected.
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, preparation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [3] }
@@ -1977,7 +1986,7 @@ components:
         verifier: { $ref: '#/components/schemas/ArtifactConsumptionVerifierSlotPlan' }
         derivation: { $ref: '#/components/schemas/CorpusGraphDerivationPlan' }
         preparation: { $ref: '#/components/schemas/RawCorpusPreparationPlan' }
-        plan_digest: { type: string, enum: ['sha256:8367079f692bd383b4789e69d319546b42d1b7dab794a5c142799fc2bec30a66'] }
+        plan_digest: { type: string, enum: ['sha256:8367079f692bd383b4789e69d319546b42d1b7dab794a5c142799fc2bec30a66', 'sha256:7950a0643f8df46edd29ef6334ff1eb9f1e614a0afb7b8fecd20d14bd611b7f2', 'sha256:6c716ff67b1671b9df526b67d0f657a0ccacdbf6ae2e2cb2a1f0b7e84675608f', 'sha256:39b45673c4c12512ce87eecb6b23c1ca40e7a36a9c0973414ff8653a9ecdc9cc'] }
       additionalProperties: false
     RawCorpusPreparationPlan:
       type: object
@@ -1986,8 +1995,8 @@ components:
       properties:
         schema_version: { type: integer, enum: [1] }
         preparer_id: { type: string, enum: [cognigraph.utf8-document-preparer] }
-        preparer_version: { type: string, enum: ['1'] }
-        preparer_semantics_digest: { type: string, enum: ['sha256:d7c3553b49df8313c339d82c3c2568ef50a56d6dcb0e9178c558d93851c4405c'] }
+        preparer_version: { type: string, enum: ['1', '2'] }
+        preparer_semantics_digest: { type: string, enum: ['sha256:d7c3553b49df8313c339d82c3c2568ef50a56d6dcb0e9178c558d93851c4405c', 'sha256:865dbc4bf348557b434c82773acda15cb9e96e8855fb05929f54150195fef439'] }
         preparation_abi_digest: { type: string, enum: ['sha256:0be798c0584f4ed739283e91380485ecd537b8de91ca7117dddf6768349e90fe'] }
         documents_retention_bytes: { type: integer, format: int64, enum: [100663296] }
         prepared_corpus_retention_bytes: { type: integer, format: int64, enum: [67108864] }
@@ -2000,7 +2009,7 @@ components:
         max_chunks: { type: integer, format: int64, enum: [100000] }
         max_total_prepared_text_bytes: { type: integer, format: int64, enum: [50331648] }
         yield_every_documents: { type: integer, format: int64, enum: [16] }
-        plan_digest: { type: string, enum: ['sha256:ef29c26eb3bb5700dd280a2b8421d2e421216ad593e0093512c2d3f822f4dd56'] }
+        plan_digest: { type: string, enum: ['sha256:ef29c26eb3bb5700dd280a2b8421d2e421216ad593e0093512c2d3f822f4dd56', 'sha256:a32aaefb6603e8807b55701856185df5732302cfa851eb4010848bbb09740a4b'] }
       additionalProperties: false
     CorpusGraphDerivationPlan:
       type: object
@@ -2009,8 +2018,8 @@ components:
       properties:
         schema_version: { type: integer, enum: [1] }
         deriver_id: { type: string, enum: [cognigraph.prepared-corpus-grounder] }
-        deriver_version: { type: string, enum: ['1'] }
-        deriver_semantics_digest: { type: string, enum: ['sha256:fbcea8184ff15f198cbc22c1ffbf166cc18fa382ce554ab1fdc53f648768e5ae'] }
+        deriver_version: { type: string, enum: ['1', '2', '3', '4'] }
+        deriver_semantics_digest: { type: string, enum: ['sha256:fbcea8184ff15f198cbc22c1ffbf166cc18fa382ce554ab1fdc53f648768e5ae', 'sha256:d41645be6faece901727021742f77dd4f4c4212a5948fbf6fd963a7a3918a344', 'sha256:43a0bec02b77065b5e235552ea01aad70ab32c7b657ab886558c09a5a1cb9097', 'sha256:c39f0778ae33e4007cff682a3698901cc87b92809541e3a99daf00dc78fa16d6'] }
         derivation_abi_digest: { type: string, enum: ['sha256:f12bdec86c2368cb3018c07dcc98cd93b68ef336483c87ab1f3846b60d1d9666'] }
         corpus_retention_bytes: { type: integer, format: int64, enum: [67108864] }
         candidate_retention_bytes: { type: integer, format: int64, enum: [8388608] }
@@ -2021,7 +2030,7 @@ components:
         max_grounding_work: { type: integer, format: int64, enum: [10000000] }
         max_chunk_grounding_work: { type: integer, format: int64, enum: [250000] }
         max_derived_facts: { type: integer, format: int64, enum: [100000] }
-        plan_digest: { type: string, enum: ['sha256:22e20e4d05fe665976c5e3201756fd22cc372f6ae635623ffb87506ea91032de'] }
+        plan_digest: { type: string, enum: ['sha256:22e20e4d05fe665976c5e3201756fd22cc372f6ae635623ffb87506ea91032de', 'sha256:c1aa746591610c49cd8fa338eaa38bad7ec83046d42ef46fa5e94c7932771dde', 'sha256:4f635a00e2c3af27ba99e828a3ac6700d28ef7c7168a99fd1bab1dbd61dd9f91', 'sha256:552c376ac6dc47b603aa86722f4a3ecbb91cb70a23dfc20964aeb1060d6716a0'] }
       additionalProperties: false
     ArtifactConsumptionPurpose:
       type: string
@@ -2168,7 +2177,7 @@ components:
       properties:
         schema_version: { type: integer, enum: [1] }
         preparer_id: { type: string, enum: [cognigraph.utf8-document-preparer] }
-        preparer_version: { type: string, enum: ['1'] }
+        preparer_version: { type: string, enum: ['1', '2'] }
         preparer_semantics_digest: { $ref: '#/components/schemas/Sha256Digest' }
         preparation_abi_digest: { $ref: '#/components/schemas/Sha256Digest' }
         preparation_plan_digest: { $ref: '#/components/schemas/Sha256Digest' }
@@ -2204,7 +2213,7 @@ components:
       properties:
         schema_version: { type: integer, enum: [1, 2] }
         deriver_id: { type: string, enum: [cognigraph.prepared-corpus-grounder] }
-        deriver_version: { type: string, enum: ['1'] }
+        deriver_version: { type: string, enum: ['1', '2', '3', '4'] }
         deriver_semantics_digest: { $ref: '#/components/schemas/Sha256Digest' }
         derivation_abi_digest: { $ref: '#/components/schemas/Sha256Digest' }
         derivation_plan_digest: { $ref: '#/components/schemas/Sha256Digest' }
@@ -3790,7 +3799,7 @@ components:
       type: object
       properties:
         error: { type: string }
-        code: { type: string, description: Optional machine-readable error code; enterprise_feature_required for Community edition admission. }
+        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502), provider_not_configured when a route needs an embedding provider the server has not configured (503), tenant_required when a sign-in without a tenant matches accounts in more than one tenant (401).' }
 paths:
   /health:
     get:
@@ -3800,18 +3809,18 @@ paths:
         '200': { description: OK }
   /health/database:
     get:
-      summary: Backend readiness status via ping
+      summary: Backend readiness status via ping; in multi-tenant mode the control store (or, without authentication, the data directory), never a tenant store
       security: []
       responses:
         '200': { description: Backend connected }
-        '503': { description: Backend disconnected; body includes the ping error }
+        '503': { description: 'Backend disconnected; the cause is logged by the server, not returned' }
   /health/jobs:
     get:
       summary: Durable job repository readiness
       security: []
       responses:
         '200': { description: Job repository ready }
-        '503': { description: Job repository unavailable }
+        '503': { description: 'Job repository unavailable; the failures, which name tenants, are logged by the server, not returned' }
   /health/promotions:
     get:
       summary: Promotion and signed-governance repository and authoritative-chain readiness
@@ -3829,10 +3838,12 @@ paths:
               schema: { $ref: '#/components/schemas/PromotionHealth' }
   /metrics:
     get:
-      summary: Prometheus-style request metrics
-      security: []
+      summary: Prometheus-style request metrics for the whole process
+      description: With authentication enabled, requires a credential whose role grants the Admin scope, or in multi-tenant mode the host administrator's TenantAdmin scope; without authentication it is open.
       responses:
         '200': { description: Text exposition format }
+        '401': { description: Authentication enabled and no valid credential }
+        '403': { description: "The credential's role lacks the scope (Admin, or TenantAdmin in multi-tenant mode)" }
   /openapi.yaml:
     get:
       summary: This document
@@ -3872,6 +3883,34 @@ paths:
                     items: { type: string }
         '401': { description: 'Missing, invalid, expired, revoked or stale bearer identity' }
         '403': { description: Tenant inactive or isolated storage unavailable }
+  /api/auth/password:
+    post:
+      summary: Change the caller's own password
+      description: >-
+        Requires the current password. Every session issued to the caller so far
+        stops being admitted; API tokens keep working. A password owned by COGNIGRAPH_ADMIN_PASSWORD or COGNIGRAPH_HOST_ADMIN_PASSWORD is refused with 403 naming the variable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, description: At least 8 characters }
+      responses:
+        '200': { description: 'Changed; body is {"status":"changed","sessions_revoked":true}' }
+        '400': { description: New password shorter than 8 characters }
+        '401': { description: Missing identity or wrong current password }
+        '403': { description: The password is owned by a configuration variable }
+  /api/auth/sessions:
+    delete:
+      summary: End every session issued to the caller so far (sign out everywhere)
+      description: API tokens are separate credentials and are not affected.
+      responses:
+        '200': { description: 'Revoked; body is {"status":"revoked"}' }
+        '401': { description: Missing identity }
   /api/auth/login:
     post:
       summary: Exchange username/password for a JWT session (requires COGNIGRAPH_JWT_SECRET)
@@ -3886,6 +3925,9 @@ paths:
               properties:
                 username: { type: string }
                 password: { type: string }
+                tenant:
+                  type: string
+                  description: Tenant of the account. Usernames are unique per tenant; without it, the one account the password opens is used.
       responses:
         '200':
           description: JWT bearer token
@@ -3896,7 +3938,8 @@ paths:
                 properties:
                   token: { type: string }
                   expires_in: { type: integer }
-        '401': { description: Bad credentials }
+        '401': { description: 'Bad credentials; or, with code tenant_required, the password opens accounts of this name in more than one tenant and no tenant was sent', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429': { description: 'Too many failed sign-ins for this name from this address, or from this address overall, within 15 minutes; Retry-After gives the seconds to wait', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents:
     post:
       summary: Create a document in an ordinary collection; M25 semantic-control and construction-derived collections require dedicated typed paths
@@ -3915,20 +3958,34 @@ paths:
         '403': { description: "Generic mutation targets a protected M25 collection (space_types, neurons, review_policies, eval_specs, entities, chunks, mentions, or facts) or a system collection" }
         '409': { description: Key conflict }
     get:
-      summary: List documents, including compatible reads of protected ordinary M25 collections
+      summary: List one page of documents, including compatible reads of protected ordinary M25 collections
+      description: An omitted limit is one page of 100 documents, never the whole collection. next_offset is the offset of the following page, or null on the last page.
       parameters:
         - { name: collection, in: query, required: true, schema: { type: string } }
-        - { name: limit, in: query, schema: { type: integer } }
-        - { name: offset, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
-        '200': { description: Documents, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
+        '200':
+          description: One page of documents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, count, next_offset]
+                properties:
+                  results: { type: array, items: { type: object } }
+                  count: { type: integer, description: Documents in this page }
+                  next_offset: { type: integer, nullable: true, description: Offset of the next page; null when this page is the last }
+        '400': { description: 'limit is 0 or above 1000', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/embed:
     post:
       summary: >-
         Batch embedding pipeline: embeds each item's text server-side
         (provider batches, bounded concurrency) and stores everything in
         one atomic backend batch. All-or-nothing; requires
-        COGNIGRAPH_EMBEDDING_PROVIDER. Items arrive pre-chunked.
+        COGNIGRAPH_EMBEDDING_PROVIDER. Items arrive pre-chunked. At most
+        four provider calls run at once; once a batch fails for good or the
+        request is dropped, no further provider call starts.
       requestBody:
         required: true
         content:
@@ -3944,12 +4001,14 @@ paths:
                 text_field: { type: string, default: text }
                 embedding_field: { type: string, default: embedding }
                 batch_size: { type: integer, default: 64 }
-                upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert' }
+                upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert. Decided inside the atomic batch; a key repeated in one request merges into the earlier item' }
       responses:
         '200': { description: '{stored, keys, model, batches}' }
-        '400': { description: An item lacks text at text_field }
+        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; refused before any provider call" }
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
         '409': { description: Key conflict (upsert false) — nothing stored }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/{collection}/{key}:
     get:
       summary: Fetch one document
@@ -4004,13 +4063,27 @@ paths:
         '200': { description: The edge }
         '403': { description: Generic graph mutation targets a protected M25 or system collection }
     get:
-      summary: Edges of a vertex
+      summary: One page of a vertex's edges, in _key order
       parameters:
         - { name: vertex_id, in: query, required: true, schema: { type: string } }
         - { name: collection, in: query, schema: { type: string } }
         - { name: direction, in: query, schema: { type: string, enum: [outbound, inbound, any] } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, minimum: 1, maximum: 1000 } }
+        - { name: after_key, in: query, description: 'Return the edges whose _key sorts after this key (the previous page''s next_after_key)', schema: { type: string } }
       responses:
-        '200': { description: Edges }
+        '200':
+          description: 'One page: results, count, limit, has_more, and next_after_key (null when no edges remain)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results: { type: array, items: { type: object } }
+                  count: { type: integer }
+                  limit: { type: integer }
+                  has_more: { type: boolean }
+                  next_after_key: { type: string, nullable: true }
+        '400': { description: 'limit above 1000, or 0' }
   /api/graph/traverse:
     post:
       summary: Multi-hop traversal from a start vertex
@@ -4030,6 +4103,7 @@ paths:
                 min_confidence: { type: number, nullable: true }
       responses:
         '200': { description: 'Traversal paths (vertices, edges, depth, score)' }
+        '400': { description: 'max_depth above 10, more than 10,000 expanded paths, or more than 64 MiB of vertex and edge documents along the paths' }
   /api/search/vector:
     post:
       summary: Vector similarity search (raw vector)
@@ -4042,12 +4116,15 @@ paths:
               required: [vector]
               properties:
                 collection: { type: string, default: embeddings }
-                vector: { type: array, items: { type: number } }
-                threshold: { type: number }
+                vector: { type: array, minItems: 1, items: { type: number }, description: 'Its length must equal that of at least one vector stored in the collection' }
+                threshold: { type: number, minimum: -1, maximum: 1 }
                 limit: { type: integer, default: 10 }
                 model_name: { type: string, nullable: true }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
+        '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), a vector out of range (a non-finite component, or a largest component or norm that does not fit a 32-bit float), threshold outside [-1, 1], or limit above 1000' }
+        '404': { description: 'The collection does not exist (in every storage mode; nothing is built for it)' }
   /api/search/text:
     post:
       summary: Plain BM25 full-text search over string fields (no embedder required)
@@ -4065,6 +4142,7 @@ paths:
                 limit: { type: integer, default: 10 }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
+        '404': { description: The collection does not exist }
   /api/search/query:
     post:
       summary: Parsed read-only CGQL; supports EXPLAIN and EXPLAIN ANALYZE
@@ -4103,11 +4181,14 @@ paths:
               properties:
                 query: { type: string }
                 collection: { type: string }
-                threshold: { type: number }
+                threshold: { type: number, minimum: -1, maximum: 1 }
                 limit: { type: integer }
                 model_name: { type: string, nullable: true, description: 'Optional exact stored model-name filter; empty string is distinct from omitted/null.' }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits; may be cache-direct or cache-assisted }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/hybrid:
     post:
       summary: Hybrid BM25 + vector search with RRF fusion
@@ -4123,33 +4204,43 @@ paths:
                 documents_collection: { type: string, default: documents, description: Native text-search collection }
                 embeddings_collection: { type: string, default: embeddings }
                 search_fields: { type: array, minItems: 1, items: { type: string }, default: [content, title] }
-                threshold: { type: number, default: 0.7 }
+                threshold: { type: number, default: 0.7, minimum: -1, maximum: 1 }
                 limit: { type: integer, default: 10 }
-                rrf_k: { type: number, default: 60 }
-                bm25_weight: { type: number, default: 0.5 }
-                vector_weight: { type: number, default: 0.5 }
+                rrf_k: { type: number, default: 60, minimum: 0, exclusiveMinimum: true }
+                bm25_weight: { type: number, default: 0.5, minimum: 0 }
+                vector_weight: { type: number, default: 0.5, minimum: 0 }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Fused hits }
+        '400': { description: 'threshold outside [-1, 1], rrf_k of 0 or less, a negative weight, or limit above 1000 (checked before embedding); an embedded query whose length matches no stored vector' }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/graph-augmented:
     post:
       summary: Semantic seeds + multi-hop expansion + ranked graph facts
       description: |
         `graph_facts` in the response is the traversed edge set ranked for a
-        retrieval trace; accepted relation_rank_hint neurons in
-        `neurons_collection` reweight it (proposed/rejected are inert).
+        retrieval trace; accepted relation_rank_hint neurons in the managed
+        `neurons` collection reweight it (proposed/rejected are inert). Only
+        those neurons are read, and none when the trace is empty and no
+        warning applies.
         Strong cached responses keep `graph_facts` from cache-entry metadata.
         An above-floor weak match is only a weighted ranking signal: the route
         reruns fresh vector retrieval and live graph traversal and ignores the
         cached trace metadata. At or below the cache floor, retrieval is fresh.
         All cache paths require identical result parameters, including the
-        complete edge and neuron collection names and optional confidence.
+        complete edge collection name and optional confidence.
         Neuron-built facts live in the managed `facts` edge collection; the
         default `edge_collection` is the application-written
         `document_relations`. Enterprise responses computed in the request
         (fresh or cache-assisted) carry `warnings` with code
         `inert_rank_hints` when accepted relation_rank_hint neurons exist but
         `edge_collection` is not exactly `facts`; strong cache hits omit
-        `warnings` because they perform no neurons read.
+        `warnings` because they perform no neurons read. One traversal
+        budget (10,000 paths and 64 MiB of path documents) covers all seeds
+        of a request; seeds left unexpanded, for that or because their own
+        traversal was refused, are listed in a `warnings` entry with code
+        `unexpanded_seeds` (both editions).
       requestBody:
         required: true
         content:
@@ -4161,17 +4252,20 @@ paths:
                 query: { type: string }
                 collection: { type: string, default: embeddings }
                 edge_collection: { type: string, default: document_relations, description: 'Pass "facts" to rank construct-built facts and let accepted rank hints apply' }
-                threshold: { type: number, default: 0.7 }
+                threshold: { type: number, default: 0.7, minimum: -1, maximum: 1 }
                 seed_limit: { type: integer, default: 5 }
                 max_depth: { type: integer, default: 2 }
                 direction: { type: string, enum: [outbound, inbound, any], default: outbound }
                 min_confidence: { type: number, nullable: true }
                 path_decay: { type: number, default: 0.8 }
                 limit: { type: integer }
-                neurons_collection: { type: string, default: neurons }
+                neurons_collection: { type: string, default: neurons, description: 'Enterprise. Only "neurons" is accepted; any other name is refused with 400' }
                 graph_facts_limit: { type: integer, default: 12 }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
-        '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
+        '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; warnings [{code: unexpanded_seeds, message, seeds: [{document_id, reason}]}] when a seed was not expanded; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
+        '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/query:
     post:
       summary: Parsed read-write CGQL for ordinary collections (mutations; mounted only when COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true)
@@ -4200,7 +4294,7 @@ paths:
   /api/batch:
     post:
       summary: Capability-dependent atomic batch of document operations
-      description: Native executes the batch in one all-or-nothing transaction; backends without atomic-batch capability reject it.
+      description: Native executes the batch in one all-or-nothing transaction; backends without atomic-batch capability reject it. A batch carries at most 10,000 operations.
       requestBody:
         required: true
         content:
@@ -4213,7 +4307,7 @@ paths:
                   type: array
                   items:
                     type: object
-                    description: 'insert {collection, doc} | update {collection, key, merge} | replace {collection, key, doc} | delete {collection, key}'
+                    description: 'insert {collection, doc} | update {collection, key, merge} | replace {collection, key, doc} | delete {collection, key} | upsert {collection, doc}: merge into the document with the same _key if one exists (earlier ops of the batch count), else insert'
                 invalidate:
                   type: array
                   items: { type: string }
@@ -4221,6 +4315,7 @@ paths:
                   description: Legacy hint accepted for compatibility; M15 invalidates all result entries dependency-safely
       responses:
         '200': { description: Per-op results; all-or-nothing }
+        '400': { description: 'More than 10,000 operations; no operation executes', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Batch preflight found any mutation targeting a protected M25 or system collection; no operation executes }
         '500': { description: "Active backend does not provide atomic batches, or the transaction failed" }
   /api/lua/execute:
@@ -4237,9 +4332,13 @@ paths:
                 script: { type: string }
       responses:
         '200': { description: Script result }
-        '403': { description: 'Caller lacks lua:execute, a typed mutation lacks documents:write, data access is forbidden including DOCUMENT lookups, or graph.query would invoke opaque backend-native text' }
-        '500': { description: Uncaught script or backend execution failure; a script may handle errors with pcall }
-        '503': { description: Uncaught typed backend connection failure from a graph binding }
+        '400': { description: 'The script does not parse (code lua_syntax_error), or a binding or graph.query refused its input as the matching HTTP route does; a binding error reads "<binding>: <error>"' }
+        '403': { description: 'Caller lacks lua:execute, a write lacks documents:write (with authentication disabled Lua is read-only and the message says so), data access is forbidden including DOCUMENT lookups, or graph.query would invoke opaque backend-native text' }
+        '404': { description: 'A binding or graph.query named a collection or document that does not exist' }
+        '409': { description: 'A binding''s write conflicted with a stored document or a unique constraint' }
+        '422': { description: 'The script raised an error or called a binding in a way it refuses (code lua_script_error), the instruction limit or time budget stopped it (code lua_limit_exceeded), or graph.query stopped at a budget (code query_budget_exceeded)' }
+        '500': { description: 'A store fault inside a binding, or a fault of the Lua engine' }
+        '503': { description: 'Typed backend connection failure from a graph binding' }
   /api/collections:
     get:
       summary: Collection catalog — names, types ("document"/"edge"), and counts (DocumentsRead scope)
@@ -4248,8 +4347,9 @@ paths:
     post:
       summary: Create an ordinary collection explicitly (idempotent ensure; DocumentsWrite scope; system and M25 managed names reserved)
       responses:
-        '200': { description: '{name, collection_type}' }
+        '200': { description: '{name, collection_type}; an existing collection of the same type answers 200 unchanged' }
         '403': { description: "Name is a protected M25 semantic-control, construction-derived, or system collection" }
+        '409': { description: "The collection exists with the other type; the message names the stored type (drop it first to change its type)" }
   /api/collections/{name}:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -4269,15 +4369,15 @@ paths:
     get:
       summary: Declared indexes of a document collection (DocumentsRead scope; unknown collections list nothing)
       responses:
-        '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name}]}' }
+        '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name, used_for_reads}]}' }
     post:
       summary: Declare a unique constraint (idempotent ensure; DocumentsWrite scope)
       description: >-
         Unique persistent/hash definitions on document collections are enforced
         constraints on every write path (documents, batch, CGQL INSERT/UPSERT,
         import), inside the same store transaction as the document. `unique`
-        defaults to true on this route; non-unique definitions are recorded but
-        not used for acceleration. `sparse: true` exempts documents where any
+        defaults to true on this route; a non-unique definition is no constraint
+        but answers equality filters that cover all of its fields. `sparse: true` exempts documents where any
         indexed field is absent or null; otherwise absent fields index as null.
         Field paths may be dotted. Declaring over existing duplicates is refused
         with 409 and stores nothing; the same definition again succeeds; a
@@ -4336,9 +4436,15 @@ paths:
               properties:
                 name: { type: string }
                 quotas: { type: object, description: extensible quota object; max_active_jobs is capped by the host per-tenant limit }
+                adopt_existing_store:
+                  type: boolean
+                  default: false
+                  description: Attach the name's store files already in COGNIGRAPH_DATA_DIR (recovery or migration). Without it a name that has such files is refused.
       responses:
         '200': { description: Tenant record }
-        '409': { description: Tenant exists }
+        '400': { description: 'The name breaks the rule, or adopt_existing_store is set but there is no database file to adopt' }
+        '403': { description: Tenant management requires authentication to be enabled }
+        '409': { description: 'Tenant exists, is being deleted, or has store files and adopt_existing_store is not set' }
   /api/tenants/{name}:
     post:
       summary: Update tenant status (active|suspended) — a suspended tenant's users are refused at the middleware
@@ -4354,13 +4460,18 @@ paths:
               properties:
                 status: { type: string, enum: [active, suspended] }
       responses:
-        '200': { description: Updated tenant record }
+        '200': { description: 'Updated tenant record. A suspension fences the tenant at once and returns once its running job step has checkpointed or after COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS' }
+        '404': { description: Tenant not found }
+        '409': { description: 'Activation while a job step from before the suspension is still finishing; retry once it ends' }
     delete:
-      summary: Delete the tenant RECORD (M1; the data store, once M2 lands, is removed separately and deliberately)
+      summary: Suspend the tenant and record the deletion, quarantine its store files (database last), then delete its users, tokens and record. A failed deletion stays suspended and is finished by the next DELETE or the next start.
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
-        '200': { description: '{deleted: bool}' }
+        '200': { description: '{deleted: bool, quarantined: [string]}' }
+        '400': { description: The default tenant cannot be deleted; suspend it instead }
+        '409': { description: 'The tenant is marked for deletion and suspended, but its running job step did not end within COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS; a repeated DELETE finishes it' }
+        '500': { description: A step failed; the tenant stays suspended and a repeated DELETE finishes it }
   /api/tenants/{name}/quotas:
     post:
       summary: Merge tenant quota keys (TenantAdmin); null removes a key and max_active_jobs is enforced immediately for new admissions
@@ -4393,10 +4504,11 @@ paths:
               additionalProperties: false
               required: [username, password]
               properties:
-                username: { type: string }
-                password: { type: string, format: password, writeOnly: true }
+                username: { type: string, description: Not blank; no control characters }
+                password: { type: string, format: password, writeOnly: true, description: At least 8 characters }
       responses:
         '200': { description: First tenant-local Admin user }
+        '400': { description: Blank username or password shorter than 8 characters }
         '403': { description: "Tenant is unknown or suspended, or caller is not HostAdmin" }
         '409': { description: Tenant already has an Admin or username exists }
   /api/users:
@@ -4410,12 +4522,13 @@ paths:
               type: object
               required: [username, password, role]
               properties:
-                username: { type: string }
-                password: { type: string }
+                username: { type: string, description: Not blank; no control characters }
+                password: { type: string, description: At least 8 characters }
                 role: { type: string, enum: [admin, editor, viewer, script-runner, policy-author, policy-approver, promoter, artifact-attestor] }
                 tenant: { type: string, description: Must match the caller's tenant; tenant-local admins cannot create host-admin identities. }
       responses:
         '200': { description: Created user }
+        '400': { description: Blank username or password shorter than 8 characters }
     get:
       summary: List users (admin)
       responses:
@@ -4427,16 +4540,49 @@ paths:
         - { name: key, in: path, required: true, schema: { type: string } }
       responses:
         '200': { description: Deleted }
+        '409': { description: The user is the tenant's last Admin }
+  /api/users/{key}/password:
+    post:
+      summary: Reset a same-tenant user's password (admin)
+      description: >-
+        Does not need the old password. The user's sessions stop being admitted;
+        API tokens keep working. A password owned by COGNIGRAPH_ADMIN_PASSWORD or COGNIGRAPH_HOST_ADMIN_PASSWORD is refused with 403 naming the variable.
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, description: At least 8 characters }
+      responses:
+        '200': { description: 'Changed; body is {"status":"changed","sessions_revoked":true}' }
+        '400': { description: Password shorter than 8 characters }
+        '403': { description: 'Not an Admin, or the password is owned by a configuration variable' }
+        '404': { description: No such user in the caller's tenant }
+  /api/users/{key}/sessions:
+    delete:
+      summary: End every session issued to a same-tenant user so far (admin)
+      description: API tokens are revoked one by one through the token routes.
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 'Revoked; body is {"status":"revoked"}' }
+        '404': { description: No such user in the caller's tenant }
   /api/users/{key}/tokens:
     post:
       summary: >-
         Issue an API token for a user (admin); the secret is returned once.
         Optional expires_in_secs overrides COGNIGRAPH_TOKEN_TTL_SECS
-        (0 = non-expiring).
+        (0 = non-expiring; at most 3153600000, 100 years).
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       responses:
         '200': { description: Token (store it — only the hash is kept) }
+        '400': { description: expires_in_secs above 3153600000 }
     get:
       summary: List a user's tokens (admin)
       parameters:
@@ -4479,10 +4625,14 @@ paths:
         occurrences with zero. Reconciliation covers every supplied chunk and
         preserves other chunks; it is not append-only or taxonomy-filtered.
         Replays are idempotent only for a fixed extraction result; model results
-        can differ. A missing space is created as accepted and rule-less before
-        completion, and can remain after a later failure. Active governed
-        deployments reject this legacy writer before provider calls; a promotion
-        transition fence covers admission through completion and publication.
+        can differ. A missing space is created as accepted and rule-less after
+        the completion succeeds, so a failed completion creates none. Active
+        governed deployments reject this legacy writer before provider calls.
+        The completion runs outside the promotion transition fence, so other
+        governed writes do not wait for the model; admission is checked again
+        under the fence before the first write, and a deployment, tenant
+        suspension or tenant re-creation that landed meanwhile wins with
+        nothing written.
       requestBody:
         required: true
         content:
@@ -4492,8 +4642,9 @@ paths:
         '401': { description: Authentication is required when enabled }
         '200': { description: '{space_type, chunks, proposed, facts_grounded, skips, extracted_by, refusals[], refusals_stored, refusals_dropped, refusals_error?}. skips keep their string form; refusals are the same rejections as structured rows {_key, gate, source, relation, target, chunk_id, evidence, reason, stored} written to the generated construction_refusals ledger in the same request (10,000 rows per tenant, newest dropped at the cap; a ledger write failure sets refusals_error and never fails the construction).' }
         '400': { description: "Empty/oversized chunks, invalid taxonomy, or occurrence identity validation failure" }
-        '403': { description: "Caller lacks graph-write scope, or a governed deployment fences this legacy writer" }
+        '403': { description: "Caller lacks graph-write scope, or the tenant is suspended (also when suspended during the completion)" }
         '408': { description: Configured HTTP request deadline exceeded; synchronous backend effects may already have completed }
+        '409': { description: "An active governed deployment fences this legacy writer, or the tenant was re-created while the completion ran; nothing was written" }
         '413': { description: Request body exceeds the normal 2 MiB limit }
         '422': { description: "JSON does not match the request shape, including unknown top-level fields" }
         '500': { description: "Missing completion provider, failed/malformed completion, unsupported atomic batches, or backend reconciliation failure" }
@@ -4717,7 +4868,7 @@ paths:
         '400': { description: "Existing space, empty corpus, too many async document groups, missing async key/provider, or invalid queued input" }
         '403': { description: Caller lacks graph-write scope }
         '408': { description: Configured request deadline exceeded }
-        '409': { description: Async idempotency key already names different input }
+        '409': { description: "Async idempotency key already names different input, or a synchronous draft while a construct.draft job for the same space is queued or running" }
         '413': { description: HTTP body exceeds 16 MiB + 64 KiB }
         '422': { description: JSON field types do not match the request }
         '429': { description: Async job capacity is full; Retry-After is returned }
@@ -4749,7 +4900,9 @@ paths:
         completion provider (asks a model; non-deterministic; restraint
         is behavioral, never structural). two_pass adds a
         completeness-critic second pass per question (additions only,
-        trace-checked; restraint measured over the union). Read scope.
+        trace-checked; restraint measured over the union). Write scope
+        (GraphWrite): every question costs one completion call, two with
+        two_pass. At most 100 questions per request.
       requestBody:
         required: true
         content:
@@ -4766,7 +4919,8 @@ paths:
                 evidence_sentences: { type: boolean, default: false, description: augment trace fact lines with their licensing sentences — measured best for meta/process questions; keep off for entity-dense adversarial corpora }
       responses:
         '200': { description: '{two_pass, recall_ok, restraint_ok, questions[]: {id, question, recall: {found, total}, restraint: {asserted, total}, asserted[], fabricated[]}}' }
-        '400': { description: "No completion provider, or no inline eval and no stored spec" }
+        '400': { description: "No completion provider, no inline eval and no stored spec, or more than 100 questions (refused before any completion call)" }
+        '403': { description: Caller lacks GraphWrite }
   /api/construct/advise:
     post:
       summary: >-
@@ -4797,7 +4951,7 @@ paths:
                       title: { type: string }
                       text: { type: string }
       responses:
-        '200': { description: '{chunks, suggestions, review_flags, rules[]: {fact, current_gate[], grounds_ungated, source_gate/target_gate/both_gate: {grounds, blocked}, suggestion?, never_in_sentence[], reason, samples[]}}' }
+        '200': { description: '{chunks, suggestions, review_flags, rules[]: {fact, current_gate[], triggers[], grounds_ungated, source_gate/target_gate/both_gate: {grounds, blocked}, suggestion?, never_in_sentence[], reason, samples[]}}' }
         '400': { description: No inline chunks and none stored for the space }
   /api/sideviews/generate:
     post:
@@ -4917,9 +5071,8 @@ paths:
       description: >-
         Cursor mode is the default and reads a repairable lightweight catalog in
         stable newest-first key order with a fixed scan budget. Exact total is
-        deliberately null. Supplying offset selects the deprecated exact-total
-        compatibility path, capped at 10,000 and limited to non-archived jobs.
-        Cursors bind the tenant incarnation and all filters; status pagination is
+        deliberately null. An `offset` parameter is refused with 400; page by
+        following `next_cursor`. Cursors bind the tenant incarnation and all filters; status pagination is
         a live view rather than a point-in-time snapshot.
       parameters:
         - name: kind
@@ -4929,9 +5082,8 @@ paths:
           in: query
           schema: { $ref: '#/components/schemas/JobStatus' }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: cursor, in: query, schema: { type: string }, description: Opaque cursor returned by the previous page; mutually exclusive with offset. }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque cursor returned by the previous page. }
         - { name: archived, in: query, schema: { type: string, enum: [exclude, include, only], default: exclude } }
-        - { name: offset, in: query, deprecated: true, schema: { type: integer, minimum: 0, maximum: 10000 }, description: Supplying this parameter opts into the deprecated exact-total path. }
       responses:
         '200':
           description: Tenant-scoped jobs, newest first
@@ -5900,9 +6052,10 @@ paths:
       summary: Leave-one-out graduation candidates for a space's accepted neurons
       description: |
         A relation_hint graduates when its fact still grounds without it
-        (covered_by_base / covered_by_others); a relation_blocker when its
-        forbidden fact no longer grounds even without the veto
-        (inert_blocker). Flags only — retire via POST /api/neurons/{key}/retire.
+        (covered_by_base / covered_by_others). A relation_blocker is
+        inert_blocker when its forbidden fact does not ground with every veto
+        on its triple removed, and covered_by_others when other accepted
+        blockers keep the fact from grounding without it. Flags only — retire via POST /api/neurons/{key}/retire.
       parameters:
         - { name: space_type, in: query, required: true, schema: { type: string } }
       responses:
@@ -5963,7 +6116,30 @@ paths:
     get:
       summary: Tenant-local durable queue, admission, scheduler, retention, and catalog status (Admin)
       responses:
-        '200': { description: '{tenant, tenant_incarnation, paused, shutting_down, queue, limits, catalog}' }
+        '200': { description: '{tenant, tenant_incarnation, paused, pause_reason, shutting_down, queue, stranded_jobs, limits, catalog}; pause_reason is null when the tenant is not paused and otherwise names each cause (a suspension or running import, failed job recovery, a failed snapshot import while its promotion authority was degraded); stranded_jobs counts jobs this process could not move out of Running or CancelRequested because the store refused the write' }
+  /api/admin/jobs/recover:
+    post:
+      summary: Finish jobs left Running or CancelRequested with no worker (Admin)
+      description: >-
+        A job whose worker failure could not be written keeps its Running
+        record and its concurrency slot. Recovery writes the remembered
+        failure as Failed, finishes a pending cancellation as Canceled, and
+        requeues any other Running record no worker holds, as a restart
+        would. Jobs a worker holds or has scheduled are never touched. With
+        dry_run the jobs are reported and nothing is written.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                dry_run: { type: boolean, default: false }
+      responses:
+        '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
+        '422': { description: Unknown request field }
+        '500': { description: The store still refuses the write; nothing after the failing job is changed }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)
@@ -5991,7 +6167,10 @@ paths:
       description: >-
         Copy-first and resumable. No purge is performed: detail lookup,
         idempotency replay, and audit events remain available after archival.
-        Omit before_ms to use COGNIGRAPH_JOB_RETENTION_SECS.
+        Omit before_ms to use COGNIGRAPH_JOB_RETENTION_SECS. The response
+        reports the cutoff it used, and next_cursor carries it, so later pages
+        need only the cursor; a cursor sent with a different before_ms is
+        refused.
       requestBody:
         required: true
         content:
@@ -6005,8 +6184,8 @@ paths:
                 dry_run: { type: boolean, default: false }
                 reason: { type: string, maxLength: 1024 }
       responses:
-        '200': { description: '{dry_run, scanned, eligible, archived, next_cursor}' }
-        '400': { description: "Invalid limit, reason, or stale cursor" }
+        '200': { description: '{dry_run, before_ms, scanned, eligible, archived, next_cursor}' }
+        '400': { description: "Invalid limit, reason, or stale cursor, or a cursor sent with a different before_ms" }
   /api/admin/artifact-custody/evidence/{id}:
     get:
       summary: Derive a deterministic artifact recovery plan from immutable M21-M23 promotion evidence (Admin)
@@ -6049,8 +6228,11 @@ paths:
         Rebuilds the repairable head strictly from the immutable attributed
         decision chain. It never chooses a winner by timestamp and fails closed
         on forks, cycles, missing predecessors, or divergent generations.
-        Authentication remains mandatory and fails closed when server-wide
-        auth is disabled.
+        An applied (not dry-run) reconcile lifts the tenant mutation fence
+        when that fence was set by this target's failed head write after a
+        committed decision. A store read or write that fails is returned
+        without fencing the tenant. Authentication remains mandatory and fails
+        closed when server-wide auth is disabled.
       requestBody:
         required: true
         content:
@@ -6094,12 +6276,23 @@ paths:
   /api/admin/export:
     get:
       summary: Full JSON snapshot of the database (hot backup, admin)
+      description: >-
+        Streamed without a Content-Length. With a redb store it is read from
+        one read transaction (the store as of the start of the export), and
+        writers do not wait for it. A failure part-way ends the body early;
+        check that the snapshot is complete before keeping it.
       responses:
         '200':
           description: '{collections: {name: {type, documents: {key: doc}}}}'
   /api/admin/import:
     post:
       summary: Restore a snapshot (admin); additive — overwrites matching keys
+      description: >-
+        One request carries at most 1 GiB (1073741824 bytes). A larger
+        snapshot is sent in parts (`cognigraph import` does this); parts
+        apply one after another. A document's identity is its collection and
+        its key in that collection's `documents` map: a missing `_key` or
+        `_id` is filled in from them.
       requestBody:
         required: true
         content:
@@ -6107,6 +6300,8 @@ paths:
             schema: { type: object }
       responses:
         '200': { description: '{status: imported, collections: n}' }
+        '400': { description: 'A document states a different `_key` or `_id`, or is not an object; nothing was written' }
+        '413': { description: The body is larger than 1 GiB; nothing was written }
   /api/admin/logs:
     get:
       summary: >-

@@ -115,19 +115,16 @@ export function OperationsScreen({
     if (!snapshots) return;
     setLoading("export");
     try {
-      const snapshot = await api.get<JsonObject>("/admin/export");
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" }),
-      );
+      // Saved byte for byte as served: a parse and re-serialise would round
+      // integers past 2^53 and turn `1.0` into `1`, so a restore would differ.
+      const snapshot = await api.download("/admin/export");
+      const url = URL.createObjectURL(snapshot);
       const link = document.createElement("a");
       link.href = url;
       link.download = `cognigraph-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
       link.click();
       URL.revokeObjectURL(url);
-      setResult({
-        exported: true,
-        collections: Object.keys((snapshot.collections as JsonObject) ?? {}).length,
-      });
+      setResult({ exported: true, bytes: snapshot.size });
       notify("Snapshot export prepared");
     } catch (error) {
       setResult({ error: error instanceof Error ? error.message : "Export failed" });

@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use super::*;
 
 #[test]
@@ -148,7 +150,7 @@ fn sentence_gate_caches_one_decision_per_sentence() {
     let decisions: Vec<bool> = text_cf
         .match_indices("trigger")
         .map(|(offset, _)| {
-            sentence_gate_accepts(&text_cf, &required, &sentence_ranges, &cache, offset)
+            sentence_gate_accepts(&text_cf, &required, &sentence_ranges, &cache, offset, false)
         })
         .collect();
 

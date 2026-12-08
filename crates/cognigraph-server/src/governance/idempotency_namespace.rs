@@ -120,34 +120,79 @@ impl PromotionManager {
         idempotency_key_hash: &str,
     ) -> Result<(), CogniGraphError> {
         for kind in AuthorityRecordKind::ALL {
-            let used = if is_semantic_repair_collection(kind.collection()) {
-                self.semantic_repair_idempotency_hash_exists_locked(
-                    kind.collection(),
-                    kind.key_segment(),
+            if self
+                .authority_idempotency_hash_exists_locked(
+                    kind,
                     tenant,
                     incarnation,
                     idempotency_key_hash,
                 )
                 .await?
-            } else {
-                self.backend
-                    .list_documents(kind.collection(), None, None)
-                    .await?
-                    .iter()
-                    .any(|record| {
-                        record.get("tenant").and_then(Value::as_str) == Some(tenant)
-                            && record.get("tenant_incarnation").and_then(Value::as_str)
-                                == Some(incarnation)
-                            && record.get("idempotency_key_hash").and_then(Value::as_str)
-                                == Some(idempotency_key_hash)
-                    })
-            };
-            if used {
+            {
                 return Err(conflict(
                     "Idempotency-Key was already used for different signed authority",
                 ));
             }
         }
         Ok(())
+    }
+
+    /// Whether one record of `kind` in this tenant incarnation carries the
+    /// hash. A keyset scan of the tenant's own key range, projected to the
+    /// compared fields, so the check reads neither other tenants' records
+    /// nor whole bodies.
+    async fn authority_idempotency_hash_exists_locked(
+        &self,
+        kind: AuthorityRecordKind,
+        tenant: &str,
+        incarnation: &str,
+        idempotency_key_hash: &str,
+    ) -> Result<bool, CogniGraphError> {
+        let prefix = scoped_key(tenant, incarnation, kind.key_segment(), "");
+        let fields = [
+            "_key".to_string(),
+            "tenant".to_string(),
+            "tenant_incarnation".to_string(),
+            "idempotency_key_hash".to_string(),
+        ];
+        let mut after = prefix.clone();
+        loop {
+            let rows = self
+                .backend
+                .list_documents_after_key(kind.collection(), Some(&after), &fields, 256)
+                .await?;
+            if rows.is_empty() {
+                return Ok(false);
+            }
+            let mut advanced = false;
+            for record in rows {
+                let key = record
+                    .get("_key")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| conflict("signed authority record is missing `_key`"))?;
+                if !key.starts_with(&prefix) {
+                    return Ok(false);
+                }
+                after = key.to_string();
+                advanced = true;
+                if record.get("tenant").and_then(Value::as_str) != Some(tenant)
+                    || record.get("tenant_incarnation").and_then(Value::as_str) != Some(incarnation)
+                {
+                    return Err(conflict("signed authority record scope is malformed"));
+                }
+                let hash = record
+                    .get("idempotency_key_hash")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        conflict("signed authority record has no idempotency-key hash")
+                    })?;
+                if hash == idempotency_key_hash {
+                    return Ok(true);
+                }
+            }
+            if !advanced {
+                return Ok(false);
+            }
+        }
     }
 }

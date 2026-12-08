@@ -5,7 +5,9 @@ use super::*;
 impl PromotionManager {
     /// Configure the one out-of-store trust anchor. Missing configuration is
     /// permitted for graph-only or historical M18 deployments, but all M19
-    /// mutations fail closed until a valid root is configured.
+    /// mutations fail closed until a valid root is configured, and a tenant
+    /// that holds signed governance records is latched by its recovery; the
+    /// server still starts.
     pub fn configure_governance_root(
         &self,
         public_key: Option<&str>,
@@ -24,14 +26,15 @@ impl PromotionManager {
                 Ok::<VerificationKey, CogniGraphError>(key)
             })
             .transpose()?;
-        *self.governance_root.write().expect("governance root lock") = root;
+        *self.governance_root.write().recover() = root;
+        self.validated.invalidate_all();
         Ok(())
     }
 
     pub fn governance_root_key_id(&self) -> Option<String> {
         self.governance_root
             .read()
-            .expect("governance root lock")
+            .recover()
             .as_ref()
             .map(|root| root.key_id.clone())
     }
@@ -39,7 +42,7 @@ impl PromotionManager {
     pub(crate) fn root_key(&self) -> Result<VerificationKey, CogniGraphError> {
         self.governance_root
         .read()
-        .expect("governance root lock")
+        .recover()
         .clone()
         .ok_or_else(|| {
             CogniGraphError::ConnectionError(
@@ -67,8 +70,9 @@ impl PromotionManager {
                 .ensure_collection(collection, CollectionType::Document)
                 .await
             {
-                self.record_error(
+                self.record_integrity_failure(
                     tenant,
+                    &error,
                     format!("governance repository initialization failed: {error}"),
                 );
                 return Err(error);

@@ -121,6 +121,10 @@ pub(super) async fn draft_sync(
             req.space_type
         ))));
     }
+    // An accumulator a draft job is still writing is not replaced: refused
+    // before any completion is spent, and again just before the write.
+    let tenant = current_tenant();
+    refuse_active_draft_job(&state, &tenant, &req.space_type).await?;
     let documents = req.per_document.then(|| group_chunks_by_title(&req.chunks));
     let report = match &documents {
         Some(docs) => {
@@ -142,7 +146,11 @@ pub(super) async fn draft_sync(
             .await
         }
     }
-    .map_err(|e| AppError(CogniGraphError::BackendError(format!("drafting: {e}"))))?;
+    .map_err(|e| {
+        AppError(crate::provider_failure::completion_step_failure(
+            "drafting", &e,
+        ))
+    })?;
 
     let drafted_by = format!(
         "draft:{}@{}",
@@ -164,6 +172,7 @@ pub(super) async fn draft_sync(
         );
     }
     // Re-drafting replaces a prior unaccepted draft (drafts are inert).
+    refuse_active_draft_job(&state, &tenant, &req.space_type).await?;
     let _ = state
         .backend
         .delete_document(SPACE_TYPE_DRAFTS, &req.space_type)
@@ -192,4 +201,27 @@ pub(super) async fn draft_sync(
             req.space_type, req.space_type
         ),
     })))
+}
+
+/// Refuses when `space_type_drafts/{space_type}` is the accumulator of a draft
+/// job that is still queued or running.
+async fn refuse_active_draft_job(
+    state: &AppState,
+    tenant: &str,
+    space_type: &str,
+) -> Result<(), AppError> {
+    let Some(stored) = state
+        .backend
+        .get_document(SPACE_TYPE_DRAFTS, space_type)
+        .await?
+    else {
+        return Ok(());
+    };
+    if let Some(job) = state.jobs.active_draft_writer(tenant, &stored).await? {
+        return Err(AppError(CogniGraphError::DocumentConflict(format!(
+            "draft `{SPACE_TYPE_DRAFTS}/{space_type}` is being written by draft job `{job}`; \
+             cancel it or wait for it to finish before drafting the space again"
+        ))));
+    }
+    Ok(())
 }

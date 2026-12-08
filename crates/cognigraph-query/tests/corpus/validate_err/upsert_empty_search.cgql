@@ -1,0 +1,1 @@
+UPSERT {} INSERT { _key: "k" } UPDATE { b: 1 } IN documents

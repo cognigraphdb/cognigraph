@@ -74,8 +74,7 @@ impl Default for EdgeSelectOpts {
 /// Return a compact, deterministic edge set for a retrieval trace:
 /// rank by (relation score, seed adjacency, evidence presence, then
 /// lexicographic), dedupe, and cap low-signal relations globally and
-/// per entity. Faithful to `select_graph_edges` in the research repo,
-/// with `boosts` as the `relation_rank_hint` parameterization.
+/// per entity. `boosts` carries the `relation_rank_hint` parameterization.
 pub fn select_graph_edges(
     edges: &[GraphEdge],
     seeds: &HashSet<String>,
@@ -85,15 +84,19 @@ pub fn select_graph_edges(
     // Dedupe exact duplicates, preserving input order (stable sort below
     // keeps that order for fully tied rank keys).
     let mut seen: HashSet<&GraphEdge> = HashSet::new();
-    let mut ranked: Vec<&GraphEdge> = edges.iter().filter(|e| seen.insert(e)).collect();
-    ranked.sort_by(|a, b| rank_cmp(a, b, seeds, boosts));
+    let mut ranked: Vec<(RankKey, &GraphEdge)> = edges
+        .iter()
+        .filter(|e| seen.insert(e))
+        .map(|e| (RankKey::new(e, seeds, boosts), e))
+        .collect();
+    ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
 
     let mut selected: Vec<GraphEdge> = Vec::new();
     let mut selected_keys: HashSet<(String, String, String, Option<String>)> = HashSet::new();
     let mut low_signal_count = 0usize;
     let mut low_signal_entity_counts: HashMap<&str, usize> = HashMap::new();
 
-    for edge in ranked {
+    for (rank, edge) in ranked {
         if selected.len() >= opts.limit {
             break;
         }
@@ -103,12 +106,12 @@ pub fn select_graph_edges(
             edge.source.clone(),
             edge.relation.clone(),
             edge.target.clone(),
-            is_low_signal(&edge.relation).then(|| edge.evidence_chunk_id.clone()),
+            rank.low_signal.then(|| edge.evidence_chunk_id.clone()),
         );
         if selected_keys.contains(&key) {
             continue;
         }
-        if is_low_signal(&edge.relation) {
+        if rank.low_signal {
             if low_signal_count >= opts.low_signal_limit {
                 continue;
             }
@@ -133,22 +136,40 @@ pub fn select_graph_edges(
     selected
 }
 
-fn rank_cmp(
-    a: &GraphEdge,
-    b: &GraphEdge,
-    seeds: &HashSet<String>,
-    boosts: &HashMap<String, f64>,
-) -> Ordering {
-    let score_a = relation_score(&a.relation, boosts);
-    let score_b = relation_score(&b.relation, boosts);
-    score_b
-        .partial_cmp(&score_a)
-        .unwrap_or(Ordering::Equal)
-        .then_with(|| seed_score(b, seeds).cmp(&seed_score(a, seeds)))
-        .then_with(|| evidence_score(b).cmp(&evidence_score(a)))
-        .then_with(|| a.source.to_lowercase().cmp(&b.source.to_lowercase()))
-        .then_with(|| a.relation.to_lowercase().cmp(&b.relation.to_lowercase()))
-        .then_with(|| a.target.to_lowercase().cmp(&b.target.to_lowercase()))
+/// An edge's ranking inputs, computed once per edge rather than once per
+/// comparison: relation score (higher first), seed adjacency and evidence
+/// presence (more first), then case-insensitive source, relation, target.
+struct RankKey {
+    score: f64,
+    seed: usize,
+    evidence: usize,
+    low_signal: bool,
+    source: String,
+    relation: String,
+    target: String,
+}
+
+impl RankKey {
+    fn new(edge: &GraphEdge, seeds: &HashSet<String>, boosts: &HashMap<String, f64>) -> Self {
+        Self {
+            score: relation_score(&edge.relation, boosts),
+            seed: seed_score(edge, seeds),
+            evidence: evidence_score(edge),
+            low_signal: is_low_signal(&edge.relation),
+            source: edge.source.to_lowercase(),
+            relation: edge.relation.to_lowercase(),
+            target: edge.target.to_lowercase(),
+        }
+    }
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        crate::scoring::score_descending(self.score, other.score)
+            .then_with(|| other.seed.cmp(&self.seed))
+            .then_with(|| other.evidence.cmp(&self.evidence))
+            .then_with(|| self.source.cmp(&other.source))
+            .then_with(|| self.relation.cmp(&other.relation))
+            .then_with(|| self.target.cmp(&other.target))
+    }
 }
 
 fn seed_score(edge: &GraphEdge, seeds: &HashSet<String>) -> usize {
@@ -158,3 +179,7 @@ fn seed_score(edge: &GraphEdge, seeds: &HashSet<String>) -> usize {
 fn evidence_score(edge: &GraphEdge) -> usize {
     usize::from(!edge.evidence_chunk_id.is_empty())
 }
+
+#[cfg(test)]
+#[path = "graph_ranking_tests.rs"]
+mod tests;

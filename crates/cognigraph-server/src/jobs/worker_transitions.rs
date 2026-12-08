@@ -9,12 +9,8 @@ impl JobManager {
         job: &mut JobRecord,
     ) -> Result<bool, CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
-        *job = self.get_raw(&job.tenant, &job.id).await?.ok_or_else(|| {
-            CogniGraphError::DocumentNotFound {
-                collection: "jobs".into(),
-                key: job.id.clone(),
-            }
-        })?;
+        let tenant = job.tenant.clone();
+        self.refresh_step(&tenant, job).await?;
         if job.status == JobStatus::CancelRequested {
             let tenant = job.tenant.clone();
             self.finish_canceled(&tenant, job, "canceled before the next operation")
@@ -30,6 +26,34 @@ impl JobManager {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Decides what follows a batch whose progress is already applied to
+    /// `job`, under the transition lock. With work remaining, a pending
+    /// cancellation cancels the job and a pause or shutdown parks it. After
+    /// the final batch nothing is left to park: the record is saved and the
+    /// caller finishes the job, so a cancellation that arrived during that
+    /// batch is reported with the success, even under a pause or shutdown.
+    /// `None` means the caller goes on to finish the job.
+    pub(super) async fn after_checkpoint(
+        &self,
+        tenant: &str,
+        job: &mut JobRecord,
+        work_remains: bool,
+    ) -> Result<Option<DispatchOutcome>, CogniGraphError> {
+        if work_remains && job.status == JobStatus::CancelRequested {
+            self.finish_canceled(tenant, job, "canceled after durable checkpoint")
+                .await?;
+            return Ok(Some(DispatchOutcome::Complete));
+        }
+        if work_remains
+            && (self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant))
+        {
+            self.requeue_interrupted(tenant, job).await?;
+            return Ok(Some(DispatchOutcome::Parked));
+        }
+        self.save_raw(tenant, job).await?;
+        Ok(work_remains.then_some(DispatchOutcome::Continue))
     }
 
     pub(super) async fn finish_succeeded(
@@ -113,6 +137,16 @@ impl JobManager {
         message: String,
     ) -> Result<(), CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
+        self.fail_job_locked(tenant, id, message).await
+    }
+
+    /// `fail_job` for a caller that already holds the transition lock.
+    pub(super) async fn fail_job_locked(
+        &self,
+        tenant: &str,
+        id: &str,
+        message: String,
+    ) -> Result<(), CogniGraphError> {
         let Some(mut job) = self.get_raw(tenant, id).await? else {
             return Ok(());
         };

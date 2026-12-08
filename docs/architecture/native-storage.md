@@ -9,7 +9,10 @@ In the default resident mode, the native backend is **memory-primary,
 redb-durable**:
 
 - The full working set lives in memory (`NativeState`: collection → ordered
-  key → JSON document), exactly as in the pure in-memory backend. All reads —
+  key → JSON document), exactly as in the pure in-memory backend. A
+  document's stored vector (its top-level `embedding`) is not part of that
+  tree: embedded vector mode holds it packed beside it, one 64-bit float per
+  component, and sidecar mode leaves it to the store and the sidecar. All reads —
   document lookups, listing, traversal, vector search, CGQL execution — are
   served from memory and never touch disk.
 - When a storage path is configured, every write operation is **written
@@ -24,20 +27,35 @@ loaded through a bytes-bounded LRU, vectors use the mmap sidecar, and BM25 uses
 generation-stamped Tantivy directories. Both modes implement the same
 `GraphBackend` contract.
 
-Paged point reads validate the resident key/catalog state and hold its read
-lock through any redb fetch and cache fill. Writes hold the exclusive lock
-through durable commit and cache/sidecar publication. Collection drop clears
-its cached documents and loaded sidecar before releasing that lock, preventing
-stale fills and reads across drop/recreate. Cold vector-sidecar builds use
-the same state boundary and serialize publication.
+Writers are serialized by a writer mutex held from validation to
+publication. A write validates against memory under the exclusive state lock,
+releases that lock for the durable commit, then takes it back to publish: the
+memory change, the collection stamps, the published store identity (generation
+and revisions) and cache/sidecar updates all change together. Readers keep the
+previously published state during the commit instead of waiting for it, and
+never see a write before it is committed (and durable, except inside a
+many-row CGQL statement: see Durability below). Paged point reads validate the
+resident key/catalog state and hold the read lock through any redb fetch and
+cache fill, so a fill that read the store before a publication finishes before
+that publication replaces it. Collection drop clears its cached documents and
+loaded sidecar at publication, preventing stale fills and reads across
+drop/recreate. A row that exists and cannot be read (an I/O error, an
+unreadable value) fails the search, traversal or edge upsert that needs it;
+only a row that no longer exists is skipped: a text hit or vector candidate
+deleted since its index was built, or the vertex at the end of a dangling
+edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
+revision check to their publication. Derived structures (text indexes,
+vector sidecars) compare against the published identity, never the store's
+own, because the store moves at commit and memory only at publication.
 
 Why this shape first:
 
 - The `GraphBackend` contract and shared conformance/corpus tests keep passing
   unchanged; persistence is an additive property, not a rewrite.
 - Correctness is easy to reason about: one write transaction per backend
-  operation, committed under the same write lock that guards memory, so disk
-  and memory can never reorder relative to each other.
+  operation, writers serialized from validation to publication, and memory
+  published only after its commit, so disk and memory never reorder relative
+  to each other.
 - redb is a pure-Rust embedded library (MIT/Apache, pinned) — a dependency in
   a different risk class from a third-party database server.
 
@@ -51,7 +69,7 @@ Four data tables plus metadata and identity:
 | Table | Key | Value |
 |-------|-----|-------|
 | `meta` | `&str` (`"schema_version"`, `"data_generation"`) | `u32` — schema `3`, numeric mutation generation |
-| `identity` | `&str` (`"database_id"`, `"data_revision"`) | UUID strings — immutable database identity and unique token for the latest commit |
+| `identity` | `&str` (`"database_id"`, `"data_revision"`, `"collection_revision\0{collection}"`, `"collection_revisions_through"`) | UUID strings — the database identity (kept by every open and write; replaced once by a schema upgrade), unique token for the latest commit, the latest commit that changed each collection, and the latest commit that maintained the per-collection revisions |
 | `collections` | `&str` collection name | `u8` — `0` = Document, `1` = Edge |
 | `documents` | `&str` composite `"{collection}\u{0}{key}"` | `&str` — the document as compact JSON |
 | `indexes` | `&str` composite `"{collection}\u{0}{index}"` | `&str` — the `IndexDef` as JSON, name resolved |
@@ -65,8 +83,41 @@ Notes:
   the in-memory `BTreeMap` ordering exactly.
 - Consequently, collection names and document keys **must not contain
   `\u{0}`**. Writes reject offending names with a validation error.
+- A new collection, created explicitly or by the first write into it
+  (document, batch, edge, embedding, snapshot import), also needs a name a
+  document id can address: not empty and without `/`, which separates an
+  id's collection from its key. Every write path refuses such a name with a
+  validation error before anything is written.
 - Edges are stored identically to documents (they are JSON documents with
   `_from`/`_to`); the collection's type lives in `collections`.
+- Every stored document is a JSON object; a `_key` it gives is a non-empty
+  string, and an edge has string `_from` and `_to`. One check enforces this
+  on every write path (create, update, replace, edge upsert, atomic batch,
+  bulk insert and snapshot import): update and replace check the document
+  they would store, so a rewrite cannot take an edge's endpoints away, an
+  update's merge must itself be an object, and edge upsert data must be an
+  object. A refused write changes nothing.
+- A read returns a document without its `embedding` in every mode (point
+  reads, listings, update and replace results, batch results, search hits,
+  traversal vertices), and filters and projections see that same document,
+  so a predicate or projection on `embedding` answers the same in every
+  mode. The stored document keeps it: redb holds the whole document, a
+  snapshot export returns it as written, and a partial update that does not
+  name it leaves it as it was. In embedded mode the packed vector is exact:
+  components written as JSON integers come back as integers, and an
+  `embedding` that is not an array of numbers each exactly representable as
+  a 64-bit float (a string, an object, an integer beyond 2^53) is held as
+  written. The quantized index and the exact re-rank read the packed values,
+  so scores are those of the stored JSON numbers.
+- In place of the vector, a read carries a read-only `_vector:
+  {"dimension": n}` when the stored `embedding` is a non-empty array of
+  numbers. The marker is derived where every mode splits the vector off the
+  document (the resident tree, the paged document cache, a paged read), so a
+  read pays nothing for it; it is never stored. Every write path drops a
+  written `_vector` (stamping, bulk insert, snapshot import), and the whole
+  document a partial update or an export starts from has none. A replace whose
+  body carries `_vector` and no `embedding` takes the stored vector over,
+  so a read-modify-write keeps it.
 - Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
   describe, so the constraint is exact after reopen in every mode without
@@ -76,17 +127,32 @@ Notes:
   Version 2 files upgrade additively; the metadata-only upgrade path
   re-stamps the identity UUIDs once.
 - Durability: redb's default commit durability (fsync per commit). One
-  backend write operation = one transaction.
+  backend write operation = one transaction. The exception is a CGQL
+  statement that writes more than one row: each row is still its own
+  transaction, applied and published when it returns, but committed without
+  waiting for the disk, and the statement ends with one empty durable commit
+  that makes all of them durable, whether it succeeded or failed. A stop
+  before that commit loses the statement's rows together, back to the last
+  durable commit. The scope is the statement's task; a write from any other
+  request is durable when it returns, and makes the deferred rows durable
+  with it. A create in an existing
+  collection does not rewrite its catalog row.
 - Every successful mutation updates `data_revision` in that same transaction.
   Failed mutations leave it unchanged. Unlike a numeric generation, this UUID
   does not repeat when a backup is restored and different writes follow.
+- The same transaction sets `collection_revision` of every collection it
+  names to that UUID (dropping a collection removes its entry) and records it
+  as `collection_revisions_through`. A database last written by a binary that
+  does not keep collection revisions has a `data_revision` past that marker;
+  the next open then sets every collection's revision to the current
+  `data_revision`, so no saved derivative survives such a write.
 - Persistent derivative filenames include the database identity in their
-  hashed input. Warm text/vector loading additionally validates the exact
-  committed revision. Reopening an unchanged database preserves both IDs.
+  hashed input. Warm text loading additionally validates the collection's
+  committed revision, warm vector loading the database's. Reopening an unchanged database preserves both IDs.
 
 ### Collection ensure idempotency
 
-`ensure_collection` checks the catalog under the same exclusive state lock as
+`ensure_collection` checks the catalog in the same write session as
 creation. An existing collection is a true no-op: its original type, documents,
 process write version, durable generation, and revision are preserved. As
 before, requesting a different type does not convert an existing collection.
@@ -95,9 +161,9 @@ still advances the version and revision before publishing its catalog entry.
 
 This allows authenticated startup to ensure its existing control collections
 without invalidating current vector files and Tantivy indexes. Ordinary writes
-and real collection creation still invalidate derivatives. Vector warm loading
-still scans redb to reconstruct key/model metadata before checking and opening
-the existing mmap file; this fix avoids its unnecessary rewrite, not that scan.
+and real collection creation invalidate only the derivatives of the
+collections they name. Dropping a collection that does not exist commits
+nothing.
 
 ## Document limits
 
@@ -111,7 +177,14 @@ routes return 400.
 The limit exists because stored rows are read back with a JSON parser that
 stops at 128 nested containers. It leaves room for the envelopes around a
 document in a snapshot or an API response. A row that cannot be parsed makes
-the store fail closed, and the error names the row.
+the store fail closed, and the error names the row. Such a row, written by an
+earlier version, is removed offline with the CLI's `store` commands; see
+[Recovery](../operations/recovery.md#unreadable-document-row).
+
+Numbers keep their exact value. Every JSON entry point (HTTP bodies, stored
+rows, snapshot import, `references repair`, the ArangoDB dump importer) parses
+a number with correct rounding, so a double written in its shortest form reads
+back with the same digits.
 
 ## Configuration
 
@@ -132,7 +205,19 @@ the store fail closed, and the error names the row.
 }
 ```
 
-- `export_json()` produces the snapshot above from memory.
+- `export_chunks()` produces the snapshot above as pieces of JSON text
+  (`GraphBackend::export_snapshot_chunks`, which `GET /api/admin/export`
+  streams). With a redb file (resident, sidecar or paged) it reads one redb
+  read transaction: a consistent view of the moment the export starts, taken
+  without the state lock, so writers do not wait, and stored document text is
+  copied as it is, so memory is one chunk (about 64 KiB) plus one document.
+  Each collection's `type` and `indexes` come before its `documents`. The read
+  transaction keeps the pages it sees until the export ends, so a long export
+  during heavy writing lets the file grow until then. Without a file
+  (in-memory), the snapshot is built under the state lock and written out one
+  document at a time.
+- `export_json()` produces the same snapshot as one value (from the read
+  transaction when there is a file).
 - `import_json(value)` creates the collections and inserts the documents
   (write-through when persistent), overwriting existing keys.
 
@@ -140,12 +225,17 @@ JSON remains the portable migration path. Export omits physical database and
 revision identity; import writes into the destination's own identity and
 advances its revision.
 
-Schema 2 adds an atomic metadata-only exception: opening schema 1 creates the
-identity records and changes the schema marker to 2 without rewriting user
-rows or advancing their numeric generation. Existing derivatives rebuild
-under the new identity. **Schema-1 binaries reject upgraded databases.**
+### Schema upgrade and rollback
+
+Schema upgrades are atomic and metadata-only. A schema-3 binary (v2.7.26 and
+later) opening a schema-1 or schema-2 file writes a new `database_id` and
+`data_revision`, adds the unique-index tables and sets the schema marker to 3,
+without rewriting user rows or advancing their numeric generation. Because the
+identity changes, existing derivatives (`.vectors` sidecars and `.tantivy`
+indexes) are not reused: they rebuild once under the new identity. **Older
+binaries reject the upgraded file** as a schema newer than they support.
 Downgrade uses a pre-upgrade backup or imports a JSON export into a separate
-database using the older binary. A schema-2 store with missing or malformed
+database using the older binary. A schema-3 store with missing or malformed
 identity records refuses to open instead of silently generating another identity.
 
 ## Migration path beyond v1
@@ -154,40 +244,139 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
 
 0. **Upsert triple index (2026-07-03):** (from, to, relation_type) → edge
    key per edge collection; per-collection invalidation, self-maintained by
-   upsert_edge so ingest loops keep it warm (see benchmarks.md). O(1)
+   upsert_edge so ingest loops keep it warm (see the
+   [native backend benchmarks](../research/benchmarks/native-backend.md)). O(1)
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
-   adjacency index** (generation-invalidated derivative; traversal is
-   O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
+   adjacency index** (derivative stamped per edge collection; traversal,
+   `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
    where they become load-bearing.
 2. **redb-primary reads — delivered** (`COGNIGRAPH_STORAGE_MODE=paged`):
-   RAM holds key sets + a bytes-bounded LRU cache; documents page in from
+   RAM holds key sets + a bytes-bounded LRU cache (constant-time hits,
+   overwrites and removals; a document larger than the budget is not
+   cached); documents page in from
    redb via the ordered composite-key range scans. Requires sidecar
    vectors. The migration path is complete.
 3. **Vector storage** as fixed-width int8 arrays in a dedicated sidecar
    (the in-memory quantized index from the Phase 10 work is exactly this
    shape), memory-mapped for zero-copy scanning — this is also where the
-   4× memory saving and mmap land together.
-4. **Full-text (tantivy)** — delivered: persistent generation-stamped index
-   directories beside the redb file, warm-started on reopen.
+   4× memory saving and mmap land together. Each slot stores its scale
+   (largest component / 127) and Euclidean norm as 32-bit floats, so an
+   embedding whose scale or norm overflows or underflows a 32-bit float,
+   or that has a non-finite component, is left out of the sidecar and of
+   the embedded quantized index alike; the document itself stays in redb.
+   Query vectors outside the same range are refused. A collection may hold
+   embeddings of several lengths (a model change, for instance): the file
+   holds the most common length, and the rows of other lengths are
+   quantized the same way and held in memory until the next rebuild. A
+   query finds the rows of its own length in every vector mode; a length
+   that no row has is refused naming the stored lengths. An empty
+   embedding is never searchable.
+   The file is stamped with its collection's revision and carries each
+   slot's key and model name and the rows of other lengths, so a store
+   reopened on the same data maps the file without reading the collection,
+   and writes to other collections leave it current. Every commit,
+   documents and edges alike, feeds the rows it wrote to the delta of the
+   cached sidecar of their collection. A build reads the collection one row
+   at a time and keeps only quantized vectors, never the parsed collection.
+4. **Full-text (tantivy)** — delivered: persistent index directories
+   stamped with their collection's revision, beside the redb file,
+   warm-started on reopen.
 
 Derivative filenames use SHA-256 identities under the database directory;
 collection names are opaque data and never become path components. Text-index
 identity encodes the collection and ordered field list as a JSON tuple. A warm
-open requires matching identity, exact Tantivy schema, and data generation.
+open requires matching identity, exact Tantivy schema, and the collection's
+committed revision.
 Vector sidecars use the same safe filename helper. Previously named derivatives
 are left untouched and rebuilt under the new names on demand; this can temporarily
 increase disk usage and make the first search slower. The redb truth is unchanged.
-Native text search rejects duplicate field names and the reserved `_key` field
-with a validation error; the HTTP text and hybrid endpoints return 400.
+Native text search rejects duplicate field names and the reserved `_key` and
+`_key_rank` fields with a validation error; the HTTP text and hybrid endpoints
+return 400. `_key_rank` holds each document's position in key order at build;
+the index ranks equal scores by it, so a tie that falls on the limit is cut
+the same way whichever segments the writer put the documents in.
+
+Derivatives exist only for collections that exist. A vector or text search of
+an unknown collection is refused with "collection not found" in every storage
+mode and builds nothing. Dropping a collection removes its vector file, its
+text index directories and its in-memory indexes. Opening a store removes the
+derivatives beside it that belong to no collection of that database (left by
+an earlier version, a crash, or a build that raced a drop). Each distinct
+field list searched makes one text index; a store keeps at most 32, in memory
+and on disk, and evicts the least recently used one with its directory.
 
 A text index is built by the first search that finds it stale. Searches that
 find it stale together wait for one of them: opening the saved index and
 building it both happen inside a gate keyed by the index identity, and each
-search checks the cache again once it is inside. One write therefore costs one
-build per index that is searched afterwards, and indexes of different
-collections or field sets build side by side. A built index is never written
+search checks the cache again once it is inside. In paged mode that second
+check uses the collection's revision read again inside the gate, so a search
+that started before a write uses the index another search built after it, and
+a build is stamped with the revision of the store snapshot it scanned: a saved
+index never names an older revision than the data it holds. One write therefore costs one
+build per index of a collection it changed that is searched afterwards; the
+indexes of other collections stay current. Indexes of different collections or
+field sets build side by side. A built index is never written
 again and its reader does not follow the directory, so a search that still
 holds the previous revision's index keeps reading that revision while the next
 one replaces the directory. `NativeBackend::text_index_build_count` counts
 builds; a warm open is not one.
+
+### Derived index stamps and builds
+
+Every write stamps the collections it names, when it publishes (after its
+commit, under the exclusive state lock), with a fresh value of a process-wide
+counter. The
+in-memory derived indexes (the quantized vector index of embedded mode and the
+adjacency index of an edge collection, in both storage modes) and in-memory
+text indexes are current while their stamp equals their collection's stamp;
+persistent text indexes use the collection's published revision instead. A
+write to one collection therefore leaves every other collection's indexes in
+place.
+
+A stale index is rebuilt by the first read that needs it. Reads of the same
+collection that miss together wait for that build and use its result. The build
+holds the shared state lock only while it copies what the index needs (the
+embeddings, the edge endpoints, the indexed text fields); the index itself is
+assembled without it, so writes commit during the build. The read then takes
+the lock again and uses the index only if its collection's stamp has not moved;
+after three builds overtaken by writes to the same collection it builds and
+searches under one hold of the lock, so it always finishes. Lock order is
+build gate, then state lock.
+
+`get_edges` reads the adjacency index of its edge collection: it takes the
+edge keys listed for the vertex on the asked side (both sides for `any`, a
+self-loop once), reads those edges in key order and keeps each one whose stored
+`_from` or `_to` still names the vertex. Its cost follows the vertex's degree,
+not the collection's size. In paged mode the edges are read like any other
+document, through the document cache, so an `embedding` field on an edge is
+left out as it is from `get_document`. `get_edges_page` walks the same keys
+from its cursor in key order and reads, re-checks and clones only the page's
+edges plus one, to learn whether more remain.
+
+A filtered listing with an equality on `_key`, or on the one field of a
+unique constraint, reads only the documents named by the key or by the
+constraint's entries (`unique` in `NativeState`, mirrored from
+`index_entries`), then applies every predicate to them, so the result is
+the scan's. A number has several stored spellings that CGQL calls equal
+(`7`, `7.0`; `0`, `0.0`, `-0.0`), so the lookup tries each of them; above
+2^53 an integer has only its own. `null`, arrays and objects are scanned,
+since their equal values cannot be listed. `equality_index` answers which index
+a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
+serves reads, for the index listing. Compound unique constraints are
+enforced only, never read.
+
+A non-unique index answers a filtered listing when every one of its fields
+has such an equality; the candidates are the union over every combination
+of equal values, in key order, and every predicate is applied to them. Its
+entries (value key to the set of document keys, `lookups` in
+`NativeState`) are not stored: only the definition persists. They are
+built from the documents under the write lock the first time a filter can
+use the index, and from then on every write path that keeps unique entries
+keeps them too, edge creation and edge upserts included. Dropping the index
+or the collection forgets them; a reopened store builds them again on first
+use. Among the indexes that can answer, a non-unique one with more fields
+is preferred; `_key` and a single-field unique constraint come first.
+Construction ingest declares one, `space_evidence_chunk` on `space_id` and
+`evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
+the rows of the chunks it replaces through it.

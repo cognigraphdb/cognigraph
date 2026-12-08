@@ -94,6 +94,14 @@ M20 adds exact external artifact authority around that workflow:
    `cognigraph.artifact-attestation.v1` statement with the Artifact Attestor
    key. Locations must not contain userinfo, queries, fragments, whitespace,
    or credentials.
+
+   Every string in a signed statement must already be NFC: location
+   `uri`, `object_version`, `etag`, `last_modified` and `content_encoding`,
+   as well as identifiers, paths and the `reason` of key revocations,
+   policy approvals, promotion decisions, rollbacks and repair requests.
+   Signatures and digests cover the NFC spelling, so a decomposed spelling
+   is refused with 400 and is never taken as a replay of a stored
+   composed one.
 4. Submit the five immutable attestations and call
    `POST /api/governance/artifact-bindings/resolve` with their ids. The response
    is the exact five-slot set to freeze in `PromotionContext` schema version 3
@@ -103,6 +111,41 @@ M20 adds exact external artifact authority around that workflow:
    scorer, and verifier bindings; only a policy-authorized `graph_revision`
    difference may carry another graph binding. Evidence stores both sets and
    the promoter's signed intent binds their aggregate authority digest.
+6. Once a channel has a selected head, the baseline of the next evidence must
+   be the head candidate's construction: the same candidate, construction
+   configuration, corpus and graph revisions, the same corpus and graph
+   artifacts (manifest and subject, whichever key attested them), and the
+   construction part of the consumption plan (resolver, loader, corpus and
+   graph slots, derivation and preparation). The oracle, scorer and verifier
+   bindings and the reproducibility environment are not part of that identity.
+   After a server upgrade, attest the scorer and verifier for the new
+   executable and re-evaluate the head's candidate on it as the baseline; the
+   channel keeps its regression-versus-baseline history. Candidate and
+   baseline of one evidence still share every environment binding.
+7. Rollback judges its target evidence by the authority that evidence was
+   accepted under: its policy author, approver and artifact attestor keys
+   must have been usable then, and a revocation counts only if it was
+   recorded and effective before that acceptance. A later expiry or
+   revocation does not remove the way back; the promoter signing the
+   rollback must be active now. New evidence, promote and reject still
+   require every bound key to be active. To continue a channel after
+   rotating a key bound into its head, register the new key, attest the same
+   artifacts again with a rotated attestor, and, for a rotated policy author
+   or approver, author and approve a new policy revision (a new
+   `policy_revision` label: a revision's identity is its target and resolved
+   policy, and it has one approval). Then evaluate the head's candidate as
+   the baseline under the new authority.
+8. The server stamps each record it accepts with an acceptance time that
+   never moves backwards within a process and is held at or after the
+   newest acceptance in the stored history it has read; recovery reads that
+   history at start. A clock that steps back (an NTP step, a restored
+   virtual machine) therefore cannot date a record before the authority it
+   depends on. If the clock is behind authority the server has not read
+   yet, admission refuses with a conflict that names both times instead of
+   accepting a record that recovery would later reject. A key is revoked
+   from its revocation's effective time. A semantic repair review may be
+   signed up to five minutes, the allowed clock skew, before its revision
+   was accepted; an earlier signature is refused with both timestamps.
 
 The manifest limits are 100,000 entries, 1 TiB declared total bytes, and 16 MiB
 of canonical manifest JSON. Artifact-attestation HTTP bodies alone are capped

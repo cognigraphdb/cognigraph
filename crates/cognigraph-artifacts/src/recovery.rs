@@ -13,9 +13,10 @@ use unicode_normalization::is_nfc;
 use uuid::Uuid;
 
 use crate::cas::{
-    HASH_BUFFER_BYTES, LocalArtifactCas, canonicalize, checked_seen, parse_sha256_digest,
-    require_direct_child, require_exact_stream, require_normal_directory, same_file_identity,
-    storage_conflict, storage_error, tenant_scope_digest, tenant_scope_hex, validation,
+    HASH_BUFFER_BYTES, LocalArtifactCas, canonicalize, checked_seen, hex_encode,
+    parse_sha256_digest, require_direct_child, require_exact_stream, require_normal_directory,
+    same_file_identity, storage_conflict, storage_error, tenant_scope_digest, tenant_scope_hex,
+    validation,
 };
 
 pub const ARTIFACT_RECOVERY_PLAN_DOMAIN: &str = "cognigraph.artifact-recovery-plan.v1";
@@ -413,7 +414,11 @@ pub fn create_bundle(
         "recovery bundle",
     )?;
 
-    let stage = create_stage(&destination.parent, ".cognigraph-backup")?;
+    let owned = create_stage(
+        &destination.parent,
+        &backup_stage_prefix(&destination.path)?,
+    )?;
+    let stage = owned.path.clone();
     let mut published = false;
     let result = (|| {
         let blobs_root = stage.join(BLOBS_DIRECTORY);
@@ -421,9 +426,9 @@ pub fn create_bundle(
         create_private_directory(&blobs_root)?;
         create_private_directory(&algorithm_root)?;
 
+        // Hash pass one: every blob is hashed while it is copied.
         copy_plan_from_cas(source, plan, &algorithm_root)?;
         write_canonical_file(&stage.join(CUSTODY_FILE), &plan.canonical_bytes()?)?;
-        verify_blob_tree(&algorithm_root, &plan.blobs)?;
 
         let receipt = ArtifactBackupReceiptV1::new(plan)?;
         write_canonical_file(
@@ -434,7 +439,8 @@ pub fn create_bundle(
 
         let expected =
             RecoveryExpectation::new(&plan.plan_digest, &plan.tenant, &plan.tenant_incarnation)?;
-        let staged_receipt = verify_bundle_inner(&stage, &expected, max_total_bytes)?;
+        let staged_receipt =
+            verify_bundle_inner(&stage, &expected, max_total_bytes, BlobCheck::Structure)?;
         if staged_receipt != receipt {
             return Err(storage_conflict(
                 "staged artifact backup receipt changed before publication",
@@ -445,21 +451,26 @@ pub fn create_bundle(
         published = true;
         sync_directory_after_publication(&destination.parent, "artifact recovery bundle")?;
 
-        let final_receipt = verify_bundle_inner(&destination.path, &expected, max_total_bytes)
-            .map_err(|error| {
-                published_but_unverified("artifact recovery bundle", &destination.path, error)
-            })?;
+        // Hash pass two: the published bundle is reread in full.
+        let final_receipt = verify_bundle_inner(
+            &destination.path,
+            &expected,
+            max_total_bytes,
+            BlobCheck::Hash,
+        )
+        .map_err(|error| {
+            published_but_unverified("artifact recovery bundle", &destination.path, error)
+        })?;
         if final_receipt != receipt {
-            return Err(storage_conflict(
-                "published artifact backup receipt changed during final reread",
+            return Err(published_but_unverified(
+                "artifact recovery bundle",
+                &destination.path,
+                storage_conflict("published artifact backup receipt changed during final reread"),
             ));
         }
         Ok(receipt)
     })();
-    if !published {
-        cleanup_stage(&stage);
-    }
-    result
+    finish_stage(result, &owned, published)
 }
 
 /// Verify a closed bundle against an independently pinned plan digest and
@@ -476,7 +487,7 @@ pub fn verify_bundle(
         expected_tenant,
         expected_tenant_incarnation,
     )?;
-    verify_bundle_inner(bundle.as_ref(), &expected, max_total_bytes)
+    verify_bundle_inner(bundle.as_ref(), &expected, max_total_bytes, BlobCheck::Hash)
 }
 
 /// Restore a verified bundle into one absent tenant scope and atomically
@@ -495,7 +506,14 @@ pub fn restore_bundle(
         expected_tenant_incarnation,
     )?;
     let canonical_bundle = checked_existing_root(bundle.as_ref(), "artifact recovery bundle")?;
-    let backup = verify_bundle_inner(&canonical_bundle, &expected, max_total_bytes)?;
+    // Structure, plan and receipt only: the copy below hashes every blob
+    // before anything is published.
+    let backup = verify_bundle_inner(
+        &canonical_bundle,
+        &expected,
+        max_total_bytes,
+        BlobCheck::Structure,
+    )?;
     let plan = read_plan(&canonical_bundle.join(CUSTODY_FILE))?;
     expected.require_plan(&plan)?;
     let restore_receipt = ArtifactRestoreReceiptV1::new(&plan, &backup)?;
@@ -511,10 +529,11 @@ pub fn restore_bundle(
     let final_scope = destination_cas.tenants_root().join(&scope_hex);
     require_absent(&final_scope, "destination artifact tenant scope")?;
 
-    let stage = create_stage(
+    let owned = create_stage(
         destination_cas.tenants_root(),
         &format!(".cognigraph-restore-{scope_hex}"),
     )?;
+    let stage = owned.path.clone();
     let mut published = false;
     let result = (|| {
         let stage_algorithm = stage.join(SHA256_DIRECTORY);
@@ -522,6 +541,7 @@ pub fn restore_bundle(
         let bundle_algorithm = canonical_bundle
             .join(BLOBS_DIRECTORY)
             .join(SHA256_DIRECTORY);
+        // Hash pass one: every blob is hashed while it is copied.
         copy_plan_from_bundle(&bundle_algorithm, &plan.blobs, &stage_algorithm)?;
         verify_scope_tree(&stage, &plan.blobs)?;
         sync_scope_tree(&stage, &plan.blobs)?;
@@ -533,16 +553,14 @@ pub fn restore_bundle(
             "restored artifact tenant scope",
         )?;
 
+        // Hash pass two: the published scope is reread through the CAS.
         let final_cas = LocalArtifactCas::open(destination_cas.root(), max_total_bytes)?;
         verify_plan_in_cas(&final_cas, &plan).map_err(|error| {
             published_but_unverified("restored artifact tenant scope", &final_scope, error)
         })?;
         Ok(restore_receipt)
     })();
-    if !published {
-        cleanup_stage(&stage);
-    }
-    result
+    finish_stage(result, &owned, published)
 }
 
 #[derive(Debug)]
@@ -646,15 +664,44 @@ fn reject_nested_paths(
     Ok(())
 }
 
-fn create_stage(parent: &Path, prefix: &str) -> Result<PathBuf, CogniGraphError> {
+/// Stage names for one bundle destination: a stage left by an interrupted
+/// backup of the same bundle carries the same prefix, another bundle's does
+/// not.
+fn backup_stage_prefix(destination: &Path) -> Result<String, CogniGraphError> {
+    let name = destination
+        .file_name()
+        .ok_or_else(|| validation("artifact recovery bundle has no file name"))?;
+    let digest = hex_encode(Sha256::digest(name.as_encoded_bytes()));
+    Ok(format!(".cognigraph-backup-{}", &digest[..16]))
+}
+
+/// A staging directory this run owns. On Unix the run holds an exclusive
+/// lock on it until it ends, which tells a later run of the same scope that
+/// the stage is live; a stage nobody holds was left by an interrupted run.
+struct Stage {
+    path: PathBuf,
+    _lock: Option<File>,
+}
+
+fn create_stage(parent: &Path, prefix: &str) -> Result<Stage, CogniGraphError> {
     require_normal_directory(parent, "artifact recovery staging parent")?;
+    remove_stale_stages(parent, prefix)?;
     for _ in 0..16 {
         let path = parent.join(format!("{prefix}-{}.partial", Uuid::new_v4()));
-        match create_private_directory(&path) {
-            Ok(()) => return Ok(path),
-            Err(CogniGraphError::BackendError(message))
-                if message.contains("File exists") || message.contains("already exists") => {}
-            Err(error) => return Err(error),
+        match private_directory_builder().create(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(storage_error(
+                    "cannot create artifact recovery directory",
+                    error,
+                ));
+            }
+        }
+        // Another run's sweep may take a stage between its creation and its
+        // lock; such a stage is left to that sweep and a new name is tried.
+        if let Some(lock) = claim_new_stage(&path)? {
+            return Ok(Stage { path, _lock: lock });
         }
     }
     Err(storage_conflict(
@@ -662,7 +709,105 @@ fn create_stage(parent: &Path, prefix: &str) -> Result<PathBuf, CogniGraphError>
     ))
 }
 
-fn create_private_directory(path: &Path) -> Result<(), CogniGraphError> {
+/// Lock a stage this run just created. `None` when it was swept meanwhile.
+#[cfg(unix)]
+fn claim_new_stage(path: &Path) -> Result<Option<Option<File>>, CogniGraphError> {
+    let directory = match File::open(path) {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(storage_error("cannot open artifact recovery stage", error)),
+    };
+    if !try_lock_exclusive(&directory)? {
+        return Ok(None);
+    }
+    let opened = directory
+        .metadata()
+        .map_err(|error| storage_error("cannot inspect artifact recovery stage", error))?;
+    match fs::symlink_metadata(path) {
+        Ok(current) if same_file_identity(&current, &opened) => Ok(Some(Some(directory))),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(storage_error(
+            "cannot inspect artifact recovery stage",
+            error,
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn claim_new_stage(_path: &Path) -> Result<Option<Option<File>>, CogniGraphError> {
+    Ok(Some(None))
+}
+
+#[cfg(unix)]
+fn try_lock_exclusive(file: &File) -> Result<bool, CogniGraphError> {
+    use rustix::fs::{FlockOperation, flock};
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),
+        Err(error) => Err(storage_error(
+            "cannot lock artifact recovery stage",
+            std::io::Error::from(error),
+        )),
+    }
+}
+
+/// Remove the stages of this scope that no running operation holds: what an
+/// interrupted run (a kill or power loss) left behind. Other scopes' stages
+/// and held stages are left alone. A stage that cannot be removed stops the
+/// run with an error naming it.
+#[cfg(unix)]
+fn remove_stale_stages(parent: &Path, prefix: &str) -> Result<(), CogniGraphError> {
+    let start = format!("{prefix}-");
+    let entries = fs::read_dir(parent)
+        .map_err(|error| storage_error("cannot list artifact recovery staging parent", error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            storage_error("cannot list artifact recovery staging parent", error)
+        })?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&start) || !name.ends_with(".partial") {
+            continue;
+        }
+        let path = entry.path();
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(storage_error(
+                    "cannot inspect artifact recovery stage",
+                    error,
+                ));
+            }
+        }
+        let directory = match File::open(&path) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(storage_error("cannot open artifact recovery stage", error)),
+        };
+        if !try_lock_exclusive(&directory)? {
+            continue;
+        }
+        fs::remove_dir_all(&path).map_err(|error| {
+            storage_conflict(format!(
+                "the partial stage {} left by an interrupted run could not be removed: {error}",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn remove_stale_stages(_parent: &Path, _prefix: &str) -> Result<(), CogniGraphError> {
+    Ok(())
+}
+
+fn private_directory_builder() -> fs::DirBuilder {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -670,6 +815,10 @@ fn create_private_directory(path: &Path) -> Result<(), CogniGraphError> {
         builder.mode(0o700);
     }
     builder
+}
+
+fn create_private_directory(path: &Path) -> Result<(), CogniGraphError> {
+    private_directory_builder()
         .create(path)
         .map_err(|error| storage_error("cannot create artifact recovery directory", error))
 }
@@ -776,6 +925,8 @@ fn copy_and_verify(
     expected_digest: &str,
     expected_length: u64,
 ) -> Result<(), CogniGraphError> {
+    #[cfg(test)]
+    test_hooks::count_hash_pass();
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
     let mut seen = 0_u64;
@@ -795,10 +946,19 @@ fn copy_and_verify(
     require_exact_stream(expected_digest, expected_length, seen, hasher.finalize())
 }
 
+/// Whether a bundle check rereads and hashes every blob or only checks the
+/// tree, plan and receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlobCheck {
+    Structure,
+    Hash,
+}
+
 fn verify_bundle_inner(
     bundle: &Path,
     expected: &RecoveryExpectation<'_>,
     max_total_bytes: u64,
+    blobs: BlobCheck,
 ) -> Result<ArtifactBackupReceiptV1, CogniGraphError> {
     validate_operation_limit(max_total_bytes)?;
     let bundle = checked_existing_root(bundle, "artifact recovery bundle")?;
@@ -808,10 +968,12 @@ fn verify_bundle_inner(
     let receipt = read_backup_receipt(&bundle.join(BACKUP_RECEIPT_FILE))?;
     receipt.validate_against(&plan)?;
     verify_closed_bundle_tree(&bundle, &plan.blobs)?;
-    verify_blob_tree(
-        &bundle.join(BLOBS_DIRECTORY).join(SHA256_DIRECTORY),
-        &plan.blobs,
-    )?;
+    if blobs == BlobCheck::Hash {
+        verify_blob_tree(
+            &bundle.join(BLOBS_DIRECTORY).join(SHA256_DIRECTORY),
+            &plan.blobs,
+        )?;
+    }
     Ok(receipt)
 }
 
@@ -852,13 +1014,25 @@ fn read_bounded_normal_file(
             "{label} exceeds its {max_bytes} byte limit"
         )));
     }
-    let mut file = open_checked_file(path, parent, before.len(), label)?;
-    let capacity = usize::try_from(before.len())
+    let file = open_checked_file(path, parent, before.len(), label)?;
+    read_exact_length(file, before.len(), label)
+}
+
+/// Read a file whose length was checked as `expected`.
+fn read_exact_length(
+    reader: impl Read,
+    expected: u64,
+    label: &str,
+) -> Result<Vec<u8>, CogniGraphError> {
+    let capacity = usize::try_from(expected)
         .map_err(|_| capacity(format!("{label} is too large for this platform")))?;
     let mut bytes = Vec::with_capacity(capacity);
-    file.read_to_end(&mut bytes)
+    // One byte past the checked length is enough to see that it grew.
+    reader
+        .take(expected.saturating_add(1))
+        .read_to_end(&mut bytes)
         .map_err(|error| storage_error(format!("cannot read {label}"), error))?;
-    if bytes.len() as u64 != before.len() {
+    if bytes.len() as u64 != expected {
         return Err(storage_conflict(format!(
             "{label} length changed while it was read"
         )));
@@ -935,6 +1109,8 @@ fn hash_reader(
     expected_digest: &str,
     expected_length: u64,
 ) -> Result<(), CogniGraphError> {
+    #[cfg(test)]
+    test_hooks::count_hash_pass();
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
     let mut seen = 0_u64;
@@ -994,8 +1170,7 @@ fn verify_scope_tree(scope: &Path, blobs: &[ArtifactRecoveryBlob]) -> Result<(),
         "restored artifact tenant scope",
     )?;
     let algorithm = checked_named_directory(scope, SHA256_DIRECTORY, "restored SHA-256 directory")?;
-    verify_closed_algorithm_tree(&algorithm, blobs)?;
-    verify_blob_tree(&algorithm, blobs)
+    verify_closed_algorithm_tree(&algorithm, blobs)
 }
 
 fn verify_closed_algorithm_tree(
@@ -1205,8 +1380,89 @@ fn atomic_publish_no_replace(_stage: &Path, _destination: &Path) -> Result<(), C
     ))
 }
 
-fn cleanup_stage(stage: &Path) {
-    let _ = fs::remove_dir_all(stage);
+/// End a staged operation: an unpublished stage is removed, and a failure to
+/// remove it is added to the operation's error.
+fn finish_stage<T>(
+    result: Result<T, CogniGraphError>,
+    stage: &Stage,
+    published: bool,
+) -> Result<T, CogniGraphError> {
+    if published {
+        return result;
+    }
+    match (result, cleanup_stage(&stage.path)) {
+        (result, Ok(())) => result,
+        (Ok(value), Err(_)) => Ok(value),
+        (Err(error), Err(cleanup)) => Err(with_cleanup_failure(error, &stage.path, &cleanup)),
+    }
+}
+
+fn cleanup_stage(stage: &Path) -> Result<(), CogniGraphError> {
+    #[cfg(test)]
+    if test_hooks::cleanup_fails() {
+        return Err(storage_conflict("simulated cleanup failure"));
+    }
+    match fs::remove_dir_all(stage) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(storage_error(
+            "cannot remove artifact recovery stage",
+            error,
+        )),
+    }
+}
+
+fn with_cleanup_failure(
+    error: CogniGraphError,
+    stage: &Path,
+    cleanup: &CogniGraphError,
+) -> CogniGraphError {
+    let note = format!(
+        "the partial stage {} could not be removed ({cleanup}); a later run of the same scope removes it",
+        stage.display()
+    );
+    match error {
+        CogniGraphError::BackendError(message) => {
+            CogniGraphError::BackendError(format!("{message}; {note}"))
+        }
+        CogniGraphError::DocumentConflict(message) => {
+            CogniGraphError::DocumentConflict(format!("{message}; {note}"))
+        }
+        CogniGraphError::ValidationError(message) => {
+            CogniGraphError::ValidationError(format!("{message}; {note}"))
+        }
+        CogniGraphError::CapacityExceeded(message) => {
+            CogniGraphError::CapacityExceeded(format!("{message}; {note}"))
+        }
+        other => CogniGraphError::BackendError(format!("{other}; {note}")),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::cell::Cell;
+
+    thread_local! {
+        static HASH_PASSES: Cell<usize> = const { Cell::new(0) };
+        static CLEANUP_FAILS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn count_hash_pass() {
+        HASH_PASSES.with(|passes| passes.set(passes.get() + 1));
+    }
+
+    /// Hash passes on this thread since the last call.
+    pub(crate) fn take_hash_passes() -> usize {
+        HASH_PASSES.with(|passes| passes.replace(0))
+    }
+
+    pub(crate) fn fail_cleanup(fail: bool) {
+        CLEANUP_FAILS.with(|flag| flag.set(fail));
+    }
+
+    pub(crate) fn cleanup_fails() -> bool {
+        CLEANUP_FAILS.with(Cell::get)
+    }
 }
 
 fn recovery_plan_digest(plan: &ArtifactRecoveryPlanV1) -> Result<String, CogniGraphError> {
@@ -1406,6 +1662,10 @@ fn capacity(message: impl Into<String>) -> CogniGraphError {
 }
 
 #[cfg(test)]
+#[path = "recovery_custody_tests.rs"]
+mod custody_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::{Arc, Barrier};
     use std::thread;
@@ -1416,20 +1676,20 @@ mod tests {
     use super::*;
     use crate::cas::hex_encode;
 
-    const TENANT: &str = "tenant-a";
-    const INCARNATION: &str = "incarnation-1";
+    pub(super) const TENANT: &str = "tenant-a";
+    pub(super) const INCARNATION: &str = "incarnation-1";
 
-    fn digest(bytes: impl AsRef<[u8]>) -> String {
+    pub(super) fn digest(bytes: impl AsRef<[u8]>) -> String {
         format!("sha256:{}", hex_encode(Sha256::digest(bytes.as_ref())))
     }
 
-    fn cas_root() -> TempDir {
+    pub(super) fn cas_root() -> TempDir {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("tenants")).unwrap();
         root
     }
 
-    fn stage_blob(
+    pub(super) fn stage_blob(
         root: &Path,
         tenant: &str,
         incarnation: &str,
@@ -1465,7 +1725,7 @@ mod tests {
             .collect()
     }
 
-    fn plan(blobs: Vec<ArtifactRecoveryBlob>) -> ArtifactRecoveryPlanV1 {
+    pub(super) fn plan(blobs: Vec<ArtifactRecoveryBlob>) -> ArtifactRecoveryPlanV1 {
         ArtifactRecoveryPlanV1::new(
             TENANT,
             INCARNATION,
@@ -1515,7 +1775,7 @@ mod tests {
         ArtifactRecoveryPlanV1::from_canonical_bytes(&plan.canonical_bytes().unwrap()).unwrap();
     }
 
-    fn blob_path(root: &Path, blob: &ArtifactRecoveryBlob) -> PathBuf {
+    pub(super) fn blob_path(root: &Path, blob: &ArtifactRecoveryBlob) -> PathBuf {
         let hex = parse_sha256_digest(&blob.blob_digest).unwrap();
         root.join(BLOBS_DIRECTORY)
             .join(SHA256_DIRECTORY)

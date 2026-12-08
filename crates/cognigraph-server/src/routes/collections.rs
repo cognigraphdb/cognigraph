@@ -46,11 +46,7 @@ fn default_index_type() -> IndexType {
 }
 
 fn validated_name(name: &str) -> Result<(), AppError> {
-    if name.is_empty() || name.contains('/') {
-        return Err(AppError(CogniGraphError::ValidationError(
-            "collection names must be non-empty and must not contain `/`".into(),
-        )));
-    }
+    cognigraph_core::validate_collection_name(name)?;
     if name.starts_with('_') {
         return Err(AppError(CogniGraphError::ValidationError(
             "names starting with `_` are reserved for system collections".into(),
@@ -60,16 +56,36 @@ fn validated_name(name: &str) -> Result<(), AppError> {
 }
 
 /// GET /{name}/indexes — declared indexes; unknown collections list nothing.
+/// `used_for_reads` says whether the backend answers equality filters on the
+/// index's fields from it; a compound unique constraint is enforced only.
 pub(super) async fn list_indexes(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     validated_name(&name)?;
     let indexes = state.backend.list_indexes(&name).await?;
+    let mut listed = Vec::with_capacity(indexes.len());
+    for index in &indexes {
+        let used_for_reads = match &index.name {
+            Some(index_name) => {
+                state
+                    .backend
+                    .index_answers_equality(&name, index_name)
+                    .await?
+            }
+            None => false,
+        };
+        let mut entry = serde_json::to_value(index)
+            .map_err(|e| AppError(CogniGraphError::BackendError(format!("index listing: {e}"))))?;
+        if let Some(object) = entry.as_object_mut() {
+            object.insert("used_for_reads".into(), json!(used_for_reads));
+        }
+        listed.push(entry);
+    }
     Ok(Json(json!({
         "collection": name,
-        "count": indexes.len(),
-        "indexes": indexes,
+        "count": listed.len(),
+        "indexes": listed,
     })))
 }
 
@@ -169,6 +185,29 @@ async fn create(
         .backend
         .ensure_collection(name, collection_type)
         .await?;
+    // An existing collection keeps its type; answering the requested one
+    // would let a client believe it has the other kind.
+    let stored = state
+        .backend
+        .list_collections()
+        .await?
+        .into_iter()
+        .find(|info| info.name == name)
+        .map(|info| info.collection_type);
+    if let Some(stored) = stored.filter(|stored| stored != collection_type.as_str()) {
+        let article = |kind: &str| {
+            if kind == "edge" {
+                "an edge"
+            } else {
+                "a document"
+            }
+        };
+        return Err(AppError(CogniGraphError::DocumentConflict(format!(
+            "collection `{name}` is {} collection, not {} collection; drop it first to change its type",
+            article(&stored),
+            article(collection_type.as_str())
+        ))));
+    }
     Ok(Json(json!({
         "name": name,
         "collection_type": collection_type.as_str(),
@@ -356,3 +395,7 @@ mod tests {
 #[cfg(test)]
 #[path = "collections_index_tests.rs"]
 mod index_tests;
+
+#[cfg(test)]
+#[path = "collections_type_tests.rs"]
+mod type_tests;

@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use cognigraph_core::{NumberIdentity, values_equal};
 use serde_json::{Value, json};
 
 pub(super) fn fn_length(args: &[Value]) -> Value {
@@ -21,23 +24,6 @@ pub(super) fn fn_last(args: &[Value]) -> Value {
         .as_array()
         .and_then(|items| items.last().cloned())
         .unwrap_or(Value::Null)
-}
-
-pub(super) fn fn_unique(args: &[Value]) -> Value {
-    let Some(items) = args[0].as_array() else {
-        return Value::Null;
-    };
-    let mut out: Vec<Value> = Vec::new();
-    for item in items {
-        let duplicate = out.iter().any(|seen| match (seen, item) {
-            (Value::Number(_), Value::Number(_)) => seen.as_f64() == item.as_f64(),
-            _ => seen == item,
-        });
-        if !duplicate {
-            out.push(item.clone());
-        }
-    }
-    Value::Array(out)
 }
 
 pub(super) fn fn_has(args: &[Value]) -> Value {
@@ -113,18 +99,17 @@ pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
     }
 }
 
-/// Total order over values for `SORTED`/`SORTED_UNIQUE`.
+/// Total order over values for `SORTED`/`SORTED_UNIQUE` and the SORT clause
+/// (which only swaps in a collator for top-level strings under `COLLATE`).
 ///
-/// Same-type comparison is exactly the SORT clause's — numbers by f64 value,
-/// strings byte-wise, `false < true` — so `FOR x IN SORTED(a)` and
-/// `FOR x IN a SORT x ASC` agree wherever the clause defines an order. The
-/// clause leaves mixed types unordered (it compares them Equal); a function
-/// returning an array cannot, so mixed types take AQL's ladder:
+/// Numbers by exact value, strings byte-wise, `false < true`, so
+/// `FOR x IN SORTED(a)` and `FOR x IN a SORT x ASC` agree. Mixed types take
+/// the ladder:
 /// null < bool < number < string < array < object. Arrays compare
 /// element-wise then by length, objects by sorted key list then per-key
-/// value, which makes `same_value`-equal elements compare Equal — the sort
+/// value, which makes `==`-equal elements compare Equal — the sort
 /// keeps them adjacent for `SORTED_UNIQUE`'s dedup pass.
-fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
+pub(crate) fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     fn rank(value: &Value) -> u8 {
         match value {
@@ -139,10 +124,7 @@ fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
     match (left, right) {
         (Value::Null, Value::Null) => Ordering::Equal,
         (Value::Bool(l), Value::Bool(r)) => l.cmp(r),
-        (Value::Number(_), Value::Number(_)) => left
-            .as_f64()
-            .partial_cmp(&right.as_f64())
-            .unwrap_or(Ordering::Equal),
+        (Value::Number(l), Value::Number(r)) => cognigraph_core::number_cmp(l, r),
         (Value::String(l), Value::String(r)) => l.cmp(r),
         (Value::Array(l), Value::Array(r)) => l
             .iter()
@@ -182,24 +164,15 @@ pub(super) fn fn_sorted(args: &[Value]) -> Value {
     Value::Array(out)
 }
 
-/// `SORTED_UNIQUE(array)`: `SORTED` then deduplicated under `UNIQUE`'s
-/// equality, keeping the first of each tie. Non-array → null.
+/// `SORTED_UNIQUE(array)`: `SORTED` then deduplicated under `==`, keeping
+/// the first of each tie. `total_order` calls exactly the `==`-equal values
+/// Equal, so each such class is one adjacent run. Non-array → null.
 pub(super) fn fn_sorted_unique(args: &[Value]) -> Value {
     let Value::Array(mut out) = fn_sorted(args) else {
         return Value::Null;
     };
-    out.dedup_by(|a, b| same_value(a, b));
+    out.dedup_by(|a, b| values_equal(a, b));
     Value::Array(out)
-}
-
-/// Equality used by the set-shaped array functions, identical to `UNIQUE`'s:
-/// numbers compare as f64 so `1` and `1.0` are one value; everything else
-/// compares structurally.
-fn same_value(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(_), Value::Number(_)) => a.as_f64() == b.as_f64(),
-        _ => a == b,
-    }
 }
 
 /// Resolve an AQL-style index against a length: negative counts from the end,
@@ -234,7 +207,7 @@ pub(super) fn fn_slice(args: &[Value]) -> Value {
                 // Negative length: stop that many before the end.
                 clamp_index(count, len).max(start)
             } else {
-                (start + count as usize).min(len)
+                start.saturating_add(count as usize).min(len)
             }
         }
     };
@@ -266,56 +239,113 @@ pub(super) fn fn_flatten(args: &[Value]) -> Value {
     Value::Array(out)
 }
 
-/// `INTERSECTION(a, b, ...)` — values present in EVERY argument, deduped,
-/// in the order they appear in the first.
-pub(super) fn fn_intersection(args: &[Value]) -> Value {
-    let Some(first) = args[0].as_array() else {
-        return Value::Null;
-    };
-    let mut others = Vec::with_capacity(args.len() - 1);
-    for arg in &args[1..] {
-        match arg.as_array() {
-            Some(items) => others.push(items),
-            None => return Value::Null,
+/// Canonical byte encoding under which two values encode identically IFF
+/// `values_equal` (CGQL `==`) holds, at every depth: numbers encode their
+/// exact identity (an integral value as its integer, so `7` and `7.0` meet
+/// and integers above 2^53 stay apart), object keys are sorted, strings and
+/// containers length-prefix.
+pub(crate) fn write_canonical(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => out.push(b'n'),
+        Value::Bool(true) => out.push(b't'),
+        Value::Bool(false) => out.push(b'f'),
+        Value::Number(number) => match cognigraph_core::number_identity(number) {
+            NumberIdentity::Integral(integer) => {
+                out.push(b'#');
+                out.extend_from_slice(&integer.to_be_bytes());
+            }
+            NumberIdentity::Float(bits) => {
+                out.push(b'%');
+                out.extend_from_slice(&bits.to_be_bytes());
+            }
+        },
+        Value::String(text) => {
+            out.push(b's');
+            out.extend_from_slice(&(text.len() as u64).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            out.extend_from_slice(&(items.len() as u64).to_be_bytes());
+            for item in items {
+                write_canonical(item, out);
+            }
+        }
+        Value::Object(fields) => {
+            out.push(b'{');
+            out.extend_from_slice(&(fields.len() as u64).to_be_bytes());
+            let mut names: Vec<&String> = fields.keys().collect();
+            names.sort();
+            for name in names {
+                out.extend_from_slice(&(name.len() as u64).to_be_bytes());
+                out.extend_from_slice(name.as_bytes());
+                write_canonical(&fields[name], out);
+            }
         }
     }
-    let mut out: Vec<Value> = Vec::new();
+}
+
+/// The keys of every item, for membership tests.
+fn key_set(items: &[Value]) -> HashSet<Vec<u8>> {
+    let mut key = Vec::new();
+    items
+        .iter()
+        .map(|item| {
+            key.clear();
+            write_canonical(item, &mut key);
+            key.clone()
+        })
+        .collect()
+}
+
+/// The items of `first` that `keep` accepts, without repeats, in order.
+fn distinct_where(first: &[Value], keep: impl Fn(&[u8]) -> bool) -> Value {
+    let mut seen = HashSet::new();
+    let mut key = Vec::new();
+    let mut out = Vec::new();
     for item in first {
-        if others
-            .iter()
-            .all(|other| other.iter().any(|candidate| same_value(candidate, item)))
-            && !out.iter().any(|seen| same_value(seen, item))
-        {
+        key.clear();
+        write_canonical(item, &mut key);
+        if keep(&key) && !seen.contains(&key) {
+            seen.insert(key.clone());
             out.push(item.clone());
         }
     }
     Value::Array(out)
 }
 
+/// `UNIQUE(array)` — the first of each `==`-equal value, in input order.
+pub(super) fn fn_unique(args: &[Value]) -> Value {
+    match args[0].as_array() {
+        Some(items) => distinct_where(items, |_| true),
+        None => Value::Null,
+    }
+}
+
+/// The other arguments' keys, or `None` when one is not an array.
+fn other_sets(args: &[Value]) -> Option<Vec<HashSet<Vec<u8>>>> {
+    args[1..]
+        .iter()
+        .map(|arg| arg.as_array().map(|items| key_set(items)))
+        .collect()
+}
+
+/// `INTERSECTION(a, b, ...)` — values present in EVERY argument, deduped,
+/// in the order they appear in the first.
+pub(super) fn fn_intersection(args: &[Value]) -> Value {
+    let (Some(first), Some(others)) = (args[0].as_array(), other_sets(args)) else {
+        return Value::Null;
+    };
+    distinct_where(first, |key| others.iter().all(|other| other.contains(key)))
+}
+
 /// `MINUS(a, b, ...)` — values in the first argument that appear in none of
 /// the others, deduped.
 pub(super) fn fn_minus(args: &[Value]) -> Value {
-    let Some(first) = args[0].as_array() else {
+    let (Some(first), Some(others)) = (args[0].as_array(), other_sets(args)) else {
         return Value::Null;
     };
-    let mut others = Vec::with_capacity(args.len() - 1);
-    for arg in &args[1..] {
-        match arg.as_array() {
-            Some(items) => others.push(items),
-            None => return Value::Null,
-        }
-    }
-    let mut out: Vec<Value> = Vec::new();
-    for item in first {
-        if !others
-            .iter()
-            .any(|other| other.iter().any(|candidate| same_value(candidate, item)))
-            && !out.iter().any(|seen| same_value(seen, item))
-        {
-            out.push(item.clone());
-        }
-    }
-    Value::Array(out)
+    distinct_where(first, |key| !others.iter().any(|other| other.contains(key)))
 }
 
 /// `TO_NUMBER(v)` — number as-is, numeric string parsed, bool as 1/0.
@@ -335,16 +365,23 @@ pub(super) fn fn_to_number(args: &[Value]) -> Value {
     }
 }
 
+/// How `TO_STRING` and `CONCAT` print a number: an integer as itself, a
+/// double without a fraction and below 2^53 in magnitude without its `.0`,
+/// any other double as JSON writes it.
+pub(super) fn number_text(number: &serde_json::Number) -> String {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match number.as_f64() {
+        // An integer below 2^53 prints the same either way.
+        Some(v) if v.fract() == 0.0 && v.abs() < EXACT => (v as i64).to_string(),
+        _ => number.to_string(),
+    }
+}
+
 /// `TO_STRING(v)` — scalars rendered; null stays null; arrays/objects null.
 pub(super) fn fn_to_string(args: &[Value]) -> Value {
     match &args[0] {
         Value::String(_) => args[0].clone(),
-        // Every CGQL numeric LITERAL is an f64, so a plain `42` would otherwise
-        // render as "42.0". Integral values print without the fraction.
-        Value::Number(n) => match n.as_f64() {
-            Some(v) if v.fract() == 0.0 && v.abs() < 9e15 => json!((v as i64).to_string()),
-            _ => json!(n.to_string()),
-        },
+        Value::Number(n) => json!(number_text(n)),
         Value::Bool(b) => json!(b.to_string()),
         _ => Value::Null,
     }
@@ -360,3 +397,7 @@ pub(super) fn fn_to_bool(args: &[Value]) -> Value {
         _ => Value::Null,
     }
 }
+
+#[cfg(test)]
+#[path = "set_tests.rs"]
+mod set_tests;

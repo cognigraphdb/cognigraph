@@ -1,6 +1,7 @@
 //! Policy fixtures.
 
 use super::*;
+use crate::governance::{PolicyApprovalRecord, PolicyRevisionRecord};
 
 pub(super) async fn governed_policy_binding(
     state: &AppState,
@@ -42,7 +43,34 @@ pub(super) async fn governed_policy_binding(
     )
     .await;
 
-    let resolved_policy = policy();
+    let binding =
+        approved_policy_binding(state, author, approver, policy(), "test-governed-policy").await;
+    (binding, promoter, root)
+}
+/// `resolved_policy` for the stable channel, authored by `author` and
+/// approved by `approver`; `label` names the idempotency keys.
+pub(super) async fn approved_policy_binding(
+    state: &AppState,
+    author: TestGovernancePrincipal,
+    approver: TestGovernancePrincipal,
+    resolved_policy: ResolvedPromotionPolicy,
+    label: &str,
+) -> PolicyGovernanceBinding {
+    let policy_record = create_test_policy_revision(state, author, resolved_policy, label).await;
+    let approval = approve_test_policy_revision(state, approver, &policy_record, label).await;
+    state
+        .promotions
+        .policy_binding(TENANT, INCARNATION, &approval.approval_id)
+        .await
+        .unwrap()
+}
+/// `resolved_policy` for the stable target, signed by `author`.
+pub(super) async fn create_test_policy_revision(
+    state: &AppState,
+    author: TestGovernancePrincipal,
+    resolved_policy: ResolvedPromotionPolicy,
+    label: &str,
+) -> PolicyRevisionRecord {
     let target = PromotionTarget {
         space_type: SPACE.into(),
         channel: "stable".into(),
@@ -62,13 +90,13 @@ pub(super) async fn governed_policy_binding(
             signed_at_ms: now_millis(),
         },
     );
-    let policy_record = state
+    state
         .promotions
         .create_policy_revision(
             TENANT,
             INCARNATION,
             author.actor,
-            "create-test-governed-policy",
+            &format!("create-{label}"),
             CreatePolicyRevisionRequest {
                 author_signature: author.signing_key.sign(&policy_statement).unwrap(),
                 statement: policy_statement,
@@ -76,7 +104,15 @@ pub(super) async fn governed_policy_binding(
         )
         .await
         .unwrap()
-        .record;
+        .record
+}
+/// `policy_record` approved by `approver`.
+pub(super) async fn approve_test_policy_revision(
+    state: &AppState,
+    approver: TestGovernancePrincipal,
+    policy_record: &PolicyRevisionRecord,
+    label: &str,
+) -> PolicyApprovalRecord {
     let approval_statement = GovernanceStatement::new(
         POLICY_APPROVAL_DOMAIN,
         TENANT,
@@ -85,7 +121,7 @@ pub(super) async fn governed_policy_binding(
             approval_id: approval_id(TENANT, INCARNATION, &policy_record.policy_revision_id),
             policy_revision_id: policy_record.policy_revision_id.clone(),
             policy_revision_digest: policy_record.policy_revision_digest.clone(),
-            target,
+            target: policy_record.target.clone(),
             resolved_policy_digest: policy_record.resolved_policy_digest.clone(),
             author_principal_id: policy_record.author_principal_id.clone(),
             approver_registration_id: approver.record.registration_id.clone(),
@@ -95,13 +131,13 @@ pub(super) async fn governed_policy_binding(
             signed_at_ms: now_millis(),
         },
     );
-    let approval = state
+    state
         .promotions
         .approve_policy_revision(
             TENANT,
             INCARNATION,
             approver.actor,
-            "approve-test-governed-policy",
+            &format!("approve-{label}"),
             ApprovePolicyRevisionRequest {
                 approval_signature: approver.signing_key.sign(&approval_statement).unwrap(),
                 statement: approval_statement,
@@ -109,11 +145,5 @@ pub(super) async fn governed_policy_binding(
         )
         .await
         .unwrap()
-        .record;
-    let binding = state
-        .promotions
-        .policy_binding(TENANT, INCARNATION, &approval.approval_id)
-        .await
-        .unwrap();
-    (binding, promoter, root)
+        .record
 }

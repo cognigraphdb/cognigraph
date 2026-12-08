@@ -2,7 +2,6 @@ import type { Graph as G6GraphType, IElementEvent, NodeData } from "@antv/g6";
 import { EdgeEvent, Graph as G6Graph, NodeEvent } from "@antv/g6/dist/g6.min.js";
 import { CornersOut, LockSimple, LockSimpleOpen, Minus, Plus } from "@phosphor-icons/react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import "../styles/graph-canvas.css";
 import documentIcon from "../assets/document.svg";
 import selectedDocumentIcon from "../assets/document-selected.svg";
 import type {
@@ -11,9 +10,12 @@ import type {
   ExplorerPath,
   ExplorerRelationship,
 } from "../lib/graph-explorer.ts";
+import type { Point, Positions } from "../lib/graph-layout.ts";
 
 interface GraphCanvasProps {
   graph: ExplorerGraph;
+  /** Where each node is drawn; computed by the screen, never by G6. */
+  positions: Positions;
   rootId: string;
   selectedNodeId?: string;
   selectedEdgeId?: string;
@@ -42,6 +44,7 @@ const GRAPH_DESTROY_GRACE_MS = 32;
 
 export function GraphCanvas({
   graph,
+  positions,
   rootId,
   selectedNodeId,
   selectedEdgeId,
@@ -52,6 +55,9 @@ export function GraphCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<G6GraphType | null>(null);
   const initialGraphRef = useRef(graph);
+  const positionsRef = useRef(positions);
+  /** The position last given for each node drawn. */
+  const givenRef = useRef<Positions>(new Map());
   const renderedRef = useRef(false);
   const onNodeRef = useRef(onNode);
   const onEdgeRef = useRef(onEdge);
@@ -62,6 +68,7 @@ export function GraphCanvas({
   onEdgeRef.current = onEdge;
   selectionRef.current = { selectedNodeId, selectedEdgeId, selectedPath };
   initialGraphRef.current = graph;
+  positionsRef.current = positions;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -73,9 +80,11 @@ export function GraphCanvas({
     const mountTimer = window.setTimeout(() => {
       if (!active) return;
       const selection = selectionRef.current;
+      givenRef.current = new Map(positionsRef.current);
       instance = createGraph(
         container,
         initialGraphRef.current,
+        positionsRef.current,
         rootId,
         selection.selectedNodeId,
         selection.selectedEdgeId,
@@ -118,32 +127,53 @@ export function GraphCanvas({
     };
   }, [rootId]);
 
-  // Data changes replace the model and re-run the layout: G6's updateData
-  // only restyles EXISTING elements and throws synchronously on unknown ids,
-  // so a merged expansion (or a created edge) that introduces new nodes must
-  // go through setData + render. The throw would otherwise unmount the app.
+  // Data changes are applied element by element and drawn without a layout:
+  // nodes and edges that left the graph are removed, new ones are added at
+  // their given positions, and a node already drawn moves only when the
+  // screen gives it a different position (so a node the user dragged stays
+  // where they put it). G6's updateData throws on unknown ids, so new
+  // elements must be added, not updated.
   useEffect(() => {
     const instance = instanceRef.current;
     if (!instance || !renderedRef.current) return;
     const selection = selectionRef.current;
+    const next = mapGraphData(
+      graph,
+      rootId,
+      selection.selectedNodeId,
+      selection.selectedEdgeId,
+      selection.selectedPath,
+      positions,
+    );
+    const given = givenRef.current;
     try {
-      instance.setData(
-        mapGraphData(
-          graph,
-          rootId,
-          selection.selectedNodeId,
-          selection.selectedEdgeId,
-          selection.selectedPath,
-        ),
-      );
+      const nodeIds = new Set(next.nodes.map((node) => node.id));
+      const edgeIds = new Set(next.edges.map((edge) => edge.id));
+      const drawnNodes = new Set(instance.getNodeData().map((node) => node.id));
+      const drawnEdges = new Set(instance.getEdgeData().map((edge) => String(edge.id)));
+      const goneEdges = [...drawnEdges].filter((id) => !edgeIds.has(id));
+      const goneNodes = [...drawnNodes].filter((id) => !nodeIds.has(id));
+      if (goneEdges.length > 0) instance.removeEdgeData(goneEdges);
+      if (goneNodes.length > 0) instance.removeNodeData(goneNodes);
+      const added = next.nodes.filter((node) => !drawnNodes.has(node.id));
+      const kept = next.nodes
+        .filter((node) => drawnNodes.has(node.id))
+        .map((node) =>
+          samePoint(given.get(node.id), positions.get(node.id)) ? unplaced(node) : node,
+        );
+      if (added.length > 0) instance.addNodeData(added);
+      if (kept.length > 0) instance.updateNodeData(kept);
+      const newEdges = next.edges.filter((edge) => !drawnEdges.has(edge.id));
+      if (newEdges.length > 0) instance.addEdgeData(newEdges);
     } catch (error) {
-      console.error("G6 graph data replacement failed", error);
+      console.error("G6 graph data update failed", error);
       return;
     }
-    void instance.render().catch((error: unknown) => {
-      console.error("G6 graph re-render failed", error);
+    givenRef.current = new Map(positions);
+    void instance.draw().catch((error: unknown) => {
+      console.error("G6 graph redraw failed", error);
     });
-  }, [graph, rootId]);
+  }, [graph, positions, rootId]);
 
   // Selection changes only restyle elements already in the model.
   useEffect(() => {
@@ -203,6 +233,7 @@ export function GraphCanvas({
 function createGraph(
   container: HTMLElement,
   graph: ExplorerGraph,
+  positions: Positions,
   rootId: string,
   selectedNodeId: string | undefined,
   selectedEdgeId: string | undefined,
@@ -212,23 +243,9 @@ function createGraph(
   return new G6Graph({
     container,
     autoFit: "view",
-    data: mapGraphData(graph, rootId, selectedNodeId, selectedEdgeId, selectedPath),
-    layout: {
-      type: "radial",
-      focusNode: rootId,
-      // No sortBy: it rewrites the same-ring ideal distance to
-      // graphDist × |sortValue_i − sortValue_j| — and ring siblings share
-      // the same depth, so any depth-like sort collapses a ring's nodes
-      // onto ONE point. The default (graphDist × linkDistance) is what
-      // spreads siblings around the ring. The overlap pass then budgets
-      // for the ~300px labels, not the 32px circles (layout nodeSize).
-      unitRadius: 320,
-      linkDistance: 320,
-      nodeSize: 210,
-      nodeSpacing: 40,
-      preventOverlap: true,
-      strictRadial: true,
-    },
+    // No layout: nodes are drawn where the screen placed them, so a large
+    // graph never runs an iterative layout on the main thread.
+    data: mapGraphData(graph, rootId, selectedNodeId, selectedEdgeId, selectedPath, positions),
     node: {
       type: "circle",
       style: nodeStyle,
@@ -262,17 +279,22 @@ function createGraph(
   });
 }
 
+/** G6 data for the graph. With `positions`, each node carries its position;
+ * without, only its data, so an update restyles it where it stands. */
 function mapGraphData(
   graph: ExplorerGraph,
   rootId: string,
   selectedNodeId?: string,
   selectedEdgeId?: string,
   selectedPath?: ExplorerPath,
+  positions?: Positions,
 ) {
   return {
     nodes: graph.nodes.map((node) => {
+      const point = positions?.get(node.id);
       return {
         id: node.id,
+        ...(point ? { style: { x: point.x, y: point.y } } : {}),
         data: {
           vertex: node.vertex,
           depth: node.depth,
@@ -350,6 +372,16 @@ function edgeStyle(datum: { data?: Record<string, unknown> }) {
     labelBackgroundFillOpacity: 0.9,
     labelPadding: [2, 4] as [number, number],
   };
+}
+
+function samePoint(left?: Point, right?: Point) {
+  return left !== undefined && right !== undefined && left.x === right.x && left.y === right.y;
+}
+
+/** A node datum without its position. */
+function unplaced<T extends { style?: unknown }>(node: T): Omit<T, "style"> {
+  const { style: _style, ...rest } = node;
+  return rest;
 }
 
 function truncate(value: string, length: number) {

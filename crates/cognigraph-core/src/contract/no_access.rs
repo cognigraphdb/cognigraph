@@ -105,6 +105,17 @@ impl GraphBackend for NoAccessBackend {
         self.unexpected("get_edges")
     }
 
+    async fn get_edges_page(
+        &self,
+        _: &str,
+        _: &str,
+        _: Direction,
+        _: Option<&str>,
+        _: usize,
+    ) -> Result<crate::EdgePage> {
+        self.unexpected("get_edges_page")
+    }
+
     async fn execute_batch(&self, _: Vec<BatchOp>) -> Result<Vec<Value>> {
         self.unexpected("execute_batch")
     }
@@ -145,6 +156,9 @@ impl GraphBackend for NoAccessBackend {
     }
     async fn list_indexes(&self, _: &str) -> Result<Vec<IndexDef>> {
         self.unexpected("list_indexes")
+    }
+    async fn index_answers_equality(&self, _: &str, _: &str) -> Result<bool> {
+        self.unexpected("index_answers_equality")
     }
     async fn drop_index(&self, _: &str, _: &str) -> Result<bool> {
         self.unexpected("drop_index")

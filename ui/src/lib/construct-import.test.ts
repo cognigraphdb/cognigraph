@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError, type CogniGraphApi } from "../api/client.ts";
+import { rejects } from "../testing/rejects.ts";
 import type { JsonObject } from "../types.ts";
 import { reviewImport, submitImport } from "./construct-import.ts";
 
@@ -58,7 +59,7 @@ describe("construction import review", () => {
       const state = backend(initial);
       const review = await reviewImport(state.api, "demo", '{"id":"source","text":"new"}');
       state.rows.set("/documents/chunks/demo-source", { ...stored, text: "another writer" });
-      await expect(submitImport(state.api, review)).rejects.toThrow("changed since this preview");
+      (await rejects(submitImport(state.api, review))).toThrow("changed since this preview");
       expect(state.writes).toHaveLength(0);
     }
   });
@@ -71,11 +72,11 @@ describe("construction import review", () => {
     ]) {
       const state = backend();
       state.fail(error);
-      await expect(reviewImport(state.api, "demo", "text")).rejects.toThrow(error.message);
+      (await rejects(reviewImport(state.api, "demo", "text"))).toThrow(error.message);
       expect(state.writes).toHaveLength(0);
     }
     const state = backend([{ ...stored, chunk_id: "SOURCE" }]);
-    await expect(reviewImport(state.api, "demo", '{"id":"source","text":"new"}')).rejects.toThrow(
+    (await rejects(reviewImport(state.api, "demo", '{"id":"source","text":"new"}'))).toThrow(
       "collides",
     );
     expect(state.writes).toHaveLength(0);
@@ -90,6 +91,6 @@ describe("construction import review", () => {
     );
     expect(review.chunks).toHaveLength(101);
     expect(review.stored).toHaveLength(101);
-    await expect(reviewImport(state.api, "demo", " \n")).rejects.toThrow("at least one chunk");
+    (await rejects(reviewImport(state.api, "demo", " \n"))).toThrow("at least one chunk");
   });
 });

@@ -11,7 +11,7 @@ impl JobManager {
     ) -> Result<Value, CogniGraphError> {
         self.ensure_repository(tenant).await?;
         let (tenant_active, global_active) = {
-            let active = self.active_jobs.lock().expect("active jobs lock");
+            let active = self.active_jobs.lock().recover();
             let tenant_active = active
                 .iter()
                 .filter(|(active_tenant, active_incarnation, _)| {
@@ -21,7 +21,7 @@ impl JobManager {
             (tenant_active, active.len())
         };
         let (ready, running) = {
-            let scheduler = self.scheduler.lock().expect("job scheduler lock");
+            let scheduler = self.scheduler.lock().recover();
             (
                 scheduler.by_tenant.get(tenant).map_or(0, VecDeque::len),
                 scheduler
@@ -30,17 +30,11 @@ impl JobManager {
                     .is_some_and(|(running_tenant, _)| running_tenant == tenant),
             )
         };
-        let catalog_error = {
-            self.catalog_errors
-                .lock()
-                .expect("job catalog health lock")
-                .get(tenant)
-                .cloned()
-        };
+        let catalog_error = { self.catalog_errors.lock().recover().get(tenant).cloned() };
         let last_reconciliation = {
             self.last_reconciliation
                 .lock()
-                .expect("job reconciliation lock")
+                .recover()
                 .get(tenant)
                 .cloned()
         };
@@ -49,6 +43,7 @@ impl JobManager {
             "tenant": tenant,
             "tenant_incarnation": incarnation,
             "paused": self.tenant_paused(tenant),
+            "pause_reason": self.pause_reason(tenant),
             "shutting_down": self.shutting_down.load(Ordering::Acquire),
             "queue": {
                 "active": tenant_active,
@@ -56,6 +51,9 @@ impl JobManager {
                 "running": running,
                 "global_active": global_active,
             },
+            // Jobs this process could not move out of Running or
+            // CancelRequested; POST /api/admin/jobs/recover finishes them.
+            "stranded_jobs": self.stranded_count(tenant),
             "limits": {
                 "max_active_total": self.max_active_total.load(Ordering::Relaxed),
                 "max_active_per_tenant": self.max_active_per_tenant.load(Ordering::Relaxed),

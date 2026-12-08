@@ -63,7 +63,7 @@ impl LuaEngine {
         allow_writes: bool,
         control: LuaExecutionControl,
     ) -> Result<Self, mlua::Error> {
-        let engine = Self::with_control(control.clone())?;
+        let engine = Self::sandboxed(control.clone())?;
         bindings::register_graph_bindings_with_control(
             &engine.lua,
             backend,
@@ -71,10 +71,17 @@ impl LuaEngine {
             allow_writes,
             control,
         )?;
+        engine.limit_memory()?;
         Ok(engine)
     }
 
     pub fn with_control(control: LuaExecutionControl) -> Result<Self, mlua::Error> {
+        let engine = Self::sandboxed(control)?;
+        engine.limit_memory()?;
+        Ok(engine)
+    }
+
+    fn sandboxed(control: LuaExecutionControl) -> Result<Self, mlua::Error> {
         // Resource termination must propagate past Lua pcall/xpcall.
         //
         // `io`, `os`, `package`, `debug` and `ffi` are never loaded.
@@ -89,6 +96,8 @@ impl LuaEngine {
         disable_jit(&lua)?;
         sandbox(&lua)?;
         verify_sandbox(&lua)?;
+        // LuaJIT's pattern functions run in C, where the hook never fires.
+        crate::patterns::install(&lua, &lua.globals().get("string")?, control.clone())?;
         let hook_control = control.clone();
         lua.set_global_hook(
             mlua::HookTriggers::new().every_nth_instruction(1_000),
@@ -97,13 +106,26 @@ impl LuaEngine {
                     // mlua transports Rust unwinds safely across Lua callbacks.
                     // A typed unwind is caught only at execute's host boundary,
                     // so a script cannot catch its resource limit and continue.
-                    resume_unwind(Box::new(ExecutionStopped(error.to_string())));
+                    stop_script(error);
                 }
                 Ok(mlua::VmState::Continue)
             },
         )?;
         guard_coroutine_resume(&lua, control.clone())?;
         Ok(Self { lua, control })
+    }
+
+    /// A script may allocate what one CGQL query may keep, on top of what
+    /// the finished engine holds before any script runs. The allocator
+    /// refuses an allocation that would pass the ceiling before it is made.
+    fn limit_memory(&self) -> mlua::Result<()> {
+        if let Some(bytes) = self.control.memory_limit() {
+            let ceiling = usize::try_from(bytes)
+                .unwrap_or(usize::MAX)
+                .saturating_add(self.lua.used_memory());
+            self.lua.set_memory_limit(ceiling)?;
+        }
+        Ok(())
     }
 
     /// Set custom instruction limit (default: 1,000,000).
@@ -114,12 +136,22 @@ impl LuaEngine {
     /// Execute a Lua script and return the result as JSON.
     ///
     /// Resets the instruction counter before each execution so that the
-    /// limit applies per-call rather than accumulating across calls.
+    /// limit applies per-call rather than accumulating across calls. The
+    /// chunk is named `script`, so errors locate the script as
+    /// `script:LINE:` and never name this source file.
     pub fn execute(&self, script: &str) -> Result<serde_json::Value, mlua::Error> {
         self.control.start()?;
+        // LuaJIT does not collect when an allocation is refused, so what an
+        // earlier script left behind would count against this one.
+        self.lua.gc_collect()?;
+        self.run(script).map_err(memory_stop)
+    }
+
+    fn run(&self, script: &str) -> Result<serde_json::Value, mlua::Error> {
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.lua
                 .load(script)
+                .set_name("=script")
                 .set_mode(mlua::chunk::ChunkMode::Text)
                 .eval::<mlua::Value>()
         }));
@@ -129,13 +161,38 @@ impl LuaEngine {
                 result?
             }
             Err(payload) => match payload.downcast::<ExecutionStopped>() {
-                Ok(stopped) => return Err(mlua::Error::external(stopped.0)),
+                Ok(stopped) => {
+                    // The control holds the typed stop; the text is a fallback.
+                    self.control.check()?;
+                    return Err(mlua::Error::external(stopped.0));
+                }
                 Err(other) => resume_unwind(other),
             },
         };
-        let json = self.lua.from_value(value)?;
+        let json = crate::numbers::from_lua(&self.lua, value)?;
         self.control.check()?;
         Ok(json)
+    }
+}
+
+/// Answer an allocation the memory ceiling refused as a stop. The next
+/// execution collects what the script built.
+fn memory_stop(error: mlua::Error) -> mlua::Error {
+    if is_memory_error(&error) {
+        mlua::Error::external(crate::ScriptStop::MemoryLimit)
+    } else {
+        error
+    }
+}
+
+/// A refused allocation, raised in the script or in a binding it called.
+fn is_memory_error(error: &mlua::Error) -> bool {
+    match error {
+        mlua::Error::MemoryError(_) => true,
+        mlua::Error::CallbackError { cause, .. } | mlua::Error::WithContext { cause, .. } => {
+            is_memory_error(cause)
+        }
+        _ => false,
     }
 }
 
@@ -148,17 +205,20 @@ fn script_libraries() -> mlua::StdLib {
 /// Library tables that may stay registered in the Lua registry.
 const LOADED_LIBRARIES: [&str; 6] = ["_G", "coroutine", "table", "string", "bit", "math"];
 
-/// Globals that must not exist: process, file and library access, the debug
+/// Globals that must not exist: `print`, which writes to the server's
+/// standard output, process, file and library access, the debug
 /// and JIT controls, every way to compile or load code at run time, and the
 /// garbage collector's controls.
 ///
 /// LuaJIT runs a `__gc` finalizer with hooks switched off, so no
 /// limit reaches the code inside one. `newproxy` is the only way a script
 /// could create an object whose finalizer it writes: tables do not have
-/// finalizers in Lua 5.1, and the one userdata a script can hold (a host
-/// error caught by `pcall`) has a closed metatable. `collectgarbage` and
+/// finalizers in Lua 5.1, and the userdata a script can hold (a host error
+/// caught by `pcall`, an integer beyond ±2^53 read from a document) have
+/// closed metatables. `collectgarbage` and
 /// `gcinfo` go with it: a script has no business steering the collector.
-const FORBIDDEN_GLOBALS: [&str; 15] = [
+const FORBIDDEN_GLOBALS: [&str; 16] = [
+    "print",
     "newproxy",
     "collectgarbage",
     "gcinfo",
@@ -262,7 +322,7 @@ fn disable_jit(lua: &Lua) -> mlua::Result<()> {
 fn guard_coroutine_resume(lua: &Lua, control: LuaExecutionControl) -> mlua::Result<()> {
     let guard = lua.create_function(move |_, results: mlua::MultiValue| {
         if let Err(error) = control.check() {
-            resume_unwind(Box::new(ExecutionStopped(error.to_string())));
+            stop_script(error);
         }
         Ok(results)
     })?;
@@ -275,7 +335,14 @@ fn guard_coroutine_resume(lua: &Lua, control: LuaExecutionControl) -> mlua::Resu
     .call::<()>(guard)
 }
 
-struct ExecutionStopped(String);
+pub(crate) struct ExecutionStopped(String);
+
+/// Stop the script from inside a hook or a Rust function it called. The stop
+/// travels as an unwind: mlua carries it across Lua frames, no `pcall` can
+/// catch it, and `run` turns it back into the control's typed stop.
+pub(crate) fn stop_script(error: mlua::Error) -> ! {
+    resume_unwind(Box::new(ExecutionStopped(error.to_string())))
+}
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]

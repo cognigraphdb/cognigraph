@@ -16,7 +16,7 @@ pub(super) struct ControlledBackend {
 #[async_trait::async_trait]
 impl GraphBackend for ControlledBackend {
     fn backend_name(&self) -> &str {
-        "cg21-controlled"
+        "neuron-lifecycle-controlled"
     }
     fn query_language(&self) -> QueryLanguage {
         QueryLanguage::Cgql

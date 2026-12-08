@@ -28,6 +28,20 @@ pub(super) fn collection<'a>(
         .ok_or_else(|| CogniGraphError::CollectionNotFound(name.to_string()))
 }
 
+/// "collection `notes` is a document collection, not an edge collection":
+/// the types in the catalog's words.
+pub(crate) fn type_mismatch(name: &str, actual: CollectionType, wanted: CollectionType) -> String {
+    let with_article = |kind: CollectionType| match kind {
+        CollectionType::Edge => "an edge",
+        CollectionType::Document => "a document",
+    };
+    format!(
+        "collection `{name}` is {} collection, not {} collection",
+        with_article(actual),
+        with_article(wanted)
+    )
+}
+
 /// Reject writes whose collection exists with a contradicting type. Reads
 /// stay permissive; absent collections are handled by the caller.
 pub(super) fn check_collection_type(
@@ -36,11 +50,47 @@ pub(super) fn check_collection_type(
     expected: CollectionType,
 ) -> Result<()> {
     match state.collection_types.get(name) {
-        Some(actual) if *actual != expected => Err(CogniGraphError::ValidationError(format!(
-            "collection `{name}` is not a {expected:?} collection"
-        ))),
+        Some(actual) if *actual != expected => Err(CogniGraphError::ValidationError(
+            type_mismatch(name, *actual, expected),
+        )),
         _ => Ok(()),
     }
+}
+
+/// The shape every stored document has, checked on every write path
+/// (create, update, replace, edge upsert, batch, bulk insert and import): a
+/// JSON object whose `_key`, when given, is a non-empty string; an edge also
+/// has string `_from` and `_to`. Update and replace check the document they
+/// would store, so a rewrite cannot take an edge's endpoints away.
+pub(super) fn check_shape(collection_type: CollectionType, doc: &Value) -> Result<()> {
+    match shape_problem(collection_type, doc) {
+        Some(problem) => Err(CogniGraphError::ValidationError(problem)),
+        None => Ok(()),
+    }
+}
+
+/// What is wrong with `doc`'s shape, for callers that word the refusal.
+pub(super) fn shape_problem(collection_type: CollectionType, doc: &Value) -> Option<String> {
+    let kind = match collection_type {
+        CollectionType::Edge => "edge",
+        CollectionType::Document => "document",
+    };
+    let Some(object) = doc.as_object() else {
+        return Some(format!("{kind} must be a JSON object"));
+    };
+    if let Some(key) = object.get("_key")
+        && !matches!(key, Value::String(key) if !key.is_empty())
+    {
+        return Some(format!("{kind} `_key` must be a non-empty string"));
+    }
+    if collection_type == CollectionType::Edge {
+        for end in ["_from", "_to"] {
+            if !object.get(end).is_some_and(Value::is_string) {
+                return Some(format!("edge missing {end}"));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn document_key(doc: &Value) -> String {
@@ -62,6 +112,7 @@ pub(super) fn edge_key(edge: &Value) -> String {
 /// strings can be opaque references, hashes, or signed/custodied payloads.
 pub(super) fn stamp_document(collection: &str, key: &str, mut doc: Value) -> Value {
     let now = cognigraph_core::timestamp::now_rfc3339();
+    super::vectors::drop_marker(&mut doc);
     if let Value::Object(obj) = &mut doc {
         obj.insert("_key".into(), json!(key));
         obj.insert("_id".into(), json!(format!("{collection}/{key}")));
@@ -72,6 +123,7 @@ pub(super) fn stamp_document(collection: &str, key: &str, mut doc: Value) -> Val
 }
 
 pub(super) fn stamp_edge(collection: &str, key: &str, mut edge: Value) -> Value {
+    super::vectors::drop_marker(&mut edge);
     if let Value::Object(obj) = &mut edge {
         obj.insert("_key".into(), json!(key));
         obj.insert("_id".into(), json!(format!("{collection}/{key}")));
@@ -140,6 +192,25 @@ pub(super) fn confidence(edge: &Value) -> f64 {
 
 /// Cosine similarity straight over the JSON array — no per-document
 /// Vec<f64> allocation on the scoring hot path.
+/// Exact cosine of two vectors of equal length; `None` when either is zero.
+pub(super) fn cosine(query: &[f64], values: &[f64]) -> Option<f64> {
+    if query.is_empty() || query.len() != values.len() {
+        return None;
+    }
+    let mut dot = 0.0;
+    let mut doc_norm = 0.0;
+    for (q, v) in query.iter().zip(values) {
+        dot += q * v;
+        doc_norm += v * v;
+    }
+    let query_norm = query.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let doc_norm = doc_norm.sqrt();
+    if query_norm == 0.0 || doc_norm == 0.0 {
+        return None;
+    }
+    Some(dot / (query_norm * doc_norm))
+}
+
 pub(super) fn cosine_from_values(query: &[f64], values: &[Value]) -> Option<f64> {
     if query.is_empty() || query.len() != values.len() {
         return None;

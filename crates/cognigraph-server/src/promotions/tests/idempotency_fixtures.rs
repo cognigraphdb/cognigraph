@@ -150,8 +150,8 @@ pub(super) fn review_request(
 
 pub(super) fn verifier_subject() -> ArtifactSubject {
     ArtifactSubject::Verifier {
-        verifier_name: "cg112-verifier".into(),
+        verifier_name: "idempotency-verifier".into(),
         verifier_version: "1".into(),
-        semantics_identity_digest: digest("cg112-verifier"),
+        semantics_identity_digest: digest("idempotency-verifier"),
     }
 }

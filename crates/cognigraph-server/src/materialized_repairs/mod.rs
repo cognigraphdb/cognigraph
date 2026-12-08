@@ -7,6 +7,7 @@
 //! Promoter signature is required before those rows replace one served space.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cognigraph_auth::Role;
 use cognigraph_construct::{
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::artifact_cas::LocalArtifactCas;
 use crate::artifact_consumption::{
-    CORPUS_ENTRYPOINT, PreparedChunkCorpusArtifact, VerifiedGraphFact,
+    CORPUS_ENTRYPOINT, PreparedChunkCorpusArtifact, VerifiedGraphFact, cpu_stage,
 };
 use crate::governance::{
     GOVERNANCE_KEY_REVOCATIONS_COLLECTION, GOVERNANCE_KEYS_COLLECTION, GovernanceActor,
@@ -34,8 +35,8 @@ use crate::promotions::{
     DECISIONS_COLLECTION, DIGEST_ALGORITHM, EVIDENCE_COLLECTION, EvidenceRunRole,
     MAX_RECONCILE_DECISIONS, PromotionAction, PromotionDecision, PromotionEvidence, PromotionHead,
     PromotionManager, PromotionTarget, canonical_digest, canonical_json_bytes, digest_bytes,
-    new_record_id, now_millis, record_digest, same_stored_record, scoped_key,
-    validate_idempotency_key, validate_reason,
+    new_record_id, record_digest, same_stored_record, scoped_key, validate_idempotency_key,
+    validate_reason,
 };
 use crate::semantic_repairs::{
     ResolvedSemanticRepairAuthority, SEMANTIC_REPAIR_REVIEWS_COLLECTION,
@@ -92,6 +93,8 @@ pub use impact::*;
 
 mod generation_contracts;
 pub use generation_contracts::*;
+#[cfg(test)]
+pub(crate) use generation_queries::GenerationSummary;
 
 mod deployment_contracts;
 pub use deployment_contracts::*;
@@ -111,11 +114,15 @@ mod authority_pinning;
 
 mod generation_build;
 
+mod generation_record;
+use generation_record::*;
+
 mod generation_queries;
 
 mod generation_capacity;
 
 mod generation_validation;
+use generation_validation::validate_generation_against;
 
 mod generation_size;
 use generation_size::*;

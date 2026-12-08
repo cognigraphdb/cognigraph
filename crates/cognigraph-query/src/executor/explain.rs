@@ -3,11 +3,15 @@
 //! variables — both executors return the identical document, so the
 //! dual-engine corpus can pin EXPLAIN output like any other query.
 
+use std::collections::HashMap;
+
+use cognigraph_core::{GraphBackend, PredicateOp};
 use serde_json::{Value, json};
 
 use crate::ast::MutationClause;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
+use super::ExecutionError;
 use super::materialize::{
     PushValue, ScanPushdown, analyze_scan, is_correlated_start, is_synthetic_var,
     traversal_min_confidence, vector_threshold,
@@ -151,7 +155,8 @@ fn describe_source(
             "collection": collection,
             "var": var,
             "depth": depth,
-            "limit_pushdown": plan.limit.as_ref().map(super::limit::render_pushdown),
+            "limit_pushdown": super::vector_top_k::render_limit_pushdown(plan, for_index, var),
+            "top_k": super::vector_top_k::render_top_k(plan, for_index, var),
             "threshold_pushdown": vector_threshold(plan, var).map(|v| push_value_string(&v)),
         }),
         PlanSource::Traversal {
@@ -283,6 +288,88 @@ fn source_descriptions(plan: &LogicalPlan, depth: usize, out: &mut Vec<Value>) {
             _ => {}
         }
     }
+}
+
+/// Each For source in report order (`source_descriptions`), with the
+/// collection and pushdown of a collection scan.
+fn scan_sites(plan: &LogicalPlan, out: &mut Vec<Option<(String, ScanPushdown)>>) {
+    for (index, op) in plan.body.iter().enumerate() {
+        match op {
+            PlanOp::For { var, source } => out.push(match source {
+                PlanSource::CollectionScan { collection } => {
+                    Some((collection.clone(), analyze_scan(plan, index, var)))
+                }
+                _ => None,
+            }),
+            PlanOp::LetSubquery { plan: subplan, .. } => scan_sites(subplan, out),
+            _ => {}
+        }
+    }
+}
+
+/// Backend EXPLAIN and EXPLAIN ANALYZE: add `lookup` to every collection
+/// scan whose pushed equality the backend reads from an index, asking the
+/// backend the same question in the same predicate order it answers when
+/// it lists the documents. `bind_vars` is `None` under plain EXPLAIN,
+/// which never reads them; the backend then answers by path alone.
+pub(super) async fn annotate_lookups(
+    plan: &LogicalPlan,
+    backend: &dyn GraphBackend,
+    bind_vars: Option<&HashMap<String, Value>>,
+    report: &mut [Value],
+) -> Result<(), ExecutionError> {
+    let mut sites = Vec::new();
+    scan_sites(plan, &mut sites);
+    let Some(sources) = report
+        .first_mut()
+        .and_then(|report| report.get_mut("sources"))
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(());
+    };
+    for (source, site) in sources.iter_mut().zip(sites) {
+        let Some((collection, pushdown)) = site else {
+            continue;
+        };
+        for predicate in &pushdown.predicates {
+            // An `==`, or an `IN` list on `_key`, which the primary key
+            // answers one listed key at a time.
+            let key_list = predicate.op == PredicateOp::In && predicate.path == ["_key"];
+            if predicate.op != PredicateOp::Eq && !key_list {
+                continue;
+            }
+            let value = match &predicate.value {
+                PushValue::Literal(value) => Some(value),
+                PushValue::Bind(name) => match bind_vars {
+                    Some(binds) => match binds.get(name) {
+                        Some(value) => Some(value),
+                        None => continue,
+                    },
+                    None => None,
+                },
+            };
+            let value = if key_list {
+                if value.is_some_and(|list| !list.is_array()) {
+                    continue;
+                }
+                None
+            } else {
+                value
+            };
+            let index = backend
+                .equality_index(&collection, &predicate.path, value)
+                .await
+                .map_err(super::backend_execution_error)?;
+            if let (Some(index), Some(object)) = (index, source.as_object_mut()) {
+                object.insert(
+                    "lookup".into(),
+                    json!({ "index": index, "field": predicate.path.join(".") }),
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The EXPLAIN ANALYZE report: static plan description merged with the

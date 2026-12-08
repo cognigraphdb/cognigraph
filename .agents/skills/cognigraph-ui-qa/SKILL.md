@@ -56,7 +56,7 @@ are relative to the code repository unless a different working directory is stat
    explicit external capture directory. Write the reviewed summary into the
    ticket or change record under `docs/private/`, with path and hash references
    where needed; nothing from a run goes into the public tree.
-   Register verified defects with `python3 scripts/issue.py new` and link the
+   Register verified defects with `bun scripts/issue.ts new` and link the
    report from the ticket. Mark only executed acceptance criteria complete.
    Identify and remove disposable records created for the run where supported.
 

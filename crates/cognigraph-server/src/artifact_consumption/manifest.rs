@@ -5,7 +5,7 @@ use super::*;
 pub(super) async fn consume_manifest(
     cas: &LocalArtifactCas,
     budget: &mut ArtifactEvaluationBudget,
-    verified_blobs: &mut HashMap<(String, u64), Option<Vec<u8>>>,
+    verified_blobs: &mut HashMap<(String, u64), Option<SharedBytes>>,
     record: &ArtifactAttestationRecord,
     slot: &ArtifactConsumptionSlotPlan,
     purpose: ArtifactConsumptionPurpose,
@@ -37,7 +37,7 @@ pub(super) async fn consume_manifest(
             let verified = cas
                 .verify_blob(budget, &entry.blob_digest, entry.byte_length, retain)
                 .await?;
-            let bytes = verified.retained_bytes;
+            let bytes = verified.retained_bytes.map(Arc::new);
             verified_blobs.insert(cache_key, bytes.clone());
             bytes
         } else {
@@ -66,7 +66,8 @@ pub(super) async fn consume_manifest(
             manifest_digest: record.manifest_digest.clone(),
             entry_count: record.manifest.entry_count,
             total_bytes: record.manifest.total_bytes,
-            verified_blob_set_digest: canonical_digest(&record.manifest.entries)?,
+            // Filled by the manifests stage, off the async workers.
+            verified_blob_set_digest: String::new(),
             semantic_digest: record.manifest_digest.clone(),
         },
         retained_bytes,

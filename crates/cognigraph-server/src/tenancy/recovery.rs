@@ -1,0 +1,277 @@
+//! Durable-work recovery per tenant without opening every tenant store at
+//! startup.
+//!
+//! A tenant is marked in the control store before a durable job is written
+//! for it (`mark_pending_work`), so after a crash the marker can be stale but
+//! never missing. Startup recovers the marked tenants (their queued work must
+//! resume without waiting for a request) and defers every other tenant to
+//! its first admission, which runs the same recovery before the request.
+//! When the markers are not known to be complete (a control store written
+//! by an older version) startup recovers every tenant once, as before, and
+//! then declares them complete.
+//!
+//! A tenant whose jobs or promotion records cannot be recovered is fenced,
+//! not fatal: its durable jobs are refused and its promotion mutations
+//! latched, health names it, its other requests are served, and so are the
+//! other tenants. `retry_failed_recovery` (the Admin recover routes) runs the
+//! recovery again and lifts the fences when it succeeds.
+
+use crate::panic_boundary::Recover;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use super::*;
+use crate::state::AppState;
+
+/// Tenants whose recovery startup deferred, with the incarnation it saw.
+#[derive(Default)]
+pub struct RecoveryLedger {
+    deferred: Mutex<HashMap<String, String>>,
+    /// Tenants whose recovery failed, with the error, until a retry succeeds.
+    failed: Mutex<HashMap<String, String>>,
+}
+
+impl RecoveryLedger {
+    fn defer(&self, tenant: &str, incarnation: &str) {
+        self.deferred
+            .lock()
+            .recover()
+            .insert(tenant.to_string(), incarnation.to_string());
+    }
+
+    /// The tenant was recovered by other means (activation after suspension).
+    pub fn forget(&self, tenant: &str) {
+        self.deferred.lock().recover().remove(tenant);
+    }
+
+    fn deferred_incarnation(&self, tenant: &str) -> Option<String> {
+        self.deferred.lock().recover().get(tenant).cloned()
+    }
+
+    /// Tenants still waiting for their first admission.
+    pub fn deferred(&self) -> Vec<String> {
+        self.deferred.lock().recover().keys().cloned().collect()
+    }
+
+    /// Tenants whose recovery failed, fenced until it succeeds, sorted.
+    pub fn failed(&self) -> Vec<String> {
+        let mut tenants: Vec<String> = self.failed.lock().recover().keys().cloned().collect();
+        tenants.sort();
+        tenants
+    }
+}
+
+/// Markers are only kept where tenant stores are separate from the control
+/// store; a single store is always opened and recovered at startup.
+fn keeps_markers(state: &AppState) -> Option<&cognigraph_auth::AuthProvider> {
+    state.tenant_registry.as_ref()?;
+    state.auth.as_deref()
+}
+
+/// Mark `tenant` as holding recoverable work before its job is written.
+pub async fn mark_pending_work(state: &AppState, tenant: &str) -> Result<()> {
+    match keeps_markers(state) {
+        Some(auth) => auth.mark_pending_work(tenant).await,
+        None => Ok(()),
+    }
+}
+
+/// Recover one tenant's durable jobs and promotion heads now, fence what
+/// fails, and bring its marker in line with what is left. Returns the
+/// recovered job count, or the tenant's first recovery error once it is
+/// fenced; only a control-store failure is not fenced.
+async fn recover_tenant(
+    state: &AppState,
+    tenant: &str,
+    incarnation: &str,
+) -> Result<std::result::Result<usize, CogniGraphError>> {
+    let jobs = state
+        .jobs
+        .recover_tenant(state.clone(), tenant.to_string(), incarnation.to_string())
+        .await
+        .map_err(|error| tenant_failure("durable job", tenant, error));
+    match &jobs {
+        Ok(count) if *count > 0 => tracing::info!(tenant, count, "recovered durable jobs"),
+        Ok(_) => {}
+        Err(error) => state.jobs.fence_unrecovered(tenant, error),
+    }
+    // Promotion recovery runs whatever the jobs did: its fence is separate.
+    let promotions = CURRENT_TENANT
+        .scope(
+            tenant.to_string(),
+            state.promotions.recover_tenant(tenant, incarnation),
+        )
+        .await
+        .map_err(|error| {
+            // Most failures latch already; a failed read before validation
+            // does not, so the latch is set here for every one.
+            state.promotions.record_integrity_error(tenant, &error);
+            tenant_failure("promotion", tenant, error)
+        });
+    if let Ok(repaired) = &promotions
+        && *repaired > 0
+    {
+        tracing::info!(tenant, count = repaired, "repaired derived promotion heads");
+    }
+    if let Some(auth) = keeps_markers(state) {
+        // Work that could not be recovered stays marked for the next start.
+        match &jobs {
+            Ok(0) => auth.clear_pending_work(tenant).await?,
+            _ => auth.mark_pending_work(tenant).await?,
+        }
+    }
+    let outcome = match (jobs, promotions) {
+        (Ok(count), Ok(_)) => {
+            state.tenant_recovery.failed.lock().recover().remove(tenant);
+            Ok(count)
+        }
+        (Err(error), _) | (Ok(_), Err(error)) => {
+            tracing::error!(
+                tenant,
+                error = %error,
+                "tenant recovery failed; the tenant is fenced until POST /api/admin/promotions/recover or POST /api/admin/jobs/recover succeeds"
+            );
+            state
+                .tenant_recovery
+                .failed
+                .lock()
+                .recover()
+                .insert(tenant.to_string(), error.to_string());
+            Err(error)
+        }
+    };
+    Ok(outcome)
+}
+
+/// One part of a tenant's recovery failed, naming the tenant. A stored record
+/// that does not parse is unreadable (503), an unavailable store stays
+/// unavailable, and anything else is a backend error.
+fn tenant_failure(part: &str, tenant: &str, error: CogniGraphError) -> CogniGraphError {
+    let message = format!("{part} recovery failed for tenant `{tenant}`: {error}");
+    match error {
+        CogniGraphError::SerializationError(_) | CogniGraphError::UnreadableRecord(_) => {
+            CogniGraphError::UnreadableRecord(message)
+        }
+        CogniGraphError::ConnectionError(_) => CogniGraphError::ConnectionError(message),
+        _ => CogniGraphError::BackendError(message),
+    }
+}
+
+async fn startup_targets(state: &AppState) -> Result<Vec<(String, String, bool)>> {
+    let mut targets = Vec::new();
+    let Some(auth) = &state.auth else {
+        targets.push((
+            DEFAULT_TENANT.to_string(),
+            DEFAULT_TENANT.to_string(),
+            false,
+        ));
+        return Ok(targets);
+    };
+    let mut saw_default = false;
+    for tenant in auth.list_tenants().await? {
+        if tenant.name == DEFAULT_TENANT {
+            saw_default = true;
+        }
+        let paused = tenant.status == cognigraph_auth::TenantStatus::Suspended;
+        let incarnation = if tenant.name == DEFAULT_TENANT {
+            DEFAULT_TENANT.to_string()
+        } else if tenant.incarnation.is_empty() {
+            format!("legacy:{}", tenant.created_at)
+        } else {
+            tenant.incarnation
+        };
+        targets.push((tenant.name, incarnation, paused));
+    }
+    if !saw_default {
+        targets.push((
+            DEFAULT_TENANT.to_string(),
+            DEFAULT_TENANT.to_string(),
+            false,
+        ));
+    }
+    Ok(targets)
+}
+
+/// Startup recovery. Suspended tenants are fenced whether or not they are
+/// recovered now. Returns the tenants recovered now with their job counts,
+/// in the order recovered.
+pub async fn recover_at_startup(state: &AppState) -> Result<Vec<(String, usize)>> {
+    let marked = match keeps_markers(state) {
+        Some(auth) => auth.pending_work().await?,
+        None => None,
+    };
+    let mut recovered = Vec::new();
+    for (tenant, incarnation, paused) in startup_targets(state).await? {
+        if paused {
+            // Suspended work still consumes global admission capacity. Fence
+            // it before rebuilding the authoritative active set so a later
+            // activation cannot create an admission window.
+            state.jobs.pause_tenant(&tenant).await;
+        }
+        let now = marked
+            .as_ref()
+            .is_none_or(|marked| marked.contains(&tenant));
+        if now {
+            // A tenant that fails is fenced and left out of the result.
+            if let Ok(count) = recover_tenant(state, &tenant, &incarnation).await? {
+                recovered.push((tenant, count));
+            }
+        } else {
+            state.tenant_recovery.defer(&tenant, &incarnation);
+        }
+    }
+    if marked.is_none()
+        && let Some(auth) = keeps_markers(state)
+    {
+        auth.pending_work_complete().await?;
+    }
+    Ok(recovered)
+}
+
+/// Run a deferred tenant's recovery before its first admitted request. The
+/// caller holds the tenant lifecycle lock, so one admission recovers it.
+pub async fn ensure_recovered(state: &AppState, tenant: &str, incarnation: &str) -> Result<()> {
+    let Some(deferred) = state.tenant_recovery.deferred_incarnation(tenant) else {
+        return Ok(());
+    };
+    if deferred != incarnation {
+        // Deleted and recreated since startup: the old incarnation's records
+        // were retired with its store; the new one starts empty.
+        state.tenant_recovery.forget(tenant);
+        return Ok(());
+    }
+    // A failed recovery fences the tenant; the request is still served.
+    let _ = recover_tenant(state, tenant, incarnation).await?;
+    state.tenant_recovery.forget(tenant);
+    Ok(())
+}
+
+/// Run again the recovery of a tenant fenced by a failed one, and lift the
+/// fences when it succeeds.
+/// Does nothing for a tenant that is not fenced.
+pub async fn retry_failed_recovery(
+    state: &AppState,
+    tenant: &str,
+    incarnation: &str,
+) -> Result<()> {
+    if !state
+        .tenant_recovery
+        .failed
+        .lock()
+        .recover()
+        .contains_key(tenant)
+    {
+        return Ok(());
+    }
+    recover_tenant(state, tenant, incarnation)
+        .await?
+        .map(|_| ())
+}
+
+#[cfg(test)]
+#[path = "recovery_poison_tests.rs"]
+mod poison_tests;
+
+#[cfg(test)]
+#[path = "recovery_isolation_tests.rs"]
+mod isolation_tests;

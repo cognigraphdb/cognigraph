@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 
 use crate::error::AppError;
 use crate::jobs::{
-    ArchiveFilter, JobActor, JobKind, JobManager, JobStatus, MAX_JOB_INPUT_BYTES,
-    MAX_JOB_LIST_OFFSET, RetryMode,
+    ArchiveFilter, JobActor, JobKind, JobManager, JobStatus, MAX_JOB_INPUT_BYTES, RetryMode,
 };
 use crate::state::AppState;
 use crate::tenancy::current_tenant;
@@ -85,6 +84,7 @@ struct ListQuery {
     cursor: Option<String>,
     #[serde(default)]
     archived: ArchiveFilter,
+    /// Retired; present only to refuse it rather than ignore it.
     offset: Option<usize>,
 }
 
@@ -100,47 +100,10 @@ async fn list(
             "job list limit must be between 1 and 200".into(),
         )));
     }
-    if query.cursor.is_some() && query.offset.is_some() {
-        return Err(AppError(CogniGraphError::ValidationError(
-            "job list cursor and offset are mutually exclusive".into(),
-        )));
-    }
-    let offset = query.offset.unwrap_or(0);
-    if offset > MAX_JOB_LIST_OFFSET {
-        return Err(AppError(CogniGraphError::ValidationError(format!(
-            "job list offset must be between 0 and {MAX_JOB_LIST_OFFSET}"
-        ))));
-    }
     if query.offset.is_some() {
-        if query.archived != ArchiveFilter::Exclude {
-            return Err(AppError(CogniGraphError::ValidationError(
-                "deprecated offset pagination cannot include archived jobs; use cursor pagination"
-                    .into(),
-            )));
-        }
-        let (jobs, total) = state
-            .jobs
-            .list(
-                &tenant,
-                &incarnation,
-                query.kind,
-                query.status,
-                limit,
-                offset,
-            )
-            .await?;
-        let jobs = jobs
-            .into_iter()
-            .map(|job| job.public_value())
-            .collect::<Vec<_>>();
-        return Ok(Json(json!({
-            "pagination": "offset",
-            "count": jobs.len(),
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-            "jobs": jobs,
-        })));
+        return Err(AppError(CogniGraphError::ValidationError(
+            "job list `offset` pagination was removed; omit it and follow `next_cursor`".into(),
+        )));
     }
     let page = state
         .jobs
@@ -287,6 +250,10 @@ fn authorize_manage(job: &crate::jobs::JobRecord, user: Option<&User>) -> Result
 }
 
 #[cfg(test)]
+#[path = "jobs_list_tests.rs"]
+mod list_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use axum::response::IntoResponse;
@@ -383,7 +350,7 @@ mod tests {
         let hidden = crate::tenancy::CURRENT_TENANT
             .scope(
                 "other".into(),
-                status(State(state.clone()), Path(submission.job.id)),
+                status(State(state.clone()), Path(submission.job.header.id)),
             )
             .await
             .unwrap_err()

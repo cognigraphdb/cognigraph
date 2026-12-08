@@ -29,23 +29,65 @@ impl PromotionManager {
         Ok(rows)
     }
 
+    /// The projection's entities as rows, with the stored entity of each key
+    /// that has one, read in one keyed lookup rather than one read per entity.
+    async fn projected_entities(
+        &self,
+        projection: &MaterializedProjection,
+    ) -> Result<Vec<(Value, Option<Value>)>, CogniGraphError> {
+        let rows = projection
+            .entities
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys = rows
+            .iter()
+            .map(|row| row_key(row).map(str::to_string))
+            .collect::<Result<Vec<_>, _>>()?;
+        let lookup = [FieldPredicate {
+            path: vec!["_key".into()],
+            op: PredicateOp::In,
+            value: json!(keys),
+        }];
+        let stored = match self
+            .backend
+            .list_documents_filtered("entities", &lookup, None, None, None)
+            .await
+        {
+            Ok(found) => found
+                .into_iter()
+                .filter_map(|value| {
+                    let key = value.get("_key").and_then(Value::as_str)?.to_string();
+                    Some((key, value))
+                })
+                .collect::<BTreeMap<_, _>>(),
+            Err(CogniGraphError::CollectionNotFound(_)) => BTreeMap::new(),
+            Err(error) => return Err(error),
+        };
+        Ok(rows
+            .into_iter()
+            .zip(keys)
+            .map(|(row, key)| {
+                let existing = stored.get(&key).cloned();
+                (row, existing)
+            })
+            .collect())
+    }
+
     pub(super) async fn active_target_matches_projection(
         &self,
         space_type: &str,
         projection: &MaterializedProjection,
     ) -> Result<bool, CogniGraphError> {
-        for entity in &projection.entities {
-            let expected = serde_json::to_value(entity)?;
+        for (expected, existing) in self.projected_entities(projection).await? {
             let key = row_key(&expected)?;
-            let Some(existing) = self.backend.get_document("entities", key).await? else {
+            let Some(existing) = existing else {
                 return Ok(false);
             };
-            if existing.get("_key").and_then(Value::as_str) != Some(key)
-                || existing.get("name").and_then(Value::as_str)
-                    != expected.get("name").and_then(Value::as_str)
-                || existing.get("entity_type").and_then(Value::as_str)
-                    != expected.get("entity_type").and_then(Value::as_str)
-            {
+            if !same_entity_identity(&existing, &expected, key) {
                 return Err(conflict(format!(
                     "M26 shared entity `{key}` has a conflicting canonical identity"
                 )));
@@ -94,17 +136,10 @@ impl PromotionManager {
             ));
         }
         let mut ops = Vec::new();
-        for entity in &projection.entities {
-            let value = serde_json::to_value(entity)?;
+        for (value, existing) in self.projected_entities(projection).await? {
             let key = row_key(&value)?;
-            match self.backend.get_document("entities", key).await? {
-                Some(existing)
-                    if existing.get("_key").and_then(Value::as_str) != Some(key)
-                        || existing.get("name").and_then(Value::as_str)
-                            != value.get("name").and_then(Value::as_str)
-                        || existing.get("entity_type").and_then(Value::as_str)
-                            != value.get("entity_type").and_then(Value::as_str) =>
-                {
+            match existing {
+                Some(existing) if !same_entity_identity(&existing, &value, key) => {
                     return Err(conflict(format!(
                         "M26 shared entity `{key}` has a conflicting canonical identity"
                     )));
@@ -218,3 +253,16 @@ impl PromotionManager {
         Ok(rows)
     }
 }
+
+/// A stored shared entity names the same entity as the projection's row.
+fn same_entity_identity(existing: &Value, expected: &Value, key: &str) -> bool {
+    existing.get("_key").and_then(Value::as_str) == Some(key)
+        && existing.get("name").and_then(Value::as_str)
+            == expected.get("name").and_then(Value::as_str)
+        && existing.get("entity_type").and_then(Value::as_str)
+            == expected.get("entity_type").and_then(Value::as_str)
+}
+
+#[cfg(test)]
+#[path = "target_projection_tests.rs"]
+mod tests;

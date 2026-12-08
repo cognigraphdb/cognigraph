@@ -1,8 +1,6 @@
-//! Evidence grounding: negation-aware trigger matching ported faithfully
-//! from the research (`_affirms_phrase` in entity_intelligence.py — the
-//! Case Bravo lesson: a trigger inside a negated clause must not ground).
+//! Evidence grounding: negation-aware trigger matching (the Case Bravo
+//! lesson: a trigger inside a negated clause must not ground).
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::types::{
@@ -10,12 +8,39 @@ use crate::types::{
     TriggerProvenance,
 };
 
+/// Which clause boundaries limit a negation cue. Governed derivation plans
+/// name it by deriver version, so each revision's behaviour is frozen once
+/// released; live construction uses the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GroundingRevision {
+    /// Deriver version 1: a negation cue reaches until the next `.`, `;`,
+    /// `!`, `?`, `,` or `:`, across any line breaks.
+    V1,
+    /// Deriver version 2: a blank line (two line breaks with only whitespace
+    /// between them) also ends the clause, so a negated heading does not
+    /// suppress the next paragraph. A single line break does not: hard-wrapped
+    /// prose keeps its negation on the next line.
+    V2,
+    /// Deriver version 3: version 2, and a contraction written with a
+    /// typographic apostrophe (U+2019 or U+02BC) is a cue like `n't`,
+    /// `neither` is a cue, and `non` negates the word it prefixes
+    /// (`non-exclusive`, `nonexclusive`) without negating the rest of the
+    /// clause.
+    V3,
+    /// Deriver version 4: version 3, and an entity surface counts in the
+    /// sentence gate, or as a template placeholder at the edge of its match,
+    /// only at Unicode word boundaries: `AC` does not match inside
+    /// `accountant`, nor `Acme` inside `Megacme`.
+    #[default]
+    V4,
+}
+
 /// True if `phrase` appears in `text` at least once without a preceding
 /// negation cue in the same clause. Casefold substring match; the lookback
 /// is bounded to the occurrence's own clause, so an earlier negated clause
 /// does not suppress a later affirmative one.
 pub fn affirms_phrase(text: &str, phrase: &str) -> bool {
-    affirms_phrase_cf(&text.to_lowercase(), &phrase.to_lowercase())
+    PreparedText::new(text).affirms(phrase)
 }
 
 pub(crate) fn sentence_bounds(text: &str, offset: usize) -> (usize, usize) {
@@ -36,7 +61,10 @@ pub(crate) fn sentence_bounds(text: &str, offset: usize) -> (usize, usize) {
 /// Apply accepted neurons to a space type: alias neurons append aliases,
 /// relation-hint neurons append trigger phrases to matching rules (or add
 /// the rule when the ontology has none for that triple). Additive and
-/// order-independent, exactly like the research implementation.
+/// order-independent: neurons are applied in id order, so when two accepted
+/// hints add the same trigger the one with the lower id is credited, however
+/// the list is ordered. A hint is credited only with triggers it adds; one
+/// the rule already had keeps its author.
 pub fn effective_config(space: &SpaceType, neurons: &[Neuron]) -> SpaceType {
     let mut config = space.clone();
     let mut entity_by_name = HashMap::new();
@@ -63,7 +91,9 @@ pub fn effective_config(space: &SpaceType, neurons: &[Neuron]) -> SpaceType {
         .iter()
         .map(|rule| rule.when_any.iter().cloned().collect::<HashSet<_>>())
         .collect::<Vec<_>>();
-    for neuron in neurons {
+    let mut ordered: Vec<&Neuron> = neurons.iter().collect();
+    ordered.sort_by(|left, right| left.id.cmp(&right.id));
+    for neuron in ordered {
         if neuron.status != NeuronStatus::Accepted {
             continue;
         }
@@ -96,15 +126,15 @@ pub fn effective_config(space: &SpaceType, neurons: &[Neuron]) -> SpaceType {
                     Some(index) => {
                         let rule = &mut config.relation_rules[index];
                         for trigger in &neuron.triggers {
+                            // Only a trigger this hint adds is credited to
+                            // it. One the rule already has stays with whoever
+                            // added it: the author (no entry) or an earlier
+                            // hint.
                             if rule_triggers[index].insert(trigger.clone()) {
                                 rule.when_any.push(trigger.clone());
+                                rule.trigger_provenance
+                                    .insert(trigger.clone(), provenance.clone());
                             }
-                            // Stamp even if the trigger already existed: an
-                            // authored trigger a neuron also proposed is still
-                            // authored, so do not overwrite an existing entry.
-                            rule.trigger_provenance
-                                .entry(trigger.clone())
-                                .or_insert_with(|| provenance.clone());
                         }
                     }
                     None => {
@@ -166,15 +196,7 @@ pub fn effective_vetoes(neurons: &[Neuron]) -> Vec<VetoRule> {
 
 /// Entities (canonical names) mentioned in a chunk, via name or alias.
 pub fn mentions<'a>(text: &str, entities: &'a [EntityDef]) -> Vec<&'a EntityDef> {
-    let text_cf = text.to_lowercase();
-    entities
-        .iter()
-        .filter(|entity| {
-            std::iter::once(&entity.name)
-                .chain(entity.aliases.iter())
-                .any(|surface| text_cf.contains(&surface.to_lowercase()))
-        })
-        .collect()
+    MentionMatcher::new(entities).mentioned(&PreparedText::new(text))
 }
 
 /// A grounded fact with its licensing evidence.
@@ -210,132 +232,111 @@ pub fn ground_chunk(
     config: &SpaceType,
     vetoes: &[VetoRule],
 ) -> Vec<GroundedFact> {
-    let text_cf = text.to_lowercase();
-    let negated_at = clause_negation_index(&text_cf);
-    let entity_surfaces = indexed_entity_surfaces(config);
-    let mut vetoes_by_triple = HashMap::<(&str, &str, &str), Vec<&VetoRule>>::new();
-    for veto in vetoes {
-        vetoes_by_triple
-            .entry((
-                veto.source.as_str(),
-                veto.relation.as_str(),
-                veto.target.as_str(),
-            ))
-            .or_default()
-            .push(veto);
+    ground_chunk_with_revision(GroundingRevision::default(), chunk_id, text, config, vetoes)
+}
+
+/// [`ground_chunk`] under a named [`GroundingRevision`], for callers that
+/// must reproduce a pinned derivation.
+pub fn ground_chunk_with_revision(
+    revision: GroundingRevision,
+    chunk_id: &str,
+    text: &str,
+    config: &SpaceType,
+    vetoes: &[VetoRule],
+) -> Vec<GroundedFact> {
+    GroundingPlan::new(revision, config, vetoes).ground(chunk_id, &PreparedText::new(text))
+}
+
+/// The offset in `text` of a byte offset in its folded form (an offset
+/// inside one character's expansion resolves to that character's start).
+pub(crate) fn original_offset(text: &str, cf_offset: usize) -> usize {
+    map_cf_offset(text, cf_offset)
+}
+
+/// A chunk's text folded to lower case for matching.
+pub(crate) fn fold_text(text: &str) -> String {
+    #[cfg(test)]
+    cost::TEXT_FOLDS.with(|n| n.set(n.get() + 1));
+    text.to_lowercase()
+}
+
+/// An entity name or alias folded to lower case for matching.
+pub(crate) fn fold_surface(surface: &str) -> String {
+    #[cfg(test)]
+    cost::SURFACE_FOLDS.with(|n| n.set(n.get() + 1));
+    surface.to_lowercase()
+}
+
+/// Per-thread counts of the folding and indexing work grounding does.
+#[cfg(test)]
+pub(crate) mod cost {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(crate) static TEXT_FOLDS: Cell<usize> = const { Cell::new(0) };
+        pub(crate) static SURFACE_FOLDS: Cell<usize> = const { Cell::new(0) };
+        pub(crate) static NEGATION_INDEXES: Cell<usize> = const { Cell::new(0) };
     }
-    let sentence_ranges = if config
-        .relation_rules
-        .iter()
-        .any(|rule| !rule.require_in_sentence.is_empty())
-    {
-        sentence_ranges_cf(&text_cf)
-    } else {
-        Vec::new()
-    };
-    config
-        .relation_rules
-        .iter()
-        .filter_map(|rule| {
-            let vetoed = vetoes_by_triple
-                .get(&(
-                    rule.source.as_str(),
-                    rule.relation.as_str(),
-                    rule.target.as_str(),
-                ))
-                .into_iter()
-                .flatten()
-                .any(|veto| {
-                    veto.when_any.iter().any(|phrase| {
-                        !phrase.trim().is_empty() && text_cf.contains(&phrase.to_lowercase())
-                    })
-                });
-            if vetoed {
-                return None;
-            }
-            // D1: sentence-scoped endpoint gate, checked per occurrence.
-            let required: Vec<&[String]> = rule
-                .require_in_sentence
-                .iter()
-                .map(|endpoint| match endpoint {
-                    EndpointRef::Source => entity_surfaces
-                        .get(rule.source.as_str())
-                        .map_or(&[][..], |surfaces| surfaces.casefolded.as_slice()),
-                    EndpointRef::Target => entity_surfaces
-                        .get(rule.target.as_str())
-                        .map_or(&[][..], |surfaces| surfaces.casefolded.as_slice()),
-                })
-                .collect();
-            let sentence_gate_cache = RefCell::new(HashMap::new());
-            let passes_gate = |cf_start: usize| {
-                sentence_gate_accepts(
-                    &text_cf,
-                    &required,
-                    &sentence_ranges,
-                    &sentence_gate_cache,
-                    cf_start,
-                )
-            };
-            // D2: triggers may be templates; every expansion is a
-            // candidate, in authored order. Plain triggers skip the
-            // expansion machinery entirely (bench-guarded hot path).
-            // `authored` is the phrase AS WRITTEN in the rule; `trigger` is what
-            // actually matched (an expansion, for a template). Attribution is
-            // keyed by the authored phrase — the expanded string is not in the
-            // rule and would never be found in the provenance map.
-            let (trigger, cf_span, authored) = rule.when_any.iter().find_map(|phrase| {
-                if phrase.contains("{source}") || phrase.contains("{target}") {
-                    find_expanded_trigger(
-                        phrase,
-                        rule,
-                        &entity_surfaces,
-                        &text_cf,
-                        &negated_at,
-                        &passes_gate,
-                    )
-                    .map(|(trigger, span)| (trigger, span, phrase.clone()))
-                } else {
-                    let phrase_cf = phrase.to_lowercase();
-                    affirming_offset_where_indexed(&text_cf, &phrase_cf, &negated_at, passes_gate)
-                        .map(|offset| {
-                            (
-                                phrase.clone(),
-                                (offset, offset + phrase_cf.len()),
-                                phrase.clone(),
-                            )
-                        })
-                }
-            })?;
-            let attribution = rule.trigger_provenance.get(&authored);
-            let trigger_span = (
-                map_cf_offset(text, cf_span.0),
-                map_cf_offset(text, cf_span.1),
-            );
-            Some(GroundedFact {
-                fact: Fact {
-                    source: rule.source.clone(),
-                    relation: rule.relation.clone(),
-                    target: rule.target.clone(),
-                },
-                trigger,
-                chunk_id: chunk_id.to_string(),
-                trigger_span,
-                licensed_by_neuron: attribution.map(|a| a.neuron_id.clone()),
-                reviewed_by: attribution.and_then(|a| a.reviewed_by.clone()),
-            })
-        })
-        .collect()
+
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Spent {
+        pub(crate) text_folds: usize,
+        pub(crate) surface_folds: usize,
+        pub(crate) negation_indexes: usize,
+    }
+
+    pub(crate) fn reset() {
+        for counter in [&TEXT_FOLDS, &SURFACE_FOLDS, &NEGATION_INDEXES] {
+            counter.with(|n| n.set(0));
+        }
+    }
+
+    pub(crate) fn read() -> Spent {
+        Spent {
+            text_folds: TEXT_FOLDS.with(Cell::get),
+            surface_folds: SURFACE_FOLDS.with(Cell::get),
+            negation_indexes: NEGATION_INDEXES.with(Cell::get),
+        }
+    }
 }
 
 mod negation;
+mod plan;
 mod semantics;
 mod sentences;
 mod triggers;
 use negation::*;
+pub(crate) use plan::folded_veto_phrases;
+pub use plan::{GroundingPlan, MentionMatcher, PreparedText};
 pub use semantics::{SEMANTICS_REV, relation_semantics_signals};
 use sentences::*;
+pub(crate) use triggers::contains_word_bounded;
 use triggers::*;
 
 #[cfg(test)]
 #[path = "grounding_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "grounding_revision_tests.rs"]
+mod revision_tests;
+
+#[cfg(test)]
+#[path = "grounding_cost_tests.rs"]
+mod cost_tests;
+
+#[cfg(test)]
+#[path = "grounding_plan_tests.rs"]
+mod plan_tests;
+
+#[cfg(test)]
+#[path = "grounding_negation_forms_tests.rs"]
+mod negation_forms_tests;
+
+#[cfg(test)]
+#[path = "grounding_blank_surfaces_tests.rs"]
+mod blank_surfaces_tests;
+
+#[cfg(test)]
+#[path = "grounding_word_boundaries_tests.rs"]
+mod word_boundaries_tests;

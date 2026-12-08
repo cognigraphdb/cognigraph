@@ -57,7 +57,10 @@ async fn draft_job_accumulates_across_passes_into_the_inert_stored_draft() {
     let job = wait_terminal(&state, &submission.job.id).await;
     assert_eq!(job.status, JobStatus::Succeeded, "job: {:?}", job.error);
     assert_eq!(job.progress.completed, 2);
-    let result = job.result.expect("a succeeded draft job carries a result");
+    let result = job
+        .header
+        .result
+        .expect("a succeeded draft job carries a result");
     assert_eq!(result["space_type"], json!("labels"));
     assert_eq!(result["documents"], json!(2));
     assert_eq!(result["entities"], json!(4));

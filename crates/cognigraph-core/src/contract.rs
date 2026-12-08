@@ -19,6 +19,24 @@ use crate::types::{
 mod traversal;
 pub use traversal::traversal_confidence_contract;
 
+mod edge_lookup;
+pub use edge_lookup::edge_lookup_contract;
+
+mod edge_page;
+pub use edge_page::edge_page_contract;
+mod vector_query;
+pub use vector_query::vector_query_contract;
+mod vector_range;
+pub use vector_range::vector_range_contract;
+
+mod equality_lookup;
+pub use equality_lookup::equality_lookup_contract;
+
+mod batch_upsert;
+pub use batch_upsert::batch_upsert_contract;
+mod batch_visibility;
+pub use batch_visibility::batch_visibility_contract;
+
 mod no_access;
 #[doc(hidden)]
 pub use no_access::NoAccessBackend;
@@ -832,9 +850,16 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     create_conflict_contract(backend, prefix).await;
     missing_collection_update_contract(backend, prefix).await;
     edges_and_traversal_contract(backend, prefix).await;
+    edge_lookup_contract(backend, prefix).await;
+    edge_page_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
+    vector_query_contract(backend, prefix).await;
+    vector_range_contract(backend, prefix).await;
     filtered_scan_contract(backend, prefix).await;
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;
+    equality_lookup_contract(backend, prefix).await;
+    batch_upsert_contract(backend, prefix).await;
+    batch_visibility_contract(backend, prefix).await;
 }

@@ -15,6 +15,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", post(create_user).get(list_users))
         .route("/{key}", delete(delete_user))
+        .route("/{key}/password", post(reset_password))
+        .route("/{key}/sessions", delete(revoke_sessions))
         .route("/{key}/tokens", post(create_token).get(list_tokens))
         .route("/{key}/tokens/{token_key}", delete(revoke_token))
         .route("/{key}/tokens/{token_key}/rotate", post(rotate_token))
@@ -131,6 +133,7 @@ async fn create_user(
             "users can only be created in the authenticated Admin's tenant".into(),
         )));
     }
+    cognigraph_auth::check_new_password(&req.password)?;
     let created = require_auth(&state)?
         .create_user_in(&req.username, &req.password, req.role, &actor.tenant)
         .await?;
@@ -165,6 +168,42 @@ async fn delete_user(
     require_tenant_user(auth, &actor, &key).await?;
     let deleted = auth.delete_user(&key).await?;
     Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+#[derive(Deserialize)]
+struct ResetPasswordRequest {
+    password: String,
+}
+
+/// Replace a tenant user's password. The user's sessions end; API tokens
+/// are kept. A password owned by a configuration variable is refused.
+async fn reset_password(
+    State(state): State<AppState>,
+    user: Option<Extension<User>>,
+    Path(key): Path<String>,
+    Json(req): Json<ResetPasswordRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let (actor, _lifecycle) = require_live_admin(&state, user).await?;
+    let auth = require_auth(&state)?;
+    require_tenant_user(auth, &actor, &key).await?;
+    cognigraph_auth::check_new_password(&req.password)?;
+    auth.reset_password(&key, &req.password).await?;
+    Ok(Json(
+        serde_json::json!({ "status": "changed", "sessions_revoked": true }),
+    ))
+}
+
+/// End every session issued to a tenant user so far.
+async fn revoke_sessions(
+    State(state): State<AppState>,
+    user: Option<Extension<User>>,
+    Path(key): Path<String>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let (actor, _lifecycle) = require_live_admin(&state, user).await?;
+    let auth = require_auth(&state)?;
+    require_tenant_user(auth, &actor, &key).await?;
+    auth.revoke_sessions(&key).await?;
+    Ok(Json(serde_json::json!({ "status": "revoked" })))
 }
 
 #[derive(Deserialize)]
@@ -242,6 +281,10 @@ async fn revoke_token(
     let revoked = auth.revoke_token(&token_key).await?;
     Ok(Json(serde_json::json!({ "revoked": revoked })))
 }
+
+#[cfg(test)]
+#[path = "users_bounds_tests.rs"]
+mod bounds_tests;
 
 #[cfg(test)]
 mod tests {
@@ -439,6 +482,10 @@ mod tests {
         let (state, auth) = state().await;
         let stale = auth
             .create_user_in("admin", "password", Role::Admin, "acme")
+            .await
+            .unwrap();
+        // The tenant keeps an Admin when this one is deleted.
+        auth.create_user_in("keeper", "password", Role::Admin, "acme")
             .await
             .unwrap();
         assert!(

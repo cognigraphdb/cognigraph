@@ -3,8 +3,46 @@
 use super::*;
 
 impl JobManager {
+    /// Fail the next `count` job-record writes whose new status is one of
+    /// `statuses` (`usize::MAX`: until stopped).
     #[cfg(test)]
-    pub(super) fn pause_worker_claims(&self) {
+    pub(super) fn fail_job_record_writes(&self, statuses: &[JobStatus], count: usize) {
+        *self.injected_write_faults.lock().recover() = Some((statuses.to_vec(), count));
+    }
+
+    #[cfg(test)]
+    pub(super) fn stop_failing_job_record_writes(&self) {
+        *self.injected_write_faults.lock().recover() = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_injected_write_fault(&self, status: JobStatus) -> bool {
+        let mut faults = self.injected_write_faults.lock().recover();
+        match faults.as_mut() {
+            Some((statuses, remaining)) if *remaining > 0 && statuses.contains(&status) => {
+                if *remaining != usize::MAX {
+                    *remaining -= 1;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn failure_write_attempts(&self) -> usize {
+        self.failure_write_attempts.load(Ordering::Acquire)
+    }
+
+    /// Stand in for the worker running a step of `tenant` (with worker
+    /// claims paused, nothing else sets it).
+    #[cfg(test)]
+    pub(crate) fn pretend_running(&self, tenant: Option<&str>) {
+        *self.running_tenant.lock().recover() = tenant.map(Into::into);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_worker_claims(&self) {
         self.worker_claims_paused.store(true, Ordering::Release);
     }
 
@@ -39,6 +77,37 @@ impl JobManager {
             tokio::task::yield_now().await;
         }
         panic!("job submission never reached the final admission boundary");
+    }
+
+    /// Make the next batch stop before its checkpoint, after its work has
+    /// committed, until `release_held_checkpoint`.
+    #[cfg(test)]
+    pub(super) fn hold_next_checkpoint(&self) {
+        self.checkpoint_hold.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_held_checkpoint(&self) {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.checkpoint_reached.notified(),
+        )
+        .await
+        .expect("no batch reached its checkpoint");
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_held_checkpoint(&self) {
+        self.checkpoint_release.notify_one();
+    }
+
+    /// Called by the worker before each batch checkpoint.
+    #[cfg(test)]
+    pub(super) async fn hold_at_checkpoint(&self) {
+        if self.checkpoint_hold.swap(false, Ordering::AcqRel) {
+            self.checkpoint_reached.notify_one();
+            self.checkpoint_release.notified().await;
+        }
     }
 
     #[cfg(test)]

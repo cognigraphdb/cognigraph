@@ -2,6 +2,7 @@
 //! server. Provider calls never hold this lock. Request incarnations keep a
 //! retired tenant's in-flight work separate from its replacement.
 
+use crate::panic_boundary::Recover;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -20,7 +21,7 @@ impl NeuronLifecycle {
         let tenant = current_tenant();
         let key = (tenant.clone(), request_incarnation(&tenant));
         let scope = {
-            let mut scopes = self.scopes.lock().expect("neuron lifecycle scopes lock");
+            let mut scopes = self.scopes.lock().recover();
             scopes.retain(|_, scope| scope.strong_count() > 0);
             let slot = scopes.entry(key).or_default();
             slot.upgrade().unwrap_or_else(|| {

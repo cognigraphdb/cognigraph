@@ -1,1 +1,1 @@
-RETURN (INSERT {_key: "cg28-forbidden"} INTO documents RETURN NEW)
+RETURN (INSERT {_key: "sq-forbidden"} INTO documents RETURN NEW)

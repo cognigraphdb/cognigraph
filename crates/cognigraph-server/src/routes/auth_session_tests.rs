@@ -44,6 +44,10 @@ async fn every_role_can_inspect_only_its_own_verified_identity_and_scopes() {
         read(&state, Some("invalid")).await.0,
         StatusCode::UNAUTHORIZED
     );
+    // The tenant keeps an Admin when the Admin under test is deleted.
+    auth.create_user("keeper", "synthetic-session-test", Role::Admin)
+        .await
+        .unwrap();
     for role in [
         Role::Admin,
         Role::Editor,
@@ -64,7 +68,7 @@ async fn every_role_can_inspect_only_its_own_verified_identity_and_scopes() {
             .create_user(&name, "synthetic-session-test", role)
             .await
             .unwrap();
-        let jwt = cognigraph_auth::jwt::issue(&user, "session-test-secret", 3600);
+        let jwt = cognigraph_auth::jwt::issue(&user, 0, "session-test-secret", 3600);
         let (status, body) = read(&state, Some(&jwt)).await;
         assert_eq!(status, StatusCode::OK, "{name}");
         assert_eq!(body["user"], json!(user));
@@ -108,8 +112,8 @@ async fn identity_probe_obeys_suspension_without_blocking_host_control_identity(
         .create_user("host", "synthetic-session-test", Role::HostAdmin)
         .await
         .unwrap();
-    let viewer_jwt = cognigraph_auth::jwt::issue(&viewer, "session-test-secret", 3600);
-    let host_jwt = cognigraph_auth::jwt::issue(&host, "session-test-secret", 3600);
+    let viewer_jwt = cognigraph_auth::jwt::issue(&viewer, 0, "session-test-secret", 3600);
+    let host_jwt = cognigraph_auth::jwt::issue(&host, 0, "session-test-secret", 3600);
     auth.set_tenant_status("default", TenantStatus::Suspended)
         .await
         .unwrap();

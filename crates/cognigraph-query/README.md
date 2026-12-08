@@ -10,7 +10,7 @@ runs the in-memory executor and native backend executor against the same
 expected results.
 
 The language contract is documented in
-[`docs/cgql-v1.md`](../../docs/reference/cgql.md).
+[`docs/reference/cgql.md`](../../docs/reference/cgql.md).
 
 ## Query Examples
 
