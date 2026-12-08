@@ -217,8 +217,7 @@ async fn the_refusal_names_the_current_status_and_the_allowed_source() {
         Accepted,
     )
     .await
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     let message = error.0.to_string();
     assert!(message.contains("rejected"), "{message}");
     assert!(message.contains("proposed"), "{message}");
