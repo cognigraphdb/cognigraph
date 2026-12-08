@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.21 - 2026-12-08
+
+- Dependencies: `schannel` 0.1.31, the Windows TLS crate, which is not
+  compiled into the Linux or macOS builds.
+
 ## v2.9.20 - 2026-12-08
 
 - `COGNIGRAPH_EMBEDDING_DIMENSIONS` asks the embedding model for vectors of
