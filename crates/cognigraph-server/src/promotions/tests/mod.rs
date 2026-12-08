@@ -168,6 +168,8 @@ mod derivation_lifecycle;
 
 mod consumption_lifecycle;
 
+mod custody_restore_lifecycle;
+
 mod legacy_materialization;
 
 mod raw_materialization;

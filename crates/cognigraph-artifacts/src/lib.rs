@@ -13,7 +13,8 @@ pub use cas::{
 };
 pub use recovery::{
     ARTIFACT_BACKUP_RECEIPT_DOMAIN, ARTIFACT_RECOVERY_PLAN_DOMAIN, ARTIFACT_RESTORE_RECEIPT_DOMAIN,
-    ArtifactBackupReceiptV1, ArtifactRecoveryAttestation, ArtifactRecoveryBlob,
-    ArtifactRecoveryPlanV1, ArtifactRestoreReceiptV1, DEFAULT_MAX_CUSTODY_BYTES, create_bundle,
-    restore_bundle, verify_bundle,
+    ARTIFACT_RESTORE_RECEIPT_V2_DOMAIN, ArtifactBackupReceiptV1, ArtifactRecoveryAttestation,
+    ArtifactRecoveryBlob, ArtifactRecoveryPlanV1, ArtifactRestoreReceiptV1,
+    ArtifactRestoreReceiptV2, DEFAULT_MAX_CUSTODY_BYTES, create_bundle, restore_bundle,
+    verify_bundle,
 };
