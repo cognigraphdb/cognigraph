@@ -7,12 +7,12 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dir, "../..");
 
 /** The commands `task <name>` runs, in order, as `[task, command]` pairs. */
-function planned(name: string): [string, string][] {
+function planned(name: string, env: Record<string, string | undefined> = {}): [string, string][] {
   // Task colours its output when CI is set, which would hide every line from the
   // pattern below; NO_COLOR keeps the plain form on every runner.
   const result = Bun.spawnSync(["task", "--dry", name], {
     cwd: root,
-    env: { ...process.env, NO_COLOR: "1" },
+    env: { ...process.env, NO_COLOR: "1", ...env },
   });
   if (result.exitCode !== 0) throw new Error(`task --dry ${name}: ${result.stderr.toString()}`);
   return result.stderr
@@ -24,7 +24,8 @@ function planned(name: string): [string, string][] {
     });
 }
 
-const commands = (name: string) => planned(name).map(([, command]) => command);
+const commands = (name: string, env: Record<string, string | undefined> = {}) =>
+  planned(name, env).map(([, command]) => command);
 
 describe("ci", () => {
   const ci = commands("ci");
@@ -94,7 +95,7 @@ describe("ci", () => {
 });
 
 test("client checks run frozen, then live tests start a fresh Community server", () => {
-  const client = commands("client");
+  const client = commands("client", { CARGO_TARGET_DIR: undefined });
   expect(client[0]).toBe("bun install --frozen-lockfile");
   const build = client.findIndex((c) => c.includes("cargo build"));
   const live = client.findIndex((c) => c.endsWith("bun test test/live"));
@@ -103,6 +104,14 @@ test("client checks run frozen, then live tests start a fresh Community server",
   expect(build).toBeLessThan(live);
   expect(client[build]).toContain("--no-default-features");
   expect(client[live]).toContain(`CG_CLIENT_SERVER_BIN="${root}/target/release/cognigraph-server"`);
+});
+
+test("the client live tests use the binary where cargo put it, under CARGO_TARGET_DIR too", () => {
+  // A worktree that shares another checkout's target directory builds there.
+  const shared = "/private/tmp/cg-shared-target";
+  const client = commands("client", { CARGO_TARGET_DIR: shared });
+  const live = client.find((c) => c.endsWith("bun test test/live"));
+  expect(live).toContain(`CG_CLIENT_SERVER_BIN="${shared}/release/cognigraph-server"`);
 });
 
 test("advisories cover Rust and every Bun project", () => {

@@ -10,6 +10,8 @@ fixes are named as such.
 - The pre-push gate no longer passes git's repository variables to the
   suites it runs. A push from a linked worktree could otherwise let the
   tooling tests write commits and settings into the real repository.
+- `task client` runs its live tests against the server where cargo built it,
+  including under `CARGO_TARGET_DIR`.
 
 ## v2.9.20 - 2026-12-08
 
