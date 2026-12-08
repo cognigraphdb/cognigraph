@@ -336,6 +336,9 @@ impl PromotionManager {
                         ));
                     }
                 }
+                // A later decision on a rejected bundle is refused when it is
+                // made (`ensure_evidence_not_rejected`), not here: histories
+                // stored before that rule must still load.
                 PromotionAction::Reject => {}
             }
         }

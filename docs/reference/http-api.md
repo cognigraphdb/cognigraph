@@ -149,6 +149,18 @@ scores are ordinary in hybrid search: with equal weights, a document found
 only by the text leg and one found only by the vector leg at the same rank
 score exactly the same.
 
+In hybrid search a chunk row or side view counts for the parent document its
+`document_id` names, so the vector and side-view legs can return one parent
+several times. `parent_hits` says how those hits count: `best` (the
+default) counts only the parent's best hit, at that hit's rank in the leg, so
+every leg gives a document at most one contribution, as the text leg does;
+`sum` adds every hit at its own rank, so a document with many matching chunks
+collects several contributions; `collapsed` first reduces each leg to its
+distinct parents and ranks them 1, 2, 3 and so on. Any other value is
+refused. `best` ranks better when queries and documents share a language;
+when they do not, the text leg matches poorly, and `sum` or a lower
+`bm25_weight` can rank better. Before 2.9.15 the default was `sum`.
+
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and
 `graph_facts_limit` at 10,000. The cap is checked before anything else, so it
@@ -215,7 +227,7 @@ backend.
 | POST | `/api/neurons` | Author a neuron (validated; always stored `proposed`) |
 | GET | `/api/neurons` | List (`space_type`/`status` filters). Pages of `limit` neurons, 100 by default and at most 1,000 (`0` or above 1,000 is 400), from `offset`; the response carries `count`, the effective `limit`, `offset` and `has_more` |
 | GET | `/api/neurons/graduation` | Leave-one-out redundancy candidates. The corpus is grounded twice whatever the number of accepted neurons |
-| POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions |
+| POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions: accept or reject a proposed neuron, retire an accepted one; any other move answers 409. Each appends to `review_history` |
 
 Graduation, review and the neuron list never run on a partial read: a failed
 read of the space's chunks or neurons is 503, and so is a stored chunk
@@ -315,7 +327,11 @@ The external root public key is process configuration, never tenant data. The
 HTTP service and CLI accept already signed statements only; private-key fields
 are rejected and no accepted authority or stored record contains signer private
 material. Stable principal ids enforce author/approver/promoter/attestor duty
-separation across key rotation. Revocation is prospective.
+separation across key rotation; they are registered in canonical form (NFC,
+trimmed, lower case) and compared in that form, and one user account holds
+one principal. Revocation is prospective. A signed policy revision may pin
+`minimum_authority_generation`; older evidence is refused at registration and
+at decision time. A rejection is final for its evidence bundle.
 
 M20 artifact records bind one canonical manifest and exact usage subject for
 each of corpus, graph, oracle, scorer, and verifier. Context v3 requires all
@@ -424,7 +440,10 @@ no CAS read or write for this projection. `cognigraph-artifacts` supplies the
 same tenant-scope and digest verifier to online evaluation and the offline CLI.
 The CLI creates and rereads a closed content-addressed bundle and restores a
 complete absent scope through verified sibling staging and no-replace
-publication. A final normal-CAS reread precedes the external restore receipt.
+publication. Into an existing scope it adds only the missing blobs, each
+verified while staged and published without replacement, after rereading the
+blobs already present. A final normal-CAS reread precedes the external restore
+receipt, which lists the added and the already present blobs.
 
 No M18-M23 generation changes: custody observations neither authorize
 promotion nor change evaluation quality. The unkeyed receipts prove one

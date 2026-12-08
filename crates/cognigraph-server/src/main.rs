@@ -15,9 +15,11 @@ mod cgql_runner;
 mod community_tests;
 mod config;
 mod container_init;
+mod cors;
 mod dotenv_file;
 mod edge;
 mod edition;
+mod embedding_endpoint;
 mod error;
 #[cfg(feature = "enterprise")]
 mod governance;
@@ -310,19 +312,33 @@ async fn serve() {
 
     // Configure embedding provider
     let embedding_timeout = std::time::Duration::from_secs(config.embedding_timeout_secs);
+    if config.embedding_input_hints {
+        tracing::info!(
+            "Embedding input hints on: queries and documents are marked for models trained to tell them apart"
+        );
+    }
     match config.embedding_provider {
         config::EmbeddingProvider::OpenAi => {
-            let api_key = config
-                .openai_api_key
-                .expect("OPENAI_API_KEY required when COGNIGRAPH_EMBEDDING_PROVIDER=openai");
+            // Resolved and checked with the rest of the configuration.
+            let endpoint = config
+                .openai_embedding
+                .clone()
+                .expect("the openai provider always has an endpoint");
             let provider = cognigraph_embeddings::openai::OpenAiProvider::new(
-                api_key,
-                config.openai_base_url,
+                endpoint.api_key,
+                endpoint.base_url,
                 config.embedding_model,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
-            .expect("Failed to create OpenAI embedding provider");
-            tracing::info!("Embedding provider: OpenAI");
+            .expect("Failed to create OpenAI embedding provider")
+            .with_input_hints(config.embedding_input_hints);
+            if endpoint.separate {
+                tracing::info!(
+                    "Embedding provider: OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL"
+                );
+            } else {
+                tracing::info!("Embedding provider: OpenAI");
+            }
             state = state.with_embedder(provider);
         }
         config::EmbeddingProvider::Ollama => {
@@ -331,7 +347,8 @@ async fn serve() {
                 config.embedding_model,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
-            .expect("Failed to create Ollama embedding provider");
+            .expect("Failed to create Ollama embedding provider")
+            .with_input_hints(config.embedding_input_hints);
             tracing::info!("Embedding provider: Ollama");
             state = state.with_embedder(provider);
         }
@@ -346,7 +363,8 @@ async fn serve() {
                 None,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
-            .expect("Failed to create Gemini embedding provider");
+            .expect("Failed to create Gemini embedding provider")
+            .with_input_hints(config.embedding_input_hints);
             tracing::info!("Embedding provider: Gemini");
             state = state.with_embedder(provider);
         }
@@ -722,11 +740,16 @@ async fn serve() {
             60,
         ))
     });
+    tracing::info!(
+        origins = %cors::describe(&config.cors_allowed_origins),
+        "Cross-origin browser access"
+    );
     let app = edge::edge(
         app,
         observability,
         std::time::Duration::from_secs(config.request_timeout_secs),
         limiter,
+        cors::layer(&config.cors_allowed_origins),
     );
     #[cfg(feature = "enterprise")]
     let jobs = state.jobs.clone();

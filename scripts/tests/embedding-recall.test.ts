@@ -19,8 +19,11 @@ import { join } from "node:path";
 import {
   Api,
   bootstrapCi,
+  CONFIGS,
   chunkLabel,
   drugKey,
+  EMBEDDER_SETTINGS,
+  EMBEDDERS,
   fakeEmbedding,
   fold,
   leaks,
@@ -29,6 +32,8 @@ import {
   pairedDelta,
   parseArgs,
   rankOf,
+  SIDECAR_EMBEDDERS,
+  searchBody,
   selectLabels,
   serverEnv,
   summarize,
@@ -285,6 +290,69 @@ describe("summary and report", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("each vector configuration has best and collapsed parent-hit variants; BM25 alone has none", () => {
+    for (const base of ["vector", "vector+sv", "hybrid", "hybrid+sv"]) {
+      for (const mode of ["best", "collapsed"]) {
+        expect(CONFIGS[`${mode}:${base}`]).toEqual({ ...CONFIGS[base], parent_hits: mode });
+      }
+    }
+    expect(Object.keys(CONFIGS).filter((name) => name.endsWith(":bm25"))).toEqual([]);
+    for (const name of ["bm25", "vector", "vector+sv", "hybrid", "hybrid+sv", "hybrid+sv0.35"]) {
+      expect(CONFIGS[name]).not.toHaveProperty("parent_hits");
+    }
+  });
+
+  test("every search names its parent_hits mode, so the base configurations stay sum whatever the server's default", () => {
+    for (const name of ["vector", "vector+sv", "hybrid", "hybrid+sv", "hybrid+sv0.35", "bm25"]) {
+      expect(searchBody("q", name).parent_hits).toBe("sum");
+    }
+    for (const base of ["vector", "hybrid+sv"]) {
+      for (const mode of ["best", "collapsed"]) {
+        expect(searchBody("q", `${mode}:${base}`).parent_hits).toBe(mode);
+      }
+    }
+    expect(searchBody("what dose", "hybrid").query).toBe("what dose");
+    expect(searchBody("q", "hybrid").vector_weight).toEqual(CONFIGS.hybrid?.vector_weight);
+  });
+
+  test("a variant is paired with the same embedder's sum configuration and gets its own table", () => {
+    const dir = mkdtempSync(join(tmpdir(), "recall-variants-"));
+    try {
+      const sum = [1, 3, null, 2];
+      const best = [2, 1, 1, null];
+      const ranks: Record<string, (number | null)[]> = { hybrid: sum, "best:hybrid": best };
+      const searches = Object.entries(ranks).flatMap(([config, list]) =>
+        list.map((rank, i) => ({
+          id: `q${i}`,
+          lang: "en",
+          target: "t",
+          config,
+          rank,
+          top: [],
+          skipped: {},
+        })),
+      );
+      const result = { chunks: 1, side_views: 0, models: ["m"], searches, model: "m" };
+      writeFileSync(join(dir, "results-x.json"), `${dumps(result)}\n`);
+      writeReport(dir, "x");
+      const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+      const rr = (list: (number | null)[]) => list.map((r) => (r ? 1 / r : 0));
+      const [delta, low, high] = pairedDelta(rr(best), rr(sum), {
+        seed: 23,
+      });
+      const round = (v: number) => Math.round(v * 10000) / 10000;
+      expect(report.parent_hits_vs_sum).toEqual({
+        "x/en/best:hybrid": [round(delta), round(low), round(high)],
+      });
+      expect(readFileSync(join(dir, "report.md"), "utf8")).toContain(
+        "best:hybrid: MRR@10 by language",
+      );
+      expect(readFileSync(join(dir, "report.md"), "utf8")).not.toContain("collapsed:hybrid");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("fake embeddings", () => {
@@ -405,6 +473,27 @@ describe("api", () => {
     const api = new Api(server.base, async () => {});
     expect(await api.call("POST", "/x", undefined, [202])).toBeNull();
     expect(server.seen[0]?.auth).toBeNull();
+  });
+});
+
+describe("embedders", () => {
+  test("gemini-2-hints is gemini-2 with query and document hints on; no other embedder sets them", () => {
+    expect(EMBEDDERS["gemini-2-hints"]).toEqual(EMBEDDERS["gemini-2"]);
+    expect(EMBEDDER_SETTINGS).toEqual({
+      "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+    });
+  });
+
+  test("the Granite R2 embedders reach a sidecar through the OpenAI-compatible provider", () => {
+    expect([...SIDECAR_EMBEDDERS].sort()).toEqual(["granite-r2-311m", "granite-r2-97m"]);
+    expect(EMBEDDERS["granite-r2-311m"]).toEqual([
+      "openai",
+      "ibm-granite/granite-embedding-311m-multilingual-r2",
+    ]);
+    expect(EMBEDDERS["granite-r2-97m"]).toEqual([
+      "openai",
+      "ibm-granite/granite-embedding-97m-multilingual-r2",
+    ]);
   });
 });
 
@@ -587,8 +676,24 @@ describe("arguments", () => {
       parseArgs(["run", "--bin", "/b", "--env-dir", "/e", "--embedder", "bge-m3", "--out", "/o"]),
     ).toMatchObject({
       ollamaUrl: "http://127.0.0.1:11434",
+      sidecarUrl: "http://127.0.0.1:8081/v1",
       embedder: "bge-m3",
     });
+    expect(
+      parseArgs([
+        "run",
+        "--bin",
+        "/b",
+        "--env-dir",
+        "/e",
+        "--embedder",
+        "granite-r2-97m",
+        "--sidecar-url",
+        "http://embed:80/v1",
+        "--out",
+        "/o",
+      ]),
+    ).toMatchObject({ sidecarUrl: "http://embed:80/v1" });
     const select = parseArgs(["--inputs", "/i", "select"]);
     expect([select.inputs, select.data?.endsWith("/data/dailymed-pilot")]).toEqual(["/i", true]);
     expect(parseArgs(["--inputs=/j", "preflight", "--bin=/b", "--labels=3"])).toMatchObject({

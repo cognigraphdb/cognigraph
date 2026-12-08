@@ -23,7 +23,7 @@ use cognigraph_construct::{
 use cognigraph_core::{CogniGraphError, FieldPredicate, GraphBackend, PredicateOp};
 
 use crate::error::AppError;
-use crate::routes::stored_reads;
+use crate::routes::{neuron_transitions, stored_reads};
 use crate::state::AppState;
 
 const NEURONS: &str = "neurons";
@@ -174,12 +174,12 @@ struct TransitionRequest {
     note: Option<String>,
 }
 
-/// Lifecycle transition. Accepting re-validates the neuron in accepted
-/// shape TOGETHER with the space's other accepted neurons, so the
-/// hint/blocker same-triple conflict cannot be assembled one edit at a
-/// time — the property raw document edits could not enforce. Every
-/// transition stamps WHO reviewed and WHEN (QW1): the audit trail is the
-/// product claim, not an optional extra.
+/// Lifecycle transition, within the table in [`neuron_transitions`]: any
+/// other move, a repeat included, is refused with 409 and writes nothing.
+/// Accepting re-validates the neuron in accepted shape TOGETHER with the
+/// space's other accepted neurons, so the hint/blocker same-triple conflict
+/// cannot be assembled one edit at a time. Every transition stamps who
+/// reviewed and when, and appends to the review history.
 async fn transition(
     State(state): State<AppState>,
     Path(key): Path<String>,
@@ -201,21 +201,30 @@ async fn transition(
         .and_then(Value::as_str)
         .ok_or_else(|| CogniGraphError::ValidationError("stored neuron lacks a space_type".into()))?
         .to_string();
-    let neuron: Neuron = serde_json::from_value(doc).map_err(CogniGraphError::from)?;
+    let neuron: Neuron = serde_json::from_value(doc.clone()).map_err(CogniGraphError::from)?;
+    let from = neuron.status;
+    if !neuron_transitions::allowed(from, to) {
+        return Err(neuron_transitions::refusal(&key, from, to).into());
+    }
     if to == NeuronStatus::Accepted {
         validate_acceptance(&*state.managed_backend, &space_id, &key, neuron).await?;
     }
 
     let status = serde_json::to_value(to).map_err(CogniGraphError::from)?;
     let reviewed_by = actor(&user);
-    let mut merge = json!({
+    let reviewed_at = now_secs();
+    let note = body.and_then(|Json(b)| b.note).filter(|n| !n.is_empty());
+    let history =
+        neuron_transitions::appended(&doc, &reviewed_by, from, to, note.as_deref(), reviewed_at)?;
+    // The latest-review fields describe this transition alone; earlier
+    // reviewers and notes stay in the history.
+    let merge = json!({
         "status": status,
         "reviewed_by": reviewed_by,
-        "reviewed_at": now_secs(),
+        "reviewed_at": reviewed_at,
+        "review_note": note,
+        (neuron_transitions::HISTORY): history,
     });
-    if let Some(note) = body.and_then(|Json(b)| b.note).filter(|n| !n.is_empty()) {
-        merge["review_note"] = json!(note);
-    }
     state
         .managed_backend
         .update_document(NEURONS, &key, merge)
@@ -375,6 +384,10 @@ pub(crate) async fn validate_acceptance(
 }
 
 #[cfg(test)]
+#[path = "neuron_transition_tests.rs"]
+mod transition_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cognigraph_native::NativeBackend;
@@ -493,7 +506,8 @@ mod tests {
         assert!(stored["reviewed_at"].as_u64().unwrap() > 0);
         assert!(stored["proposed_at"].as_u64().unwrap() > 0);
 
-        // A later transition re-stamps the reviewer but keeps provenance.
+        // A later transition re-stamps the reviewer and keeps provenance; the
+        // earlier note moves to the history only.
         let _ = transition(
             State(state.clone()),
             Path("supply-hint".to_string()),
@@ -511,7 +525,8 @@ mod tests {
             .unwrap();
         assert_eq!(stored["reviewed_by"], "anonymous");
         assert_eq!(stored["proposed_by"], "anonymous");
-        assert_eq!(stored["review_note"], "verified against p.3");
+        assert!(stored["review_note"].is_null(), "{stored}");
+        assert_eq!(stored["review_history"][0]["note"], "verified against p.3");
     }
 
     #[tokio::test]

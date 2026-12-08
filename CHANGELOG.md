@@ -3,6 +3,99 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.17 - 2026-12-08
+
+- Signed promotion governance (Enterprise): a rejection is now final for its
+  evidence. A later promote, reject or rollback to the same bundle answers
+  409; register new evidence instead. Stored histories still load.
+- Governance principal ids must be registered in canonical form (NFC, no
+  surrounding whitespace, lower case; 400 otherwise), duty separation
+  compares that form, and one user account can hold only one principal (409).
+- A signed policy revision can pin `minimum_authority_generation` (`M18` to
+  `M23`); evidence of an older generation is refused with 409. Revisions
+  without the field are unchanged.
+
+## v2.9.16 - 2026-12-08
+
+- Semantic Neurons follow a fixed review lifecycle: accept or reject a
+  proposed neuron, retire an accepted one. Any other move, including
+  accepting twice, answers 409 and changes nothing. Every transition, the
+  judge's automatic acceptance included, is appended to the neuron's
+  `review_history`, so earlier reviewers and notes are no longer
+  overwritten.
+
+## v2.9.15 - 2026-12-08
+
+- Hybrid search now counts only each document's best chunk hit per retrieval
+  leg (`parent_hits: best`) by default, so a document with many matching
+  chunks no longer outvotes the text leg. Pass `parent_hits: sum` for the
+  previous ranking; it can rank better when queries and documents are in
+  different languages. Cached results from the old default are not reused.
+
+## v2.9.14 - 2026-12-08
+
+- CI, the toolchain canary and the daily drift check run on the Ubuntu 26.04
+  runner images (x64 and arm64), still pinned by name rather than following
+  `ubuntu-latest`.
+
+## v2.9.13 - 2026-12-08
+
+- The Docker image builds compile both editions in one shared builder stage,
+  so building the Community and Enterprise images together compiles the
+  dependencies once. Every base image is pinned by digest, and
+  `task dependencies` reports a pin that has fallen behind its tag.
+
+## v2.9.12 - 2026-12-08
+
+- The embedding recall harness can measure a model served by a local
+  OpenAI-compatible sidecar (`--sidecar-url`), with entries for both IBM
+  Granite Embedding Multilingual R2 sizes, and checks that the server really
+  used the separate embedding endpoint.
+
+## v2.9.11 - 2026-12-08
+
+- Artifact custody restore can add a bundle to a tenant scope that already
+  exists: it verifies the blobs already there, adds only the missing ones and
+  never replaces a file, so one restored scope serves several evidence
+  records. The restore receipt (now version 2) lists which blobs were added
+  and which were already present.
+
+## v2.9.10 - 2026-12-08
+
+- Security: the server no longer allows every origin by default. Browser
+  pages on other origins can call the API only when
+  `COGNIGRAPH_CORS_ALLOWED_ORIGINS` lists them (or `*`); the embedded
+  console is unaffected. Set it to the console's origin for the split-port
+  development setup. Preflights now name `Authorization` instead of `*`,
+  so a listed page can send its token.
+
+## v2.9.9 - 2026-12-08
+
+- A daily CI run checks `develop` and `main` for new security advisories
+  and compatible dependency releases, so drift is reported within a day
+  instead of at the next push.
+
+## v2.9.8 - 2026-12-08
+
+- Embeddings can use their own OpenAI-compatible endpoint, such as a local
+  Text Embeddings Inference sidecar: `COGNIGRAPH_EMBEDDING_BASE_URL` and an
+  optional `COGNIGRAPH_EMBEDDING_API_KEY`. The completion key is never sent
+  there, and no `Authorization` header is sent without a key. The
+  `openai` embedding provider without any key now stops the start.
+
+## v2.9.7 - 2026-12-08
+
+- `COGNIGRAPH_EMBEDDING_INPUT_HINTS=true` marks search queries and stored
+  texts the way embedding models trained for asymmetric retrieval expect
+  (Gemini and Qwen3 embeddings). Off by default; turning it on means
+  re-embedding what the provider stored.
+
+## v2.9.6 - 2026-12-08
+
+- Hybrid search takes `parent_hits` (`sum`, `best` or `collapsed`): how a
+  leg's several chunk or side-view hits for one document count in the fused
+  score. The default, `sum`, keeps the current ranking.
+
 ## v2.9.5 - 2026-12-08
 
 - Test suite only: the login layout browser test allows sub-pixel layout

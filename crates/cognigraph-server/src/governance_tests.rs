@@ -589,6 +589,7 @@ fn policy_request(
             author_registration_id: author.record.registration_id.clone(),
             author_principal_id: author.record.principal_id.clone(),
             signed_at_ms: now_millis(),
+            minimum_authority_generation: None,
         },
     );
     CreatePolicyRevisionRequest {

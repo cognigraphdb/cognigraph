@@ -95,9 +95,10 @@ tasks:
       - cd scripts && bun audit
 
   dependencies:
-    desc: Report dependencies with newer compatible releases; changes nothing
+    desc: Report dependencies with newer compatible releases and base images behind their tags; changes nothing
     cmds:
       - bun scripts/dependency_freshness.ts
+      - bun scripts/check-base-images.ts
 
   docker:
     desc: Build both images, then check them, their startup and the Helm chart against them

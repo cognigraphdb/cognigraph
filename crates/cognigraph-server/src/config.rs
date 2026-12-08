@@ -38,12 +38,24 @@ pub struct Config {
     pub openai_api_key: Option<String>,
     /// OpenAI base URL override
     pub openai_base_url: Option<String>,
+    /// A separate OpenAI-compatible embedding endpoint
+    /// (`COGNIGRAPH_EMBEDDING_BASE_URL`) and its key.
+    pub embedding_base_url: Option<String>,
+    pub embedding_api_key: Option<String>,
+    /// Where the `openai` embedding provider sends requests, resolved and
+    /// checked at start; `None` for other providers.
+    pub(crate) openai_embedding: Option<crate::embedding_endpoint::OpenAiEmbeddingEndpoint>,
+    /// Other origins a browser may call the API from.
+    pub cors_allowed_origins: crate::cors::CorsOrigins,
     /// Embedding model name override
     pub embedding_model: Option<String>,
     /// Ollama base URL override
     pub ollama_base_url: Option<String>,
     /// How long one embedding request may take, in seconds (1 to 3600).
     pub embedding_timeout_secs: u64,
+    /// Whether the embedding provider marks queries and documents the way its
+    /// model expects (`COGNIGRAPH_EMBEDDING_INPUT_HINTS`, off by default).
+    pub embedding_input_hints: bool,
     /// Failed sign-ins of one account from one address before the next is
     /// refused for a while; 0 switches the throttle off.
     pub login_failure_limit: usize,
@@ -225,7 +237,7 @@ impl Config {
         // A timeout of zero would answer 408 to every request.
         let request_timeout_secs: u64 = s.whole("COGNIGRAPH_REQUEST_TIMEOUT_SECS", 30, 1);
 
-        let config = Self {
+        let mut config = Self {
             listen_addr,
             embedding_provider: s.choice(
                 "COGNIGRAPH_EMBEDDING_PROVIDER",
@@ -239,9 +251,14 @@ impl Config {
             ),
             openai_api_key: s.text("OPENAI_API_KEY"),
             openai_base_url: s.text("OPENAI_BASE_URL"),
+            embedding_base_url: s.text("COGNIGRAPH_EMBEDDING_BASE_URL"),
+            embedding_api_key: s.text("COGNIGRAPH_EMBEDDING_API_KEY"),
+            openai_embedding: None,
+            cors_allowed_origins: Default::default(),
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
             embedding_timeout_secs: embedding_timeout_secs(&mut s),
+            embedding_input_hints: s.flag("COGNIGRAPH_EMBEDDING_INPUT_HINTS", false),
             login_failure_limit: s.whole(
                 "COGNIGRAPH_LOGIN_FAILURE_LIMIT",
                 crate::login_throttle::PER_ACCOUNT_AND_SOURCE,
@@ -348,6 +365,22 @@ impl Config {
             ),
             ui_dist: s.text("COGNIGRAPH_UI_DIST"),
         };
+        match crate::embedding_endpoint::openai_embedding_endpoint(
+            &crate::embedding_endpoint::EndpointSettings {
+                provider: config.embedding_provider,
+                embedding_base_url: config.embedding_base_url.as_deref(),
+                embedding_api_key: config.embedding_api_key.as_deref(),
+                openai_base_url: config.openai_base_url.as_deref(),
+                openai_api_key: config.openai_api_key.as_deref(),
+            },
+        ) {
+            Ok(endpoint) => config.openai_embedding = endpoint,
+            Err(error) => s.reject(&error.name, error.problem),
+        }
+        match crate::cors::parse(s.text(crate::cors::SETTING).as_deref()) {
+            Ok(origins) => config.cors_allowed_origins = origins,
+            Err(problem) => s.reject(crate::cors::SETTING, problem),
+        }
         s.finish()?;
         Ok(config)
     }
@@ -621,6 +654,18 @@ mod validation_tests;
 #[cfg(test)]
 #[path = "config_embedding_timeout_tests.rs"]
 mod embedding_timeout_tests;
+
+#[cfg(test)]
+#[path = "config_input_hints_tests.rs"]
+mod input_hints_tests;
+
+#[cfg(test)]
+#[path = "config_embedding_endpoint_tests.rs"]
+mod embedding_endpoint_tests;
+
+#[cfg(test)]
+#[path = "config_cors_tests.rs"]
+mod cors_tests;
 
 #[cfg(test)]
 #[path = "config_login_failure_limit_tests.rs"]

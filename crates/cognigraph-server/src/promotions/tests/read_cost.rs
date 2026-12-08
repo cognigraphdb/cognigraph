@@ -319,8 +319,9 @@ fn evidence_bundles_per_target_are_capped() {
 }
 
 /// A target's non-actionable decisions (rejections, blocked promotions) are
-/// capped, so a caller posting rejections in a loop cannot grow the history
-/// every reconciliation of the target reads.
+/// capped, so a caller posting them in a loop cannot grow the history every
+/// reconciliation of the target reads. A rejection is also final for its
+/// bundle, so a second one on the same bundle is refused before the cap.
 #[test]
 fn non_actionable_decisions_per_target_are_capped() {
     assert!(ensure_non_actionable_capacity(MAX_NON_ACTIONABLE_DECISIONS_PER_TARGET - 1).is_ok());
@@ -331,29 +332,31 @@ fn non_actionable_decisions_per_target_are_capped() {
     ));
     lifecycle(|| async {
         let (_state, manager, evidence_id) = promoted("capped").await;
-        for n in 0..2 {
-            manager
-                .decide(
-                    TENANT,
-                    INCARNATION,
-                    &evidence_id,
-                    admin(),
-                    &format!("capped-reject-{n}"),
-                    PromotionAction::Reject,
-                    "audit-only rejection".into(),
-                    None,
-                    None,
-                    None,
-                )
-                .await
-                .unwrap();
-        }
+        let reject = |key: &'static str| {
+            manager.decide(
+                TENANT,
+                INCARNATION,
+                &evidence_id,
+                admin(),
+                key,
+                PromotionAction::Reject,
+                "audit-only rejection".into(),
+                None,
+                None,
+                None,
+            )
+        };
+        reject("capped-reject-0").await.unwrap();
+        assert!(matches!(
+            reject("capped-reject-1").await,
+            Err(CogniGraphError::DocumentConflict(message)) if message.contains("was rejected")
+        ));
         let result = manager
             .reconcile(TENANT, INCARNATION, &stable(), true)
             .await
             .unwrap();
         assert_eq!(result.decisions_scanned, 1);
-        assert_eq!(result.non_actionable_scanned, 2);
+        assert_eq!(result.non_actionable_scanned, 1);
     });
 }
 

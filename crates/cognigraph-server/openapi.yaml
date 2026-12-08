@@ -2403,8 +2403,8 @@ components:
       required: [registration_id, principal_id, subject_user_key, verification_key, not_before_ms, not_after_ms, signed_at_ms]
       properties:
         registration_id: { type: string, minLength: 1 }
-        principal_id: { type: string, minLength: 1 }
-        subject_user_key: { type: string, minLength: 1 }
+        principal_id: { type: string, minLength: 1, description: "Canonical form only: NFC, no leading or trailing whitespace, lower case. Separation of duties compares canonical forms." }
+        subject_user_key: { type: string, minLength: 1, description: "One user account holds one principal: a key for a user already registered under another principal is refused with 409." }
         verification_key: { $ref: '#/components/schemas/GovernanceVerificationKey' }
         not_before_ms: { type: integer, format: int64, minimum: 1 }
         not_after_ms: { type: integer, format: int64, minimum: 1, nullable: true }
@@ -2568,6 +2568,10 @@ components:
         author_registration_id: { type: string, minLength: 1 }
         author_principal_id: { type: string, minLength: 1 }
         signed_at_ms: { type: integer, format: int64, minimum: 1 }
+        minimum_authority_generation:
+          type: string
+          enum: [M18, M19, M20, M21, M22, M23]
+          description: Optional oldest authority generation of evidence this policy accepts, ordered M18 (oldest) to M23. Evidence of an older generation is refused at registration and at decision time. Omit it to accept any generation; a statement without the field signs the same bytes as before the field existed. The approval signs policy_revision_digest, so it pins this value too.
       additionalProperties: false
     GovernancePolicyRevisionStatement:
       type: object
@@ -2608,6 +2612,10 @@ components:
         created_at_ms: { type: integer, format: int64, minimum: 1 }
         request_digest: { $ref: '#/components/schemas/Sha256Digest' }
         policy_revision_digest: { $ref: '#/components/schemas/Sha256Digest' }
+        minimum_authority_generation:
+          type: string
+          enum: [M18, M19, M20, M21, M22, M23]
+          description: The oldest authority generation the signed revision accepts. Absent when the revision pins none.
       additionalProperties: false
     GovernancePolicyRevisionMutation:
       type: object
@@ -4209,6 +4217,10 @@ paths:
                 rrf_k: { type: number, default: 60, minimum: 0, exclusiveMinimum: true }
                 bm25_weight: { type: number, default: 0.5, minimum: 0 }
                 vector_weight: { type: number, default: 0.5, minimum: 0 }
+                include_side_views: { type: boolean, default: false, description: 'Add the side-view vector leg; a missing side-view collection is skipped and reported in side_views' }
+                side_views_collection: { type: string, default: side_views }
+                side_view_weight: { type: number, default: 0.5, minimum: 0 }
+                parent_hits: { type: string, enum: [sum, best, collapsed], default: best, description: 'How one leg''s several hits for the same parent document count: only the best hit (best, the default), every hit at its own rank (sum), or the leg reduced to its distinct parents first (collapsed)' }
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Fused hits }
@@ -5215,11 +5227,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GovernanceKeyMutation' }
-        '400': { description: "Malformed statement, scope, key, validity interval, or idempotency key" }
+        '400': { description: "Malformed statement, scope, key, validity interval, idempotency key, or a principal_id not in canonical form" }
         '401': { description: Live authenticated Admin is required }
         '403': { description: "Root/possession signature is invalid, or caller/subject role, identity, or tenant does not match" }
         '404': { description: Subject user is absent from this tenant }
-        '409': { description: "Immutable key identity, principal separation, or idempotency conflict" }
+        '409': { description: "Immutable key identity, principal separation (compared in canonical form), a subject user key already registered under another principal, or idempotency conflict" }
         '503': { description: Trust root is not configured or governance repository is unavailable }
   /api/governance/keys/{id}:
     get:
@@ -5852,7 +5864,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Caller is not a Promoter, does not own the governed principal, or referenced governance authority is inactive/revoked" }
         '404': { description: A source job is absent from this tenant incarnation }
-        '409': { description: "Idempotency conflict, stale expected head, or immutable evidence conflict" }
+        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, or evidence older than the minimum authority generation its signed policy pins" }
         '503': { description: Promotion repository is degraded or unavailable }
     get:
       summary: List immutable evaluation evidence in the authenticated tenant (governance reader)
@@ -5910,7 +5922,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: "Stale head, idempotency conflict, or divergent authoritative chain" }
+        '409': { description: "Stale head, idempotency conflict, divergent authoritative chain, evidence already rejected (a rejection is final; register new evidence), or evidence older than the minimum authority generation its signed policy pins" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/evidence/{id}/reject:
     post:
@@ -5933,7 +5945,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: Idempotency or immutable decision conflict }
+        '409': { description: "Idempotency or immutable decision conflict, or the evidence was already rejected (a rejection is final; register new evidence)" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/decisions:
     get:
@@ -6005,7 +6017,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Current or rollback evidence absent from this tenant incarnation }
-        '409': { description: "Stale head, invalid rollback target, idempotency conflict, or divergent authoritative chain" }
+        '409': { description: "Stale head, invalid rollback target (including evidence that was rejected), idempotency conflict, or divergent authoritative chain" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/neurons:
     post:
@@ -6068,7 +6080,9 @@ paths:
         other accepted neurons — the accepted-hint/accepted-blocker
         same-triple conflict cannot be assembled one edit at a time.
         Stamps reviewed_by/reviewed_at (the authenticated user, or
-        "anonymous" when auth is disabled).
+        "anonymous" when auth is disabled) and appends an entry to
+        review_history. Allowed only from proposed; any other current
+        status, accepted included, answers 409 and writes nothing.
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6078,13 +6092,14 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, description: "optional reviewer note, stored with the attribution" }
+                note: { type: string, description: "optional reviewer note, stored with this transition's attribution and history entry" }
       responses:
         '200': { description: Accepted }
         '400': { description: Validation/conflict failure }
+        '409': { description: The neuron is not proposed }
   /api/neurons/{key}/reject:
     post:
-      summary: Reject a neuron (stamps reviewed_by/reviewed_at)
+      summary: Reject a proposed neuron (stamps reviewed_by/reviewed_at, appends to review_history)
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6094,12 +6109,13 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, description: "optional reviewer note, stored with the attribution" }
+                note: { type: string, description: "optional reviewer note, stored with this transition's attribution and history entry" }
       responses:
         '200': { description: Rejected }
+        '409': { description: The neuron is not proposed }
   /api/neurons/{key}/retire:
     post:
-      summary: Retire an accepted neuron (stamps reviewed_by/reviewed_at)
+      summary: Retire an accepted neuron (stamps reviewed_by/reviewed_at, appends to review_history)
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6109,9 +6125,10 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, description: "optional reviewer note, stored with the attribution" }
+                note: { type: string, description: "optional reviewer note, stored with this transition's attribution and history entry" }
       responses:
         '200': { description: Retired }
+        '409': { description: The neuron is not accepted }
   /api/admin/jobs/status:
     get:
       summary: Tenant-local durable queue, admission, scheduler, retention, and catalog status (Admin)

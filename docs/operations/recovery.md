@@ -86,10 +86,14 @@ and safe to delete; they regenerate on demand (first query pays the rebuild).
 Neither Native mechanism includes the M21-M24 external artifact CAS; pair it
 with the matching M24 bundle and separately retained configuration, trust
 anchor, and secrets. The CAS bundle and Native database backup must belong to
-the same recovery plan. A restored artifact scope serves only the evidence of
-the one bundle restored into it: the bundle of another evidence record of the
-same tenant incarnation cannot be restored into that scope afterwards, so
-choose the evidence to re-evaluate before restoring.
+the same recovery plan. Bundles are per evidence record; to re-evaluate
+several evidence records of one tenant incarnation, restore each of their
+bundles into the same CAS root. A restore into an existing scope adds only
+the blobs it lacks, after rereading and hashing the ones it already holds,
+and never replaces or deletes a file: a present blob that does not match its
+digest stops the restore with nothing changed. The restore receipt lists the
+added and the already present blobs separately. See
+[artifact custody](governance/artifact-custody.md#m24-artifact-custody-and-verified-restoration).
 
 ## Exact authenticated restore
 

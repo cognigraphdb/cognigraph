@@ -168,6 +168,8 @@ mod derivation_lifecycle;
 
 mod consumption_lifecycle;
 
+mod custody_restore_lifecycle;
+
 mod legacy_materialization;
 
 mod raw_materialization;
@@ -203,12 +205,15 @@ mod verified_reads;
 mod clock_ordering;
 mod construction_identity;
 mod executable_upgrade;
+mod final_rejection;
 mod governed_read_costs;
 mod head_projection;
 mod historical_key_use;
 mod idempotency_scan;
 mod key_rotation;
+mod minimum_generation;
 mod poisoned_locks;
+mod principal_identity;
 mod read_cost;
 mod repair_clock;
 mod unreadable_records;

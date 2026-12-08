@@ -158,15 +158,17 @@ impl PromotionManager {
         let accepted_at_ms = self.accepted_now();
         if let Some(binding) = &governance {
             actor.require_role("promoter")?;
-            self.validate_policy_binding_locked(
-                tenant,
-                incarnation,
-                &target,
-                &policy,
-                binding,
-                accepted_at_ms,
-            )
-            .await?;
+            let minimum = self
+                .validate_policy_binding_locked(
+                    tenant,
+                    incarnation,
+                    &target,
+                    &policy,
+                    binding,
+                    accepted_at_ms,
+                )
+                .await?;
+            ensure_minimum_authority_generation(minimum, generation)?;
             if artifact_attestations.as_ref().is_some_and(|authority| {
                 artifact_authority_conflicts_with_policy(authority, binding)
             }) {

@@ -67,6 +67,14 @@ bundled CLI or a helper container sharing the process or volume, for example
 produces an image for the Docker host's own platform; published releases
 after 2.7.27 are `linux/amd64` and `linux/arm64` indexes.
 
+The Dockerfile pins each base image by digest, so rebuilding a commit uses
+the same base images. Its builder compiles both editions in one layer before
+`COGNIGRAPH_EDITION` is read: the second edition's build reuses that layer,
+and a single-edition build still compiles both. `task dependencies` (part of
+`task ci` and the daily dependency drift run) reports a pin whose tag now
+resolves to another digest; refresh it by replacing the digest with the one
+`docker buildx imagetools inspect IMAGE:TAG` prints.
+
 ### Bare binary
 
 ```sh
@@ -229,7 +237,9 @@ security policy (no inline scripts, `frame-ancestors 'none'`),
 `Referrer-Policy: no-referrer`; the console cannot be embedded in another
 site's frame.
 
-For the split-port development setup, start the Rust API on port 3001, then run
+For the split-port development setup, start the Rust API on port 3001 with
+`COGNIGRAPH_CORS_ALLOWED_ORIGINS=http://localhost:3000` (the console's origin;
+without it the browser refuses the API's answers), then run
 `bun run dev` from `ui/`. Bun serves the UI on its advertised localhost URL
 (normally port 3000); the dev command explicitly selects API port 3001 while
 keeping the browser's host and protocol. To select different ports:

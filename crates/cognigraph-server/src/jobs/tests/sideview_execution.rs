@@ -246,3 +246,43 @@ async fn a_side_view_job_writes_only_into_its_own_tenant() {
     }
     state.jobs.shutdown().await;
 }
+
+/// Records the kind of every embedding call; `None` for a plain `embed`.
+#[derive(Default)]
+struct Kinds(std::sync::Mutex<Vec<Option<cognigraph_embeddings::InputKind>>>);
+
+#[async_trait::async_trait]
+impl cognigraph_embeddings::EmbeddingProvider for Kinds {
+    async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f64>>> {
+        self.0.lock().unwrap().push(None);
+        Ok(texts.iter().map(|_| vec![0.25, 0.5, 0.75]).collect())
+    }
+    async fn embed_as(
+        &self,
+        texts: &[&str],
+        kind: cognigraph_embeddings::InputKind,
+    ) -> anyhow::Result<Vec<Vec<f64>>> {
+        self.0.lock().unwrap().push(Some(kind));
+        Ok(texts.iter().map(|_| vec![0.25, 0.5, 0.75]).collect())
+    }
+}
+
+/// A side-view question is stored and matched against search queries, so it
+/// is embedded as a document.
+#[tokio::test]
+async fn side_view_questions_are_embedded_as_documents() {
+    let (_, mut state) = notes_state(2, Pairs::one()).await;
+    let kinds = Arc::new(Kinds::default());
+    state.embedder = Some(kinds.clone());
+    let id = submit(&state, "sv-kinds", false).await;
+    let job = wait_terminal(&state, &id).await;
+    assert_eq!(job.status, JobStatus::Succeeded, "{:?}", job.error);
+    assert_eq!(
+        *kinds.0.lock().unwrap(),
+        [
+            Some(cognigraph_embeddings::InputKind::Document),
+            Some(cognigraph_embeddings::InputKind::Document)
+        ]
+    );
+    state.jobs.shutdown().await;
+}

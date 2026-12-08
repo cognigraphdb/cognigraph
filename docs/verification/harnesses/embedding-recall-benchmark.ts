@@ -86,9 +86,21 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   "openai-small": ["openai", "text-embedding-3-small"],
   "openai-large": ["openai", "text-embedding-3-large"],
   "gemini-2": ["gemini", "gemini-embedding-2"],
+  "gemini-2-hints": ["gemini", "gemini-embedding-2"],
   "qwen3-8b": ["ollama", "qwen3-embedding:8b"],
   "bge-m3": ["ollama", "bge-m3"],
+  "granite-r2-311m": ["openai", "ibm-granite/granite-embedding-311m-multilingual-r2"],
+  "granite-r2-97m": ["openai", "ibm-granite/granite-embedding-97m-multilingual-r2"],
 };
+// Embedders served by a local OpenAI-compatible sidecar (such as Text
+// Embeddings Inference) at --sidecar-url, through COGNIGRAPH_EMBEDDING_BASE_URL.
+export const SIDECAR_EMBEDDERS = new Set(["granite-r2-311m", "granite-r2-97m"]);
+const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL";
+// Server settings an embedder adds to its provider and model.
+export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
+  "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+};
+const HINTS_LOG = "Embedding input hints on";
 const PROVIDER_LOG: Record<string, string> = {
   openai: "Embedding provider: OpenAI",
   gemini: "Embedding provider: Gemini",
@@ -101,8 +113,11 @@ const COMMON = {
   search_fields: ["content", "title"],
   threshold: new PyFloat(-1.0),
   limit: 10,
+  // Named on every search: the server's default changed from sum to best,
+  // and the base configurations are the sum side of every pairing.
+  parent_hits: "sum",
 };
-const CONFIGS: Record<string, Record<string, Json>> = {
+export const CONFIGS: Record<string, Record<string, Json>> = {
   bm25: {
     bm25_weight: new PyFloat(1.0),
     vector_weight: new PyFloat(0.0),
@@ -137,6 +152,20 @@ const CONFIGS: Record<string, Record<string, Json>> = {
     side_view_weight: new PyFloat(0.35),
   },
 };
+// How a vector leg's several hits for one parent document count (`parent_hits`):
+// every configuration with a vector leg also runs with only each parent's best
+// hit and with the leg collapsed to its parents, and the report pairs each
+// variant with the same configuration under the default sum.
+export const PARENT_HITS = ["best", "collapsed"] as const;
+for (const base of ["vector", "vector+sv", "hybrid", "hybrid+sv"]) {
+  for (const mode of PARENT_HITS) {
+    CONFIGS[`${mode}:${base}`] = { ...(CONFIGS[base] as Record<string, Json>), parent_hits: mode };
+  }
+}
+/** The hybrid search body for one query under one configuration. */
+export function searchBody(query: string, config: string): Record<string, Json> {
+  return { query, ...COMMON, ...CONFIGS[config] };
+}
 const FORM_WORDS = new Set(
   `TABLET TABLETS CAPSULE CAPSULES CREAM OINTMENT GEL LOTION SOLUTION SUSPENSION INJECTION INJECTABLE
 ORAL ORALLY TOPICAL FILM COATED EXTENDED DELAYED RELEASE CHEWABLE DISINTEGRATING POWDER KIT SPRAY
@@ -440,6 +469,16 @@ export function writeReport(resultsDir: string, reference: string): string {
     if (!base) throw new Error(`${name}/${lang}/${config} has no configuration without side views`);
     report.side_view_lift[`${name}/${lang}/${config}`] = paired(values, base, 19);
   }
+  const variants = ordered.filter(({ key }) => (key[2] as string).includes(":"));
+  if (variants.length) {
+    report.parent_hits_vs_sum = {};
+    for (const { key, values } of variants) {
+      const [name, lang, config] = key as [string, string, string];
+      const sum = lookup([name, lang, config.slice(config.indexOf(":") + 1)]);
+      if (!sum) throw new Error(`${name}/${lang}/${config} has no sum configuration`);
+      report.parent_hits_vs_sum[`${name}/${lang}/${config}`] = paired(values, sum, 23);
+    }
+  }
   writeFileSync(
     join(resultsDir, "report.json"),
     `${dumps(report, { indent: 2, ensureAscii: true })}\n`,
@@ -452,7 +491,9 @@ export function writeReport(resultsDir: string, reference: string): string {
     ),
   );
   const lines: string[] = [];
+  const measured = new Set([...perQuery.values()].map(({ key }) => key[2]));
   for (const config of Object.keys(CONFIGS)) {
+    if (config.includes(":") && !measured.has(config)) continue;
     lines.push(`\n${config}: MRR@10 by language`);
     lines.push(`| embedder | ${langs.join(" | ")} |`);
     lines.push(`|---|${"---|".repeat(langs.length)}`);
@@ -957,11 +998,7 @@ async function runEmbedder(
     Object.keys(CONFIGS).map((name) => [query, name] as const),
   );
   const rows = await mapPool(jobs, workers, async ([query, name]) => {
-    const response = await api.call("POST", "/api/search/hybrid", {
-      query: query.text,
-      ...COMMON,
-      ...CONFIGS[name],
-    });
+    const response = await api.call("POST", "/api/search/hybrid", searchBody(query.text, name));
     const results = response.results as Json[];
     const skipped: Record<string, Json> = {};
     for (const key of ["bm25", "side_views"]) if (key in response) skipped[key] = response[key];
@@ -1004,6 +1041,10 @@ async function cmdRun(args: Args): Promise<void> {
     COGNIGRAPH_EMBEDDING_MODEL: model,
   };
   if (provider === "ollama") config.OLLAMA_BASE_URL = args.ollamaUrl as string;
+  const sidecar = SIDECAR_EMBEDDERS.has(args.embedder as string);
+  if (sidecar) config.COGNIGRAPH_EMBEDDING_BASE_URL = args.sidecarUrl as string;
+  const settings = EMBEDDER_SETTINGS[args.embedder as string] ?? {};
+  Object.assign(config, settings);
   const started = isoUtc();
   // The server's Ollama client gives each request 120 s; large local models
   // need smaller provider batches to finish in time.
@@ -1016,6 +1057,17 @@ async function cmdRun(args: Args): Promise<void> {
       const found = logLines().filter((line) => line.toLowerCase().includes("provider"));
       if (!found.some((line) => line.includes(PROVIDER_LOG[provider] as string))) {
         throw new Error(`embedding provider is not ${provider}: ${JSON.stringify(found)}`);
+      }
+      if (found.some((line) => line.includes(SIDECAR_LOG)) !== sidecar) {
+        throw new Error(
+          `the embedding endpoint is not ${sidecar ? "the sidecar" : "the provider's"}: ${JSON.stringify(found)}`,
+        );
+      }
+      const hinted = logLines().some((line) => line.includes(HINTS_LOG));
+      if (hinted !== (settings.COGNIGRAPH_EMBEDDING_INPUT_HINTS === "true")) {
+        throw new Error(
+          `input hints are ${hinted ? "on" : "off"}, not as ${args.embedder} sets them`,
+        );
       }
       return [
         await runEmbedder(
@@ -1040,6 +1092,8 @@ async function cmdRun(args: Args): Promise<void> {
     started_at: started,
     finished_at: isoUtc(),
     provider_lines: lines,
+    ...(Object.keys(settings).length ? { settings } : {}),
+    ...(sidecar ? { sidecar_url: args.sidecarUrl } : {}),
     labels: docs.length,
     queries: queries.length,
     provider_batch: providerBatch,
@@ -1156,6 +1210,7 @@ type Args = {
   count?: number;
   embedder?: string;
   ollamaUrl?: string;
+  sidecarUrl?: string;
   labels?: number;
   queries?: number;
   results?: string;
@@ -1212,6 +1267,7 @@ export function parseArgs(argv: string[]): Args & { inputs: string } {
   if (command === "run") {
     spec["--embedder"] = ["embedder", "text"];
     spec["--ollama-url"] = ["ollamaUrl", "text"];
+    spec["--sidecar-url"] = ["sidecarUrl", "text"];
   }
   if (command === "preflight") {
     spec["--labels"] = ["labels", "int"];
@@ -1226,7 +1282,9 @@ export function parseArgs(argv: string[]): Args & { inputs: string } {
     ...(command !== "report" ? { data: join(REPO, "data/dailymed-pilot") } : {}),
     ...(["sideviews", "run", "preflight"].includes(command) ? { workers: 4 } : {}),
     ...(command === "sideviews" ? { model: "gpt-5.6-luna", count: 10 } : {}),
-    ...(command === "run" ? { ollamaUrl: "http://127.0.0.1:11434" } : {}),
+    ...(command === "run"
+      ? { ollamaUrl: "http://127.0.0.1:11434", sidecarUrl: "http://127.0.0.1:8081/v1" }
+      : {}),
     ...(command === "preflight" ? { labels: 20, queries: 20 } : {}),
     ...(command === "report" ? { reference: "gemini-2" } : {}),
   };

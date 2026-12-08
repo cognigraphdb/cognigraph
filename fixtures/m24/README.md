@@ -12,9 +12,14 @@ formatted reference objects are:
   corpus/oracle/scorer/verifier authority plus distinct candidate/baseline
   graph attestations and binding two five-byte fixture blobs (`hello` and
   `world`);
-- [`backup-receipt.json`](backup-receipt.json), bound to that plan; and
-- [`restore-receipt.json`](restore-receipt.json), bound to the plan and backup
-  receipt.
+- [`backup-receipt.json`](backup-receipt.json), bound to that plan;
+- [`restore-receipt-v2.json`](restore-receipt-v2.json), the
+  `cognigraph.artifact-restore-receipt.v2` receipt current restores write,
+  bound to the plan and backup receipt, for a restore into an absent scope
+  (both blobs listed as added, none as present); and
+- [`restore-receipt.json`](restore-receipt.json), the earlier
+  `cognigraph.artifact-restore-receipt.v1` form, still validated for receipts
+  kept from earlier releases.
 
 Their typed digests are valid and covered by the Rust test suite. The files
 are formatted for review; bundle metadata is the same object serialized as
@@ -56,21 +61,27 @@ and content digests—not manifest logical paths or signed location URIs.
 Symlinks, non-regular blobs, non-canonical metadata, missing or extra bytes,
 wrong lengths, and wrong digests fail verification.
 
-Restoration is intentionally offline and whole-scope. The target CAS root and
-normal `tenants` directory already exist; the derived tenant-incarnation scope
-must be absent. The CLI validates the complete bundle against an independently
-pinned plan digest, tenant, and incarnation, builds and rereads a sibling
-staging scope, publishes without replacing an existing target, rereads the
-normal CAS path, and then emits a restore receipt outside both the CAS and the
-closed source bundle.
+Restoration is intentionally offline. The target CAS root and normal
+`tenants` directory already exist. The CLI validates the complete bundle
+against an independently pinned plan digest, tenant, and incarnation. When the
+derived tenant-incarnation scope is absent, it builds a sibling staging scope
+and publishes it without replacing an existing target. When the scope exists,
+it rereads and hashes the plan blobs the scope already holds, refuses anything
+but a regular file at a blob path, and adds only the missing blobs, each
+hashed while staged and published with a per-file no-replace rename; blobs of
+other evidence records are left alone. Either way it rereads every plan blob
+through the normal CAS path and then emits a restore receipt, listing the
+added and the already present blobs, outside both the CAS and the closed
+source bundle.
 
-A pre-publication failure leaves the final path absent. If parent sync or the
-final reread fails after the atomic rename, the command says that the path was
-published but is not verified durable. The path is deliberately retained and
-must be inspected or verified; no retry may overwrite it.
+A pre-publication failure leaves the final path absent, or the existing scope
+unchanged. If parent sync or the final reread fails after publication, the
+command says that the path was published but is not verified durable. The
+path is deliberately retained and must be inspected or verified; no retry may
+overwrite it.
 
-Atomic directory publication is currently implemented for Linux/Android and
-Apple platforms. Windows and other unsupported targets fail closed before
+No-replace publication is currently implemented for Linux/Android and Apple
+platforms. Windows and other unsupported targets fail closed before
 publication.
 
 Backup and restore receipts are deterministic unkeyed operation observations

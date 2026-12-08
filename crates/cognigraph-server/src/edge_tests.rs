@@ -80,6 +80,7 @@ fn app(observability: &Observability, per_window: Option<u32>) -> Router {
         observability.clone(),
         Duration::from_millis(50),
         limiter,
+        None,
     )
     .layer(MockConnectInfo(peer))
 }

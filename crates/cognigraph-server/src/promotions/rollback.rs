@@ -112,6 +112,10 @@ impl PromotionManager {
             .reconcile_locked(tenant, incarnation, target, false)
             .await?;
         ensure_actionable_capacity(reconciliation.decisions_scanned)?;
+        ensure_evidence_not_rejected(
+            &reconciliation.rejected_evidence_ids,
+            &request.to_evidence_id,
+        )?;
         let current = self
             .current_raw(tenant, incarnation, target)
             .await?

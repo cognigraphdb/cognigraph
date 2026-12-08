@@ -23,6 +23,7 @@ impl PromotionManager {
         let registration_domain = key_registration_domain(payload.verification_key.purpose);
         validate_statement_scope(&request.statement, registration_domain, tenant, incarnation)?;
         validate_key_registration_payload(payload, now)?;
+        validate_canonical_principal_id(&payload.principal_id)?;
         let expected_id =
             key_registration_id(tenant, incarnation, &payload.verification_key.key_id);
         if payload.registration_id != expected_id {
@@ -101,13 +102,26 @@ impl PromotionManager {
                 "tenant governance key limit of {MAX_KEYS_PER_TENANT} is exhausted"
             )));
         }
+        // Stored identifiers may predate the canonical form, so both sides
+        // are compared canonically.
+        let principal = canonical_principal_id(&payload.principal_id);
         if existing_keys.iter().any(|record| {
             record.verification_key.key_id == payload.verification_key.key_id
-                || (record.principal_id == payload.principal_id
+                || (canonical_principal_id(&record.principal_id) == principal
                     && record.verification_key.purpose != payload.verification_key.purpose)
         }) {
             return Err(conflict(
                 "governance key id is already registered or a principal is crossing duties",
+            ));
+        }
+        // One user account holds one principal: a role change does not let
+        // the same person sign under a second identity.
+        if existing_keys.iter().any(|record| {
+            record.subject_user_key == payload.subject_user_key
+                && canonical_principal_id(&record.principal_id) != principal
+        }) {
+            return Err(conflict(
+                "governance subject user key is already registered under another principal; one user account holds one principal",
             ));
         }
 

@@ -52,6 +52,7 @@ cognigraph/
 │   │       ├── ollama.rs
 │   │       ├── gemini.rs
 │   │       ├── http.rs           # Provider HTTP client and send-failure reporting
+│   │       ├── input_hints.rs    # Query and document markers for asymmetric embedding models
 │   │       ├── retry.rs          # Bounded retry for provider calls
 │   │       ├── vectors.rs        # Checks on returned vectors before use
 │   │       ├── provider_error.rs # Upstream text to the log, never to a client
@@ -86,6 +87,7 @@ cognigraph/
 │           ├── error.rs          # CogniGraphError → HTTP status mapping
 │           ├── auth_middleware.rs# Bearer token + ScopePolicy checks
 │           ├── edge.rs           # Request edge: panic boundary, trace, CORS, timeout, rate limit, metrics
+│           ├── cors.rs           # Allowed cross-origin browser origins (same origin by default)
 │           ├── hardening.rs      # /metrics + per-address rate limiting
 │           └── routes/
 │               ├── mod.rs
@@ -95,6 +97,7 @@ cognigraph/
 │               ├── graph.rs      # Relationship upsert, edges, traversal
 │               ├── search/       # Vector, semantic, hybrid, graph-augmented search
 │               ├── construct/    # Ground/evaluate/propose/review/draft routes
+│               ├── neuron_transitions.rs # Neuron review transition table and history
 │               ├── neurons.rs    # Neuron lifecycle and graduation routes
 │               ├── stored_reads.rs # Stored neuron and chunk reads
 │               ├── sideviews.rs  # Side-view generation batches

@@ -9,6 +9,7 @@ use cognigraph_core::{CogniGraphError, VectorSearchOpts};
 use crate::error::AppError;
 use crate::state::AppState;
 
+use super::parent_hits::{LegRanks, ParentHits};
 use super::{
     default_embeddings_collection, default_limit, default_threshold, embed_query_cached,
     require_embedder,
@@ -54,6 +55,12 @@ pub(super) struct HybridSearchRequest {
     side_views_collection: String,
     #[serde(default = "default_weight")]
     side_view_weight: f64,
+    /// How a leg's several hits for one parent document count; see
+    /// [`ParentHits`]. Always part of the cache key: keys made while `sum`
+    /// was the default leave the field out and must not match a `best`
+    /// search.
+    #[serde(default)]
+    parent_hits: ParentHits,
     /// Refused when true: reads never return a stored vector.
     #[serde(default)]
     include_embedding: bool,
@@ -209,14 +216,18 @@ pub(super) async fn hybrid_search(
     let mut fused: HashMap<String, (f64, Option<Candidate>)> = HashMap::new();
     let keep_vector = req.include_embedding;
 
-    for (rank, hit) in bm25_hits.into_iter().enumerate() {
+    let mut bm25_ranks = LegRanks::new(req.parent_hits);
+    for (position, hit) in bm25_hits.into_iter().enumerate() {
         let id = hit
             .document
             .get("_id")
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        if !id.is_empty() {
+        if id.is_empty() {
+            continue;
+        }
+        if let Some(rank) = bm25_ranks.rank(&id, position) {
             let rrf = req.bm25_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused.entry(id).or_insert((0.0, None));
             entry.0 += rrf;
@@ -227,10 +238,14 @@ pub(super) async fn hybrid_search(
     // Keyed like the BM25 leg: an inline-embedded document resolves to its own
     // `_id`, so both legs of one document fuse into one row. A document the
     // text leg already returned keeps the text leg's document.
-    for (rank, hit) in vec_results.into_iter().enumerate() {
+    let mut vector_ranks = LegRanks::new(req.parent_hits);
+    for (position, hit) in vec_results.into_iter().enumerate() {
         if let (Some(doc_id), document) =
             super::resolve_owned_hit(&*state.backend, hit.document).await?
         {
+            let Some(rank) = vector_ranks.rank(&doc_id, position) else {
+                continue;
+            };
             let rrf = req.vector_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused.entry(doc_id).or_insert((0.0, None));
             entry.0 += rrf;
@@ -244,8 +259,12 @@ pub(super) async fn hybrid_search(
     // side-view row is written by the server and always points at its source,
     // so its RRF contribution lands on the parent document's entry and the
     // parent (never the synthetic Q&A row) is what surfaces.
-    for (rank, hit) in side_view_results.iter().enumerate() {
+    let mut side_view_ranks = LegRanks::new(req.parent_hits);
+    for (position, hit) in side_view_results.iter().enumerate() {
         if let Some(doc_id) = hit.document.get("document_id").and_then(|v| v.as_str()) {
+            let Some(rank) = side_view_ranks.rank(doc_id, position) else {
+                continue;
+            };
             let rrf = req.side_view_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused.entry(doc_id.to_string()).or_insert((0.0, None));
             entry.0 += rrf;
@@ -369,6 +388,10 @@ mod text_leg_tests;
 mod tie_tests;
 
 #[cfg(test)]
+#[path = "hybrid_parent_hits_tests.rs"]
+mod parent_hits_tests;
+
+#[cfg(test)]
 #[path = "hybrid_assist_tests.rs"]
 mod assist_tests;
 
@@ -420,6 +443,7 @@ mod tests {
                 include_side_views: false,
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
+                parent_hits: ParentHits::Sum,
                 include_embedding: false,
             }),
         )
@@ -473,6 +497,7 @@ mod tests {
             include_side_views: false,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            parent_hits: ParentHits::Sum,
             include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
@@ -542,6 +567,7 @@ mod tests {
                 include_side_views: false,
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
+                parent_hits: ParentHits::Sum,
                 include_embedding: false,
             }),
         )
@@ -585,6 +611,7 @@ mod tests {
             include_side_views: false,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            parent_hits: ParentHits::Sum,
             include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
@@ -684,6 +711,7 @@ mod tests {
             include_side_views,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            parent_hits: ParentHits::Sum,
             include_embedding: false,
         };
 
