@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.16 - 2026-12-08
+
+- Semantic Neurons follow a fixed review lifecycle: accept or reject a
+  proposed neuron, retire an accepted one. Any other move, including
+  accepting twice, answers 409 and changes nothing. Every transition, the
+  judge's automatic acceptance included, is appended to the neuron's
+  `review_history`, so earlier reviewers and notes are no longer
+  overwritten.
+
 ## v2.9.15 - 2026-12-08
 
 - Hybrid search now counts only each document's best chunk hit per retrieval

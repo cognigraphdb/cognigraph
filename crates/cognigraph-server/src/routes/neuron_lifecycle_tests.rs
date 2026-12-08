@@ -164,7 +164,9 @@ impl CompletionProvider for PausedJudge {
 #[tokio::test]
 async fn human_decisions_survive_late_acceptance_and_triage_results() {
     for queue in [false, true] {
-        for action in ["reject", "retire", "accept"] {
+        // The human decisions a proposed neuron allows; retiring needs an
+        // accepted one and is refused from proposed.
+        for action in ["reject", "accept"] {
             let (mut state, backend) = setup().await;
             let judge = Arc::new(PausedJudge {
                 queue,

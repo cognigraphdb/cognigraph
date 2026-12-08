@@ -28,6 +28,8 @@ mod neuron_lifecycle_tests;
 #[cfg(all(test, feature = "enterprise"))]
 mod neuron_read_failure_tests;
 #[cfg(feature = "enterprise")]
+pub(crate) mod neuron_transitions;
+#[cfg(feature = "enterprise")]
 pub mod neurons;
 #[cfg(feature = "enterprise")]
 pub mod promotions;
