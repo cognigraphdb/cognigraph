@@ -87,6 +87,7 @@ cognigraph/
 │           ├── error.rs          # CogniGraphError → HTTP status mapping
 │           ├── auth_middleware.rs# Bearer token + ScopePolicy checks
 │           ├── edge.rs           # Request edge: panic boundary, trace, CORS, timeout, rate limit, metrics
+│           ├── cors.rs           # Allowed cross-origin browser origins (same origin by default)
 │           ├── hardening.rs      # /metrics + per-address rate limiting
 │           └── routes/
 │               ├── mod.rs

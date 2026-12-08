@@ -15,6 +15,7 @@ mod cgql_runner;
 mod community_tests;
 mod config;
 mod container_init;
+mod cors;
 mod dotenv_file;
 mod edge;
 mod edition;
@@ -739,11 +740,16 @@ async fn serve() {
             60,
         ))
     });
+    tracing::info!(
+        origins = %cors::describe(&config.cors_allowed_origins),
+        "Cross-origin browser access"
+    );
     let app = edge::edge(
         app,
         observability,
         std::time::Duration::from_secs(config.request_timeout_secs),
         limiter,
+        cors::layer(&config.cors_allowed_origins),
     );
     #[cfg(feature = "enterprise")]
     let jobs = state.jobs.clone();

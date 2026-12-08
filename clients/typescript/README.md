@@ -94,6 +94,14 @@ those, catch the typed error and decide, for example by re-reading the
 document or using an idempotent `UPSERT`. A caller's `AbortSignal` stops a
 call and its retries at once.
 
+## In a browser
+
+Bun and Node are not subject to CORS. A browser page served from another
+origin than the server can call it only if the server lists that origin in
+`COGNIGRAPH_CORS_ALLOWED_ORIGINS` (scheme, host and port, comma-separated, or
+`*`); by default the server answers only its own origin, which the embedded
+console uses.
+
 ## Development
 
 ```sh

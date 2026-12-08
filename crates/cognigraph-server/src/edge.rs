@@ -1,5 +1,5 @@
 //! The layers every request passes before it reaches a route: the panic
-//! boundary, tracing, CORS, the request timeout and the optional rate
+//! boundary, tracing, CORS (only for the configured origins), the request timeout and the optional rate
 //! limiter, with the metrics layer around all of them.
 
 use std::sync::Arc;
@@ -20,18 +20,23 @@ pub fn edge<S>(
     observability: Observability,
     timeout: Duration,
     limiter: Option<Arc<RateLimiter>>,
+    cors: Option<CorsLayer>,
 ) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
     let metrics = observability.metrics.clone();
-    let app = panic_boundary::catch(app, metrics)
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            timeout,
-        ));
+    let app = panic_boundary::catch(app, metrics).layer(TraceLayer::new_for_http());
+    // Without a layer no CORS header is sent: only the same origin can read
+    // an answer.
+    let app = match cors {
+        Some(cors) => app.layer(cors),
+        None => app,
+    };
+    let app = app.layer(TimeoutLayer::with_status_code(
+        StatusCode::REQUEST_TIMEOUT,
+        timeout,
+    ));
     let app = match limiter {
         Some(limiter) => app.layer(axum::middleware::from_fn_with_state(limiter, rate_limit)),
         None => app,

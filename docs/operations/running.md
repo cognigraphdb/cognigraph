@@ -229,7 +229,9 @@ security policy (no inline scripts, `frame-ancestors 'none'`),
 `Referrer-Policy: no-referrer`; the console cannot be embedded in another
 site's frame.
 
-For the split-port development setup, start the Rust API on port 3001, then run
+For the split-port development setup, start the Rust API on port 3001 with
+`COGNIGRAPH_CORS_ALLOWED_ORIGINS=http://localhost:3000` (the console's origin;
+without it the browser refuses the API's answers), then run
 `bun run dev` from `ui/`. Bun serves the UI on its advertised localhost URL
 (normally port 3000); the dev command explicitly selects API port 3001 while
 keeping the browser's host and protocol. To select different ports:
