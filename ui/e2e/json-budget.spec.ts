@@ -46,7 +46,7 @@ test("a result over the line budget renders the budget and downloads in full", a
   expect(documents.at(-1)).toMatchObject({ _key: `row-${rows - 1}`, ordinal: rows - 1 });
 });
 
-test("the inspector prints a stored embedding as its length", async ({
+test("the inspector shows a stored vector by its marker and saving keeps it", async ({
   page,
   request,
   admin,
@@ -58,17 +58,28 @@ test("the inspector prints a stored embedding as its length", async ({
     data: { collection, _key: "vectored", title: "Vectored", embedding },
   });
   expect(created.status()).toBe(200);
-  const stored = await request.get(`/api/documents/${collection}/vectored`, { headers: admin });
-  expect((await stored.json()).embedding).toHaveLength(64);
+  const read = async () =>
+    (await request.get(`/api/documents/${collection}/vectored`, { headers: admin })).json();
+  // Reads leave the vector out and mark it with its dimension.
+  const stored = await read();
+  expect(stored.embedding).toBeUndefined();
+  expect(stored._vector).toEqual({ dimension: 64 });
 
   await page.goto(`/collections/${collection}?doc=vectored`);
   await login(page);
   const inspector = page.locator(".inspector");
-  await expect(inspector).toContainText('"[64 numbers, not shown]"');
+  await expect(inspector).toContainText('"_vector"');
+  await expect(inspector).toContainText('"dimension": 64');
   expect(await inspector.locator(".json-code li").count()).toBeLessThan(20);
 
-  // Editing still starts from the stored document, vector included.
+  // Editing starts from the document as read; saving it keeps the stored vector.
   await page.getByRole("button", { name: "Edit", exact: true }).click();
-  const draft = JSON.parse(await page.getByRole("textbox", { name: "Document JSON" }).inputValue());
-  expect(draft.embedding).toEqual(embedding);
+  const editor = page.getByRole("textbox", { name: "Document JSON" });
+  const draft = JSON.parse(await editor.inputValue());
+  expect(draft.embedding).toBeUndefined();
+  expect(draft._vector).toEqual({ dimension: 64 });
+  await editor.fill(JSON.stringify({ ...draft, title: "Vectored again" }));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  expect(await read()).toMatchObject({ title: "Vectored again", _vector: { dimension: 64 } });
 });

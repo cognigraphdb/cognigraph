@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.3 - 2026-12-08
+
+- Test suite only: the console browser tests check the read-only vector marker
+  and expect a tenant admin's `/metrics` request to be refused.
+
 ## v2.9.2 - 2026-12-08
 
 - Verification only: the Native release checks expect the typed 422 answer

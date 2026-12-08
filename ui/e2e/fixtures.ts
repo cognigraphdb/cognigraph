@@ -45,6 +45,9 @@ export const test = base.extend<Fixture>({
   diagnostics: [
     async ({ page, baseURL }, use, testInfo) => {
       const allowed = new Set(["GET /api/auth/session 401"]);
+      // With tenants, only the host administrator reads /metrics; Operations
+      // shows the metrics as unavailable to a tenant admin.
+      if (edition === "enterprise") allowed.add("GET /metrics 403");
       const failures: string[] = [];
       page.on("pageerror", (error) => failures.push(error.message));
       page.on("response", (response) => {
