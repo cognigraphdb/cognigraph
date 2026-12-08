@@ -248,7 +248,7 @@ async function main() {
     provider: "deterministic loopback embedding stub; no hosted calls",
     runs: [],
   };
-  const root = mkdtempSync(join(tmpdir(), "cg68-native-"));
+  const root = mkdtempSync(join(tmpdir(), "native-readiness-"));
   try {
     report.configuration = rejectedConfiguration(binary, edition, root);
     for (const mode of MODES) {

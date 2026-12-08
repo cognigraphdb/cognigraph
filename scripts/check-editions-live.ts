@@ -27,7 +27,7 @@ function require(condition: unknown, message: string): asserts condition {
 export async function check(community: string, enterprise: string) {
   const env = filteredEnv();
   const stub = embeddings();
-  const directory = mkdtempSync(join(tmpdir(), "cg45-live-"));
+  const directory = mkdtempSync(join(tmpdir(), "editions-live-"));
   const communityServer = join(community, "cognigraph-server");
   const enterpriseServer = join(enterprise, "cognigraph-server");
   try {
@@ -97,11 +97,11 @@ export async function check(community: string, enterprise: string) {
       await http(
         base,
         "/api/query",
-        { query: 'INSERT { _key: "three", title: "CG45" } INTO notes' },
+        { query: 'INSERT { _key: "three", title: "Editions probe" } INTO notes' },
         token,
       );
       require((await http(base, "/api/documents/notes/three", undefined, token)).title ===
-        "CG45", "CGQL insert");
+        "Editions probe", "CGQL insert");
       await http(base, "/api/documents/notes/three", undefined, token, "DELETE");
       for (const path of ["/api/neurons", "/api/jobs", "/api/governance/status", "/health/jobs"]) {
         await http(base, path, undefined, token, undefined, 404);

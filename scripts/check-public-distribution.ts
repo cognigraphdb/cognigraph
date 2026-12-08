@@ -30,9 +30,12 @@ export const RECORDS = "docs/private";
 export const CATALOG = `${RECORDS}/evidence/catalog.json`;
 const SHA256 = /^[0-9a-f]{64}$/;
 // Tickets and decision records are private; public files state behaviour instead of naming them.
+// A ticket number counts in any case, with or without `-` or `_` between the letters and
+// the digits; `cgql` and other words are not numbers. Bytes that must stay fixed are listed
+// per file in the policy's `ticket_number_fixed_bytes`.
 // The patterns run over bytes (latin1), so \w and \b are ASCII as in Python's bytes patterns.
 const INTERNAL_REFERENCE =
-  /(?<![A-Za-z0-9])CG-[0-9]+|decision_[a-z0-9][a-z0-9_]*\.md(?![A-Za-z0-9_]|\.[A-Za-z0-9_])/;
+  /(?<![A-Za-z0-9])[Cc][Gg][-_]?[0-9]+|decision_[a-z0-9][a-z0-9_]*\.md(?![A-Za-z0-9_]|\.[A-Za-z0-9_])/;
 const HOST = /(?<![a-zA-Z0-9-])[a-zA-Z0-9][a-zA-Z0-9.-]*\.up\.railway\.app\b/;
 const SECRET =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bdckr_pat_[A-Za-z0-9_-]{20,}|\bsk-(?:proj-)?[A-Za-z0-9_-]{30,}/;
@@ -138,6 +141,7 @@ export function check(root: string, names?: string[], privateRoot?: string): Rep
   const publicInputs = key(policy, "semantic_neuron_test_inputs");
   const internal = key(policy, "internal_records");
   const referenceExempt = key(policy, "internal_reference_exempt");
+  const fixedBytes = key(policy, "ticket_number_fixed_bytes");
   let checked = 0;
   for (const name of candidates) {
     if (!safePath(name)) {
@@ -192,7 +196,29 @@ export function check(root: string, names?: string[], privateRoot?: string): Rep
       errors.push(`${name}: use an example origin; actual Railway hostname is private`);
     }
     if (SECRET.test(bytes)) errors.push(`${name}: credential-shaped content requires review`);
-    if (INTERNAL_REFERENCE.test(bytes) && !listed(name, referenceExempt)) {
+    let searched = bytes;
+    if (name === POLICY) {
+      // The policy names the fixed bytes it allows; those names are not references.
+      for (const entry of Object.values(fixedBytes as Record<string, Json>)) {
+        for (const literal of key(entry, "literals") as string[]) {
+          searched = searched.split(Buffer.from(literal, "utf8").toString("latin1")).join("");
+        }
+      }
+    }
+    const fixed = get(fixedBytes, name);
+    if (truthy(fixed)) {
+      if (!get(fixed, "reason")) errors.push(`${name}: fixed ticket-number bytes lack a rationale`);
+      for (const literal of key(fixed, "literals") as string[]) {
+        const encoded = Buffer.from(literal, "utf8").toString("latin1");
+        if (!searched.includes(encoded)) {
+          errors.push(
+            `${name}: fixed ticket-number bytes \`${literal}\` are gone; remove the exemption`,
+          );
+        }
+        searched = searched.split(encoded).join("");
+      }
+    }
+    if (INTERNAL_REFERENCE.test(searched) && !listed(name, referenceExempt)) {
       errors.push(`${name}: names an internal ticket or decision record`);
     }
     if (name.startsWith("fixtures/semantic-neurons/") && suffix(name) !== ".md") {

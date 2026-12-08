@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.248 - 2026-12-08
+
+- The construction examples use descriptive names (`example-space`,
+  `example-notes`); test fixtures were renamed the same way.
+
 ## v2.7.247 - 2026-12-08
 
 - The Docker image's health check follows `COGNIGRAPH_PORT`: a container

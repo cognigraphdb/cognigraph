@@ -272,7 +272,7 @@ function run(args: string[], check = true): string {
 }
 
 async function container(image: string): Promise<[string, string]> {
-  const name = `cg64-fixtures-${createHash("sha256").update(image).digest("hex").slice(0, 8)}`;
+  const name = `arangodump-fixtures-${createHash("sha256").update(image).digest("hex").slice(0, 8)}`;
   run(["docker", "rm", "-f", name], false);
   run([
     "docker",

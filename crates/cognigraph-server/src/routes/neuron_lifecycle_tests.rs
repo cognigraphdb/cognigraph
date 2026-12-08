@@ -21,7 +21,7 @@ use crate::state::AppState;
 mod backend;
 use backend::ControlledBackend;
 
-const SPACE: &str = "cg21";
+const SPACE: &str = "neuron-lifecycle";
 
 async fn setup() -> (AppState, Arc<ControlledBackend>) {
     let backend = Arc::new(ControlledBackend::default());
@@ -32,7 +32,7 @@ async fn setup() -> (AppState, Arc<ControlledBackend>) {
             "relation_rules":[{"source":"Nimbus","relation":"HOSTS","target":"DataCloud","when_any":[]}]}}},
         "review_policies":{"type":"document","documents":{SPACE:{
             "_key":SPACE,"injection_suite_passed":true,"sampling_rate":1.0,
-            "auto_accept":{"kinds":["relation_hint"],"min_confidence":0.9,"qualified_judges":["cg21-judge"]}}}}
+            "auto_accept":{"kinds":["relation_hint"],"min_confidence":0.9,"qualified_judges":["neuron-lifecycle-judge"]}}}}
     }})).await.unwrap();
     (AppState::new_shared(backend.clone()), backend)
 }
@@ -143,9 +143,9 @@ struct PausedJudge {
 impl CompletionProvider for PausedJudge {
     fn model_name(&self) -> &str {
         if self.partner {
-            "cg21-partner"
+            "neuron-lifecycle-partner"
         } else {
-            "cg21-judge"
+            "neuron-lifecycle-judge"
         }
     }
     async fn complete_json(&self, _: &str, _: &str, schema: &Value) -> anyhow::Result<Value> {
@@ -357,8 +357,8 @@ async fn agreement_lane_rechecks_after_the_partner_returns() {
                 "review_policies",
                 SPACE,
                 json!({"auto_accept":{
-            "kinds":["relation_hint"],"min_confidence":0.9,"qualified_judges":["cg21-judge"],
-            "agreement":{"judges":["cg21-judge","cg21-partner"],"kinds":["relation_hint"],
+            "kinds":["relation_hint"],"min_confidence":0.9,"qualified_judges":["neuron-lifecycle-judge"],
+            "agreement":{"judges":["neuron-lifecycle-judge","neuron-lifecycle-partner"],"kinds":["relation_hint"],
                 "min_confidence":0.9,"concordance_measured":true}}}),
             )
             .await

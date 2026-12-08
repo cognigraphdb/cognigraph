@@ -450,7 +450,7 @@ async function main() {
     provider: "deterministic loopback embedding stub; no hosted model calls",
     runs: [],
   };
-  const root = mkdtempSync(join(tmpdir(), "cg67-native-"));
+  const root = mkdtempSync(join(tmpdir(), "native-runtime-"));
   try {
     for (const mode of MODES) {
       const directory = join(root, mode);

@@ -54,16 +54,16 @@ The files below are complete `/api/jobs` envelopes:
 
 | File | Kind | Prerequisite |
 |---|---|---|
-| [ingest-job.json](ingest-job.json) | `construct.ingest` | Accepted `cg22-demo` space; applies its accepted rules/neurons |
+| [ingest-job.json](ingest-job.json) | `construct.ingest` | Accepted `example-space` space; applies its accepted rules/neurons |
 | [evaluate-job.json](evaluate-job.json) | `construct.evaluate` | Existing graph to evaluate; inline spec is frozen, graph is read on execution |
-| [draft-job.json](draft-job.json) | `construct.draft` | `cg22-draft-job` must be a new space; main completion provider |
-| [sideviews-job.json](sideviews-job.json) | `sideviews.generate` | Ordinary `cg22-notes` source plus side-view completion and embedding providers |
+| [draft-job.json](draft-job.json) | `construct.draft` | `example-draft-job` must be a new space; main completion provider |
+| [sideviews-job.json](sideviews-job.json) | `sideviews.generate` | Ordinary `example-notes` source plus side-view completion and embedding providers |
 
 ```bash
 curl -sS -i "$COGNIGRAPH_URL/api/jobs" \
   -H "Authorization: Bearer $COGNIGRAPH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: cg22-draft-job-1' \
+  -H 'Idempotency-Key: example-draft-job-1' \
   --data-binary @docs/examples/construction/draft-job.json
 
 cognigraph job status JOB_ID
@@ -85,7 +85,7 @@ CLI `job submit` takes the **input only**, not the full envelope:
 
 ```bash
 cognigraph job submit sideviews.generate \
-  '{"collection":"cg22-notes","count":12}' --idempotency-key cg22-cli-sideviews-1
+  '{"collection":"example-notes","count":12}' --idempotency-key example-cli-sideviews-1
 ```
 
 Input is capped at 16 MiB, plus a 64 KiB HTTP envelope allowance. Ingest jobs
@@ -101,7 +101,7 @@ for checkpointing, cancellation, retry, and archive semantics.
 curl -sS -i "$COGNIGRAPH_URL/api/construct/draft" \
   -H "Authorization: Bearer $COGNIGRAPH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: cg22-draft-route-1' \
+  -H 'Idempotency-Key: example-draft-route-1' \
   --data-binary @docs/examples/construction/draft-async.json
 ```
 
@@ -126,13 +126,13 @@ chunk. Self-checks always inspect the full supplied corpus.
 Seed one synthetic ordinary source, then submit:
 
 ```bash
-cognigraph doc put cg22-notes \
+cognigraph doc put example-notes \
   '{"_key":"note-1","text":"Alpha supplies Beta."}'
 
 curl -sS -i "$COGNIGRAPH_URL/api/sideviews/generate" \
   -H "Authorization: Bearer $COGNIGRAPH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: cg22-sideviews-1' \
+  -H 'Idempotency-Key: example-sideviews-1' \
   --data-binary @docs/examples/construction/sideviews.json
 ```
 
