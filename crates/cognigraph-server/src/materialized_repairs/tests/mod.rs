@@ -15,3 +15,5 @@ mod projection_capacity;
 mod generation_capacity;
 
 mod backend_boundary;
+
+mod read_only_queries;

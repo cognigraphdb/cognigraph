@@ -11,7 +11,9 @@ impl PromotionManager {
     ) -> Result<SemanticRepairGenerationRecord, CogniGraphError> {
         require_native_atomic_backend(self)?;
         validate_record_id("semantic_repair_generation_id", id)?;
-        self.ensure_materialized_repair_repository(tenant).await?;
+        if !self.repository_for_reading(tenant).await? {
+            return Err(not_found("semantic repair generations", id));
+        }
         let key = scoped_key(tenant, incarnation, "m26g", id);
         let record = self
             .get_authority_raw::<SemanticRepairGenerationRecord>(
@@ -39,7 +41,9 @@ impl PromotionManager {
                 "M26 generation page limit must be between 1 and {MAX_M26_LIST_PAGE_SIZE}"
             )));
         }
-        self.ensure_materialized_repair_repository(tenant).await?;
+        if !self.repository_for_reading(tenant).await? {
+            return Ok((Vec::new(), None));
+        }
         let prefix = scoped_key(tenant, incarnation, "m26g", "");
         if let Some(cursor) = cursor
             && !cursor.starts_with(&prefix)

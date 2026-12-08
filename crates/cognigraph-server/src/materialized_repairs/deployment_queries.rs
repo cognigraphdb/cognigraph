@@ -10,7 +10,9 @@ impl PromotionManager {
         space_type: &str,
     ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
         require_native_atomic_backend(self)?;
-        self.ensure_materialized_repair_repository(tenant).await?;
+        if !self.repository_for_reading(tenant).await? {
+            return Ok(None);
+        }
         let _guard = self.transition_lock.lock(tenant).await;
         self.current_semantic_repair_deployment_locked(tenant, incarnation, space_type)
             .await
