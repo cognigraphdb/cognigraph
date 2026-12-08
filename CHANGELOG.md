@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.257 - 2026-12-08
+
+- The query embedding cache is keyed on the exact query text, so differently
+  cased queries no longer share a vector. A cached vector of the wrong length
+  is ignored, and the persistent cache file keeps at most
+  `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` embeddings. A persistent cache file
+  from an earlier release is emptied when the server starts.
+
 ## v2.7.256 - 2026-12-08
 
 - The ArangoDB dump importer resolves edges in one pass with key lookups

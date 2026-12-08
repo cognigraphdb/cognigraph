@@ -279,23 +279,32 @@ async fn embed_query(
 }
 
 /// Embed a query with cache support. Checks the cache first; on miss,
-/// embeds via the provider and stores the result.
+/// embeds via the provider and stores the result. The cache is keyed on the
+/// exact query text. A cached vector is used, and a fresh one stored, only
+/// when it is non-empty and has the provider's dimension (when the provider
+/// states one); anything else is a miss and is never cached.
 async fn embed_query_cached(
     embedder: &dyn cognigraph_embeddings::EmbeddingProvider,
     cache: Option<&dyn QueryCache>,
     query: &str,
 ) -> Result<Vec<f64>, AppError> {
     let model = embedder.model_name();
+    let usable = |vector: &[f64]| {
+        !vector.is_empty() && embedder.dimension().is_none_or(|d| vector.len() == d)
+    };
 
     if let Some(c) = cache
         && let Some(cached) = c.get_embedding(query, model).await
+        && usable(&cached)
     {
         return Ok(cached);
     }
 
     let embedding = embed_query(embedder, query).await?;
 
-    if let Some(c) = cache {
+    if let Some(c) = cache
+        && usable(&embedding)
+    {
         c.put_embedding(query, model, embedding.clone()).await;
     }
 
@@ -317,3 +326,7 @@ mod hit_resolution_tests;
 #[cfg(test)]
 #[path = "hydration_failure_tests.rs"]
 mod hydration_failure_tests;
+
+#[cfg(test)]
+#[path = "embedding_cache_tests.rs"]
+mod embedding_cache_tests;
