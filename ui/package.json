@@ -21,7 +21,7 @@
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
     "@phosphor-icons/react": "^2.1.10",
-    "antd": "^6.7.2",
+    "antd": "^6.7.3",
     "codemirror": "^6.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

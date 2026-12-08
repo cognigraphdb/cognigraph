@@ -55,7 +55,7 @@ reqwest = { workspace = true }
 
 [build-dependencies]
 serde_json = { workspace = true }
-serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize"] }
 
 [[bench]]
 name = "load"
