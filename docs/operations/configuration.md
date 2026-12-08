@@ -189,7 +189,7 @@ itself, and may share its environment.
 | Variable | Default | Meaning |
 |---|---|---|
 | `COGNIGRAPH_EMBEDDING_MODEL` | Provider default | Model name override |
-| `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` | `120` | How long one request to the embedding provider (`openai`, `ollama` or `gemini`) may take, connection included, from 1 to 3600 seconds. Each retry gets the whole limit again. Raise it for a large local model that embeds a 32-text batch slowly; a request that runs out of time is logged as `… embeddings request timed out after …`, not as a connection failure |
+| `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` | `120` | How long one request to the embedding provider may take, connection included, from 1 to 3600 seconds. Each retry gets the whole limit again. Raise it for a large local model that embeds a 32-text batch slowly; a request that runs out of time is logged as `… embeddings request timed out after …`, not as a connection failure |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL for embeddings when `COGNIGRAPH_EMBEDDING_PROVIDER=ollama`; a trailing slash is ignored. Ollama is not a completion provider |
 | `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries, at least 1 |
 | `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Most cached result lists, and most cached query embeddings (in memory and, with the persistent backend, in its file, where the oldest written are removed first), from 1 to 100000. Nothing is reserved up front. In multi-tenant mode it is shared among open tenant stores (at least 1 entry each) |

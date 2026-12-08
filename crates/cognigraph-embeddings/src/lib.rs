@@ -1,6 +1,7 @@
-//! Embedding providers for CogniGraph: OpenAI-compatible APIs, Ollama and
-//! Gemini, the ones the server can be configured with. Chat-completion
-//! clients are in [`completion`].
+//! Embedding providers for CogniGraph: one module per provider the server can
+//! be configured with, as listed under `COGNIGRAPH_EMBEDDING_PROVIDER` in
+//! docs/operations/configuration.md. Chat-completion clients are in
+//! [`completion`].
 
 pub mod completion;
 pub mod gemini;

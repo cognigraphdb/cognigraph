@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.267 - 2026-12-08
+
+- `LICENSING.md` lists only capabilities the Community binaries ship: index
+  lookups and scan pushdown, and the embedding providers named in the
+  configuration reference (no Cloudflare or ONNX).
+
 ## v2.7.266 - 2026-12-08
 
 - CGQL reference: the query shape, validation rules and logical plan now match

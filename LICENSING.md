@@ -32,10 +32,13 @@ a Permitted Purpose. A hosted "CogniGraph as a service" is not.
 - Native storage backend (redb primary, resident and paged modes, rebuildable
   derivatives)
 - CGQL v2: `FOR`/`FILTER`/`SORT`/`LIMIT`/`LET`/`COLLECT`, subqueries, joins,
-  traversals, mutations, `EXPLAIN ANALYZE`, index-assisted planning
+  traversals, mutations, `EXPLAIN ANALYZE`, equality lookups on declared
+  indexes, and filter, projection and limit pushdown into scans
 - Full-text (tantivy) and vector search, hybrid retrieval, semantic query cache
 - Lua scripting with `graph.query()` and the instruction/time budgets
-- Embedding providers (OpenAI-compatible, Ollama, Cloudflare, ONNX)
+- Embedding providers selected at start with `COGNIGRAPH_EMBEDDING_PROVIDER`
+  (the [configuration reference](docs/operations/configuration.md#configuration-reference)
+  lists them)
 - Authentication, JWT, RBAC, rate limiting, request timeouts
 - The HTTP API, OpenAPI document, CLI, management console, Docker image and
   Helm chart
