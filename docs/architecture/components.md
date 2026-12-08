@@ -97,6 +97,7 @@ cognigraph/
 │               ├── graph.rs      # Relationship upsert, edges, traversal
 │               ├── search/       # Vector, semantic, hybrid, graph-augmented search
 │               ├── construct/    # Ground/evaluate/propose/review/draft routes
+│               ├── neuron_transitions.rs # Neuron review transition table and history
 │               ├── neurons.rs    # Neuron lifecycle and graduation routes
 │               ├── stored_reads.rs # Stored neuron and chunk reads
 │               ├── sideviews.rs  # Side-view generation batches
