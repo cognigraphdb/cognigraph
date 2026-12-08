@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.252 - 2026-12-08
+
+- The job list pages by cursor only: `GET /api/jobs?offset=…` and
+  `cognigraph job list --offset` are refused with a pointer to
+  `next_cursor`, and cursors from before the current format are refused as
+  stale. Semantic Repair requests for a tenant whose store cannot be opened
+  now report that error instead of "unsupported backend".
+
 ## v2.7.251 - 2026-12-08
 
 - A side-view regeneration whose model answers with no questions keeps the

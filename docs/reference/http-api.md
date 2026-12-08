@@ -229,7 +229,7 @@ with `include_side_views: true`.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/jobs` | Idempotently submit `construct.ingest`, `construct.evaluate`, `construct.draft`, or `sideviews.generate` work; M21 context v4 selects verified local-CAS evaluation/job v2, M22 context v5 selects prepared-corpus derivation/job v3, and M23 context v6 selects raw-document preparation plus derivation/job v4 |
-| GET | `/api/jobs` | List projected job summaries with a tenant/filter-bound cursor and `archived=exclude\|include\|only`; explicit `offset` is deprecated and hot-only |
+| GET | `/api/jobs` | List projected job summaries with a tenant/filter-bound cursor and `archived=exclude\|include\|only`; `offset` is refused |
 | GET | `/api/jobs/{id}` | Read immutable input, result/error, and transition history; successful M21-M23 results include a durable `artifact_consumption` receipt, with a derivation receipt for M22/M23 and a nested preparation receipt for M23 |
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
 | POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |

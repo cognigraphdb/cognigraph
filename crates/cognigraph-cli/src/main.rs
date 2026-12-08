@@ -408,7 +408,6 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             limit,
             cursor,
             archived,
-            offset,
         } => {
             let path = job_list_path(
                 kind.as_deref(),
@@ -416,7 +415,6 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 limit,
                 cursor.as_deref(),
                 archived.as_deref(),
-                offset,
             )?;
             Ok(Some(api.get(&path)?))
         }
@@ -1317,7 +1315,6 @@ fn job_list_path(
     limit: Option<u64>,
     cursor: Option<&str>,
     archived: Option<&str>,
-    offset: Option<u64>,
 ) -> Result<String, String> {
     let mut query = Vec::new();
     if let Some(kind) = kind {
@@ -1334,9 +1331,6 @@ fn job_list_path(
     }
     if let Some(archived) = archived {
         query.push(("archived", archived.to_string()));
-    }
-    if let Some(offset) = offset {
-        query.push(("offset", offset.to_string()));
     }
     api_path(&["jobs"], &query)
 }
@@ -1508,7 +1502,6 @@ mod tests {
                 limit: None,
                 cursor: None,
                 archived: None,
-                offset: None,
             },
         ] {
             assert!(
@@ -1523,7 +1516,7 @@ mod tests {
     }
 
     #[test]
-    fn m17_job_list_query_maps_cursor_archive_and_legacy_offset() {
+    fn m17_job_list_query_maps_cursor_and_archive() {
         assert_eq!(
             job_list_path(
                 Some("construct.evaluate"),
@@ -1531,17 +1524,12 @@ mod tests {
                 Some(25),
                 Some("v1.next_page-2"),
                 Some("include"),
-                None,
             )
             .unwrap(),
             "/jobs?kind=construct.evaluate&status=failed&limit=25&cursor=v1.next_page-2&archived=include"
         );
         assert_eq!(
-            job_list_path(None, None, None, None, None, Some(10)).unwrap(),
-            "/jobs?offset=10"
-        );
-        assert_eq!(
-            job_list_path(None, None, None, None, None, None).unwrap(),
+            job_list_path(None, None, None, None, None).unwrap(),
             "/jobs"
         );
     }

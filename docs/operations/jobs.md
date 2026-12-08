@@ -124,21 +124,20 @@ retrieval must explicitly set `include_side_views: true`.
 
 ### Listing and cursor compatibility
 
-`GET /api/jobs` uses cursor pagination unless the request explicitly supplies
-`offset`. The default response has `pagination: "cursor"`, `total: null`, a
+`GET /api/jobs` pages by cursor. The response has `pagination: "cursor"`, `total: null`, a
 bounded `scanned` count, and `next_cursor`; feed that cursor into the next
 request until it is null. Cursors are opaque, tenant-incarnation scoped, and
 bound to the `kind`, `status`, and `archived` filters. Reusing one with changed
 filters, another tenant, or a replaced tenant incarnation returns HTTP 400.
 Status filtering is a live queue view, not a frozen snapshot, so a concurrent
 transition can change which later page contains a job.
-Responses emit opaque v2 cursors whose storage position is base64url encoded;
-the server still accepts safe v1 cursors created before M17 verification.
+Cursors are versioned (`v2.`, storage position base64url encoded); any other
+version is refused as stale.
 
 The `archived` filter is `exclude` (default), `include` (hot and archived), or
-`only`. Supplying deprecated `offset` selects the old exact-total path: it scans
-the hot collection, cannot include archived records, and is capped at offset
-10,000. `cursor` and `offset` are mutually exclusive.
+`only`. The exact-total `offset` listing was removed: a request with `offset` is
+refused with HTTP 400 naming `next_cursor`, and so is `cognigraph job list
+--offset`.
 
 The CLI mirrors these surfaces. Prefix a JSON file with `@`; without that
 prefix the argument itself must be valid inline JSON:
@@ -150,7 +149,6 @@ cognigraph job submit construct.draft @draft-input.json --idempotency-key draft-
 cognigraph job submit sideviews.generate @sideviews-input.json --idempotency-key sideviews-1
 cognigraph job list --status running --archived exclude
 cognigraph job list --archived include --cursor NEXT_CURSOR
-cognigraph job list --offset 500                    # deprecated compatibility path
 cognigraph job status JOB_ID
 cognigraph job cancel JOB_ID --reason 'superseded source snapshot'
 cognigraph job retry JOB_ID --mode resume --idempotency-key retry-1

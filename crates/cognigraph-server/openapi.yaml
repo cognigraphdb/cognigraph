@@ -190,10 +190,9 @@ components:
       properties:
         jobs: { type: array, items: { $ref: '#/components/schemas/JobSummary' } }
         count: { type: integer, minimum: 0 }
-        total: { type: integer, minimum: 0, nullable: true, description: Exact only for deprecated offset mode; null for bounded cursor mode. }
+        total: { type: integer, minimum: 0, nullable: true, description: Always null; the bounded cursor list does not count the whole tenant. }
         limit: { type: integer, minimum: 1 }
-        pagination: { type: string, enum: [cursor, offset] }
-        offset: { type: integer, minimum: 0, nullable: true }
+        pagination: { type: string, enum: [cursor] }
         next_cursor: { type: string, nullable: true }
         scanned: { type: integer, minimum: 0, nullable: true, description: Lightweight catalog rows inspected by this bounded cursor request. }
     Sha256Digest:
@@ -5072,9 +5071,8 @@ paths:
       description: >-
         Cursor mode is the default and reads a repairable lightweight catalog in
         stable newest-first key order with a fixed scan budget. Exact total is
-        deliberately null. Supplying offset selects the deprecated exact-total
-        compatibility path, capped at 10,000 and limited to non-archived jobs.
-        Cursors bind the tenant incarnation and all filters; status pagination is
+        deliberately null. An `offset` parameter is refused with 400; page by
+        following `next_cursor`. Cursors bind the tenant incarnation and all filters; status pagination is
         a live view rather than a point-in-time snapshot.
       parameters:
         - name: kind
@@ -5084,9 +5082,8 @@ paths:
           in: query
           schema: { $ref: '#/components/schemas/JobStatus' }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: cursor, in: query, schema: { type: string }, description: Opaque cursor returned by the previous page; mutually exclusive with offset. }
+        - { name: cursor, in: query, schema: { type: string }, description: Opaque cursor returned by the previous page. }
         - { name: archived, in: query, schema: { type: string, enum: [exclude, include, only], default: exclude } }
-        - { name: offset, in: query, deprecated: true, schema: { type: integer, minimum: 0, maximum: 10000 }, description: Supplying this parameter opts into the deprecated exact-total path. }
       responses:
         '200':
           description: Tenant-scoped jobs, newest first
