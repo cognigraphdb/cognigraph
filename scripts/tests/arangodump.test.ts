@@ -480,7 +480,7 @@ describe("records", () => {
     const report = await read(dump.dump);
     const listed = report.errors
       .filter((e: { code: string }) => e.code === "unresolved_edge")
-      .map((e: { key: string }) => e.key);
+      .map((e) => e.key);
     expect(listed).toEqual(Array.from({ length: UNRESOLVED_EDGE_REPORT_LIMIT }, (_, i) => key(i)));
     expect(report.errors.at(-1)).toEqual({
       code: "unresolved_edges_truncated",
