@@ -79,6 +79,9 @@ class Rejected extends Error {
   }
 }
 
+/** Unresolved edges listed per edge collection before only the total is. */
+export const UNRESOLVED_EDGE_REPORT_LIMIT = 100;
+
 function error(code: string, context: Record<string, Json> = {}): Problem {
   const problem: Problem = { code };
   for (const [key, value] of Object.entries(context))
@@ -336,6 +339,8 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
     const problem = checkName(name, reserved);
     if (problem) {
       errors.push(problem);
+      // Edges into it are not reported again as unresolved.
+      failed.add(name);
       continue;
     }
     if (truthy(get(parameters, "schema"))) {
@@ -446,20 +451,32 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
     report.not_carried.push(...pending);
     report.constraints.push(...constraints);
   }
+  // Edges are checked in key order (the order a store enumerates them); the
+  // first UNRESOLVED_EDGE_REPORT_LIMIT unresolved edges of a collection are
+  // listed, and past that one problem carries the collection's total.
   for (const [name, collection] of Object.entries(report.collections)) {
     if (collection.type !== "edge") continue;
-    for (const [key, edge] of loaded.get(name) as Map<string, Json>) {
+    const edges = loaded.get(name) as Map<string, Json>;
+    let unresolved = 0;
+    for (const key of [...edges.keys()].sort(byCodePoint)) {
+      const edge = edges.get(key) as Json;
       for (const end of ["_from", "_to"]) {
         const text = edge[end] as string;
         const slash = text.indexOf("/");
         const [target, targetKey] = [text.slice(0, slash), text.slice(slash + 1)];
-        // A collection that failed to load already carries its own error;
-        // its edges are not reported again as unresolved.
+        // A collection that failed to load, or whose name was refused,
+        // already carries its own error; its edges are not reported again.
         if (!failed.has(target) && !keys.get(target)?.has(targetKey)) {
-          errors.push(error("unresolved_edge", { collection: name, key }));
+          unresolved++;
+          if (unresolved <= UNRESOLVED_EDGE_REPORT_LIMIT) {
+            errors.push(error("unresolved_edge", { collection: name, key }));
+          }
           break;
         }
       }
+    }
+    if (unresolved > UNRESOLVED_EDGE_REPORT_LIMIT) {
+      errors.push(error("unresolved_edges_truncated", { collection: name, count: unresolved }));
     }
   }
   const collections = Object.values(report.collections);

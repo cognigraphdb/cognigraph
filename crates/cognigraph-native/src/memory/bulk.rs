@@ -52,12 +52,40 @@ fn prepare(
     Ok((key, doc))
 }
 
+/// A refused bulk insert: the error, and the position in the call of the
+/// document it stopped at when the refusal belongs to one document (shape,
+/// existing or repeated key, unique constraint). Nothing was written.
+#[derive(Debug)]
+pub struct BulkInsertRefusal {
+    pub index: Option<usize>,
+    pub error: CogniGraphError,
+}
+
+impl From<CogniGraphError> for BulkInsertRefusal {
+    fn from(error: CogniGraphError) -> Self {
+        Self { index: None, error }
+    }
+}
+
 impl NativeBackend {
     /// Insert `docs` into an existing collection exactly as given, in one
     /// store transaction. Refuses (and writes nothing) if any document is
     /// malformed, its key already exists or repeats within the call, or it
     /// violates a declared unique constraint.
     pub fn bulk_insert(&self, collection: &str, docs: Vec<Value>) -> Result<()> {
+        self.bulk_insert_locating(collection, docs)
+            .map_err(|refusal| refusal.error)
+    }
+
+    /// [`Self::bulk_insert`] that also says which document a refusal stopped
+    /// at. Documents are checked in order, so that is the first offending one,
+    /// and a caller that moved its documents in need not keep copies to find
+    /// it.
+    pub fn bulk_insert_locating(
+        &self,
+        collection: &str,
+        docs: Vec<Value>,
+    ) -> std::result::Result<(), BulkInsertRefusal> {
         let mut state = self.write_state()?;
         let collection_type = *state
             .collection_types
@@ -66,8 +94,12 @@ impl NativeBackend {
         let mut shadow: indexes::Shadow = Default::default();
         let mut seen = std::collections::HashSet::new();
         let mut planned = Vec::with_capacity(docs.len());
-        for doc in docs {
-            let (key, doc) = prepare(collection, collection_type, doc)?;
+        for (index, doc) in docs.into_iter().enumerate() {
+            let at = |error: CogniGraphError| BulkInsertRefusal {
+                index: Some(index),
+                error,
+            };
+            let (key, doc) = prepare(collection, collection_type, doc).map_err(at)?;
             let exists = if self.paged() {
                 state
                     .keys
@@ -80,11 +112,11 @@ impl NativeBackend {
                     .is_some_and(|stored| stored.contains_key(&key))
             };
             if exists || !seen.insert(key.clone()) {
-                return Err(CogniGraphError::DocumentConflict(format!(
+                return Err(at(CogniGraphError::DocumentConflict(format!(
                     "{collection}/{key}"
-                )));
+                ))));
             }
-            let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
+            let added = indexes::check(&state, &shadow, collection, &key, &doc).map_err(at)?;
             indexes::shadow_write(&mut shadow, collection, &key, &indexes::NONE, &added);
             planned.push((key, doc, added));
         }

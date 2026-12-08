@@ -10,6 +10,6 @@ mod storage_indexes;
 mod text_index;
 mod topk;
 
-pub use memory::{NativeBackend, StorageMode, VectorMode};
+pub use memory::{BulkInsertRefusal, NativeBackend, StorageMode, VectorMode};
 pub use storage::MAX_DOCUMENT_DEPTH;
 pub use text_index::validate_text_search_fields;

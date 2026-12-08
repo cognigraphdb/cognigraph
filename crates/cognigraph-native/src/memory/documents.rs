@@ -409,6 +409,24 @@ impl NativeBackend {
             .collect())
     }
 
+    /// Whether `collection` holds a document with `key`, answered from the
+    /// key set without reading or parsing the document. An unknown collection
+    /// holds nothing.
+    pub fn contains_document(&self, collection: &str, key: &str) -> Result<bool> {
+        let state = self.read_state()?;
+        Ok(if self.paged() {
+            state
+                .keys
+                .get(collection)
+                .is_some_and(|keys| keys.contains(key))
+        } else {
+            state
+                .collections
+                .get(collection)
+                .is_some_and(|documents| documents.contains_key(key))
+        })
+    }
+
     pub(super) fn list_documents_after_key_impl(
         &self,
         collection_name: &str,

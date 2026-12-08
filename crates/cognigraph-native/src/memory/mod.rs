@@ -1,6 +1,7 @@
 mod backend;
 mod batch;
 mod bulk;
+pub use bulk::BulkInsertRefusal;
 #[cfg(test)]
 mod collection_tests;
 #[cfg(test)]

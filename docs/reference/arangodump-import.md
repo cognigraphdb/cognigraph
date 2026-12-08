@@ -102,10 +102,16 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
   defaults. Later writes through the API follow the ordinary stamping and
   edge-upsert rules.
 - **Order.** Within a collection the first problem in file order is reported
-  and the collection stops there; other collections are still checked.
+  and the collection stops there; other collections are still checked. Edge
+  resolution, which runs once every collection has loaded, is the exception
+  below.
 - **Edges.** `_from` and `_to` must both be `<collection>/<key>` strings
   (`invalid_edge`) and resolve to an imported document (`unresolved_edge`).
-  Edges into a collection that itself failed are not reported again.
+  An edge collection is checked in key order (code-point order of `_key`, the
+  order a store enumerates it), and its first 100 unresolved edges are
+  listed; past that one `unresolved_edges_truncated` error carries the
+  collection and the total `count`. Edges into a collection that itself
+  failed, or whose name was refused, are not reported again.
 - **Unique indexes.** A unique `persistent`, `hash` or `skiplist` index on
   plain field paths of a document collection becomes an enforced CogniGraph
   unique constraint with the same fields and `sparse` flag; the data is
@@ -130,7 +136,7 @@ version, `mode` (`dry_run` or `import`), `status` (`accepted`, `rejected`,
 file with bytes and SHA-256, per-collection type and counts, carried
 `constraints`, `not_carried` items with collection, kind, detail and reason,
 `excluded` system collections, `ignored` files, `warnings`, `dropped._rev`, and
-`errors` with code and, where known, collection, key, file and line.
+`errors` with code and, where known, collection, key, file, line and count.
 Collections report their type and document count. The report never contains
 document bodies or credentials. The reference reader returns the same
 structure with the documents themselves in place of counts.

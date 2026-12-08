@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, IndexDef, IndexType};
-use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
+use cognigraph_native::{BulkInsertRefusal, NativeBackend, StorageMode, VectorMode};
 use serde_json::Value;
 
 use super::options::Limits;
@@ -13,8 +13,11 @@ use super::report::{Constraint, Problem};
 
 /// Documents per store transaction, and a byte ceiling for one chunk.
 const CHUNK_DOCUMENTS: usize = 1000;
-const CHUNK_BYTES: usize = 8 << 20;
+const CHUNK_BYTES: u64 = 8 << 20;
 const RESOLVE_PAGE: usize = 1000;
+/// Unresolved edges listed per edge collection; past it one
+/// `unresolved_edges_truncated` problem carries the total.
+pub(crate) const UNRESOLVED_EDGE_REPORT_LIMIT: usize = 100;
 /// Paged storage keeps key sets and this many cached document bytes in RAM.
 const CACHE_BYTES: usize = 64 << 20;
 
@@ -33,6 +36,15 @@ impl From<Problem> for Failure {
 
 fn internal(e: CogniGraphError) -> Failure {
     Failure::Internal(e.to_string())
+}
+
+/// Documents waiting for one store transaction, with their keys kept apart
+/// so a refusal can be named after the documents were moved into the store.
+#[derive(Default)]
+struct Chunk {
+    keys: Vec<String>,
+    docs: Vec<Value>,
+    bytes: u64,
 }
 
 pub(crate) struct Loader {
@@ -55,42 +67,31 @@ impl Loader {
         Ok(Self { backend, runtime })
     }
 
-    fn flush(&self, name: &str, chunk: &mut Vec<(String, Value)>) -> Result<(), Failure> {
-        if chunk.is_empty() {
+    /// Move the chunk's documents into one store transaction. The store
+    /// checks them in file order and names the first it refuses, so no copy
+    /// is kept to locate it.
+    fn flush(&self, name: &str, chunk: &mut Chunk) -> Result<(), Failure> {
+        if chunk.docs.is_empty() {
             return Ok(());
         }
-        let docs: Vec<Value> = chunk.iter().map(|(_, doc)| doc.clone()).collect();
-        if let Err(first) = self.backend.bulk_insert(name, docs) {
-            if !matches!(
-                first,
-                CogniGraphError::UniqueViolation { .. } | CogniGraphError::DocumentConflict(_)
-            ) {
-                return Err(internal(first));
-            }
-            // Locate the first offending document in file order; staging is
-            // discarded on rejection, so the documents before it may commit.
-            for (key, doc) in chunk.iter() {
-                match self.backend.bulk_insert(name, vec![doc.clone()]) {
-                    Ok(()) => {}
-                    Err(CogniGraphError::UniqueViolation { .. }) => {
-                        return Err(Problem::new("unique_violation")
-                            .collection(name)
-                            .key(key)
-                            .into());
-                    }
-                    Err(CogniGraphError::DocumentConflict(_)) => {
-                        return Err(Problem::new("duplicate_key")
-                            .collection(name)
-                            .key(key)
-                            .into());
-                    }
-                    Err(other) => return Err(internal(other)),
-                }
-            }
-            return Err(internal(first));
+        let docs = std::mem::take(&mut chunk.docs);
+        let result = self.backend.bulk_insert_locating(name, docs);
+        let keys = std::mem::take(&mut chunk.keys);
+        chunk.bytes = 0;
+        let BulkInsertRefusal { index, error } = match result {
+            Ok(()) => return Ok(()),
+            Err(refusal) => refusal,
+        };
+        let key = index.and_then(|index| keys.get(index));
+        let code = match &error {
+            CogniGraphError::UniqueViolation { .. } => "unique_violation",
+            CogniGraphError::DocumentConflict(_) => "duplicate_key",
+            _ => return Err(internal(error)),
+        };
+        match key {
+            Some(key) => Err(Problem::new(code).collection(name).key(key).into()),
+            None => Err(internal(error)),
         }
-        chunk.clear();
-        Ok(())
     }
 
     /// Create the collection, declare its carried constraints, stream its
@@ -124,34 +125,41 @@ impl Loader {
                 .block_on(self.backend.ensure_index(collection.name, &definition))
                 .map_err(internal)?;
         }
-        let mut chunk: Vec<(String, Value)> = Vec::new();
-        let mut chunk_bytes = 0usize;
+        let mut chunk = Chunk::default();
         let mut written = 0u64;
         let mut failure: Option<Failure> = None;
-        let read = records::read(directory, files, collection, limits, budget, |key, doc| {
-            chunk_bytes += key.len() + doc.to_string().len();
-            chunk.push((key, doc));
-            if chunk.len() >= CHUNK_DOCUMENTS || chunk_bytes >= CHUNK_BYTES {
-                let size = chunk.len() as u64;
-                if let Err(f) = self.flush(collection.name, &mut chunk) {
-                    // Surface an earlier-line storage refusal through the reader.
-                    let problem = match &f {
-                        Failure::Rejected(p) => p.clone(),
-                        Failure::Internal(_) => Problem::new("internal"),
-                    };
-                    failure = Some(f);
-                    return Err(problem);
+        let read = records::read(
+            directory,
+            files,
+            collection,
+            limits,
+            budget,
+            |key, doc, bytes| {
+                // The record's bytes in the dump stand in for its size.
+                chunk.bytes += bytes;
+                chunk.keys.push(key);
+                chunk.docs.push(doc);
+                if chunk.docs.len() >= CHUNK_DOCUMENTS || chunk.bytes >= CHUNK_BYTES {
+                    let size = chunk.docs.len() as u64;
+                    if let Err(f) = self.flush(collection.name, &mut chunk) {
+                        // Surface an earlier-line storage refusal through the reader.
+                        let problem = match &f {
+                            Failure::Rejected(p) => p.clone(),
+                            Failure::Internal(_) => Problem::new("internal"),
+                        };
+                        failure = Some(f);
+                        return Err(problem);
+                    }
+                    written += size;
                 }
-                written += size;
-                chunk_bytes = 0;
-            }
-            Ok(())
-        });
+                Ok(())
+            },
+        );
         if let Some(failure) = failure {
             return Err(failure);
         }
         // Pending documents precede the line that failed, so their refusal wins.
-        let size = chunk.len() as u64;
+        let size = chunk.docs.len() as u64;
         self.flush(collection.name, &mut chunk)?;
         read?;
         Ok(written + size)
@@ -159,50 +167,88 @@ impl Loader {
 
     /// Every edge of every loaded edge collection must point at a document of
     /// a loaded collection; edges into a collection that failed are skipped.
+    /// Each edge collection is read once in key order through a key cursor,
+    /// and each end is checked against the key set without reading the
+    /// target. The first `UNRESOLVED_EDGE_REPORT_LIMIT` unresolved edges of a
+    /// collection are listed; past that one `unresolved_edges_truncated`
+    /// problem carries the collection's total.
     pub fn resolve(
         &self,
         edges: &[String],
         loaded: &BTreeSet<String>,
         failed: &BTreeSet<String>,
     ) -> Result<Vec<Problem>, Failure> {
+        let fields = ["_key", "_from", "_to"].map(String::from);
         let mut problems = Vec::new();
         for name in edges {
-            let mut offset = 0;
+            let mut after: Option<String> = None;
+            let mut unresolved = 0u64;
             loop {
                 let page = self
                     .runtime
-                    .block_on(
-                        self.backend
-                            .list_documents(name, Some(RESOLVE_PAGE), Some(offset)),
-                    )
+                    .block_on(self.backend.list_documents_after_key(
+                        name,
+                        after.as_deref(),
+                        &fields,
+                        RESOLVE_PAGE,
+                    ))
                     .map_err(internal)?;
                 for edge in &page {
-                    for end in ["_from", "_to"] {
-                        let target = edge.get(end).and_then(Value::as_str).unwrap_or_default();
-                        let (collection, key) = target.split_once('/').unwrap_or((target, ""));
-                        if failed.contains(collection) {
-                            continue;
-                        }
-                        let found = loaded.contains(collection)
-                            && self
-                                .runtime
-                                .block_on(self.backend.get_document(collection, key))
-                                .map_err(internal)?
-                                .is_some();
-                        if !found {
+                    if !self.edge_resolves(edge, loaded, failed)? {
+                        unresolved += 1;
+                        if unresolved <= UNRESOLVED_EDGE_REPORT_LIMIT as u64 {
                             let key = edge.get("_key").and_then(Value::as_str).unwrap_or_default();
                             problems
                                 .push(Problem::new("unresolved_edge").collection(name).key(key));
-                            break;
                         }
                     }
                 }
                 if page.len() < RESOLVE_PAGE {
                     break;
                 }
-                offset += page.len();
+                after = page
+                    .last()
+                    .and_then(|edge| edge.get("_key"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if after.is_none() {
+                    return Err(Failure::Internal(format!(
+                        "edge collection {name} returned a document without a key"
+                    )));
+                }
+            }
+            if unresolved > UNRESOLVED_EDGE_REPORT_LIMIT as u64 {
+                problems.push(
+                    Problem::new("unresolved_edges_truncated")
+                        .collection(name)
+                        .count(unresolved),
+                );
             }
         }
         Ok(problems)
+    }
+
+    fn edge_resolves(
+        &self,
+        edge: &Value,
+        loaded: &BTreeSet<String>,
+        failed: &BTreeSet<String>,
+    ) -> Result<bool, Failure> {
+        for end in ["_from", "_to"] {
+            let target = edge.get(end).and_then(Value::as_str).unwrap_or_default();
+            let (collection, key) = target.split_once('/').unwrap_or((target, ""));
+            if failed.contains(collection) {
+                continue;
+            }
+            let found = loaded.contains(collection)
+                && self
+                    .backend
+                    .contains_document(collection, key)
+                    .map_err(internal)?;
+            if !found {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }

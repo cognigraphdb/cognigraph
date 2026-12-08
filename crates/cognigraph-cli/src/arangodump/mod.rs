@@ -293,6 +293,8 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         }
         if let Some(problem) = names::check(name) {
             report.errors.push(problem);
+            // Edges into it are not reported again as unresolved.
+            failed_names.insert(name.to_string());
             continue;
         }
         report
@@ -455,3 +457,7 @@ mod publication_tests;
 #[cfg(test)]
 #[path = "staging_tests.rs"]
 mod staging_tests;
+
+#[cfg(test)]
+#[path = "resolution_tests.rs"]
+mod resolution_tests;
