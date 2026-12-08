@@ -45,9 +45,10 @@ fn chunks() -> Vec<Chunk> {
         Chunk {
             id: "doc::0".into(),
             title: "doc".into(),
-            text: "Producer grants ConvergTV the exclusive right to distribute the Programs. \
+            text:
+                "Producer grants Brightwater Media the exclusive right to distribute the Programs. \
                    Nothing here concerns law."
-                .into(),
+                    .into(),
         },
         Chunk {
             id: "doc::1".into(),
@@ -65,9 +66,9 @@ async fn grounds_good_proposals_and_rejects_each_gate_violation() {
     let provider = CannedProvider(json!({ "facts": [
         // Good: verbatim evidence, endpoints in sentence, vocabulary affirmed.
         { "source": "Producer", "source_type": "party",
-          "target": "ConvergTV", "target_type": "party",
+          "target": "Brightwater Media", "target_type": "party",
           "relation": "GRANTS_EXCLUSIVITY",
-          "evidence": "Producer grants ConvergTV the exclusive right to distribute the Programs.",
+          "evidence": "Producer grants Brightwater Media the exclusive right to distribute the Programs.",
           "chunk_id": "doc::0" },
         // Good: governing law, whitespace-mangled quote still matches loosely.
         { "source": "This Agreement", "source_type": "agreement",
@@ -77,21 +78,21 @@ async fn grounds_good_proposals_and_rejects_each_gate_violation() {
           "chunk_id": "doc::1" },
         // Hallucinated relation.
         { "source": "Producer", "source_type": "party",
-          "target": "ConvergTV", "target_type": "party",
+          "target": "Brightwater Media", "target_type": "party",
           "relation": "OWES_MONEY",
-          "evidence": "Producer grants ConvergTV the exclusive right to distribute the Programs.",
+          "evidence": "Producer grants Brightwater Media the exclusive right to distribute the Programs.",
           "chunk_id": "doc::0" },
         // Fabricated evidence.
         { "source": "Producer", "source_type": "party",
-          "target": "ConvergTV", "target_type": "party",
+          "target": "Brightwater Media", "target_type": "party",
           "relation": "GRANTS_EXCLUSIVITY",
-          "evidence": "Producer promises ConvergTV exclusive worldwide dominion.",
+          "evidence": "Producer promises Brightwater Media exclusive worldwide dominion.",
           "chunk_id": "doc::0" },
         // Endpoint not in the evidence sentence.
         { "source": "Distributor", "source_type": "party",
-          "target": "ConvergTV", "target_type": "party",
+          "target": "Brightwater Media", "target_type": "party",
           "relation": "GRANTS_EXCLUSIVITY",
-          "evidence": "Producer grants ConvergTV the exclusive right to distribute the Programs.",
+          "evidence": "Producer grants Brightwater Media the exclusive right to distribute the Programs.",
           "chunk_id": "doc::0" },
         // Vocabulary missing from the cited sentence.
         { "source": "The parties", "source_type": "party",
@@ -101,9 +102,9 @@ async fn grounds_good_proposals_and_rejects_each_gate_violation() {
           "chunk_id": "doc::1" },
         // Unknown chunk.
         { "source": "Producer", "source_type": "party",
-          "target": "ConvergTV", "target_type": "party",
+          "target": "Brightwater Media", "target_type": "party",
           "relation": "GRANTS_EXCLUSIVITY",
-          "evidence": "Producer grants ConvergTV the exclusive right to distribute the Programs.",
+          "evidence": "Producer grants Brightwater Media the exclusive right to distribute the Programs.",
           "chunk_id": "other::9" },
     ]}));
 
@@ -152,9 +153,9 @@ async fn reingest_is_idempotent_per_chunk() {
     let backend = NativeBackend::new();
     let provider = CannedProvider(json!({ "facts": [
         { "source": "Producer", "source_type": "party",
-          "target": "ConvergTV", "target_type": "party",
+          "target": "Brightwater Media", "target_type": "party",
           "relation": "GRANTS_EXCLUSIVITY",
-          "evidence": "Producer grants ConvergTV the exclusive right to distribute the Programs.",
+          "evidence": "Producer grants Brightwater Media the exclusive right to distribute the Programs.",
           "chunk_id": "doc::0" },
     ]}));
     for _ in 0..2 {
@@ -191,9 +192,9 @@ async fn malformed_completion_preserves_projection_but_explicit_empty_reconciles
     let backend = NativeBackend::new();
     let good = json!({
         "source": "Producer", "source_type": "party",
-        "target": "ConvergTV", "target_type": "party",
+        "target": "Brightwater Media", "target_type": "party",
         "relation": "GRANTS_EXCLUSIVITY",
-        "evidence": "Producer grants ConvergTV the exclusive right to distribute the Programs.",
+        "evidence": "Producer grants Brightwater Media the exclusive right to distribute the Programs.",
         "chunk_id": "doc::0"
     });
     directed_ingest(

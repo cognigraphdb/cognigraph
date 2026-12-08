@@ -1,6 +1,5 @@
 //! Neuron validation against the ontology — the "ontology-bounded" and
-//! "evidence-bound" properties, enforced with the same rejections as the
-//! research implementation.
+//! "evidence-bound" properties, enforced as rejections.
 
 use std::collections::{HashMap, HashSet};
 
