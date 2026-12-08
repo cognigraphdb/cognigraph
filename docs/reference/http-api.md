@@ -424,7 +424,10 @@ no CAS read or write for this projection. `cognigraph-artifacts` supplies the
 same tenant-scope and digest verifier to online evaluation and the offline CLI.
 The CLI creates and rereads a closed content-addressed bundle and restores a
 complete absent scope through verified sibling staging and no-replace
-publication. A final normal-CAS reread precedes the external restore receipt.
+publication. Into an existing scope it adds only the missing blobs, each
+verified while staged and published without replacement, after rereading the
+blobs already present. A final normal-CAS reread precedes the external restore
+receipt, which lists the added and the already present blobs.
 
 No M18-M23 generation changes: custody observations neither authorize
 promotion nor change evaluation quality. The unkeyed receipts prove one

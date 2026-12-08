@@ -542,7 +542,8 @@ COMMANDS
                                   verify the closed bundle without restoring it
   artifact custody restore BUNDLE --cas-root DIR --expected-plan-digest SHA256
                            --tenant T --incarnation I --receipt FILE [--max-bytes N]
-                                  atomically restore an absent tenant-incarnation CAS scope
+                                  restore the tenant-incarnation CAS scope; an existing
+                                  scope gains only the verified blobs it lacks
   login USERNAME [--tenant T]     print a JWT (password like `user create`);
                                   T picks the account when the password opens
                                   one of this name in several tenants
