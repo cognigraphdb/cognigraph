@@ -255,12 +255,13 @@ FOR p IN plu
 FOR p IN plu
   COLLECT cat = p.category WITH COUNT INTO n
   SORT n DESC
-  LIMIT 20
+  LIMIT @top
   RETURN { cat, n }
 ```
 
-Three edits: `LIKE` with a case-insensitive flag became `CONTAINS(LOWER(…))`;
-`LIMIT @top` became a literal; everything else is byte-identical. The join
+One edit: `LIKE` with a case-insensitive flag and `%` wildcards became
+`CONTAINS(LOWER(…), LOWER(@q))`. Everything else, `LIMIT @top` included, is
+byte-identical. The join
 variant `FOR e IN grown_by FILTER e._from == p._id` is also valid and is
 measured faster than the correlated traversal at collection scale (see the
 [benchmarks](../research/benchmarks/native-backend.md)).
