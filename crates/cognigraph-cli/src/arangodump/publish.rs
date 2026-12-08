@@ -21,11 +21,17 @@ impl Staging {
     /// created owner-only inside it before the store opens it, so a run that
     /// is killed leaves nothing other users can read.
     pub fn create(output: &Path) -> io::Result<Self> {
+        Self::create_for(output, "import")
+    }
+
+    /// As [`Self::create`], with `purpose` in the directory name
+    /// (`.{name}.cg-{purpose}-{uuid}`).
+    pub fn create_for(output: &Path, purpose: &str) -> io::Result<Self> {
         let name = output
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let dir = output.with_file_name(format!(".{name}.cg-import-{}", uuid::Uuid::new_v4()));
+        let dir = output.with_file_name(format!(".{name}.cg-{purpose}-{}", uuid::Uuid::new_v4()));
         private_dir(&dir)?;
         let staging = Self { dir };
         private_file(&staging.store())?;
@@ -185,6 +191,12 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 /// replaced.
 pub(crate) fn publish(store: &Path, output: &Path) -> io::Result<()> {
     release_mode(store)?;
+    link_new(store, output)
+}
+
+/// Make the closed staging store durable and link it at `output`, which
+/// must not exist, keeping the store's mode.
+pub(crate) fn link_new(store: &Path, output: &Path) -> io::Result<()> {
     File::open(store)?.sync_all()?;
     fs::hard_link(store, output)?;
     sync_dir(

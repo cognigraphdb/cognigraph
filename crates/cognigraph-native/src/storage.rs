@@ -183,7 +183,7 @@ pub(crate) fn check_document_depth(collection: &str, key: &str, doc: &Value) -> 
 }
 
 /// Parse one stored row, naming the row when it cannot be read.
-fn parse_stored(composite: &str, json: &str) -> Result<Value> {
+pub(crate) fn parse_stored(composite: &str, json: &str) -> Result<Value> {
     serde_json::from_str(json).map_err(|error| {
         let (collection, key) = composite.split_once(SEP).unwrap_or((composite, ""));
         store_err(format!(
@@ -652,10 +652,41 @@ impl RedbStore {
     }
 
     /// Apply a batch of mutations in one committed transaction, made durable
-    /// before it returns.
-    #[cfg(test)]
+    /// before it returns. Offline repair uses it; the server applies through
+    /// [`Self::apply_shared`].
     pub(crate) fn apply(&self, ops: &[StoreOp<'_>]) -> Result<Committed> {
         self.apply_in(ops, None)
+    }
+
+    /// Every unique-index entry of `collection` that names the document
+    /// `key`, as `(index, value key)` pairs.
+    pub(crate) fn index_entries_naming(
+        &self,
+        collection: &str,
+        key: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let txn = self.db.begin_read().map_err(store_err)?;
+        let entries = match txn.open_table(INDEX_ENTRIES) {
+            Ok(table) => table,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(store_err(error)),
+        };
+        let prefix = format!("{collection}{SEP}");
+        let end = format!("{collection}\u{1}");
+        let mut naming = Vec::new();
+        for entry in entries
+            .range(prefix.as_str()..end.as_str())
+            .map_err(store_err)?
+        {
+            let (entry_key, doc_key) = entry.map_err(store_err)?;
+            if doc_key.value() != key {
+                continue;
+            }
+            if let Some((index, value_key)) = entry_key.value()[prefix.len()..].split_once(SEP) {
+                naming.push((index.to_string(), value_key.to_string()));
+            }
+        }
+        Ok(naming)
     }
 
     /// Apply a batch of mutations in one committed transaction. Inside a

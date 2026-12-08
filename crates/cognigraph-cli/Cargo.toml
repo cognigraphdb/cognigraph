@@ -30,4 +30,5 @@ unicode-normalization = "0.1.26"
 uuid = { workspace = true }
 
 [dev-dependencies]
+redb = "5.0.1"
 rustix = { workspace = true, features = ["pty", "termios"] }

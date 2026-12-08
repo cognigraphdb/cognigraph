@@ -10,7 +10,7 @@ mod layout;
 mod load;
 mod names;
 pub(crate) mod options;
-mod publish;
+pub(crate) mod publish;
 mod records;
 mod report;
 

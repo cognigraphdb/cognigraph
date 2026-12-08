@@ -1,0 +1,174 @@
+//! Offline `store` commands for a store that holds a document row the JSON
+//! parser cannot read: list such rows, write one row's stored text to a new
+//! file, or write a new store without one such row. No server is involved,
+//! the source store is not written, and a store another process holds open
+//! is refused. New files never replace a file: the exported row is created
+//! owner-only, and the new store gets the source store's mode.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
+
+use cognigraph_native::repair::{OfflineStore, UnreadableRow};
+
+use crate::arangodump::publish::{Staging, link_new};
+
+/// Exit status of `store check` when it found unreadable rows.
+const EXIT_UNREADABLE: i32 = 3;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StoreCommand {
+    Check {
+        store: String,
+    },
+    ExportRow {
+        store: String,
+        collection: String,
+        key: String,
+        out: String,
+    },
+    RemoveRow {
+        store: String,
+        collection: String,
+        key: String,
+        output: String,
+    },
+}
+
+/// Why a command stopped: a refused path is a usage error (exit 2), and
+/// anything else a failure (exit 1).
+enum Stop {
+    Usage(String),
+    Failed(String),
+}
+
+fn failed(error: impl std::fmt::Display) -> Stop {
+    Stop::Failed(error.to_string())
+}
+
+/// Run one command and return the process exit status.
+pub(crate) fn run(command: &StoreCommand) -> i32 {
+    let result = match command {
+        StoreCommand::Check { store } => check(Path::new(store)),
+        StoreCommand::ExportRow {
+            store,
+            collection,
+            key,
+            out,
+        } => export_row(Path::new(store), collection, key, Path::new(out)).map(|()| 0),
+        StoreCommand::RemoveRow {
+            store,
+            collection,
+            key,
+            output,
+        } => remove_row(Path::new(store), collection, key, Path::new(output)).map(|()| 0),
+    };
+    match result {
+        Ok(code) => code,
+        Err(Stop::Usage(message)) => {
+            eprintln!("error: {message}");
+            2
+        }
+        Err(Stop::Failed(message)) => {
+            eprintln!("error: {message}");
+            1
+        }
+    }
+}
+
+fn open(store: &Path) -> Result<OfflineStore, Stop> {
+    if !store.is_file() {
+        return Err(Stop::Usage(format!(
+            "{} is not a store file",
+            store.display()
+        )));
+    }
+    OfflineStore::open(store).map_err(failed)
+}
+
+fn check(store: &Path) -> Result<i32, Stop> {
+    let rows = open(store)?.unreadable_rows().map_err(failed)?;
+    if rows.is_empty() {
+        eprintln!("every document row of {} can be read", store.display());
+        return Ok(0);
+    }
+    let mut out = io::stdout().lock();
+    for row in &rows {
+        writeln!(out, "{}", line(row)).map_err(failed)?;
+    }
+    eprintln!(
+        "{} unreadable row{} in {}",
+        rows.len(),
+        if rows.len() == 1 { "" } else { "s" },
+        store.display()
+    );
+    Ok(EXIT_UNREADABLE)
+}
+
+/// `collection/key<TAB>N bytes<TAB>error`, one row per line.
+fn line(row: &UnreadableRow) -> String {
+    format!(
+        "{}/{}\t{} bytes\t{}",
+        row.collection, row.key, row.bytes, row.error
+    )
+}
+
+fn export_row(store: &Path, collection: &str, key: &str, out: &Path) -> Result<(), Stop> {
+    refuse_existing(out)?;
+    let text = open(store)?
+        .raw_row(collection, key)
+        .map_err(failed)?
+        .ok_or_else(|| Stop::Failed(format!("no stored document `{collection}/{key}`")))?;
+    write_private(out, text.as_bytes())
+        .map_err(|e| Stop::Failed(format!("{}: {e}", out.display())))?;
+    eprintln!(
+        "wrote {} bytes of `{collection}/{key}` to {}",
+        text.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn remove_row(store: &Path, collection: &str, key: &str, output: &Path) -> Result<(), Stop> {
+    refuse_existing(output)?;
+    let source = open(store)?;
+    let at = |e: io::Error| Stop::Failed(format!("{}: {e}", output.display()));
+    let staging = Staging::create_for(output, "repair").map_err(at)?;
+    source
+        .write_without(store, &staging.store(), collection, key)
+        .map_err(failed)?;
+    drop(source);
+    let mode = fs::metadata(store).map_err(failed)?.permissions();
+    fs::set_permissions(staging.store(), mode).map_err(at)?;
+    link_new(&staging.store(), output).map_err(at)?;
+    eprintln!(
+        "wrote {} without `{collection}/{key}`; {} is unchanged",
+        output.display(),
+        store.display()
+    );
+    Ok(())
+}
+
+fn refuse_existing(path: &Path) -> Result<(), Stop> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err(Stop::Usage(format!(
+            "{} already exists; it is never replaced",
+            path.display()
+        ))),
+        Err(e) => Err(Stop::Failed(format!("{}: {e}", path.display()))),
+    }
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}

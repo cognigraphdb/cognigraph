@@ -392,6 +392,7 @@ dependencies = [
  "cognigraph-core",
  "cognigraph-native",
  "flate2",
+ "redb",
  "reqwest",
  "rustix",
  "serde",

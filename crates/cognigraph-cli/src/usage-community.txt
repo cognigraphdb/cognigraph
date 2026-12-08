@@ -23,6 +23,11 @@ COMMANDS
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
                                   offline explicit repair to a NEW snapshot
+  store check STORE               offline: list document rows that cannot be read
+  store export-row STORE COLLECTION KEY --out FILE
+                                  offline: write one row's stored text to a NEW file
+  store remove-row STORE COLLECTION KEY --output STORE
+                                  offline: a NEW store without one unreadable row
   query [--write] [--bind k=JSON]... QUERY
                                   run CGQL (EXPLAIN supported; --write for mutations)
   doc get COLLECTION KEY
@@ -62,6 +67,7 @@ EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
   import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
+  store check: 3 unreadable rows found.
 
 Enterprise build required for neurons, construction, jobs, tenants, governance,
 promotions, semantic repairs and artifact custody.

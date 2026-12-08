@@ -3,6 +3,7 @@
 mod build_gate;
 mod derivative;
 mod memory;
+pub mod repair;
 mod sidecar;
 mod storage;
 mod storage_export;
