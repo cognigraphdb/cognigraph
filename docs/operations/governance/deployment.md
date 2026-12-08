@@ -405,6 +405,11 @@ candidate digest is exactly the one selected by the current head.
 `_cognigraph_promotion_decisions` are protected immutable authority.
 `_cognigraph_promotion_heads` and
 `_cognigraph_semantic_repair_deployment_heads` are only projections.
+The three M26 collections and their index are created by the first
+generation build or deployment. Reading generations or the current deployment
+of a tenant that has neither answers an empty page, 404 or no deployment and
+creates nothing, so status keeps reporting M26 as not enabled and ingest skips
+its admission scan.
 Promotion promote/rollback writes its decision first, then its head; startup,
 reads, idempotent replay, and Admin reconciliation repair a missing or stale
 promotion head from the contiguous decision chain. M26 deployment commits its

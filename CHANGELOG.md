@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.253 - 2026-12-08
+
+- Reading Semantic Repair generations or deployments on a tenant that never
+  built one no longer creates the repository, so it stays disabled and ingest
+  skips its admission scan.
+
 ## v2.7.252 - 2026-12-08
 
 - The job list pages by cursor only: `GET /api/jobs?offset=…` and

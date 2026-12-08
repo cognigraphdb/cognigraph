@@ -33,6 +33,21 @@ impl PromotionManager {
         Ok(())
     }
 
+    /// For a read: whether the tenant has a repository, completed and with
+    /// its index when it has. A tenant that never built or deployed gets
+    /// `false` and nothing is created, so reading never turns the
+    /// repository (and the ingest admission scan) on.
+    pub(super) async fn repository_for_reading(
+        &self,
+        tenant: &str,
+    ) -> Result<bool, CogniGraphError> {
+        if !self.materialized_repair_repository_present(tenant).await? {
+            return Ok(false);
+        }
+        self.ensure_materialized_repair_repository(tenant).await?;
+        Ok(true)
+    }
+
     pub(crate) async fn ensure_materialized_repair_repository(
         &self,
         tenant: &str,
