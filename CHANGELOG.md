@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.269 - 2026-12-08
+
+- New offline CLI commands `store check`, `store export-row` and
+  `store remove-row` repair a store that holds a document row the parser
+  cannot read, such as one nested deeper than the current depth limit,
+  without a server and without replacing any file.
+
 ## v2.7.268 - 2026-12-08
 
 - Source comments in the construction and core crates describe the design on
