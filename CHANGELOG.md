@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.4 - 2026-12-08
+
+- CI only: the Apple Silicon smoke job and the image publication job install
+  Bun before running their checks.
+
 ## v2.9.3 - 2026-12-08
 
 - Test suite only: the console browser tests check the read-only vector marker
