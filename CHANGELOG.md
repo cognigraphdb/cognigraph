@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.270 - 2026-12-08
+
+- More tests for token and session lifetimes at their 100-year limit. No
+  behaviour change.
+
 ## v2.7.269 - 2026-12-08
 
 - New offline CLI commands `store check`, `store export-row` and

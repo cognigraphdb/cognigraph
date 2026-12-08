@@ -156,10 +156,9 @@ async fn token_lifetimes_are_bounded_and_never_overflow() {
     assert_eq!(forever.expires_at, None);
     auth.validate_token(&longest.token).await.unwrap();
 
-    validation(
-        auth.rotate_token(&longest.key, Some(u64::MAX)).await,
-        "lifetime",
-    );
+    for ttl in [MAX_TOKEN_TTL_SECS + 1, u64::MAX] {
+        validation(auth.rotate_token(&longest.key, Some(ttl)).await, "lifetime");
+    }
     // A refused rotation keeps the old secret working.
     auth.validate_token(&longest.token).await.unwrap();
     let rotated = auth
