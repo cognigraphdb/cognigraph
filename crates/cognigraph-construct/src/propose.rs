@@ -156,7 +156,7 @@ async fn space_text_hits(
     }
 }
 
-/// B4 (roadmap-2026-h2.md): gap-directed proposing with evidence retrieved
+/// Gap-directed proposing with evidence retrieved
 /// through the backend's own search instead of surface matching — the
 /// generalization experiment proved retrieval bounds proposal recall.
 /// Per gap: BM25 over the ingested `chunks` collection (query = endpoints +

@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.263 - 2026-12-08
+
+- The documentation check now covers every tracked Markdown page and the
+  `docs/` paths cited in backticks and Rust comments; stale references to
+  renamed pages now point at the CGQL reference, the native storage page and
+  the native backend benchmarks.
+
 ## v2.7.262 - 2026-12-08
 
 - The console's `.npmrc` no longer points npm at a machine-specific cache

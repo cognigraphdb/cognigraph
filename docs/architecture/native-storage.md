@@ -216,7 +216,8 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
 
 0. **Upsert triple index (2026-07-03):** (from, to, relation_type) → edge
    key per edge collection; per-collection invalidation, self-maintained by
-   upsert_edge so ingest loops keep it warm (see benchmarks.md). O(1)
+   upsert_edge so ingest loops keep it warm (see the
+   [native backend benchmarks](../research/benchmarks/native-backend.md)). O(1)
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
    adjacency index** (derivative stamped per edge collection; traversal,
