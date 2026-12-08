@@ -115,7 +115,15 @@ on a disposable target isolated from users and other writers:
    restored source Admin, then delete only the temporary account by its key.
 5. Export again and compare the entire parsed snapshot with the source, including
    internal collections. Restart the target, authenticate again and repeat the
-   comparison before accepting recovery or directing traffic to it.
+   comparison before accepting recovery or directing traffic to it. The
+   comparison excludes host-level rows, which a snapshot never carries.
+
+A snapshot leaves out host-level rows: host-admin users, their tokens, tenant
+records and tenant work markers. The restored server's host-admin comes from
+`COGNIGRAPH_HOST_ADMIN_PASSWORD`, as on any first start. Import refuses a
+snapshot that holds a host-level row, so a snapshot exported by an earlier
+version that still has one needs that row removed before it is imported. To
+copy the host level as well, stop the server and copy the store file.
 
 Keep all snapshots private: they contain user password hashes and may contain
 other sensitive records. Retain secrets/configuration separately and remove

@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::iter::Peekable;
 
-use cognigraph_core::snapshot::CHUNK_BYTES;
+use cognigraph_core::snapshot::{CHUNK_BYTES, DocumentFilter};
 use cognigraph_core::{CollectionType, Result};
 use redb::{ReadableDatabase, ReadableTable};
 use serde_json::Value;
@@ -32,10 +32,13 @@ pub(crate) struct StoreChunks {
     first_document: bool,
     buf: Vec<u8>,
     finished: bool,
+    /// Documents it refuses are not written; only its collections' stored
+    /// text is parsed to decide.
+    filter: Option<DocumentFilter>,
 }
 
 impl RedbStore {
-    pub(crate) fn export_chunks(&self) -> Result<StoreChunks> {
+    pub(crate) fn export_chunks(&self, filter: Option<DocumentFilter>) -> Result<StoreChunks> {
         let txn = self.db.begin_read().map_err(store_err)?;
         let mut typed = Vec::new();
         for entry in txn
@@ -82,6 +85,7 @@ impl RedbStore {
             first_document: true,
             buf: br#"{"collections":{"#.to_vec(),
             finished: false,
+            filter,
         })
     }
 }
@@ -111,7 +115,19 @@ impl StoreChunks {
             None => return Ok(()),
         };
         let composite = key.value();
-        let document_key = composite.split_once(SEP).map_or(composite, |(_, key)| key);
+        let (collection, document_key) = composite.split_once(SEP).unwrap_or(("", composite));
+        if let Some(filter) = &self.filter
+            && filter.applies_to(collection)
+        {
+            let document: Value = serde_json::from_str(text.value()).map_err(|error| {
+                store_err(format!(
+                    "stored document `{collection}/{document_key}` cannot be read: {error}"
+                ))
+            })?;
+            if !filter.keeps(collection, document_key, &document) {
+                return Ok(());
+            }
+        }
         if !self.first_document {
             self.buf.push(b',');
         }

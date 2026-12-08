@@ -196,6 +196,19 @@ pub trait GraphBackend: Send + Sync {
         Ok(crate::snapshot::value_chunks(self.export_snapshot().await?))
     }
 
+    /// `export_snapshot_chunks` without the documents `filter` leaves out.
+    /// Default: the built snapshot, filtered, then written out. A wrapper
+    /// forwards it; a backend that streams its export applies the filter
+    /// while it writes.
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: crate::snapshot::DocumentFilter,
+    ) -> Result<crate::snapshot::SnapshotChunks> {
+        let mut snapshot = self.export_snapshot().await?;
+        filter.retain(&mut snapshot);
+        Ok(crate::snapshot::value_chunks(snapshot))
+    }
+
     /// Restore a snapshot produced by `export_snapshot`: creates collections
     /// and overwrites documents with matching keys (additive, not a wipe).
     async fn import_snapshot(&self, _data: &serde_json::Value) -> Result<()> {

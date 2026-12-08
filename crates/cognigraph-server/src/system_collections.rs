@@ -379,6 +379,13 @@ impl GraphBackend for GuardedBackend {
         self.inner.export_snapshot_chunks().await
     }
 
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.inner.export_snapshot_chunks_where(filter).await
+    }
+
     async fn import_snapshot(&self, data: &serde_json::Value) -> Result<()> {
         self.inner.import_snapshot(data).await
     }

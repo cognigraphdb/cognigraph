@@ -297,6 +297,13 @@ impl GraphBackend for RoutedBackend {
         self.store()?.export_snapshot_chunks().await
     }
 
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.store()?.export_snapshot_chunks_where(filter).await
+    }
+
     async fn import_snapshot(&self, data: &Value) -> Result<()> {
         self.store()?.import_snapshot(data).await
     }
@@ -548,6 +555,13 @@ impl GraphBackend for TenantScoped {
 
     async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
         scoped!(self, self.inner.export_snapshot_chunks())
+    }
+
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        scoped!(self, self.inner.export_snapshot_chunks_where(filter))
     }
 
     async fn import_snapshot(&self, data: &Value) -> Result<()> {

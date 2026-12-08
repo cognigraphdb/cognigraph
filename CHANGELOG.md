@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.271 - 2026-12-08
+
+- An Admin's snapshot export no longer includes host-admin accounts, their
+  tokens or tenant records, and import refuses a snapshot that holds them.
+  After a restore the host-admin comes from `COGNIGRAPH_HOST_ADMIN_PASSWORD`.
+
 ## v2.7.270 - 2026-12-08
 
 - More tests for token and session lifetimes at their 100-year limit. No

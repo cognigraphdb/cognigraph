@@ -47,6 +47,7 @@ mod semantic_repairs;
 mod serve;
 #[cfg(feature = "enterprise")]
 mod side_views;
+mod snapshot_host_rows;
 mod spa;
 mod state;
 mod system_collections;
