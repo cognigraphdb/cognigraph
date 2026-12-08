@@ -100,7 +100,10 @@ test("unique constraints: declare, enforce on documents and CGQL, list and drop"
   expect((duplicate as UniqueViolationError).code).toBe("unique_violation");
   (
     await rejects(
-      db.mutate("INSERT { _key: @k, email: @e } INTO client_users", { k: "c", e: "a@example.test" }),
+      db.mutate("INSERT { _key: @k, email: @e } INTO client_users", {
+        k: "c",
+        e: "a@example.test",
+      }),
     )
   ).toBeInstanceOf(UniqueViolationError);
   const dropped = await db.indexes.drop("client_users", "email_unique");
@@ -109,9 +112,12 @@ test("unique constraints: declare, enforce on documents and CGQL, list and drop"
 });
 
 test("mutations return rows and a failing batch applies nothing", async () => {
-  const rows = await db.mutate<{ _key: string }>("INSERT { _key: @k } INTO client_batch RETURN NEW", {
-    k: "kept",
-  });
+  const rows = await db.mutate<{ _key: string }>(
+    "INSERT { _key: @k } INTO client_batch RETURN NEW",
+    {
+      k: "kept",
+    },
+  );
   expect(rows[0]?._key).toBe("kept");
   const failure = await db
     .batch([

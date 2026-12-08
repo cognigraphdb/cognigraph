@@ -311,6 +311,18 @@ export class CogniGraph {
     const headers: Record<string, string> = { accept: "application/json", ...this.options.headers };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (this.options.token) headers.authorization = `Bearer ${this.options.token}`;
+    // The timeout and the caller's signal cover the body as well as the
+    // headers, so a failure while reading it is mapped the same way.
+    const failed = (cause: unknown, phase: string): unknown => {
+      if (options.signal?.aborted) return options.signal.reason;
+      if (timeout.aborted) {
+        return new TimeoutError(`no ${phase} within ${timeoutMs} ms`, { status: 0, cause });
+      }
+      return new NetworkError(cause instanceof Error ? cause.message : String(cause), {
+        status: 0,
+        cause,
+      });
+    };
     let response: Response;
     try {
       response = await this.doFetch(`${this.base}/${path.replace(/^\/+/, "")}`, {
@@ -320,16 +332,14 @@ export class CogniGraph {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch (cause) {
-      if (options.signal?.aborted) throw options.signal.reason;
-      if (timeout.aborted) {
-        throw new TimeoutError(`no response within ${timeoutMs} ms`, { status: 0, cause });
-      }
-      throw new NetworkError(cause instanceof Error ? cause.message : String(cause), {
-        status: 0,
-        cause,
-      });
+      throw failed(cause, "response");
     }
-    const text = await response.text();
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (cause) {
+      throw failed(cause, "complete response body");
+    }
     let parsed: unknown;
     let valid = true;
     try {
