@@ -8,8 +8,8 @@ impl JobManager {
             return;
         }
         let key = (tenant.clone(), id.clone());
-        let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
-        let mut scheduled = self.scheduled.lock().expect("job schedule lock");
+        let mut scheduler = self.scheduler.lock().recover();
+        let mut scheduled = self.scheduled.lock().recover();
         if !scheduled.insert(key) {
             return;
         }
@@ -44,7 +44,7 @@ impl JobManager {
     pub(super) async fn dispatch_loop(self: Arc<Self>) {
         loop {
             let work = {
-                let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
+                let mut scheduler = self.scheduler.lock().recover();
                 if self.shutting_down.load(Ordering::Acquire) {
                     scheduler.dispatcher_alive = false;
                     return;
@@ -76,11 +76,11 @@ impl JobManager {
             let tenant = work.tenant.clone();
             let id = work.id.clone();
             self.metrics.running.fetch_add(1, Ordering::Relaxed);
-            *self.running_tenant.lock().expect("running tenant lock") = Some(work.tenant.clone());
+            *self.running_tenant.lock().recover() = Some(work.tenant.clone());
             let execution =
                 tokio::spawn(async move { manager.execute_work(runtime, tenant, id).await }).await;
             self.metrics.running.fetch_sub(1, Ordering::Relaxed);
-            *self.running_tenant.lock().expect("running tenant lock") = None;
+            *self.running_tenant.lock().recover() = None;
             let outcome = match execution {
                 Ok(outcome) => outcome,
                 Err(error) => {
@@ -90,13 +90,12 @@ impl JobManager {
                         %error,
                         "durable job worker panicked"
                     );
-                    let _ = self
-                        .fail_job(
-                            &work.tenant,
-                            &work.id,
-                            format!("worker task failed: {error}"),
-                        )
-                        .await;
+                    self.record_failure(
+                        &work.tenant,
+                        &work.id,
+                        format!("worker task failed: {error}"),
+                    )
+                    .await;
                     DispatchOutcome::Complete
                 }
             };
@@ -128,7 +127,7 @@ impl JobManager {
             Ok(outcome) => outcome,
             Err(error) => {
                 tracing::warn!(tenant, job_id = id, error = %error, "durable job failed");
-                let _ = self.fail_job(&tenant, &id, error.to_string()).await;
+                self.record_failure(&tenant, &id, error.to_string()).await;
                 DispatchOutcome::Complete
             }
         }
@@ -142,10 +141,17 @@ impl JobManager {
                     if self.shutting_down.load(Ordering::Acquire)
                         || self.tenant_paused(&work.tenant) =>
                 {
-                    if let Ok(Some(mut job)) = self.get_raw(&work.tenant, &work.id).await
+                    if let Ok(Some(mut job)) = self.load_step(&work.tenant, &work.id).await
                         && job.status == JobStatus::Running
+                        && let Err(error) = self.requeue_interrupted(&work.tenant, &mut job).await
                     {
-                        let _ = self.requeue_interrupted(&work.tenant, &mut job).await;
+                        tracing::error!(
+                            tenant = work.tenant,
+                            job_id = work.id,
+                            %error,
+                            "durable job requeue could not be recorded; the job stays Running until POST /api/admin/jobs/recover or a restart"
+                        );
+                        self.remember_stranded(&work.tenant, &work.id, None);
                     }
                     DispatchOutcome::Parked
                 }
@@ -153,7 +159,10 @@ impl JobManager {
                     if !self.shutting_down.load(Ordering::Acquire)
                         && !self.tenant_paused(&work.tenant) =>
                 {
-                    match self.get_raw(&work.tenant, &work.id).await {
+                    match self
+                        .get_header_from(&work.tenant, JOBS_COLLECTION, &work.id)
+                        .await
+                    {
                         Ok(Some(job))
                             if job.status == JobStatus::Queued
                                 && runtime_identity_active(&work.runtime, &job)
@@ -169,7 +178,7 @@ impl JobManager {
             }
         };
 
-        let mut scheduler = self.scheduler.lock().expect("job scheduler lock");
+        let mut scheduler = self.scheduler.lock().recover();
         scheduler.running = None;
         if outcome == DispatchOutcome::Continue
             && !self.shutting_down.load(Ordering::Acquire)
@@ -183,7 +192,7 @@ impl JobManager {
         } else {
             self.scheduled
                 .lock()
-                .expect("job schedule lock")
+                .recover()
                 .remove(&(work.tenant.clone(), work.id.clone()));
         }
         if scheduler

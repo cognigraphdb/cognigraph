@@ -35,6 +35,14 @@ async fn agreement_lane_auto_accepts_on_concordance_with_pair_attribution() {
     );
     assert_eq!(stored["partner_verdict"], "accept");
     assert_eq!(stored["partner_judged_by"], "judge:partner@judge-policy-v2");
+    // The automatic lane appends the same history entry a reviewer would.
+    let history = stored["review_history"].as_array().expect("review_history");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["by"], "judges:primary+partner@judge-policy-v2");
+    assert_eq!(history[0]["from"], "proposed");
+    assert_eq!(history[0]["to"], "accepted");
+    assert_eq!(history[0]["note"], stored["review_note"]);
+    assert_eq!(history[0]["at"], stored["reviewed_at"]);
 }
 #[tokio::test]
 async fn agreement_lane_queues_on_disagreement_with_both_verdicts() {

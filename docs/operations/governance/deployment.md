@@ -25,6 +25,11 @@ separate explicit graph generation and deployment chain:
    semantic facts and binds that impact to the complete entity/chunk/mention/
    fact occurrence projection. A stale head or any CAS, derivation, timeout, or
    capacity failure stores no partial generation and changes no graph rows.
+   The same key from the same Promoter replays the stored generation. A
+   rebuild of an identical generation under a new key, after a lost response
+   or by a second Promoter, also returns the stored generation as a replay
+   (it keeps the first build's author and key); a different projection or
+   impact under the same generation id is a conflict.
 4. Inspect the complete immutable generation, then have an active
    root-certified Promoter sign
    `cognigraph.semantic-repair-deployment-intent.v1` outside CogniGraph. The
@@ -140,13 +145,22 @@ already exist in the tenant-incarnation CAS scope. Do not submit a receipt: the
 server creates `artifact_consumption` only after a successful verified
 evaluation.
 For M22, use a fresh context-v5 target, plan schema version 2 from
-[`docs/examples/m22-derivation-plan.json`](../../examples/m22-derivation-plan.json),
+[`docs/examples/m22-derivation-plan.json`](../../examples/m22-derivation-plan.json)
+(or [`docs/examples/m22-line-aware-derivation-plan.json`](../../examples/m22-line-aware-derivation-plan.json)
+or [`docs/examples/m22-negation-forms-derivation-plan.json`](../../examples/m22-negation-forms-derivation-plan.json)
+or [`docs/examples/m22-word-bounded-derivation-plan.json`](../../examples/m22-word-bounded-derivation-plan.json)),
 the singleton prepared `corpus.json`, and the exact two-entry candidate/graph
 package described above. The public authoring boundary and strict wire-shape
 examples live in [`fixtures/m22/`](../../../fixtures/m22). They are explanatory
 templates, not signed authority or a complete attestable package.
 For M23, use another fresh context-v6 target and plan schema version 3 from
-[`docs/examples/m23-preparation-plan.json`](../../examples/m23-preparation-plan.json).
+[`docs/examples/m23-preparation-plan.json`](../../examples/m23-preparation-plan.json)
+(or its line-aware counterpart,
+[`docs/examples/m23-line-aware-preparation-plan.json`](../../examples/m23-line-aware-preparation-plan.json),
+or its negation-forms counterpart,
+[`docs/examples/m23-negation-forms-preparation-plan.json`](../../examples/m23-negation-forms-preparation-plan.json),
+or its word-bounded counterpart,
+[`docs/examples/m23-word-bounded-preparation-plan.json`](../../examples/m23-word-bounded-preparation-plan.json)).
 Replace the M22 singleton corpus artifact with the exact canonical two-entry
 `corpus.json`/`documents.json` package described above; retain the M22 graph
 package and the M21 oracle/scorer/verifier contracts. Stage all exact bytes in
@@ -391,14 +405,31 @@ candidate digest is exactly the one selected by the current head.
 `_cognigraph_promotion_decisions` are protected immutable authority.
 `_cognigraph_promotion_heads` and
 `_cognigraph_semantic_repair_deployment_heads` are only projections.
+The three M26 collections and their index are created by the first
+generation build or deployment. Reading generations or the current deployment
+of a tenant that has neither answers an empty page, 404 or no deployment and
+creates nothing, so status keeps reporting M26 as not enabled and ingest skips
+its admission scan.
 Promotion promote/rollback writes its decision first, then its head; startup,
 reads, idempotent replay, and Admin reconciliation repair a missing or stale
 promotion head from the contiguous decision chain. M26 deployment commits its
 target projection, immutable decision, and derived deployment head in one
-Native transaction. A malformed or forked authoritative chain latches tenant
-promotion health. New evidence, promote/reject, and rollback mutations are then fenced;
-an exact idempotent replay remains available so it can repair a committed
-decision's head. `POST /api/admin/promotions/recover` fully validates tenant
+Native transaction. A stored record that is read and fails validation (a
+malformed or forked authoritative chain, tampered evidence, a job record that
+contradicts itself) latches tenant promotion health. A store read or write
+that fails is returned to the caller and does not latch: it says nothing about
+the records, and a lasting store fault fails the next read the same way. While
+the latch is set, new evidence, promote/reject, rollback, governance and
+Semantic Repair writes, and construct ingest are fenced; an exact idempotent
+replay remains available. A committed decision whose head could not be
+written also latches. An exact idempotent replay of that request, or an
+applied (not dry-run) Admin reconcile of the same target, writes the head and
+lifts that latch, unless another failure has latched the tenant since; the
+error text names both steps and recovery. Recovery at startup, or on a
+deferred tenant's first request, latches the tenant on any failure, a failed
+store read included, and so does a tenant that holds signed governance
+records while `COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY` is not set: that tenant
+is fenced, the server starts and the other tenants are served. `POST /api/admin/promotions/recover` fully validates tenant
 authority including registrations, prospective revocations, policies,
 approvals, artifact attestations, v2/v3/v4/v5/v6 context bindings, artifact,
 M21 consumption, M22 derivation, and M23 preparation receipts/authority digests,
@@ -463,20 +494,36 @@ the governed address chain upstream without changing M22 history. They do not
 prove extraction/OCR fidelity, preserve CAS custody inside the database,
 materialize full operational graph state, or independently attest execution.
 
-The process-local transition lock remains a singleton boundary, not HA,
-consensus, or a database quorum. The selected `{space_type, channel}` head is
+The transition lock is held per tenant: one tenant's reconciliation, ingest
+or deployment does not hold up another tenant's governed reads and writes.
+It is process-local and remains a singleton boundary, not HA, consensus, or
+a database quorum. The selected `{space_type, channel}` head is
 only a control-plane pointer and never triggers work. M26 provides a separate
 explicit signed Native graph-projection switch; it does not deploy a binary,
 run automatically, route external traffic, restart a service, or switch an
 external consumer.
 
-Two scale limits are explicit in the foundation. One target channel may have
-at most 10,000 actionable (head-changing promote/rollback) decisions; start a
-new channel before that lifecycle limit. Full status/recovery and snapshot
-validation currently materialize tenant-wide evidence and decision authority
-plus governance authority in memory before checking all chains. Routine target
-reconciliation uses a target index, but bounded/streaming tenant-wide authority
-recovery is future scale work.
+Scale limits are explicit in the foundation. One target channel may have at
+most 10,000 actionable (head-changing promote/rollback) decisions, 1,000
+non-actionable (rejected or blocked) decisions and 10,000 evidence bundles;
+start a new channel before those lifecycle limits. Full status/recovery and
+snapshot validation currently materialize tenant-wide evidence and decision
+authority plus governance authority in memory before checking all chains.
+Routine target reconciliation uses a target index, but bounded/streaming
+tenant-wide authority recovery is future scale work.
+
+The head read (`GET /api/promotions/current/…`), governed-ingest admission
+and `GET /api/semantic-repairs/deployments/current/…` validate a target's
+history, or the tenant's deployment chains, in full the first time and then
+answer from what that validation established until the next governed write
+in the tenant: evidence, decision, head, governance, Semantic Repair or
+deployment records, a snapshot import, the integrity latch being set or
+cleared, or a change of governance root. Governed ingest still checks the
+selected revision, its review and the review's approver against revocation
+on every call. Promote, reject, rollback, evidence registration, deploy,
+status, recovery, snapshot import and Admin reconcile always validate in
+full, so a record changed directly in the store, behind the server, is
+caught by the next of those and latches the tenant.
 
 M26 separately caps one tenant incarnation at 64 retained generations, one
 space at 16 retained generations and 10,000 deployment decisions, and all

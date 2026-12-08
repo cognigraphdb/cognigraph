@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,11 @@ impl std::fmt::Display for CacheStore {
     }
 }
 
+/// Largest accepted `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES`. A similarity
+/// lookup compares the query with every indexed entry of its bucket, so the
+/// count bounds lookup time as well as memory.
+pub const MAX_ENTRIES_LIMIT: usize = 100_000;
+
 /// Cache backend configuration, loaded from environment variables.
 #[derive(Debug, Clone)]
 pub struct CacheConfig {
@@ -31,8 +37,13 @@ pub struct CacheConfig {
     pub enabled: bool,
     /// Time-to-live for cache entries in seconds
     pub ttl_secs: u64,
-    /// Maximum number of entries in the result cache
+    /// Maximum number of entries in the result cache, and of query
+    /// embeddings in the embedding cache (at most [`MAX_ENTRIES_LIMIT`])
     pub max_entries: usize,
+    /// Byte budget of the result cache: cached rows, route metadata, keys
+    /// and indexed query vectors, estimated in memory. An entry larger than
+    /// the whole budget is not cached.
+    pub max_bytes: usize,
     /// Minimum cosine similarity for cache to return a match (0.0–1.0).
     /// Lower values cast a wider net; higher values require closer matches.
     pub similarity_floor: f64,
@@ -55,7 +66,7 @@ impl CacheConfig {
     /// recorded in `settings`, which then refuses the start.
     pub fn from_settings(settings: &mut Settings<'_>) -> Self {
         let defaults = Self::default();
-        let config = Self {
+        let mut config = Self {
             enabled: settings.flag("COGNIGRAPH_QUERY_CACHE_ENABLED", defaults.enabled),
             // A lifetime of zero expires every entry at once, and a cache
             // of zero entries holds nothing: both are a disabled cache that
@@ -66,6 +77,7 @@ impl CacheConfig {
                 defaults.max_entries,
                 1,
             ),
+            max_bytes: settings.whole("COGNIGRAPH_QUERY_CACHE_MAX_BYTES", defaults.max_bytes, 1),
             similarity_floor: settings.fraction(
                 "COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR",
                 defaults.similarity_floor,
@@ -84,6 +96,16 @@ impl CacheConfig {
             ),
             path: settings.text("COGNIGRAPH_QUERY_CACHE_PATH"),
         };
+        if config.max_entries > MAX_ENTRIES_LIMIT {
+            settings.reject(
+                "COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES",
+                format!(
+                    "must be at most {MAX_ENTRIES_LIMIT}, got {}",
+                    config.max_entries
+                ),
+            );
+            config.max_entries = defaults.max_entries;
+        }
         if config.backend == CacheStore::Persistent && config.path.is_none() {
             settings.reject(
                 "COGNIGRAPH_QUERY_CACHE_PATH",
@@ -104,6 +126,7 @@ impl Default for CacheConfig {
             enabled: false,
             ttl_secs: 900,
             max_entries: 1000,
+            max_bytes: 128 * 1024 * 1024,
             similarity_floor: 0.7,
             strong_threshold: 0.97,
             backend: CacheStore::Memory,
@@ -137,8 +160,6 @@ pub struct CacheKey {
 /// A cached value together with its metadata.
 pub struct CacheEntry<T> {
     pub data: T,
-    /// The query embedding used to produce this result (for similarity matching).
-    pub query_embedding: Option<Vec<f64>>,
     /// Route-specific extra payload cached alongside the results (e.g. the
     /// graph-augmented route's ranked `graph_facts`).
     pub meta: Option<serde_json::Value>,
@@ -241,8 +262,8 @@ pub struct CacheStatsSnapshot {
 /// - otherwise → use as signal, merge with fresh results (weight from `cache_weight()`)
 #[derive(Debug, Clone)]
 pub struct CacheHit {
-    /// The cached search results.
-    pub results: Vec<SearchHit>,
+    /// The cached search results, shared with the cache rather than copied.
+    pub results: Arc<Vec<SearchHit>>,
     /// Cosine similarity score (1.0 for exact matches).
     pub similarity: f64,
     /// Extra payload stored with the entry (see `CacheEntry::meta`).
@@ -402,7 +423,6 @@ mod tests {
     fn test_cache_entry_not_expired() {
         let entry = CacheEntry {
             data: "test",
-            query_embedding: None,
             meta: None,
             inserted_at: Instant::now(),
             ttl: Duration::from_secs(60),
@@ -414,7 +434,6 @@ mod tests {
     fn test_cache_entry_expired() {
         let entry = CacheEntry {
             data: "test",
-            query_embedding: None,
             meta: None,
             inserted_at: Instant::now() - Duration::from_secs(120),
             ttl: Duration::from_secs(60),

@@ -16,12 +16,53 @@ Two complementary mechanisms:
         -H 'content-type: application/json' --data-binary @snapshot.json
    ```
 
+   The export is streamed from one store read transaction: it is the store
+   as of the moment the export starts, writers do not wait for it, and the
+   server holds about one 64 KiB chunk of it at a time. A failure part-way
+   ends the response early, so check the snapshot is complete before keeping
+   it; `cognigraph export --out FILE` does this and never publishes an
+   incomplete file.
+
    This is the Native application snapshot surface. Import is additive: it creates collections and overwrites matching keys,
    and clears the query cache. It does not delete documents absent from the
-   snapshot. An exact copy requires a fresh Native instance and removal of its
+   snapshot. A document's identity is its place in the snapshot: its
+   collection and its key in that collection's `documents` map. A document
+   that leaves out `_key` or `_id` is imported with them; one that states
+   either differently, or is not a JSON object, refuses the whole request
+   with 400 naming the document, and nothing is written.
+   An exact copy requires a fresh Native instance and removal of its
    newly generated bootstrap account as described below. The snapshot is a
    trusted-root operator input and has no built-in signature verification;
    authenticate/sign the backup in the surrounding storage workflow.
+
+   One import request carries at most 1 GiB (1,073,741,824 bytes); a larger
+   body is refused with 413 and nothing is written. `cognigraph import FILE`
+   restores a snapshot of any size by sending it in parts:
+
+   ```sh
+   cognigraph export --out snapshot.json
+   cognigraph import snapshot.json                       # parts of 64 MiB
+   cognigraph import snapshot.json --part-bytes 8388608  # parts of 8 MiB
+   ```
+
+   The CLI reads the file twice and never holds it whole (standard input is
+   first copied to a private temporary file). The first pass checks that the
+   file is a complete snapshot and that every part can be sent; a malformed
+   file, a document that cannot fit one request, or control collections that
+   together exceed the limit are refused before the first request. The
+   second pass sends every collection except the control (`_`) ones in
+   requests of at most `--part-bytes` (a single larger document goes alone),
+   repeating each collection's type and index definitions; this includes
+   managed and generated records such as `chunks`, `mentions` and `facts`,
+   which may be any size. The control collections follow in one last
+   request, because Enterprise validates the governance records they hold
+   from that request, against each other and against everything the earlier
+   requests imported. Restore into an empty tenant or into the store the
+   snapshot came from: each earlier request is also validated against the
+   governance records already in the target. The output reports
+   `collections` and `requests`. If a request fails, the CLI stops and says
+   how many were applied; since import is additive, running the same command
+   again is safe.
 
    Enterprise: signed promotion and governance records in a snapshot are
    verified before anything is written. Unsigned M18 promotion evidence and
@@ -36,15 +77,23 @@ Two complementary mechanisms:
    redb file is the single source of truth. Do NOT copy it while the server
    runs (writes are transactional but the file may be mid-commit).
 
-Derivative files next to the redb file — `*.sidecar` (int8 vectors) and
-`*.tantivy/` (text indexes) — are rebuildable caches, safe to exclude from
-backups and safe to delete; they regenerate on demand (first query pays the
-rebuild).
+Derivative files next to the redb file are rebuildable caches: `.vectors`
+sidecars (int8 vectors), unfinished `.vectors.tmp` builds and `.tantivy`
+directories (text indexes), each named `<database file>.<hash>.<kind>`, for
+example `cognigraph.redb.3f…a9.vectors`. They are safe to exclude from backups
+and safe to delete; they regenerate on demand (first query pays the rebuild).
 
 Neither Native mechanism includes the M21-M24 external artifact CAS; pair it
 with the matching M24 bundle and separately retained configuration, trust
 anchor, and secrets. The CAS bundle and Native database backup must belong to
-the same recovery plan.
+the same recovery plan. Bundles are per evidence record; to re-evaluate
+several evidence records of one tenant incarnation, restore each of their
+bundles into the same CAS root. A restore into an existing scope adds only
+the blobs it lacks, after rereading and hashing the ones it already holds,
+and never replaces or deletes a file: a present blob that does not match its
+digest stops the restore with nothing changed. The restore receipt lists the
+added and the already present blobs separately. See
+[artifact custody](governance/artifact-custody.md#m24-artifact-custody-and-verified-restoration).
 
 ## Exact authenticated restore
 
@@ -70,9 +119,53 @@ on a disposable target isolated from users and other writers:
    restored source Admin, then delete only the temporary account by its key.
 5. Export again and compare the entire parsed snapshot with the source, including
    internal collections. Restart the target, authenticate again and repeat the
-   comparison before accepting recovery or directing traffic to it.
+   comparison before accepting recovery or directing traffic to it. The
+   comparison excludes host-level rows, which a snapshot never carries.
+
+A snapshot leaves out host-level rows: host-admin users, their tokens, tenant
+records and tenant work markers. The restored server's host-admin comes from
+`COGNIGRAPH_HOST_ADMIN_PASSWORD`, as on any first start. Import refuses a
+snapshot that holds a host-level row, so a snapshot exported by an earlier
+version that still has one needs that row removed before it is imported. To
+copy the host level as well, stop the server and copy the store file.
 
 Keep all snapshots private: they contain user password hashes and may contain
 other sensitive records. Retain secrets/configuration separately and remove
 temporary restore credentials and disposable targets after the drill. This
 Community result does not qualify Enterprise tenant or external-CAS recovery.
+
+## Unreadable document row
+
+A store written before the document depth limit existed can hold a row that
+the JSON parser cannot read. Such a store fails closed: a resident store does
+not open, a paged store fails every scan of that collection, and the error
+names the row, for example "stored document `deep/d` cannot be read:
+recursion limit exceeded". Stop the server, then repair the store offline
+with the CLI. No server, URL or token is needed:
+
+```sh
+cognigraph store check ./data.redb
+cognigraph store export-row ./data.redb deep d --out ./deep-d.json
+cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
+```
+
+- `store check` prints one line per unreadable row (`collection/key`, its
+  size and the parser's error) and exits 3 when it finds any, 0 when every
+  row can be read.
+- `store export-row` writes the row's stored text, as it is, to a new
+  owner-only file, so it can be kept or rewritten by hand.
+- `store remove-row` writes a new store without that row and without the
+  unique-index entries that name it. Every other row, index and collection is
+  copied unchanged. It refuses a row that can be read (remove that one through
+  the API) and a row that does not exist. The new store gets the source
+  store's file mode; its text indexes and vector sidecars rebuild when the
+  server first opens it.
+
+No row of the source store is written. A store that was closed cleanly is
+opened read-only and its file is not written at all. A store whose server was
+killed while it held the file needs recovery first: the command recovers it
+in place, as the server itself would on its next start, says so, and then
+only reads it. A store that a running server holds open is refused, and while
+a command runs no server can open the store. Neither command replaces an existing file. Point
+`COGNIGRAPH_NATIVE_PATH` at the new store once `store check` reports it
+clean, and keep the old one until the server has started on the new one.

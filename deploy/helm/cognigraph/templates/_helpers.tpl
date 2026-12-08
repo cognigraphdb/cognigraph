@@ -28,7 +28,7 @@ Create a default fully qualified app name.
 {{- define "cognigraph.labels" -}}
 helm.sh/chart: {{ include "cognigraph.chart" . }}
 {{ include "cognigraph.selectorLabels" . }}
-app.kubernetes.io/version: {{ include "cognigraph.imageTag" . | quote }}
+app.kubernetes.io/version: {{ include "cognigraph.versionLabel" . | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
@@ -50,16 +50,42 @@ app.kubernetes.io/component: server
 {{- end }}
 {{- end }}
 
-{{- define "cognigraph.imageTag" -}}
-{{- $default := .Chart.AppVersion -}}
-{{- if eq .Values.edition "enterprise" -}}
-{{- $default = printf "%s-enterprise" .Chart.AppVersion -}}
+{{/*
+The published repository for the edition unless one is set: Community and
+Enterprise are separate repositories with the same version tags.
+*/}}
+{{- define "cognigraph.imageRepository" -}}
+{{- if .Values.image.repository -}}
+{{- .Values.image.repository -}}
+{{- else if eq .Values.edition "enterprise" -}}
+cognigraph/cognigraph-enterprise
+{{- else -}}
+cognigraph/cognigraph
 {{- end -}}
-{{- .Values.image.tag | default $default -}}
 {{- end }}
 
+{{- define "cognigraph.imageTag" -}}
+{{- .Values.image.tag | default .Chart.AppVersion -}}
+{{- end }}
+
+{{/*
+repository@digest when a digest pins the image, else repository:tag.
+*/}}
 {{- define "cognigraph.image" -}}
-{{- printf "%s:%s" .Values.image.repository (include "cognigraph.imageTag" .) }}
+{{- if .Values.image.digest -}}
+{{- printf "%s@%s" (include "cognigraph.imageRepository" .) .Values.image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" (include "cognigraph.imageRepository" .) (include "cognigraph.imageTag" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The version label: the tag without any "@digest", cut to the 63 characters a
+label value may hold and trimmed to start and end with a letter or digit. A
+Docker tag holds only characters a label value allows.
+*/}}
+{{- define "cognigraph.versionLabel" -}}
+{{- include "cognigraph.imageTag" . | splitList "@" | first | trunc 63 | trimAll "-_." -}}
 {{- end }}
 
 {{/*
@@ -77,6 +103,9 @@ Name of the Secret holding admin-password, host-admin-password, jwt-secret.
 Validate the values that must not be wrong silently.
 */}}
 {{- define "cognigraph.validate" -}}
+{{- if and .Values.image.digest (not (regexMatch "^sha256:[0-9a-f]{64}$" (toString .Values.image.digest))) }}
+{{- fail "cognigraph: image.digest must be sha256: followed by 64 lowercase hexadecimal digits." }}
+{{- end }}
 {{- if not (has .Values.edition (list "community" "enterprise")) }}
 {{- fail "cognigraph: edition must be community or enterprise." }}
 {{- end }}
@@ -88,20 +117,26 @@ Validate the values that must not be wrong silently.
 {{- fail "cognigraph: podLabels must not override chart identity labels." }}
 {{- end }}
 {{- end }}
-{{- if and .Values.backup.enabled (not (regexMatch "^[1-9][0-9]*$" (toString .Values.backup.retentionDays))) }}
-{{- fail "cognigraph: backup.retentionDays must be a positive integer." }}
+{{- if (.Values.backup | default dict).enabled }}
+{{- fail "cognigraph: the chart no longer runs a backup CronJob. Schedule `cognigraph export --out FILE` from the CogniGraph image with an admin token, or snapshot the data volume; see the chart README." }}
 {{- end }}
 {{- if ne (toString .Values.replicaCount) "1" }}
-{{- fail "cognigraph: replicaCount must be 1. The Native backend is a single-writer store; read replicas are not part of this chart yet (see docs/architecture/design-notes/read-replicas.md)." }}
+{{- fail "cognigraph: replicaCount must be 1. The Native backend is a single-writer store; read replicas are not implemented." }}
 {{- end }}
 {{- if and .Values.auth.enabled (not .Values.auth.existingSecret) (or (not .Values.auth.adminPassword) (not .Values.auth.hostAdminPassword) (not .Values.auth.jwtSecret)) }}
 {{- fail "cognigraph: auth.enabled=true requires auth.adminPassword, auth.hostAdminPassword and auth.jwtSecret, or auth.existingSecret with keys admin-password, host-admin-password, jwt-secret." }}
 {{- end }}
+{{- if and .Values.auth.enabled .Values.metrics.serviceMonitor.enabled (not (.Values.metrics.serviceMonitor.bearerTokenSecret | default dict).name) }}
+{{- fail "cognigraph: with auth.enabled, /metrics needs an Admin API token (the host administrator's in multi-tenant mode): set metrics.serviceMonitor.bearerTokenSecret.name (and .key) to a Secret holding one." }}
+{{- end }}
 {{- if and (eq .Values.storage.mode "paged") (ne .Values.storage.vectorMode "sidecar") }}
 {{- fail "cognigraph: storage.mode=paged requires storage.vectorMode=sidecar." }}
 {{- end }}
-{{- if and .Values.backup.enabled (not .Values.auth.enabled) }}
-{{- fail "cognigraph: backup.enabled=true requires auth.enabled=true (GET /api/admin/export is an admin route)." }}
+{{- if and .Values.storage.cacheBytes (ne .Values.storage.mode "paged") }}
+{{- fail "cognigraph: storage.cacheBytes has no effect unless storage.mode=paged; the server refuses it." }}
+{{- end }}
+{{- if and .Values.enterprise.multiTenant (eq .Values.server.queryCache.backend "persistent") }}
+{{- fail "cognigraph: server.queryCache.backend=persistent has no effect with enterprise.multiTenant: each tenant's query cache is kept in memory; the server refuses it." }}
 {{- end }}
 {{- end }}
 

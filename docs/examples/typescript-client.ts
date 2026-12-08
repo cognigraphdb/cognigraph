@@ -12,7 +12,7 @@ const url = process.env.COGNIGRAPH_URL ?? "http://127.0.0.1:3000";
 const password = process.env.COGNIGRAPH_PASSWORD;
 if (!password) throw new Error("set COGNIGRAPH_PASSWORD to the admin password");
 
-// Log in once; reads retry transient failures (408, 429, 503, network) up to three times.
+// Log in once; reads retry transient failures (408, 429, 502, 503, 504, network) up to three times.
 const anonymous = new CogniGraph({ baseUrl: url, retry: { attempts: 3 } });
 const db = anonymous.withToken((await anonymous.login("admin", password)).token);
 

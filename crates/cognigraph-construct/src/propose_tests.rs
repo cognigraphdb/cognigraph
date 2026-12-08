@@ -46,7 +46,7 @@ fn blocker(id: &str, phrase: &str) -> serde_json::Value {
         "id": id, "type": "relation_blocker", "confidence": 0.9,
         "rationale": "test", "source": "Harbor", "relation": "CO_DEVELOPED",
         "target": "Harbor Chat", "when_any": [phrase],
-        "evidence": ["quoted"]
+        "evidence": [phrase]
     })
 }
 
@@ -141,4 +141,34 @@ async fn a_failed_round_is_a_visible_skip_never_a_silent_stop() {
     assert!(outcome.stopped.as_deref().unwrap().contains("round 1"));
     assert_eq!(report.skipped.len(), 1);
     assert!(report.skipped[0].reason.contains("paraphrased"));
+}
+
+/// "art" inside "heart" is not the entity Art: such a chunk names only the
+/// source, so it ranks after a chunk naming both, and a chunk with only the
+/// embedded surface is left out.
+#[test]
+fn context_ranking_counts_only_whole_word_surfaces() {
+    let space: SpaceType = serde_json::from_value(json!({
+        "id": "s",
+        "entities": [
+            {"name": "Nova", "type": "product", "aliases": []},
+            {"name": "Art", "type": "library", "aliases": []}
+        ],
+        "relation_rules": [
+            {"source": "Nova", "relation": "USES", "target": "Art", "when_any": ["uses art"]}
+        ]
+    }))
+    .unwrap();
+    let fact = Fact::parse("Nova --USES--> Art").unwrap();
+    let chunks = vec![
+        chunk("embedded", "Nova shipped a heart monitor."),
+        chunk("only-embedded", "The heartbeat panel was redesigned."),
+        chunk("both", "Nova uses Art for rendering."),
+    ];
+    let corpus = FoldedCorpus::new(&chunks);
+    let ranked: Vec<&str> = neurons::candidate_chunks(&fact, &space, &corpus)
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(ranked, ["both", "embedded"]);
 }

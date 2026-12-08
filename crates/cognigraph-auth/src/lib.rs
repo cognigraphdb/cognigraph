@@ -8,24 +8,49 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use argon2::Argon2;
-use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
-use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, Result};
+use cognigraph_core::{
+    CogniGraphError, CollectionType, FieldPredicate, GraphBackend, IndexDef, IndexType,
+    PredicateOp, Result,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub mod jwt;
+mod password;
 
 pub const USERS_COLLECTION: &str = "_users";
 pub const TOKENS_COLLECTION: &str = "_tokens";
 /// Tenant records. Lives beside users and
 /// tokens in the CONTROL store — never inside tenant data.
 pub const TENANTS_COLLECTION: &str = "_tenants";
+/// Tenants that may hold recoverable work (queued or running durable jobs),
+/// one document per tenant name, beside the tenant records in the control
+/// store. Created on first use, so a single-store deployment never has it.
+pub const TENANT_WORK_COLLECTION: &str = "_tenant_work";
+/// The marker document that says the tenant markers are complete. Tenant
+/// names cannot contain `_`, so it never collides with a tenant.
+const WORK_MARKERS_COMPLETE: &str = "_complete";
 /// The implicit tenant: deployments that never create tenant records
 /// behave exactly as before tenancy existed.
 pub const DEFAULT_TENANT: &str = "default";
+
+/// The default tenant's bootstrap Admin. Only an Admin may hold this name
+/// in the default tenant; other tenants may use it freely.
+pub const BOOTSTRAP_ADMIN: &str = "admin";
+
+/// The bootstrap HostAdmin. Reserved in every tenant: only the HostAdmin
+/// in the default tenant may hold it.
+pub const BOOTSTRAP_HOST_ADMIN: &str = "host-admin";
+
+/// The longest lifetime an API token or a session may be given: 100 years
+/// of 365 days. A lifetime of 0 means a token never expires.
+pub const MAX_TOKEN_TTL_SECS: u64 = 100 * 365 * 24 * 60 * 60;
+
+/// The fewest characters a password set through the API may have. A
+/// password set by a configuration variable is the operator's choice.
+pub const MIN_PASSWORD_CHARS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -160,6 +185,12 @@ pub struct Tenant {
     /// keys are stored verbatim until their owning subsystem adopts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quotas: Option<Value>,
+    /// Set (seconds since the epoch) when a deletion begins, before any of
+    /// the tenant's files move. A record carrying it is suspended, cannot be
+    /// reactivated or recreated, and is finished by the next DELETE or the
+    /// next start. Absent on every live tenant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleting_since: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +204,28 @@ pub enum TenantStatus {
 pub struct AuthProvider {
     backend: Arc<dyn GraphBackend>,
     lifecycle_lock: tokio::sync::Mutex<()>,
+    /// Serialises password and session-epoch writes, which read the stored
+    /// epoch before writing the next one.
+    credentials_lock: tokio::sync::Mutex<()>,
+    /// Usernames whose password a configuration variable owns (username to
+    /// variable name), recorded by the bootstraps.
+    managed: std::sync::Mutex<HashMap<String, String>>,
+    /// Serialises work-marker writes.
+    work_lock: tokio::sync::Mutex<()>,
+    /// Tenants this provider has durably marked; skips repeated writes.
+    marked: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+/// What a bootstrap did with the configured password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootstrapOutcome {
+    /// The account did not exist and was created with the password.
+    Created,
+    /// The stored password already verifies against the configured one.
+    Unchanged,
+    /// The configured password differed; it replaced the stored one and
+    /// the account's sessions were revoked.
+    Applied,
 }
 
 fn auth_err(message: impl Into<String>) -> CogniGraphError {
@@ -191,6 +244,21 @@ fn hash_token(token: &str) -> String {
             let _ = write!(hex, "{byte:02x}");
             hex
         })
+}
+
+/// A tenant without a record: not found, as the routes report it, never a
+/// credential failure.
+fn unknown_tenant(name: &str) -> CogniGraphError {
+    CogniGraphError::DocumentNotFound {
+        collection: "tenants".into(),
+        key: name.into(),
+    }
+}
+
+fn being_deleted(name: &str) -> CogniGraphError {
+    CogniGraphError::DocumentConflict(format!(
+        "tenant `{name}` is being deleted; repeat DELETE /api/tenants/{name} to finish"
+    ))
 }
 
 fn now_secs() -> u64 {
@@ -223,41 +291,203 @@ impl AuthProvider {
         backend
             .ensure_collection(TENANTS_COLLECTION, CollectionType::Document)
             .await?;
+        // A sign-in reads the accounts of one name and a token check one
+        // record, through these, instead of listing the collection.
+        backend
+            .ensure_index(USERS_COLLECTION, &lookup_index("username", false))
+            .await?;
+        backend
+            .ensure_index(TOKENS_COLLECTION, &lookup_index("token_hash", true))
+            .await?;
         Ok(Self {
             backend,
             lifecycle_lock: tokio::sync::Mutex::new(()),
+            credentials_lock: tokio::sync::Mutex::new(()),
+            managed: std::sync::Mutex::new(HashMap::new()),
+            work_lock: tokio::sync::Mutex::new(()),
+            marked: std::sync::Mutex::new(std::collections::HashSet::new()),
         })
     }
 
-    /// Ensure an `admin` user exists with the given password (bootstrap).
-    pub async fn bootstrap_admin(&self, password: &str) -> Result<()> {
-        if self.find_by_username("admin").await?.is_none() {
-            self.create_user("admin", password, Role::Admin).await?;
-            tracing::info!("bootstrap: created admin user");
-        }
-        Ok(())
+    /// Ensure the default tenant's `admin` user exists with the given
+    /// password (bootstrap).
+    ///
+    /// The configuration variable named by `variable` owns the password: a
+    /// value that does not verify against the stored hash replaces it and
+    /// revokes the account's sessions, and the API refuses to change it
+    /// while the provider runs. A user named `admin` in another tenant is a
+    /// different account and is left alone; a default-tenant `admin` with
+    /// another role (possible only in data written before the name was
+    /// reserved) is refused as a conflict naming the variable.
+    pub async fn bootstrap_admin(
+        &self,
+        password: &str,
+        variable: &str,
+    ) -> Result<BootstrapOutcome> {
+        self.bootstrap(BOOTSTRAP_ADMIN, Role::Admin, password, variable)
+            .await
     }
 
     /// Ensure the control-plane-only bootstrap HostAdmin exists. Its password
     /// is configured separately from the default tenant Admin so the two
-    /// authorities do not share credentials.
-    pub async fn bootstrap_host_admin(&self, password: &str) -> Result<()> {
-        match self.find_by_username("host-admin").await? {
-            Some(document)
-                if user_from_doc(&document).is_some_and(|user| user.role == Role::HostAdmin) =>
-            {
-                Ok(())
-            }
-            Some(_) => Err(CogniGraphError::DocumentConflict(
-                "bootstrap username `host-admin` exists with another role or is malformed".into(),
-            )),
+    /// authorities do not share credentials. The variable owns the password
+    /// as for [`Self::bootstrap_admin`]; changing it and restarting is the
+    /// host-level reset of the `host-admin` password.
+    pub async fn bootstrap_host_admin(
+        &self,
+        password: &str,
+        variable: &str,
+    ) -> Result<BootstrapOutcome> {
+        self.bootstrap(BOOTSTRAP_HOST_ADMIN, Role::HostAdmin, password, variable)
+            .await
+    }
+
+    async fn bootstrap(
+        &self,
+        username: &str,
+        role: Role,
+        password: &str,
+        variable: &str,
+    ) -> Result<BootstrapOutcome> {
+        let outcome = match self.find_user(DEFAULT_TENANT, username).await? {
             None => {
-                self.create_user("host-admin", password, Role::HostAdmin)
-                    .await?;
-                tracing::info!("bootstrap: created host-admin user");
-                Ok(())
+                self.create_user(username, password, role).await?;
+                BootstrapOutcome::Created
             }
+            Some(document) => match user_from_doc(&document) {
+                Some(user) if user.role == role => {
+                    self.apply_bootstrap_password(&document, password).await?
+                }
+                found => {
+                    let held = found.map_or_else(
+                        || "a malformed record".to_string(),
+                        |user| format!("role `{}`", role_name(user.role)),
+                    );
+                    return Err(CogniGraphError::DocumentConflict(format!(
+                        "{variable} is set, but the bootstrap username `{username}` is held by {held} \
+                         in the default tenant instead of `{}`; rename or delete that user, or unset {variable}",
+                        role_name(role)
+                    )));
+                }
+            },
+        };
+        self.manage(username, variable);
+        Ok(outcome)
+    }
+
+    fn manage(&self, username: &str, variable: &str) {
+        self.managed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(username.to_string(), variable.to_string());
+    }
+
+    /// The configuration variable that owns the password of this
+    /// default-tenant user, if any. Users of other tenants are never managed.
+    pub fn password_managed_by(&self, username: &str) -> Option<String> {
+        self.managed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(username)
+            .cloned()
+    }
+
+    fn refuse_managed(&self, document: &Value) -> Result<()> {
+        let username = document.get("username").and_then(Value::as_str);
+        let in_default = document.get("tenant").and_then(Value::as_str) == Some(DEFAULT_TENANT);
+        match username
+            .filter(|_| in_default)
+            .and_then(|name| self.password_managed_by(name))
+        {
+            Some(variable) => Err(CogniGraphError::Forbidden(format!(
+                "the password of `{}` is set by {variable}; change {variable} and restart the server",
+                username.unwrap_or_default()
+            ))),
+            None => Ok(()),
         }
+    }
+
+    async fn apply_bootstrap_password(
+        &self,
+        document: &Value,
+        password: &str,
+    ) -> Result<BootstrapOutcome> {
+        if password::matches(stored_hash(document)?, password).await? {
+            return Ok(BootstrapOutcome::Unchanged);
+        }
+        let key = document_key(document)?;
+        let _guard = self.credentials_lock.lock().await;
+        self.write_password(&key, password).await?;
+        Ok(BootstrapOutcome::Applied)
+    }
+
+    /// Change the caller's own password. The current password must verify;
+    /// the user's sessions are revoked, API tokens are kept.
+    pub async fn change_own_password(&self, key: &str, current: &str, new: &str) -> Result<()> {
+        let _guard = self.credentials_lock.lock().await;
+        let document = self.user_document(key).await?;
+        self.refuse_managed(&document)?;
+        if !password::matches(stored_hash(&document)?, current).await? {
+            return Err(auth_err("the current password is not correct"));
+        }
+        self.write_password(key, new).await
+    }
+
+    /// Replace a user's password without the current one (Admin reset).
+    /// The user's sessions are revoked, API tokens are kept.
+    pub async fn reset_password(&self, key: &str, new: &str) -> Result<()> {
+        let _guard = self.credentials_lock.lock().await;
+        let document = self.user_document(key).await?;
+        self.refuse_managed(&document)?;
+        self.write_password(key, new).await
+    }
+
+    /// End every session issued to this user so far. API tokens are
+    /// separate credentials and are revoked one by one.
+    pub async fn revoke_sessions(&self, key: &str) -> Result<()> {
+        let _guard = self.credentials_lock.lock().await;
+        let document = self.user_document(key).await?;
+        self.backend
+            .update_document(
+                USERS_COLLECTION,
+                key,
+                json!({ "session_epoch": session_epoch(&document) + 1 }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn user_document(&self, key: &str) -> Result<Value> {
+        self.backend
+            .get_document(USERS_COLLECTION, key)
+            .await?
+            .ok_or_else(|| CogniGraphError::DocumentNotFound {
+                collection: USERS_COLLECTION.into(),
+                key: key.into(),
+            })
+    }
+
+    /// Store a new password hash and move the session epoch past every
+    /// session issued so far. Callers hold `credentials_lock`.
+    async fn write_password(&self, key: &str, password: &str) -> Result<()> {
+        if password.trim().is_empty() {
+            return Err(CogniGraphError::ValidationError(
+                "the new password must not be empty".into(),
+            ));
+        }
+        let document = self.user_document(key).await?;
+        let hash = password::hash(password).await?;
+        self.backend
+            .update_document(
+                USERS_COLLECTION,
+                key,
+                json!({
+                    "password_hash": hash,
+                    "session_epoch": session_epoch(&document) + 1,
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Provision the first tenant-local Admin through HostAdmin control-plane
@@ -313,16 +543,14 @@ impl AuthProvider {
         role: Role,
         tenant: &str,
     ) -> Result<User> {
-        if self.find_by_username(username).await?.is_some() {
+        check_username(username)?;
+        reserved_name(username, role, tenant)?;
+        if self.find_user(tenant, username).await?.is_some() {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "user `{username}` already exists"
             )));
         }
-        // Argon2 generates a fresh salt with the OS RNG and retains PHC parameters.
-        let hash = Argon2::default()
-            .hash_password(password.as_bytes())
-            .map_err(|e| auth_err(format!("password hashing failed: {e}")))?
-            .to_string();
+        let hash = password::hash(password).await?;
         let id = self
             .backend
             .create_document(
@@ -343,6 +571,117 @@ impl AuthProvider {
         })
     }
 
+    // ---- Recoverable-work markers (control store) ----
+
+    /// Record that `tenant` may hold recoverable work. Callers mark before
+    /// writing the work, so a crash leaves at most a stale marker, never a
+    /// missing one.
+    pub async fn mark_pending_work(&self, tenant: &str) -> Result<()> {
+        if self.is_marked(tenant) {
+            return Ok(());
+        }
+        let _guard = self.work_lock.lock().await;
+        self.ensure_work_collection().await?;
+        if self
+            .backend
+            .get_document(TENANT_WORK_COLLECTION, tenant)
+            .await?
+            .is_none()
+        {
+            self.backend
+                .create_document(
+                    TENANT_WORK_COLLECTION,
+                    json!({ "_key": tenant, "marked_at": now_secs() }),
+                )
+                .await?;
+        }
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(tenant.to_string());
+        Ok(())
+    }
+
+    fn is_marked(&self, tenant: &str) -> bool {
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(tenant)
+    }
+
+    /// Remove the marker of a tenant that holds no recoverable work. Only
+    /// call this when no work for the tenant can be written concurrently
+    /// (startup, or recovery under admission).
+    pub async fn clear_pending_work(&self, tenant: &str) -> Result<()> {
+        let _guard = self.work_lock.lock().await;
+        self.marked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(tenant);
+        match self
+            .backend
+            .delete_document(TENANT_WORK_COLLECTION, tenant)
+            .await
+        {
+            Ok(_) | Err(CogniGraphError::CollectionNotFound(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Declare the markers complete: every tenant with recoverable work is
+    /// marked. Until then [`Self::pending_work`] returns `None`.
+    pub async fn pending_work_complete(&self) -> Result<()> {
+        let _guard = self.work_lock.lock().await;
+        self.ensure_work_collection().await?;
+        if self
+            .backend
+            .get_document(TENANT_WORK_COLLECTION, WORK_MARKERS_COMPLETE)
+            .await?
+            .is_none()
+        {
+            self.backend
+                .create_document(
+                    TENANT_WORK_COLLECTION,
+                    json!({ "_key": WORK_MARKERS_COMPLETE, "at": now_secs() }),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The marked tenants, or `None` when the markers are not known to be
+    /// complete (never declared, as in a store written by an older version).
+    pub async fn pending_work(&self) -> Result<Option<std::collections::BTreeSet<String>>> {
+        let documents = match self
+            .backend
+            .list_documents(TENANT_WORK_COLLECTION, None, None)
+            .await
+        {
+            Ok(documents) => documents,
+            Err(CogniGraphError::CollectionNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let keys: std::collections::BTreeSet<String> = documents
+            .iter()
+            .filter_map(|document| document.get("_key").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        if !keys.contains(WORK_MARKERS_COMPLETE) {
+            return Ok(None);
+        }
+        Ok(Some(
+            keys.into_iter()
+                .filter(|key| key != WORK_MARKERS_COMPLETE)
+                .collect(),
+        ))
+    }
+
+    async fn ensure_work_collection(&self) -> Result<()> {
+        self.backend
+            .ensure_collection(TENANT_WORK_COLLECTION, CollectionType::Document)
+            .await
+    }
+
     // ---- Tenant lifecycle (control-store records; TenantAdmin scope) ----
 
     pub async fn create_tenant(&self, name: &str, quotas: Option<Value>) -> Result<Tenant> {
@@ -355,9 +694,14 @@ impl AuthProvider {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
             || name.starts_with('-')
         {
-            return Err(auth_err(
-                "tenant name must be 1-63 chars of [a-z0-9-], not starting with '-'",
+            return Err(CogniGraphError::ValidationError(
+                "tenant name must be 1-63 chars of [a-z0-9-], not starting with '-'".into(),
             ));
+        }
+        if let Some(existing) = self.get_tenant(name).await?
+            && existing.deleting_since.is_some()
+        {
+            return Err(being_deleted(name));
         }
         let tenant = Tenant {
             name: name.to_string(),
@@ -369,6 +713,7 @@ impl AuthProvider {
             status: TenantStatus::Active,
             created_at: now_secs(),
             quotas,
+            deleting_since: None,
         };
         let mut doc = serde_json::to_value(&tenant)?;
         doc["_key"] = json!(name);
@@ -378,22 +723,26 @@ impl AuthProvider {
         Ok(tenant)
     }
 
+    /// The tenant's record. A record that exists but cannot be read is an
+    /// error, never `None`: the gate would otherwise admit the default
+    /// tenant or call another one unknown.
     pub async fn get_tenant(&self, name: &str) -> Result<Option<Tenant>> {
-        Ok(self
-            .backend
+        self.backend
             .get_document(TENANTS_COLLECTION, name)
             .await?
-            .and_then(|doc| serde_json::from_value(doc).ok()))
+            .map(tenant_from_doc)
+            .transpose()
     }
 
+    /// Every tenant record; one that cannot be read fails the whole list
+    /// rather than dropping out of it.
     pub async fn list_tenants(&self) -> Result<Vec<Tenant>> {
-        Ok(self
-            .backend
+        self.backend
             .list_documents(TENANTS_COLLECTION, None, None)
             .await?
             .into_iter()
-            .filter_map(|doc| serde_json::from_value(doc).ok())
-            .collect())
+            .map(tenant_from_doc)
+            .collect()
     }
 
     pub async fn set_tenant_status(&self, name: &str, status: TenantStatus) -> Result<Tenant> {
@@ -401,7 +750,10 @@ impl AuthProvider {
         let mut tenant = self
             .get_tenant(name)
             .await?
-            .ok_or_else(|| auth_err(format!("no tenant `{name}`")))?;
+            .ok_or_else(|| unknown_tenant(name))?;
+        if tenant.deleting_since.is_some() && status == TenantStatus::Active {
+            return Err(being_deleted(name));
+        }
         tenant.status = status;
         self.backend
             .update_document(
@@ -418,7 +770,7 @@ impl AuthProvider {
         let mut tenant = self
             .get_tenant(name)
             .await?
-            .ok_or_else(|| auth_err(format!("no tenant `{name}`")))?;
+            .ok_or_else(|| unknown_tenant(name))?;
         tenant.quotas = quotas.clone();
         self.backend
             .update_document(
@@ -435,16 +787,44 @@ impl AuthProvider {
     /// name is recreated. The tenant's
     /// data store is the server's to retire — the control store knows
     /// nothing about files.
+    /// Record the intent to delete `name` and suspend it, in one write,
+    /// before any of its files move. Returns `None` when there is no record.
+    /// A repeated call keeps the first intent.
+    pub async fn begin_tenant_deletion(&self, name: &str) -> Result<Option<Tenant>> {
+        let _guard = self.lifecycle_lock.lock().await;
+        if name == DEFAULT_TENANT {
+            return Err(CogniGraphError::ValidationError(
+                "the default tenant cannot be deleted — suspend it instead".into(),
+            ));
+        }
+        let Some(mut tenant) = self.get_tenant(name).await? else {
+            return Ok(None);
+        };
+        tenant.status = TenantStatus::Suspended;
+        let since = *tenant.deleting_since.get_or_insert_with(now_secs);
+        self.backend
+            .update_document(
+                TENANTS_COLLECTION,
+                name,
+                json!({
+                    "status": serde_json::to_value(TenantStatus::Suspended)?,
+                    "deleting_since": since,
+                }),
+            )
+            .await?;
+        Ok(Some(tenant))
+    }
+
     pub async fn delete_tenant(&self, name: &str) -> Result<bool> {
         let _guard = self.lifecycle_lock.lock().await;
         if name == DEFAULT_TENANT {
-            return Err(auth_err(
-                "the default tenant cannot be deleted — suspend it instead",
+            return Err(CogniGraphError::ValidationError(
+                "the default tenant cannot be deleted — suspend it instead".into(),
             ));
         }
         for user in self.list_users().await? {
             if user.tenant == name {
-                self.delete_user(&user.key).await?;
+                self.remove_user(&user.key).await?;
             }
         }
         self.backend.delete_document(TENANTS_COLLECTION, name).await
@@ -466,12 +846,14 @@ impl AuthProvider {
         }
     }
 
+    /// Every user; one whose record cannot be read fails the whole list
+    /// rather than dropping out of it.
     pub async fn list_users(&self) -> Result<Vec<User>> {
         let docs = self
             .backend
             .list_documents(USERS_COLLECTION, None, None)
             .await?;
-        Ok(docs.iter().filter_map(user_from_doc).collect())
+        docs.iter().map(readable_user).collect()
     }
 
     /// Resolve a user by its stable control-store key.
@@ -480,15 +862,46 @@ impl AuthProvider {
     /// current user state before acting. API-token authentication already does
     /// the same lookup as part of token validation.
     pub async fn get_user(&self, key: &str) -> Result<Option<User>> {
-        Ok(self
-            .backend
-            .get_document(USERS_COLLECTION, key)
-            .await?
-            .as_ref()
-            .and_then(user_from_doc))
+        Ok(self.session_user(key).await?.map(|(user, _)| user))
     }
 
+    /// Resolve a user and its current session epoch in one read. Session
+    /// admission refuses a JWT whose epoch is behind this one.
+    pub async fn session_user(&self, key: &str) -> Result<Option<(User, u64)>> {
+        self.backend
+            .get_document(USERS_COLLECTION, key)
+            .await?
+            .map(|document| Ok((readable_user(&document)?, session_epoch(&document))))
+            .transpose()
+    }
+
+    /// Delete a user and revoke their tokens. The last Admin of a tenant is
+    /// kept: without one nobody could administer the tenant's users through
+    /// the API. The check and the deletion share the lifecycle lock, so two
+    /// Admins deleting each other at once leave one.
     pub async fn delete_user(&self, key: &str) -> Result<bool> {
+        let _guard = self.lifecycle_lock.lock().await;
+        if let Some(user) = self.get_user(key).await?
+            && user.role == Role::Admin
+            && self
+                .list_users()
+                .await?
+                .iter()
+                .filter(|other| other.tenant == user.tenant && other.role == Role::Admin)
+                .count()
+                <= 1
+        {
+            return Err(CogniGraphError::DocumentConflict(format!(
+                "`{}` is the last Admin of tenant `{}`; create another Admin first",
+                user.username, user.tenant
+            )));
+        }
+        self.remove_user(key).await
+    }
+
+    /// Delete a user and their tokens without the last-Admin check (tenant
+    /// deletion removes every user). Callers hold the lifecycle lock.
+    async fn remove_user(&self, key: &str) -> Result<bool> {
         // Revoke the user's tokens as well.
         for token in self
             .backend
@@ -506,31 +919,84 @@ impl AuthProvider {
         self.backend.delete_document(USERS_COLLECTION, key).await
     }
 
-    async fn find_by_username(&self, username: &str) -> Result<Option<Value>> {
-        let docs = self
-            .backend
-            .list_documents(USERS_COLLECTION, None, None)
-            .await?;
-        Ok(docs
+    /// Every user record with this name, in any tenant.
+    async fn users_named(&self, username: &str) -> Result<Vec<Value>> {
+        self.backend
+            .list_documents_filtered(
+                USERS_COLLECTION,
+                &[equals("username", username)],
+                None,
+                None,
+                None,
+            )
+            .await
+    }
+
+    /// The user with this name in this tenant. Names are unique per tenant.
+    async fn find_user(&self, tenant: &str, username: &str) -> Result<Option<Value>> {
+        Ok(self
+            .users_named(username)
+            .await?
             .into_iter()
-            .find(|doc| doc.get("username").and_then(Value::as_str) == Some(username)))
+            .find(|doc| doc.get("tenant").and_then(Value::as_str) == Some(tenant)))
     }
 
     pub async fn verify_password(&self, username: &str, password: &str) -> Result<User> {
-        let doc = self
-            .find_by_username(username)
-            .await?
-            .ok_or_else(|| auth_err("invalid credentials"))?;
-        let stored = doc
-            .get("password_hash")
-            .and_then(Value::as_str)
-            .ok_or_else(|| auth_err("user record is corrupt"))?;
-        let parsed =
-            PasswordHash::new(stored).map_err(|e| auth_err(format!("stored hash invalid: {e}")))?;
-        Argon2::default()
-            .verify_password(password.as_bytes(), &parsed)
-            .map_err(|_| auth_err("invalid credentials"))?;
-        user_from_doc(&doc).ok_or_else(|| auth_err("user record is corrupt"))
+        Ok(self.sign_in(username, password).await?.0)
+    }
+
+    /// Verify a username and password and return the user with the session
+    /// epoch a session issued now must carry. Without a tenant, the account
+    /// is the one, in any tenant, that the password opens; see
+    /// [`Self::sign_in_at`].
+    pub async fn sign_in(&self, username: &str, password: &str) -> Result<(User, u64)> {
+        self.sign_in_at(None, username, password).await
+    }
+
+    /// Sign in to `tenant`'s account of this name or, with `None`, to the
+    /// one account of this name whose password matches. When the password
+    /// opens accounts in several tenants the caller must name the tenant;
+    /// that answer is given only to a caller who holds the password, so a
+    /// wrong password never reveals where else the name exists.
+    pub async fn sign_in_at(
+        &self,
+        tenant: Option<&str>,
+        username: &str,
+        password: &str,
+    ) -> Result<(User, u64)> {
+        let mut opened = Vec::new();
+        // An unreadable record must not lock out another tenant's account
+        // of the same name; it is reported only when nothing opened.
+        let mut unreadable = None;
+        let mut candidates = 0;
+        for doc in self.users_named(username).await? {
+            let in_tenant = doc.get("tenant").and_then(Value::as_str);
+            if tenant.is_some_and(|tenant| in_tenant != Some(tenant)) {
+                continue;
+            }
+            candidates += 1;
+            let verified = match stored_hash(&doc) {
+                Ok(stored) => password::matches(stored, password).await,
+                Err(error) => Err(error),
+            };
+            match verified {
+                Ok(true) => opened.push(doc),
+                Ok(false) => {}
+                Err(error) => unreadable = Some(error),
+            }
+        }
+        // A name with no account here costs a verification too, so the
+        // answer's timing does not tell which names exist.
+        if candidates == 0 {
+            password::verify_nothing(password).await?;
+        }
+        let doc = match opened.len() {
+            0 => return Err(unreadable.unwrap_or_else(|| auth_err("invalid credentials"))),
+            1 => opened.remove(0),
+            _ => return Err(CogniGraphError::TenantRequired),
+        };
+        let user = user_from_doc(&doc).ok_or_else(|| auth_err("user record is corrupt"))?;
+        Ok((user, session_epoch(&doc)))
     }
 
     /// Create an API token for a user. `ttl_secs` of `None` or `Some(0)`
@@ -548,7 +1014,7 @@ impl AuthProvider {
             .ok_or_else(|| auth_err(format!("user `{user_key}` not found")))?;
         let plaintext = format!("cg_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let created_at = now_secs();
-        let expires_at = ttl_secs.filter(|ttl| *ttl > 0).map(|ttl| created_at + ttl);
+        let expires_at = token_expiry(created_at, ttl_secs)?;
         let id = self
             .backend
             .create_document(
@@ -580,7 +1046,7 @@ impl AuthProvider {
             .ok_or_else(|| auth_err(format!("token `{token_key}` not found")))?;
         let plaintext = format!("cg_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let created_at = now_secs();
-        let expires_at = ttl_secs.filter(|ttl| *ttl > 0).map(|ttl| created_at + ttl);
+        let expires_at = token_expiry(created_at, ttl_secs)?;
         self.backend
             .update_document(
                 TOKENS_COLLECTION,
@@ -624,18 +1090,28 @@ impl AuthProvider {
         Ok(Some(owner.to_string()))
     }
 
+    /// Probe the store that holds users, tokens and tenants.
+    pub async fn ping(&self) -> Result<()> {
+        self.backend.ping().await
+    }
+
     /// Resolve a bearer token to its user, or fail with an auth error.
     /// Expired tokens fail exactly like revoked ones (no oracle for
     /// attackers, and the record stays visible in `list_tokens` for audit).
     pub async fn validate_token(&self, token: &str) -> Result<User> {
         let wanted = hash_token(token);
-        let tokens = self
+        let record = self
             .backend
-            .list_documents(TOKENS_COLLECTION, None, None)
-            .await?;
-        let record = tokens
+            .list_documents_filtered(
+                TOKENS_COLLECTION,
+                &[equals("token_hash", &wanted)],
+                None,
+                Some(1),
+                None,
+            )
+            .await?
             .into_iter()
-            .find(|doc| doc.get("token_hash").and_then(Value::as_str) == Some(wanted.as_str()))
+            .next()
             .ok_or_else(|| auth_err("invalid or revoked token"))?;
         if let Some(expires_at) = record.get("expires_at").and_then(Value::as_u64)
             && now_secs() > expires_at
@@ -692,6 +1168,135 @@ impl AuthProvider {
             })
             .collect())
     }
+}
+
+/// Refuse a bootstrap name for an account the bootstrap would not create.
+/// The answer depends on the name, role and tenant only, never on which
+/// accounts exist.
+/// Refuse a password shorter than [`MIN_PASSWORD_CHARS`] characters. The
+/// server applies it to every password set through the API; a password set
+/// by a configuration variable is not checked.
+pub fn check_new_password(password: &str) -> Result<()> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(CogniGraphError::ValidationError(format!(
+            "a password must have at least {MIN_PASSWORD_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// A username is not blank and holds no control character.
+fn check_username(username: &str) -> Result<()> {
+    if username.trim().is_empty() || username.chars().any(char::is_control) {
+        return Err(CogniGraphError::ValidationError(
+            "a username must not be blank or contain control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// When a token issued at `created_at` with this lifetime expires: `None`
+/// for no lifetime or 0, refused above [`MAX_TOKEN_TTL_SECS`].
+fn token_expiry(created_at: u64, ttl_secs: Option<u64>) -> Result<Option<u64>> {
+    match ttl_secs.filter(|ttl| *ttl > 0) {
+        None => Ok(None),
+        Some(ttl) if ttl > MAX_TOKEN_TTL_SECS => Err(CogniGraphError::ValidationError(format!(
+            "a token lifetime must be at most {MAX_TOKEN_TTL_SECS} seconds (100 years), or 0 for no expiry; got {ttl}"
+        ))),
+        Some(ttl) => Ok(Some(created_at.saturating_add(ttl))),
+    }
+}
+
+fn reserved_name(username: &str, role: Role, tenant: &str) -> Result<()> {
+    let allowed = match username {
+        BOOTSTRAP_HOST_ADMIN => role == Role::HostAdmin && tenant == DEFAULT_TENANT,
+        BOOTSTRAP_ADMIN if tenant == DEFAULT_TENANT => role == Role::Admin,
+        _ => true,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(CogniGraphError::DocumentConflict(format!(
+            "username `{username}` is reserved for the bootstrap account; choose another name"
+        )))
+    }
+}
+
+/// The wire name of a role, as the API spells it.
+fn role_name(role: Role) -> String {
+    serde_json::to_value(role)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{role:?}"))
+}
+
+/// The account's stored password hash. A missing hash is an error, not a
+/// mismatch; so is an unparsable one, when it is verified.
+fn stored_hash(doc: &Value) -> Result<&str> {
+    doc.get("password_hash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| auth_err("user record is corrupt"))
+}
+
+/// An index that answers `field == value` without a scan.
+fn lookup_index(field: &str, unique: bool) -> IndexDef {
+    IndexDef {
+        index_type: IndexType::Persistent,
+        fields: vec![field.to_owned()],
+        unique,
+        sparse: false,
+        name: Some(field.to_owned()),
+    }
+}
+
+fn equals(field: &str, value: &str) -> FieldPredicate {
+    FieldPredicate {
+        path: vec![field.to_owned()],
+        op: PredicateOp::Eq,
+        value: Value::String(value.to_owned()),
+    }
+}
+
+/// The user's session epoch; records written before epochs existed are 0.
+fn session_epoch(doc: &Value) -> u64 {
+    doc.get("session_epoch")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+fn document_key(doc: &Value) -> Result<String> {
+    doc.get("_key")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| auth_err("user record is corrupt"))
+}
+
+/// A tenant record, or an error naming the record that cannot be read.
+fn tenant_from_doc(doc: Value) -> Result<Tenant> {
+    let key = record_key(&doc);
+    serde_json::from_value(doc).map_err(|error| unreadable("tenant", &key, error))
+}
+
+/// A user record, or an error naming the record that cannot be read.
+fn readable_user(doc: &Value) -> Result<User> {
+    user_from_doc(doc).ok_or_else(|| {
+        unreadable(
+            "user",
+            &record_key(doc),
+            "it lacks a readable key, username or role",
+        )
+    })
+}
+
+fn record_key(doc: &Value) -> String {
+    doc.get("_key")
+        .and_then(Value::as_str)
+        .unwrap_or("(no key)")
+        .to_string()
+}
+
+fn unreadable(kind: &str, key: &str, why: impl std::fmt::Display) -> CogniGraphError {
+    CogniGraphError::UnreadableRecord(format!("{kind} record `{key}` in the control store: {why}"))
 }
 
 fn user_from_doc(doc: &Value) -> Option<User> {
@@ -796,8 +1401,12 @@ mod tests {
     async fn separate_host_bootstrap_can_provision_exactly_one_initial_tenant_admin() {
         let backend = std::sync::Arc::new(cognigraph_native::NativeBackend::new());
         let auth = AuthProvider::new(backend).await.unwrap();
-        auth.bootstrap_admin("tenant-secret").await.unwrap();
-        auth.bootstrap_host_admin("host-secret").await.unwrap();
+        auth.bootstrap_admin("tenant-secret", "COGNIGRAPH_ADMIN_PASSWORD")
+            .await
+            .unwrap();
+        auth.bootstrap_host_admin("host-secret", "COGNIGRAPH_HOST_ADMIN_PASSWORD")
+            .await
+            .unwrap();
         let users = auth.list_users().await.unwrap();
         assert!(
             users

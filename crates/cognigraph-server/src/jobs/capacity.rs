@@ -3,11 +3,36 @@
 use super::*;
 
 impl JobManager {
-    pub(super) fn tenant_paused(&self, tenant: &str) -> bool {
-        self.paused_tenants
-            .lock()
-            .expect("paused tenants lock")
-            .contains(tenant)
+    /// Suspended, or fenced because its jobs could not be recovered.
+    pub(crate) fn tenant_paused(&self, tenant: &str) -> bool {
+        self.paused_tenants.lock().recover().contains(tenant)
+            || self
+                .unrecovered_tenants
+                .lock()
+                .recover()
+                .contains_key(tenant)
+            || self.import_fences.lock().recover().contains_key(tenant)
+    }
+
+    /// Why the tenant admits and runs no durable jobs, for queue status; none
+    /// when it is not paused.
+    pub(crate) fn pause_reason(&self, tenant: &str) -> Option<String> {
+        let mut reasons = Vec::new();
+        if self.paused_tenants.lock().recover().contains(tenant) {
+            reasons.push(
+                "the tenant is suspended or being retired, or a snapshot import is running"
+                    .to_string(),
+            );
+        }
+        if let Some(error) = self.unrecovered_tenants.lock().recover().get(tenant) {
+            reasons.push(format!(
+                "its durable jobs could not be recovered ({error}); POST /api/admin/jobs/recover retries"
+            ));
+        }
+        if let Some(reason) = self.import_fences.lock().recover().get(tenant) {
+            reasons.push(reason.clone());
+        }
+        (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 
     pub(super) async fn tenant_active_limit(
@@ -44,7 +69,7 @@ impl JobManager {
         incarnation: &str,
         tenant_limit: usize,
     ) -> Result<(), CogniGraphError> {
-        let active = self.active_jobs.lock().expect("active jobs lock");
+        let active = self.active_jobs.lock().recover();
         self.check_capacity_locked(&active, tenant, incarnation, tenant_limit)
     }
 
@@ -88,7 +113,7 @@ impl JobManager {
         id: &str,
         tenant_limit: usize,
     ) -> Result<(), CogniGraphError> {
-        let mut active = self.active_jobs.lock().expect("active jobs lock");
+        let mut active = self.active_jobs.lock().recover();
         let key = (tenant.to_string(), incarnation.to_string(), id.to_string());
         if active.contains(&key) {
             return Ok(());
@@ -99,7 +124,7 @@ impl JobManager {
     }
 
     pub(super) fn release_active(&self, tenant: &str, incarnation: &str, id: &str) {
-        self.active_jobs.lock().expect("active jobs lock").remove(&(
+        self.active_jobs.lock().recover().remove(&(
             tenant.to_string(),
             incarnation.to_string(),
             id.to_string(),

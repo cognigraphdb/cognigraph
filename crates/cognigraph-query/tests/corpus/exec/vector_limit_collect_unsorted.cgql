@@ -1,0 +1,1 @@
+FOR d IN VECTOR_SEARCH(documents, [1.0, 0.0]) COLLECT cat = d.category WITH COUNT INTO n LIMIT 1 RETURN [cat, n]

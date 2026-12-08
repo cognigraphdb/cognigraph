@@ -149,6 +149,23 @@ pub(super) fn same_reproducibility_environment(
         && candidate.provider == baseline.provider
         && candidate.model == baseline.model
 }
+/// The same attested bytes and subject, whoever attested them: a rotated
+/// attestor's re-attestation of an artifact is the same artifact.
+fn same_artifact_content(
+    left: &crate::artifact_attestations::ArtifactAttestationBinding,
+    right: &crate::artifact_attestations::ArtifactAttestationBinding,
+) -> bool {
+    left.kind == right.kind
+        && left.manifest_digest == right.manifest_digest
+        && left.subject_digest == right.subject_digest
+        && left.entry_count == right.entry_count
+        && left.total_bytes == right.total_bytes
+}
+/// Whether a baseline is the selected candidate's construction: the
+/// candidate, its configuration, corpus and graph, and how they are loaded,
+/// derived and prepared. The oracle, scorer, verifier and reproducibility
+/// environment are evaluation environment and may differ, so a channel keeps
+/// advancing after a server upgrade re-attests the scorer and verifier.
 pub(super) fn same_construction_identity(
     left: &PromotionContext,
     right: &PromotionContext,
@@ -158,8 +175,29 @@ pub(super) fn same_construction_identity(
             == right.effective_configuration.construction_config_digest
         && left.revisions.graph == right.revisions.graph
         && left.revisions.corpus == right.revisions.corpus
-        && left.artifact_attestations == right.artifact_attestations
-        && left.consumption_plan == right.consumption_plan
+        && match (&left.artifact_attestations, &right.artifact_attestations) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                same_artifact_content(&left.corpus, &right.corpus)
+                    && same_artifact_content(&left.graph, &right.graph)
+            }
+            _ => false,
+        }
+        && match (&left.consumption_plan, &right.consumption_plan) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                left.schema_version == right.schema_version
+                    && left.resolver == right.resolver
+                    && left.loader_id == right.loader_id
+                    && left.loader_version == right.loader_version
+                    && left.loader_semantics_digest == right.loader_semantics_digest
+                    && left.corpus == right.corpus
+                    && left.graph == right.graph
+                    && left.derivation == right.derivation
+                    && left.preparation == right.preparation
+            }
+            _ => false,
+        }
 }
 pub(super) fn gate(reasons: Vec<String>) -> GateResult {
     GateResult {

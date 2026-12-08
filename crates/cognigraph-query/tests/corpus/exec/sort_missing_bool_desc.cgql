@@ -1,0 +1,1 @@
+FOR d IN documents SORT d.active DESC RETURN d._key

@@ -9,7 +9,7 @@ unknown envelope/input fields are rejected. The accepted input shapes differ:
 |---|---|---|
 | `construct.ingest` | `space_type`, 1–100,000 `chunks` | Resolved space and accepted neurons plus supplied chunks; atomic per-checkpoint reconciliation. Needs an existing space and Native atomic batches. |
 | `construct.evaluate` | `space_type`, optional `eval`, optional `promotion_context` | Resolved EvalSpec/context; `eval.space_id` must match. Omitted/null eval uses the stored spec. Ordinary evaluation reads graph facts during execution; M21–M23 verify and freeze their artifact-derived inputs under the separate governance contract. |
-| `construct.draft` | New `space_type`, nonempty `chunks`, optional `sample_cap` (40) | Chunks grouped by trimmed title, at most 2,000 groups; untitled chunks share one group. Always per-document, two main-provider completion calls per group. The accumulator is inert and cannot be accepted while `drafting`. |
+| `construct.draft` | New `space_type`, nonempty `chunks`, optional `sample_cap` (40) | Chunks grouped by trimmed title, at most 2,000 groups; untitled chunks share one group. Always per-document, two main-provider completion calls per group. The accumulator is inert and cannot be accepted while `drafting`. Each pass re-checks that the space is still new; a resumed pass continues only the accumulator its own job wrote (`drafting_job`) and fails, writing nothing, when that draft was deleted, replaced or accepted meanwhile (retry with `--mode restart` to draft from the first document). A first pass does not replace an accumulator another queued or running job writes, and a pass writes nothing when the stored draft changed while its completions ran. |
 | `sideviews.generate` | Ordinary `collection`, optional `text_field` (`text`), `count` (12), `regenerate` (false) | At most 10,000 exact source keys; text and configured providers are read when work executes. Requires side-view completion, embedding, and Native atomic batches. |
 
 All jobs cap canonical submitted input at 16 MiB; `/api/jobs`,
@@ -37,6 +37,7 @@ GET  /api/jobs/{id}                  detail, result/error, and audit events
 POST /api/jobs/{id}/cancel           cooperatively cancel live work
 POST /api/jobs/{id}/retry            resume or restart eligible live work
 GET  /api/admin/jobs/status          tenant queue, limits, and catalog state
+POST /api/admin/jobs/recover         finish jobs stranded Running with no worker
 POST /api/admin/jobs/reconcile       inspect or repair catalog/archive drift
 POST /api/admin/jobs/archive         copy terminal records out of the hot queue
 POST /api/tenants/{name}/admin       HostAdmin provisions the first tenant Admin
@@ -96,11 +97,21 @@ pairs. Negative/fractional counts fail input validation.
 
 Existing rows cause a parent to be skipped unless `regenerate: true`. Regeneration
 atomically replaces a parent's rows after successful completion/embedding;
-provider failure preserves its earlier rows. Only source keys are frozen, not
+provider failure preserves its earlier rows, and so does a completion that
+returns no pairs (nothing is published for that parent).
+`side_views_written` counts rows inserted by batches that reached a
+checkpoint: after a failed job is resumed, parents published before the
+failure in its unfinished batch are skipped as already done (unless
+`regenerate`) and not counted again. Only source keys are frozen, not
 text, completion model, or embedding model. Newly added documents are outside
 that job. Deletes cascade through the shared lifecycle; deleting/recreating a
 source during a provider call rejects stale publication, and retry uses the
-current source. Ordinary updates require explicit regeneration. Recovery from
+current source. `side_views` carries a non-unique index on `document_id`
+(`side_views_document_id`), declared when side views are first written or, on
+a store from an earlier version or a restored snapshot, on the first lookup;
+a delete or a batch of deletes finds each parent's side views through it
+instead of reading the whole collection. Submission reads only the source's
+keys, at most one past the 10,000 cap. Ordinary updates require explicit regeneration. Recovery from
 old malformed Unicode references follows the [reference-repair procedure](reference-repair.md).
 
 The configuration table above covers independent provider/model selection.
@@ -113,21 +124,20 @@ retrieval must explicitly set `include_side_views: true`.
 
 ### Listing and cursor compatibility
 
-`GET /api/jobs` uses cursor pagination unless the request explicitly supplies
-`offset`. The default response has `pagination: "cursor"`, `total: null`, a
+`GET /api/jobs` pages by cursor. The response has `pagination: "cursor"`, `total: null`, a
 bounded `scanned` count, and `next_cursor`; feed that cursor into the next
 request until it is null. Cursors are opaque, tenant-incarnation scoped, and
 bound to the `kind`, `status`, and `archived` filters. Reusing one with changed
 filters, another tenant, or a replaced tenant incarnation returns HTTP 400.
 Status filtering is a live queue view, not a frozen snapshot, so a concurrent
 transition can change which later page contains a job.
-Responses emit opaque v2 cursors whose storage position is base64url encoded;
-the server still accepts safe v1 cursors created before M17 verification.
+Cursors are versioned (`v2.`, storage position base64url encoded); any other
+version is refused as stale.
 
 The `archived` filter is `exclude` (default), `include` (hot and archived), or
-`only`. Supplying deprecated `offset` selects the old exact-total path: it scans
-the hot collection, cannot include archived records, and is capped at offset
-10,000. `cursor` and `offset` are mutually exclusive.
+`only`. The exact-total `offset` listing was removed: a request with `offset` is
+refused with HTTP 400 naming `next_cursor`, and so is `cognigraph job list
+--offset`.
 
 The CLI mirrors these surfaces. Prefix a JSON file with `@`; without that
 prefix the argument itself must be valid inline JSON:
@@ -139,7 +149,6 @@ cognigraph job submit construct.draft @draft-input.json --idempotency-key draft-
 cognigraph job submit sideviews.generate @sideviews-input.json --idempotency-key sideviews-1
 cognigraph job list --status running --archived exclude
 cognigraph job list --archived include --cursor NEXT_CURSOR
-cognigraph job list --offset 500                    # deprecated compatibility path
 cognigraph job status JOB_ID
 cognigraph job cancel JOB_ID --reason 'superseded source snapshot'
 cognigraph job retry JOB_ID --mode resume --idempotency-key retry-1
@@ -147,6 +156,7 @@ cognigraph job queue-status
 cognigraph job reconcile --dry-run --limit 100
 cognigraph job reconcile --limit 100 --cursor NEXT_CURSOR
 cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100
+cognigraph job archive --dry-run --limit 100 --cursor NEXT_CURSOR
 ```
 
 The equivalent Admin requests expose the same bounded controls and return a
@@ -164,7 +174,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{"before_ms":1780000000000,"dry_run":true,"limit":100,"reason":"retention review"}'
 ```
 
-`job queue-status`, `job reconcile`, and `job archive` call tenant-local Admin
+`job queue-status`, `job recover`, `job reconcile`, and `job archive` call tenant-local Admin
 endpoints. A HostAdmin deliberately cannot inspect tenant jobs; it can manage
 admission policy through the separate TenantAdmin endpoint. For example:
 
@@ -206,29 +216,97 @@ allowed to drain under the lower quota.
 
 One process-local dispatcher runs exactly one operation step at a time. Jobs
 are FIFO within each tenant. Ready tenants rotate round-robin after each durable
-ingest checkpoint, so one large ingest yields the singleton writer after every
-configured chunk batch. Evaluation has no intermediate checkpoint and yields
-when that evaluation finishes. This is process-local fairness, not a
-distributed scheduler.
+checkpoint, so one large job yields the singleton writer after every batch.
+An ingest batch is `COGNIGRAPH_JOB_INGEST_BATCH_SIZE` chunks (25). The
+model-bound kinds, `construct.draft` and `sideviews.generate`, checkpoint
+every `COGNIGRAPH_JOB_MODEL_BATCH_SIZE` documents (1), frozen into the job at
+submission: a draft document costs up to two completions and a side-view
+document one completion and one embedding call, each bounded by the provider
+timeout. Cancellation, pause, suspension and shutdown are observed and other
+tenants' jobs get their turn at these boundaries, so with the default a
+model-bound job stops, and yields, within one document's model calls, and a
+crash loses at most that document's calls. Evaluation has no intermediate
+checkpoint and yields when that evaluation finishes. This is process-local
+fairness, not a distributed scheduler.
+
+Tenant suspension and deletion take the lock that every authenticated
+request's admission takes only to record the change and fence the tenant;
+they wait for its running step after releasing it, for at most
+`COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` (30). A suspension returns after that
+wait either way (the step still stops at its next checkpoint); a deletion
+whose step has not ended answers 409 and stays marked and suspended, and the
+next DELETE or the next start finishes it. Activating a tenant while a step
+from before its suspension is still finishing is refused with 409.
 
 Ingest recovers **at least once**: a forced stop can replay the last uncertain
 batch, whose occurrence-replacement effects are idempotent. Cancellation takes
 effect at an ingest batch boundary and does not undo committed construction;
 evaluation cancellation is observed before its terminal result checkpoint.
+A tenant suspension or shutdown parks a batched job (ingest, draft, side
+views) at a batch boundary only while work remains. A job whose final batch
+commits during the suspension or shutdown finishes there. A cancellation that
+arrived during that batch is kept on the success event as "cancellation
+arrived after the final operation committed".
 Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and
-unscheduled. Startup aborts before binding HTTP if tenant enumeration or
-authoritative job recovery cannot complete. A worker panic clears stale
+unscheduled. In multi-tenant mode the control store records which tenants have
+durable work that is not finished; startup opens and recovers only those
+tenants, and any other tenant is checked when its first request arrives. The
+first start after an upgrade, before that record exists, recovers every tenant
+once. Startup aborts before binding HTTP only if the tenant list cannot be
+read. A tenant whose job or promotion records cannot be recovered is fenced
+instead: its durable jobs are neither admitted nor run, `GET /health/jobs`
+(and `GET /health/promotions` for promotion records) names it with the error,
+its other requests are served, and so are the other tenants. A deferred
+tenant whose recovery fails on its first request is fenced the same way and
+that request is served. `POST /api/admin/jobs/recover` or
+`POST /api/admin/promotions/recover` runs the tenant's whole recovery again
+and lifts the fences when it succeeds; so does a restart. A worker error or panic clears stale
 running/scheduler state and attempts a durable failed transition; its slot is
-released only when that terminal write succeeds, otherwise health degrades and
-capacity remains conservatively occupied.
+released only when that terminal write succeeds.
+
+### Stranded jobs
+
+When the store refuses the failed transition, the write is retried twice
+(after 50 ms and 250 ms). If it still fails, the server logs an error naming
+the job, health degrades, and the record keeps saying `Running` with its slot
+held, so capacity stays conservatively occupied. `GET /api/admin/jobs/status`
+counts these jobs as `stranded_jobs`. A failed requeue at a pause or shutdown
+boundary is counted the same way.
+
+Once the store accepts writes again, an Admin finishes them without a
+restart:
+
+```sh
+cognigraph job recover --dry-run
+cognigraph job recover
+```
+
+or `POST /api/admin/jobs/recover` with `{"dry_run": true}` to inspect and `{}`
+to apply. Recovery considers only records of the current tenant incarnation
+that say `Running` or `CancelRequested` while no worker holds or has scheduled
+them. A remembered failure is written as `Failed` (retryable as usual), a
+pending cancellation is finished as `Canceled`, and any other `Running` record
+is requeued and scheduled, as a restart would. Each recovered job reports its
+`id`, `from` and `to`. If the store still refuses the write, the request
+fails and the remaining jobs stay as they were. A restart requeues stranded
+`Running` records as before; the remembered failure is held in memory only.
 
 ### Catalog reconciliation and archival
 
 The authoritative live record and append-only transition history remain one
 protected `_cognigraph_jobs` document, keeping each state/event transition
-atomic. The protected `_cognigraph_job_catalog` is a lightweight, repairable
+atomic. That document is the job's header: status, progress, events and
+result. The submitted input and the frozen execution payload are stored once,
+at admission, in protected `_cognigraph_job_bodies` under the job id, and are
+shared by the hot and archived headers. A checkpoint rewrites only the header,
+and the worker keeps the bodies of the few jobs it stepped last in memory, so
+a long job reads its body once. Startup recovery, the idle check before a
+snapshot import and reconciliation read headers in pages; only a job that is
+still queued or running, or an evaluation, loads its body. Records written in
+the earlier single-document form stay readable, and the next write of a live
+one moves its body out. The protected `_cognigraph_job_catalog` is a lightweight, repairable
 listing index. `POST /api/admin/jobs/reconcile` scans live records, archived
 records, and catalog rows in bounded phases; use `dry_run: true` to inspect, and
 follow `next_cursor` until null for a complete pass. Safe missing, stale, orphan,
@@ -238,27 +316,36 @@ skipped by listing, degrade `/health/jobs`, and are removed by an applied full
 reconciliation. Malformed authoritative records fail closed.
 
 `POST /api/admin/jobs/archive` accepts only terminal records whose
-`finished_at` is at or before `before_ms`. If HTTP clients omit `before_ms`, the
-server derives the cutoff from `COGNIGRAPH_JOB_RETENTION_SECS`; the CLI requires
-an explicit `--before-ms`. Omitted `limit` uses
-`COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE`, and every request is capped at 1000. Use
-`dry_run: true` first, then repeat bounded requests or follow the HTTP
-`next_cursor` until complete.
+`finished_at` is at or before `before_ms`. If the request omits `before_ms`
+(or the CLI omits `--before-ms`), the server derives the cutoff from
+`COGNIGRAPH_JOB_RETENTION_SECS` on the first page. Every response reports the
+cutoff it used as `before_ms`, and its `next_cursor` carries that cutoff, so
+later pages keep it without the client sending it again. A request that sends
+both a cursor and a different `before_ms` is refused, as is a cursor from a dry
+run used for a real run or the reverse. Omitted `limit` uses
+`COGNIGRAPH_JOB_ARCHIVE_BATCH_SIZE`, and every request is capped at 1000. One
+request scans at most 16 rows per requested job (at least 64), so a page can
+report `eligible: 0` with a `next_cursor` when that window holds no eligible
+record; follow `next_cursor` (HTTP `cursor`, CLI `--cursor`) until it is null.
+Use `dry_run: true` first, then follow the cursor of a real run.
 
-Archival is copy-first: it writes the full terminal record and an attributed
+Archival is copy-first: it writes the terminal header and an attributed
 `archived` event to protected `_cognigraph_job_archive`, updates the catalog,
-then removes the hot copy. Detail lookup, audit history, and idempotency replay
+then removes the hot copy. The body stays where it is and serves both. Detail lookup, audit history, and idempotency replay
 continue to work. Archived records are immutable, so cancel or retry returns
 HTTP 409. Retention is an eligibility cutoff, not an automatic deletion timer,
 and M17 performs **no purge**; any destructive archive-retention policy is a
 separate operator decision.
 
 `_cognigraph_jobs` is the reserved collection for durable jobs. Persistent
-Native stores include the live records, catalog, and archive in snapshots and
-cold backups. In-memory mode executes the API but cannot provide restart recovery.
+Native stores include the live records, bodies, catalog, and archive in
+snapshots and cold backups. A snapshot import validates each job with its
+body, and refuses a body for a job whose stored body differs unless the
+snapshot also carries that job's record. In-memory mode executes the API but cannot provide restart recovery.
 
-`GET /health/jobs` reports collection, data, and catalog errors latched by
-startup recovery or queue/list/archive/reconciliation operations; it is not a
+`GET /health/jobs` reports collection, data, catalog and tenant-recovery
+errors latched by startup recovery or queue/list/archive/reconciliation
+operations; it is not a
 full catalog scan on every health request. `GET /metrics`
 exposes fixed-label lifecycle, backpressure, scheduler, archive, and
 reconciliation counters and gauges. Tenant, user, job, idempotency-key, space,
@@ -268,7 +355,13 @@ tenant-scoped event history for detailed diagnosis.
 Hot snapshot import atomically fences an idle target tenant; it rejects a
 target with nonterminal jobs without interrupting or stranding them, and also
 rejects malformed/nonterminal live or archive records. Complete or cancel
-active work first. Tenant suspension checkpoints active work and parks queued
+active work first. When an import is refused or fails, the fence is lifted
+again unless the importing tenant's own promotion authority is degraded (the
+health of other tenants plays no part). Then the tenant keeps a job fence of
+its own: `GET /api/admin/jobs/status` reports `paused: true` with a
+`pause_reason` naming the import error and the degraded authority, and a
+successful `POST /api/admin/promotions/recover` lifts it. A later successful
+import or a suspend and activate cycle lifts it too. Tenant suspension checkpoints active work and parks queued
 work; activation reconciles and reschedules it. Tenant deletion suspends and
 drains the worker before quarantining the entire tenant store.
 

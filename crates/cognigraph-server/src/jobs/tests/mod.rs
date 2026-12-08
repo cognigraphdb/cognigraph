@@ -7,12 +7,21 @@ mod fixtures;
 use fixtures::*;
 
 mod sideviews;
+
+mod cursor_versions;
+mod sideview_execution;
+mod sideview_keys;
 use sideviews::*;
 
 mod draft_payload;
 use draft_payload::*;
 
 mod draft_execution;
+
+mod draft_concurrency;
+mod draft_resume;
+mod model_batch;
+mod record_storage;
 
 mod evaluation;
 
@@ -30,4 +39,14 @@ mod fairness;
 
 mod archival;
 
+mod archive_paging;
+
 mod panic_cleanup;
+
+mod stranded;
+
+mod provider_failure;
+
+mod final_batch_cancel;
+
+mod poisoned_locks;

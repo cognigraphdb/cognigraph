@@ -1,0 +1,1 @@
+RETURN [INTERSECTION([1, 2, 2, "x", [1], {a: 1}, null], [2, [1], "x", 5, {a: 1}, null], ["x", 2, [1], {a: 1}]), MINUS([1, 2, 2, "x", [1], {a: 1}, null, 4], [2], [[1], null])]

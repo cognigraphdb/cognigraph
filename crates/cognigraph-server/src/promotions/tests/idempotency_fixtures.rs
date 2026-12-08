@@ -79,6 +79,7 @@ pub(super) fn policy_request(
             author_registration_id: author.record.registration_id.clone(),
             author_principal_id: author.record.principal_id.clone(),
             signed_at_ms: now_millis(),
+            minimum_authority_generation: None,
         },
     );
     CreatePolicyRevisionRequest {
@@ -150,8 +151,8 @@ pub(super) fn review_request(
 
 pub(super) fn verifier_subject() -> ArtifactSubject {
     ArtifactSubject::Verifier {
-        verifier_name: "cg112-verifier".into(),
+        verifier_name: "idempotency-verifier".into(),
         verifier_version: "1".into(),
-        semantics_identity_digest: digest("cg112-verifier"),
+        semantics_identity_digest: digest("idempotency-verifier"),
     }
 }

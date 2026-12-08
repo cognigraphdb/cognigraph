@@ -21,6 +21,9 @@ pub struct Problem {
     pub line: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<Box<str>>,
+    /// How many times the problem occurred, where only some are listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
 }
 
 impl Problem {
@@ -32,6 +35,7 @@ impl Problem {
             file: None,
             line: None,
             detail: None,
+            count: None,
         }
     }
     pub fn collection(mut self, name: &str) -> Self {
@@ -48,6 +52,10 @@ impl Problem {
     }
     pub fn line(mut self, line: u64) -> Self {
         self.line = Some(line);
+        self
+    }
+    pub fn count(mut self, count: u64) -> Self {
+        self.count = Some(count);
         self
     }
     pub fn detail(mut self, detail: impl Into<String>) -> Self {

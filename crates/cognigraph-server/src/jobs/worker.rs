@@ -1,6 +1,7 @@
 //! Worker.
 
 use super::*;
+use crate::provider_failure::{completion_step_failure, embedding_failure};
 
 impl JobManager {
     pub(super) async fn run_job(
@@ -11,7 +12,7 @@ impl JobManager {
     ) -> Result<DispatchOutcome, CogniGraphError> {
         let mut job = {
             let _guard = self.transition_lock.lock().await;
-            let Some(mut job) = self.get_raw(tenant, id).await? else {
+            let Some(mut job) = self.load_step(tenant, id).await? else {
                 return Ok(DispatchOutcome::Complete);
             };
             if job.status.terminal() {
@@ -62,21 +63,22 @@ impl JobManager {
             panic!("injected durable job worker panic after claim");
         }
 
-        match job.payload.clone() {
+        let body = Arc::clone(&job.body);
+        match &body.payload {
             JobPayload::Ingest {
                 space_type,
                 accepted_neurons,
                 chunks,
                 batch_size,
             } => {
-                let config = effective_config(&space_type, &accepted_neurons);
-                let vetoes = effective_vetoes(&accepted_neurons);
+                let config = effective_config(space_type, accepted_neurons);
+                let vetoes = effective_vetoes(accepted_neurons);
                 if job.progress.completed < chunks.len() {
                     if self.pause_or_cancel(runtime, &mut job).await? {
                         return Ok(DispatchOutcome::Parked);
                     }
                     let start = job.progress.completed;
-                    let end = start.saturating_add(batch_size.max(1)).min(chunks.len());
+                    let end = start.saturating_add((*batch_size).max(1)).min(chunks.len());
                     let scoped = TenantScoped::new(tenant.into(), runtime.backend.clone());
                     let promotions = runtime.promotions.upgrade().ok_or_else(|| {
                         CogniGraphError::ConnectionError(
@@ -97,39 +99,24 @@ impl JobManager {
                         .scope(tenant.into(), runtime.invalidate_search_results())
                         .await;
 
+                    #[cfg(test)]
+                    self.hold_at_checkpoint().await;
                     let _guard = self.transition_lock.lock().await;
-                    job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                        CogniGraphError::DocumentNotFound {
-                            collection: "jobs".into(),
-                            key: id.into(),
-                        }
-                    })?;
+                    self.refresh_step(tenant, &mut job).await?;
                     job.progress.completed = end;
                     job.progress.facts_grounded =
                         job.progress.facts_grounded.saturating_add(grounded);
                     job.updated_at_ms = now_millis();
                     self.metrics.checkpoints.fetch_add(1, Ordering::Relaxed);
-                    if job.status == JobStatus::CancelRequested && end < chunks.len() {
-                        self.finish_canceled(tenant, &mut job, "canceled after durable checkpoint")
-                            .await?;
-                        return Ok(DispatchOutcome::Complete);
-                    }
-                    if self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant) {
-                        self.requeue_interrupted(tenant, &mut job).await?;
-                        return Ok(DispatchOutcome::Parked);
-                    }
-                    self.save_raw(tenant, &job).await?;
-                    if end < chunks.len() {
-                        return Ok(DispatchOutcome::Continue);
+                    if let Some(outcome) = self
+                        .after_checkpoint(tenant, &mut job, end < chunks.len())
+                        .await?
+                    {
+                        return Ok(outcome);
                     }
                 }
                 let _guard = self.transition_lock.lock().await;
-                job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                    CogniGraphError::DocumentNotFound {
-                        collection: "jobs".into(),
-                        key: id.into(),
-                    }
-                })?;
+                self.refresh_step(tenant, &mut job).await?;
                 let result = json!({
                     "space_type": space_type.id,
                     "chunks": chunks.len(),
@@ -195,7 +182,7 @@ impl JobManager {
                         format!("sha256:{}", job.input_digest)
                     };
                     let execution_payload_digest =
-                        crate::promotions::canonical_digest(&job.payload)?;
+                        crate::promotions::canonical_digest(&job.body.payload)?;
                     let eval_spec_digest = crate::promotions::canonical_digest(&eval)?;
                     let job_binding = crate::artifact_consumption::ConsumptionJobBinding {
                         tenant,
@@ -226,7 +213,7 @@ impl JobManager {
                                 cas,
                                 pinned_executable_digest,
                                 &job_binding,
-                                &eval,
+                                eval,
                                 context,
                             )
                             .await
@@ -250,7 +237,7 @@ impl JobManager {
                             }
                             current = async {
                                 cancellation_poll.tick().await;
-                                self.get_raw(tenant, id).await
+                                self.get_header_from(tenant, JOBS_COLLECTION, id).await
                             } => {
                                 let cancellation_requested = current?
                                     .is_some_and(|current| current.status == JobStatus::CancelRequested);
@@ -278,7 +265,7 @@ impl JobManager {
                         ));
                     }
                     let scoped = TenantScoped::new(tenant.into(), runtime.backend.clone());
-                    let outcome = evaluate(&scoped, &eval.space_id, &eval).await?;
+                    let outcome = evaluate(&scoped, &eval.space_id, eval).await?;
                     (
                         json!({
                             "space_type": eval.space_id,
@@ -302,12 +289,7 @@ impl JobManager {
                         );
                 }
                 let _guard = self.transition_lock.lock().await;
-                job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                    CogniGraphError::DocumentNotFound {
-                        collection: "jobs".into(),
-                        key: id.into(),
-                    }
-                })?;
+                self.refresh_step(tenant, &mut job).await?;
                 if job.status == JobStatus::CancelRequested {
                     self.finish_canceled(
                         tenant,
@@ -346,7 +328,7 @@ impl JobManager {
                         return Ok(DispatchOutcome::Parked);
                     }
                     let start = job.progress.completed;
-                    let end = start.saturating_add(batch_size.max(1)).min(keys.len());
+                    let end = start.saturating_add((*batch_size).max(1)).min(keys.len());
                     // EVERY side-view read and write goes through the trusted
                     // managed backend re-entered into this tenant's scope — never
                     // the guarded public handle, and never the default tenant.
@@ -359,8 +341,8 @@ impl JobManager {
                                 &scoped,
                                 tenant,
                                 &job.tenant_incarnation,
-                                cognigraph_core::DocumentId::new(&collection, key),
-                                regenerate,
+                                cognigraph_core::DocumentId::new(collection.as_str(), key),
+                                *regenerate,
                             )
                             .await?
                         else {
@@ -376,29 +358,32 @@ impl JobManager {
                             continue;
                         };
                         let parent = format!("{collection}/{key}");
-                        let pairs = generate_sideviews(&*sideviews_completion, text, count)
+                        let pairs = generate_sideviews(&*sideviews_completion, text, *count)
                             .await
                             .map_err(|error| {
-                                CogniGraphError::BackendError(format!(
-                                    "side-view generation for `{parent}`: {error}"
-                                ))
+                                completion_step_failure(
+                                    &format!("side-view generation for `{parent}`"),
+                                    &error,
+                                )
                             })?;
                         let mut documents = Vec::new();
                         if !pairs.is_empty() {
                             let questions: Vec<&str> =
                                 pairs.iter().map(|pair| pair.question.as_str()).collect();
-                            let embeddings = embedder.embed(&questions).await.map_err(|error| {
-                                CogniGraphError::BackendError(format!(
-                                    "embedding side-views for `{parent}`: {error}"
-                                ))
-                            })?;
+                            let context = format!("embedding side-views for `{parent}`");
+                            let embeddings = embedder
+                                .embed_as(&questions, cognigraph_embeddings::InputKind::Document)
+                                .await
+                                .map_err(|error| embedding_failure(&context, &error))?;
                             if embeddings.len() != pairs.len() {
-                                return Err(CogniGraphError::BackendError(format!(
-                                    "embedding provider returned {} vectors for {} side-view \
-                                 questions on `{parent}`",
-                                    embeddings.len(),
-                                    pairs.len()
-                                )));
+                                return Err(embedding_failure(
+                                    &context,
+                                    &anyhow::anyhow!(
+                                        "the provider returned {} vectors for {} questions",
+                                        embeddings.len(),
+                                        pairs.len()
+                                    ),
+                                ));
                             }
                             for (QaPair { question, answer }, embedding) in
                                 pairs.into_iter().zip(embeddings)
@@ -413,46 +398,31 @@ impl JobManager {
                         }
                         let inserts = runtime
                             .side_views
-                            .publish(&scoped, source, documents, regenerate)
+                            .publish(&scoped, source, documents, *regenerate)
                             .await?;
                         written = written.saturating_add(inserts);
                         CURRENT_TENANT
                             .scope(tenant.into(), runtime.invalidate_search_results())
                             .await;
                     }
+                    #[cfg(test)]
+                    self.hold_at_checkpoint().await;
                     let _guard = self.transition_lock.lock().await;
-                    job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                        CogniGraphError::DocumentNotFound {
-                            collection: "jobs".into(),
-                            key: id.into(),
-                        }
-                    })?;
+                    self.refresh_step(tenant, &mut job).await?;
                     job.progress.completed = end;
                     job.progress.side_views_written =
                         job.progress.side_views_written.saturating_add(written);
                     job.updated_at_ms = now_millis();
                     self.metrics.checkpoints.fetch_add(1, Ordering::Relaxed);
-                    if job.status == JobStatus::CancelRequested && end < keys.len() {
-                        self.finish_canceled(tenant, &mut job, "canceled after durable checkpoint")
-                            .await?;
-                        return Ok(DispatchOutcome::Complete);
-                    }
-                    if self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant) {
-                        self.requeue_interrupted(tenant, &mut job).await?;
-                        return Ok(DispatchOutcome::Parked);
-                    }
-                    self.save_raw(tenant, &job).await?;
-                    if end < keys.len() {
-                        return Ok(DispatchOutcome::Continue);
+                    if let Some(outcome) = self
+                        .after_checkpoint(tenant, &mut job, end < keys.len())
+                        .await?
+                    {
+                        return Ok(outcome);
                     }
                 }
                 let _guard = self.transition_lock.lock().await;
-                job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                    CogniGraphError::DocumentNotFound {
-                        collection: "jobs".into(),
-                        key: id.into(),
-                    }
-                })?;
+                self.refresh_step(tenant, &mut job).await?;
                 let result = json!({
                     "collection": collection,
                     "documents": keys.len(),
@@ -484,7 +454,9 @@ impl JobManager {
                         return Ok(DispatchOutcome::Parked);
                     }
                     let start = job.progress.completed;
-                    let end = start.saturating_add(batch_size.max(1)).min(documents.len());
+                    let end = start
+                        .saturating_add((*batch_size).max(1))
+                        .min(documents.len());
                     // Materialize the drafts collection on first use; the call
                     // is idempotent, so every resumed pass is a cheap no-op.
                     scoped
@@ -496,18 +468,15 @@ impl JobManager {
                     // it back before checkpointing progress, so a restart
                     // continues from the completions already paid for instead of
                     // re-spending them. Only a draft this job itself
-                    // checkpointed is resumed: a first pass always starts clean
-                    // and replaces any prior unaccepted draft, exactly as
-                    // re-drafting does synchronously.
-                    let stored = scoped.get_document(SPACE_TYPE_DRAFTS, &space_type).await?;
-                    let resumable =
-                        (start > 0)
-                            .then_some(stored.as_ref())
-                            .flatten()
-                            .filter(|doc| {
-                                doc.get("drafting_job").and_then(Value::as_str)
-                                    == Some(job.id.as_str())
-                            });
+                    // checkpointed is resumed; a resumed pass whose accumulator
+                    // is gone or belongs to someone else fails closed. A first
+                    // pass starts clean and replaces a prior unaccepted draft,
+                    // as re-drafting does synchronously, unless another job is
+                    // still writing it. Checked before any completion is spent.
+                    let stored = self
+                        .claim_draft_accumulator(tenant, &scoped, space_type, &job.id, start)
+                        .await?;
+                    let resumable = (start > 0).then_some(stored.as_ref()).flatten();
                     let (mut space, mut skips, mut sampled_chunks) = match resumable {
                         Some(doc) => {
                             let space: SpaceType =
@@ -534,7 +503,7 @@ impl JobManager {
                             (space, skips, sampled)
                         }
                         None => (
-                            cognigraph_construct::empty_per_document_draft(&space_type),
+                            cognigraph_construct::empty_per_document_draft(space_type),
                             Vec::new(),
                             0usize,
                         ),
@@ -550,15 +519,13 @@ impl JobManager {
                         }
                         let report = cognigraph_construct::draft_space_type(
                             &*completion,
-                            &space_type,
+                            space_type,
                             document,
-                            sample_cap,
+                            *sample_cap,
                         )
                         .await
                         .map_err(|error| {
-                            CogniGraphError::BackendError(format!(
-                                "drafting document {index}: {error}"
-                            ))
+                            completion_step_failure(&format!("drafting document {index}"), &error)
                         })?;
                         sampled_chunks = sampled_chunks.saturating_add(report.sampled_chunks);
                         cognigraph_construct::merge_drafted(&mut space, report.space, &mut skips);
@@ -569,13 +536,11 @@ impl JobManager {
 
                     // The cross-document specificity check and the gate advisor
                     // both need the WHOLE corpus in hand, so they run once, on
-                    // the last pass — never per batch.
+                    // the last pass — never per batch — and on the blocking pool.
                     let final_pass = end >= documents.len();
-                    let advisor = final_pass.then(|| {
-                        cognigraph_construct::finalize_draft(&mut space, &documents, &mut skips);
-                        let corpus: Vec<Chunk> = documents.iter().flatten().cloned().collect();
-                        cognigraph_construct::advise_gates(&space, &[], &corpus)
-                    });
+                    let advisor;
+                    (space, skips, advisor) =
+                        finish_draft_off_runtime(space, skips, &body, final_pass).await?;
 
                     let drafted_by = format!(
                         "draft:{}@{}",
@@ -609,13 +574,17 @@ impl JobManager {
                     if let Some(advisor) = &advisor {
                         fields.insert("advisor".into(), serde_json::to_value(&advisor.rules)?);
                     }
+                    // A draft, edit, deletion or acceptance that landed while the
+                    // completions ran wins: nothing of this pass is written.
+                    self.ensure_draft_unchanged(&scoped, space_type, &stored)
+                        .await?;
                     // Written BEFORE the progress checkpoint: an interruption in
                     // between re-drafts this batch, and merging is idempotent
                     // (entities keyed by name, rules by source/relation/target,
                     // triggers deduped), so the accumulator cannot double-count.
                     if stored.is_some() {
                         scoped
-                            .replace_document(SPACE_TYPE_DRAFTS, &space_type, doc)
+                            .replace_document(SPACE_TYPE_DRAFTS, space_type, doc)
                             .await?;
                     } else {
                         scoped.create_document(SPACE_TYPE_DRAFTS, doc).await?;
@@ -624,33 +593,23 @@ impl JobManager {
                         .scope(tenant.into(), runtime.invalidate_search_results())
                         .await;
 
+                    #[cfg(test)]
+                    self.hold_at_checkpoint().await;
                     let _guard = self.transition_lock.lock().await;
-                    job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                        CogniGraphError::DocumentNotFound {
-                            collection: "jobs".into(),
-                            key: id.into(),
-                        }
-                    })?;
+                    self.refresh_step(tenant, &mut job).await?;
                     job.progress.completed = end;
                     job.updated_at_ms = now_millis();
                     self.metrics.checkpoints.fetch_add(1, Ordering::Relaxed);
-                    if job.status == JobStatus::CancelRequested && end < documents.len() {
-                        self.finish_canceled(tenant, &mut job, "canceled after durable checkpoint")
-                            .await?;
-                        return Ok(DispatchOutcome::Complete);
-                    }
-                    if self.shutting_down.load(Ordering::Acquire) || self.tenant_paused(tenant) {
-                        self.requeue_interrupted(tenant, &mut job).await?;
-                        return Ok(DispatchOutcome::Parked);
-                    }
-                    self.save_raw(tenant, &job).await?;
-                    if end < documents.len() {
-                        return Ok(DispatchOutcome::Continue);
+                    if let Some(outcome) = self
+                        .after_checkpoint(tenant, &mut job, end < documents.len())
+                        .await?
+                    {
+                        return Ok(outcome);
                     }
                 }
                 // Report from the durable artifact, not from a local variable:
                 // a job resumed past its final pass still reports truthfully.
-                let written = scoped.get_document(SPACE_TYPE_DRAFTS, &space_type).await?;
+                let written = scoped.get_document(SPACE_TYPE_DRAFTS, space_type).await?;
                 let count = |field: &str| {
                     written
                         .as_ref()
@@ -666,12 +625,7 @@ impl JobManager {
                     "relation_rules": count("relation_rules"),
                 });
                 let _guard = self.transition_lock.lock().await;
-                job = self.get_raw(tenant, id).await?.ok_or_else(|| {
-                    CogniGraphError::DocumentNotFound {
-                        collection: "jobs".into(),
-                        key: id.into(),
-                    }
-                })?;
+                self.refresh_step(tenant, &mut job).await?;
                 self.finish_succeeded(tenant, &mut job, result).await?;
                 Ok(DispatchOutcome::Complete)
             }

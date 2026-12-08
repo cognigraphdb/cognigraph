@@ -133,7 +133,7 @@ impl PromotionEvaluationSource {
                     "artifact_consumption".into(),
                     serde_json::to_value(receipt)?,
                 );
-            if canonical_digest(&result_with_receipt)? != self.result_digest {
+            if canonical_value_digest(result_with_receipt)? != self.result_digest {
                 return Err(validation(
                     "job result digest does not match its M21 score projection and receipt",
                 ));

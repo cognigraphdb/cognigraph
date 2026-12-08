@@ -11,7 +11,7 @@ impl PromotionManager {
         decisions: &BTreeMap<String, PromotionDecision>,
     ) -> Result<(), CogniGraphError> {
         for record in evidence.values() {
-            self.validate_evidence(record, tenant, incarnation)?;
+            self.validate_evidence_once(record, tenant, incarnation)?;
         }
         validate_evidence_generation_boundaries(evidence.values())?;
 
@@ -336,6 +336,9 @@ impl PromotionManager {
                         ));
                     }
                 }
+                // A later decision on a rejected bundle is refused when it is
+                // made (`ensure_evidence_not_rejected`), not here: histories
+                // stored before that rule must still load.
                 PromotionAction::Reject => {}
             }
         }

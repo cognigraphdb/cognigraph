@@ -4,11 +4,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use cognigraph_cache::{CacheHit, CacheKey, SearchMode, cache_weight, normalize_query};
-use cognigraph_core::VectorSearchOpts;
+use cognigraph_core::{CogniGraphError, VectorSearchOpts};
 
 use crate::error::AppError;
 use crate::state::AppState;
 
+use super::parent_hits::{LegRanks, ParentHits};
 use super::{
     default_embeddings_collection, default_limit, default_threshold, embed_query_cached,
     require_embedder,
@@ -54,6 +55,15 @@ pub(super) struct HybridSearchRequest {
     side_views_collection: String,
     #[serde(default = "default_weight")]
     side_view_weight: f64,
+    /// How a leg's several hits for one parent document count; see
+    /// [`ParentHits`]. Always part of the cache key: keys made while `sum`
+    /// was the default leave the field out and must not match a `best`
+    /// search.
+    #[serde(default)]
+    parent_hits: ParentHits,
+    /// Refused when true: reads never return a stored vector.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 impl HybridSearchRequest {
@@ -89,7 +99,13 @@ pub(super) async fn hybrid_search(
     State(state): State<AppState>,
     Json(req): Json<HybridSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
+    super::check_threshold(req.threshold)?;
+    super::check_rrf_k(req.rrf_k)?;
+    super::check_weight("bm25_weight", req.bm25_weight)?;
+    super::check_weight("vector_weight", req.vector_weight)?;
+    super::check_weight("side_view_weight", req.side_view_weight)?;
     cognigraph_native::validate_text_search_fields(&req.search_fields)?;
     if req.search_fields.is_empty() {
         return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
@@ -119,165 +135,185 @@ pub(super) async fn hybrid_search(
         let config = c.config();
 
         if cache_hit.similarity >= config.strong_threshold {
+            // The entry is shared with the cache: each served row is copied
+            // out of it once.
             let results: Vec<_> = cache_hit
                 .results
                 .iter()
-                .map(|cached| cached.document.clone())
+                .map(|cached| copy_row(&cached.document))
                 .collect();
-            return Ok(Json(serde_json::json!({
-                "count": results.len(),
-                "results": results,
-                "cached": true,
-                "cache_similarity": cache_hit.similarity,
-            })));
+            let mut response = serde_json::Map::new();
+            response.insert("count".into(), results.len().into());
+            response.insert("results".into(), serde_json::Value::Array(results));
+            response.insert("cached".into(), true.into());
+            response.insert("cache_similarity".into(), cache_hit.similarity.into());
+            return Ok(Json(serde_json::Value::Object(response)));
         }
         let weight = cache_weight(cache_hit.similarity, config.similarity_floor);
         assisted_cache = Some((cache_hit, weight));
     }
 
+    // Each leg reads three times the limit so that a document ranked low by
+    // one leg can still win on the fused score.
     let fetch_limit = req.limit.saturating_mul(3);
 
-    // A failed text leg fails the request, as a failed vector leg does. A
-    // vector-only answer would look complete and would be stored in the
-    // result cache as the answer to this query.
-    let bm25_results: Vec<serde_json::Value> = state
-        .backend
-        .text_search(
-            &req.documents_collection,
-            &req.query,
-            &req.search_fields,
-            fetch_limit,
-        )
-        .await?
-        .into_iter()
-        .map(|hit| {
-            serde_json::json!({
-                "_id": hit.document.get("_id").cloned().unwrap_or_default(),
-                "score": hit.score,
-                "doc": hit.document,
-            })
-        })
-        .collect();
-
-    // Vector search
+    // The three scans run together on the blocking pool. A failed text leg
+    // fails the request, as a failed vector leg does. A vector-only answer
+    // would look complete and would be stored in the result cache as the
+    // answer to this query.
     let vec_opts = VectorSearchOpts {
         threshold: Some(req.threshold),
         limit: fetch_limit,
         model_name: None,
     };
-    let vec_results = state
-        .backend
-        .vector_search(&req.embeddings_collection, &query_vector, &vec_opts)
-        .await?;
-
-    // Side-view leg (opt-in): generated Q&A vectors, each pointing at its
-    // source document via `document_id`. Best-effort and additive — a missing
-    // side_views collection (none generated yet) contributes nothing rather than
-    // failing the search, so the leg can be left on for collections that may or
-    // may not have side-views.
+    let (bm25_hits, vec_results, side_views) = {
+        let backend = state.backend.clone();
+        let documents = req.documents_collection.clone();
+        let embeddings = req.embeddings_collection.clone();
+        let side_views = req
+            .include_side_views
+            .then(|| req.side_views_collection.clone());
+        let query = req.query.clone();
+        let fields = req.search_fields.clone();
+        let vector = query_vector.clone();
+        crate::offload::off_runtime(move || async move {
+            let bm25 = backend
+                .text_search(&documents, &query, &fields, fetch_limit)
+                .await?;
+            let vectors = backend
+                .vector_search(&embeddings, &vector, &vec_opts)
+                .await?;
+            // Side-view leg (opt-in): generated Q&A vectors, each pointing
+            // at its source document via `document_id`. Best-effort and
+            // additive: a missing side_views collection (none generated yet)
+            // contributes nothing rather than failing the search, so the leg
+            // can be left on for collections that may or may not have
+            // side-views.
+            let side_views = match side_views {
+                Some(collection) => {
+                    Some(backend.vector_search(&collection, &vector, &vec_opts).await)
+                }
+                None => None,
+            };
+            Ok((bm25, vectors, side_views))
+        })
+        .await?
+    };
     let mut side_views_skipped: Option<String> = None;
-    let side_view_results = if req.include_side_views {
-        match state
-            .backend
-            .vector_search(&req.side_views_collection, &query_vector, &vec_opts)
-            .await
-        {
-            Ok(hits) => hits,
-            Err(e) => {
-                tracing::debug!(error = %e, "hybrid search: side-view leg skipped");
-                side_views_skipped = Some(format!("skipped: {e}"));
-                Vec::new()
-            }
+    let side_view_results = match side_views {
+        Some(Ok(hits)) => hits,
+        Some(Err(e)) => {
+            tracing::debug!(error = %e, "hybrid search: side-view leg skipped");
+            side_views_skipped = Some(format!("skipped: {e}"));
+            Vec::new()
         }
-    } else {
-        Vec::new()
+        None => Vec::new(),
     };
 
-    // RRF fusion
-    let mut fused_scores: HashMap<String, (f64, Option<serde_json::Value>)> = HashMap::new();
-    let mut fresh_ids = std::collections::HashSet::new();
+    // RRF fusion. The documents the legs returned are moved into `fused`,
+    // never copied: `Candidate` cannot be cloned. Their stored vector is
+    // dropped as they enter, unless the request keeps it.
+    let mut fused: HashMap<String, (f64, Option<Candidate>)> = HashMap::new();
+    let keep_vector = req.include_embedding;
 
-    for (rank, item) in bm25_results.iter().enumerate() {
-        let id = item["_id"].as_str().unwrap_or_default().to_string();
-        if !id.is_empty() {
-            fresh_ids.insert(id.clone());
+    let mut bm25_ranks = LegRanks::new(req.parent_hits);
+    for (position, hit) in bm25_hits.into_iter().enumerate() {
+        let id = hit
+            .document
+            .get("_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if id.is_empty() {
+            continue;
+        }
+        if let Some(rank) = bm25_ranks.rank(&id, position) {
             let rrf = req.bm25_weight / (req.rrf_k + rank as f64 + 1.0);
-            let entry = fused_scores.entry(id).or_insert((0.0, None));
+            let entry = fused.entry(id).or_insert((0.0, None));
             entry.0 += rrf;
-            entry.1 = item.get("doc").cloned();
+            entry.1 = Some(Candidate::new(hit.document, keep_vector));
         }
     }
 
-    for (rank, hit) in vec_results.iter().enumerate() {
-        if let Some(doc_id) = super::result_doc_id(&hit.document) {
-            fresh_ids.insert(doc_id.to_string());
+    // Keyed like the BM25 leg: an inline-embedded document resolves to its own
+    // `_id`, so both legs of one document fuse into one row. A document the
+    // text leg already returned keeps the text leg's document.
+    let mut vector_ranks = LegRanks::new(req.parent_hits);
+    for (position, hit) in vec_results.into_iter().enumerate() {
+        if let (Some(doc_id), document) =
+            super::resolve_owned_hit(&*state.backend, hit.document).await?
+        {
+            let Some(rank) = vector_ranks.rank(&doc_id, position) else {
+                continue;
+            };
             let rrf = req.vector_weight / (req.rrf_k + rank as f64 + 1.0);
-            let entry = fused_scores
-                .entry(doc_id.to_string())
-                .or_insert((0.0, None));
+            let entry = fused.entry(doc_id).or_insert((0.0, None));
             entry.0 += rrf;
-        }
-    }
-
-    // Side-view leg fuses into the SAME map keyed by resolved document_id: a
-    // side-view row's document_id points at its source, so its RRF contribution
-    // lands on the parent document's entry and the parent (never the synthetic
-    // Q&A row) is what surfaces — the chunk→source collapse, reused for free.
-    for (rank, hit) in side_view_results.iter().enumerate() {
-        if let Some(doc_id) = super::result_doc_id(&hit.document) {
-            fresh_ids.insert(doc_id.to_string());
-            let rrf = req.side_view_weight / (req.rrf_k + rank as f64 + 1.0);
-            let entry = fused_scores
-                .entry(doc_id.to_string())
-                .or_insert((0.0, None));
-            entry.0 += rrf;
-        }
-    }
-
-    // A weak cache hit is advisory, never an answer by itself. Add it as a
-    // decayed RRF leg so fresh BM25/vector evidence remains primary.
-    if let Some((cache_hit, weight)) = &assisted_cache
-        && *weight > 0.0
-    {
-        for (rank, hit) in cache_hit.results.iter().enumerate() {
-            if let Some(doc_id) = super::result_doc_id(&hit.document) {
-                let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
-                let rrf = (weight * rank_decay) / (req.rrf_k + rank as f64 + 1.0);
-                let entry = fused_scores
-                    .entry(doc_id.to_string())
-                    .or_insert((0.0, None));
-                entry.0 += rrf;
+            if entry.1.is_none() {
+                entry.1 = document.map(|document| Candidate::new(document, keep_vector));
             }
         }
     }
 
-    let mut ranked: Vec<_> = fused_scores.into_iter().collect();
-    ranked.sort_by(|a, b| {
-        b.1.0
-            .partial_cmp(&a.1.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let mut results = Vec::with_capacity(req.limit.min(ranked.len()));
-    for (doc_id, (score, cached_doc)) in &ranked {
-        let document = if cached_doc.is_some() {
-            cached_doc.clone()
-        } else if let Some((coll, key)) = doc_id.split_once('/') {
-            state.backend.get_document(coll, key).await.ok().flatten()
-        } else {
-            None
-        };
-        if !fresh_ids.contains(doc_id) && document.is_none() {
-            continue;
+    // Side-view leg fuses into the SAME map keyed by its document_id: a
+    // side-view row is written by the server and always points at its source,
+    // so its RRF contribution lands on the parent document's entry and the
+    // parent (never the synthetic Q&A row) is what surfaces.
+    let mut side_view_ranks = LegRanks::new(req.parent_hits);
+    for (position, hit) in side_view_results.iter().enumerate() {
+        if let Some(doc_id) = hit.document.get("document_id").and_then(|v| v.as_str()) {
+            let Some(rank) = side_view_ranks.rank(doc_id, position) else {
+                continue;
+            };
+            let rrf = req.side_view_weight / (req.rrf_k + rank as f64 + 1.0);
+            let entry = fused.entry(doc_id.to_string()).or_insert((0.0, None));
+            entry.0 += rrf;
         }
+    }
 
-        results.push(serde_json::json!({
-            "document_id": doc_id,
-            "score": score,
-            "document": document,
-        }));
-        if results.len() == req.limit {
-            break;
-        }
+    let mut ranked: Vec<_> = fused.into_iter().collect();
+    // Best fused score first; equal scores in document-id order, so the
+    // answer does not depend on the map's iteration order.
+    ranked.sort_by(|a, b| {
+        cognigraph_core::scoring::score_descending(a.1.0, b.1.0).then_with(|| a.0.cmp(&b.0))
+    });
+    // The rows past `limit` are dropped here with their documents, uncopied.
+    ranked.truncate(req.limit);
+    let mut results = Vec::with_capacity(ranked.len());
+    for (doc_id, (score, candidate)) in ranked {
+        // A document only the side-view leg found is read now.
+        let document = match candidate {
+            Some(candidate) => Some(candidate.0),
+            // A failed read fails the search; a parent that is gone, or in a
+            // collection the API does not expose, leaves the row without a
+            // document.
+            None => match doc_id.split_once('/') {
+                Some((coll, key)) => match state.backend.get_document(coll, key).await {
+                    Ok(document) => {
+                        document.map(|document| Candidate::new(document, keep_vector).0)
+                    }
+                    Err(CogniGraphError::CollectionNotFound(_))
+                    | Err(CogniGraphError::Forbidden(_)) => None,
+                    Err(error) => return Err(error.into()),
+                },
+                None => None,
+            },
+        };
+        let mut row = serde_json::Map::new();
+        row.insert("document_id".into(), doc_id.into());
+        row.insert("score".into(), score.into());
+        row.insert("document".into(), document.unwrap_or_default());
+        results.push(serde_json::Value::Object(row));
+    }
+
+    // A weak cache hit is advisory, never an answer by itself: it only
+    // reorders the rows the fresh legs returned, and `score` stays their
+    // fused value (see `reorder_by_cache`).
+    if let Some((cache_hit, weight)) = assisted_cache.as_ref().filter(|(_, weight)| *weight > 0.0) {
+        results =
+            super::reorder_by_cache(results, &cache_hit.results, *weight, req.rrf_k, |_, row| {
+                row["score"].as_f64().unwrap_or(0.0)
+            });
     }
 
     // Store in cache
@@ -285,7 +321,7 @@ pub(super) async fn hybrid_search(
         let cache_hits: Vec<cognigraph_core::SearchHit> = results
             .iter()
             .map(|r| cognigraph_core::SearchHit {
-                document: r.clone(),
+                document: copy_row(r),
                 score: r["score"].as_f64().unwrap_or(0.0),
                 source: Some("hybrid".into()),
             })
@@ -294,10 +330,8 @@ pub(super) async fn hybrid_search(
             .await;
     }
 
-    let mut response = serde_json::json!({
-        "results": results,
-        "count": results.len(),
-    });
+    let mut response = serde_json::json!({ "count": results.len() });
+    response["results"] = serde_json::Value::Array(results);
     if let Some(reason) = side_views_skipped {
         response["side_views"] = serde_json::json!(reason);
     }
@@ -309,6 +343,38 @@ pub(super) async fn hybrid_search(
     Ok(Json(response))
 }
 
+/// A document a leg returned, on its way to becoming a row. It is moved,
+/// never cloned, so fusing the legs copies nothing.
+struct Candidate(serde_json::Value);
+
+impl Candidate {
+    fn new(mut document: serde_json::Value, keep_vector: bool) -> Self {
+        if !keep_vector {
+            super::drop_embedding(&mut document);
+        }
+        Self(document)
+    }
+}
+
+/// Every copy of a document this route makes: a returned row into the
+/// result cache, or a row served out of a shared cache entry.
+fn copy_row(row: &serde_json::Value) -> serde_json::Value {
+    #[cfg(test)]
+    ROW_COPIES.with(|copies| copies.set(copies.get() + 1));
+    row.clone()
+}
+
+#[cfg(test)]
+thread_local! {
+    static ROW_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The copies `copy_row` made on this thread since the last call.
+#[cfg(test)]
+fn take_row_copies() -> usize {
+    ROW_COPIES.with(|copies| copies.replace(0))
+}
+
 #[cfg(test)]
 #[path = "hybrid_cache_tests.rs"]
 mod cache_tests;
@@ -316,6 +382,18 @@ mod cache_tests;
 #[cfg(test)]
 #[path = "hybrid_text_leg_tests.rs"]
 mod text_leg_tests;
+
+#[cfg(test)]
+#[path = "hybrid_tie_tests.rs"]
+mod tie_tests;
+
+#[cfg(test)]
+#[path = "hybrid_parent_hits_tests.rs"]
+mod parent_hits_tests;
+
+#[cfg(test)]
+#[path = "hybrid_assist_tests.rs"]
+mod assist_tests;
 
 #[cfg(test)]
 mod tests {
@@ -365,6 +443,8 @@ mod tests {
                 include_side_views: false,
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
+                parent_hits: ParentHits::Sum,
+                include_embedding: false,
             }),
         )
         .await
@@ -417,6 +497,8 @@ mod tests {
             include_side_views: false,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            parent_hits: ParentHits::Sum,
+            include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
         old_key.normalized_query = normalize_query("old question");
@@ -485,6 +567,8 @@ mod tests {
                 include_side_views: false,
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
+                parent_hits: ParentHits::Sum,
+                include_embedding: false,
             }),
         )
         .await
@@ -527,6 +611,8 @@ mod tests {
             include_side_views: false,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            parent_hits: ParentHits::Sum,
+            include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
         old_key.normalized_query = normalize_query("old question");
@@ -625,6 +711,8 @@ mod tests {
             include_side_views,
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
+            parent_hits: ParentHits::Sum,
+            include_embedding: false,
         };
 
         // Opted out: the parent is never surfaced (its text does not match).
@@ -662,3 +750,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "hybrid_copy_tests.rs"]
+mod copy_tests;

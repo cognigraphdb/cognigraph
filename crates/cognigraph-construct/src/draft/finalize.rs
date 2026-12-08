@@ -137,17 +137,32 @@ pub(super) fn drop_administrative_relations(
 /// in `skips`, and a type disagreement between variants is reported the same way
 /// `merge_entities` reports a same-name one: the human resolves it before
 /// acceptance.
+///
+/// Only names equal up to case and whitespace collapse, and the dropped
+/// spelling stays a surface of the keeper as an alias. Different names that
+/// share a key (`C++` and `C#`, `Alpha-1` and `Alpha 1`, Greek-letter
+/// variants) are not one entity: the later one is dropped for review, with the
+/// rules that name it, rather than merged.
 pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Vec<String>) {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     let mut canonical: HashMap<String, usize> = HashMap::new();
     let mut kept: Vec<EntityDef> = Vec::new();
     let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut dropped: HashSet<String> = HashSet::new();
 
     for entity in std::mem::take(&mut space.entities) {
         let key = entity_key(&entity.name);
         if let Some(&index) = canonical.get(&key) {
             let keeper: &mut EntityDef = &mut kept[index];
+            if !same_entity_name(&keeper.name, &entity.name) {
+                skips.push(format!(
+                    "entity `{}` dropped — shares graph identity `{}` with the different name `{}` (review)",
+                    entity.name, key, keeper.name
+                ));
+                dropped.insert(entity.name);
+                continue;
+            }
             if keeper.entity_type == entity.entity_type {
                 skips.push(format!(
                     "entity `{}` merged into `{}` — same graph identity `{}`",
@@ -166,6 +181,9 @@ pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Ve
                 ));
             }
             let keeper_name = keeper.name.clone();
+            if entity.name != keeper.name && !keeper.aliases.contains(&entity.name) {
+                keeper.aliases.push(entity.name.clone());
+            }
             for alias in entity.aliases {
                 if !keeper.aliases.contains(&alias) {
                     keeper.aliases.push(alias);
@@ -178,6 +196,18 @@ pub(super) fn canonicalize_entity_identity(space: &mut SpaceType, skips: &mut Ve
         }
     }
     space.entities = kept;
+    if !dropped.is_empty() {
+        space.relation_rules.retain(|rule| {
+            let keep = !dropped.contains(&rule.source) && !dropped.contains(&rule.target);
+            if !keep {
+                skips.push(format!(
+                    "rule `{} --{}--> {}` dropped — it names an entity dropped for review",
+                    rule.source, rule.relation, rule.target
+                ));
+            }
+            keep
+        });
+    }
 
     if renamed.is_empty() {
         return;
@@ -217,11 +247,20 @@ pub(super) fn drop_non_specific_triggers(
 ) {
     // Document-level scope (not chunk): a label that names its drug in the title
     // section still legitimately licenses triggers in later sections.
-    let doc_text_cf: Vec<String> = documents
+    // Each chunk is folded and negation-indexed once, for every trigger.
+    let prepared: Vec<Vec<PreparedText>> = documents
         .iter()
         .map(|doc| {
             doc.iter()
-                .map(|chunk| chunk.text.to_lowercase())
+                .map(|chunk| PreparedText::new(&chunk.text))
+                .collect()
+        })
+        .collect();
+    let doc_text_cf: Vec<String> = prepared
+        .iter()
+        .map(|doc| {
+            doc.iter()
+                .map(PreparedText::folded)
                 .collect::<Vec<_>>()
                 .join("\n")
         })
@@ -249,8 +288,8 @@ pub(super) fn drop_non_specific_triggers(
             .collect();
 
         rule.when_any.retain(|trigger| {
-            let fires_in_foreign_document = documents.iter().enumerate().any(|(index, doc)| {
-                !names_source[index] && doc.iter().any(|chunk| affirms_phrase(&chunk.text, trigger))
+            let fires_in_foreign_document = prepared.iter().enumerate().any(|(index, doc)| {
+                !names_source[index] && doc.iter().any(|chunk| chunk.affirms(trigger))
             });
             if fires_in_foreign_document {
                 skips.push(format!(
@@ -284,8 +323,15 @@ pub(super) fn merge_entities(
     incoming: Vec<EntityDef>,
     skips: &mut Vec<String>,
 ) {
+    // Keyed by name: one pass over the accumulator, then one lookup per
+    // incoming entity.
+    let mut by_name: HashMap<String, usize> = HashMap::with_capacity(acc.len());
+    for (index, entity) in acc.iter().enumerate() {
+        by_name.entry(entity.name.clone()).or_insert(index);
+    }
     for entity in incoming {
-        if let Some(existing) = acc.iter_mut().find(|e| e.name == entity.name) {
+        if let Some(&index) = by_name.get(&entity.name) {
+            let existing = &mut acc[index];
             if existing.entity_type != entity.entity_type {
                 skips.push(format!(
                     "entity `{}`: type `{}` and `{}` proposed across documents — kept `{}` (review)",
@@ -298,6 +344,7 @@ pub(super) fn merge_entities(
                 }
             }
         } else {
+            by_name.insert(entity.name.clone(), acc.len());
             acc.push(entity);
         }
     }
@@ -305,16 +352,29 @@ pub(super) fn merge_entities(
 
 /// Union rules by (source, relation, target), accumulating `when_any` triggers.
 pub(super) fn merge_rules(acc: &mut Vec<RelationRule>, incoming: Vec<RelationRule>) {
+    // Keyed by triple: one pass over the accumulator, then one lookup per
+    // incoming rule.
+    let triple = |rule: &RelationRule| {
+        (
+            rule.source.clone(),
+            rule.relation.clone(),
+            rule.target.clone(),
+        )
+    };
+    let mut by_triple: HashMap<(String, String, String), usize> = HashMap::with_capacity(acc.len());
+    for (index, rule) in acc.iter().enumerate() {
+        by_triple.entry(triple(rule)).or_insert(index);
+    }
     for rule in incoming {
-        if let Some(existing) = acc.iter_mut().find(|r| {
-            r.source == rule.source && r.relation == rule.relation && r.target == rule.target
-        }) {
+        if let Some(&index) = by_triple.get(&triple(&rule)) {
+            let existing = &mut acc[index];
             for trigger in rule.when_any {
                 if !existing.when_any.contains(&trigger) {
                     existing.when_any.push(trigger);
                 }
             }
         } else {
+            by_triple.insert(triple(&rule), acc.len());
             acc.push(rule);
         }
     }

@@ -38,20 +38,42 @@ pub(super) async fn directed(
              (one completion call); submit consecutive slices instead"
         ))));
     }
-    // Resolve the incarnation only after acquiring the transition boundary.
-    // Hold it across admission, space creation, completion, and reconciliation:
-    // a signed deployment must never be overwritten by an in-flight completion.
-    let transition = state.promotions.transition_lock.lock().await;
+    // Admission before any spend: a paused or degraded tenant, or a space
+    // governed by a deployment, is refused without a model call. The
+    // incarnation is resolved only under the transition boundary.
     let tenant = current_tenant();
-    let incarnation = JobManager::tenant_incarnation(&state, &tenant).await?;
+    let incarnation = {
+        let _transition = state.promotions.transition_lock.lock(&tenant).await;
+        let incarnation = JobManager::tenant_incarnation(&state, &tenant).await?;
+        state
+            .promotions
+            .ensure_unmaterialized_ingest_allowed_locked(&tenant, &incarnation, &req.space_type)
+            .await?;
+        incarnation
+    };
+
+    // The completion runs outside the boundary, which every tenant's
+    // governed writes share; it reads and writes nothing in the store.
+    let extraction = directed_extract(&req.taxonomy, &req.chunks, provider.as_ref()).await?;
+
+    // Take the boundary again and repeat admission before the first write:
+    // a deployment, pause or new tenant incarnation that landed while the
+    // model was answering wins, and nothing of this request is written.
+    let transition = state.promotions.transition_lock.lock(&tenant).await;
+    if JobManager::tenant_incarnation(&state, &tenant).await? != incarnation {
+        return Err(AppError(CogniGraphError::DocumentConflict(format!(
+            "tenant `{tenant}` was re-created while the directed completion ran; nothing was written"
+        ))));
+    }
     state
         .promotions
         .ensure_unmaterialized_ingest_allowed_locked(&tenant, &incarnation, &req.space_type)
         .await?;
 
-    // Ensure the space exists so facts have an owner; a directed space is an
-    // ordinary accepted space with no rules — rule ingest over it grounds
-    // nothing, and directed facts attach to it like any other occurrence.
+    // Ensure the space exists so facts have an owner; a new directed space is
+    // an ordinary accepted space with no rules. An existing space may hold
+    // rule-grounded facts: the directed run replaces only its own facts of
+    // the requested relations, and rule ingest only rule-grounded facts.
     if state
         .backend
         .get_document(SPACE_TYPES, &req.space_type)
@@ -81,14 +103,7 @@ pub(super) async fn directed(
             .create_document(SPACE_TYPES, doc)
             .await?;
     }
-    let outcome = directed_ingest(
-        &*state.managed_backend,
-        &req.space_type,
-        &req.taxonomy,
-        &req.chunks,
-        provider.as_ref(),
-    )
-    .await?;
+    let outcome = directed_apply(&*state.managed_backend, &req.space_type, &extraction).await?;
     // Ledger append in the same request, under the same transition boundary.
     let rows: Vec<RefusalRow> = outcome.refusals.iter().map(RefusalRow::from).collect();
     let ledger = record_refusals(

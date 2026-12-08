@@ -589,6 +589,7 @@ fn policy_request(
             author_registration_id: author.record.registration_id.clone(),
             author_principal_id: author.record.principal_id.clone(),
             signed_at_ms: now_millis(),
+            minimum_authority_generation: None,
         },
     );
     CreatePolicyRevisionRequest {
@@ -1315,3 +1316,6 @@ async fn independent_policy_authority_survives_later_revocation_but_cannot_be_re
 
     state.jobs.shutdown().await;
 }
+
+#[path = "governance_nfc_tests.rs"]
+mod nfc;

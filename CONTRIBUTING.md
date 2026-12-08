@@ -31,16 +31,18 @@ version:
 - Defects are reported with reproduction evidence.
 - Claims about measured behavior cite their fixture, corpus, model and unit.
 - Server modules stay within the modularity convention checked by
-  `scripts/check-server-modularity.py`.
+  `scripts/check-server-modularity.ts`.
 
 ## Local gate before pushing
 
 ```sh
-python3 scripts/verify.py --suite ci     # fmt, modularity, docs, decision index, clippy -D warnings, tests
-python3 scripts/verify.py --suite ui     # bun install/check/test/build in ui/
+task ci       # everything CI runs on the source, both editions
+task docker   # both images and the live Helm checks
+task --list   # every check, including smaller parts such as `task ui`
 ```
 
-`python3 scripts/install-hooks.py` installs the tracked pre-push hook that
+You need [Task](https://taskfile.dev), Rust, Bun and Docker. `task hooks:install`
+installs the tracked pre-push hook that
 runs the same gate. The push policy itself is in
 [AGENTS.md](AGENTS.md#push-workflow).
 

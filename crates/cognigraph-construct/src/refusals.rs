@@ -13,7 +13,16 @@ pub enum DirectedGate {
     ChunkNotInRequest,
     EmptyEndpoint,
     UnusableEndpointIdentity,
+    /// Source and target resolve to the same entity.
+    SelfLoop,
+    /// An endpoint's name shares its entity key with a different name: the
+    /// other endpoint, an earlier nomination or the stored entity.
+    EntityKeyCollision,
+    /// The quote has fewer words than a relation needs.
+    EvidenceTooShort,
     EvidenceNotVerbatim,
+    /// The quote reaches past the sentence after the one it starts in.
+    EvidenceTooLong,
     SourceNotInSentence,
     TargetNotInSentence,
     VocabularyNotAffirmed,
@@ -27,7 +36,11 @@ impl DirectedGate {
             Self::ChunkNotInRequest => "chunk_not_in_request",
             Self::EmptyEndpoint => "empty_endpoint",
             Self::UnusableEndpointIdentity => "unusable_endpoint_identity",
+            Self::SelfLoop => "self_loop",
+            Self::EntityKeyCollision => "entity_key_collision",
+            Self::EvidenceTooShort => "evidence_too_short",
             Self::EvidenceNotVerbatim => "evidence_not_verbatim",
+            Self::EvidenceTooLong => "evidence_too_long",
             Self::SourceNotInSentence => "source_not_in_sentence",
             Self::TargetNotInSentence => "target_not_in_sentence",
             Self::VocabularyNotAffirmed => "vocabulary_not_affirmed",

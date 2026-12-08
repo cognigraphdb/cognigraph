@@ -22,6 +22,7 @@ fn nothing_set_gives_the_documented_defaults() {
     assert!(!config.enabled);
     assert_eq!(config.ttl_secs, 900);
     assert_eq!(config.max_entries, 1000);
+    assert_eq!(config.max_bytes, 128 * 1024 * 1024);
     assert_eq!(config.similarity_floor, 0.7);
     assert_eq!(config.strong_threshold, 0.97);
     assert_eq!(config.backend, CacheStore::Memory);
@@ -40,6 +41,11 @@ fn each_setting_is_refused_by_name_and_keeps_its_default() {
         ("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "0"),
         ("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "1e3"),
         ("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "99999999999999999999"),
+        // Above the ceiling: the entry count is a bound, not a capacity to
+        // reserve, but an unbounded count makes every lookup unbounded too.
+        ("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "100001"),
+        ("COGNIGRAPH_QUERY_CACHE_MAX_BYTES", "0"),
+        ("COGNIGRAPH_QUERY_CACHE_MAX_BYTES", "128MiB"),
         // NaN parses as a float and compares false with everything.
         ("COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR", "nan"),
         ("COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR", "-0.01"),
@@ -56,6 +62,7 @@ fn each_setting_is_refused_by_name_and_keeps_its_default() {
         assert_eq!(config.enabled, defaults.enabled);
         assert_eq!(config.ttl_secs, defaults.ttl_secs);
         assert_eq!(config.max_entries, defaults.max_entries);
+        assert_eq!(config.max_bytes, defaults.max_bytes);
         assert_eq!(config.similarity_floor, defaults.similarity_floor);
         assert_eq!(config.strong_threshold, defaults.strong_threshold);
         assert_eq!(config.backend, defaults.backend);
@@ -78,6 +85,7 @@ fn the_edges_of_each_range_are_accepted() {
         ("COGNIGRAPH_QUERY_CACHE_ENABLED", "true"),
         ("COGNIGRAPH_QUERY_CACHE_TTL_SECS", "1"),
         ("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "1"),
+        ("COGNIGRAPH_QUERY_CACHE_MAX_BYTES", "1"),
         ("COGNIGRAPH_QUERY_CACHE_SIMILARITY_FLOOR", "0"),
         ("COGNIGRAPH_QUERY_CACHE_STRONG_THRESHOLD", "1"),
         ("COGNIGRAPH_QUERY_CACHE_BACKEND", "memory"),
@@ -85,11 +93,15 @@ fn the_edges_of_each_range_are_accepted() {
     assert!(refused.is_empty(), "{refused:?}");
     assert!(config.enabled);
     assert_eq!((config.ttl_secs, config.max_entries), (1, 1));
+    assert_eq!(config.max_bytes, 1);
     assert_eq!(
         (config.similarity_floor, config.strong_threshold),
         (0.0, 1.0)
     );
     assert_eq!(config.backend, CacheStore::Memory);
+    let (config, refused) = read(&[("COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES", "100000")]);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(config.max_entries, 100_000);
 }
 
 #[test]

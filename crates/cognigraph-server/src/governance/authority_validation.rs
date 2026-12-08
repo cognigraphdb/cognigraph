@@ -1,4 +1,6 @@
-//! Authority validation.
+//! Authority validation. Each record is checked against the records it
+//! names once per process: a record or authority record that changes since
+//! is checked again (see `promotions/verified.rs`).
 
 use super::*;
 
@@ -30,7 +32,7 @@ impl PromotionManager {
         let mut principal_purposes = BTreeMap::<String, KeyPurpose>::new();
         let mut key_ids = HashSet::new();
         for key in authority.keys.values() {
-            self.validate_key_record(key, tenant, incarnation)?;
+            self.validate_key_record_once(key, tenant, incarnation)?;
             if !key_ids.insert(key.verification_key.key_id.clone()) {
                 return Err(conflict("duplicate governance key id"));
             }
@@ -42,7 +44,12 @@ impl PromotionManager {
             }
         }
         for revocation in authority.revocations.values() {
-            self.validate_revocation_record(revocation, tenant, incarnation)?;
+            self.verified.verify_once(
+                Fingerprint::new("governance_revocation", tenant, incarnation)
+                    .with(revocation)?
+                    .with(&self.root_snapshot())?,
+                || self.validate_revocation_record(revocation, tenant, incarnation),
+            )?;
             let key = authority
                 .keys
                 .get(&revocation.registration_id)
@@ -61,7 +68,12 @@ impl PromotionManager {
                 .keys
                 .get(&policy.author_registration_id)
                 .ok_or_else(|| conflict("signed policy references a missing author key"))?;
-            self.validate_policy_record_against(policy, author, tenant, incarnation)?;
+            self.verified.verify_once(
+                Fingerprint::new("policy_revision", tenant, incarnation)
+                    .with(policy)?
+                    .with(author)?,
+                || self.validate_policy_record_against(policy, author, tenant, incarnation),
+            )?;
             validate_historical_key_use(
                 author,
                 KeyPurpose::PolicyAuthor,
@@ -83,7 +95,21 @@ impl PromotionManager {
                 .keys
                 .get(&approval.approver_registration_id)
                 .ok_or_else(|| conflict("signed approval references a missing approver key"))?;
-            self.validate_approval_record_against(approval, policy, approver, tenant, incarnation)?;
+            self.verified.verify_once(
+                Fingerprint::new("policy_approval", tenant, incarnation)
+                    .with(approval)?
+                    .with(policy)?
+                    .with(approver)?,
+                || {
+                    self.validate_approval_record_against(
+                        approval,
+                        policy,
+                        approver,
+                        tenant,
+                        incarnation,
+                    )
+                },
+            )?;
             validate_historical_key_use(
                 author,
                 KeyPurpose::PolicyAuthor,
@@ -99,12 +125,7 @@ impl PromotionManager {
                 authority.revocations.get(&approver.registration_id),
             )?;
         }
-        ensure_semantic_repair_candidate_capacity(
-            authority
-                .semantic_repair_revisions
-                .values()
-                .map(|revision| canonical_json_bytes(&revision.candidate).map(|bytes| bytes.len())),
-        )?;
+        let mut candidate_sizes = Vec::with_capacity(authority.semantic_repair_revisions.len());
         for revision in authority.semantic_repair_revisions.values() {
             let author = authority
                 .keys
@@ -112,12 +133,12 @@ impl PromotionManager {
                 .ok_or_else(|| {
                     conflict("semantic repair revision references a missing author key")
                 })?;
-            self.validate_semantic_repair_revision_record_against(
+            candidate_sizes.push(Ok(self.validate_semantic_repair_revision_record_once(
                 revision,
                 author,
                 tenant,
                 incarnation,
-            )?;
+            )?));
             validate_historical_key_use(
                 author,
                 KeyPurpose::PolicyAuthor,
@@ -126,6 +147,7 @@ impl PromotionManager {
                 authority.revocations.get(&author.registration_id),
             )?;
         }
+        ensure_semantic_repair_candidate_capacity(candidate_sizes)?;
         for review in authority.semantic_repair_reviews.values() {
             let revision = authority
                 .semantic_repair_revisions
@@ -143,12 +165,20 @@ impl PromotionManager {
                 .ok_or_else(|| {
                     conflict("semantic repair review references a missing author key")
                 })?;
-            self.validate_semantic_repair_review_record_against(
-                review,
-                revision,
-                approver,
-                tenant,
-                incarnation,
+            self.verified.verify_once(
+                Fingerprint::new("semantic_repair_review", tenant, incarnation)
+                    .with(review)?
+                    .with(revision)?
+                    .with(approver)?,
+                || {
+                    self.validate_semantic_repair_review_record_against(
+                        review,
+                        revision,
+                        approver,
+                        tenant,
+                        incarnation,
+                    )
+                },
             )?;
             validate_historical_key_use(
                 author,
@@ -167,19 +197,20 @@ impl PromotionManager {
         }
         let mut artifact_manifest_bytes = 0_usize;
         for artifact in authority.artifacts.values() {
-            artifact_manifest_bytes = artifact_manifest_bytes
-                .checked_add(artifact.manifest.canonical_size_bytes()?)
-                .ok_or_else(|| conflict("artifact manifest storage accounting overflowed"))?;
-            if artifact_manifest_bytes > MAX_ARTIFACT_MANIFEST_BYTES_PER_TENANT {
-                return Err(conflict("artifact manifest storage capacity exceeded"));
-            }
             let attestor = authority
                 .keys
                 .get(&artifact.attestor_registration_id)
                 .ok_or_else(|| {
                     conflict("artifact attestation references a missing attestor key")
                 })?;
-            self.validate_artifact_record_against(artifact, attestor, tenant, incarnation)?;
+            let manifest_bytes =
+                self.validate_artifact_record_once(artifact, attestor, tenant, incarnation)?;
+            artifact_manifest_bytes = artifact_manifest_bytes
+                .checked_add(manifest_bytes)
+                .ok_or_else(|| conflict("artifact manifest storage accounting overflowed"))?;
+            if artifact_manifest_bytes > MAX_ARTIFACT_MANIFEST_BYTES_PER_TENANT {
+                return Err(conflict("artifact manifest storage capacity exceeded"));
+            }
             validate_historical_key_use(
                 attestor,
                 KeyPurpose::ArtifactAttestor,

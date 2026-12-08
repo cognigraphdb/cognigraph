@@ -235,6 +235,7 @@ async fn every_execution_error_has_a_decided_status() {
         (E::ExpectedBool, 400),
         (E::ExpectedVector, 400),
         (E::ExpectedArraySource, 400),
+        (E::TraversalStartNotId("a number".into()), 400),
         (E::InvalidDocumentKey, 400),
         (
             E::MutationKeyOutsideCollection {

@@ -1,5 +1,6 @@
 //! Generation capacity.
 
+use super::generation_queries::GenerationSummary;
 use super::*;
 
 impl PromotionManager {
@@ -48,23 +49,21 @@ impl PromotionManager {
         Ok(keys)
     }
 
-    pub(super) async fn ensure_generation_capacity_locked(
+    /// Whether `candidate` fits next to the `stored` generations: counts per
+    /// tenant and space, aggregate bytes and distinct Idempotency-Key hashes.
+    pub(crate) fn ensure_generation_capacity_locked(
         &self,
-        tenant: &str,
-        incarnation: &str,
-        candidate: &SemanticRepairGenerationRecord,
+        stored: &[GenerationSummary],
+        candidate: &GenerationSummary,
     ) -> Result<(), CogniGraphError> {
-        let records = self
-            .all_semantic_repair_generations_locked(tenant, incarnation)
-            .await?;
         let capacity_result = validate_generation_capacity_entries(
-            records
+            stored
                 .iter()
                 .chain(std::iter::once(candidate))
-                .map(|record| GenerationCapacityEntry {
-                    space_type: &record.target.space_type,
-                    idempotency_key_hash: &record.idempotency_key_hash,
-                    canonical_record_bytes: record.canonical_record_bytes,
+                .map(|summary| GenerationCapacityEntry {
+                    space_type: &summary.space_type,
+                    idempotency_key_hash: &summary.idempotency_key_hash,
+                    canonical_record_bytes: summary.canonical_record_bytes,
                 }),
         );
         match capacity_result {

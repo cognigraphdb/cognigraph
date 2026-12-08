@@ -27,6 +27,9 @@ Two conventions for making documents searchable:
   docs, each with an `embedding` and a `document_id` field like
   `"docs/acme-q3-report"`. Search hits resolve the pointer and return the
   *source* document. Use this when documents are too large to embed whole.
+  A `document_id` is followed only when it names an existing document in
+  another collection, so a self-contained document may use the field for
+  its own external id (guide 03, "How vector hits resolve").
 
 Both work with every search route; you can mix them.
 
@@ -103,6 +106,20 @@ end, then at whitespace, then the largest fitting UTF-8 boundary.
 Chunk ids have the exact form
 `d-<full lowercase sha256 of NFC document-id UTF-8>-c<zero-based eight-digit ordinal>`.
 
+That describes preparer version 1, which joins lines and paragraphs with a
+space. If your documents have headings, bullets or table lines without closing
+punctuation, use the
+[line-aware plan](../examples/m23-line-aware-preparation-plan.json) instead: it
+keeps one LF between lines and one blank line between paragraphs, so each such
+line stays its own sentence for the sentence gate, and its deriver lets a blank
+line end a negation clause. Its
+[negation-forms counterpart](../examples/m23-negation-forms-preparation-plan.json)
+keeps the same preparer and also reads typographic-apostrophe contractions,
+`neither` and a word-local `non` prefix as negation, and its
+[word-bounded counterpart](../examples/m23-word-bounded-preparation-plan.json)
+also counts an entity name or alias only as a whole word. See
+[Line-aware preparation](../operations/governance/raw-documents.md#line-aware-preparation).
+
 Attest `corpus.json` and `documents.json` together, in that sorted logical-path
 order, as the two non-executable `application/json` entries of
 `cognigraph.reproducible-prepared-chunk-corpus.v1`, then stage both content
@@ -146,7 +163,9 @@ curl -s -X POST $COGNIGRAPH_URL/api/batch -H "content-type: application/json" -d
 ```
 
 A key conflict anywhere in the batch stores **nothing** — there are no
-partial ingest states to clean up.
+partial ingest states to clean up. To insert-or-merge by key inside the same
+transaction, use `{"op": "upsert", "collection": "docs", "doc": {"_key":
+"a1", ...}}`.
 
 ## 4. Embed server-side (the batch pipeline)
 
@@ -174,13 +193,29 @@ Or from a JSONL file via the CLI:
 cognigraph embed chunks_raw chunks.jsonl --batch-size 64
 ```
 
+The CLI sends the file in requests of at most 1 MiB and 1,000 items. Each
+request is all-or-nothing, and the file as a whole is not: after a failure,
+rerun from the line it reports with `--start-line N`. See the
+[CLI guide](../operations/cli.md).
+
 Semantics worth relying on:
 
 - **All-or-nothing.** An item without non-empty text fails the whole
   request *before* the first provider call (no spend on a doomed batch);
   a key conflict stores nothing.
+- A provider answer of 408, 429 or a transient 5xx, a timeout or a refused
+  connection is retried twice, waiting for the provider's `Retry-After` (up
+  to 30 seconds) or a backoff of about 0.5 then 1 second. When a batch still
+  fails, or the client goes away, no further provider call starts for that
+  request.
 - `text_field` defaults to `text`, `embedding_field` to `embedding` —
-  which is the field every vector search reads.
+  which is the field every vector search reads. An `embedding_field` equal
+  to `text_field`, empty, starting with `_` or naming `created_at` or
+  `updated_at` is refused with 400 before any provider call.
+- With `"upsert": true` an item whose `_key` exists merges into that
+  document and any other item inserts; the choice is made inside the same
+  transaction, and a key repeated in one request merges into the earlier
+  item.
 - Chunking stays your job; the pipeline will not split text for you.
 
 If you compute embeddings yourself, just store them as a JSON array in

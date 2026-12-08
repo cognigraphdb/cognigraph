@@ -414,7 +414,7 @@ async fn durable_promotion_lifecycle_inner() {
     let restored_state = legacy_restore_target(restored_raw.clone());
     restored_state
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &untrusted_head_snapshot)
+        .import_snapshot(TENANT, INCARNATION, untrusted_head_snapshot.clone())
         .await
         .unwrap();
     let restored_head = restored_state
@@ -445,7 +445,7 @@ async fn durable_promotion_lifecycle_inner() {
     assert!(
         missing_job_state
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &missing_job)
+            .import_snapshot(TENANT, INCARNATION, missing_job.clone())
             .await
             .is_err()
     );
@@ -493,7 +493,7 @@ async fn durable_promotion_lifecycle_inner() {
     assert!(matches!(
         collision_state
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &collision_snapshot)
+            .import_snapshot(TENANT, INCARNATION, collision_snapshot.clone())
             .await,
         Err(CogniGraphError::DocumentConflict(_))
     ));
@@ -533,7 +533,7 @@ async fn durable_promotion_lifecycle_inner() {
     assert!(matches!(
         restored_state
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &divergent)
+            .import_snapshot(TENANT, INCARNATION, divergent.clone())
             .await,
         Err(CogniGraphError::DocumentConflict(_))
     ));
@@ -549,7 +549,7 @@ async fn durable_promotion_lifecycle_inner() {
     let divergent_job_state = legacy_restore_target(divergent_job_raw.clone());
     divergent_job_state
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &snapshot)
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
         .await
         .unwrap();
     let mut source_collection = None;
@@ -614,7 +614,7 @@ async fn durable_promotion_lifecycle_inner() {
     assert!(matches!(
         fork_state
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &forked)
+            .import_snapshot(TENANT, INCARNATION, forked.clone())
             .await,
         Err(CogniGraphError::DocumentConflict(_))
     ));

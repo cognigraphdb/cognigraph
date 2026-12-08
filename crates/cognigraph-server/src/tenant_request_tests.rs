@@ -58,8 +58,8 @@ impl Fixture {
             .create_user("host", "password", Role::HostAdmin)
             .await
             .unwrap();
-        let tenant_token = cognigraph_auth::jwt::issue(&user, "test-secret", 3600);
-        let host_token = cognigraph_auth::jwt::issue(&host, "test-secret", 3600);
+        let tenant_token = cognigraph_auth::jwt::issue(&user, 0, "test-secret", 3600);
+        let host_token = cognigraph_auth::jwt::issue(&host, 0, "test-secret", 3600);
         let registry = Arc::new(TenantRegistry::new(
             Box::new(|_| Ok(Arc::new(NativeBackend::new()) as Arc<dyn GraphBackend>)),
             Some(CacheConfig::default()),
@@ -192,7 +192,10 @@ async fn deletion_during_embedding(recreate_before_resume: bool) {
     );
     let old_document = original.get_document("notes", "a").await.unwrap().unwrap();
     assert_eq!(old_document["text"], "old request");
-    assert_eq!(old_document["embedding"], json!([1.0, 0.0]));
+    assert_eq!(
+        original.export_snapshot().await.unwrap()["collections"]["notes"]["documents"]["a"]["embedding"],
+        json!([1.0, 0.0])
+    );
     if let Some(replacement) = replacement {
         let document = replacement
             .get_document("notes", "a")
@@ -319,7 +322,9 @@ async fn admitted_user_administration_rechecks_under_lifecycle_lock() {
     let fixture = Fixture::new().await;
     // Start at the handler with an already-admitted identity, so this verifies
     // the control-store fence independently of the middleware admission lock.
-    let actor = cognigraph_auth::jwt::verify(&fixture.tenant_token, "test-secret").unwrap();
+    let actor = cognigraph_auth::jwt::verify(&fixture.tenant_token, "test-secret")
+        .unwrap()
+        .user;
     let app = crate::routes::users::router().with_state(fixture.state.clone());
     let mut request = fixture.request(
         "POST",

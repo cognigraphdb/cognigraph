@@ -64,6 +64,7 @@ async fn m23_static_raw_package_reproduces_the_golden_canonical_corpus() {
             max_chunk_count: plan.max_chunks as usize,
             max_total_prepared_bytes: plan.max_total_prepared_text_bytes as usize,
             yield_every_documents: plan.yield_every_documents as usize,
+            revision: plan.revision(),
         },
     )
     .await

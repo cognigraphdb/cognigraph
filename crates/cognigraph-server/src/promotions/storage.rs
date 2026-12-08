@@ -17,9 +17,10 @@ impl PromotionManager {
             let error = conflict(format!(
                 "immutable promotion record `{collection}/{key}` already differs"
             ));
-            self.record_error(tenant, error.to_string());
+            self.record_integrity_error(tenant, &error);
             return Err(error);
         }
+        self.validated.invalidate(tenant);
         self.backend
             .create_document(collection, serde_json::to_value(record)?)
             .await?;
@@ -34,9 +35,8 @@ impl PromotionManager {
         self.backend
             .get_document(collection, key)
             .await?
-            .map(serde_json::from_value)
+            .map(|value| serde_json::from_value(value).map_err(|e| unparseable(collection, key, e)))
             .transpose()
-            .map_err(CogniGraphError::from)
     }
 
     pub(crate) async fn get_authority_raw<T: DeserializeOwned>(
@@ -47,10 +47,12 @@ impl PromotionManager {
     ) -> Result<Option<T>, CogniGraphError> {
         let value = self.backend.get_document(collection, key).await?;
         value
-            .map(|value| serde_json::from_value(without_backend_metadata(&value)))
+            .map(|value| {
+                serde_json::from_value(without_backend_metadata(&value))
+                    .map_err(|e| unparseable(collection, key, e))
+            })
             .transpose()
-            .map_err(CogniGraphError::from)
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -101,8 +103,8 @@ impl PromotionManager {
                 break;
             }
             let record: T = serde_json::from_value(value).map_err(|error| {
-                let error = CogniGraphError::from(error);
-                self.record_error(tenant, error.to_string());
+                let error = unparseable(collection, &key, error);
+                self.record_integrity_error(tenant, &error);
                 error
             })?;
             validate(&record)?;
@@ -150,9 +152,9 @@ impl PromotionManager {
                 }
                 after = key.to_string();
                 let record = serde_json::from_value(value).map_err(|error| {
-                    let error = CogniGraphError::from(error);
+                    let error = unparseable(collection, &after, error);
                     if collection != HEADS_COLLECTION {
-                        self.record_error(tenant, error.to_string());
+                        self.record_integrity_error(tenant, &error);
                     }
                     error
                 })?;
@@ -165,4 +167,16 @@ impl PromotionManager {
         }
         Ok(records)
     }
+}
+
+/// A stored record that does not parse is unreadable (503), naming its
+/// collection and key.
+pub(crate) fn unparseable(
+    collection: &str,
+    key: &str,
+    error: serde_json::Error,
+) -> CogniGraphError {
+    CogniGraphError::UnreadableRecord(format!(
+        "stored record `{collection}/{key}` does not parse: {error}"
+    ))
 }

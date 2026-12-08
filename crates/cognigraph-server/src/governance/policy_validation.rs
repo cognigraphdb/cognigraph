@@ -23,7 +23,7 @@ impl PromotionManager {
     ) -> Result<(), CogniGraphError> {
         self.validate_policy_record(record, tenant, incarnation)
             .await
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_policy_record_against(
@@ -73,6 +73,7 @@ impl PromotionManager {
                 author_registration_id: record.author_registration_id.clone(),
                 author_principal_id: record.author_principal_id.clone(),
                 signed_at_ms: record.signed_at_ms,
+                minimum_authority_generation: record.minimum_authority_generation,
             },
         );
         author
@@ -121,7 +122,7 @@ impl PromotionManager {
     ) -> Result<(), CogniGraphError> {
         self.validate_approval_record(record, tenant, incarnation)
             .await
-            .inspect_err(|error| self.record_error(tenant, error.to_string()))
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 
     pub(super) fn validate_approval_record_against(

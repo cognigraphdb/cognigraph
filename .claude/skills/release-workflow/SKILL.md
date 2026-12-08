@@ -56,7 +56,7 @@ the incoming check, and the Docker job checks again after image qualification.
 ## 2. Dependency scope
 
 Before every develop integration or release, run
-`python3 scripts/verify.py --suite dependencies` and the advisory suite.
+`task dependencies` and `task advisories`.
 The develop gate owns freshness scope
 and exceptions. The checker resolves updates in a disposable copy, including
 local Cargo patches; it never changes the candidate. Apply authorized updates
@@ -74,16 +74,18 @@ Run the repository Rust gates and build release artifacts:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all
-cargo build --release
-python3 scripts/check-docs.py
-python3 scripts/check-decision-index.py
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all
+cargo clippy --locked --all-targets --features enterprise -- -D warnings
+cargo test --locked --all --features enterprise
+cargo build --locked --release
+bun scripts/check-docs.ts
+bun scripts/check-decision-index.ts
 ```
 
 Before pushing, run all additional checks required by the current CI workflows
 and root push procedure, including the server modularity guard and the Docker
-build and Helm backup checks for every outgoing branch. Run applicable UI checks from repository instructions.
+build and live Helm checks (`task docker`) for every outgoing branch. Run applicable UI checks from repository instructions.
 Exercise changed features through the real binary with disposable data. Record
 credential-gated skips separately. Resolve failures before proceeding; when
 fixes are already authorized, make them and rerun the affected gates.
@@ -104,7 +106,7 @@ Update the workspace version and relevant internal dependency requirements,
 then refresh Cargo.lock with a build. Assign selected
 change records under `docs/private/changelog/` to `vX.Y.Z`, add a dated
 release summary linking them, and regenerate the index with
-`python3 scripts/check-docs.py --write-changelog-index`. Add the version's
+`bun scripts/check-docs.ts --write-changelog-index`. Add the version's
 section to the public `CHANGELOG.md` (`## vX.Y.Z - YYYY-MM-DD`, a line or two
 a user can read, no ticket numbers). Preserve frozen measurement conclusions.
 
@@ -139,6 +141,16 @@ or registry packages were actually produced.
 members and dependency order, run `cargo publish --dry-run -p <crate>` for each
 applicable package, then obtain missing publication approval. Publish from the
 verified tagged commit and confirm registry results. A tag is not package publication.
+
+**Gate — Docker images:** Only for requested image publication. Images are
+published only by a manual `workflow_dispatch` run of
+[ci.yml](../../../.github/workflows/ci.yml) on `main` with
+`publish_images: true`; pushes, tags and PRs never publish. Its `publish` job
+needs the `gates` and `docker` jobs of the same run, so it publishes the images
+that run tested. Obtain missing publication approval and confirm the publisher
+credential is current before dispatching. Afterwards record the pushed tags and
+digests and pull each one to check it. A tag, GitHub release or crates.io
+package is not image publication.
 
 ## Recovery
 

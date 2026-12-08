@@ -2,9 +2,9 @@
 
 - Status: contract frozen 2026-09-23; implemented in
   v2.7.31 by `cognigraph import --from-arangodump`.
-- Executable form: [`scripts/arangodump_reader.py`](../../scripts/arangodump_reader.py),
+- Executable form: [`scripts/arangodump_reader.ts`](../../scripts/arangodump_reader.ts),
   qualified against the [fixtures](../../fixtures/arangodump/README.md) by
-  `python3 scripts/check-arangodump-fixtures.py`
+  `bun scripts/check-arangodump-fixtures.ts`
 
 This page states what an offline import from an `arangodump` directory into a
 new Native store must do. Where this page and the reference reader disagree,
@@ -39,9 +39,12 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
 - `STORE` is the Native redb path a server later opens as `COGNIGRAPH_NATIVE_PATH`.
   It must not exist. The importer never merges into or overwrites a store.
 - `--dry-run` reads and validates everything and writes only the report. It
-  creates nothing at or beside `STORE`, stages in the system temporary
-  directory (removed afterwards) and opens no network connection. `STORE` must
-  still be an absent path in an existing directory.
+  stages beside `STORE` exactly as the import would, so it needs the same
+  space and write access there, removes the staging when it ends and opens no
+  network connection. `STORE` must still be an absent path in an existing
+  directory.
+- `--report` must name another file than `STORE`; paths are compared after
+  resolving `..` and symbolic links in their directories.
 - The existing `cognigraph import SNAPSHOT.json` (HTTP snapshot restore) is
   unchanged; the two forms cannot be combined.
 
@@ -99,10 +102,16 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
   defaults. Later writes through the API follow the ordinary stamping and
   edge-upsert rules.
 - **Order.** Within a collection the first problem in file order is reported
-  and the collection stops there; other collections are still checked.
+  and the collection stops there; other collections are still checked. Edge
+  resolution, which runs once every collection has loaded, is the exception
+  below.
 - **Edges.** `_from` and `_to` must both be `<collection>/<key>` strings
   (`invalid_edge`) and resolve to an imported document (`unresolved_edge`).
-  Edges into a collection that itself failed are not reported again.
+  An edge collection is checked in key order (code-point order of `_key`, the
+  order a store enumerates it), and its first 100 unresolved edges are
+  listed; past that one `unresolved_edges_truncated` error carries the
+  collection and the total `count`. Edges into a collection that itself
+  failed, or whose name was refused, are not reported again.
 - **Unique indexes.** A unique `persistent`, `hash` or `skiplist` index on
   plain field paths of a document collection becomes an enforced CogniGraph
   unique constraint with the same fields and `sparse` flag; the data is
@@ -127,7 +136,7 @@ version, `mode` (`dry_run` or `import`), `status` (`accepted`, `rejected`,
 file with bytes and SHA-256, per-collection type and counts, carried
 `constraints`, `not_carried` items with collection, kind, detail and reason,
 `excluded` system collections, `ignored` files, `warnings`, `dropped._rev`, and
-`errors` with code and, where known, collection, key, file and line.
+`errors` with code and, where known, collection, key, file, line and count.
 Collections report their type and document count. The report never contains
 document bodies or credentials. The reference reader returns the same
 structure with the documents themselves in place of counts.
@@ -135,24 +144,26 @@ structure with the documents themselves in place of counts.
 ## Publication
 
 The importer builds a paged staging store in `.STORE.cg-import-<uuid>/`
-beside `STORE`, declares each collection's carried constraints, streams its
-documents in bounded transactions, resolves every edge against the staged
-store, re-hashes every source file and re-lists the directory against the
-first read, closes the store, syncs it and hard-links it to `STORE`, which
-fails rather than replacing a store that appeared meanwhile. A rejection, a
-changed source or any I/O error removes this invocation's staging directory
-and leaves `STORE` absent. A process killed mid-run leaves its staging
-directory behind but never a `STORE`; delete the leftover by hand, the
-importer never removes another run's staging.
+beside `STORE`, a directory only its owner can open (0700, with the store
+file 0600 from the moment it is created), declares each collection's carried
+constraints, streams its documents in bounded transactions, resolves every
+edge against the staged store, re-hashes every source file and re-lists the
+directory against the first read, closes the store, gives it the mode any new
+file gets under the process umask, syncs it and hard-links it to `STORE`,
+which fails rather than replacing a store that appeared meanwhile. A
+rejection, a changed source or any I/O error removes this invocation's
+staging directory and leaves `STORE` absent. A process killed mid-run leaves
+its staging directory behind but never a `STORE`; delete the leftover by
+hand, the importer never removes another run's staging.
 
 ## Qualification
 
-`python3 scripts/check-arangodump-fixtures.py` runs in the shared CI suite. It
+`bun scripts/check-arangodump-fixtures.ts` runs in the shared CI suite. It
 checks every fixture byte against the manifest, the committed expected results
-against the [dataset definitions](../../scripts/arangodump_dataset.py), and
+against the [dataset definitions](../../scripts/arangodump_dataset.ts), and
 the reference reader against each fixture's recorded outcome. The Rust
 importer is held to the same outcomes and additionally to the exact stored
 documents and declared constraints by its fixture tests, and
-[`arangodump-import-http.py`](../verification/harnesses/arangodump-import-http.py)
+[`arangodump-import-http.ts`](../verification/harnesses/arangodump-import-http.ts)
 reads imported stores back through a real server in every persistent storage
 mode, before and after a restart.

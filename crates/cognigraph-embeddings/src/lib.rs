@@ -1,19 +1,31 @@
-//! Embedding providers for CogniGraph.
-//!
-//! Supports: OpenAI, Ollama, ONNX, Cloudflare, OAuth.
+//! Embedding providers for CogniGraph: one module per provider the server can
+//! be configured with, as listed under `COGNIGRAPH_EMBEDDING_PROVIDER` in
+//! docs/operations/configuration.md. Chat-completion clients are in
+//! [`completion`].
 
-#[cfg(feature = "cloudflare")]
-pub mod cloudflare;
-#[cfg(feature = "ollama")]
 pub mod completion;
 pub mod gemini;
-#[cfg(feature = "oauth")]
-pub mod oauth;
+mod http;
+mod input_hints;
 pub mod ollama;
-#[cfg(feature = "onnx")]
-pub mod onnx;
-#[cfg(feature = "openai")]
 pub mod openai;
+mod provider_error;
+pub mod retry;
+mod vectors;
+
+pub use http::DEFAULT_REQUEST_TIMEOUT;
+pub use provider_error::{
+    ERROR_BODY_LIMIT, LOG_DETAIL_LIMIT, ProviderError, is_provider_failure, log_excerpt, report,
+};
+pub use retry::RetryPolicy;
+
+/// What a text is to retrieval: the search query, or a stored text that
+/// queries are matched against (a document, a chunk, a side-view question).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    Query,
+    Document,
+}
 
 /// Trait for embedding providers.
 ///
@@ -21,6 +33,14 @@ pub mod openai;
 #[async_trait::async_trait]
 pub trait EmbeddingProvider: Send + Sync {
     async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f64>>>;
+
+    /// Embed texts known to be queries or documents. A provider whose model
+    /// is trained to tell them apart marks them when its input hints are on;
+    /// otherwise, and by default, this is [`Self::embed`].
+    async fn embed_as(&self, texts: &[&str], kind: InputKind) -> anyhow::Result<Vec<Vec<f64>>> {
+        let _ = kind;
+        self.embed(texts).await
+    }
 
     fn dimension(&self) -> Option<usize> {
         None
@@ -30,3 +50,15 @@ pub trait EmbeddingProvider: Send + Sync {
         "default"
     }
 }
+
+#[cfg(test)]
+#[path = "base_url_tests.rs"]
+mod base_url_tests;
+
+#[cfg(test)]
+#[path = "input_hints_tests.rs"]
+mod input_hints_tests;
+
+#[cfg(test)]
+#[path = "openai_auth_tests.rs"]
+mod openai_auth_tests;

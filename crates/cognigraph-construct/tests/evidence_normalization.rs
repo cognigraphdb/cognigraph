@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use cognigraph_construct::{
-    Chunk, DerivationOptions, DirectedRelation, MaterializationOptions, SpaceType,
-    derive_fact_rows, derive_materialized_graph, directed_ingest, ground_chunk, ingest_chunks,
+    Chunk, DerivationOptions, DirectedRelation, GroundingRevision, MaterializationOptions,
+    SpaceType, derive_fact_rows, derive_materialized_graph, directed_ingest, ground_chunk,
+    ingest_chunks,
 };
 use cognigraph_core::GraphBackend;
 use cognigraph_embeddings::completion::CompletionProvider;
@@ -61,7 +62,7 @@ impl Directory {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
-            "cognigraph-cg5-{}-{}",
+            "cognigraph-evidence-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -234,6 +235,7 @@ async fn canonical_materialization_matches_ingestion_and_semantic_derivation() {
         max_fact_occurrence_count: 20,
         max_semantic_fact_count: 20,
         yield_every_chunks: 1,
+        grounding: GroundingRevision::default(),
     };
     let projection = derive_materialized_graph("evidence", &chunks, &config, &[], options)
         .await
@@ -262,7 +264,8 @@ async fn canonical_materialization_matches_ingestion_and_semantic_derivation() {
             &[],
             DerivationOptions {
                 max_fact_count: 20,
-                yield_every_chunks: 1
+                yield_every_chunks: 1,
+                grounding: GroundingRevision::default(),
             }
         )
         .await

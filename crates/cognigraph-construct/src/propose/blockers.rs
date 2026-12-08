@@ -2,8 +2,9 @@
 
 use super::neurons::{ATTEMPTS, kebab};
 use super::*;
+use crate::grounding::{GroundedFact, GroundingPlan, GroundingRevision, PreparedText};
 
-/// B3 (roadmap-2026-h2.md): the symmetric loop — a restraint violation
+/// The symmetric loop — a restraint violation
 /// proposes a `relation_blocker`, exactly as a coverage gap proposes a
 /// `relation_hint`. Per violated forbidden fact: find the chunks that
 /// ground it (with the trigger that fired), ask for veto phrases copied
@@ -18,17 +19,10 @@ pub async fn propose_blockers_report(
     let mut neurons: Vec<Neuron> = Vec::new();
     let mut skipped: Vec<ProposalSkip> = Vec::new();
     let mut coverage: Vec<BlockerCoverage> = Vec::new();
+    let grounded = unvetoed_grounding(space, chunks);
     for (index, fact) in violations.iter().enumerate() {
         // The violating evidence: chunks grounding this forbidden fact.
-        let violating: Vec<(&Chunk, String)> = chunks
-            .iter()
-            .filter_map(|chunk| {
-                crate::grounding::ground_chunk(&chunk.id, &chunk.text, space, &[])
-                    .into_iter()
-                    .find(|g| g.fact == *fact)
-                    .map(|g| (chunk, g.trigger))
-            })
-            .collect();
+        let violating = grounding_of(fact, chunks, &grounded);
         if violating.is_empty() {
             skipped.push(ProposalSkip {
                 fact: fact.clone(),
@@ -103,17 +97,10 @@ pub async fn propose_blockers_covering(
     let mut coverage: Vec<BlockerCoverage> = Vec::new();
     let mut facts: Vec<FactCoverage> = Vec::new();
     let mut counter = 0usize;
+    let grounded = unvetoed_grounding(space, chunks);
 
     for fact in violations {
-        let violating_all: Vec<(&Chunk, String)> = chunks
-            .iter()
-            .filter_map(|chunk| {
-                crate::grounding::ground_chunk(&chunk.id, &chunk.text, space, &[])
-                    .into_iter()
-                    .find(|g| g.fact == *fact)
-                    .map(|g| (chunk, g.trigger))
-            })
-            .collect();
+        let violating_all = grounding_of(fact, chunks, &grounded);
         if violating_all.is_empty() {
             skipped.push(ProposalSkip {
                 fact: fact.clone(),
@@ -268,7 +255,8 @@ async fn propose_one_blocker(
         {
             Ok(value) => value,
             Err(e) => {
-                last_error = format!("completion error: {e}");
+                cognigraph_embeddings::report("completion", "blocker proposal", &e);
+                last_error = "completion error: the completion provider failed; the server log has the details".into();
                 continue;
             }
         };
@@ -288,6 +276,7 @@ async fn propose_one_blocker(
         // Force the governance invariants.
         neuron.kind = crate::types::NeuronKind::RelationBlocker;
         neuron.status = NeuronStatus::Proposed;
+        super::neurons::clear_foreign_fields(&mut neuron);
         neuron.source = fact.source.clone();
         neuron.relation = fact.relation.clone();
         neuron.target = fact.target.clone();
@@ -311,6 +300,14 @@ async fn propose_one_blocker(
             last_error = format!(
                 "all {before} veto phrases were paraphrased (none occur verbatim in the violating chunks)"
             );
+            continue;
+        }
+        if let Err(e) = super::neurons::keep_verbatim_evidence(&mut neuron, |q| {
+            violating
+                .iter()
+                .any(|(chunk, _)| chunk.text.to_lowercase().contains(q))
+        }) {
+            last_error = e;
             continue;
         }
         // Per-neuron validation against the ontology (accepted shape).
@@ -346,4 +343,31 @@ fn blocker_schema() -> serde_json::Value {
         "required": ["id", "type", "source", "relation", "target", "when_any", "evidence"],
         "additionalProperties": true
     })
+}
+
+/// Every chunk's grounding without vetoes, computed once for all violations.
+fn unvetoed_grounding(space: &SpaceType, chunks: &[Chunk]) -> Vec<Vec<GroundedFact>> {
+    let plan = GroundingPlan::new(GroundingRevision::default(), space, &[]);
+    chunks
+        .iter()
+        .map(|chunk| plan.ground(&chunk.id, &PreparedText::new(&chunk.text)))
+        .collect()
+}
+
+/// The chunks that ground `fact`, each with the trigger that licensed it.
+fn grounding_of<'c>(
+    fact: &Fact,
+    chunks: &'c [Chunk],
+    grounded: &[Vec<GroundedFact>],
+) -> Vec<(&'c Chunk, String)> {
+    chunks
+        .iter()
+        .zip(grounded)
+        .filter_map(|(chunk, facts)| {
+            facts
+                .iter()
+                .find(|g| g.fact == *fact)
+                .map(|g| (chunk, g.trigger.clone()))
+        })
+        .collect()
 }

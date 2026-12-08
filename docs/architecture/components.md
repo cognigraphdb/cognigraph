@@ -51,6 +51,11 @@ cognigraph/
 │   │       ├── openai.rs
 │   │       ├── ollama.rs
 │   │       ├── gemini.rs
+│   │       ├── http.rs           # Provider HTTP client and send-failure reporting
+│   │       ├── input_hints.rs    # Query and document markers for asymmetric embedding models
+│   │       ├── retry.rs          # Bounded retry for provider calls
+│   │       ├── vectors.rs        # Checks on returned vectors before use
+│   │       ├── provider_error.rs # Upstream text to the log, never to a client
 │   │       └── completion.rs     # Structured OpenAI/Gemini completion providers
 │   ├── cognigraph-construct/     # Semantic Neurons construction plus deterministic UTF-8 preparation
 │   ├── cognigraph-governance/    # Canonical Ed25519 statements/signing/verification primitives
@@ -81,25 +86,37 @@ cognigraph/
 │           ├── tenancy.rs        # Per-tenant backend/cache routing facade
 │           ├── error.rs          # CogniGraphError → HTTP status mapping
 │           ├── auth_middleware.rs# Bearer token + ScopePolicy checks
-│           ├── hardening.rs      # /metrics + per-IP rate limiting
+│           ├── edge.rs           # Request edge: panic boundary, trace, CORS, timeout, rate limit, metrics
+│           ├── cors.rs           # Allowed cross-origin browser origins (same origin by default)
+│           ├── hardening.rs      # /metrics + per-address rate limiting
 │           └── routes/
 │               ├── mod.rs
+│               ├── auth.rs       # Session login (JWT)
+│               ├── collections.rs # Collection catalog and explicit creation
 │               ├── documents.rs  # Document CRUD
 │               ├── graph.rs      # Relationship upsert, edges, traversal
 │               ├── search/       # Vector, semantic, hybrid, graph-augmented search
 │               ├── construct/    # Ground/evaluate/propose/review/draft routes
+│               ├── neuron_transitions.rs # Neuron review transition table and history
 │               ├── neurons.rs    # Neuron lifecycle and graduation routes
+│               ├── stored_reads.rs # Stored neuron and chunk reads
+│               ├── sideviews.rs  # Side-view generation batches
 │               ├── query.rs      # Read-write CGQL (mutations)
 │               ├── batch.rs      # Atomic backend batches
 │               ├── tenants.rs    # Host-admin tenant lifecycle
-│               ├── admin/      # Snapshot export/import
+│               ├── tenants_community.rs # Tenant routes refused in Community
+│               ├── admin.rs      # Snapshot export/import
 │               ├── users.rs      # User + API token management
 │               ├── cache.rs      # Cache stats and clear endpoints
 │               ├── health.rs     # Health check, database connectivity
-│               ├── jobs/       # Submit/list/status/cancel/retry API
-│               ├── governance/ # Signed key/policy/artifact authority API
-│               ├── promotions/ # Evidence, decision, head, and rollback API
-│               └── lua.rs        # Lua script execution
+│               ├── metrics.rs    # Prometheus counters
+│               ├── jobs.rs       # Submit/list/status/cancel/retry API
+│               ├── governance.rs # Signed key/policy/artifact authority API
+│               ├── promotions.rs # Evidence, decision, head, and rollback API
+│               ├── semantic_repairs.rs # M25 signed repair authority API
+│               ├── materialized_repairs.rs # M26 generation and deployment API
+│               ├── lua.rs        # Lua script execution
+│               └── lua_errors.rs # HTTP meaning of a failed script
 ```
 
 ---
@@ -112,7 +129,11 @@ modules.
 
 ### GraphBackend
 
-The central storage abstraction. Every database backend implements this trait, making the rest of the system database-agnostic.
+The central storage abstraction. Native implements it in every storage mode
+(resident or paged documents, embedded or sidecar vectors, memory-only or
+redb-backed); the server's guarded, routed and tenant-scoped wrappers implement
+it around Native, and test doubles implement it to expose missing capabilities
+and count storage access. Native is the only runtime backend.
 
 ```rust
 #[async_trait]
@@ -133,12 +154,14 @@ pub trait GraphBackend: Send + Sync {
     async fn list_documents_after_key(/* collection, exclusive key, projection, limit */) -> Result<Vec<serde_json::Value>>;
     async fn list_documents_filtered(/* ... */) -> Result<Vec<serde_json::Value>>;
     async fn export_snapshot(&self) -> Result<serde_json::Value>;
+    async fn export_snapshot_chunks(&self) -> Result<SnapshotChunks>; // default: export_snapshot, chunked
     async fn import_snapshot(&self, data: &serde_json::Value) -> Result<()>;
 
     // Edge operations
     async fn create_edge(&self, collection: &str, edge: serde_json::Value) -> Result<DocumentId>;
     async fn upsert_edge(&self, collection: &str, from: &str, to: &str, relation_type: &str, data: serde_json::Value) -> Result<serde_json::Value>;
     async fn get_edges(&self, collection: &str, vertex_id: &str, direction: Direction) -> Result<Vec<serde_json::Value>>;
+    async fn get_edges_page(&self, collection: &str, vertex_id: &str, direction: Direction, after_key: Option<&str>, limit: usize) -> Result<EdgePage>; // default: get_edges, sorted by _key
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>>;
 
     // Graph traversal
@@ -202,7 +225,7 @@ pub trait QueryCache: Send + Sync {
 Client Request → Rate Limit → Auth/RBAC → Axum Router → Handler → GraphBackend trait
                                                                        → NativeBackend (memory + redb)
                                     │
-                                    ├── EmbeddingProvider trait → OpenAI / Ollama
+                                    ├── EmbeddingProvider trait → the configured provider
                                     │
                                     ├── QueryCache trait → InMemoryCache (LRU + similarity)
                                     │
@@ -210,12 +233,14 @@ Client Request → Rate Limit → Auth/RBAC → Axum Router → Handler → Grap
 ```
 
 Durable governed work branches after authorization: the handler freezes its
-operation input and commits one protected `_cognigraph_jobs` document. A single
+operation input once, as a body in protected `_cognigraph_job_bodies`, and
+commits the job's header to protected `_cognigraph_jobs`. A single
 process-local dispatcher executes tenant queues round-robin through explicit
 `TenantScoped` backends. Native ingestion yields after each atomic chunk-batch
 checkpoint; startup requeues an interrupted record and may replay its last
 idempotent batch. Evaluations remain non-preemptible operations. Job state and
-transition history share one document so their replacement is atomic in Native.
+transition history share the header document so their replacement is atomic in
+Native; a checkpoint rewrites the header only, and startup scans headers.
 Persistent storage provides restart recovery,
 not multi-process coordination or HA.
 
@@ -236,7 +261,7 @@ the hot record. Retention never means destructive purge in M17.
 1. **Client Request** arrives at the Axum HTTP server.
 2. **Router** dispatches to the appropriate handler based on path and method.
 3. **Handler** accesses shared `AppState` containing backend, embedder, and cache.
-4. For search routes: **Cache** is checked first. Strong similarity hits are returned directly. Above-floor weaker matches are merged with fresh search results via RRF fusion with continuous weighting; at or below the floor the fresh result is used without claiming cache assistance.
+4. For search routes: **Cache** is checked first. Strong similarity hits are returned directly. Above-floor weaker matches only reorder the fresh search results (a continuously weighted cached rank term); they never add a document. At or below the floor the fresh result is used without claiming cache assistance.
 5. **GraphBackend** dispatches typed operations to Native storage. HTTP and Lua execute parsed CGQL with the same collection guards and explicit read/write permissions.
 6. Server mutation-capable routes perform **dependency-safe result-cache invalidation** after the attempt (or after commit for typed single operations). This includes read-write CGQL and write-capable Lua. Writes made outside the server require an explicit result-cache clear.
 7. **Response** is serialized as JSON and returned to the client.

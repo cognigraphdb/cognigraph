@@ -28,3 +28,7 @@ async-trait = { workspace = true }
 dotenvy = "0.15"
 cognigraph-native = { path = "../cognigraph-native" }
 tokio = { workspace = true }
+
+[[bench]]
+name = "ingest_batches"
+harness = false

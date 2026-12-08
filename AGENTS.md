@@ -20,7 +20,7 @@ nested instructions before editing a component, including [ui/AGENTS.md](ui/AGEN
 This repository is public. `docs/` holds developer documentation only:
 reference, architecture, operations, DataOps, examples, published benchmarks
 and the verification harnesses. `scripts/policies/public-distribution.json`
-lists what may be tracked there and `scripts/check-public-distribution.py`
+lists what may be tracked there and `scripts/check-public-distribution.ts`
 refuses anything else.
 
 Internal records live in the private records repository, checked out at
@@ -28,13 +28,14 @@ Internal records live in the private records repository, checked out at
 
 | Path under `docs/private/` | Holds |
 |---|---|
-| `issues/` | The `CG-N.md` tickets, their registry, and dated review and remediation records |
+| `issues/` | Only the `CG-N.md` tickets, their registry table and its lock |
+| `reviews/` | Whole-product review reports |
 | `decisions/` | Decision records and their index |
 | `changelog/` | One detailed record per logical change, and their index |
 | `plans/`, `implementation-plan.md` | Current plans, status and archived delivery history |
 | `research/` | Experiments, pilots and ideas (published benchmarks stay public) |
 | `operations/` | Internal guides: push, CI, the develop gate, image publication, Docker cleanup, hosted QA, UI testing |
-| `evidence/`, `verification/` | The evidence catalog and dated acceptance records |
+| `evidence/`, `verification/` | The evidence catalog, dated acceptance records, and the live checks of fixes not yet pushed (`verification/YYYY-MM-DD-cg-N/`, deleted once pushed) |
 | `architecture/design-notes/`, `ui/TODO.md` | Design proposals and the UI work tracker |
 
 - Start with `docs/private/README.md` and `docs/private/implementation-plan.md`.
@@ -42,11 +43,11 @@ Internal records live in the private records repository, checked out at
   Archived plans describe their historical checkpoints, not the current backlog.
 - A public file never links into `docs/private/` and never quotes a private
   record. Public documentation states the contract itself; the reasoning stays
-  in the decision record. `python3 scripts/check-docs.py` refuses such a link.
+  in the decision record. `bun scripts/check-docs.ts` refuses such a link.
 - Public files do not name a ticket or a decision record either: no ticket
   number or decision file name in a source comment, test string, report field,
   documentation page, fixture or the changelog. State the behaviour and, where
-  it helps, the reason in a sentence. `scripts/check-public-distribution.py`
+  it helps, the reason in a sentence. `scripts/check-public-distribution.ts`
   refuses both shapes outside the ticket tool and the script tests. Commit
   messages and pull request text follow the same rule.
 - Use synthetic organizations in regression tests. Do not copy client-specific
@@ -56,19 +57,24 @@ Internal records live in the private records repository, checked out at
   sales, positioning, papers and publishing assets belong in the optional
   sibling `../docs/` directory.
 - Keep issue identifiers and statuses stable. Create a
-  new issue only with `python3 scripts/issue.py new "Title" --priority P2 --area "..."`,
+  new issue only with `bun scripts/issue.ts new "Title" --priority P2 --area "..."`,
   which allocates the next identifier from the records repository (working
   tree, index, the history of every local and remote-tracking branch and the
   registry counter), refuses to overwrite an existing file, and adds the
   registry row. Never write `docs/private/issues/CG-{number}.md` by hand or
-  reuse an identifier: `python3 scripts/issue.py check` fails when a committed
+  reuse an identifier: `bun scripts/issue.ts check` fails when a committed
   issue's original title changes, when any branch holds the same identifier
-  under another title, or when a file and its registry row disagree. Retain
-  resolution evidence. Do not delete the registry lock file.
+  under another title, or when a file and its registry row disagree. The
+  registry lists only tickets in flight: to resolve or close one, set its
+  Status, record the resolution and its measured result in the ticket itself,
+  and delete its registry row. Do not delete the registry lock file.
 - Use decision records for rationale and contract amendments, indexed in
-  `docs/private/decisions/README.md` and linked from the ticket. Add a change
+  `docs/private/decisions/README.md` and linked from the ticket. A ticket
+  that chooses between alternatives (a contract, an API, a trade-off or an
+  owner's answer) gets a decision record file; a plain bug fix states its
+  decision in a short paragraph of the ticket's Resolution instead. Add a change
   record under `docs/private/changelog/` and regenerate its index with
-  `python3 scripts/check-docs.py --write-changelog-index`.
+  `bun scripts/check-docs.ts --write-changelog-index`.
 - Every released version also gets a section in the public `CHANGELOG.md`:
   `## vX.Y.Z - YYYY-MM-DD` and a line or two that a user of the product can
   read. No ticket numbers, no client or prospect names, no unpublished figures.
@@ -118,11 +124,15 @@ Internal records live in the private records repository, checked out at
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all
+cargo clippy --locked --all-targets --features enterprise -- -D warnings
+cargo test --locked --all --features enterprise
 ```
+
+`task rust` runs the four clippy and test commands (both editions).
 
 - If formatting fails because code needs rewriting, run `cargo fmt --all`, then rerun the validation commands.
 - When changing the governed server modules covered by the size guard, also run
-  `python3 scripts/check-server-modularity.py`. Its exception budgets are in
+  `bun scripts/check-server-modularity.ts`. Its exception budgets are in
   `scripts/policies/server-modularity-exceptions.json`; it is not a
   whole-workspace size check.
 
@@ -134,13 +144,13 @@ requires the full applicable CI checks before publishing, including docs-only ch
 For documentation, navigation or agent-workflow changes, run from the code root:
 
 ```bash
-python3 scripts/check-docs.py
-python3 scripts/check-decision-index.py
-python3 scripts/check-public-distribution.py
+bun scripts/check-docs.ts
+bun scripts/check-decision-index.ts
+bun scripts/check-public-distribution.ts
 ```
 
 - When changing cross-repository links or product docs, also run
-  `python3 scripts/check-docs.py --include-product` with the sibling checkout present.
+  `bun scripts/check-docs.ts --include-product` with the sibling checkout present.
   The default code checks must work without that checkout.
 - With the records checkout present, the first two also check the private
   tree, archived reading copies included. Preserve original bytes and add
@@ -154,6 +164,24 @@ python3 scripts/check-public-distribution.py
 ## Feature Verification
 
 - Unit and route tests are necessary but not sufficient. After implementing a feature, live test it first — run the real binary and exercise the feature end to end (e.g. a release-build server over real HTTP with the relevant env/config) — and only then declare it done or suggest next steps and possible directions.
+- Match the verification to the risk of the change (owner policy 2026-12-07):
+  - **Full depth** for security and data-integrity fixes, P1 and P2 tickets,
+    and changes to storage, persistence, concurrency, authorization or
+    tenancy: tests written first and seen failing; the affected crates'
+    tests; a live check of a release build against the previous `develop`
+    build (before and after); and a mutation check of the changed lines.
+  - **Light depth** for other P3 tickets, tooling, documentation and console
+    copy: tests written first and seen failing, the affected crates' tests,
+    `cargo fmt` and clippy for both editions. A live check only when the
+    behaviour cannot be observed through tests, and then of the change alone,
+    without a `develop` build. No mutation check.
+  - A mutation check applies a handful of targeted mutants to the changed
+    lines, one at a time, and restores the files; never edit the tree while
+    it runs.
+- Run the full gates (`cargo fmt`, clippy and `cargo test` for both editions,
+  and `task scripts`) once per batch of up to five locally merged tickets and
+  always before a push, not after every ticket. A batch failure is fixed
+  before the next ticket starts.
 - Prefer disposable databases and isolated local configuration for verification.
   Preserve existing data unless the user has authorized the required reset or repair.
 - Run Railway tests only when the user explicitly requests them. Builds, CI,
@@ -190,10 +218,14 @@ heads and dependency/advisory state immediately before an authorized merge.
 
 Before every authorized push, complete these steps in order:
 
-Install the tracked hook once per checkout with `python3 scripts/install-hooks.py`.
+Install the tracked hook once per checkout with `task hooks:install`.
 `docs/private/operations/push.md` explains its checks and limitations.
-Run `python3 scripts/verify.py --suite ci` for the same checks as CI and
-`python3 scripts/verify.py --suite docker` for its image build. Do not bypass a
+Run `task ci` for the same checks as CI and `task docker` for its image build;
+`task --list` shows every check. [Taskfile.yml](Taskfile.yml) is the single
+entry point for local runs, the push hook and CI. New repository tooling is TypeScript run
+with Bun from `scripts/` (its own package, checked by `task scripts`); do not
+add Python (`bun scripts/check-no-python.ts`, part of `task ci`, refuses a
+Python file, interpreter line or call). Do not bypass a
 failing hook with `--no-verify` or disable it to publish an unchecked candidate.
 
 1. Fetch the relevant remote and inspect incoming commits and all open PRs,
@@ -202,7 +234,7 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    (included, needs changes, superseded or explicitly deferred); resolve outstanding
    inclusion decisions before proceeding. Verify the combined code after integration.
    An unavailable PR listing is an incomplete gate, not evidence of no incoming work.
-   Run `python3 scripts/verify.py --suite dependencies` and the advisory suite
+   Run `task dependencies` and `task advisories`
    before finalizing the candidate. Resolve reported updates and requalify the
    combined code; the develop gate guide owns
    exception scope, transitive-version limits and required post-merge checks.
@@ -211,7 +243,9 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    `scripts/policies/pr-dispositions.json`.
 2. Bump the product version for every outgoing change set, including documentation
    and maintenance pushes. Use `[workspace.package].version` in `Cargo.toml`, keep
-   inherited member versions/internal requirements consistent, refresh `Cargo.lock`
+   inherited member versions/internal requirements consistent, refresh `Cargo.lock`,
+   set the Helm chart's `appVersion` (`deploy/helm/cognigraph/Chart.yaml`) to the
+   same version (its default image tag; a scripts test fails otherwise)
    and record the version in `CHANGELOG.md` and in a change record under
    `docs/private/changelog/`. Use a patch increment for routine
    compatible fixes/docs; features and breaking changes require the appropriate
@@ -221,33 +255,20 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    a retry of that unchanged candidate does not require another increment.
 3. Inspect the current [CI workflows](.github/workflows/) and run every applicable
    check locally against the final integrated, versioned candidate. This gate
-   applies to PR branches and even to docs-only pushes. The shared runners below
-   are authoritative; CI setup owns tool prerequisites. Currently:
+   applies to PR branches and even to docs-only pushes. The Taskfile is
+   authoritative; CI setup owns tool prerequisites (Task, Rust, Bun, Helm,
+   actionlint and cargo-audit):
 
    ```sh
-   cargo fmt --all -- --check
-   python3 -m unittest discover -s scripts/tests
-   python3 scripts/check-server-modularity.py
-   python3 scripts/check-public-distribution.py
-   python3 scripts/check-docs.py
-   python3 scripts/check-decision-index.py
-   python3 scripts/issue.py check
-   cargo clippy --locked --all-targets -- -D warnings
-   cargo test --locked --all
-   python3 scripts/check-editions.py
-   cargo clippy --locked --all-targets --features enterprise -- -D warnings
-   cargo test --locked --all --features enterprise
-   python3 scripts/verify.py --suite ui
-   python3 scripts/verify.py --suite ui-browser
-   python3 scripts/verify.py --suite native
-   python3 scripts/verify.py --suite helm
-   python3 scripts/verify.py --suite advisories
-   python3 scripts/verify.py --suite dependencies
-   actionlint
+   task ci       # UI, formatting, tooling tests, policy and record checks,
+                 # advisories, dependencies, clippy and tests for both editions,
+                 # Helm rendering, Native qualification, client and browser suites
+   task docker   # both images, their checks and the live Helm checks
    ```
 
-   For every outgoing branch candidate, also run the CI Docker build and Helm backups:
-   `python3 scripts/verify.py --suite docker` (Community and Enterprise). Follow current workflow conditions and toolchain
+   Smaller tasks (`task rust`, `task ui`, `task ui-browser`, `task native`,
+   `task helm`, `task client`, `task scripts`) run one part. For every outgoing
+   branch candidate run `task docker` (Community and Enterprise). Follow current workflow conditions and toolchain
    requirements if they change. Run the relevant UI gates and real-binary/browser
    regression checks for affected behavior. A failed or unavailable required check
    blocks the push; report intentional CI service skips separately from executed
@@ -277,9 +298,13 @@ still follow the user's requested scope; this rule does not initiate them by its
 After every merge or push, clean up what the work created before reporting it
 done. This is part of the task, not an optional follow-up.
 
-- Run `cargo clean`, and remove any extra Cargo target directory that was
-  used. `target/` grows by tens of gigabytes in a day of CI and Docker runs
-  and has filled the disk.
+- Remove any extra Cargo target directory that was used, and
+  `cargo clean --release` when release builds were made for a live check.
+  Keep the rest of `target/` between local merges so the next build is
+  incremental. Run a full `cargo clean` after a push, before the `ci` or
+  `docker` suites, and whenever free disk is under 8 GiB before a build:
+  `target/` grows by tens of gigabytes in a day of CI and Docker runs and
+  has filled the disk.
 - Remove the session's test images and containers by name or ID under
   `docs/private/operations/docker-cleanup.md`: `cognigraph:ci`,
   `cognigraph:ci-enterprise` and anything pulled only for the tests. No
@@ -287,6 +312,10 @@ done. This is part of the task, not an optional follow-up.
   are out of scope unless the owner asks.
 - Remove Git worktrees created for the work and prune stale records. Keep
   branches that still hold unmerged commits.
+- Delete the live-check folders (`docs/private/verification/YYYY-MM-DD-cg-N/`)
+  of the tickets the push or merge carried, with `git rm` in the records
+  repository, and unlink them from their tickets and change records. The
+  ticket keeps the result in words; git history keeps the files.
 - Remove temporary files and folders: scratch binaries, logs, disposable
   stores, harness output and local servers left running.
 - Report what was removed, the space freed and anything kept on purpose.
@@ -302,7 +331,7 @@ Project workflow procedures live in `.claude/skills/`:
 - [/rust-release-workflow](.claude/skills/release-workflow/SKILL.md) handles release preparation and must respect its confirmation gates.
 - [/cgql-dev](.claude/skills/cgql-dev/SKILL.md) guides CGQL grammar, validation, planner, executor, and documentation work.
 - [/native-backend-dev](.claude/skills/native-backend-dev/SKILL.md) guides Native storage, traversal, vector search, and query routing work.
-- [/backend-contract](.claude/skills/backend-contract/SKILL.md) checks shared `GraphBackend` semantics across backend implementations.
+- [/backend-contract](.claude/skills/backend-contract/SKILL.md) checks shared `GraphBackend` semantics across Native storage modes, the server's wrappers and the capability test doubles.
 
 The [cognigraph-ui-qa](.agents/skills/cognigraph-ui-qa/SKILL.md) skill lives in
 `.agents/skills/` for Codex discovery. Its

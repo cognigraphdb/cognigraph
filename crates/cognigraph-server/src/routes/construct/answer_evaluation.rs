@@ -33,6 +33,12 @@ pub(super) async fn answer_eval_route(
         )));
     };
     let spec = resolve_spec(&state, &req.space_type, req.eval).await?;
+    if spec.questions.len() > MAX_ANSWER_EVAL_QUESTIONS {
+        return Err(AppError(CogniGraphError::ValidationError(format!(
+            "the eval spec has {} questions; answer evaluation asks at most {MAX_ANSWER_EVAL_QUESTIONS} per request",
+            spec.questions.len()
+        ))));
+    }
     let space = load_space(&*state.managed_backend, &req.space_type).await?;
     let accepted = load_accepted(&*state.managed_backend, &req.space_type, "").await?;
     let outcome = answer_eval_with(
@@ -48,7 +54,12 @@ pub(super) async fn answer_eval_route(
         },
     )
     .await
-    .map_err(|e| AppError(CogniGraphError::BackendError(format!("answering: {e}"))))?;
+    .map_err(|e| {
+        AppError(crate::provider_failure::completion_step_failure(
+            "answering",
+            &e,
+        ))
+    })?;
     Ok(Json(json!({
         "space_type": req.space_type,
         "two_pass": req.two_pass,

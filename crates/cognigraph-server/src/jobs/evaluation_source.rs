@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Why no promotion evaluation source could be produced.
+#[derive(Debug)]
+pub(crate) enum EvaluationSourceError {
+    /// The job store could not be read.
+    Store(CogniGraphError),
+    /// The job was read and refused.
+    Refused(CogniGraphError),
+}
+
+impl EvaluationSourceError {
+    #[cfg(test)]
+    pub(crate) fn into_inner(self) -> CogniGraphError {
+        match self {
+            Self::Store(error) | Self::Refused(error) => error,
+        }
+    }
+}
+
 impl JobManager {
     pub async fn get(
         &self,
@@ -28,14 +46,74 @@ impl JobManager {
     /// Load the authoritative promotion-grade projection of one succeeded
     /// deterministic evaluation. Legacy jobs and nonterminal/other job kinds
     /// fail closed; callers never supply score projections themselves.
+    #[cfg(test)]
     pub async fn promotion_evaluation_source(
         &self,
         tenant: &str,
         incarnation: &str,
         id: &str,
     ) -> Result<crate::promotions::PromotionEvaluationSource, CogniGraphError> {
-        let job = self.get(tenant, incarnation, id).await?;
+        self.checked_promotion_evaluation_source(tenant, incarnation, id)
+            .await
+            .map_err(EvaluationSourceError::into_inner)
+    }
+
+    /// `promotion_evaluation_source`, telling a job store that could not be
+    /// read from a job that was read and refused. Reads the archive copy
+    /// first, as `get` does.
+    pub(crate) async fn checked_promotion_evaluation_source(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        id: &str,
+    ) -> Result<crate::promotions::PromotionEvaluationSource, EvaluationSourceError> {
+        use EvaluationSourceError::{Refused, Store};
+        self.ensure_repository(tenant).await.map_err(Store)?;
+        let mut stored = None;
+        for (collection, archived) in [(JOB_ARCHIVE_COLLECTION, true), (JOBS_COLLECTION, false)] {
+            let read = CURRENT_TENANT
+                .scope(tenant.into(), self.raw_backend.get_document(collection, id))
+                .await;
+            self.record_data_error(tenant, &read);
+            let Some(value) = read.map_err(Store)? else {
+                continue;
+            };
+            let value = if inline_body(&value) {
+                value
+            } else {
+                let body = CURRENT_TENANT
+                    .scope(
+                        tenant.into(),
+                        self.raw_backend.get_document(JOB_BODIES_COLLECTION, id),
+                    )
+                    .await;
+                self.record_data_error(tenant, &body);
+                let body = body.map_err(Store)?.ok_or_else(|| {
+                    Refused(CogniGraphError::BackendError(format!(
+                        "job `{id}` has no stored body"
+                    )))
+                })?;
+                join_body(value, &body).map_err(Refused)?
+            };
+            let parsed = serde_json::from_value::<JobRecord>(value).map_err(CogniGraphError::from);
+            self.record_data_error(tenant, &parsed);
+            let job = parsed.map_err(Refused)?;
+            if archived {
+                validate_archive_record(&job).map_err(Refused)?;
+            }
+            stored = Some(job);
+            break;
+        }
+        let job = stored
+            .filter(|job| job.tenant == tenant && job.tenant_incarnation == incarnation)
+            .ok_or_else(|| {
+                Refused(CogniGraphError::DocumentNotFound {
+                    collection: "jobs".into(),
+                    key: id.into(),
+                })
+            })?;
         self.promotion_evaluation_source_from_job(tenant, incarnation, job)
+            .map_err(Refused)
     }
 
     pub(crate) fn promotion_evaluation_source_from_snapshot_value(
@@ -77,7 +155,7 @@ impl JobManager {
         let JobPayload::Evaluate {
             eval,
             promotion_context: Some(context),
-        } = &job.payload
+        } = &job.body.payload
         else {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "job `{id}` has no frozen M18 PromotionContext"
@@ -177,11 +255,11 @@ impl JobManager {
             )));
         }
         let context_digest = context.digest()?;
-        let execution_payload_digest = crate::promotions::canonical_digest(&job.payload)?;
+        let execution_payload_digest = crate::promotions::canonical_digest(&job.body.payload)?;
         let result_digest = crate::promotions::canonical_digest(result)?;
         let recomputed_input_digest = digest_json(&json!({
             "kind": &job.kind,
-            "input": &job.input,
+            "input": &job.body.input,
         }))?;
         let stored_input_digest = job
             .input_digest
@@ -193,7 +271,7 @@ impl JobManager {
             ));
             self.data_errors
                 .lock()
-                .expect("job data health lock")
+                .recover()
                 .insert(tenant.into(), error.to_string());
             return Err(error);
         }
@@ -203,7 +281,7 @@ impl JobManager {
             format!("sha256:{}", job.input_digest)
         };
         let source = crate::promotions::PromotionEvaluationSource {
-            job_id: job.id,
+            job_id: job.id.clone(),
             attempt: job.attempt,
             recoveries: job.recoveries,
             actor: serde_json::to_value(&job.actor)?,

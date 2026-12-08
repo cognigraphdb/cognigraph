@@ -1,12 +1,16 @@
 //! Field predicates for filter pushdown: the subset of CGQL comparison
 //! semantics a backend can apply during a scan, so non-matching documents
 //! are never cloned. Semantics MUST mirror the CGQL evaluator exactly
-//! (numbers compare by value, strings lexicographically, mixed types never
+//! (numbers compare by exact value, strings lexicographically, mixed types never
 //! order, missing paths read as null) — the dual-engine corpus enforces
 //! agreement end to end.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use super::{NumberIdentity, number_cmp, number_identity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PredicateOp {
@@ -31,11 +35,17 @@ pub struct FieldPredicate {
 }
 
 impl FieldPredicate {
-    pub fn matches(&self, doc: &Value) -> bool {
+    /// The value at `path`; a missing segment reads null.
+    fn field<'v>(&self, doc: &'v Value) -> &'v Value {
         let mut field: &Value = doc;
         for part in &self.path {
             field = field.get(part).unwrap_or(&Value::Null);
         }
+        field
+    }
+
+    pub fn matches(&self, doc: &Value) -> bool {
+        let field = self.field(doc);
         match self.op {
             PredicateOp::Eq => values_equal(field, &self.value),
             PredicateOp::Ne => !values_equal(field, &self.value),
@@ -51,11 +61,91 @@ impl FieldPredicate {
     }
 }
 
-/// CGQL equality: numbers by numeric value (stored int 2 == literal 2.0),
+/// A list prepared for many CGQL membership tests: scalars are hashed,
+/// arrays and objects compared one by one. `contains(v)` answers what
+/// `items.iter().any(|item| values_equal(v, item))` does, in time that does
+/// not grow with the number of scalars.
+#[derive(Debug, Clone, Default)]
+pub struct Membership {
+    strings: HashSet<String>,
+    /// Numbers by exact value: an integer and a float share an identity
+    /// only when the float is that integer, and `-0.0` is `0`.
+    numbers: HashSet<NumberIdentity>,
+    bools: [bool; 2],
+    null: bool,
+    composites: Vec<Value>,
+}
+
+impl Membership {
+    pub fn new(items: &[Value]) -> Self {
+        let mut set = Self::default();
+        for item in items {
+            match item {
+                Value::Null => set.null = true,
+                Value::Bool(b) => set.bools[usize::from(*b)] = true,
+                Value::Number(n) => {
+                    set.numbers.insert(number_identity(n));
+                }
+                Value::String(text) => {
+                    set.strings.insert(text.clone());
+                }
+                Value::Array(_) | Value::Object(_) => set.composites.push(item.clone()),
+            }
+        }
+        set
+    }
+
+    pub fn contains(&self, value: &Value) -> bool {
+        match value {
+            Value::Null => self.null,
+            Value::Bool(b) => self.bools[usize::from(*b)],
+            Value::Number(n) => self.numbers.contains(&number_identity(n)),
+            Value::String(text) => self.strings.contains(text.as_str()),
+            Value::Array(_) | Value::Object(_) => {
+                self.composites.iter().any(|item| values_equal(value, item))
+            }
+        }
+    }
+}
+
+/// Predicates prepared once for a scan: each `IN` list is hashed instead of
+/// searched for every document. Matches exactly what the predicates match.
+pub struct PredicateSet<'a> {
+    predicates: &'a [FieldPredicate],
+    memberships: Vec<Option<Membership>>,
+}
+
+impl<'a> PredicateSet<'a> {
+    pub fn new(predicates: &'a [FieldPredicate]) -> Self {
+        let memberships = predicates
+            .iter()
+            .map(|p| match (&p.op, &p.value) {
+                (PredicateOp::In, Value::Array(items)) => Some(Membership::new(items)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            predicates,
+            memberships,
+        }
+    }
+
+    pub fn matches(&self, doc: &Value) -> bool {
+        self.predicates.iter().zip(&self.memberships).all(
+            |(predicate, membership)| match membership {
+                Some(set) => set.contains(predicate.field(doc)),
+                None => predicate.matches(doc),
+            },
+        )
+    }
+}
+
+/// CGQL equality: numbers by exact value (stored int 2 == literal 2.0, and
+/// integers above 2^53 stay distinct),
 /// arrays/objects element-wise, everything else strict.
 pub fn values_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
-        (Value::Number(_), Value::Number(_)) => left.as_f64() == right.as_f64(),
+        (Value::Number(l), Value::Number(r)) => number_cmp(l, r) == std::cmp::Ordering::Equal,
         (Value::Array(l), Value::Array(r)) => {
             l.len() == r.len() && l.iter().zip(r).all(|(a, b)| values_equal(a, b))
         }
@@ -68,14 +158,11 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-/// CGQL ordering: numbers numerically, strings lexicographically, any other
+/// CGQL ordering: numbers by exact value, strings lexicographically, any other
 /// combination (including null on either side) never orders — false.
 fn compare(left: &Value, right: &Value, pred: impl FnOnce(std::cmp::Ordering) -> bool) -> bool {
     match (left, right) {
-        (Value::Number(_), Value::Number(_)) => match (left.as_f64(), right.as_f64()) {
-            (Some(l), Some(r)) => l.partial_cmp(&r).is_some_and(pred),
-            _ => false,
-        },
+        (Value::Number(l), Value::Number(r)) => pred(number_cmp(l, r)),
         (Value::String(l), Value::String(r)) => pred(l.cmp(r)),
         _ => false,
     }
@@ -99,6 +186,10 @@ pub fn project_fields(doc: &Value, fields: &[String]) -> Value {
     }
     Value::Object(projected)
 }
+
+#[cfg(test)]
+#[path = "membership_tests.rs"]
+mod membership_tests;
 
 #[cfg(test)]
 mod tests {

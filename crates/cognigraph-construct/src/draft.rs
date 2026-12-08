@@ -11,12 +11,14 @@
 //! drafts are naive, and the deterministic gate advisor annotates where
 //! the precision budget is likely needed.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::advisor::{GateAdvisorReport, advise_gates};
-use crate::grounding::affirms_phrase;
-use crate::ingest::entity_key;
+use crate::advisor::{GateAdvisorReport, advise_gates, advise_gates_over};
+use crate::grounding::PreparedText;
+use crate::ingest::{entity_key, same_entity_name};
 use crate::types::{Chunk, EntityDef, RelationRule, SpaceType};
 use cognigraph_embeddings::completion::CompletionProvider;
 
@@ -85,9 +87,10 @@ pub async fn draft_space_type(
             ),
             &entity_schema(),
         )
-        .await?;
+        .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let mut entities: Vec<EntityDef> = Vec::new();
-    for item in stage1["entities"].as_array().cloned().unwrap_or_default() {
+    for item in stage_items(&stage1, "entities")?.clone() {
         let name = item["name"].as_str().unwrap_or_default().trim().to_string();
         if name.is_empty() {
             continue;
@@ -145,9 +148,12 @@ pub async fn draft_space_type(
             ),
             &rule_schema(),
         )
-        .await?;
+        .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)?;
     let mut rules: Vec<RelationRule> = Vec::new();
-    for item in stage2["rules"].as_array().cloned().unwrap_or_default() {
+    // Each chunk is folded and negation-indexed once, for every phrase.
+    let prepared: Vec<PreparedText> = chunks.iter().map(|c| PreparedText::new(&c.text)).collect();
+    for item in stage_items(&stage2, "rules")?.clone() {
         let source = item["source"]
             .as_str()
             .unwrap_or_default()
@@ -198,7 +204,7 @@ pub async fn draft_space_type(
                 ));
                 continue;
             }
-            if chunks.iter().any(|c| affirms_phrase(&c.text, &phrase)) {
+            if prepared.iter().any(|c| c.affirms(&phrase)) {
                 triggers.push(phrase);
             } else {
                 skips.push(format!(
@@ -261,7 +267,6 @@ pub async fn draft_space_type_per_document(
     let mut space = empty_per_document_draft(space_id);
     let mut skips: Vec<String> = Vec::new();
     let mut sampled_chunks = 0usize;
-    let mut all_chunks: Vec<Chunk> = Vec::new();
 
     for (index, doc) in documents.iter().enumerate() {
         if doc.is_empty() {
@@ -273,7 +278,6 @@ pub async fn draft_space_type_per_document(
         for skip in report.skips {
             skips.push(format!("[doc {index}] {skip}"));
         }
-        all_chunks.extend(doc.iter().cloned());
     }
 
     // Only reachable here: each per-document draft self-checked against its own
@@ -284,7 +288,7 @@ pub async fn draft_space_type_per_document(
     // The advisor and all self-checks already ran per document against each
     // document's own chunks; re-run the advisor once over the union so its
     // corpus-wide annotations reflect the merged space.
-    let advisor = advise_gates(&space, &[], &all_chunks);
+    let advisor = advise_gates_over(&space, &[], documents.iter().flatten());
     Ok(DraftReport {
         space,
         skips,
@@ -317,3 +321,21 @@ use prompts::*;
 #[cfg(test)]
 #[path = "draft_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "draft_identity_tests.rs"]
+mod identity_tests;
+
+/// The array a drafting stage asked for, every item an object. A response
+/// without it is an error: an empty array is the model's answer, a missing
+/// one is not, and must never become an empty draft.
+fn stage_items<'a>(response: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
+    let items = response
+        .get(field)
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("draft completion returned no `{field}` array"))?;
+    if let Some(index) = items.iter().position(|item| !item.is_object()) {
+        anyhow::bail!("draft completion returned `{field}` item {index} that is not an object");
+    }
+    Ok(items)
+}

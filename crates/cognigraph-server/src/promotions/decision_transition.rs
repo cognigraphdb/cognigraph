@@ -26,7 +26,7 @@ impl PromotionManager {
         }
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = new_record_id(tenant, incarnation, "decision", &key_hash);
@@ -81,6 +81,7 @@ impl PromotionManager {
         let reconciliation = self
             .reconcile_locked(tenant, incarnation, &evidence.target, false)
             .await?;
+        ensure_evidence_not_rejected(&reconciliation.rejected_evidence_ids, &evidence.id)?;
         let current = self
             .current_raw(tenant, incarnation, &evidence.target)
             .await?;
@@ -114,7 +115,7 @@ impl PromotionManager {
             }
         }
         let gate_assessment_digest = canonical_digest(&evidence.gates)?;
-        let accepted_at_ms = now_millis();
+        let accepted_at_ms = self.accepted_now();
         self.validate_evidence_artifact_authority_active(
             tenant,
             incarnation,
@@ -128,15 +129,17 @@ impl PromotionManager {
                     "legacy unsigned M18 evidence cannot receive a new signed M19 decision".into(),
                 )
             })?;
-            self.validate_policy_binding_locked(
-                tenant,
-                incarnation,
-                &evidence.target,
-                &evidence.policy,
-                binding,
-                accepted_at_ms,
-            )
-            .await?;
+            let minimum = self
+                .validate_policy_binding_locked(
+                    tenant,
+                    incarnation,
+                    &evidence.target,
+                    &evidence.policy,
+                    binding,
+                    accepted_at_ms,
+                )
+                .await?;
+            ensure_minimum_authority_generation(minimum, evidence_generation(&evidence)?)?;
             let supplied = &submission.statement.payload;
             if evidence
                 .artifact_attestations
@@ -229,6 +232,8 @@ impl PromotionManager {
             };
         if action == PromotionAction::Promote {
             ensure_actionable_capacity(reconciliation.decisions_scanned)?;
+        } else {
+            ensure_non_actionable_capacity(reconciliation.non_actionable_scanned)?;
         }
         let selection = if action == PromotionAction::Promote {
             Some(PromotionSelection {
@@ -306,10 +311,14 @@ impl PromotionManager {
             && let Err(error) = self.ensure_head_from_decision(&decision, selection).await
         {
             let committed = conflict(format!(
-                "promotion decision {} committed but its head projection failed: {error}; replay the same idempotent request or run reconciliation",
+                "promotion decision {} committed but its head projection failed: {error}; replay the same idempotent request or reconcile the target to write the head, which also lifts this block; if promotion mutations stay blocked, run POST /api/admin/promotions/recover",
                 decision.id
             ));
-            self.record_error(tenant, committed.to_string());
+            self.record_head_projection_failure(
+                tenant,
+                head_key(tenant, incarnation, &decision.target)?,
+                committed.to_string(),
+            );
             return Err(committed);
         }
         if action == PromotionAction::Blocked {

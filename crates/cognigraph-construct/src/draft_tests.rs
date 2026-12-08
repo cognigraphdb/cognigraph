@@ -165,6 +165,16 @@ async fn per_document_drafting_merges_catalogues_across_documents() {
             .contains("type `drug` and `medication`"),
         "type conflict must be surfaced for the reviewer"
     );
+
+    // The advisor reads every document: DrugB's rule grounds only in the
+    // second one.
+    let drug_b = report
+        .advisor
+        .rules
+        .iter()
+        .find(|advice| advice.fact.starts_with("DrugB "))
+        .unwrap();
+    assert_eq!(drug_b.grounds_ungated, 1, "{drug_b:?}");
 }
 
 #[tokio::test]

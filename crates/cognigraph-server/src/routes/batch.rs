@@ -14,6 +14,9 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/", post(execute_batch))
 }
 
+/// Most operations one `POST /api/batch` request may carry.
+pub(crate) const MAX_BATCH_OPS: usize = 10_000;
+
 #[derive(Deserialize)]
 struct BatchRequest {
     ops: Vec<BatchOp>,
@@ -27,6 +30,14 @@ async fn execute_batch(
     State(state): State<AppState>,
     Json(req): Json<BatchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    if req.ops.len() > MAX_BATCH_OPS {
+        return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
+            format!(
+                "a batch may carry at most {MAX_BATCH_OPS} operations, got {}",
+                req.ops.len()
+            ),
+        )));
+    }
     let execution = state.backend.execute_batch(req.ops).await;
     // Batch operations name their target collections, but cached search rows
     // may be keyed by a different embeddings collection. Always flush results;
@@ -39,6 +50,10 @@ async fn execute_batch(
         "count": results.len(),
     })))
 }
+
+#[cfg(test)]
+#[path = "batch_limit_tests.rs"]
+mod limit_tests;
 
 #[cfg(test)]
 mod tests {

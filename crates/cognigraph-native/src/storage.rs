@@ -1,21 +1,21 @@
 //! redb-backed durable storage for the native backend.
 //!
 //! Storage model: memory-primary, redb-durable — see
-//! `docs/native-storage-model.md`. One write transaction per backend
+//! `docs/architecture/native-storage.md`. One write transaction per backend
 //! operation, committed before the in-memory state is mutated.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Bound;
 use std::path::Path;
 
-use cognigraph_core::{CogniGraphError, CollectionType, FieldPredicate, Result};
+use cognigraph_core::{CogniGraphError, CollectionType, FieldPredicate, PredicateSet, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde_json::Value;
 use uuid::Uuid;
 
 const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
-const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
-const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
+pub(crate) const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
+pub(crate) const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
 const IDENTITY: TableDefinition<'_, &str, &str> = TableDefinition::new("identity");
 /// `"{collection}\0{index}"` -> JSON `IndexDef`.
 pub(crate) const INDEXES: TableDefinition<'_, &str, &str> = TableDefinition::new("indexes");
@@ -26,10 +26,18 @@ pub(crate) const INDEX_ENTRIES: TableDefinition<'_, &str, &str> =
 /// Version 3 adds the two index tables; the upgrade is additive.
 const SCHEMA_VERSION: u32 = 3;
 const DATA_GENERATION_KEY: &str = "data_generation";
+/// `IDENTITY` key prefix of a collection's last committed revision:
+/// `"collection_revision\0{collection}"`.
+const COLLECTION_REVISION_PREFIX: &str = "collection_revision";
+/// `IDENTITY` key: the `data_revision` of the last commit that also wrote
+/// collection revisions. A commit by a binary that does not maintain them
+/// moves `data_revision` past it, and the next open resets every collection
+/// revision.
+const COLLECTION_REVISIONS_THROUGH: &str = "collection_revisions_through";
 
 /// Composite-key separator. Collection names and document keys must not
 /// contain it; `apply` rejects offenders.
-const SEP: char = '\u{0}';
+pub(crate) const SEP: char = '\u{0}';
 
 /// A single mutation to persist. One `apply` call = one transaction.
 pub(crate) enum StoreOp<'a> {
@@ -72,9 +80,72 @@ pub(crate) enum StoreOp<'a> {
     },
 }
 
+impl StoreOp<'_> {
+    /// The collection this operation changes.
+    pub(crate) fn collection(&self) -> &str {
+        match self {
+            StoreOp::PutCollection { name, .. } | StoreOp::DropCollection { name } => name,
+            StoreOp::PutDocument { collection, .. }
+            | StoreOp::DeleteDocument { collection, .. }
+            | StoreOp::PutIndex { collection, .. }
+            | StoreOp::DropIndex { collection, .. }
+            | StoreOp::PutIndexEntry { collection, .. }
+            | StoreOp::DeleteIndexEntry { collection, .. } => collection,
+        }
+    }
+}
+
+/// What one committed `apply` produced: the identity values readers compare
+/// derived structures against, published together with the memory change.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Committed {
+    pub(crate) generation: u32,
+    pub(crate) revision: Uuid,
+    /// Collection catalog rows written (a `PutCollection` whose row already
+    /// holds the same type writes nothing).
+    pub(crate) catalog_rows: usize,
+}
+
 pub(crate) struct RedbStore {
     pub(crate) db: Database,
     database_id: String,
+    /// Tests: document rows read through `get_document_raw`.
+    #[cfg(test)]
+    pub(crate) row_reads: std::sync::atomic::AtomicU64,
+    /// Tests: a (collection, key) row whose every read fails, as an I/O
+    /// error or an unreadable row would.
+    #[cfg(test)]
+    pub(crate) failing_row: std::sync::Mutex<Option<(String, String)>>,
+    /// Tests: commits made durable as they committed, plus the commits that
+    /// made deferred ones durable.
+    #[cfg(test)]
+    pub(crate) durable_commits: std::sync::atomic::AtomicU64,
+    /// Tests: whole-collection reads through `for_each_document`.
+    #[cfg(test)]
+    pub(crate) document_scans: std::sync::atomic::AtomicU64,
+}
+
+fn collection_revision_key(collection: &str) -> String {
+    format!("{COLLECTION_REVISION_PREFIX}{SEP}{collection}")
+}
+
+/// The collection's revision as `txn` sees it, or the store-wide revision
+/// for a collection the store does not hold.
+fn revision_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Uuid> {
+    let identity = txn.open_table(IDENTITY).map_err(store_err)?;
+    let value = match identity
+        .get(collection_revision_key(collection).as_str())
+        .map_err(store_err)?
+    {
+        Some(value) => value.value().to_string(),
+        None => identity
+            .get("data_revision")
+            .map_err(store_err)?
+            .ok_or_else(|| store_err("missing data_revision"))?
+            .value()
+            .to_string(),
+    };
+    Uuid::parse_str(&value).map_err(store_err)
 }
 
 pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
@@ -112,7 +183,7 @@ pub(crate) fn check_document_depth(collection: &str, key: &str, doc: &Value) -> 
 }
 
 /// Parse one stored row, naming the row when it cannot be read.
-fn parse_stored(composite: &str, json: &str) -> Result<Value> {
+pub(crate) fn parse_stored(composite: &str, json: &str) -> Result<Value> {
     serde_json::from_str(json).map_err(|error| {
         let (collection, key) = composite.split_once(SEP).unwrap_or((composite, ""));
         store_err(format!(
@@ -159,7 +230,7 @@ fn collection_type_to_u8(collection_type: CollectionType) -> u8 {
     }
 }
 
-fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
+pub(crate) fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
     match raw {
         0 => Ok(CollectionType::Document),
         1 => Ok(CollectionType::Edge),
@@ -169,8 +240,24 @@ fn collection_type_from_u8(raw: u8) -> Result<CollectionType> {
 
 impl RedbStore {
     /// Create or open the database at `path` and validate the schema version.
+    #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        let db = Database::create(path).map_err(store_err)?;
+        Self::open_with_page_cache(path, None)
+    }
+
+    /// As [`Self::open`], with the redb page cache set to `page_cache_bytes`
+    /// when given (the redb default otherwise).
+    pub(crate) fn open_with_page_cache(
+        path: &Path,
+        page_cache_bytes: Option<usize>,
+    ) -> Result<Self> {
+        let db = match page_cache_bytes {
+            Some(bytes) => redb::Builder::new()
+                .set_cache_size(bytes)
+                .create(path)
+                .map_err(store_err)?,
+            None => Database::create(path).map_err(store_err)?,
+        };
 
         let txn = db.begin_write().map_err(store_err)?;
         let database_id;
@@ -208,7 +295,32 @@ impl RedbStore {
                 Uuid::parse_str(value.value()).map_err(store_err)
             };
             database_id = read_id("database_id")?.to_string();
-            read_id("data_revision")?;
+            let revision = read_id("data_revision")?.to_string();
+            let through = identity
+                .get(COLLECTION_REVISIONS_THROUGH)
+                .map_err(store_err)?
+                .map(|value| value.value().to_string());
+            if through.as_deref() != Some(revision.as_str()) {
+                // First open by a binary that keeps collection revisions, or
+                // a commit by one that does not: every collection starts from
+                // the store-wide revision, which changed with that commit.
+                let names: Vec<String> = txn
+                    .open_table(COLLECTIONS)
+                    .map_err(store_err)?
+                    .iter()
+                    .map_err(store_err)?
+                    .map(|entry| entry.map(|(name, _)| name.value().to_string()))
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(store_err)?;
+                for name in names {
+                    identity
+                        .insert(collection_revision_key(&name).as_str(), revision.as_str())
+                        .map_err(store_err)?;
+                }
+                identity
+                    .insert(COLLECTION_REVISIONS_THROUGH, revision.as_str())
+                    .map_err(store_err)?;
+            }
             // Ensure the data tables exist so load() never has to handle
             // missing tables.
             txn.open_table(COLLECTIONS).map_err(store_err)?;
@@ -218,7 +330,18 @@ impl RedbStore {
         }
         txn.commit().map_err(store_err)?;
 
-        Ok(Self { db, database_id })
+        Ok(Self {
+            db,
+            database_id,
+            #[cfg(test)]
+            row_reads: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            failing_row: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            durable_commits: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            document_scans: std::sync::atomic::AtomicU64::new(0),
+        })
     }
 
     pub(crate) fn database_id(&self) -> &str {
@@ -235,6 +358,15 @@ impl RedbStore {
             .map_err(store_err)?
             .ok_or_else(|| store_err("missing data_revision"))?;
         Uuid::parse_str(value.value()).map_err(store_err)
+    }
+
+    /// The revision of the last commit that changed `collection`: what the
+    /// collection's saved text indexes are stamped with, so writes to other
+    /// collections leave them current. Falls back to the store-wide revision
+    /// for a collection the store does not hold.
+    pub(crate) fn collection_revision(&self, collection: &str) -> Result<Uuid> {
+        let txn = self.db.begin_read().map_err(store_err)?;
+        revision_in(&txn, collection)
     }
 
     /// Cheap readiness probe for the durable native store.
@@ -257,23 +389,42 @@ impl RedbStore {
 
     /// Load the entire database into the in-memory representation.
     #[allow(clippy::type_complexity)]
+    #[cfg(test)]
     pub(crate) fn load(
         &self,
     ) -> Result<(
-        HashMap<String, BTreeMap<String, Value>>,
+        HashMap<String, std::collections::BTreeMap<String, Value>>,
         HashMap<String, CollectionType>,
     )> {
-        let txn = self.db.begin_read().map_err(store_err)?;
+        let mut collections: HashMap<String, std::collections::BTreeMap<String, Value>> =
+            HashMap::new();
+        let collection_types = self.load_each(|collection, key, doc| {
+            collections
+                .entry(collection.to_string())
+                .or_default()
+                .insert(key.to_string(), doc);
+        })?;
+        for name in collection_types.keys() {
+            collections.entry(name.clone()).or_default();
+        }
+        Ok((collections, collection_types))
+    }
 
-        let mut collections: HashMap<String, BTreeMap<String, Value>> = HashMap::new();
+    /// Every stored document, handed to `put` one at a time as it is
+    /// parsed, so the caller never holds more than it keeps; returns the
+    /// collection types.
+    pub(crate) fn load_each(
+        &self,
+        mut put: impl FnMut(&str, &str, Value),
+    ) -> Result<HashMap<String, CollectionType>> {
+        let txn = self.db.begin_read().map_err(store_err)?;
         let mut collection_types = HashMap::new();
 
         let types_table = txn.open_table(COLLECTIONS).map_err(store_err)?;
         for entry in types_table.iter().map_err(store_err)? {
             let (key, value) = entry.map_err(store_err)?;
             let name = key.value().to_string();
-            collection_types.insert(name.clone(), collection_type_from_u8(value.value())?);
-            collections.entry(name).or_default();
+            collection_types.insert(name, collection_type_from_u8(value.value())?);
         }
 
         let docs_table = txn.open_table(DOCUMENTS).map_err(store_err)?;
@@ -283,14 +434,10 @@ impl RedbStore {
             let Some((collection, doc_key)) = composite.split_once(SEP) else {
                 return Err(store_err(format!("malformed document key `{composite}`")));
             };
-            let doc = parse_stored(composite, value.value())?;
-            collections
-                .entry(collection.to_string())
-                .or_default()
-                .insert(doc_key.to_string(), doc);
+            put(collection, doc_key, parse_stored(composite, value.value())?);
         }
 
-        Ok((collections, collection_types))
+        Ok(collection_types)
     }
 
     /// Load only collection types and key sets (no JSON parsing) — the
@@ -380,7 +527,7 @@ impl RedbStore {
     }
 
     /// Filter one collection while walking the redb range, retaining only the
-    /// requested post-filter page. Unlike [`Self::scan_collection`], this
+    /// requested post-filter page. Like [`Self::for_each_document`], this
     /// never materializes every document in the collection before applying a
     /// selective predicate or limit.
     pub(crate) fn scan_collection_filtered(
@@ -389,6 +536,8 @@ impl RedbStore {
         predicates: &[FieldPredicate],
         limit: Option<usize>,
         offset: Option<usize>,
+        // The document as a read returns it; predicates see that document.
+        read_as: impl Fn(Value) -> Value,
     ) -> Result<Vec<Value>> {
         let txn = self.db.begin_read().map_err(store_err)?;
         let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
@@ -402,16 +551,14 @@ impl RedbStore {
         if limit == 0 {
             return Ok(rows);
         }
+        let prepared = PredicateSet::new(predicates);
         for entry in table
             .range(start.as_str()..end.as_str())
             .map_err(store_err)?
         {
             let (key, value) = entry.map_err(store_err)?;
-            let document = parse_stored(key.value(), value.value())?;
-            if !predicates
-                .iter()
-                .all(|predicate| predicate.matches(&document))
-            {
+            let document = read_as(parse_stored(key.value(), value.value())?);
+            if !prepared.matches(&document) {
                 continue;
             }
             if matched < offset {
@@ -441,6 +588,11 @@ impl RedbStore {
     /// Read one document's full JSON (the source of truth, including
     /// fields stripped from memory in sidecar mode).
     pub(crate) fn get_document_raw(&self, collection: &str, key: &str) -> Result<Option<Value>> {
+        #[cfg(test)]
+        self.row_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        self.injected_read_failure(collection, key)?;
         let txn = self.db.begin_read().map_err(store_err)?;
         let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
         match table
@@ -454,30 +606,137 @@ impl RedbStore {
         }
     }
 
-    /// Iterate one collection's documents (key order) from the truth store.
-    pub(crate) fn scan_collection(&self, collection: &str) -> Result<Vec<(String, Value)>> {
+    /// Visit every document of `collection` in key order, one row at a
+    /// time, from one snapshot, and return the collection's revision in that
+    /// snapshot. Only the row being visited is held, so a derivative built
+    /// this way never holds the whole collection.
+    pub(crate) fn for_each_document(
+        &self,
+        collection: &str,
+        mut visit: impl FnMut(String, Value) -> Result<()>,
+    ) -> Result<Uuid> {
+        #[cfg(test)]
+        self.document_scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let txn = self.db.begin_read().map_err(store_err)?;
+        let revision = revision_in(&txn, collection)?;
         let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
         let start = format!("{collection}{SEP}");
         let end = format!("{collection}\u{1}");
-        table
+        for entry in table
             .range(start.as_str()..end.as_str())
             .map_err(store_err)?
-            .map(|entry| {
-                let (key, value) = entry.map_err(store_err)?;
-                let doc_key = key
-                    .value()
-                    .split_once(SEP)
-                    .map(|(_, k)| k.to_string())
-                    .unwrap_or_default();
-                Ok((doc_key, parse_stored(key.value(), value.value())?))
-            })
-            .collect()
+        {
+            let (key, value) = entry.map_err(store_err)?;
+            let doc_key = key
+                .value()
+                .split_once(SEP)
+                .map(|(_, k)| k.to_string())
+                .unwrap_or_default();
+            #[cfg(test)]
+            self.injected_read_failure(collection, &doc_key)?;
+            visit(doc_key, parse_stored(key.value(), value.value())?)?;
+        }
+        Ok(revision)
     }
 
-    /// Apply a batch of mutations in one committed transaction.
-    pub(crate) fn apply(&self, ops: &[StoreOp<'_>]) -> Result<()> {
-        let txn = self.db.begin_write().map_err(store_err)?;
+    /// Tests: fail a read of the row `failing_row` names.
+    #[cfg(test)]
+    fn injected_read_failure(&self, collection: &str, key: &str) -> Result<()> {
+        let failing = self.failing_row.lock().unwrap();
+        if failing
+            .as_ref()
+            .is_some_and(|(c, k)| c == collection && k == key)
+        {
+            return Err(cognigraph_core::CogniGraphError::BackendError(format!(
+                "injected read failure for {collection}/{key}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Tests: one collection's documents (key order) from the truth store.
+    #[cfg(test)]
+    pub(crate) fn scan_collection(&self, collection: &str) -> Result<Vec<(String, Value)>> {
+        let mut docs = Vec::new();
+        self.for_each_document(collection, |key, doc| {
+            docs.push((key, doc));
+            Ok(())
+        })?;
+        Ok(docs)
+    }
+
+    /// Apply a batch of mutations in one committed transaction, made durable
+    /// before it returns. Offline repair uses it; the server applies through
+    /// [`Self::apply_shared`].
+    pub(crate) fn apply(&self, ops: &[StoreOp<'_>]) -> Result<Committed> {
+        self.apply_in(ops, None)
+    }
+
+    /// Every unique-index entry of `collection` that names the document
+    /// `key`, as `(index, value key)` pairs.
+    pub(crate) fn index_entries_naming(
+        &self,
+        collection: &str,
+        key: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let txn = self.db.begin_read().map_err(store_err)?;
+        let entries = match txn.open_table(INDEX_ENTRIES) {
+            Ok(table) => table,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(store_err(error)),
+        };
+        let prefix = format!("{collection}{SEP}");
+        let end = format!("{collection}\u{1}");
+        let mut naming = Vec::new();
+        for entry in entries
+            .range(prefix.as_str()..end.as_str())
+            .map_err(store_err)?
+        {
+            let (entry_key, doc_key) = entry.map_err(store_err)?;
+            if doc_key.value() != key {
+                continue;
+            }
+            if let Some((index, value_key)) = entry_key.value()[prefix.len()..].split_once(SEP) {
+                naming.push((index.to_string(), value_key.to_string()));
+            }
+        }
+        Ok(naming)
+    }
+
+    /// Apply a batch of mutations in one committed transaction. Inside a
+    /// deferred-durability scope (a CGQL statement writing many rows) the
+    /// commit is applied and visible but made durable only when the scope
+    /// ends, together with the statement's other commits.
+    pub(crate) fn apply_shared(
+        self: &std::sync::Arc<Self>,
+        ops: &[StoreOp<'_>],
+    ) -> Result<Committed> {
+        self.apply_in(ops, Some(self))
+    }
+
+    fn apply_in(
+        &self,
+        ops: &[StoreOp<'_>],
+        shared: Option<&std::sync::Arc<Self>>,
+    ) -> Result<Committed> {
+        let mut txn = self.db.begin_write().map_err(store_err)?;
+        // Outside a deferred-durability scope nothing is registered and the
+        // commit is durable. A store opened for several processes refuses a
+        // non-durable commit and then commits durably too; the scope's later
+        // empty commit is harmless.
+        let deferred = shared.is_some_and(|this| {
+            let store: std::sync::Arc<Self> = this.clone();
+            cognigraph_core::durability::defer_commit(
+                std::sync::Arc::as_ptr(this) as usize,
+                move || store,
+            )
+        }) && txn.set_durability(redb::Durability::None).is_ok();
+        let mut committed = Committed {
+            generation: 0,
+            revision: Uuid::nil(),
+            catalog_rows: 0,
+        };
         {
             let mut meta = txn.open_table(META).map_err(store_err)?;
             let generation = meta
@@ -485,11 +744,27 @@ impl RedbStore {
                 .map_err(store_err)?
                 .map(|g| g.value())
                 .unwrap_or(0);
-            meta.insert(DATA_GENERATION_KEY, generation.wrapping_add(1))
+            committed.generation = generation.wrapping_add(1);
+            meta.insert(DATA_GENERATION_KEY, committed.generation)
                 .map_err(store_err)?;
-            txn.open_table(IDENTITY)
-                .map_err(store_err)?
-                .insert("data_revision", Uuid::new_v4().to_string().as_str())
+            committed.revision = Uuid::new_v4();
+            let revision = committed.revision.to_string();
+            let mut identity = txn.open_table(IDENTITY).map_err(store_err)?;
+            identity
+                .insert("data_revision", revision.as_str())
+                .map_err(store_err)?;
+            for op in ops {
+                let key = collection_revision_key(op.collection());
+                if matches!(op, StoreOp::DropCollection { .. }) {
+                    identity.remove(key.as_str()).map_err(store_err)?;
+                } else {
+                    identity
+                        .insert(key.as_str(), revision.as_str())
+                        .map_err(store_err)?;
+                }
+            }
+            identity
+                .insert(COLLECTION_REVISIONS_THROUGH, revision.as_str())
                 .map_err(store_err)?;
         }
         {
@@ -505,9 +780,15 @@ impl RedbStore {
                         collection_type,
                     } => {
                         check_name(name)?;
-                        collections
-                            .insert(*name, collection_type_to_u8(*collection_type))
-                            .map_err(store_err)?;
+                        let row = collection_type_to_u8(*collection_type);
+                        let current = collections
+                            .get(*name)
+                            .map_err(store_err)?
+                            .map(|stored| stored.value());
+                        if current != Some(row) {
+                            collections.insert(*name, row).map_err(store_err)?;
+                            committed.catalog_rows += 1;
+                        }
                     }
                     StoreOp::DropCollection { name } => {
                         collections.remove(*name).map_err(store_err)?;
@@ -586,6 +867,29 @@ impl RedbStore {
             }
         }
         txn.commit().map_err(store_err)?;
+        #[cfg(test)]
+        if !deferred {
+            self.durable_commits
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        #[cfg(not(test))]
+        let _ = deferred;
+        Ok(committed)
+    }
+}
+
+impl cognigraph_core::durability::DurableSync for RedbStore {
+    /// An empty durable commit, which makes every earlier non-durable commit
+    /// of this database durable with it.
+    fn make_durable(&self) -> Result<()> {
+        self.db
+            .begin_write()
+            .map_err(store_err)?
+            .commit()
+            .map_err(store_err)?;
+        #[cfg(test)]
+        self.durable_commits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }
@@ -597,3 +901,7 @@ mod identity_tests;
 #[cfg(test)]
 #[path = "storage_depth_tests.rs"]
 mod depth_tests;
+
+#[cfg(test)]
+#[path = "storage_revision_tests.rs"]
+mod revision_tests;

@@ -5,7 +5,6 @@
 //! so a site's materialization is valid for every (re-)execution of the
 //! plan around it, correlated subqueries included.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
@@ -22,6 +21,7 @@ use super::eval::{EvalCtx, eval_expr};
 use super::run::{Materialized, RunCx, SiteRows, TraversalHit};
 use super::{BindVars, Env, ExecutionError, InMemoryDataset};
 use crate::ast::LimitClause;
+use cognigraph_core::scoring::{check_query_vector_range, embedding_in_range, score_descending};
 
 // ---------------------------------------------------------------------------
 // Pushdown analysis (shared by materialization and EXPLAIN)
@@ -199,7 +199,7 @@ fn in_value(expr: &Expr) -> Option<PushValue> {
 fn push_value(expr: &Expr) -> Option<PushValue> {
     match expr {
         Expr::String(v) => Some(PushValue::Literal(Value::String(v.clone()))),
-        Expr::Number(v) => Some(PushValue::Literal(json!(v))),
+        Expr::Number(v) => Some(PushValue::Literal(Value::Number(v.clone()))),
         Expr::Bool(v) => Some(PushValue::Literal(Value::Bool(*v))),
         Expr::Null => Some(PushValue::Literal(Value::Null)),
         Expr::BindVar(name) => Some(PushValue::Bind(name.clone())),
@@ -245,7 +245,7 @@ pub(super) fn vector_threshold(plan: &LogicalPlan, var: &str) -> Option<PushValu
     None
 }
 
-fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
+pub(super) fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
     if let Expr::Binary {
         left,
         op: crate::ast::BinaryOp::And,
@@ -465,6 +465,11 @@ async fn materialize_backend_plan(
                             .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
                             .transpose()?
                             .map(super::limit::ResolvedLimit::fetch_len);
+                        // Never fetch more than the source-row cap can admit.
+                        let fetch_limit = match (fetch_limit, cx.fetch_allowance()) {
+                            (Some(limit), Some(allowed)) => Some(limit.min(allowed)),
+                            (limit, allowed) => limit.or(allowed),
+                        };
                         let fetch_started = std::time::Instant::now();
                         let rows = if pushdown.predicates.is_empty() {
                             match &pushdown.fields {
@@ -497,18 +502,14 @@ async fn materialize_backend_plan(
                             rows.len(),
                             fetch_started.elapsed().as_secs_f64() * 1000.0,
                         );
-                        sites.insert(this_site, SiteRows::Docs(rows));
+                        keep_site(cx, sites, this_site, SiteRows::Docs(rows))?;
                     }
                     PlanSource::VectorSearch { collection, vector } => {
                         let fetch_started = std::time::Instant::now();
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
-                        let search_limit = plan
-                            .limit
-                            .as_ref()
-                            .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
-                            .transpose()?
-                            .map_or(100, super::limit::ResolvedLimit::fetch_len);
+                        let search_limit =
+                            super::vector_top_k::top_k(plan, index, var, cx.bind_vars)?;
                         let threshold = match vector_threshold(plan, var) {
                             Some(value) => resolve_push_number(&value, cx.bind_vars)?,
                             None => None,
@@ -538,7 +539,7 @@ async fn materialize_backend_plan(
                                 env_with(var, document)
                             })
                             .collect();
-                        sites.insert(this_site, SiteRows::Envs(envs));
+                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }
                     PlanSource::Traversal {
                         edge_var,
@@ -579,12 +580,7 @@ async fn materialize_backend_plan(
                             );
                             continue;
                         }
-                        let start_vertex = eval_expr(start, &Env::new(), &cx.eval())?
-                            .as_str()
-                            .map(str::to_string)
-                            .ok_or_else(|| {
-                                ExecutionError::IdentifierNotFound("traversal start".into())
-                            })?;
+                        let start_vertex = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
                         let paths = backend
                             .traverse(&start_vertex, &opts)
                             .await
@@ -598,17 +594,25 @@ async fn materialize_backend_plan(
                         let envs = paths
                             .into_iter()
                             .map(|path| {
-                                let vertex = path.vertices.last().cloned().unwrap_or(Value::Null);
-                                let edge = path.edges.last().cloned().unwrap_or(Value::Null);
+                                let vertex = path
+                                    .vertices
+                                    .last()
+                                    .map(|vertex| (**vertex).clone())
+                                    .unwrap_or(Value::Null);
+                                let edge = path
+                                    .edges
+                                    .last()
+                                    .map(|edge| (**edge).clone())
+                                    .unwrap_or(Value::Null);
                                 let path_value = serde_json::to_value(path).unwrap_or(Value::Null);
                                 HashMap::from([
-                                    (var.clone(), vertex),
-                                    (edge_var.clone(), edge),
-                                    (path_var.clone(), path_value),
+                                    (var.clone(), vertex.into()),
+                                    (edge_var.clone(), edge.into()),
+                                    (path_var.clone(), path_value.into()),
                                 ])
                             })
                             .collect();
-                        sites.insert(this_site, SiteRows::Envs(envs));
+                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }
                     // Runtime-only sources: nothing to materialize.
                     PlanSource::VarRef(_) | PlanSource::Expression(_) => {}
@@ -645,7 +649,7 @@ fn materialize_memory_plan(
     sites: &mut Materialized,
     site: &mut usize,
 ) -> Result<(), ExecutionError> {
-    for op in &plan.body {
+    for (index, op) in plan.body.iter().enumerate() {
         match op {
             PlanOp::For { var, source } => {
                 let this_site = *site;
@@ -653,8 +657,14 @@ fn materialize_memory_plan(
                 match source {
                     PlanSource::CollectionScan { collection } => {
                         let fetch_started = std::time::Instant::now();
-                        let rows: Vec<Value> = dataset.collection(collection)?.to_vec();
-                        cx.charge(rows.len())?;
+                        let all = dataset.collection(collection)?;
+                        // Never copy more than the source-row cap can admit,
+                        // and count the copy before making it.
+                        let source =
+                            &all[..all.len().min(cx.fetch_allowance().unwrap_or(usize::MAX))];
+                        cx.charge(source.len())?;
+                        cx.memory.retain(super::run::docs_weight(source))?;
+                        let rows: Vec<Value> = source.to_vec();
                         cx.record_site(
                             this_site,
                             rows.len(),
@@ -665,12 +675,16 @@ fn materialize_memory_plan(
                     PlanSource::VectorSearch { collection, vector } => {
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
+                        check_query_vector_range(&query_vector).map_err(backend_execution_error)?;
                         let mut scored = dataset
                             .collection(collection)?
                             .iter()
                             .cloned()
                             .filter_map(|row| {
-                                let embedding = row.get("embedding").and_then(vector_from_value)?;
+                                let embedding = row
+                                    .get("embedding")
+                                    .and_then(vector_from_value)
+                                    .filter(|embedding| embedding_in_range(embedding))?;
                                 let score = cosine_similarity(&query_vector, &embedding)?;
                                 let mut scored_row = row;
                                 if let Value::Object(obj) = &mut scored_row {
@@ -679,13 +693,21 @@ fn materialize_memory_plan(
                                 Some((score, env_with(var, scored_row)))
                             })
                             .collect::<Vec<_>>();
-                        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+                        scored.sort_by(|a, b| score_descending(a.0, b.0));
+                        scored.truncate(super::vector_top_k::top_k(
+                            plan,
+                            index,
+                            var,
+                            cx.bind_vars,
+                        )?);
                         cx.charge(scored.len())?;
                         cx.record_site(this_site, scored.len(), 0.0);
-                        sites.insert(
+                        keep_site(
+                            cx,
+                            sites,
                             this_site,
                             SiteRows::Envs(scored.into_iter().map(|(_, env)| env).collect()),
-                        );
+                        )?;
                     }
                     PlanSource::Traversal {
                         edge_var,
@@ -730,7 +752,7 @@ fn materialize_memory_plan(
                         )?;
                         cx.charge(envs.len())?;
                         cx.record_site(this_site, envs.len(), 0.0);
-                        sites.insert(this_site, SiteRows::Envs(envs));
+                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
                     }
                     PlanSource::VarRef(_) | PlanSource::Expression(_) => {}
                 }
@@ -754,47 +776,28 @@ pub(super) fn is_synthetic_var(name: &str) -> bool {
     name.starts_with('$')
 }
 
-/// Does this traversal start expression read the enclosing row?
-///
-/// An expression that names no variable — a literal or a bind variable — has
-/// the same value for every row, so it is materialized once before the run, as
-/// it always was. Anything that reaches for an identifier is correlated and can
-/// only be resolved per row. Erring toward "correlated" is the safe direction:
-/// it costs a per-row resolution, while erring the other way would evaluate the
-/// start against an environment that does not have the variable.
+/// Does this traversal start expression read the enclosing row? See
+/// [`crate::validation::reads_variable`].
 pub(super) fn is_correlated_start(start: &Expr) -> bool {
-    fn walk(expr: &Expr, found: &mut bool) {
-        if *found {
-            return;
-        }
-        match expr {
-            Expr::Identifier(_) => *found = true,
-            Expr::Unary { expr, .. } => walk(expr, found),
-            Expr::Binary { left, right, .. } => {
-                walk(left, found);
-                walk(right, found);
+    crate::validation::reads_variable(start)
+}
+
+/// An uncorrelated start, evaluated once, as the id it must be.
+pub(super) fn start_id(value: Value) -> Result<String, ExecutionError> {
+    match value {
+        Value::String(id) => Ok(id),
+        other => Err(ExecutionError::TraversalStartNotId(
+            match other {
+                Value::Number(_) => "a number",
+                Value::Bool(_) => "a boolean",
+                Value::Null => "null",
+                Value::Array(_) => "an array",
+                Value::Object(_) => "an object",
+                Value::String(_) => unreachable!("matched above"),
             }
-            Expr::FunctionCall { args, .. } => args.iter().for_each(|a| walk(a, found)),
-            Expr::Field { base, .. } => walk(base, found),
-            Expr::Array(items) => items.iter().for_each(|i| walk(i, found)),
-            Expr::Object(fields) => fields.iter().for_each(|f| walk(&f.value, found)),
-            Expr::Conditional {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                walk(condition, found);
-                walk(then_branch, found);
-                walk(else_branch, found);
-            }
-            // A subquery cannot appear here (grammar restricts it to LET
-            // values), and the remaining variants are literals.
-            _ => {}
-        }
+            .to_string(),
+        )),
     }
-    let mut found = false;
-    walk(start, &mut found);
-    found
 }
 
 struct TraversalPlanRef<'a> {
@@ -813,10 +816,11 @@ fn traversal_rows(
     dataset: &InMemoryDataset,
     bind_vars: &BindVars,
 ) -> Result<Vec<Env>, ExecutionError> {
-    let start_id = eval_expr(plan.start, &Env::new(), &EvalCtx::new(bind_vars))?
-        .as_str()
-        .map(str::to_string)
-        .ok_or(ExecutionError::IdentifierNotFound("traversal start".into()))?;
+    let start_id = start_id(eval_expr(
+        plan.start,
+        &Env::new(),
+        &EvalCtx::new(bind_vars),
+    )?)?;
     let hits = traversal_hits(
         dataset,
         &start_id,
@@ -829,9 +833,9 @@ fn traversal_rows(
         .into_iter()
         .map(|hit| {
             let mut env = Env::new();
-            env.insert(plan.vertex_var.to_string(), hit.vertex);
-            env.insert(plan.edge_var.to_string(), hit.edge);
-            env.insert(plan.path_var.to_string(), hit.path);
+            env.insert(plan.vertex_var.to_string(), hit.vertex.into());
+            env.insert(plan.edge_var.to_string(), hit.edge.into());
+            env.insert(plan.path_var.to_string(), hit.path.into());
             env
         })
         .collect())
@@ -968,7 +972,7 @@ fn vertex_value(dataset: &InMemoryDataset, id: &str) -> Value {
 }
 
 fn env_with(var: &str, value: Value) -> Env {
-    HashMap::from([(var.to_string(), value)])
+    HashMap::from([(var.to_string(), value.into())])
 }
 
 fn value_to_vector(value: &Value) -> Result<Vec<f64>, ExecutionError> {
@@ -994,4 +998,16 @@ fn cosine_similarity(left: &[f64], right: &[f64]) -> Option<f64> {
         return None;
     }
     Some(dot / (left_norm * right_norm))
+}
+
+/// Store a materialized source, counting it against the memory budget.
+fn keep_site(
+    cx: &RunCx<'_>,
+    sites: &mut Materialized,
+    site: usize,
+    rows: SiteRows,
+) -> Result<(), ExecutionError> {
+    cx.retain_site(&rows)?;
+    sites.insert(site, rows);
+    Ok(())
 }

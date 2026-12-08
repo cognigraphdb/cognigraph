@@ -10,16 +10,16 @@ impl PromotionManager {
         target: &PromotionTarget,
         policy: &ResolvedPromotionPolicy,
         binding: &PolicyGovernanceBinding,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<Option<AuthorityGeneration>, CogniGraphError> {
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.validate_policy_binding_locked(
             tenant,
             incarnation,
             target,
             policy,
             binding,
-            now_millis(),
+            self.accepted_now(),
         )
         .await
     }
@@ -32,7 +32,31 @@ impl PromotionManager {
         policy: &ResolvedPromotionPolicy,
         binding: &PolicyGovernanceBinding,
         at_ms: u64,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<Option<AuthorityGeneration>, CogniGraphError> {
+        self.validate_policy_binding_for(
+            tenant,
+            incarnation,
+            target,
+            policy,
+            binding,
+            KeyUse::ActiveAt(at_ms),
+        )
+        .await
+    }
+
+    /// The binding matches its signed revision and approval, whose author
+    /// and approver keys are usable as `key_use` asks. Returns the oldest
+    /// authority generation the revision accepts, when it pins one; the
+    /// approval signs the revision digest, so it pins that floor too.
+    pub(crate) async fn validate_policy_binding_for(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        target: &PromotionTarget,
+        policy: &ResolvedPromotionPolicy,
+        binding: &PolicyGovernanceBinding,
+        key_use: KeyUse,
+    ) -> Result<Option<AuthorityGeneration>, CogniGraphError> {
         binding.validate()?;
         let root = self.root_key()?;
         if binding.root_key_id != root.key_id {
@@ -62,23 +86,35 @@ impl PromotionManager {
                 "promotion context governance binding does not match signed authority",
             ));
         }
-        self.get_active_key_locked(
+        let (crate::governance::KeyUse::ActiveAt(at_ms)
+        | crate::governance::KeyUse::AcceptedAt(at_ms)) = key_use;
+        crate::promotions::require_clock_at_least(
+            "signed policy revision",
+            revision.created_at_ms,
+            at_ms,
+        )?;
+        crate::promotions::require_clock_at_least(
+            "policy approval",
+            approval.approved_at_ms,
+            at_ms,
+        )?;
+        self.require_key_locked(
             tenant,
             incarnation,
             &binding.author_registration_id,
             KeyPurpose::PolicyAuthor,
-            at_ms,
+            key_use,
         )
         .await?;
-        self.get_active_key_locked(
+        self.require_key_locked(
             tenant,
             incarnation,
             &binding.approver_registration_id,
             KeyPurpose::PolicyApprover,
-            at_ms,
+            key_use,
         )
         .await?;
-        Ok(())
+        Ok(revision.minimum_authority_generation)
     }
 
     pub async fn policy_binding(
@@ -88,7 +124,7 @@ impl PromotionManager {
         approval_id: &str,
     ) -> Result<PolicyGovernanceBinding, CogniGraphError> {
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         let approval = self
             .get_approval_locked(tenant, incarnation, approval_id)
             .await?;
@@ -118,7 +154,7 @@ impl PromotionManager {
             &target,
             &resolved_policy,
             &binding,
-            now_millis(),
+            self.accepted_now(),
         )
         .await?;
         Ok(binding)

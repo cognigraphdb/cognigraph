@@ -1,6 +1,7 @@
-import { Form, Input, Modal } from "antd";
+import { Alert, Form, Input, Modal } from "antd";
 import { useState } from "react";
-import type { CogniGraphApi } from "../api/client.ts";
+import { ApiError, type CogniGraphApi } from "../api/client.ts";
+import { adoptionRefusal, tenantNameProblem } from "../lib/tenants.ts";
 import type { UserAccount } from "../lib/users.ts";
 import { ErrorAlert } from "./ErrorAlert.tsx";
 
@@ -16,17 +17,24 @@ export function CreateTenantDialog({
   const [form] = Form.useForm<{ name: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [adoption, setAdoption] = useState<string>();
   async function submit({ name }: { name: string }) {
     if (busy) return;
     setBusy(true);
     setError("");
+    setAdoption(undefined);
     try {
       const result = await api.post<{ name: string }>("/tenants", { name: name.trim() });
       if (result?.name !== name.trim())
         throw new Error("Tenant creation was not confirmed. Refresh the list before retrying.");
       onCreated(result.name);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Tenant creation failed");
+      const hint =
+        reason instanceof ApiError
+          ? adoptionRefusal(reason.status, reason.message, name.trim())
+          : undefined;
+      if (hint) setAdoption(hint);
+      else setError(reason instanceof Error ? reason.message : "Tenant creation failed");
     } finally {
       setBusy(false);
     }
@@ -60,12 +68,28 @@ export function CreateTenantDialog({
         <Form.Item
           label="Tenant name"
           name="name"
-          rules={[{ required: true, whitespace: true, message: "Name the tenant." }]}
+          extra="1-63 lowercase letters a-z, digits and hyphens, not starting with a hyphen."
+          rules={[
+            {
+              validator: (_, value: string | undefined) => {
+                const problem = tenantNameProblem(value ?? "");
+                return problem ? Promise.reject(new Error(problem)) : Promise.resolve();
+              },
+            },
+          ]}
         >
           <Input autoFocus placeholder="acme" />
         </Form.Item>
       </Form>
       {error ? <ErrorAlert title={error} /> : null}
+      {adoption ? (
+        <Alert
+          description={adoption}
+          showIcon
+          title="Store files for this tenant already exist"
+          type="warning"
+        />
+      ) : null}
     </Modal>
   );
 }

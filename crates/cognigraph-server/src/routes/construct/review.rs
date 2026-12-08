@@ -1,6 +1,7 @@
 //! Review.
 
 use super::*;
+use crate::routes::{neuron_transitions, stored_reads};
 
 /// POST /api/construct/review — judge the space's proposed neurons and apply
 /// the authored review policy: Lane A auto-accepts (whitelisted kinds,
@@ -103,38 +104,26 @@ pub(super) async fn review(
         op: PredicateOp::Eq,
         value: json!(req.space_type),
     };
-    let chunks: Vec<Chunk> = state
-        .backend
-        .list_documents_filtered("chunks", &[space_predicate("space_id")], None, None, None)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|doc| {
-            Some(Chunk {
-                id: doc.get("_key")?.as_str()?.to_string(),
-                title: String::new(),
-                text: doc.get("text")?.as_str()?.to_string(),
-            })
-        })
-        .collect();
-    let mut proposed: Vec<Value> = state
-        .backend
-        .list_documents_filtered(
-            NEURONS,
-            &[
-                space_predicate("space_type"),
-                FieldPredicate {
-                    path: vec!["status".into()],
-                    op: PredicateOp::Eq,
-                    value: json!("proposed"),
-                },
-            ],
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap_or_default();
+    // A failed or partial read is refused: judging against a missing
+    // corpus would mark every proposal unsupported.
+    let chunks = stored_reads::space_chunks(&*state.backend, &req.space_type).await?;
+    // Folded once for every judgement in this request.
+    let corpus = cognigraph_construct::FoldedCorpus::new(&chunks);
+    let mut proposed = stored_reads::list_or_empty(
+        &*state.backend,
+        NEURONS,
+        &[
+            space_predicate("space_type"),
+            FieldPredicate {
+                path: vec!["status".into()],
+                op: PredicateOp::Eq,
+                value: json!("proposed"),
+            },
+        ],
+        None,
+        None,
+    )
+    .await?;
     // A judged-and-queued proposal is awaiting a human (its verdict is
     // the triage); re-judging it would stall a limited drain on the
     // same queue head. `rejudge: true` overrides after a policy change.
@@ -156,6 +145,15 @@ pub(super) async fn review(
     if let Some(limit) = req.limit {
         proposed.truncate(limit);
     }
+    // Every proposal of the batch must parse before any is judged: a
+    // skipped one would vanish from the outcome without a word.
+    let proposed: Vec<(String, Neuron, Value)> = proposed
+        .into_iter()
+        .map(|doc| {
+            let (key, neuron) = stored_reads::keyed_neuron(doc.clone())?;
+            Ok::<_, AppError>((key, neuron, doc))
+        })
+        .collect::<Result<_, _>>()?;
     let started = std::time::Instant::now();
     let mut judge_calls = 0usize;
 
@@ -191,17 +189,15 @@ pub(super) async fn review(
     let mut auto_accepted: Vec<Value> = Vec::new();
     let mut queued: Vec<Value> = Vec::new();
 
-    for doc in proposed {
-        let Some(key) = doc.get("_key").and_then(Value::as_str).map(str::to_string) else {
-            continue;
-        };
-        let Ok(neuron) = serde_json::from_value::<Neuron>(doc.clone()) else {
-            continue;
-        };
+    for (key, neuron, doc) in proposed {
         judge_calls += 1;
-        let verdict = judge_neuron(&*judge, &neuron, &chunks)
+        let verdict = judge_neuron_in(&*judge, &neuron, &corpus)
             .await
-            .map_err(|e| AppError(CogniGraphError::BackendError(format!("judge: {e}"))))?;
+            .map_err(|e| {
+                AppError(crate::provider_failure::completion_step_failure(
+                    "judge", &e,
+                ))
+            })?;
 
         // The verdict is always recorded on the neuron — triage for the
         // human queue, provenance for auto-accepts.
@@ -238,10 +234,13 @@ pub(super) async fn review(
                 if plus_candidate {
                     let (partner, agreement) = (partner.as_ref().unwrap(), agreement.unwrap());
                     judge_calls += 1;
-                    let second = judge_neuron(&**partner, &neuron, &chunks)
+                    let second = judge_neuron_in(&**partner, &neuron, &corpus)
                         .await
                         .map_err(|e| {
-                            AppError(CogniGraphError::BackendError(format!("partner judge: {e}")))
+                            AppError(crate::provider_failure::completion_step_failure(
+                                "partner judge",
+                                &e,
+                            ))
                         })?;
                     merge["partner_verdict"] = json!(second.verdict);
                     merge["partner_confidence"] = json!(second.confidence);
@@ -326,11 +325,26 @@ pub(super) async fn review(
                 } else {
                     json!(judged_by)
                 };
-                merge["reviewed_at"] = json!(now_secs());
+                let reviewed_at = now_secs();
+                merge["reviewed_at"] = json!(reviewed_at);
                 let mut note = verdict.reasoning.clone();
                 let boundary = note.floor_char_boundary(300.min(note.len()));
                 note.truncate(boundary);
                 merge["review_note"] = json!(note);
+                // The automatic lane is a proposed → accepted transition like a
+                // reviewer's, so it appends to the same history.
+                let by = merge["reviewed_by"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                merge[neuron_transitions::HISTORY] = neuron_transitions::appended(
+                    &doc,
+                    &by,
+                    NeuronStatus::Proposed,
+                    NeuronStatus::Accepted,
+                    Some(&note),
+                    reviewed_at,
+                )?;
                 if sampled(&key, policy.sampling_rate) {
                     merge["audit_sample"] = json!(true);
                 }

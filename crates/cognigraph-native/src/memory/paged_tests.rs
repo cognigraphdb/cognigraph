@@ -10,18 +10,28 @@ use serde_json::{Value, json};
 
 use super::{NativeBackend, StorageMode, VectorMode, paged::DocCache};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PausePoint {
     ReadFill,
     WritePublication,
     DeletePublication,
     SidecarPublication,
+    QuantizedBuild,
+    AdjacencyBuild,
+    TextBuild,
+    /// In a paged text search, after it reads the collection's revision
+    /// and before it looks up the index.
+    TextRevision,
+    /// Before the storage commit, without the state lock.
+    Commit,
+    /// After the storage commit, before the change is published.
+    Committed,
 }
 
 pub(super) struct Pause {
-    point: PausePoint,
-    arrived: mpsc::Sender<()>,
-    resume: mpsc::Receiver<()>,
+    pub(super) point: PausePoint,
+    pub(super) arrived: mpsc::Sender<()>,
+    pub(super) resume: mpsc::Receiver<()>,
 }
 
 impl NativeBackend {
@@ -44,16 +54,16 @@ impl NativeBackend {
     }
 }
 
-struct Database(PathBuf);
+pub(super) struct Database(PathBuf);
 
 impl Database {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cg-paged-race-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
 
-    fn open(&self) -> NativeBackend {
+    pub(super) fn open(&self) -> NativeBackend {
         NativeBackend::open_with_modes(
             self.0.join("data.redb"),
             VectorMode::Sidecar,
@@ -149,7 +159,7 @@ fn assert_current(backend: &NativeBackend, expected: Option<u64>) {
     );
     assert_eq!(
         backend.get_document_impl("docs", "a").unwrap(),
-        truth.map(|doc| backend.strip_embedding_if_sidecar(doc)),
+        truth.map(|doc| backend.without_vector(doc)),
         "cached document differs from committed redb truth"
     );
     if expected.is_some() {

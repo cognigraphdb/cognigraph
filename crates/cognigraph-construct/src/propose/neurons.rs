@@ -1,6 +1,7 @@
 //! Neuron proposal for one missed fact: candidate evidence, the LLM call, validation.
 
 use super::*;
+use crate::grounding::contains_word_bounded;
 
 fn neuron_schema() -> serde_json::Value {
     json!({
@@ -22,13 +23,13 @@ fn neuron_schema() -> serde_json::Value {
 }
 
 /// Candidate evidence: chunks mentioning the fact's endpoints (by name or
-/// alias). Chunks mentioning BOTH endpoints rank first — a chunk that names
+/// alias, as whole words). Chunks mentioning BOTH endpoints rank first — a chunk that names
 /// only the popular endpoint rarely asserts the relation, and feeding the
 /// model those makes it decline facts the document does support.
 pub(super) fn candidate_chunks<'a>(
     fact: &Fact,
     space: &SpaceType,
-    chunks: &'a [Chunk],
+    corpus: &FoldedCorpus<'a>,
 ) -> Vec<&'a Chunk> {
     let surfaces_of = |name: &str| -> Vec<String> {
         space
@@ -41,12 +42,15 @@ pub(super) fn candidate_chunks<'a>(
     };
     let source_surfaces = surfaces_of(&fact.source);
     let target_surfaces = surfaces_of(&fact.target);
-    let mut scored: Vec<(usize, &Chunk)> = chunks
+    let mut scored: Vec<(usize, &Chunk)> = corpus
         .iter()
-        .filter_map(|chunk| {
-            let text = chunk.text.to_lowercase();
-            let hits_source = source_surfaces.iter().any(|s| text.contains(s));
-            let hits_target = target_surfaces.iter().any(|s| text.contains(s));
+        .filter_map(|(chunk, text)| {
+            let hits_source = source_surfaces
+                .iter()
+                .any(|s| contains_word_bounded(text, s));
+            let hits_target = target_surfaces
+                .iter()
+                .any(|s| contains_word_bounded(text, s));
             match (hits_source, hits_target) {
                 (true, true) => Some((0, chunk)),
                 (true, false) | (false, true) => Some((1, chunk)),
@@ -66,7 +70,7 @@ pub(super) async fn propose_one(
     fact: &Fact,
     index: usize,
     evidence: Vec<&Chunk>,
-    corpus: &[Chunk],
+    corpus: &FoldedCorpus<'_>,
     existing: &[Neuron],
 ) -> std::result::Result<Neuron, String> {
     if evidence.is_empty() {
@@ -102,7 +106,8 @@ pub(super) async fn propose_one(
         {
             Ok(value) => value,
             Err(e) => {
-                last_error = format!("completion error: {e}");
+                cognigraph_embeddings::report("completion", "neuron proposal", &e);
+                last_error = "completion error: the completion provider failed; the server log has the details".into();
                 continue;
             }
         };
@@ -120,8 +125,11 @@ pub(super) async fn propose_one(
                 continue;
             }
         };
-        // Normalize and force the governance invariants.
+        // Normalize and force the governance invariants: this path proposes
+        // relation hints only, and a proposal is never reviewed.
+        neuron.kind = crate::types::NeuronKind::RelationHint;
         neuron.status = NeuronStatus::Proposed;
+        clear_foreign_fields(&mut neuron);
         neuron.source = fact.source.clone();
         neuron.relation = fact.relation.clone();
         neuron.target = fact.target.clone();
@@ -141,14 +149,18 @@ pub(super) async fn propose_one(
         // Symbolic self-check: a trigger that never occurs verbatim in the
         // document can never ground. Paraphrased triggers are a retry case.
         let before = neuron.triggers.len();
-        neuron.triggers.retain(|t| {
-            let t = t.to_lowercase();
-            corpus.iter().any(|c| c.text.to_lowercase().contains(&t))
-        });
+        neuron
+            .triggers
+            .retain(|t| corpus.contains_folded(&t.to_lowercase()));
         if neuron.triggers.is_empty() {
             last_error = format!(
                 "all {before} triggers were paraphrased (none occur verbatim in the document)"
             );
+            continue;
+        }
+        // Evidence is shown to the reviewer as a quote, so it must be one.
+        if let Err(e) = keep_verbatim_evidence(&mut neuron, |q| corpus.contains_folded(q)) {
+            last_error = e;
             continue;
         }
         // Per-neuron validation: one bad proposal must not sink the batch.
@@ -166,6 +178,40 @@ pub(super) async fn propose_one(
         return Ok(neuron);
     }
     Err(last_error)
+}
+
+/// Clear what a proposal path never asks the model for: the review stamp
+/// and the fields of the alias and rank-hint kinds.
+pub(super) fn clear_foreign_fields(neuron: &mut Neuron) {
+    neuron.reviewed_by = None;
+    neuron.entity.clear();
+    neuron.aliases.clear();
+    neuron.boost = 0.0;
+}
+
+/// Keep the evidence quotes `occurs` finds (given lowercased, surrounding
+/// punctuation and whitespace trimmed). A proposal
+/// that quoted something and kept nothing is refused; one that quoted
+/// nothing keeps an empty list.
+pub(super) fn keep_verbatim_evidence(
+    neuron: &mut Neuron,
+    occurs: impl Fn(&str) -> bool,
+) -> std::result::Result<(), String> {
+    let before = neuron.evidence.len();
+    neuron.evidence.retain(|quote| {
+        // Quotation marks and the closing full stop a model adds around a
+        // quote are not part of it; every word inside still has to match.
+        let quote = quote
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        !quote.is_empty() && occurs(&quote)
+    });
+    if before > 0 && neuron.evidence.is_empty() {
+        return Err(format!(
+            "all {before} evidence quotes were paraphrased (none occur verbatim in the document)"
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn kebab(raw: &str) -> String {

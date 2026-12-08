@@ -13,9 +13,12 @@ import type {
   CreatedDocument,
   DatabaseHealth,
   DeletedDocument,
+  DocumentPage,
   IndexDefinition,
   IndexDescription,
+  IterateOptions,
   ListOptions,
+  LoginOptions,
   LoginResult,
   StoredDocument,
 } from "./types.js";
@@ -47,7 +50,20 @@ interface Received {
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-const segment = encodeURIComponent;
+/**
+ * One path segment, percent-encoded. A key of `.` or `..`, or an empty one,
+ * is refused: the URL rules every HTTP client follows drop or merge such a
+ * segment, whatever its encoding, so the request would reach another
+ * resource.
+ */
+function segment(value: string): string {
+  if (value === "" || value === "." || value === "..") {
+    throw new RangeError(
+      `${JSON.stringify(value)} cannot be sent as a path segment: URLs drop or merge it, so the request would reach another resource`,
+    );
+  }
+  return encodeURIComponent(value);
+}
 
 /**
  * A CogniGraph HTTP client for Bun and Node (20.3+). Stateless: a token is
@@ -79,8 +95,11 @@ export class CogniGraph {
   }
 
   /** Exchange credentials for a short-lived JWT. The client itself is unchanged. */
-  async login(username: string, password: string, options?: CallOptions): Promise<LoginResult> {
-    const body = (await this.call("POST", "/api/auth/login", { username, password }, options)) as {
+  async login(username: string, password: string, options?: LoginOptions): Promise<LoginResult> {
+    const { tenant, ...call } = options ?? {};
+    const credentials =
+      tenant === undefined ? { username, password } : { username, password, tenant };
+    const body = (await this.call("POST", "/api/auth/login", credentials, call)) as {
       token: string;
       expires_in: number;
     };
@@ -121,11 +140,12 @@ export class CogniGraph {
       });
       return reply.status === 404 ? null : (reply.body as StoredDocument<T>);
     },
+    /** One page; the server sends 100 documents when `limit` is omitted. */
     list: async <T extends object = Record<string, unknown>>(
       collection: string,
       page: ListOptions = {},
       options?: CallOptions,
-    ): Promise<StoredDocument<T>[]> => {
+    ): Promise<DocumentPage<T>> => {
       const query = new URLSearchParams({ collection });
       if (page.limit !== undefined) query.set("limit", String(page.limit));
       if (page.offset !== undefined) query.set("offset", String(page.offset));
@@ -133,7 +153,32 @@ export class CogniGraph {
         ...options,
         idempotent: true,
       });
-      return results<StoredDocument<T>>(body);
+      const rows = results<StoredDocument<T>>(body);
+      const next = (body as { next_offset?: unknown }).next_offset;
+      if (next !== null && !Number.isSafeInteger(next)) {
+        throw new ProtocolError("list response has no `next_offset`", { status: 200, body });
+      }
+      return { results: rows, count: rows.length, nextOffset: next as number | null };
+    },
+    /** Every document from `offset` on, fetched one bounded page at a time. */
+    iterate: <T extends object = Record<string, unknown>>(
+      collection: string,
+      walk: IterateOptions = {},
+      options?: CallOptions,
+    ): AsyncGenerator<StoredDocument<T>> => {
+      const list = this.documents.list;
+      return (async function* () {
+        const limit = walk.pageSize ?? DEFAULT_PAGE_SIZE;
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
+          throw new RangeError(`pageSize must be an integer from 1 to ${MAX_PAGE_SIZE}`);
+        }
+        let offset: number | null = walk.offset ?? 0;
+        while (offset !== null) {
+          const page: DocumentPage<T> = await list<T>(collection, { limit, offset }, options);
+          yield* page.results;
+          offset = page.nextOffset;
+        }
+      })();
     },
     /** `doc` must not have a `collection` field; the API reserves that name. */
     create: async (collection: string, doc: Record<string, unknown>, options?: CallOptions) => {
@@ -215,7 +260,9 @@ export class CogniGraph {
     })) as Record<string, unknown>;
   }
 
-  /** `GET /health/database`: a 503 is reported as `ok: false`, not thrown. */
+  /** `GET /health/database`: a 503 is reported as `ok: false`, not thrown,
+   * with the parsed JSON body, the text of a body that is not JSON (a proxy
+   * page), or null when empty. */
   async databaseHealth(options?: CallOptions): Promise<DatabaseHealth> {
     const reply = await this.send("GET", "/health/database", undefined, {
       ...options,
@@ -264,6 +311,18 @@ export class CogniGraph {
     const headers: Record<string, string> = { accept: "application/json", ...this.options.headers };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (this.options.token) headers.authorization = `Bearer ${this.options.token}`;
+    // The timeout and the caller's signal cover the body as well as the
+    // headers, so a failure while reading it is mapped the same way.
+    const failed = (cause: unknown, phase: string): unknown => {
+      if (options.signal?.aborted) return options.signal.reason;
+      if (timeout.aborted) {
+        return new TimeoutError(`no ${phase} within ${timeoutMs} ms`, { status: 0, cause });
+      }
+      return new NetworkError(cause instanceof Error ? cause.message : String(cause), {
+        status: 0,
+        cause,
+      });
+    };
     let response: Response;
     try {
       response = await this.doFetch(`${this.base}/${path.replace(/^\/+/, "")}`, {
@@ -273,16 +332,14 @@ export class CogniGraph {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch (cause) {
-      if (options.signal?.aborted) throw options.signal.reason;
-      if (timeout.aborted) {
-        throw new TimeoutError(`no response within ${timeoutMs} ms`, { status: 0, cause });
-      }
-      throw new NetworkError(cause instanceof Error ? cause.message : String(cause), {
-        status: 0,
-        cause,
-      });
+      throw failed(cause, "response");
     }
-    const text = await response.text();
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (cause) {
+      throw failed(cause, "complete response body");
+    }
     let parsed: unknown;
     let valid = true;
     try {
@@ -290,7 +347,12 @@ export class CogniGraph {
     } catch {
       valid = false;
     }
-    if (response.ok || response.status === options.accept) {
+    if (response.status === options.accept && !response.ok) {
+      // An accepted failure status is the answer, whatever its body: a proxy
+      // in front of the server may send its own page or nothing.
+      return { status: response.status, body: valid ? parsed : text };
+    }
+    if (response.ok) {
       if (!valid) {
         throw new ProtocolError(`expected JSON from ${method} ${path}`, {
           status: response.status,
@@ -308,6 +370,10 @@ export class CogniGraph {
     );
   }
 }
+
+/** The server's default and largest `GET /api/documents` page. */
+const DEFAULT_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 1000;
 
 function noRetry(options?: CallOptions): Send {
   return { ...options, idempotent: false };

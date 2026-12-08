@@ -2,7 +2,11 @@
 
 use super::*;
 
-pub(super) fn materialization_options() -> MaterializationOptions {
+/// Limits for one materialization, grounding with the revision the
+/// reproduced derivation pinned.
+pub(super) fn materialization_options(
+    grounding: cognigraph_construct::GroundingRevision,
+) -> MaterializationOptions {
     MaterializationOptions {
         max_entity_count: MAX_M26_ENTITIES,
         max_chunk_count: MAX_M26_CHUNKS,
@@ -10,6 +14,7 @@ pub(super) fn materialization_options() -> MaterializationOptions {
         max_fact_occurrence_count: MAX_M26_FACT_OCCURRENCES,
         max_semantic_fact_count: MAX_M26_SEMANTIC_FACTS,
         yield_every_chunks: 16,
+        grounding,
     }
 }
 pub(super) fn require_native_atomic_backend(

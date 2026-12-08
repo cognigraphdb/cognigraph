@@ -13,22 +13,8 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
-
-[features]
-default = ["openai", "ollama", "cloudflare", "oauth"]
-openai = []
-ollama = []
-cloudflare = []
-oauth = []
-onnx = ["dep:ort", "dep:tokenizers"]
-
-[dependencies.ort]
-version = "2.0.0-rc.12"
-optional = true
-
-[dependencies.tokenizers]
-version = "0.23"
-optional = true
+tracing = { workspace = true }
+httpdate = "1"
 
 [dev-dependencies]
 tokio = { workspace = true }

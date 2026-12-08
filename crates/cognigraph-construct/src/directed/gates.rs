@@ -8,13 +8,18 @@ use super::*;
 /// haystack, so evidence spans point at the real text even when the model
 /// collapsed a line break into a space.
 pub(crate) fn find_loose(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    find_loose_from(haystack, needle, 0)
+}
+
+/// [`find_loose`] starting at byte `from`.
+fn find_loose_from(haystack: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
     let needle = needle.trim();
     if needle.is_empty() {
         return None;
     }
     let hay = haystack.as_bytes();
     let need = needle.as_bytes();
-    let mut start = 0usize;
+    let mut start = from;
     while start < hay.len() {
         // Candidate must begin on a non-space matching needle's first byte.
         if hay[start].is_ascii_whitespace()
@@ -57,6 +62,48 @@ pub(crate) fn find_loose(haystack: &str, needle: &str) -> Option<(usize, usize)>
     None
 }
 
+/// Every place `needle` occurs in `haystack` under [`find_loose`], in order.
+fn occurrences<'a>(
+    haystack: &'a str,
+    needle: &'a str,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let (start, end) = find_loose_from(haystack, needle, from)?;
+        from = start + 1;
+        Some((start, end))
+    })
+}
+
+/// A quote needs at least this many words to show a relation: anything
+/// shorter is verbatim by construction and shows nothing.
+pub(crate) const MIN_EVIDENCE_WORDS: usize = 3;
+
+/// A quote may reach at most into the sentence after the one it starts in;
+/// a longer one would turn the sentence gates into chunk co-occurrence.
+pub(crate) const MAX_EVIDENCE_SENTENCES: usize = 2;
+
+fn word_count(text: &str) -> usize {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .count()
+}
+
+/// How many sentences the span `start..end` of `text` touches.
+fn sentences_spanned(text: &str, start: usize, end: usize) -> usize {
+    let mut count = 1;
+    let (_, mut sentence_end) = sentence_bounds(text, start);
+    while end > sentence_end {
+        let (_, next) = sentence_bounds(text, sentence_end);
+        if next <= sentence_end {
+            break;
+        }
+        sentence_end = next;
+        count += 1;
+    }
+    count
+}
+
 /// Endpoint mentions use the quote matcher's ASCII case/whitespace tolerance,
 /// but neither adjacent character may be a Unicode word character (UTS #18:
 /// Alphabetic, Mark, Decimal_Number, Connector_Punctuation or Join_Control).
@@ -95,6 +142,18 @@ pub fn gate_directed_proposals(
     taxonomy: &[DirectedRelation],
     proposals: &[DirectedProposal],
     extracted_by: &str,
+) -> (Vec<(String, GroundedFact)>, Vec<EntityDef>, Vec<Refusal>) {
+    gate_directed_proposals_against(chunks, taxonomy, proposals, extracted_by, &BTreeMap::new())
+}
+
+/// [`gate_directed_proposals`] against the names already stored, by entity
+/// key: an endpoint whose key holds a different name is refused.
+pub(super) fn gate_directed_proposals_against(
+    chunks: &[Chunk],
+    taxonomy: &[DirectedRelation],
+    proposals: &[DirectedProposal],
+    extracted_by: &str,
+    stored: &BTreeMap<String, String>,
 ) -> (Vec<(String, GroundedFact)>, Vec<EntityDef>, Vec<Refusal>) {
     let chunks = canonical_chunks(chunks);
     let by_id: BTreeMap<&str, &Chunk> = chunks.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -157,47 +216,123 @@ pub fn gate_directed_proposals(
             ));
             continue;
         }
-        let Some((ev_start, ev_end)) = find_loose(&chunk.text, &p.evidence) else {
+        if entity_key(&p.source) == entity_key(&p.target) {
+            skips.push(if same_entity_name(&p.source, &p.target) {
+                refusal(
+                    DirectedGate::SelfLoop,
+                    format!("`{label}`: source and target are the same entity — dropped"),
+                )
+            } else {
+                refusal(
+                    DirectedGate::EntityKeyCollision,
+                    format!(
+                        "`{label}`: source and target are different names with one entity key \
+                         `{}` — dropped",
+                        entity_key(&p.source)
+                    ),
+                )
+            });
+            continue;
+        }
+        // One entity key holds one name (up to case and whitespace): the
+        // stored one, else the first nominated in this request.
+        let collision = [&p.source, &p.target].into_iter().find_map(|name| {
+            let key = entity_key(name);
+            let held = stored
+                .get(&key)
+                .map(String::as_str)
+                .or_else(|| entities.get(&key).map(|entity| entity.name.as_str()))?;
+            (!same_entity_name(name, held))
+                .then(|| (name.trim().to_string(), key, held.to_string()))
+        });
+        if let Some((name, key, held)) = collision {
             skips.push(refusal(
-                DirectedGate::EvidenceNotVerbatim,
+                DirectedGate::EntityKeyCollision,
                 format!(
-                    "`{label}`: evidence is not a verbatim quote of chunk `{}` — dropped",
-                    p.chunk_id
+                    "`{label}`: `{name}` shares entity key `{key}` with the different name \
+                     `{held}` — dropped"
                 ),
             ));
+            continue;
+        }
+        if word_count(&p.evidence) < MIN_EVIDENCE_WORDS {
+            skips.push(refusal(
+                DirectedGate::EvidenceTooShort,
+                format!("`{label}`: evidence has fewer than {MIN_EVIDENCE_WORDS} words — dropped"),
+            ));
+            continue;
+        }
+        // Every occurrence of the quote is judged in order and the first one
+        // that passes every gate is the evidence; when none passes, the
+        // refusal is the first occurrence's.
+        let judge = |ev_start: usize,
+                     ev_end: usize|
+         -> std::result::Result<(), (DirectedGate, String)> {
+            if sentences_spanned(&chunk.text, ev_start, ev_end) > MAX_EVIDENCE_SENTENCES {
+                return Err((
+                    DirectedGate::EvidenceTooLong,
+                    format!(
+                        "`{label}`: evidence spans more than {MAX_EVIDENCE_SENTENCES} sentences \
+                         — dropped"
+                    ),
+                ));
+            }
+            // The gate window: the sentence the quote starts in, extended to
+            // the end of the quote when it crosses a boundary.
+            let (s_start, s_end) = sentence_bounds(&chunk.text, ev_start);
+            let window = &chunk.text[s_start..s_end.max(ev_end)];
+            if find_endpoint(window, &p.source).is_none() {
+                return Err((
+                    DirectedGate::SourceNotInSentence,
+                    format!("`{label}`: source does not occur in the evidence sentence — dropped"),
+                ));
+            }
+            if find_endpoint(window, &p.target).is_none() {
+                return Err((
+                    DirectedGate::TargetNotInSentence,
+                    format!("`{label}`: target does not occur in the evidence sentence — dropped"),
+                ));
+            }
+            let affirmed = rule.require_in_sentence.iter().any(|phrase| {
+                !phrase.trim().is_empty() && affirms_phrase(window, &canonical_text(phrase))
+            });
+            if !affirmed {
+                return Err((
+                    DirectedGate::VocabularyNotAffirmed,
+                    format!(
+                        "`{label}`: no affirmed occurrence of the relation's vocabulary in the \
+                         evidence sentence — dropped"
+                    ),
+                ));
+            }
+            Ok(())
+        };
+        let mut first_refusal = None;
+        let mut accepted = None;
+        for (start, end) in occurrences(&chunk.text, &p.evidence) {
+            match judge(start, end) {
+                Ok(()) => {
+                    accepted = Some((start, end));
+                    break;
+                }
+                Err(refused) => {
+                    first_refusal.get_or_insert(refused);
+                }
+            }
+        }
+        let Some((ev_start, ev_end)) = accepted else {
+            let (gate, reason) = first_refusal.unwrap_or_else(|| {
+                (
+                    DirectedGate::EvidenceNotVerbatim,
+                    format!(
+                        "`{label}`: evidence is not a verbatim quote of chunk `{}` — dropped",
+                        p.chunk_id
+                    ),
+                )
+            });
+            skips.push(refusal(gate, reason));
             continue;
         };
-        // The gate window: the sentence the quote starts in, extended to the
-        // end of the quote when it crosses a boundary.
-        let (s_start, s_end) = sentence_bounds(&chunk.text, ev_start);
-        let window = &chunk.text[s_start..s_end.max(ev_end)];
-        if find_endpoint(window, &p.source).is_none() {
-            skips.push(refusal(
-                DirectedGate::SourceNotInSentence,
-                format!("`{label}`: source does not occur in the evidence sentence — dropped"),
-            ));
-            continue;
-        }
-        if find_endpoint(window, &p.target).is_none() {
-            skips.push(refusal(
-                DirectedGate::TargetNotInSentence,
-                format!("`{label}`: target does not occur in the evidence sentence — dropped"),
-            ));
-            continue;
-        }
-        let affirmed = rule.require_in_sentence.iter().any(|phrase| {
-            !phrase.trim().is_empty() && affirms_phrase(window, &canonical_text(phrase))
-        });
-        if !affirmed {
-            skips.push(refusal(
-                DirectedGate::VocabularyNotAffirmed,
-                format!(
-                    "`{label}`: no affirmed occurrence of the relation's vocabulary in the \
-                     evidence sentence — dropped"
-                ),
-            ));
-            continue;
-        }
         if !seen.insert((
             entity_key(&p.source),
             rule.relation.clone(),

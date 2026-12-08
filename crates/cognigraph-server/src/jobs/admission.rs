@@ -58,12 +58,7 @@ impl JobManager {
         let payload = CURRENT_TENANT
             .scope(
                 tenant.clone(),
-                prepare_payload(
-                    &state,
-                    kind,
-                    &input,
-                    self.batch_size.load(Ordering::Relaxed),
-                ),
+                prepare_payload(&state, kind, &input, self.batch_size_for(kind)),
             )
             .await?;
         let now = now_millis();
@@ -101,35 +96,37 @@ impl JobManager {
             _ => JOB_SCHEMA_VERSION,
         };
         let mut job = JobRecord {
-            id: id.clone(),
-            schema_version,
-            tenant: tenant.clone(),
-            tenant_incarnation,
-            kind,
-            status: JobStatus::Queued,
-            idempotency_key_hash: key_hash,
-            input_digest,
-            actor: actor.clone(),
-            attempt: 0,
-            recoveries: 0,
-            created_at_ms: now,
-            updated_at_ms: now,
-            started_at_ms: None,
-            finished_at_ms: None,
-            archived_at_ms: None,
-            progress: JobProgress {
-                phase: "queued".into(),
-                completed: 0,
-                total,
-                facts_grounded: 0,
-                side_views_written: 0,
+            header: JobHeader {
+                id: id.clone(),
+                schema_version,
+                tenant: tenant.clone(),
+                tenant_incarnation,
+                kind,
+                status: JobStatus::Queued,
+                idempotency_key_hash: key_hash,
+                input_digest,
+                actor: actor.clone(),
+                attempt: 0,
+                recoveries: 0,
+                created_at_ms: now,
+                updated_at_ms: now,
+                started_at_ms: None,
+                finished_at_ms: None,
+                archived_at_ms: None,
+                progress: JobProgress {
+                    phase: "queued".into(),
+                    completed: 0,
+                    total,
+                    facts_grounded: 0,
+                    side_views_written: 0,
+                },
+                result: None,
+                error: None,
+                events: Vec::new(),
+                retry_requests: Vec::new(),
             },
-            input,
-            result: None,
-            error: None,
-            events: Vec::new(),
-            retry_requests: Vec::new(),
-            payload,
+            body: Arc::new(JobBody { input, payload }),
+            body_stored: false,
         };
         job.push_event("submitted", actor, None, Some(JobStatus::Queued), None);
 
@@ -168,6 +165,12 @@ impl JobManager {
             &job.id,
             final_tenant_limit,
         )?;
+        // Marked before the record exists: a crash leaves a stale marker,
+        // never queued work that startup would not look for.
+        if let Err(error) = crate::tenancy::mark_pending_work(&state, &tenant).await {
+            self.release_active(&tenant, &job.tenant_incarnation, &job.id);
+            return Err(error);
+        }
         let created = match self.create_raw(&tenant, &job).await {
             Ok(()) => {
                 self.metrics.submitted.fetch_add(1, Ordering::Relaxed);

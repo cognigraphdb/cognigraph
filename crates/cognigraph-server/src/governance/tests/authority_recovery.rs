@@ -45,7 +45,7 @@ async fn recovery_and_snapshot_preflight_reject_tampered_root_authority() {
         .unwrap();
     restored
         .promotions
-        .import_snapshot(TENANT, INCARNATION, &valid_snapshot)
+        .import_snapshot(TENANT, INCARNATION, valid_snapshot.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -90,7 +90,7 @@ async fn recovery_and_snapshot_preflight_reject_tampered_root_authority() {
     assert!(
         target
             .promotions
-            .import_snapshot(TENANT, INCARNATION, &snapshot)
+            .import_snapshot(TENANT, INCARNATION, snapshot.clone())
             .await
             .is_err()
     );
@@ -188,6 +188,7 @@ async fn recovery_keeps_policy_accepted_before_revocation_and_new_use_is_blocked
             author_registration_id: key.registration_id.clone(),
             author_principal_id: key.principal_id.clone(),
             signed_at_ms,
+            minimum_authority_generation: None,
         },
     );
     let accepted = state
@@ -264,6 +265,7 @@ async fn recovery_keeps_policy_accepted_before_revocation_and_new_use_is_blocked
             author_registration_id: key.registration_id,
             author_principal_id: key.principal_id,
             signed_at_ms,
+            minimum_authority_generation: None,
         },
     );
     assert!(matches!(

@@ -19,50 +19,40 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
 };
 
-/// Semantic authority and deterministically derived graph collections.
-///
-/// These deliberately remain ordinary (non-underscore) collection names so
-/// generic document/search reads keep working. Public mutation is denied;
-/// only typed internal construction and governance workflows may write them.
-const MANAGED_COLLECTIONS: [&str; 8] = [
-    "space_types",
-    "neurons",
-    "review_policies",
-    "eval_specs",
-    "entities",
-    "chunks",
-    "mentions",
-    "facts",
-];
+use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
+
+// Managed collections are the semantic authority and deterministically
+// derived graph collections. They deliberately remain ordinary
+// (non-underscore) names so generic document/search reads keep working.
+// Public mutation is denied; only typed internal construction and governance
+// workflows may write them.
+//
+// Generated collections are machine-generated and non-authoritative. Like
+// the managed ones they keep ordinary names and deny public mutation, but
+// they are deliberately kept SEPARATE: a side-view is a search aid and a
+// semantics verdict is a review aid, not governed facts, so neither is ever
+// swept into the promotion / attestation / materialization machinery. Only
+// the generating job or construction itself writes them (through the trusted
+// internal backend handle). `fact_semantics` exists as a sidecar precisely so
+// that improving the detector never invalidates a signed M26 projection.
+//
+// Both lists live in `cognigraph_core::snapshot`, which the CLI shares to
+// send these records in one import request.
 
 /// The single tenant-scoped collection holding machine-generated retrieval
 /// "side-views" (context-expansion Q&A). Exported so the generation job and the
 /// search/cascade routes all name it from one place.
-pub const SIDE_VIEWS_COLLECTION: &str = "side_views";
+pub const SIDE_VIEWS_COLLECTION: &str = cognigraph_core::snapshot::SIDE_VIEWS_COLLECTION;
 
 /// Ledger of what the construction gates refused. Generated, not
 /// governed: readable and exportable, publicly write-protected, never part of
 /// promotion or attestation.
-pub const REFUSALS_COLLECTION: &str = "construction_refusals";
-
-/// Machine-generated, non-authoritative collections. Like the managed
-/// collections these keep an ordinary (non-underscore) name so generic reads and
-/// vector search keep working, and public mutation is denied on every surface —
-/// but they are deliberately kept SEPARATE from [`MANAGED_COLLECTIONS`]: a
-/// side-view is a search aid and a semantics verdict is a review aid, not
-/// governed facts, so neither is ever swept into the promotion / attestation /
-/// materialization machinery. Only the generating job or construction itself
-/// writes them (through the trusted internal backend handle), exactly as
-/// construction writes the derived graph collections.
-///
-/// `fact_semantics` in particular exists as a sidecar precisely so that
-/// improving the detector never invalidates a signed M26 projection.
-const GENERATED_COLLECTIONS: [&str; 3] =
-    [SIDE_VIEWS_COLLECTION, "fact_semantics", REFUSALS_COLLECTION];
+#[cfg(feature = "enterprise")]
+pub use cognigraph_core::snapshot::REFUSALS_COLLECTION;
 
 pub fn is_system_collection(name: &str) -> bool {
     name.starts_with('_')
@@ -385,6 +375,17 @@ impl GraphBackend for GuardedBackend {
         self.inner.export_snapshot().await
     }
 
+    async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.inner.export_snapshot_chunks().await
+    }
+
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.inner.export_snapshot_chunks_where(filter).await
+    }
+
     async fn import_snapshot(&self, data: &serde_json::Value) -> Result<()> {
         self.inner.import_snapshot(data).await
     }
@@ -437,6 +438,26 @@ impl GraphBackend for GuardedBackend {
         Ok(edges)
     }
 
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        deny_system_collection(collection)?;
+        deny_system_vertex(vertex_id)?;
+        let page = self
+            .inner
+            .get_edges_page(collection, vertex_id, direction, after_key, limit)
+            .await?;
+        for edge in &page.edges {
+            deny_system_vertices_in_value(edge)?;
+        }
+        Ok(page)
+    }
+
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>> {
         for op in &ops {
             let (collection, value) = match op {
@@ -447,6 +468,7 @@ impl GraphBackend for GuardedBackend {
                 BatchOp::Replace {
                     collection, doc, ..
                 } => (collection, Some(doc)),
+                BatchOp::Upsert { collection, doc } => (collection, Some(doc)),
                 BatchOp::Delete { collection, .. } => (collection, None),
             };
             deny_public_collection_mutation(collection)?;
@@ -560,6 +582,27 @@ impl GraphBackend for GuardedBackend {
 
     async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
         self.inner.list_indexes(collection).await
+    }
+
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&serde_json::Value>,
+    ) -> Result<Option<String>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.equality_index(collection, path, value).await
+    }
+
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(false);
+        }
+        self.inner.index_answers_equality(collection, name).await
     }
 
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
@@ -840,9 +883,20 @@ mod tests {
                 key: "n1".into(),
                 doc: json!({"_from": "notes/n1", "_to": "_users/admin"}),
             },
+            BatchOp::Upsert {
+                collection: "notes".into(),
+                doc: json!({"_key": "n1", "_to": "_users/admin"}),
+            },
+            BatchOp::Upsert {
+                collection: "_users".into(),
+                doc: json!({"_key": "admin", "role": "Admin"}),
+            },
         ] {
             assert_forbidden(backend.execute_batch(vec![op]).await);
         }
+        // Refused before any write: n1 still reads, untouched.
+        let n1 = backend.get_document("notes", "n1").await.unwrap().unwrap();
+        assert!(n1.get("_to").is_none(), "{n1}");
         assert_forbidden(
             backend
                 .create_document("rels", json!({"_from": "notes/n1", "_to": "_users/admin"}))
@@ -1202,3 +1256,7 @@ mod tests {
         assert!(snapshot["collections"].get("_users").is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "edge_page_forwarding_tests.rs"]
+mod edge_page_forwarding_tests;

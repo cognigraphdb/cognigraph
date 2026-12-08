@@ -36,9 +36,6 @@ Thumbs.db
 /.claude/launch.json
 /.dev-data/
 
-# Python workflow helpers
-__pycache__/
-
 # Restricted research packages are kept in an external private archive.
 /fixtures/semantic-neurons/hostile/
 /fixtures/semantic-neurons/judge-replay/

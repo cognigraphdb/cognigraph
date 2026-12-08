@@ -15,6 +15,7 @@
 //! never constructs these types) everything resolves to the implicit
 //! default tenant — back-compat is absolute.
 
+use crate::panic_boundary::Recover;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -23,12 +24,33 @@ use cognigraph_cache::{
     CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapshot, InMemoryCache, QueryCache,
 };
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use serde_json::Value;
 
+#[cfg(test)]
+mod equality_index_tests;
+mod lifecycle;
+#[cfg(test)]
+mod poison_tests;
+mod pool;
+#[cfg(test)]
+mod pool_tests;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
+#[path = "tenancy/recovery_unreadable_tests.rs"]
+mod recovery_unreadable_tests;
 mod request;
+pub use lifecycle::complete_interrupted_deletions;
+pub(crate) use lifecycle::{begin_tenant_deletion, check_store_files, delete_tenant_durably};
+pub use pool::PoolLimits;
+pub use recovery::{
+    RecoveryLedger, ensure_recovered, mark_pending_work, recover_at_startup, retry_failed_recovery,
+};
 pub use request::{TenantContext, request_incarnation};
 
 tokio::task_local! {
@@ -49,15 +71,20 @@ type StoreFactory = Box<dyn Fn(&str) -> Result<Arc<dyn GraphBackend>> + Send + S
 
 /// Lazily opened per-tenant stores and caches. Stores are opened on
 /// first touch via the factory main.rs builds from the deployment's
-/// durability configuration.
+/// durability configuration, and closed again under [`PoolLimits`].
 pub struct TenantRegistry {
     factory: StoreFactory,
-    stores: RwLock<HashMap<String, Arc<dyn GraphBackend>>>,
+    stores: RwLock<HashMap<String, pool::OpenStore>>,
+    limits: PoolLimits,
+    started: std::time::Instant,
+    /// Counts store uses; orders eviction.
+    uses: std::sync::atomic::AtomicU64,
     caches: RwLock<HashMap<String, Arc<InMemoryCache>>>,
     cache_config: Option<CacheConfig>,
     /// Where the per-tenant files live; `None` = in-memory factories
     /// (tests) with nothing on disk to retire.
     data_dir: Option<std::path::PathBuf>,
+    mover: lifecycle::Mover,
 }
 
 impl TenantRegistry {
@@ -65,9 +92,13 @@ impl TenantRegistry {
         Self {
             factory,
             stores: RwLock::new(HashMap::new()),
+            limits: PoolLimits::default(),
+            started: pool::new_clock(),
+            uses: std::sync::atomic::AtomicU64::new(0),
             caches: RwLock::new(HashMap::new()),
             cache_config,
             data_dir: None,
+            mover: lifecycle::rename_in_place(),
         }
     }
 
@@ -76,25 +107,17 @@ impl TenantRegistry {
         self
     }
 
-    pub fn store(&self, tenant: &str) -> Result<Arc<dyn GraphBackend>> {
-        if let Some(store) = self.stores.read().expect("registry lock").get(tenant) {
-            return Ok(store.clone());
-        }
-        let mut stores = self.stores.write().expect("registry lock");
-        if let Some(store) = stores.get(tenant) {
-            return Ok(store.clone());
-        }
-        let store = (self.factory)(tenant)?;
-        stores.insert(tenant.to_string(), store.clone());
-        Ok(store)
+    /// The directory tenant stores live in, when they live on disk.
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
+        self.data_dir.as_deref()
     }
 
     fn cache(&self, tenant: &str) -> Option<Arc<InMemoryCache>> {
         let config = self.cache_config.as_ref()?;
-        if let Some(cache) = self.caches.read().expect("registry lock").get(tenant) {
+        if let Some(cache) = self.caches.read().recover().get(tenant) {
             return Some(cache.clone());
         }
-        let mut caches = self.caches.write().expect("registry lock");
+        let mut caches = self.caches.write().recover();
         Some(
             caches
                 .entry(tenant.to_string())
@@ -118,10 +141,10 @@ impl TenantRegistry {
     /// writes land in the quarantined file and the handle closes when
     /// the last Arc drops.
     pub fn retire_store(&self, tenant: &str) -> Result<Vec<String>> {
-        let live_name = safe_tenant_file(tenant)?;
-        let mut stores = self.stores.write().expect("registry lock");
+        safe_tenant_file(tenant)?;
+        let mut stores = self.stores.write().recover();
         stores.remove(tenant);
-        self.caches.write().expect("registry lock").remove(tenant);
+        self.caches.write().recover().remove(tenant);
 
         let Some(dir) = &self.data_dir else {
             return Ok(Vec::new());
@@ -130,26 +153,17 @@ impl TenantRegistry {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock before epoch")
             .as_millis();
-        let derivative_prefix = format!("{tenant}.");
+        // Derivatives first, the database last: a failure part way leaves
+        // the authoritative database in place, and indexes rebuild from it.
         let mut quarantined = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(io_err)? {
-            let entry = entry.map_err(io_err)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_tenant_file = name == live_name
-                || (name.starts_with(&derivative_prefix)
-                    && (name.ends_with(".vectors")
-                        || name.ends_with(".vectors.tmp")
-                        || name.ends_with(".tantivy")));
-            if !is_tenant_file {
-                continue;
-            }
+        for name in self.live_store_files(tenant)? {
             let mut target = format!("{name}.deleted-{millis}");
             let mut n = 0;
             while dir.join(&target).exists() {
                 n += 1;
                 target = format!("{name}.deleted-{millis}-{n}");
             }
-            std::fs::rename(entry.path(), dir.join(&target)).map_err(io_err)?;
+            (self.mover)(&dir.join(&name), &dir.join(&target)).map_err(io_err)?;
             quarantined.push(target);
         }
         Ok(quarantined)
@@ -157,12 +171,7 @@ impl TenantRegistry {
 
     /// Tenants with an open store (for metrics/health).
     pub fn open_tenants(&self) -> Vec<String> {
-        self.stores
-            .read()
-            .expect("registry lock")
-            .keys()
-            .cloned()
-            .collect()
+        self.stores.read().recover().keys().cloned().collect()
     }
 }
 
@@ -196,9 +205,12 @@ impl GraphBackend for RoutedBackend {
         QueryLanguage::Cgql
     }
 
+    /// A store that cannot be resolved is not a capability answer: reporting
+    /// it as non-atomic would turn a resolution failure into "unsupported
+    /// backend". The storage call that follows reports the real error.
     fn supports_atomic_batches(&self) -> bool {
         self.store()
-            .is_ok_and(|backend| backend.supports_atomic_batches())
+            .map_or(true, |backend| backend.supports_atomic_batches())
     }
 
     async fn ping(&self) -> Result<()> {
@@ -281,6 +293,17 @@ impl GraphBackend for RoutedBackend {
         self.store()?.export_snapshot().await
     }
 
+    async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.store()?.export_snapshot_chunks().await
+    }
+
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.store()?.export_snapshot_chunks_where(filter).await
+    }
+
     async fn import_snapshot(&self, data: &Value) -> Result<()> {
         self.store()?.import_snapshot(data).await
     }
@@ -310,6 +333,19 @@ impl GraphBackend for RoutedBackend {
     ) -> Result<Vec<Value>> {
         self.store()?
             .get_edges(collection, vertex_id, direction)
+            .await
+    }
+
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        self.store()?
+            .get_edges_page(collection, vertex_id, direction, after_key, limit)
             .await
     }
 
@@ -366,6 +402,19 @@ impl GraphBackend for RoutedBackend {
 
     async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
         self.store()?.list_indexes(collection).await
+    }
+
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        self.store()?.equality_index(collection, path, value).await
+    }
+
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        self.store()?.index_answers_equality(collection, name).await
     }
 
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {
@@ -504,6 +553,17 @@ impl GraphBackend for TenantScoped {
         scoped!(self, self.inner.export_snapshot())
     }
 
+    async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        scoped!(self, self.inner.export_snapshot_chunks())
+    }
+
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        scoped!(self, self.inner.export_snapshot_chunks_where(filter))
+    }
+
     async fn import_snapshot(&self, data: &Value) -> Result<()> {
         scoped!(self, self.inner.import_snapshot(data))
     }
@@ -534,6 +594,21 @@ impl GraphBackend for TenantScoped {
         direction: Direction,
     ) -> Result<Vec<Value>> {
         scoped!(self, self.inner.get_edges(collection, vertex_id, direction))
+    }
+
+    async fn get_edges_page(
+        &self,
+        collection: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        scoped!(
+            self,
+            self.inner
+                .get_edges_page(collection, vertex_id, direction, after_key, limit)
+        )
     }
 
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
@@ -591,6 +666,19 @@ impl GraphBackend for TenantScoped {
 
     async fn list_indexes(&self, collection: &str) -> Result<Vec<IndexDef>> {
         scoped!(self, self.inner.list_indexes(collection))
+    }
+
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        scoped!(self, self.inner.equality_index(collection, path, value))
+    }
+
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        scoped!(self, self.inner.index_answers_equality(collection, name))
     }
 
     async fn drop_index(&self, collection: &str, name: &str) -> Result<bool> {

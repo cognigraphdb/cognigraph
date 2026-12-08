@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { CogniGraphApi } from "../api/client.ts";
+import { rejects } from "../testing/rejects.ts";
 import type { NeuronDoc } from "./neurons.ts";
 import {
   loadNeuronPage,
@@ -52,7 +53,7 @@ describe("complete space catalogs", () => {
       new URL(String(url)).pathname === "/api/collections"
         ? Response.json({ collections: [{ name: "space_types" }] })
         : Response.json({ error: "Missing route" }, { status: 404 })) as typeof fetch;
-    await expect(loadSpaceTypes(api, signal())).rejects.toMatchObject({ status: 404 });
+    (await rejects(loadSpaceTypes(api, signal()))).toMatchObject({ status: 404 });
   });
   test("denials and service failures retain their status without becoming empty catalogs", async () => {
     for (const status of [403, 503]) {
@@ -61,7 +62,7 @@ describe("complete space catalogs", () => {
         calls += 1;
         return Response.json({ error: "Space catalog unavailable" }, { status });
       }) as typeof fetch;
-      await expect(loadSpaceTypes(api, signal())).rejects.toMatchObject({ status });
+      (await rejects(loadSpaceTypes(api, signal()))).toMatchObject({ status });
       expect(calls).toBe(1);
     }
   });
@@ -75,7 +76,7 @@ describe("complete space catalogs", () => {
         new URL(String(url)).pathname === "/api/collections"
           ? fallback
           : Response.json({ error: "Missing" }, { status: 404 })) as typeof fetch;
-      await expect(loadSpaceTypes(api, signal())).rejects.toThrow();
+      (await rejects(loadSpaceTypes(api, signal()))).toThrow();
     }
   });
   test("continues beyond 100 spaces and ignores the response's page count", async () => {
@@ -109,23 +110,27 @@ describe("complete space catalogs", () => {
       new URL(String(url)).searchParams.get("offset") === "0"
         ? Response.json({ results: Array.from({ length: 100 }, (_, i) => ({ _key: `s-${i}` })) })
         : Response.json({ error: "Unavailable continuation" }, { status: 503 })) as typeof fetch;
-    await expect(loadSpaceTypes(api, signal())).rejects.toThrow("Unavailable continuation");
+    (await rejects(loadSpaceTypes(api, signal()))).toThrow("Unavailable continuation");
   });
   test("repeated pages fail explicitly instead of looping or inventing completeness", async () => {
     serve(() => ({ results: Array.from({ length: 100 }, (_, i) => ({ _key: `s-${i}` })) }));
-    await expect(loadSpaceTypes(api, signal())).rejects.toThrow("catalog changed");
+    (await rejects(loadSpaceTypes(api, signal()))).toThrow("catalog changed");
   });
   test("cancellation stops continuation and passes the signal to the request", async () => {
     const controller = new AbortController();
     let calls = 0;
+    let received: AbortSignal | null | undefined;
     serve((_url, init) => {
-      expect(init?.signal).toBe(controller.signal);
+      received = init?.signal;
+      expect(received?.aborted).toBe(false);
       calls += 1;
       controller.abort();
       return { results: Array.from({ length: 100 }, (_, i) => ({ _key: `s-${i}` })) };
     });
-    await expect(loadSpaceTypes(api, controller.signal)).rejects.toThrow();
+    (await rejects(loadSpaceTypes(api, controller.signal))).toThrow();
     expect(calls).toBe(1);
+    // The request carries the caller's cancellation (with the client timeout).
+    expect(received?.aborted).toBe(true);
   });
 });
 
@@ -176,7 +181,7 @@ describe("review continuation", () => {
     serve(() => ({ neurons: [] }));
     expect(neuronPageLabel(await loadNeuronPage(api, "qa", "all", 1, signal()))).toBe("0 neurons");
     serve(() => ({ count: 0 }));
-    await expect(loadNeuronPage(api, "qa", "all", 1, signal())).rejects.toThrow("Invalid neuron");
+    (await rejects(loadNeuronPage(api, "qa", "all", 1, signal()))).toThrow("Invalid neuron");
   });
 });
 
@@ -192,9 +197,7 @@ describe("selection independent of the queue page", () => {
   });
   test("a stale or wrong-space selection cannot populate the inspector", async () => {
     serve(() => ({ _key: "selected", space_type: "different" }));
-    await expect(loadSelectedNeuron(api, "qa", "selected", signal())).rejects.toThrow(
-      "does not belong",
-    );
+    (await rejects(loadSelectedNeuron(api, "qa", "selected", signal()))).toThrow("does not belong");
   });
   test("URL filters and selected identity survive a round trip; invalid pages are bounded", () => {
     expect(

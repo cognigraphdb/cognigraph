@@ -3,13 +3,37 @@
 use super::*;
 
 impl JobManager {
+    /// Validate a stored record during reconciliation. A terminal job other
+    /// than an evaluation can never become promotion authority, so its
+    /// header is enough and its frozen body stays unread; every other job is
+    /// validated whole.
+    pub(super) async fn validate_stored_job(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        collection: &str,
+        header: &JobHeader,
+    ) -> Result<(), CogniGraphError> {
+        if header.status.terminal() && header.kind != JobKind::ConstructEvaluate {
+            return validate_recoverable_header(header);
+        }
+        let job = self
+            .get_raw_from(tenant, collection, &header.id)
+            .await?
+            .ok_or_else(|| CogniGraphError::DocumentNotFound {
+                collection: collection.into(),
+                key: header.id.clone(),
+            })?;
+        self.validate_recoverable_job(tenant, incarnation, &job)
+    }
+
     pub(super) fn validate_recoverable_job(
         &self,
         tenant: &str,
         incarnation: &str,
         job: &JobRecord,
     ) -> Result<(), CogniGraphError> {
-        match (&job.payload, job.schema_version) {
+        match (&job.body.payload, job.schema_version) {
             (
                 JobPayload::Evaluate {
                     eval,
@@ -50,7 +74,7 @@ impl JobManager {
             }
             (_, JOB_SCHEMA_VERSION) => {
                 if matches!(
-                    &job.payload,
+                    &job.body.payload,
                     JobPayload::Evaluate {
                         promotion_context: Some(context),
                         ..
@@ -89,6 +113,7 @@ impl JobManager {
     }
 
     /// Validate one incoming Native snapshot job before any backend import.
+    /// `value` is the record in the inline form, header joined with body.
     ///
     /// M21-M23 job schemas are potential promotion authority even when no evidence
     /// references it yet, so hot and archived records must fail closed on
@@ -119,4 +144,28 @@ impl JobManager {
         self.validate_recoverable_job(tenant, incarnation, &job)?;
         Ok(job)
     }
+}
+
+/// The header checks `validate_recoverable_job` makes for a job whose
+/// payload is not an evaluation: only the original schema generation, and no
+/// verified-artifact consumption receipt.
+pub(super) fn validate_recoverable_header(header: &JobHeader) -> Result<(), CogniGraphError> {
+    if header.schema_version != JOB_SCHEMA_VERSION {
+        return Err(CogniGraphError::DocumentConflict(format!(
+            "job `{}` has unsupported schema/payload generation",
+            header.id
+        )));
+    }
+    if header
+        .result
+        .as_ref()
+        .and_then(|result| result.get("artifact_consumption"))
+        .is_some()
+    {
+        return Err(CogniGraphError::DocumentConflict(format!(
+            "legacy job `{}` carries a verified-artifact consumption receipt",
+            header.id
+        )));
+    }
+    Ok(())
 }

@@ -2,7 +2,7 @@
 //!
 //! Implements docs/reference/arangodump-import.md and is qualified against
 //! fixtures/arangodump with the same expectations as the reference reader
-//! (scripts/arangodump_reader.py). Nothing is ever written outside this
+//! (scripts/arangodump_reader.ts). Nothing is ever written outside this
 //! invocation's staging directory until publication links a finished store
 //! to a path that did not exist.
 
@@ -10,7 +10,7 @@ mod layout;
 mod load;
 mod names;
 pub(crate) mod options;
-mod publish;
+pub(crate) mod publish;
 mod records;
 mod report;
 
@@ -45,6 +45,8 @@ pub(crate) enum Stage {
     ChangeSource,
     Verified,
     Report,
+    /// Leave the staging directory behind after loading, as a killed run would.
+    Abandon,
 }
 
 pub(crate) struct Outcome {
@@ -243,7 +245,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             reason: "unsupported_metadata",
         });
     }
-    let staging = match publish::Staging::create(&options.output, options.dry_run) {
+    let staging = match publish::Staging::create(&options.output) {
         Ok(staging) => staging,
         Err(e) => {
             return failed(
@@ -291,6 +293,8 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         }
         if let Some(problem) = names::check(name) {
             report.errors.push(problem);
+            // Edges into it are not reported again as unresolved.
+            failed_names.insert(name.to_string());
             continue;
         }
         report
@@ -375,6 +379,12 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             "injected failure after staging".into(),
         );
     }
+    if fail == Stage::Abandon {
+        let left = staging.dir.display().to_string();
+        drop(loader);
+        std::mem::forget(staging);
+        return failed(options, report, fail, format!("abandoned staging {left}"));
+    }
     if fail == Stage::ChangeSource {
         use std::io::Write;
         let _ = fs::OpenOptions::new()
@@ -443,3 +453,11 @@ mod fixtures_tests;
 #[cfg(test)]
 #[path = "publication_tests.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "staging_tests.rs"]
+mod staging_tests;
+
+#[cfg(test)]
+#[path = "resolution_tests.rs"]
+mod resolution_tests;

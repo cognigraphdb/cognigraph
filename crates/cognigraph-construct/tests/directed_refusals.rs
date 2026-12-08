@@ -68,6 +68,18 @@ fn each_directed_gate_yields_exactly_one_refusal_with_its_code() {
             proposal("[***]", "OWNS", "Acme", text, "c1"),
         ),
         (
+            DirectedGate::SelfLoop,
+            proposal("Acme", "OWNS", "acme", text, "c1"),
+        ),
+        (
+            DirectedGate::EntityKeyCollision,
+            proposal("C++", "OWNS", "C#", text, "c1"),
+        ),
+        (
+            DirectedGate::EvidenceTooShort,
+            proposal("Ann", "OWNS", "Acme", "owns Acme", "c1"),
+        ),
+        (
             DirectedGate::EvidenceNotVerbatim,
             proposal("Ann", "OWNS", "Acme", "Ann sells Acme.", "c1"),
         ),
@@ -101,7 +113,11 @@ fn gate_codes_are_stable_snake_case_identifiers() {
         DirectedGate::ChunkNotInRequest,
         DirectedGate::EmptyEndpoint,
         DirectedGate::UnusableEndpointIdentity,
+        DirectedGate::SelfLoop,
+        DirectedGate::EntityKeyCollision,
+        DirectedGate::EvidenceTooShort,
         DirectedGate::EvidenceNotVerbatim,
+        DirectedGate::EvidenceTooLong,
         DirectedGate::SourceNotInSentence,
         DirectedGate::TargetNotInSentence,
         DirectedGate::VocabularyNotAffirmed,
@@ -160,8 +176,10 @@ fn empty_and_whitespace_only_fields_are_recorded_verbatim() {
     let r = refuse(text, proposal("Ann", "", "Acme", text, "c1"));
     assert_eq!(r[0].gate, DirectedGate::RelationNotInTaxonomy);
     assert_eq!(r[0].relation, "");
+    // An empty quote has no words: the length gate, before the verbatim one.
     let r = refuse(text, proposal("Ann", "OWNS", "Acme", "", "c1"));
-    assert_eq!(r[0].gate, DirectedGate::EvidenceNotVerbatim, "{r:?}");
+    assert_eq!(r[0].gate, DirectedGate::EvidenceTooShort, "{r:?}");
+    assert_eq!(r[0].evidence, "");
 }
 
 #[test]

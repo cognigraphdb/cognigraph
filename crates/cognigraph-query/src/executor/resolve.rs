@@ -8,7 +8,7 @@ use cognigraph_core::GraphBackend;
 use serde_json::Value;
 
 use super::run::RunCx;
-use super::{Env, ExecutionError, backend_execution_error, eval, materialize, run};
+use super::{Env, ExecutionError, backend_execution_error, eval, fetch_together, materialize, run};
 use crate::planner::LogicalPlan;
 
 pub(super) async fn execute_read(
@@ -70,13 +70,19 @@ impl run::TraversalSource for PendingTraversals {
     }
 }
 
-/// How many fetch-and-retry rounds a run may take.
+/// How many fetch-and-retry rounds a run may take: one per read site in the
+/// query, plus the round that settles.
 ///
-/// One round resolves ordinary use. A second covers `DOCUMENT(DOCUMENT(x).ref)`
-/// or a traversal starting from a vertex a previous traversal produced. Beyond
-/// that the ids are being computed from fetched data without converging, and
-/// looping forever on user input is not an option.
-const MAX_DOCUMENT_ROUNDS: usize = 4;
+/// A read site is a `DOCUMENT()` call or a correlated traversal. A site's
+/// input is computed from bindings made before it, and a query has no loop
+/// that feeds a site's answer back into the same site, so a chain of
+/// dependent reads is at most as long as the number of sites. Each round
+/// resolves at least the next level of every chain, so a query converges
+/// within this many rounds; the limit is a guard, not a cap a valid query
+/// can reach.
+fn round_limit(plan: &LogicalPlan) -> usize {
+    plan_reads(plan).saturating_add(1)
+}
 
 /// Run a plan that reads from the backend mid-row: `DOCUMENT()` calls, a
 /// correlated traversal, or both.
@@ -85,7 +91,8 @@ const MAX_DOCUMENT_ROUNDS: usize = 4;
 /// starts), so a read discovered mid-row cannot be served inline. Instead the
 /// run records what it could not resolve, those are fetched in one batch, and
 /// the run repeats with them available. Reads are side-effect free, so repeating
-/// is safe; only the set of resolved values changes between rounds.
+/// is safe; only the set of resolved values changes between rounds. The reads
+/// of one round go out together, a bounded number in flight at a time.
 async fn run_with_documents(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
@@ -100,20 +107,20 @@ async fn run_with_documents(
     // projection) decorates them. Retrying repeats only the phase that missed,
     // and whether the head CAN miss is known statically — when it cannot, it
     // runs exactly once and pays no defensive clone of the sites.
-    let (head, mut sites) = if head_reads_backend(plan) {
+    let rounds = round_limit(plan);
+    let head = if head_reads_backend(plan) {
         let mut settled = None;
-        for _ in 0..MAX_DOCUMENT_ROUNDS {
-            // Sites are consumed by move on a single-pass run, so each head
-            // round works on its own copy.
+        for _ in 0..rounds {
+            // `single_pass: false` borrows the sites instead of consuming
+            // them, so every head round reads the same map and none copies it.
             shared.deadline.check()?;
             let checkpoint = shared.stage_checkpoint();
             let memory = shared.memory.mark();
-            let mut round = materialized.clone();
             let cx = shared.clone().with_documents(&docs).with_traversals(&hops);
-            let head = run::run_plan_head(plan, &mut round, &cx, true)?;
+            let head = run::run_plan_head(plan, &mut materialized, &cx, false)?;
             drop(cx);
             if !fetch_unresolved(backend, &mut docs, &mut hops, &materialized, shared).await? {
-                settled = Some((head, round));
+                settled = Some(head);
                 break;
             }
             shared.discard_speculative_stages(checkpoint);
@@ -130,14 +137,15 @@ async fn run_with_documents(
         let cx = shared.clone().with_documents(&docs).with_traversals(&hops);
         let head = run::run_plan_head(plan, &mut materialized, &cx, true)?;
         drop(cx);
-        (head, materialized)
+        head
     };
+    let mut sites = materialized;
 
     // Tail rounds re-run only the deferred suffix and the projection over the
     // surviving rows. `single_pass: false` borrows the deferred sites instead
     // of consuming them, so every round works off the same map — the per-round
     // cost is a clone of the surviving rows, not of the materialized sites.
-    for _ in 0..MAX_DOCUMENT_ROUNDS {
+    for _ in 0..rounds {
         shared.deadline.check()?;
         let checkpoint = shared.stage_checkpoint();
         let memory = shared.memory.mark();
@@ -193,29 +201,48 @@ async fn fetch_unresolved(
         return Ok(false);
     }
 
+    // Ids without a collection/key separator answer null without a lookup;
+    // recording them keeps the next round from asking again.
+    let mut lookups = Vec::with_capacity(unresolved_docs.len());
     for id in unresolved_docs {
-        cx.deadline.check()?;
-        let Some((collection, key)) = id.split_once('/') else {
-            // Not an identifier: record it as unresolvable so the next round
-            // does not ask again, and let DOCUMENT() answer null.
+        if id.contains('/') {
+            lookups.push(id);
+        } else {
             docs.resolved.insert(id, Value::Null);
-            continue;
-        };
-        // One unit per distinct backend lookup, including an absent document.
-        // Charge before sending it so the cap bounds requests as well as hits.
-        cx.charge(1)?;
-        let started = std::time::Instant::now();
-        let fetched = backend
-            .get_document(collection, key)
-            .await
-            .map_err(backend_execution_error)?
-            .unwrap_or(Value::Null);
-        cx.deadline.check()?;
-        cx.record_document_fetch(started.elapsed().as_secs_f64() * 1000.0);
-        docs.resolved.insert(id, fetched);
+        }
     }
+    let resolved = &mut docs.resolved;
+    fetch_together::in_order(
+        lookups,
+        fetch_together::IN_FLIGHT,
+        |id: String| {
+            cx.deadline.check()?;
+            // One unit per distinct backend lookup, including an absent
+            // document. Charged before the lookup is sent, so the cap bounds
+            // requests as well as hits.
+            cx.charge(1)?;
+            Ok(async move {
+                let started = std::time::Instant::now();
+                let (collection, key) = id.split_once('/').unwrap_or_default();
+                let fetched = backend
+                    .get_document(collection, key)
+                    .await
+                    .map_err(backend_execution_error)?
+                    .unwrap_or(Value::Null);
+                Ok::<_, ExecutionError>((id, fetched, started.elapsed().as_secs_f64() * 1000.0))
+            })
+        },
+        |(id, fetched, ms)| {
+            cx.deadline.check()?;
+            cx.record_document_fetch(ms);
+            resolved.insert(id, fetched);
+            Ok(())
+        },
+    )
+    .await?;
+
+    let mut traversals = Vec::with_capacity(unresolved_hops.len());
     for (site_id, start) in unresolved_hops {
-        cx.deadline.check()?;
         let Some(run::SiteRows::CorrelatedTraversal {
             opts, bind_path, ..
         }) = sites.get(&site_id)
@@ -224,29 +251,42 @@ async fn fetch_unresolved(
                 "correlated traversal site lost its parameters".into(),
             ));
         };
-        // A start vertex that does not exist traverses to nothing, which is
-        // the same answer the backend gives for a real vertex with no edges.
-        let started = std::time::Instant::now();
-        let paths = backend
-            .traverse(&start, opts)
-            .await
-            .map_err(backend_execution_error)?;
-        cx.deadline.check()?;
-        cx.charge(paths.len())?;
-        cx.record_site(
-            site_id,
-            paths.len(),
-            started.elapsed().as_secs_f64() * 1000.0,
-        );
-        let bind_path = *bind_path;
-        hops.resolved.insert(
-            (site_id, start),
-            paths
-                .into_iter()
-                .map(|path| hit_of_path(path, bind_path))
-                .collect(),
-        );
+        traversals.push((site_id, start, opts, *bind_path));
     }
+    let resolved = &mut hops.resolved;
+    fetch_together::in_order(
+        traversals,
+        fetch_together::IN_FLIGHT,
+        |(site_id, start, opts, bind_path)| {
+            cx.deadline.check()?;
+            Ok(async move {
+                // A start vertex that does not exist traverses to nothing,
+                // which is the same answer the backend gives for a real
+                // vertex with no edges.
+                let started = std::time::Instant::now();
+                let paths = backend
+                    .traverse(&start, opts)
+                    .await
+                    .map_err(backend_execution_error)?;
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                Ok::<_, ExecutionError>((site_id, start, bind_path, paths, ms))
+            })
+        },
+        |(site_id, start, bind_path, paths, ms)| {
+            cx.deadline.check()?;
+            cx.charge(paths.len())?;
+            cx.record_site(site_id, paths.len(), ms);
+            resolved.insert(
+                (site_id, start),
+                paths
+                    .into_iter()
+                    .map(|path| hit_of_path(path, bind_path))
+                    .collect(),
+            );
+            Ok(())
+        },
+    )
+    .await?;
     Ok(true)
 }
 
@@ -256,8 +296,16 @@ async fn fetch_unresolved(
 /// edge along the way — so it is skipped entirely when the query named no path
 /// variable, which is the majority of traversals.
 fn hit_of_path(path: cognigraph_core::TraversalPath, bind_path: bool) -> run::TraversalHit {
-    let vertex = path.vertices.last().cloned().unwrap_or(Value::Null);
-    let edge = path.edges.last().cloned().unwrap_or(Value::Null);
+    let vertex = path
+        .vertices
+        .last()
+        .map(|vertex| (**vertex).clone())
+        .unwrap_or(Value::Null);
+    let edge = path
+        .edges
+        .last()
+        .map(|edge| (**edge).clone())
+        .unwrap_or(Value::Null);
     let path_value = if bind_path {
         serde_json::to_value(path).unwrap_or(Value::Null)
     } else {
@@ -270,103 +318,98 @@ fn hit_of_path(path: cognigraph_core::TraversalPath, bind_path: bool) -> run::Tr
     }
 }
 
-/// Does this expression reach the backend mid-row — a `DOCUMENT()` call
-/// anywhere inside it?
-fn expr_reads_backend(expr: &crate::ast::Expr) -> bool {
+/// How many places in this expression reach the backend mid-row: each
+/// `DOCUMENT()` call inside it.
+fn expr_reads(expr: &crate::ast::Expr) -> usize {
     use crate::ast::Expr;
     match expr {
         Expr::FunctionCall { name, args } => {
-            name.eq_ignore_ascii_case("DOCUMENT") || args.iter().any(expr_reads_backend)
+            usize::from(name.eq_ignore_ascii_case("DOCUMENT"))
+                + args.iter().map(expr_reads).sum::<usize>()
         }
         // `DOCUMENT(x).name` is a Field over the call, so this arm is what
         // makes the common form detectable at all.
-        Expr::Field { base, .. } => expr_reads_backend(base),
-        Expr::Array(items) => items.iter().any(expr_reads_backend),
-        Expr::Object(fields) => fields.iter().any(|f| expr_reads_backend(&f.value)),
-        Expr::Unary { expr, .. } => expr_reads_backend(expr),
-        Expr::Binary { left, right, .. } => expr_reads_backend(left) || expr_reads_backend(right),
+        Expr::Field { base, .. } => expr_reads(base),
+        Expr::Array(items) => items.iter().map(expr_reads).sum(),
+        Expr::Object(fields) => fields.iter().map(|f| expr_reads(&f.value)).sum(),
+        Expr::Unary { expr, .. } => expr_reads(expr),
+        Expr::Binary { left, right, .. } => expr_reads(left) + expr_reads(right),
         Expr::Conditional {
             condition,
             then_branch,
             else_branch,
-        } => {
-            expr_reads_backend(condition)
-                || expr_reads_backend(then_branch)
-                || expr_reads_backend(else_branch)
-        }
-        _ => false,
+        } => expr_reads(condition) + expr_reads(then_branch) + expr_reads(else_branch),
+        _ => 0,
     }
 }
 
-/// Does this op reach the backend mid-row — `DOCUMENT()` in any of its
-/// expressions, or a correlated traversal source?
-fn op_reads_backend(op: &crate::planner::PlanOp) -> bool {
+/// How many places in this op reach the backend mid-row: `DOCUMENT()` calls
+/// in its expressions, and a correlated traversal source.
+fn op_reads(op: &crate::planner::PlanOp) -> usize {
     use crate::planner::{PlanOp, PlanSource};
     match op {
-        PlanOp::Filter(expr) => expr_reads_backend(expr),
-        PlanOp::Let(clause) => expr_reads_backend(&clause.expr),
-        PlanOp::LetSubquery { plan, .. } => plan_reads_documents(plan),
+        PlanOp::Filter(expr) => expr_reads(expr),
+        PlanOp::Let(clause) => expr_reads(&clause.expr),
+        PlanOp::LetSubquery { plan, .. } => plan_reads(plan),
         // A correlated traversal resolves per row, through the same loop.
         PlanOp::For {
             source: PlanSource::Traversal { start, .. },
             ..
-        } => materialize::is_correlated_start(start) || expr_reads_backend(start),
+        } => usize::from(materialize::is_correlated_start(start)) + expr_reads(start),
         PlanOp::For {
             source: PlanSource::Expression(expr),
             ..
-        } => expr_reads_backend(expr),
-        _ => false,
+        } => expr_reads(expr),
+        _ => 0,
     }
+}
+
+/// Reads in COLLECT and SORT, which belong to the head.
+fn collect_and_sort_reads(plan: &LogicalPlan) -> usize {
+    let sort = plan.sort.as_ref().map_or(0, |sort| {
+        sort.keys.iter().map(|key| expr_reads(&key.expr)).sum()
+    });
+    let collect = plan.collect.as_ref().map_or(0, |collect| {
+        collect
+            .into
+            .as_ref()
+            .and_then(|into| into.projection.as_ref())
+            .map_or(0, expr_reads)
+            + collect
+                .bindings
+                .iter()
+                .map(|b| expr_reads(&b.expr))
+                .sum::<usize>()
+            + collect
+                .aggregates
+                .iter()
+                .map(|a| expr_reads(&a.expr))
+                .sum::<usize>()
+    });
+    sort + collect
+}
+
+/// How many read sites the plan holds, nested subqueries included.
+fn plan_reads(plan: &LogicalPlan) -> usize {
+    plan.body.iter().map(op_reads).sum::<usize>()
+        + collect_and_sort_reads(plan)
+        + plan.projection.as_ref().map_or(0, expr_reads)
 }
 
 /// True when the plan needs a backend read mid-row, and so must go through the
 /// fetch-and-retry loop: a `DOCUMENT()` call anywhere, or a correlated traversal.
 fn plan_reads_documents(plan: &LogicalPlan) -> bool {
-    plan.body.iter().any(op_reads_backend)
-        || plan
-            .sort
-            .as_ref()
-            .is_some_and(|sort| sort.keys.iter().any(|key| expr_reads_backend(&key.expr)))
-        || plan.projection.as_ref().is_some_and(expr_reads_backend)
-        || plan.collect.as_ref().is_some_and(|collect| {
-            collect
-                .into
-                .as_ref()
-                .and_then(|into| into.projection.as_ref())
-                .is_some_and(expr_reads_backend)
-                || collect.bindings.iter().any(|b| expr_reads_backend(&b.expr))
-                || collect
-                    .aggregates
-                    .iter()
-                    .any(|a| expr_reads_backend(&a.expr))
-        })
+    plan_reads(plan) > 0
 }
 
 /// True when the HEAD of the plan — the ops before the deferral split, plus
 /// COLLECT and SORT — can record a miss. When it cannot, the retry loop runs
-/// the head exactly once, with no defensive clone of the sites; every miss
-/// then belongs to the deferred suffix or the projection, which retry cheaply
-/// over the surviving rows.
+/// the head exactly once, single-pass; every miss then belongs to the
+/// deferred suffix or the projection, which retry over the surviving rows.
 fn head_reads_backend(plan: &LogicalPlan) -> bool {
     let split = plan
         .deferred_start
         .unwrap_or(plan.body.len())
         .min(plan.body.len());
-    plan.body[..split].iter().any(op_reads_backend)
-        || plan
-            .sort
-            .as_ref()
-            .is_some_and(|sort| sort.keys.iter().any(|key| expr_reads_backend(&key.expr)))
-        || plan.collect.as_ref().is_some_and(|collect| {
-            collect
-                .into
-                .as_ref()
-                .and_then(|into| into.projection.as_ref())
-                .is_some_and(expr_reads_backend)
-                || collect.bindings.iter().any(|b| expr_reads_backend(&b.expr))
-                || collect
-                    .aggregates
-                    .iter()
-                    .any(|a| expr_reads_backend(&a.expr))
-        })
+    plan.body[..split].iter().map(op_reads).sum::<usize>() + collect_and_sort_reads(plan) > 0
 }

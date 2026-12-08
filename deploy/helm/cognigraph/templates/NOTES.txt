@@ -1,4 +1,4 @@
-CogniGraph {{ .Chart.AppVersion }} is deploying as {{ include "cognigraph.fullname" . }} (single node).
+CogniGraph ({{ include "cognigraph.image" . }}) is deploying as {{ include "cognigraph.fullname" . }} (single node).
 
 Wait for readiness:
   kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ include "cognigraph.fullname" . }}
@@ -25,17 +25,11 @@ First query{{ if .Values.auth.enabled }} (replace TOKEN with the login response 
   curl -s -X POST localhost:3000/api/search/query{{ if .Values.auth.enabled }} -H 'Authorization: Bearer TOKEN'{{ end }} -H 'content-type: application/json' \
     -d '{"query":"FOR d IN documents LIMIT 5 RETURN d"}'
 
-{{- if .Values.backup.enabled }}
 
-Backups: CronJob {{ include "cognigraph.fullname" . }}-backup writes JSON snapshots to
-PVC {{ .Values.backup.persistence.existingClaim | default (printf "%s-backups" (include "cognigraph.fullname" .)) }}
-on schedule "{{ .Values.backup.schedule }}" and keeps {{ .Values.backup.retentionDays }} days.
-Restore: POST the file to /api/admin/import on a fresh instance (docs/operations/recovery.md).
-{{- else }}
-
-Backups are not enabled (backup.enabled=false). The redb file on the data PVC is
-the single source of truth; snapshot the volume or enable the CronJob.
-{{- end }}
+Backups: the redb file on the data PVC is the single source of truth. Take a hot
+snapshot with the bundled CLI and an admin token, for example
+  kubectl exec -n {{ .Release.Namespace }} {{ include "cognigraph.fullname" . }}-0 -i -- cognigraph --token-file - export < token.txt > snapshot.json
+or snapshot the volume. Restore: docs/operations/recovery.md.
 
 {{- if .Values.enterprise.multiTenant }}
 

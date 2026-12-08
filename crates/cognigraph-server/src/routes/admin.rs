@@ -18,14 +18,18 @@ use crate::state::AppState;
 #[cfg(feature = "enterprise")]
 use crate::tenancy::current_tenant;
 
-/// Imports carry whole databases; lift axum's 2 MB default body cap.
-const IMPORT_BODY_LIMIT: usize = 1024 * 1024 * 1024;
-
 pub fn router() -> Router<AppState> {
+    router_with_import_limit(cognigraph_core::snapshot::IMPORT_BODY_LIMIT)
+}
+
+/// The admin routes with an import body limit. Imports carry databases, so
+/// the limit lifts axum's 2 MB default; a larger snapshot is sent in parts
+/// (`cognigraph import` does so), since import is additive.
+fn router_with_import_limit(import_limit: usize) -> Router<AppState> {
     let router = Router::new()
         .route("/export", get(export_snapshot))
         .route("/import", post(import_snapshot))
-        .layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT))
+        .layer(DefaultBodyLimit::max(import_limit))
         // Body limit only wraps the routes above it; logs takes no body.
         .route("/logs", get(recent_logs));
     #[cfg(feature = "enterprise")]
@@ -36,6 +40,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/jobs/status", get(job_status))
         .route("/jobs/reconcile", post(reconcile_jobs))
+        .route("/jobs/recover", post(recover_jobs))
         .route("/jobs/archive", post(archive_jobs))
         .route(
             "/promotions/status",
@@ -117,6 +122,37 @@ async fn reconcile_jobs(
 }
 
 #[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg(feature = "enterprise")]
+struct RecoverJobsRequest {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Finish this tenant's stranded jobs: records left `Running` or
+/// `CancelRequested` with no worker, typically because the failure
+/// transition could not be written. Works in single-tenant mode too. A
+/// tenant fenced by a failed recovery is recovered again first.
+#[cfg(feature = "enterprise")]
+async fn recover_jobs(
+    State(state): State<AppState>,
+    Json(request): Json<RecoverJobsRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let tenant = current_tenant();
+    let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
+    crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
+    let result = state
+        .jobs
+        .recover_stranded(&state, &tenant, &incarnation, request.dry_run)
+        .await?;
+    Ok(Json(serde_json::json!({
+        "dry_run": result.dry_run,
+        "count": result.jobs.len(),
+        "jobs": result.jobs,
+    })))
+}
+
+#[derive(Default, Deserialize)]
 #[cfg(feature = "enterprise")]
 struct ArchiveJobsRequest {
     before_ms: Option<u64>,
@@ -176,12 +212,44 @@ async fn recent_logs(
     }))
 }
 
+/// Stream the backend's snapshot chunks as the response body. Each chunk is
+/// produced on a blocking thread; a store-backed Native backend reads them
+/// from one read transaction, so writers do not wait and memory stays at a
+/// chunk. A failure after the first byte ends the body early: clients must
+/// check that the snapshot is complete (`cognigraph export` does).
 async fn export_snapshot(
     State(state): State<AppState>,
     user: Option<Extension<User>>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse as _;
+
     require_snapshot_admin(user)?;
-    Ok(Json(state.backend.export_snapshot().await?))
+    let filter = crate::snapshot_host_rows::HostRows::read(state.auth.as_deref())
+        .await?
+        .export_filter();
+    let backend = state.backend.clone();
+    let chunks = crate::offload::off_runtime(move || async move {
+        backend.export_snapshot_chunks_where(filter).await
+    })
+    .await?;
+    let stream = futures_util::stream::unfold(Some(chunks), |chunks| async move {
+        let mut chunks = chunks?;
+        let (next, chunks) = tokio::task::spawn_blocking(move || (chunks.next(), chunks))
+            .await
+            .ok()?;
+        match next? {
+            Ok(bytes) => Some((Ok(bytes), Some(chunks))),
+            Err(error) => {
+                tracing::error!(%error, "snapshot export stopped");
+                Some((Err(std::io::Error::other(error.to_string())), None))
+            }
+        }
+    });
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response())
 }
 
 #[cfg(feature = "enterprise")]
@@ -191,6 +259,27 @@ async fn import_snapshot(
     Json(snapshot): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_snapshot_admin(user)?;
+    crate::snapshot_host_rows::HostRows::read(state.auth.as_deref())
+        .await?
+        .refuse_import(&snapshot)?;
+    // Once admitted, the import runs to its end in a task of its own: a
+    // client that goes away, or the request deadline, must not stop it
+    // between pausing the tenant's jobs and resuming them.
+    let context = crate::tenancy::TenantContext::capture(current_tenant());
+    tokio::spawn(context.scope(import_admitted_snapshot(state, snapshot)))
+        .await
+        .unwrap_or_else(|error| {
+            Err(AppError(CogniGraphError::BackendError(format!(
+                "snapshot import task failed: {error}"
+            ))))
+        })
+}
+
+#[cfg(feature = "enterprise")]
+async fn import_admitted_snapshot(
+    state: AppState,
+    snapshot: serde_json::Value,
+) -> Result<Json<serde_json::Value>, AppError> {
     let _neuron_guard = state.neuron_lifecycle.lock().await;
     if snapshot_has_nonterminal_jobs(&snapshot) {
         return Err(AppError(
@@ -214,19 +303,30 @@ async fn import_snapshot(
             ),
         ));
     }
+    let collections = snapshot
+        .get("collections")
+        .and_then(|c| c.as_object())
+        .map(|c| c.len())
+        .unwrap_or(0);
     let import_result = state
         .promotions
-        .import_snapshot(&tenant, &incarnation, &snapshot)
+        .import_snapshot(&tenant, &incarnation, snapshot)
         .await;
-    // Native snapshot import is additive and can have durable effects before
-    // a later backend or post-import validation error. Clear cached reads
-    // after every attempt, not only after the success path.
+    // The backend stores a snapshot in one commit, but post-import
+    // validation can fail after that commit. Clear cached reads after every
+    // attempt, not only after the success path.
     if let Some(cache) = &state.cache {
         cache.clear().await;
     }
+    // Only the importing tenant's own promotion health decides whether its
+    // jobs may run again: another tenant's degraded authority is no reason
+    // to keep this queue closed.
     if let Err(error) = import_result {
-        if state.promotions.health().is_ok() {
-            state.jobs.resume_tenant(&tenant);
+        match state.promotions.ensure_mutations_healthy(&tenant) {
+            Ok(()) => state.jobs.resume_tenant(&tenant),
+            Err(degraded) => state
+                .jobs
+                .fence_failed_import(&tenant, &error, &degraded.to_string()),
         }
         return Err(AppError(error));
     }
@@ -234,11 +334,6 @@ async fn import_snapshot(
         .jobs
         .resume_and_recover(state.clone(), tenant.clone(), incarnation)
         .await?;
-    let collections = snapshot
-        .get("collections")
-        .and_then(|c| c.as_object())
-        .map(|c| c.len())
-        .unwrap_or(0);
     Ok(Json(serde_json::json!({
         "status": "imported",
         "collections": collections,
@@ -252,6 +347,9 @@ async fn import_snapshot(
     Json(snapshot): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     require_snapshot_admin(user)?;
+    crate::snapshot_host_rows::HostRows::read(state.auth.as_deref())
+        .await?
+        .refuse_import(&snapshot)?;
     crate::edition::validate_snapshot(&snapshot)?;
     let result = state.backend.import_snapshot(&snapshot).await;
     if let Some(cache) = &state.cache {
@@ -288,7 +386,7 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
             return true;
         };
         if documents.values().any(|document| {
-            serde_json::from_value::<crate::jobs::JobRecord>(document.clone()).map_or(true, |job| {
+            crate::jobs::JobHeader::deserialize(document).map_or(true, |job| {
                 !job.status.terminal()
                     || if archived {
                         crate::jobs::validate_archive_record(&job).is_err()
@@ -302,6 +400,22 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+#[path = "admin_import_limit_tests.rs"]
+mod import_limit_tests;
+
+#[cfg(test)]
+#[path = "admin_export_tests.rs"]
+mod export_tests;
+
+#[cfg(test)]
+#[path = "admin_import_identity_tests.rs"]
+mod import_identity_tests;
+
+#[cfg(test)]
+#[path = "admin_host_rows_tests.rs"]
+mod host_rows_tests;
 
 #[cfg(test)]
 mod tests {
@@ -392,10 +506,13 @@ mod tests {
             .unwrap();
         let state = AppState::new(source);
         assert!(export_snapshot(State(state.clone()), None).await.is_err());
-        let snapshot = export_snapshot(State(state), admin())
+        let response = export_snapshot(State(state), admin())
             .await
-            .unwrap_or_else(|_| panic!("export failed"))
-            .0;
+            .unwrap_or_else(|_| panic!("export failed"));
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
 
         let target_state = AppState::new(NativeBackend::new());
         assert!(
@@ -563,3 +680,19 @@ mod tests {
         assert_eq!(all["count"], 3);
     }
 }
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_job_recovery_tests.rs"]
+mod job_recovery_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_fence_recovery_tests.rs"]
+mod fence_recovery_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_import_fence_tests.rs"]
+mod import_fence_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_import_detach_tests.rs"]
+mod import_detach_tests;

@@ -8,18 +8,27 @@ Bun and Node applications can use the typed
 [TypeScript client](../../clients/typescript/README.md) for the query,
 document, batch, index, auth and health routes.
 
+Every route table states the edition that serves it. The default Community
+build does not mount the Enterprise-only groups: their governed routes
+answer 404, and the tenant routes answer 403 with
+`code: enterprise_feature_required`. The server's `/openapi.yaml` lists only
+the routes of the running edition. `bun scripts/check-http-reference.ts`
+fails when this page and `openapi.yaml` list different routes.
+
 ### Documents
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/collections` | Collection catalog: names, types ("document"/"edge"), counts; system (`_`-prefixed) collections hidden |
-| POST | `/api/collections` | Idempotently create an empty document or edge collection |
+| POST | `/api/collections` | Idempotently create an empty document or edge collection; one that exists with the other type is 409, naming the stored type (a collection keeps its type until dropped). A name must not be empty or contain `/`, and must not start with `_`; the routes that create a collection by writing into it refuse an empty name or one containing `/` with 400 as well |
 | DELETE | `/api/collections/{name}` | Drop a non-system collection and all of its contents |
-| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing) |
-| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; non-unique declarations are recorded only. |
+| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing). Each carries `used_for_reads`: `true` for a single-field unique constraint and for every non-unique declaration, which answer equality filters (on all of their fields) without a scan; `false` for compound unique constraints |
+| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; `unique: false` declares a non-unique index, which is not a constraint but answers equality filters on all of its fields. |
 | DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
 | POST | `/api/documents` | Create document |
-| GET | `/api/documents` | List documents |
-| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction |
+| GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
+| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
 | PUT | `/api/documents/{collection}/{key}` | Replace document |
@@ -33,15 +42,124 @@ batch, graph, Lua, and CGQL mutation paths reject writes to those names before
 backend mutation. Underscore-prefixed authority collections remain hidden from
 both reads and writes.
 
-### Search (all POST)
-| Path | Description |
-|---|---|
-| `/api/search/vector` | Pre-computed vector search |
-| `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
-| `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
-| `/api/search/semantic` | Text → embed → vector search → fetch docs |
-| `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
-| `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Enterprise responses computed in the request (fresh or cache-assisted) add `warnings` with code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. |
+### Search
+**Edition:** Community and Enterprise
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/search/vector` | Pre-computed vector search |
+| POST | `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
+| POST | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
+| POST | `/api/search/semantic` | Text → embed → vector search → fetch docs |
+| POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
+| POST | `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
+
+No read returns a document's stored vector (its top-level `embedding`
+field), in any storage mode: document reads, listings, search rows, CGQL
+results and traversals leave it out, while vector search still uses it and a
+snapshot export (`/api/admin/export`) returns the document as stored, vector
+included. The vector, semantic, hybrid and graph-augmented routes refuse
+`include_embedding: true` with 400; `false` or no flag is accepted. The
+result cache stores the rows as returned.
+
+A read says that a vector is stored instead: when a document's `embedding` is
+a non-empty array of numbers, every read of it (the same reads as above)
+carries a read-only `_vector` field, `{"dimension": 384}` for a
+384-component vector. The marker is never stored and a written `_vector` is
+ignored on every write, with one meaning: a replace (`PUT`, a batch
+`replace`, CGQL `REPLACE`) whose body carries `_vector` and no `embedding`
+keeps the stored vector, so writing back a document as it was read does not
+drop it. A replace with neither removes the vector, and a partial update that
+does not name `embedding` keeps it. `_vector` is reserved: a document field
+of that name is not stored.
+
+The vector route refuses an empty `vector`, and one whose length matches no
+vector stored in the collection, with 400 naming the stored length (a
+collection that holds no vector answers with no results). The semantic,
+hybrid and graph-augmented routes refuse their embedded query the same way,
+which shows up as a 400 when the embedding model's dimension differs from
+the collection's. A query vector outside the range vector search scores
+(below) is refused with 400 on the same routes. `threshold` must lie between -1 and 1 on all four routes.
+
+Vector search scores an embedding only when every component is finite and,
+unless it is all zeros, its largest component divided by 127 and its
+Euclidean norm both fit a 32-bit float without overflow or underflow (about
+1.2e-38 to 3.4e38). A document whose stored embedding falls outside that
+range is kept and readable but is never a vector hit, in every storage
+mode.
+Hybrid search also requires `rrf_k` greater than 0 and `bm25_weight`,
+`vector_weight` and `side_view_weight` of at least 0. These numbers are
+checked before the query is embedded.
+
+When the embedding provider fails or answers with something unusable (an
+error status, a missing, empty or repeated vector, vectors of different
+lengths, or a length other than the provider's dimension), the semantic,
+hybrid and graph-augmented routes and `/api/documents/embed` answer 502 with
+a fixed body, and `/api/documents/embed` stores nothing. Vectors are matched
+to inputs by the `index` the provider returns, not by their order in the
+answer. A provider's dimension is the configured one, or the length of the
+first answer it accepted since the server started:
+
+```json
+{
+  "error": "The embedding provider failed; the server log has the details",
+  "code": "provider_unavailable"
+}
+```
+
+A server started without `COGNIGRAPH_EMBEDDING_PROVIDER` answers the same
+four routes with 503: the server is running as configured, and retrying will
+not help until the provider is set.
+
+```json
+{
+  "error": "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER",
+  "code": "provider_not_configured"
+}
+```
+
+A result row is never built from a failed read. When a vector hit's
+`document_id` names a document in another collection and the store cannot
+read it, when hybrid search cannot read a document only the side-view leg
+found, or when graph-augmented search cannot list its accepted rank hints,
+the request fails with 503 instead of returning the hit itself or
+`document: null`. A pointer to a document or collection that does not exist,
+or into a collection the API does not expose, is ordinary data: the hit is
+returned as itself (a side-view row keeps no document). An accepted rank
+hint that does not parse is refused with 503 naming its key.
+
+A request those routes refuse anyway (a bad parameter, a managed
+collection) keeps its own answer. Full-text and vector search with a
+supplied vector need no provider.
+
+The construct routes and jobs that ask the completion provider answer the
+same way with `"The completion provider failed; …"`; a failed job records
+that text as its error message, and a proposal the provider could not answer
+is skipped with the reason `completion error: the completion provider
+failed; the server log has the details`. The provider's own status and body
+never reach the caller. The server log keeps them as a `provider failed`
+warning naming the provider and the step, cut to 1 KiB; the server reads at
+most 8 KiB of a provider's error body.
+
+Results are ordered best score first, and equal scores by document id
+(semantic and vector search: by the embedding row's key), so identical
+requests against unchanged data return the same documents in the same
+order, including when a tie falls on the `limit` boundary. Equal fused
+scores are ordinary in hybrid search: with equal weights, a document found
+only by the text leg and one found only by the vector leg at the same rank
+score exactly the same.
+
+In hybrid search a chunk row or side view counts for the parent document its
+`document_id` names, so the vector and side-view legs can return one parent
+several times. `parent_hits` says how those hits count: `best` (the
+default) counts only the parent's best hit, at that hit's rank in the leg, so
+every leg gives a document at most one contribution, as the text leg does;
+`sum` adds every hit at its own rank, so a document with many matching chunks
+collects several contributions; `collapsed` first reduces each leg to its
+distinct parents and ranks them 1, 2, 3 and so on. Any other value is
+refused. `best` ranks better when queries and documents share a language;
+when they do not, the text leg matches poorly, and `sum` or a lower
+`bm25_weight` can rank better. Before 2.9.15 the default was `sum`.
 
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and
@@ -51,15 +169,39 @@ names must not be empty or start with `-`.
 
 Traversal is bounded the same way. `max_depth` on `/api/graph/traverse` and
 on the graph-augmented route may not exceed 10, and a traversal that expands
-more than 10,000 paths stops with HTTP 400 whatever depth was asked for. The
-path budget also applies to traversals in CGQL and to Lua `graph.traverse`.
+more than 10,000 paths stops with HTTP 400 whatever depth was asked for. A
+traversal whose paths carry more than 64 MiB of vertex and edge documents
+(their JSON text, counted once per path a document is on) also stops with
+HTTP 400: every path repeats its prefix, so large vertices, such as ones with
+embeddings, reach that limit with far fewer paths. Both budgets also apply
+to traversals in CGQL and to Lua `graph.traverse`.
+
+The graph-augmented route spends one such budget for the whole request: the
+paths and document bytes of every seed's traversal are added up, and once a
+seed's paths do not fit, that seed and every later one are not expanded.
+Seeds are expanded best first. A seed left unexpanded, because the budget
+was spent or because its own traversal was refused, keeps its own row, and
+the response's `warnings` carries one entry with code `unexpanded_seeds`
+listing each such seed with a `reason`. A missing edge collection is an
+empty graph and is not reported.
 
 ### Graph
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/graph/relationships` | Create/upsert relationship |
 | GET | `/api/graph/relationships` | Get edges by vertex and direction |
 | POST | `/api/graph/traverse` | Graph traversal |
+
+`GET /api/graph/relationships` answers one page of the vertex's edges in
+`_key` order. `limit` is the page size, 100 by default and at most 1,000; a
+larger `limit`, or 0, is refused with 400. `after_key` returns the edges
+whose key sorts after it. The response carries `results`, `count` (the edges
+in this page), `limit`, `has_more`, and `next_after_key`: the key to pass as
+`after_key` for the next page, or `null` when no edges remain. An edge
+written or deleted between two pages changes only whether that edge
+appears; no other edge repeats or is skipped.
 
 Generic edges cannot use a managed collection or point into a managed vertex
 collection. This prevents an ordinary relationship write from manufacturing a
@@ -68,24 +210,34 @@ construction retains narrow access through the server's internal managed
 backend.
 
 ### Construction & Neurons (graph scopes)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/construct/governed-ingest` | Resolve the current M25 approved revision through the existing promotion head, then explicitly ground at most 1,000 supplied chunks from its embedded typed candidate; native atomic-batch capability required. The transition lock covers one batch, not a multi-request corpus generation or head-triggered switch. |
-| POST | `/api/construct/directed` | Synchronous taxonomy-directed extraction over 1–32 chunks; one main-provider completion, deterministic evidence gates, and atomic replacement of all occurrences for supplied chunks. Empty valid output replaces with zero; malformed output preserves occurrences. Missing space is auto-created rule-less; active deployments fence this legacy writer. No directed job kind. [Limits and examples](../examples/construction/README.md).. Gate rejections are returned as `skips` strings and, since v2.7.22, as structured `refusals` rows recorded in the generated `construction_refusals` ledger |
+| POST | `/api/construct/directed` | Synchronous taxonomy-directed extraction over 1–32 chunks; one main-provider completion, deterministic evidence gates, and atomic replacement of the directed facts of the requested relations for supplied chunks; rule-grounded facts and other relations' directed facts stay while the chunk text is unchanged, and changed text removes every earlier occurrence of the chunk. Empty valid output replaces with zero; malformed output preserves occurrences. Missing space is auto-created rule-less once the model has answered; active deployments fence this legacy writer, checked before the model call and again before writing, and the model call does not block other governed writes. No directed job kind. [Limits and examples](../examples/construction/README.md).. Gate rejections are returned as `skips` strings and, since v2.7.22, as structured `refusals` rows recorded in the generated `construction_refusals` ledger |
 | POST | `/api/construct/ingest` | Ground chunks and atomically reconcile text, mentions, and independently keyed fact occurrences (accepted neurons applied; native atomic-batch capability required; write scope). Sanitized-key collisions fail closed; legacy chunks without raw `chunk_id` require a derived-collection rebuild. |
-| POST | `/api/construct/evaluate` | Recall + restraint vs an eval spec (read scope despite POST) |
-| POST | `/api/construct/answer-eval` | Answer-level recall/restraint through the graph-augmented trace (read scope; needs the completion provider; optional `two_pass`, `evidence_sentences`) |
+| POST | `/api/construct/evaluate` | Recall + restraint vs an eval spec (read scope despite POST). 400 when any expected or forbidden line is not `A --REL--> B` with non-empty parts and a single `--` before `-->`, naming the question and the line; answer-eval and propose refuse the same specs |
+| POST | `/api/construct/answer-eval` | Answer-level recall/restraint through the graph-augmented trace (write scope, because each question costs one completion call, two with `two_pass`; at most 100 questions per request, more is 400 before any call; needs the completion provider; optional `two_pass`, `evidence_sentences`) |
 | POST | `/api/construct/advise` | Gate advisor: per rule, where `require_in_sentence` is safe (suggestion) vs the author's call (REVIEW flag) — deterministic, read scope |
 | POST | `/api/construct/propose` | Gap-directed neuron proposals, stored `proposed` (write scope). Gaps come from `gaps` lines, a live evaluation, or since v2.7.37 from stored side views (`side_views`: a source `collection`, optional `documents`, `min_support`, `max_candidates`, `dry_run`); side-view proposals also carry `proposed_from` and `side_view_source`, and a dry run needs no provider. Skipped gaps are also recorded as `refusals` rows with gate codes in the `construction_refusals` ledger |
 | POST | `/api/construct/review` | Judge pending proposals + apply the per-space review policy (write scope; `limit` slices for cron-able drains, Lane A+ via the attested judge pair) |
-| POST | `/api/construct/draft` | Ontology drafter: NEW space type from chunks into `space_type_drafts` — structurally inert (write scope). `per_document` drafts each title-grouped document separately; `async: true` (with `Idempotency-Key`) enqueues a durable `construct.draft` job instead and returns the submission envelope — required for real corpora, since drafting spends two completions per document and runs past the request timeout |
+| POST | `/api/construct/draft` | Ontology drafter: NEW space type from chunks into `space_type_drafts` — structurally inert (write scope). `per_document` drafts each title-grouped document separately; `async: true` (with `Idempotency-Key`) enqueues a durable `construct.draft` job instead and returns the submission envelope — required for real corpora, since drafting spends two completions per document and runs past the request timeout. A synchronous draft is refused with 409 while a `construct.draft` job for the same space is queued or running |
 | POST | `/api/construct/draft/{id}/accept` | Attributed human acceptance: draft becomes vocabulary in `space_types` (write scope) |
 | POST | `/api/neurons` | Author a neuron (validated; always stored `proposed`) |
-| GET | `/api/neurons` | List (space/status filters) |
-| GET | `/api/neurons/graduation` | Leave-one-out redundancy candidates |
-| POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions |
+| GET | `/api/neurons` | List (`space_type`/`status` filters). Pages of `limit` neurons, 100 by default and at most 1,000 (`0` or above 1,000 is 400), from `offset`; the response carries `count`, the effective `limit`, `offset` and `has_more` |
+| GET | `/api/neurons/graduation` | Leave-one-out redundancy candidates. The corpus is grounded twice whatever the number of accepted neurons |
+| POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions: accept or reject a proposed neuron, retire an accepted one; any other move answers 409. Each appends to `review_history` |
+
+Graduation, review and the neuron list never run on a partial read: a failed
+read of the space's chunks or neurons is 503, and so is a stored chunk
+without a key or text, or a stored neuron that does not parse (the error
+names its key). Review checks every proposal of its batch before judging
+any. A `chunks` or `neurons` collection that does not exist yet reads as
+empty.
 
 ### Side-views (graph scopes)
+**Edition:** Enterprise
 
 | Method | Path | Description |
 |---|---|---|
@@ -97,21 +249,26 @@ Side-views are retrieval aids, never governed facts. Hybrid retrieval opts in
 with `include_side_views: true`.
 
 ### Durable governed jobs (graph scopes)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/jobs` | Idempotently submit `construct.ingest`, `construct.evaluate`, `construct.draft`, or `sideviews.generate` work; M21 context v4 selects verified local-CAS evaluation/job v2, M22 context v5 selects prepared-corpus derivation/job v3, and M23 context v6 selects raw-document preparation plus derivation/job v4 |
-| GET | `/api/jobs` | List projected job summaries with a tenant/filter-bound cursor and `archived=exclude\|include\|only`; explicit `offset` is deprecated and hot-only |
+| GET | `/api/jobs` | List projected job summaries with a tenant/filter-bound cursor and `archived=exclude\|include\|only`; `offset` is refused |
 | GET | `/api/jobs/{id}` | Read immutable input, result/error, and transition history; successful M21-M23 results include a durable `artifact_consumption` receipt, with a derivation receipt for M22/M23 and a nested preparation receipt for M23 |
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
 | POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |
-| GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, and catalog reconciliation health |
+| GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, whether the tenant is paused and why (`pause_reason`), stranded job count, and catalog reconciliation health |
+| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record) |
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
+| GET | `/health/jobs` | Durable job repository readiness (unauthenticated, root path) |
 
-`GET /health/jobs` exposes collection, data, and catalog failures observed by
-startup recovery or queue/catalog operations; it does not rescan all job
-history per health request. It is an operational root endpoint alongside
+`GET /health/jobs` reports failures observed by startup recovery or
+queue/catalog operations as `jobs: unavailable`; the failures themselves name
+tenants, so they go to the server log, not to the unauthenticated caller. It
+does not rescan all job history per health request. It is an operational root endpoint alongside
 `/health` and `/metrics`. Capacity exhaustion rejects new submission
 or retry admissions with HTTP 429 and `Retry-After: 1`; replaying an existing
 idempotent request does not need another slot. Quota updates and final slot
@@ -123,8 +280,11 @@ write failure leaves the job and its slot conservatively occupied and degrades
 health.
 
 ### Signed evaluation and Semantic Repair governance (specialized scopes)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
+| GET | `/health/promotions` | Promotion and signed-governance repository and authoritative-chain readiness (unauthenticated, root path) |
 | GET | `/api/governance/status` | Tenant-local configured-root and actor status; never private material |
 | GET | `/api/governance/keys` | Cursor-list root-certified public registrations |
 | POST | `/api/governance/keys` | Admin submits an externally root-signed public registration |
@@ -151,9 +311,9 @@ health.
 | GET | `/api/promotions/decisions/{id}` | Inspect one immutable decision and stored signed intent |
 | GET | `/api/promotions/current/{space_type}/{channel}` | Read the repairable selection projection |
 | POST | `/api/promotions/current/{space_type}/{channel}/rollback` | `promoter` submits an exact signed rollback intent |
-| GET | `/api/admin/promotions/status` | Admin authority/recovery status |
+| GET | `/api/admin/promotions/status` | Admin authority/recovery status. A stored promotion, evidence, key or attestation record that does not parse answers 503 naming its collection and key, here and on every promotion route that reads it, and fences the tenant's promotion mutations |
 | POST | `/api/admin/promotions/reconcile` | Admin dry-run/apply derived-head reconciliation |
-| POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery |
+| POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery; a tenant fenced by a failed recovery has its jobs recovered again too |
 | GET | `/api/admin/artifact-custody/evidence/{id}` | Live Admin-only deterministic M24 recovery plan for one immutable M21-M23 evidence record; metadata only, no CAS mutation |
 | GET | `/api/semantic-repairs/revisions` | Cursor-list compact immutable revision summaries (default/max 8); candidate and signature stay on detail |
 | POST | `/api/semantic-repairs/revisions` | `policy-author` submits one pre-signed revision embedding the exact unchanged M22 typed candidate |
@@ -167,7 +327,11 @@ The external root public key is process configuration, never tenant data. The
 HTTP service and CLI accept already signed statements only; private-key fields
 are rejected and no accepted authority or stored record contains signer private
 material. Stable principal ids enforce author/approver/promoter/attestor duty
-separation across key rotation. Revocation is prospective.
+separation across key rotation; they are registered in canonical form (NFC,
+trimmed, lower case) and compared in that form, and one user account holds
+one principal. Revocation is prospective. A signed policy revision may pin
+`minimum_authority_generation`; older evidence is refused at registration and
+at decision time. A rejection is final for its evidence bundle.
 
 M20 artifact records bind one canonical manifest and exact usage subject for
 each of corpus, graph, oracle, scorer, and verifier. Context v3 requires all
@@ -276,7 +440,10 @@ no CAS read or write for this projection. `cognigraph-artifacts` supplies the
 same tenant-scope and digest verifier to online evaluation and the offline CLI.
 The CLI creates and rereads a closed content-addressed bundle and restores a
 complete absent scope through verified sibling staging and no-replace
-publication. A final normal-CAS reread precedes the external restore receipt.
+publication. Into an existing scope it adds only the missing blobs, each
+verified while staged and published without replacement, after rereading the
+blobs already present. A final normal-CAS reread precedes the external restore
+receipt, which lists the added and the already present blobs.
 
 No M18-M23 generation changes: custody observations neither authorize
 promotion nor change evaluation quality. The unkeyed receipts prove one
@@ -310,8 +477,8 @@ channel and new signed authority.
 resolves the existing head and approved revision, uses the embedded candidate
 directly, and invokes the normal atomic construction reconciler for the
 supplied chunks. Selecting a head does not call this route automatically.
-Each call is capped at 1,000 chunks and holds the promotion transition lock
-through its one atomic batch; multiple calls do not form a generation-atomic
+Each call is capped at 1,000 chunks and holds the tenant's promotion
+transition lock through its one atomic batch; multiple calls do not form a generation-atomic
 deployment and can be separated by another promotion.
 M25 adds no durable repair job, drift scheduler, signed judge qualification,
 new artifact kind, CAS write, retained graph generation, consumer switch,
@@ -346,7 +513,25 @@ cross-tenant read path exists for any role (host-admin manages tenant
 records under the dedicated `TenantAdmin` scope, never tenant data).
 Auth lives in a separate control store.
 
+### Verified Semantic Repair generations (M26; Promoter and governance readers)
+**Edition:** Enterprise
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/semantic-repairs/generations` | Promoter builds one immutable verified graph generation from the current M22/M23 promotion head, the approved M25 authority, their receipts and the prepared corpus in the tenant-local CAS, with its semantic impact against the baseline; building does not deploy. Authentication is required even when the rest of the server runs without it |
+| GET | `/api/semantic-repairs/generations` | List generations (governance reader) |
+| GET | `/api/semantic-repairs/generations/{id}` | One complete generation |
+| POST | `/api/semantic-repairs/generations/{id}/deploy` | Promoter-signed deployment or one-step rollback: in one atomic batch, replaces the space's chunks, mentions and fact occurrences, validates or inserts shared entities, appends the deployment decision and advances the head; rollback first needs the signed promotion rollback |
+| GET | `/api/semantic-repairs/deployments/current/{space_type}` | The space type's deployed generation, `null` before the first deployment |
+
+M26 turns an approved M25 revision into a whole deployed graph generation, as
+one atomic replacement rather than per-batch `governed-ingest` calls. The
+signing, separation of duties and rollback procedure are in the
+[deployment runbook](../operations/governance/deployment.md#m26-verified-semantic-repair-generation-and-deployment).
+
 ### Query (read-write CGQL)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/query` | CGQL including mutations (INSERT/UPDATE/REPLACE/REMOVE/UPSERT); requires `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the `documents:write` scope |
@@ -364,7 +549,7 @@ Auth lives in a separate control store.
 | 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`) |
 | 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After` |
 | 500 | The backend failed while executing a valid query |
-| 503 | The backend is unavailable |
+| 503 | The backend is unavailable, or a control record the request depends on (its tenant or a user) cannot be read |
 
 ```json
 {
@@ -376,8 +561,52 @@ Auth lives in a separate control store.
 }
 ```
 
-Lua `graph.query()` raises the same messages as script errors;
-`POST /api/lua/execute` answers those as it does any script error.
+Lua `graph.query()` raises the same errors, and `POST /api/lua/execute`
+answers them with the same status and `code` as the CGQL routes, the message
+prefixed with `graph.query: `.
+
+### Lua script errors
+
+`POST /api/lua/execute` answers a failure the script caused with 4xx and
+keeps 500 for a fault of the engine or the store, so a bad script is not
+counted or logged as a server error:
+
+| Cause | Status | `code` |
+|---|---|---|
+| The script does not parse | 400 | `lua_syntax_error` |
+| The script raised an error, indexed `nil`, called a binding with arguments it refuses (an unknown direction, a missing argument), or returned a value with no JSON form, such as a function | 422 | `lua_script_error` |
+| The instruction limit, the time budget or the memory ceiling stopped the script | 422 | `lua_limit_exceeded` |
+| A binding's store call refused its input, such as `graph.traverse` with `max_depth` above 10, `graph.similarity` with a vector of another dimension or a `limit` above 1,000 | as on the matching HTTP route (400, 404, 409) | as on that route |
+| `graph.query()` failed | as on the CGQL routes (400, 403, 404, 422 with `query_budget_exceeded`) | as on those routes |
+| A write without `documents:write` | 403 | none |
+| A store fault inside a binding, or an engine fault | 500 | none |
+
+The message locates the script as `script:LINE:`, for a syntax error and
+for an error raised anywhere in the script, including inside a function it
+defines; a runtime error is followed by a Lua stack traceback:
+
+```json
+{"error": "Lua script error: syntax error: script:1: unexpected symbol near '<eof>'", "code": "lua_syntax_error"}
+{"error": "Lua script error: runtime error: script:2: attempt to index local 't' (a nil value)\nstack traceback: ...", "code": "lua_script_error"}
+```
+
+A binding's error reads `<binding>: <error>`, for example
+`graph.traverse: Validation error: ...`. A script that catches an error with
+`pcall` and raises a string of its own gets 422 `lua_script_error`; the
+instruction limit and the time budget cannot be caught.
+
+With authentication disabled a request has no user and Lua stays read-only;
+a write binding or a writing `graph.query()` answers 403 with
+`<binding> is refused: Lua is read-only when authentication is disabled`.
+With authentication on, a caller whose role lacks the scope reads
+`<binding> requires documents:write`.
+
+```json
+{
+  "error": "Lua script error: Script exceeded instruction limit",
+  "code": "lua_limit_exceeded"
+}
+```
 
 Parsed CGQL reads may inspect the eight M25-managed ordinary collections, but
 all five mutation forms targeting one are rejected. Opaque backend-native query
@@ -387,50 +616,68 @@ values. Direct operator database-file access is outside the HTTP/Lua product
 trust boundary.
 
 ### Sessions (unauthenticated; requires `COGNIGRAPH_AUTH_ENABLED` + `COGNIGRAPH_JWT_SECRET`)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/auth/login` | Exchange username/password for a short-lived HS256 JWT (stateless — no revocation; use API tokens for long-lived access) |
+| POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access. When the password opens accounts of that name in more than one tenant and no `tenant` is sent, 401 with code `tenant_required` |
+| POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password` of at least 8 characters); ends the caller's sessions, keeps API tokens |
+| GET | `/api/auth/session` | The verified caller, granted scopes and server edition; any valid identity, no data or tenant-admin scope needed; `Cache-Control: no-store`. With authentication disabled `user` is `null` and `scopes` empty |
+| DELETE | `/api/auth/sessions` | End every session issued to the caller so far; API tokens are not affected |
 
 ### Users & Auth (admin scope; active when `COGNIGRAPH_AUTH_ENABLED=true`)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/users` | Create a same-tenant user (`admin`, `editor`, `viewer`, `script-runner`, `policy-author`, `policy-approver`, `promoter`, or `artifact-attestor`); tenant Admin cannot create `host-admin` |
+| POST | `/api/users` | Create a same-tenant user (`admin`, `editor`, `viewer`, `script-runner`, `policy-author`, `policy-approver`, `promoter`, or `artifact-attestor`); tenant Admin cannot create `host-admin`. The username must not be blank or contain control characters, and the password needs at least 8 characters |
 | GET | `/api/users` | List same-tenant users; host-level identities remain hidden |
-| DELETE | `/api/users/{key}` | Delete a same-tenant user (revokes their tokens) |
-| POST | `/api/users/{key}/tokens` | Create API token (plaintext returned once) |
+| DELETE | `/api/users/{key}` | Delete a same-tenant user (revokes their tokens); the tenant's last Admin is refused with 409 |
+| POST | `/api/users/{key}/password` | Reset a same-tenant user's password (`password`, at least 8 characters); ends the user's sessions, keeps API tokens |
+| DELETE | `/api/users/{key}/sessions` | End every session issued to a same-tenant user so far |
+| POST | `/api/users/{key}/tokens` | Create API token (plaintext returned once); `expires_in_secs` is at most 3,153,600,000 (100 years), 0 never expires |
 | GET | `/api/users/{key}/tokens` | List tokens (names only, never hashes) |
 | DELETE | `/api/users/{key}/tokens/{token_key}` | Revoke token |
 | POST | `/api/users/{key}/tokens/{token_key}/rotate` | Rotate token in place and invalidate the old secret |
 
 ### Tenants (host-admin `TenantAdmin` scope; operational in multi-tenant mode)
+**Edition:** Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/tenants` | List tenant records and store-open state |
-| POST | `/api/tenants` | Create a tenant record |
-| POST | `/api/tenants/{name}` | Suspend or activate a tenant |
-| DELETE | `/api/tenants/{name}` | Delete credentials and tenant record, evict the store, and quarantine its redb/vector files; the default tenant cannot be deleted |
+| POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
+| POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin; the password needs at least 8 characters |
+| POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
+| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion whose running job step does not end within `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` answers 409, and one that fails stays suspended; either is finished by the next DELETE or the next start. The default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches |
+| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). At most 10,000 operations; a larger batch answers 400 and writes nothing |
 
 ### Cache
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/cache/stats` | Cache statistics (hits, misses, breakdown) |
 | POST | `/api/cache/clear` | Clear all cache entries |
 
 ### Other
+**Edition:** Community and Enterprise
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Service health check |
-| GET | `/health/database` | Database readiness check via backend-agnostic `ping()`; HTTP 200 when connected, HTTP 503 when disconnected |
-| GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) |
+| GET | `/health/database` | Database readiness check via backend-agnostic `ping()`; HTTP 200 when connected, HTTP 503 when disconnected, with the cause in the server log only. In multi-tenant mode it checks the control store (without authentication, the data directory) and opens no tenant store |
+| GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) for the whole process; with authentication enabled it needs a credential with the Admin scope, or in multi-tenant mode the host administrator's |
 | GET | `/openapi.yaml` | Current OpenAPI specification |
 | POST | `/api/lua/execute` | Execute Lua script |
-| GET | `/api/admin/export` | Export a hot JSON snapshot |
+| GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does). Host-level rows are left out: host-admin users, their tokens, tenant records and tenant work markers. Other users and their tokens are kept with their hashes |
 | GET | `/api/admin/logs` | Recent non-2xx responses (ring buffer): method, path, status, latency, message, tenant. Scoped to the caller's tenant: a rejected request belongs to the tenant of the caller who made it. Requests with no identifiable caller are listed too; on a multi-tenant server their path is reduced to the route (`/api/documents/…`) |
-| POST | `/api/admin/import` | Import an additive JSON snapshot. Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true` |
+| POST | `/api/admin/import` | Import an additive JSON snapshot of at most 1 GiB per request (413 above it; `cognigraph import` sends a larger snapshot in parts). Each request is checked whole and stored in one commit: a document that is not an object or states another identity, an edge without `_from`/`_to`, a collection of the other type, a conflicting index definition or a taken unique value refuses the request with nothing written. Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true`. A snapshot that holds a host-level row (a host-admin user or its token, a tenant record or work marker), a user row with an existing host-admin's key, or a default-tenant user named `host-admin` is refused (400, naming the row) before anything else |
 
 ---

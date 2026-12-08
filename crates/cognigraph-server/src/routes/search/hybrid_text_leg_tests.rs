@@ -235,7 +235,8 @@ async fn a_system_collection_as_the_text_source_is_forbidden() {
 }
 
 /// An empty collection is not a failure: the text leg found nothing and the
-/// vector leg answers.
+/// vector leg answers. The chunk's source does not exist, so the chunk is
+/// returned as itself.
 #[tokio::test]
 async fn an_empty_documents_collection_still_answers_from_the_vector_leg() {
     let backend = NativeBackend::new();
@@ -256,7 +257,7 @@ async fn an_empty_documents_collection_still_answers_from_the_vector_leg() {
         .unwrap()
         .0;
     assert!(response.get("bm25").is_none(), "{response}");
-    assert_eq!(ids(&response), ["documents/gone"]);
+    assert_eq!(ids(&response), ["embeddings/e"]);
 }
 
 /// The side-view leg is opt-in and stays best-effort: a store with no side

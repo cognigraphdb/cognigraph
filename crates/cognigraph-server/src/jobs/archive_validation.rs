@@ -2,15 +2,7 @@
 
 use super::*;
 
-pub(super) fn sort_job_summaries(jobs: &mut [JobSummaryRecord]) {
-    jobs.sort_by(|left, right| {
-        right
-            .created_at_ms
-            .cmp(&left.created_at_ms)
-            .then_with(|| right.id.cmp(&left.id))
-    });
-}
-pub(crate) fn validate_archive_record(job: &JobRecord) -> Result<(), CogniGraphError> {
+pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphError> {
     if !matches!(
         job.schema_version,
         JOB_SCHEMA_VERSION
@@ -50,7 +42,7 @@ pub(crate) fn validate_archive_record(job: &JobRecord) -> Result<(), CogniGraphE
     }
     Ok(())
 }
-pub(super) fn normalized_archive_lineage(job: &JobRecord) -> Result<Value, CogniGraphError> {
+pub(super) fn normalized_archive_lineage(job: &JobHeader) -> Result<Value, CogniGraphError> {
     let mut normalized = job.clone();
     normalized.archived_at_ms = None;
     normalized.updated_at_ms = 0;
@@ -64,16 +56,16 @@ pub(super) fn normalized_archive_lineage(job: &JobRecord) -> Result<Value, Cogni
     serde_json::to_value(normalized).map_err(CogniGraphError::from)
 }
 pub(super) fn same_archived_lineage(
-    left: &JobRecord,
-    right: &JobRecord,
+    left: &JobHeader,
+    right: &JobHeader,
 ) -> Result<bool, CogniGraphError> {
     validate_archive_record(left)?;
     validate_archive_record(right)?;
     Ok(normalized_archive_lineage(left)? == normalized_archive_lineage(right)?)
 }
 pub(crate) fn archive_matches_hot(
-    hot: &JobRecord,
-    archive: &JobRecord,
+    hot: &JobHeader,
+    archive: &JobHeader,
 ) -> Result<bool, CogniGraphError> {
     validate_archive_record(archive)?;
     if !hot.status.terminal() || hot.archived_at_ms.is_some() {

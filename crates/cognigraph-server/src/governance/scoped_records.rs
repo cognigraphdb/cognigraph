@@ -33,7 +33,7 @@ impl PromotionManager {
             .take(limit)
             .map(|value| {
                 deserialize_stored(value)
-                    .inspect_err(|error| self.record_error(tenant, error.to_string()))
+                    .inspect_err(|error| self.record_integrity_error(tenant, error))
             })
             .collect()
     }
@@ -108,11 +108,8 @@ impl PromotionManager {
             .await?
             .ok_or_else(|| conflict("semantic repair record disappeared during authority scan"))?;
         if collection == SEMANTIC_REPAIR_REVISIONS_COLLECTION {
-            let candidate = value
-                .get("candidate")
-                .ok_or_else(|| conflict("semantic repair revision is missing its candidate"))?;
             *candidate_bytes = candidate_bytes
-                .checked_add(canonical_json_bytes(candidate)?.len())
+                .checked_add(self.stored_candidate_value_size(key, &value)?)
                 .ok_or_else(|| {
                     conflict("semantic repair candidate storage accounting overflowed")
                 })?;
@@ -122,6 +119,6 @@ impl PromotionManager {
                 ));
             }
         }
-        deserialize_stored(value).inspect_err(|error| self.record_error(tenant, error.to_string()))
+        deserialize_stored(value).inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 }

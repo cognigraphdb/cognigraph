@@ -86,9 +86,8 @@ async fn flow() {
             }),
         )
         .await
-        .unwrap()
-        .job
-        .id;
+        .map(|submission| submission.job.header.id)
+        .unwrap();
     state.jobs.wait_for_artifact_consumption_started().await;
     tokio::time::timeout(Duration::from_secs(3), state.jobs.pause_tenant(TENANT))
         .await
@@ -180,7 +179,7 @@ async fn flow() {
     });
     assert!(
         manager
-            .import_snapshot(TENANT, INCARNATION, &tampered_import)
+            .import_snapshot(TENANT, INCARNATION, tampered_import.clone())
             .await
             .is_err()
     );
@@ -214,7 +213,7 @@ async fn flow() {
     });
     assert!(
         manager
-            .import_snapshot(TENANT, INCARNATION, &divergent_duplicate)
+            .import_snapshot(TENANT, INCARNATION, divergent_duplicate.clone())
             .await
             .is_err()
     );

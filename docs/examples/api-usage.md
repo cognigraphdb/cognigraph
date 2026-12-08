@@ -233,8 +233,10 @@ cognigraph artifact custody verify /mnt/backup/cognigraph-$EVIDENCE_ID \
   --tenant "$TENANT" --incarnation "$TENANT_INCARNATION"
 ```
 
-With the server stopped and the target scope absent, restore into an existing
-CAS root/`tenants` boundary and retain the receipt outside the CAS:
+With the server stopped, restore into an existing CAS root/`tenants` boundary
+and retain the receipt outside the CAS. The tenant scope may be absent or may
+already hold blobs from another evidence record's bundle; then only the
+missing, verified blobs are added:
 
 ```bash
 cognigraph artifact custody restore /mnt/backup/cognigraph-$EVIDENCE_ID \
@@ -275,8 +277,12 @@ curl http://localhost:3000/api/documents/documents/12345
 
 ### List
 
+One page at a time: `limit` is 100 when omitted and at most 1000. The reply's
+`next_offset` is where the next page starts, `null` on the last page.
+
 ```bash
 curl "http://localhost:3000/api/documents?collection=documents&limit=10&offset=0"
+# {"results": [...], "count": 10, "next_offset": 10}
 ```
 
 ### Update (partial)
@@ -333,6 +339,10 @@ curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&dire
 
 # Both directions
 curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&direction=any"
+
+# Pages: 100 edges by default, up to 1000 with limit; follow next_after_key while has_more
+curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&direction=any&limit=500"
+curl "http://localhost:3000/api/graph/relationships?vertex_id=documents/100&direction=any&limit=500&after_key=<next_after_key>"
 ```
 
 ### Traverse
@@ -434,7 +444,7 @@ curl -X POST http://localhost:3000/api/search/query \
 ### CGQL feature tour
 
 Grouping, aggregates, LET bindings, and 30+ built-ins — see
-`docs/cgql-v1.md` for the full language:
+[`docs/reference/cgql.md`](../reference/cgql.md) for the full language:
 
 ```bash
 curl -X POST http://localhost:3000/api/search/query \
@@ -512,6 +522,12 @@ curl -X POST http://localhost:3000/api/batch \
   }'
 ```
 
+The operations are `insert {collection, doc}`, `update {collection, key,
+merge}`, `replace {collection, key, doc}`, `delete {collection, key}` and
+`upsert {collection, doc}`. An upsert merges `doc` into the document with the
+same `_key` when one exists, counting earlier operations of the batch, and
+inserts it otherwise (under a generated key when `_key` is absent).
+
 ### Session login (JWT)
 
 With `COGNIGRAPH_AUTH_ENABLED=true` and `COGNIGRAPH_JWT_SECRET` set, exchange credentials for a
@@ -547,11 +563,11 @@ See [lua-scripting.md](lua-scripting.md) for comprehensive Lua examples.
 | `COGNIGRAPH_PORT` | `3000` | Server bind port |
 | `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `openai`, `ollama`, `gemini`, or `none` |
 | `OPENAI_API_KEY` | — | Required when provider is `openai` |
-| `OPENAI_BASE_URL` | — | Override the OpenAI endpoint for completion, side-views, and dedicated primary/partner judges |
+| `OPENAI_BASE_URL` | — | Override the OpenAI endpoint for completion, side-views, the dedicated primary/partner judges and OpenAI embeddings |
 | `COGNIGRAPH_EMBEDDING_MODEL` | — | Override embedding model name |
 | `COGNIGRAPH_COMPLETION_PROVIDER` | inferred from keys | Explicit `openai` / `gemini`; otherwise OpenAI key takes precedence, then Gemini |
 | `COGNIGRAPH_COMPLETION_MODEL` | `gpt-5.6-luna` / `gemini-3.8-flash` | Main completion provider model for construction/drafting and fallback review |
-| `GEMINI_API_KEY` / `GEMINI_BASE_URL` | unset / provider default | Gemini completion credentials and endpoint |
+| `GEMINI_API_KEY` / `GEMINI_BASE_URL` | unset / provider default | Gemini credentials; the endpoint override applies to completions only, Gemini embeddings use the public endpoint |
 | `COGNIGRAPH_SIDEVIEWS_PROVIDER` | inherits main provider | Separate side-view lane; explicit provider uses its own model default |
 | `COGNIGRAPH_SIDEVIEWS_MODEL` | inherits main model or separate provider default | Override side-view completion model |
 | `OLLAMA_BASE_URL` | — | Override Ollama endpoint |

@@ -10,6 +10,24 @@ impl PromotionManager {
         evidence: &PromotionEvidence,
         at_ms: u64,
     ) -> Result<(), CogniGraphError> {
+        self.validate_evidence_artifact_authority(
+            tenant,
+            incarnation,
+            evidence,
+            crate::governance::KeyUse::ActiveAt(at_ms),
+        )
+        .await
+    }
+
+    /// The evidence's candidate and baseline artifact sets, attested by keys
+    /// usable as `key_use` asks.
+    pub(crate) async fn validate_evidence_artifact_authority(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        evidence: &PromotionEvidence,
+        key_use: crate::governance::KeyUse,
+    ) -> Result<(), CogniGraphError> {
         let Some(authority) = &evidence.artifact_attestations else {
             return Ok(());
         };
@@ -23,22 +41,23 @@ impl PromotionManager {
             .iter()
             .find(|run| run.role == EvidenceRunRole::BaselineOriginal)
             .ok_or_else(|| conflict("promotion evidence has no baseline original run"))?;
-        self.validate_artifact_binding_set_active(
+        self.artifact_attestations_for(
             tenant,
             incarnation,
             &candidate.source.context,
             &authority.candidate,
-            at_ms,
+            key_use,
         )
         .await?;
-        self.validate_artifact_binding_set_active(
+        self.artifact_attestations_for(
             tenant,
             incarnation,
             &baseline.source.context,
             &authority.baseline,
-            at_ms,
+            key_use,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub async fn get_evidence(
@@ -50,11 +69,16 @@ impl PromotionManager {
         validate_record_id("evidence id", id)?;
         self.ensure_repository(tenant).await?;
         let key = scoped_key(tenant, incarnation, "e", id);
+        if let Some(record) = authority_memo::memo_evidence(&key) {
+            return Ok(record);
+        }
+        self.metrics.evidence_loads.fetch_add(1, Ordering::Relaxed);
         let record = self
             .get_authority_raw(tenant, EVIDENCE_COLLECTION, &key)
             .await?
             .ok_or_else(|| not_found("promotion evidence", id))?;
         self.validate_stored_evidence(&record, tenant, incarnation)?;
+        authority_memo::remember_evidence(&key, &record);
         Ok(record)
     }
 

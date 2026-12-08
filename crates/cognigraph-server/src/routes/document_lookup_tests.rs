@@ -198,7 +198,10 @@ async fn lua_connection_classification_is_typed_and_pcall_can_handle_errors() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    // A script's own error text cannot pose as an outage or a refusal: it is
+    // the script's error.
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], json!("lua_script_error"));
 }
 
 struct LookupBackend;

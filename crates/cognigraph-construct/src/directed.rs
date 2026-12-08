@@ -22,11 +22,12 @@
 //!    license a fact.
 //!
 //! Survivors become ordinary `GroundedFact`s and flow through the SAME
-//! writer as rule grounding (`ingest_chunks_grounded_by`): same
-//! occurrence-v1 rows, same delete-and-rebuild reconciliation, same
-//! semantics sidecar. A directed fact is distinguishable by its
-//! `reviewed_by` attribution (`directed:<model>@directed-policy-v2`), not
-//! by a parallel schema.
+//! writer as rule grounding (`ingest_chunks_grounded_within`): same
+//! occurrence-v1 rows, same atomic reconciliation, same semantics sidecar. A
+//! directed fact is distinguishable by its `reviewed_by` attribution
+//! (`directed:<model>@directed-policy-v4`), not by a parallel schema, and a
+//! run replaces only the directed facts of its own taxonomy's relations on an
+//! unchanged chunk.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,12 +39,14 @@ use cognigraph_embeddings::completion::CompletionProvider;
 
 use crate::evidence::{canonical_chunks, canonical_text};
 use crate::grounding::{GroundedFact, affirms_phrase, sentence_bounds};
-use crate::ingest::{entity_key, ingest_chunks_grounded_by};
+use crate::ingest::{
+    ConstructionScope, entity_key, ingest_chunks_grounded_within, same_entity_name,
+};
 use crate::refusals::{DirectedGate, Refusal};
 use crate::types::{Chunk, EntityDef, Fact, SpaceType};
 
 /// The extraction policy revision, stamped into `reviewed_by` attribution.
-pub const DIRECTED_POLICY: &str = "directed-policy-v2";
+pub const DIRECTED_POLICY: &str = "directed-policy-v4";
 
 /// One relation the caller wants facts for.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +93,18 @@ struct DirectedResponse {
     facts: Vec<DirectedProposal>,
 }
 
+/// A directed completion's validated proposals, not yet gated or written.
+/// Produced by [`directed_extract`] without touching the store, so a caller
+/// can run the model call outside its write boundary and hand the result to
+/// [`directed_apply`] once admission has been checked again.
+#[derive(Debug, Clone)]
+pub struct DirectedExtraction {
+    taxonomy: Vec<DirectedRelation>,
+    chunks: Vec<Chunk>,
+    proposals: Vec<DirectedProposal>,
+    extracted_by: String,
+}
+
 /// Extract directed facts from `chunks` and write the survivors.
 ///
 /// One completion call over the given chunks — callers submit bounded
@@ -103,6 +118,18 @@ pub async fn directed_ingest(
     chunks: &[Chunk],
     provider: &dyn CompletionProvider,
 ) -> Result<DirectedOutcome> {
+    let extraction = directed_extract(taxonomy, chunks, provider).await?;
+    directed_apply(backend, space_id, &extraction).await
+}
+
+/// The completion half of [`directed_ingest`]: validate the request, make
+/// the one model call and validate its whole envelope. Reads and writes
+/// nothing in the store.
+pub async fn directed_extract(
+    taxonomy: &[DirectedRelation],
+    chunks: &[Chunk],
+    provider: &dyn CompletionProvider,
+) -> Result<DirectedExtraction> {
     validate_taxonomy(taxonomy)?;
     if chunks.is_empty() {
         return Err(CogniGraphError::ValidationError("chunks is empty".into()));
@@ -130,7 +157,12 @@ pub async fn directed_ingest(
             &proposal_schema(taxonomy, chunks),
         )
         .await
-        .map_err(|e| CogniGraphError::BackendError(format!("directed completion failed: {e}")))?;
+        .map_err(|e| {
+            cognigraph_embeddings::report("completion", "directed extraction", &e);
+            CogniGraphError::ProviderUnavailable {
+                provider: "completion",
+            }
+        })?;
     // Validate the entire envelope before any backend access. A malformed
     // response must never become an empty delete-and-rebuild replacement.
     let proposals = serde_json::from_value::<DirectedResponse>(response)
@@ -141,12 +173,54 @@ pub async fn directed_ingest(
         })?
         .facts;
 
-    let extracted_by = format!("directed:{}@{}", provider.model_name(), DIRECTED_POLICY);
+    Ok(DirectedExtraction {
+        taxonomy: taxonomy.to_vec(),
+        chunks: chunks.to_vec(),
+        proposals,
+        extracted_by: format!("directed:{}@{}", provider.model_name(), DIRECTED_POLICY),
+    })
+}
+
+/// The write half of [`directed_ingest`]: gate the extracted proposals and
+/// write the survivors into `space_id`.
+pub async fn directed_apply(
+    backend: &dyn GraphBackend,
+    space_id: &str,
+    extraction: &DirectedExtraction,
+) -> Result<DirectedOutcome> {
+    let DirectedExtraction {
+        taxonomy,
+        chunks,
+        proposals,
+        extracted_by,
+    } = extraction;
+    let chunks = chunks.as_slice();
+    // The names already stored under every endpoint's key, so a different
+    // name sharing a key is refused rather than merged into the stored one.
+    let mut stored = BTreeMap::new();
+    for proposal in proposals {
+        for name in [&proposal.source, &proposal.target] {
+            let key = entity_key(&canonical_text(name));
+            if stored.contains_key(&key) {
+                continue;
+            }
+            if let Some(name) = backend
+                .get_document("entities", &key)
+                .await?
+                .as_ref()
+                .and_then(|stored| stored.get("name"))
+                .and_then(Value::as_str)
+            {
+                stored.insert(key, name.to_string());
+            }
+        }
+    }
     let (grounded, mut entities, refusals) =
-        gate_directed_proposals(chunks, taxonomy, &proposals, &extracted_by);
+        gates::gate_directed_proposals_against(chunks, taxonomy, proposals, extracted_by, &stored);
 
     // Entity identity is first-writer-wins across the store: when a key
-    // already exists, adopt the stored name and type so a later document's
+    // already holds the same name up to case and whitespace (the gates refused
+    // any other), adopt the stored name and type so a later document's
     // wording cannot fork (or fail) an identity the graph already holds.
     for entity in &mut entities {
         if let Some(stored) = backend
@@ -177,17 +251,21 @@ pub async fn directed_ingest(
         entities,
         relation_rules: Vec::new(),
     };
-    let facts_grounded = ingest_chunks_grounded_by(backend, space_id, &config, chunks, &|chunk| {
-        by_chunk.get(&chunk.id).cloned().unwrap_or_default()
-    })
-    .await?;
+    // The run replaces only its own facts of this taxonomy's relations: rule
+    // facts and other taxonomies' facts over the same unchanged chunk stay.
+    let scope = ConstructionScope::directed(taxonomy.iter().map(|r| r.relation.clone()));
+    let facts_grounded =
+        ingest_chunks_grounded_within(backend, space_id, &config, chunks, &scope, &|chunk| {
+            by_chunk.get(&chunk.id).cloned().unwrap_or_default()
+        })
+        .await?;
 
     Ok(DirectedOutcome {
         proposed: proposals.len(),
         facts_grounded,
         skips: refusals.iter().map(|r| r.reason.clone()).collect(),
         refusals,
-        extracted_by,
+        extracted_by: extracted_by.clone(),
     })
 }
 

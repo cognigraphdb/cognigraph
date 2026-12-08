@@ -16,7 +16,7 @@ export class CogniGraphError extends Error {
   readonly status: number;
   readonly code: string | undefined;
   readonly body: unknown;
-  /** Transient: 408, 429, 503, a client timeout or a network failure. */
+  /** Transient: 408, 429, 502, 503, 504, a client timeout or a network failure. */
   readonly retryable: boolean = false;
   /** From the server's `Retry-After` header, when present and valid. */
   readonly retryAfterMs: number | undefined;
@@ -43,8 +43,16 @@ export class NotFoundError extends CogniGraphError {}
 export class ConflictError extends CogniGraphError {}
 /** 409 with `code: "unique_violation"`: a declared unique constraint refused the write. */
 export class UniqueViolationError extends ConflictError {}
-/** 500: execution, storage or budget failure. Not retried. */
+/** 500 or another 5xx: execution, storage or budget failure. Not retried. */
 export class ServerError extends CogniGraphError {}
+/** 502 from a proxy or router in front of the server, as during a restart. */
+export class BadGatewayError extends ServerError {
+  override readonly retryable = true;
+}
+/** 504 from a proxy or router in front of the server: it gave up waiting. */
+export class GatewayTimeoutError extends ServerError {
+  override readonly retryable = true;
+}
 
 /** 408 from the server, or the client's own `timeoutMs` elapsing (status 0). */
 export class TimeoutError extends CogniGraphError {
@@ -74,7 +82,9 @@ const BY_STATUS: Record<number, typeof CogniGraphError> = {
   409: ConflictError,
   429: RateLimitError,
   500: ServerError,
+  502: BadGatewayError,
   503: UnavailableError,
+  504: GatewayTimeoutError,
 };
 
 /** The typed error for an HTTP failure response. */

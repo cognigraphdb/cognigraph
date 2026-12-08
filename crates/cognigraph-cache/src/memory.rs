@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
@@ -8,16 +8,49 @@ use tokio::sync::RwLock;
 
 use cognigraph_core::SearchHit;
 
-use crate::normalize::normalize_query;
-use crate::similarity::cosine_similarity;
+use crate::similarity::{unit_similarity, unit_vector};
+use crate::size::entry_bytes;
 use crate::traits::QueryCache;
 use crate::types::{CacheConfig, CacheEntry, CacheHit, CacheKey, CacheStats, SearchMode};
 
 type EmbeddingCache = LruCache<(String, String), CacheEntry<Vec<f64>>>;
-/// (collection, search_mode, params) → [(embedding, cache_key)]. Params
-/// partition the buckets so a similar query can never borrow results that
-/// were computed under different request parameters.
+/// (collection, search_mode, params) → [(unit query vector, cache_key)].
+/// Params partition the buckets so a similar query can never borrow results
+/// that were computed under different request parameters. Vectors are
+/// stored at length one, so a comparison is a single dot product.
 type SimilarityIndex = HashMap<(String, SearchMode, String), Vec<(Vec<f64>, CacheKey)>>;
+
+/// A cached result list with the bytes it is charged against the budget.
+struct StoredResults {
+    entry: CacheEntry<Arc<Vec<SearchHit>>>,
+    bytes: usize,
+}
+
+/// The result LRU and the bytes its entries hold. Neither LRU reserves
+/// capacity up front: the configured count is enforced on insertion.
+struct Results {
+    lru: LruCache<CacheKey, StoredResults>,
+    bytes: usize,
+}
+
+impl Results {
+    fn remove(&mut self, key: &CacheKey) -> Option<StoredResults> {
+        let removed = self.lru.pop(key)?;
+        self.bytes -= removed.bytes;
+        Some(removed)
+    }
+
+    fn pop_oldest(&mut self) -> Option<CacheKey> {
+        let (key, removed) = self.lru.pop_lru()?;
+        self.bytes -= removed.bytes;
+        Some(key)
+    }
+
+    fn clear(&mut self) {
+        self.lru.clear();
+        self.bytes = 0;
+    }
+}
 
 /// In-memory query cache with LRU eviction and similarity-aware lookup.
 pub struct InMemoryCache {
@@ -26,26 +59,33 @@ pub struct InMemoryCache {
     /// Advanced by every result invalidation. A search captures this before
     /// reading backend data and may insert only if it is unchanged.
     result_generation: AtomicU64,
-    /// Embedding cache: (normalized_query, model) → embedding vector
+    /// Embedding cache: (exact query text, model) → embedding vector. The
+    /// key is the text the provider embedded, so "IT" and "it" never share.
     embeddings: RwLock<EmbeddingCache>,
-    /// Search result cache: CacheKey → results
-    results: RwLock<LruCache<CacheKey, CacheEntry<Vec<SearchHit>>>>,
-    /// Similarity index: (collection, search_mode) → [(embedding, cache_key)]
+    /// Search result cache: CacheKey → results, bounded by count and bytes
+    results: RwLock<Results>,
+    /// Similarity index: (collection, search_mode, params) → unit vectors.
     /// Used for scanning cached embeddings to find similar queries.
     sim_index: RwLock<SimilarityIndex>,
 }
 
 impl InMemoryCache {
     pub fn new(config: CacheConfig) -> Self {
-        let cap = NonZeroUsize::new(config.max_entries.max(1)).unwrap();
         Self {
             stats: CacheStats::new(),
             result_generation: AtomicU64::new(0),
-            embeddings: RwLock::new(LruCache::new(cap)),
-            results: RwLock::new(LruCache::new(cap)),
+            embeddings: RwLock::new(LruCache::unbounded()),
+            results: RwLock::new(Results {
+                lru: LruCache::unbounded(),
+                bytes: 0,
+            }),
             sim_index: RwLock::new(HashMap::new()),
             config,
         }
+    }
+
+    fn max_entries(&self) -> usize {
+        self.config.max_entries.max(1)
     }
 
     /// Remove a key from the similarity index.
@@ -73,10 +113,10 @@ impl InMemoryCache {
         let mut sim = self.sim_index.write().await;
         let mut cache = self.results.write().await;
         for key in keys {
-            let stale = match cache.peek(key) {
-                Some(entry) if !entry.is_expired() => false,
+            let stale = match cache.lru.peek(key) {
+                Some(stored) if !stored.entry.is_expired() => false,
                 Some(_) => {
-                    cache.pop(key);
+                    cache.remove(key);
                     true
                 }
                 None => true,
@@ -95,12 +135,16 @@ impl InMemoryCache {
         results: Vec<SearchHit>,
         meta: Option<serde_json::Value>,
     ) -> bool {
-        let entry = CacheEntry {
-            data: results,
-            query_embedding: query_embedding.clone(),
-            meta,
-            inserted_at: std::time::Instant::now(),
-            ttl: self.config.ttl(),
+        let unit = query_embedding.as_deref().and_then(unit_vector);
+        let bytes = entry_bytes(key, &results, meta.as_ref(), unit.as_ref().map(Vec::len));
+        let stored = StoredResults {
+            entry: CacheEntry {
+                data: Arc::new(results),
+                meta,
+                inserted_at: std::time::Instant::now(),
+                ttl: self.config.ttl(),
+            },
+            bytes,
         };
 
         // Invalidation takes the same locks in the same order and advances
@@ -114,33 +158,57 @@ impl InMemoryCache {
         }
         // A key has exactly one similarity-index row. Remove it even when the
         // result LRU no longer contains the old entry (for example, an exact
-        // expiry raced with this replacement).
+        // expiry raced with this replacement). The replaced entry goes too:
+        // it answered an older search than this one.
         Self::remove_from_sim_index(&mut sim, key);
-        if let Some((evicted_key, _)) = cache.push(key.clone(), entry)
-            && evicted_key != *key
-        {
-            self.stats.record_eviction();
-            Self::remove_from_sim_index(&mut sim, &evicted_key);
+        cache.remove(key);
+        if bytes > self.config.max_bytes {
+            tracing::debug!(
+                collection = %key.collection,
+                bytes,
+                max_bytes = self.config.max_bytes,
+                "Result entry larger than the cache budget; not cached"
+            );
+            return false;
         }
-        if let Some(embedding) = query_embedding {
+        while cache.lru.len() >= self.max_entries() || cache.bytes + bytes > self.config.max_bytes {
+            let Some(evicted) = cache.pop_oldest() else {
+                break;
+            };
+            self.stats.record_eviction();
+            Self::remove_from_sim_index(&mut sim, &evicted);
+        }
+        cache.bytes += bytes;
+        cache.lru.push(key.clone(), stored);
+        if let Some(unit) = unit {
             let bucket_key = (
                 key.collection.clone(),
                 key.search_mode.clone(),
                 key.params.clone(),
             );
-            sim.entry(bucket_key)
-                .or_default()
-                .push((embedding, key.clone()));
+            sim.entry(bucket_key).or_default().push((unit, key.clone()));
         }
         true
+    }
+
+    /// The live entry under `key`, marked as used; an expired one is removed.
+    fn use_entry(
+        cache: &mut Results,
+        key: &CacheKey,
+    ) -> Option<(Arc<Vec<SearchHit>>, Option<serde_json::Value>)> {
+        if cache.lru.peek(key)?.entry.is_expired() {
+            cache.remove(key);
+            return None;
+        }
+        let stored = cache.lru.get(key)?;
+        Some((stored.entry.data.clone(), stored.entry.meta.clone()))
     }
 }
 
 #[async_trait]
 impl QueryCache for InMemoryCache {
     async fn get_embedding(&self, query: &str, model: &str) -> Option<Vec<f64>> {
-        let normalized = normalize_query(query);
-        let key = (normalized, model.to_string());
+        let key = (query.to_string(), model.to_string());
         let mut cache = self.embeddings.write().await;
 
         if let Some(entry) = cache.get(&key) {
@@ -154,16 +222,22 @@ impl QueryCache for InMemoryCache {
     }
 
     async fn put_embedding(&self, query: &str, model: &str, embedding: Vec<f64>) {
-        let normalized = normalize_query(query);
-        let key = (normalized, model.to_string());
+        // An empty vector could only be replayed as a wrong answer.
+        if embedding.is_empty() {
+            return;
+        }
+        let key = (query.to_string(), model.to_string());
         let entry = CacheEntry {
             data: embedding,
-            query_embedding: None,
             meta: None,
             inserted_at: std::time::Instant::now(),
             ttl: self.config.ttl(),
         };
         let mut cache = self.embeddings.write().await;
+        cache.pop(&key);
+        while cache.len() >= self.max_entries() {
+            cache.pop_lru();
+        }
         cache.put(key, entry);
     }
 
@@ -173,34 +247,41 @@ impl QueryCache for InMemoryCache {
         query_embedding: Option<&[f64]>,
     ) -> Option<CacheHit> {
         // 1. Try exact key match
-        let mut expired_exact = None;
-        {
+        let (exact, expired_exact) = {
             let mut cache = self.results.write().await;
-            if let Some(entry) = cache.get(key) {
-                if entry.is_expired() {
-                    cache.pop(key);
-                    expired_exact = Some(key.clone());
-                } else {
-                    self.stats.record_hit_direct();
-                    tracing::debug!(
-                        collection = %key.collection,
-                        query = %key.normalized_query,
-                        "Cache hit (exact match)"
-                    );
-                    return Some(CacheHit {
-                        results: entry.data.clone(),
-                        similarity: 1.0,
-                        meta: entry.meta.clone(),
-                    });
-                }
-            }
+            let present = cache.lru.peek(key).is_some();
+            let exact = Self::use_entry(&mut cache, key);
+            (exact, present && cache.lru.peek(key).is_none())
+        };
+        if let Some((results, meta)) = exact {
+            self.stats.record_hit_direct();
+            tracing::debug!(
+                collection = %key.collection,
+                query = %key.normalized_query,
+                "Cache hit (exact match)"
+            );
+            return Some(CacheHit {
+                results,
+                similarity: 1.0,
+                meta,
+            });
         }
-        if let Some(expired) = expired_exact {
-            self.remove_stale_from_sim_index(&[expired]).await;
+        if expired_exact {
+            self.remove_stale_from_sim_index(std::slice::from_ref(key))
+                .await;
         }
 
-        // 2. Try similarity-aware lookup if embedding provided
-        if let Some(query_emb) = query_embedding {
+        // 2. Try similarity-aware lookup if a comparable embedding is given.
+        // Only entries that could be used are collected: at or above the
+        // strong threshold, or above the floor. Anything else is a miss that
+        // copies nothing and leaves the eviction order as it was.
+        if let Some(query) = query_embedding.and_then(unit_vector) {
+            let floor = self.config.similarity_floor;
+            let strong = self.config.strong_threshold;
+            let usable = |similarity: f64| {
+                similarity > 0.0
+                    && (similarity >= strong || crate::cache_weight(similarity, floor) > 0.0)
+            };
             let bucket_key = (
                 key.collection.clone(),
                 key.search_mode.clone(),
@@ -215,44 +296,29 @@ impl QueryCache for InMemoryCache {
                     .get(&bucket_key)
                     .into_iter()
                     .flatten()
-                    .filter_map(|(cached_emb, cached_key)| {
-                        let similarity = cosine_similarity(query_emb, cached_emb);
-                        (similarity > 0.0).then(|| (similarity, cached_key.clone()))
+                    .filter_map(|(cached, cached_key)| {
+                        let similarity = unit_similarity(&query, cached)?;
+                        usable(similarity).then(|| (similarity, cached_key.clone()))
                     })
                     .collect()
             };
-            candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
 
             let mut stale_keys = Vec::new();
             for (similarity, similar_key) in candidates {
-                let hit = {
+                let found = {
                     let mut cache = self.results.write().await;
-                    match cache.get(&similar_key) {
-                        Some(entry) if !entry.is_expired() => Some(CacheHit {
-                            results: entry.data.clone(),
-                            similarity,
-                            meta: entry.meta.clone(),
-                        }),
-                        Some(_) => {
-                            cache.pop(&similar_key);
-                            None
-                        }
-                        None => None,
-                    }
+                    Self::use_entry(&mut cache, &similar_key)
                 };
-                let Some(hit) = hit else {
+                let Some((results, meta)) = found else {
                     stale_keys.push(similar_key);
                     continue;
                 };
-
                 self.remove_stale_from_sim_index(&stale_keys).await;
-                if similarity >= self.config.strong_threshold {
+                if similarity >= strong {
                     self.stats.record_hit_direct();
-                } else if crate::cache_weight(similarity, self.config.similarity_floor) > 0.0 {
-                    self.stats.record_hit_assisted();
                 } else {
-                    self.stats.record_miss();
-                    return None;
+                    self.stats.record_hit_assisted();
                 }
                 tracing::debug!(
                     collection = %key.collection,
@@ -260,7 +326,11 @@ impl QueryCache for InMemoryCache {
                     original_query = %similar_key.normalized_query,
                     "Cache hit (similarity={similarity:.3})"
                 );
-                return Some(hit);
+                return Some(CacheHit {
+                    results,
+                    similarity,
+                    meta,
+                });
             }
             self.remove_stale_from_sim_index(&stale_keys).await;
         }
@@ -306,7 +376,7 @@ impl QueryCache for InMemoryCache {
         let mut sim = self.sim_index.write().await;
         let mut cache = self.results.write().await;
         self.result_generation.fetch_add(1, Ordering::AcqRel);
-        cache.pop(key);
+        cache.remove(key);
         Self::remove_from_sim_index(&mut sim, key);
     }
 
@@ -315,6 +385,7 @@ impl QueryCache for InMemoryCache {
         let mut cache = self.results.write().await;
         self.result_generation.fetch_add(1, Ordering::AcqRel);
         let keys_to_remove: Vec<CacheKey> = cache
+            .lru
             .iter()
             .filter(|(k, _)| k.collection == collection)
             .map(|(k, _)| k.clone())
@@ -326,7 +397,7 @@ impl QueryCache for InMemoryCache {
 
         let count = keys_to_remove.len();
         for key in &keys_to_remove {
-            cache.pop(key);
+            cache.remove(key);
         }
         for key in &keys_to_remove {
             Self::remove_from_sim_index(&mut sim, key);
@@ -344,7 +415,7 @@ impl QueryCache for InMemoryCache {
         let mut sim = self.sim_index.write().await;
         let mut cache = self.results.write().await;
         self.result_generation.fetch_add(1, Ordering::AcqRel);
-        if cache.is_empty() && sim.is_empty() {
+        if cache.lru.is_empty() && sim.is_empty() {
             return;
         }
         cache.clear();
@@ -366,13 +437,17 @@ impl QueryCache for InMemoryCache {
     }
 
     async fn entry_count(&self) -> usize {
-        self.results.read().await.len()
+        self.results.read().await.lru.len()
     }
 
     fn config(&self) -> &CacheConfig {
         &self.config
     }
 }
+
+#[cfg(test)]
+#[path = "memory_bounds_tests.rs"]
+mod bounds_tests;
 
 #[cfg(test)]
 mod tests {
@@ -386,6 +461,7 @@ mod tests {
             enabled: true,
             ttl_secs: 300,
             max_entries,
+            max_bytes: usize::MAX,
             similarity_floor: 0.7,
             strong_threshold: 0.97,
             backend: CacheStore::Memory,
@@ -468,8 +544,10 @@ mod tests {
             .results
             .write()
             .await
+            .lru
             .peek_mut(&stale)
             .expect("stale entry exists")
+            .entry
             .inserted_at = Instant::now() - Duration::from_secs(301);
 
         let found = cache

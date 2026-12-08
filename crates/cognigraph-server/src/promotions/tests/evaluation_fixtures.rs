@@ -1,6 +1,24 @@
 //! Evaluation fixtures.
 
+use std::cell::RefCell;
+
 use super::*;
+
+thread_local! {
+    static ATTESTED_ORACLE_SPEC: RefCell<Option<EvalSpec>> = const { RefCell::new(None) };
+}
+
+/// Attest oracles built on this thread with `spec` instead of the job's.
+pub(super) fn attest_oracle_spec(spec: Option<EvalSpec>) {
+    ATTESTED_ORACLE_SPEC.with(|slot| *slot.borrow_mut() = spec);
+}
+
+/// The eval spec the fixtures' attested oracles carry.
+pub(super) fn attested_oracle_spec() -> EvalSpec {
+    ATTESTED_ORACLE_SPEC
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(eval_spec)
+}
 
 pub(super) fn digest(label: &str) -> String {
     digest_bytes(label.as_bytes())

@@ -3,9 +3,9 @@
 //! (gates are opt-in per rule because global
 //! gating was rejected by measurement — it collapsed an honest kit's
 //! recall). For every rule the advisor grounds the corpus under each
-//! candidate gate — none, source, target, both — using `ground_chunk`
-//! itself, so the numbers come from the exact production gate semantics,
-//! never a reimplementation. No LLM, no writes; the author decides.
+//! candidate gate — none, source, target, both — through the same
+//! grounding plan `ground_chunk` uses, so the numbers come from the exact
+//! production gate semantics, never a reimplementation. No LLM, no writes; the author decides.
 //!
 //! Reading the numbers: a chunk that grounds ungated but not under a gate
 //! is a grounding whose licensing sentence does not name the endpoint —
@@ -19,7 +19,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 use crate::grounding::{
-    effective_config, effective_vetoes, ground_chunk, relation_semantics_signals, sentence_bounds,
+    GroundingPlan, GroundingRevision, PreparedText, effective_config, effective_vetoes,
+    relation_semantics_signals, sentence_bounds,
 };
 use crate::types::{Chunk, EndpointRef, Neuron, SpaceType};
 
@@ -59,7 +60,10 @@ pub struct GateAdvice {
     pub fact: String,
     /// The rule's gate as currently authored.
     pub current_gate: Vec<EndpointRef>,
-    /// Chunks grounding this fact with no gate at all.
+    /// The rule's trigger phrases, accepted hints' included: they tell two
+    /// rules on one triple apart.
+    pub triggers: Vec<String>,
+    /// Chunks this rule grounds in with no gate at all.
     pub grounds_ungated: usize,
     pub source_gate: GateOutcome,
     pub target_gate: GateOutcome,
@@ -101,13 +105,20 @@ pub struct GateAdvisorReport {
 
 const SAMPLE_CAP: usize = 3;
 
-fn fact_line(fact: &crate::types::Fact) -> String {
-    format!("{} --{}--> {}", fact.source, fact.relation, fact.target)
-}
-
 /// Analyze the EFFECTIVE config (base rules + accepted hints, exactly what
 /// grounding runs) against a corpus and advise per-rule sentence gates.
 pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> GateAdvisorReport {
+    advise_gates_over(space, neurons, chunks)
+}
+
+/// [`advise_gates`] over borrowed chunks from anywhere (for example every
+/// document of a per-document draft), so the corpus is not copied into one
+/// slice first.
+pub fn advise_gates_over<'c>(
+    space: &SpaceType,
+    neurons: &[Neuron],
+    chunks: impl IntoIterator<Item = &'c Chunk>,
+) -> GateAdvisorReport {
     let config = effective_config(space, neurons);
     let vetoes = effective_vetoes(neurons);
 
@@ -124,8 +135,9 @@ pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> 
     let gated_target = with_gate(&[EndpointRef::Target]);
     let gated_both = with_gate(&[EndpointRef::Source, EndpointRef::Target]);
 
-    // Per fact: which chunks ground under each variant, plus the licensing
-    // sentence from the ungated pass (the sample material).
+    // Per rule (by index; two rules may share a triple): which chunks
+    // ground under each variant, plus the licensing sentence from the
+    // ungated pass (the sample material). The variants keep the rule order.
     #[derive(Default)]
     struct PerFact {
         ungated: Vec<(String, String)>, // (chunk_id, sentence)
@@ -136,24 +148,30 @@ pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> 
         target_blocked_ids: Vec<usize>,
         both_blocked_ids: Vec<usize>,
     }
-    let mut per_fact: HashMap<String, PerFact> = HashMap::new();
+    let mut per_rule: HashMap<usize, PerFact> = HashMap::new();
 
+    // Each variant is compiled once and each chunk prepared once for all four.
+    let revision = GroundingRevision::default();
+    let plan_ungated = GroundingPlan::new(revision, &ungated, &vetoes);
+    let plan_source = GroundingPlan::new(revision, &gated_source, &vetoes);
+    let plan_target = GroundingPlan::new(revision, &gated_target, &vetoes);
+    let plan_both = GroundingPlan::new(revision, &gated_both, &vetoes);
     for chunk in chunks {
-        let grounded = ground_chunk(&chunk.id, &chunk.text, &ungated, &vetoes);
-        let with = |variant: &SpaceType| -> Vec<String> {
-            ground_chunk(&chunk.id, &chunk.text, variant, &vetoes)
+        let text = PreparedText::new(&chunk.text);
+        let grounded = plan_ungated.ground_indexed(&chunk.id, &text);
+        let with = |plan: &GroundingPlan| -> Vec<usize> {
+            plan.ground_indexed(&chunk.id, &text)
                 .into_iter()
-                .map(|g| fact_line(&g.fact))
+                .map(|(index, _)| index)
                 .collect()
         };
-        let source_facts = with(&gated_source);
-        let target_facts = with(&gated_target);
-        let both_facts = with(&gated_both);
+        let source_facts = with(&plan_source);
+        let target_facts = with(&plan_target);
+        let both_facts = with(&plan_both);
 
-        for g in grounded {
-            let fact = fact_line(&g.fact);
+        for (rule_index, g) in grounded {
             let (start, end) = sentence_bounds(&chunk.text, g.trigger_span.0);
-            let entry = per_fact.entry(fact.clone()).or_default();
+            let entry = per_rule.entry(rule_index).or_default();
             let index = entry.ungated.len();
             entry
                 .ungated
@@ -171,7 +189,7 @@ pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> 
                 ),
                 (&both_facts, &mut entry.both, &mut entry.both_blocked_ids),
             ] {
-                if facts.contains(&fact) {
+                if facts.contains(&rule_index) {
                     *grounds += 1;
                 } else {
                     blocked.push(index);
@@ -183,9 +201,10 @@ pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> 
     let mut rules: Vec<GateAdvice> = config
         .relation_rules
         .iter()
-        .map(|rule| {
+        .enumerate()
+        .map(|(index, rule)| {
             let fact = format!("{} --{}--> {}", rule.source, rule.relation, rule.target);
-            let stats = per_fact.remove(&fact).unwrap_or_default();
+            let stats = per_rule.remove(&index).unwrap_or_default();
             let total = stats.ungated.len();
             let outcome = |grounds: usize| GateOutcome {
                 grounds,
@@ -332,6 +351,7 @@ pub fn advise_gates(space: &SpaceType, neurons: &[Neuron], chunks: &[Chunk]) -> 
             GateAdvice {
                 fact,
                 current_gate: rule.require_in_sentence.clone(),
+                triggers: rule.when_any.clone(),
                 grounds_ungated: total,
                 source_gate,
                 target_gate,

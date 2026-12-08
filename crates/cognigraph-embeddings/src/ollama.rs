@@ -1,29 +1,63 @@
 //! Ollama local embeddings provider.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::EmbeddingProvider;
+use crate::{EmbeddingProvider, InputKind};
 
 /// Ollama embeddings provider for local model inference.
 pub struct OllamaProvider {
     client: reqwest::Client,
     base_url: String,
     model: String,
+    retry: crate::RetryPolicy,
+    timeout: std::time::Duration,
+    dimension: crate::vectors::Dimension,
+    input_hints: bool,
 }
 
 impl OllamaProvider {
     pub fn new(base_url: Option<String>, model: Option<String>) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(30))
-            .timeout(std::time::Duration::from_secs(120))
-            .build()
-            .context("Failed to build HTTP client for Ollama provider")?;
+        let timeout = crate::DEFAULT_REQUEST_TIMEOUT;
+        let client = crate::http::client("Ollama", timeout)?;
         Ok(Self {
             client,
-            base_url: base_url.unwrap_or_else(|| "http://localhost:11434".to_string()),
+            // A trailing slash would make the request path `//api/embed`.
+            base_url: base_url
+                .map(|url| url.trim_end_matches('/').to_string())
+                .unwrap_or_else(|| "http://localhost:11434".to_string()),
             model: model.unwrap_or_else(|| "nomic-embed-text".to_string()),
+            retry: crate::RetryPolicy::default(),
+            timeout,
+            dimension: crate::vectors::Dimension::new(None),
+            input_hints: false,
         })
+    }
+
+    /// Stop each request after `timeout` (the default is
+    /// [`crate::DEFAULT_REQUEST_TIMEOUT`]); every retry gets the whole limit.
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> anyhow::Result<Self> {
+        self.client = crate::http::client("Ollama", timeout)?;
+        self.timeout = timeout;
+        Ok(self)
+    }
+
+    /// How long one request may take.
+    pub fn request_timeout(&self) -> std::time::Duration {
+        self.timeout
+    }
+
+    /// Mark queries and documents the way this model expects (see
+    /// [`EmbeddingProvider::embed_as`]); off by default.
+    pub fn with_input_hints(mut self, on: bool) -> Self {
+        self.input_hints = on;
+        self
+    }
+
+    /// Replace the retry policy (the default retries twice).
+    pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
     }
 }
 
@@ -49,6 +83,20 @@ impl EmbeddingProvider for OllamaProvider {
         &self.model
     }
 
+    fn dimension(&self) -> Option<usize> {
+        self.dimension.get()
+    }
+
+    async fn embed_as(&self, texts: &[&str], kind: InputKind) -> Result<Vec<Vec<f64>>> {
+        if self.input_hints && kind == InputKind::Query && crate::input_hints::is_qwen3(&self.model)
+        {
+            let texts = crate::input_hints::prefixed(crate::input_hints::QWEN3_QUERY, texts);
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            return self.embed(&texts).await;
+        }
+        self.embed(texts).await
+    }
+
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f64>>> {
         if texts.is_empty() {
             return Ok(vec![]);
@@ -62,37 +110,41 @@ impl EmbeddingProvider for OllamaProvider {
         };
 
         let response = self
-            .client
-            .post(&url)
-            .json(&request)
-            .send()
+            .retry
+            .send(|| self.client.post(&url).json(&request))
             .await
-            .context("Failed to connect to Ollama. Is it running?")?;
+            .map_err(|error| {
+                crate::http::send_failure(
+                    error,
+                    "Ollama",
+                    self.timeout,
+                    "Failed to connect to Ollama. Is it running?",
+                )
+            })?;
 
         let status = response.status();
+        if !status.is_success() {
+            let body = crate::provider_error::error_body(response).await;
+            if let Ok(err) = serde_json::from_str::<OllamaError>(&body) {
+                return Err(crate::ProviderError::failure(format!(
+                    "Ollama error ({}): {}",
+                    status, err.error
+                )));
+            }
+            return Err(crate::ProviderError::failure(format!(
+                "Ollama error ({}): {}",
+                status, body
+            )));
+        }
         let body = response
             .text()
             .await
             .context("Failed to read Ollama response body")?;
 
-        if !status.is_success() {
-            if let Ok(err) = serde_json::from_str::<OllamaError>(&body) {
-                bail!("Ollama error ({}): {}", status, err.error);
-            }
-            bail!("Ollama error ({}): {}", status, body);
-        }
-
         let parsed: EmbedResponse =
             serde_json::from_str(&body).context("Failed to parse Ollama embeddings response")?;
 
-        if parsed.embeddings.len() != texts.len() {
-            bail!(
-                "Ollama returned {} embeddings for {} inputs",
-                parsed.embeddings.len(),
-                texts.len()
-            );
-        }
-
-        Ok(parsed.embeddings)
+        self.dimension
+            .check("Ollama", parsed.embeddings, texts.len())
     }
 }

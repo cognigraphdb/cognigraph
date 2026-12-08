@@ -10,7 +10,11 @@ export interface Recorded {
 export type Reply =
   | { status: number; json?: unknown; text?: string; headers?: Record<string, string> }
   | Error
-  | "hang";
+  | "hang"
+  /** Headers arrive with a 200; the body then stalls until the request is aborted. */
+  | "body-hang"
+  /** Headers arrive with a 200; the body then breaks like a reset socket. */
+  | "body-reset";
 
 export function fakeFetch(...replies: Reply[]) {
   const calls: Recorded[] = [];
@@ -32,6 +36,23 @@ export function fakeFetch(...replies: Reply[]) {
       return new Promise((_, reject) => {
         init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
       });
+    }
+    if (reply === "body-hang" || reply === "body-reset") {
+      const signal = init?.signal;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"results":['));
+          if (reply === "body-reset") {
+            controller.error(new TypeError("socket reset by peer"));
+            return;
+          }
+          // Like a real body, it fails with the request signal's reason.
+          signal?.addEventListener("abort", () => controller.error(signal.reason));
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, { status: 200, headers: { "content-type": "application/json" } }),
+      );
     }
     if (reply instanceof Error) return Promise.reject(reply);
     const body = reply.text ?? (reply.json === undefined ? "" : JSON.stringify(reply.json));

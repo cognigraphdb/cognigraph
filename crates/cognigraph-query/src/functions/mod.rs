@@ -10,6 +10,9 @@ mod regex;
 mod string;
 mod value;
 
+pub(crate) use numeric::Running;
+pub(crate) use value::{total_order, write_canonical};
+
 use serde_json::Value;
 
 use date::{date_part, fn_date_add, fn_date_diff, fn_now, timestamp_millis};

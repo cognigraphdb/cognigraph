@@ -6,7 +6,6 @@
 //! governance statements. Private key material belongs in CLI/operator
 //! custody and must never be persisted by the server.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use base64::Engine;
@@ -320,12 +319,41 @@ impl SigningKeyMaterial {
 /// accepted integer-only subset. Object keys are NFC-normalized and sorted;
 /// strings are NFC-normalized; array order is retained. Floats are rejected.
 pub fn canonical_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    let value = serde_json::to_value(value)?;
-    Ok(serde_json::to_vec(&canonicalize(&value)?)?)
+    let mut bytes = Vec::new();
+    write_canonical_json(value, &mut bytes)?;
+    Ok(bytes)
 }
 
+/// Write the canonical JSON of `value` as it is produced. One JSON tree of
+/// the value is held at a time: it is normalised in place, and the bytes go
+/// to `writer` without being collected first.
+pub fn write_canonical_json<T: Serialize, W: std::io::Write>(value: &T, writer: W) -> Result<()> {
+    #[cfg(feature = "pass-counters")]
+    pass_counters::CANONICAL_PASSES.with(|n| n.set(n.get() + 1));
+    let canonical = canonicalize(serde_json::to_value(value)?)?;
+    serde_json::to_writer(writer, &canonical)?;
+    Ok(())
+}
+
+/// The digest of the canonical JSON of `value`, hashed as it is written.
 pub fn canonical_digest<T: Serialize>(value: &T) -> Result<String> {
-    Ok(digest_bytes(&canonical_json_bytes(value)?))
+    let mut hasher = HashingWriter(Sha256::new());
+    write_canonical_json(value, &mut hasher)?;
+    Ok(prefixed_hex(hasher.0.finalize()))
+}
+
+/// Feeds written bytes to a SHA-256 state.
+struct HashingWriter(Sha256);
+
+impl std::io::Write for HashingWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 pub fn key_id_from_public_key(public_key: &str) -> Result<String> {
@@ -334,33 +362,70 @@ pub fn key_id_from_public_key(public_key: &str) -> Result<String> {
     ))
 }
 
-fn canonicalize(value: &Value) -> Result<Value> {
+/// Canonical passes made on the current thread (feature `pass-counters`).
+#[cfg(feature = "pass-counters")]
+pub mod pass_counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(crate) static CANONICAL_PASSES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Canonical passes on this thread since the last [`reset`].
+    pub fn canonical_passes() -> u64 {
+        CANONICAL_PASSES.with(Cell::get)
+    }
+
+    pub fn reset() {
+        CANONICAL_PASSES.with(|n| n.set(0));
+    }
+
+    /// Credit passes made on another thread to this one.
+    pub fn add(passes: u64) {
+        CANONICAL_PASSES.with(|n| n.set(n.get() + passes));
+    }
+}
+
+/// Normalise a JSON tree in place: text and keys to NFC, keys in order.
+/// The input is consumed as the output is built, so the two never coexist.
+fn canonicalize(value: Value) -> Result<Value> {
     match value {
-        Value::Null | Value::Bool(_) => Ok(value.clone()),
         Value::Number(number) if number.is_f64() => Err(GovernanceError::FloatingPoint),
-        Value::Number(_) => Ok(value.clone()),
-        Value::String(value) => Ok(Value::String(value.nfc().collect())),
+        Value::String(text) => Ok(Value::String(nfc(text))),
         Value::Array(values) => values
-            .iter()
+            .into_iter()
             .map(canonicalize)
             .collect::<Result<Vec<_>>>()
             .map(Value::Array),
         Value::Object(values) => {
-            let mut normalized = BTreeMap::new();
+            let mut normalized = serde_json::Map::new();
             for (key, value) in values {
-                let key = key.nfc().collect::<String>();
-                if normalized.insert(key, canonicalize(value)?).is_some() {
+                if normalized.insert(nfc(key), canonicalize(value)?).is_some() {
                     return Err(GovernanceError::NfcKeyCollision);
                 }
             }
-            Ok(Value::Object(normalized.into_iter().collect()))
+            Ok(Value::Object(normalized))
         }
+        other => Ok(other),
+    }
+}
+
+/// Text in NFC; text already in NFC is kept as it is, without a copy.
+fn nfc(text: String) -> String {
+    if unicode_normalization::is_nfc(&text) {
+        text
+    } else {
+        text.nfc().collect()
     }
 }
 
 /// Return the strict algorithm-prefixed SHA-256 content address for exact bytes.
 pub fn digest_bytes(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
+    prefixed_hex(Sha256::digest(bytes))
+}
+
+fn prefixed_hex(digest: impl AsRef<[u8]>) -> String {
+    let digest = digest.as_ref();
     let mut hex = String::with_capacity(64);
     for byte in digest {
         use fmt::Write;

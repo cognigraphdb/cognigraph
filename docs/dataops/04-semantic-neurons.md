@@ -42,9 +42,21 @@ vocabulary; that boundary is what makes the graph governable.
 Authoring rules that hold up in practice:
 
 - **Triggers are verbatim evidence phrases**, lowercase, matched
-  casefolded and *negation-aware*: a trigger inside a negated clause
-  ("is **not** built on nimbus") does not ground. Write triggers you
-  expect to literally appear in the text.
+  casefolded (an occurrence that would begin or end inside the lower-case
+  expansion of one character, such as the `i` of `İ`, is not a match) and
+  *negation-aware*: a trigger inside a negated clause
+  ("is **not** built on nimbus") does not ground. A clause ends at
+  `.`, `;`, `!`, `?`, `,`, `:` or a blank line; a single line break does
+  not end it, so a negation wrapped onto the next line still applies.
+  Cues are `not`, `no`, `never`, `none`, `nor`, `neither`, `false`,
+  `untrue`, `without`, `deny`/`denies`/`denied`, `retracted`,
+  `withdrawn`, `cannot` and any `n't` contraction, whether written with a
+  straight (`'`) or typographic (`’`, `ʼ`) apostrophe. A `non` prefix
+  negates only its own word: "a non-exclusive licence" or "a nonexclusive
+  licence" does not affirm `exclusive`, while the rest of the clause stays
+  affirmative. `non` standing as a separate word ("non exclusive") is not a
+  cue, and neither are implicit negations such as "fails to" or "lacks".
+  Write triggers you expect to literally appear in the text.
 - A rule licenses exactly one `source --RELATION--> target` triple.
   There is no wildcard rule — that is deliberate.
 - Start naive. Missing triggers are what the repair loop is *for*;
@@ -55,7 +67,9 @@ Two opt-in precision tools for leakage-prone rules
 
 - **Sentence-scoped endpoint gate.** `"require_in_sentence": ["source"]`
   (or `["target"]`, or both) makes the rule ground only when the
-  affirmed trigger's SENTENCE also names that endpoint (name or alias).
+  affirmed trigger's SENTENCE also names that endpoint (name or alias)
+  as a whole word: a short alias such as `AC` does not count inside
+  "accountant", while `AC's`, `AC-led` and `(AC)` do.
   Use it on rules whose trigger phrasing could appear in text about a
   DIFFERENT company/entity — the measured cross-company leakage class.
   Do not gate everything: applied globally it costs real recall (also
@@ -64,9 +78,11 @@ Two opt-in precision tools for leakage-prone rules
   "{target} was acquired by {source}"]` expands against the endpoints'
   names and aliases at grounding time and matches only
   direction-faithful phrasings — the only fix for transaction-direction
-  traps, where both endpoints legitimately share every sentence. The
-  matched expansion is recorded verbatim (with its span), so provenance
-  is unchanged.
+  traps, where both endpoints legitimately share every sentence. A
+  placeholder at either end of the phrase must match a whole word, so
+  `{source} acquired {target}` does not fire on "Megacme acquired
+  Betamax". The matched expansion is recorded verbatim (with its span),
+  so provenance is unchanged.
 
 You do not have to find the risky rules by intuition — ask the **gate
 advisor** (deterministic, no API key, runs the real gate semantics
@@ -85,7 +101,9 @@ appears in *no* licensing sentence — that is either cross-company
 leakage (gate it; on the hostile corpus the advisor rediscovered all
 6/6 author-applied gates this way) or legitimately cross-sentence
 evidence (don't) — the sample sentences attached to each flag are how
-you tell. The advisor never edits the ontology; you do.
+you tell. Each entry names its rule's triggers, so two rules on one
+triple (a hand-edited space type can hold them) are reported apart, each
+with its own counts. The advisor never edits the ontology; you do.
 
 **Starting from a blank page?** The ontology drafter writes the first
 version for you to edit — measured honestly: it is a **vocabulary
@@ -104,7 +122,10 @@ cognigraph draft acme_supply chunks.jsonl
 The draft lands in `space_type_drafts` — a collection nothing can
 ground from — with every entity and trigger symbolically checked
 (verbatim, negation-aware), every drop listed in `skips`, and the gate
-advisor's annotations attached. Review and edit it via the documents
+advisor's annotations attached. A model response without its `entities` or
+`rules` array (or with an item that is not an object) fails the request
+instead of producing an empty draft; an empty array is a valid answer.
+Review and edit it via the documents
 API (delete bad rules freely; the loop will re-propose better ones),
 then make it vocabulary with the explicit, attributed act:
 
@@ -181,6 +202,15 @@ deleting the licensing sentence retracts that chunk's old occurrence. An
 identical fact grounded in another chunk or space remains available through
 its independent occurrence.
 
+Each construction replaces only its own facts. Rule ingestion replaces the
+chunk's rule-grounded facts; directed construction replaces its directed facts
+of the requested relations. While the chunk text is unchanged, the other
+construction's facts, their semantics rows and the mentions it wrote stay, so
+a directed run over a rule-ingested chunk, or a second taxonomy over the same
+chunk, adds facts instead of deleting them. When the text changed, every
+occurrence of the chunk is removed first, because the stored evidence spans
+index the old text: re-run the other construction to rebuild its facts.
+
 Ingestion still runs no degradation detection, proposal, or repair. Replacing
 the stored facts makes the graph truthful about the new text; it does not invent
 a new pathway for an expected fact whose old pathway disappeared.
@@ -206,9 +236,9 @@ Grounding produces four collections:
 
 | Collection | Kind | Shape |
 |---|---|---|
-| `entities` | document | global `_key` = sanitized name, `{name, entity_type, aliases}`; canonical name/type must agree across spaces |
+| `entities` | document | global `_key` = sanitized name, `{name, entity_type, aliases}`; canonical name/type must agree across spaces. Names that share a key are one entity only when they are equal up to case and whitespace: rule ingestion fails closed on any other pair, directed construction refuses the nomination (`entity_key_collision`), and the drafter keeps the first and drops the other for review |
 | `chunks` | document | `_key` = `<space>-<chunk-id>`, `{chunk_id, text, content_hash, space_id, construction_schema}` — text is NFC before grounding; content_hash is SHA-256 of the stored UTF-8 bytes |
-| `mentions` | edge | deterministic occurrence per `(space, chunk, entity)`, with `evidence_chunk_id` |
+| `mentions` | edge | deterministic occurrence per `(space, chunk, entity)` where the chunk names the entity (name or alias) as a whole word, with `evidence_chunk_id`; `constructions` lists the owning constructions (`rules`, `directed`) when directed construction wrote or shares it, and is absent on rule-only rows. A run keeps its ownership of the mentions it writes and of the entities its kept facts name; a mention no construction owns is removed |
 | `facts` | edge | deterministic occurrence per `(space, chunk, triple, trigger span)`, `{relation_type, space_id, evidence_chunk_id, trigger, trigger_start, trigger_end, construction_schema}` — the span is the UTF-8 byte range of the affirmed trigger in the chunk's stored NFC text |
 
 `facts` remains the canonical query/evaluation collection: consumers still
@@ -221,7 +251,9 @@ it.
 
 Readable sanitized keys are not collision-free. Ingestion validates each
 stored chunk's raw `space_id` and `chunk_id`, rejects colliding chunk or entity
-identities, and rejects identifiers that sanitize to an empty key. A legacy
+identities, and rejects identifiers that sanitize to an empty key. A relation
+rule whose source or target is not a declared entity is rejected before
+anything is written, as a governed materialization rejects it. A legacy
 chunk without raw `chunk_id` cannot be distinguished safely from a collision:
 rebuild the derived `chunks`, `mentions`, and `facts` collections before
 re-ingesting that key.
@@ -259,6 +291,13 @@ sloppy extractor would make. Write them from real temptations in the
 text (an org mentioned near a product it doesn't supply, a denied
 allegation, a competitor comparison). A trap no rule licenses is only
 structurally safe; the valuable traps are ones the text nearly supports.
+
+Every fact line must read `source --RELATION--> target`: one `--` before
+the relation, `-->` before the target, and no empty part. A name may not
+contain `--`. The evaluate, answer-eval and propose routes answer 400 for a
+spec with any other line, naming the question and the line, whether the spec
+is inline or stored; a line is never skipped, because a skipped forbidden
+fact would report restraint as passing over a smaller total.
 
 Measure over HTTP by passing the spec inline. The call is a POST but read-only
 in effect (read scope), so it is suitable for a periodic degradation check:
@@ -320,11 +359,18 @@ curl -s -X POST $COGNIGRAPH_URL/api/construct/propose -H "content-type: applicat
 #    "note": "proposals are inert until accepted via POST /api/neurons/{key}/accept"}
 ```
 
-For each missing fact the server retrieves evidence chunks via BM25,
+For each missing fact the server retrieves evidence chunks via BM25
+(the top hits of this space, however highly another space's chunks rank),
 asks the model for **verbatim** trigger phrases, and symbolically
 self-checks every proposal — a phrase that does not occur verbatim somewhere
 in the space's stored corpus is refused, and the gap is reported in `skipped`
-rather than filled with a paraphrase. That floor proves literal corpus presence,
+rather than filled with a paraphrase. Evidence quotes get the same check
+(case-insensitive, surrounding quotation marks and punctuation ignored): a
+quote that does not occur is dropped, and a proposal whose quotes all fail is
+refused. The model does not choose the kind or the governance fields: a
+proposal from this path is always a `relation_hint` (a blocker proposal
+always a `relation_blocker`), with no `reviewed_by`, alias fields or boost,
+whatever the response contained. That floor proves literal corpus presence,
 not that the phrase occurs in the model's selected excerpts, supports the
 claimed endpoints/direction, or avoids collateral firings; review and
 re-evaluation remain load-bearing. Everything stored lands as
@@ -362,7 +408,10 @@ verbatim self-check, and each stored proposal records
 `"proposed_from": "side_views"` and `side_view_source` (collection, side view
 keys, support). `proposed_by` still names the caller. Side views stay a
 retrieval aid: the path reads `side_views` and `facts` and writes only
-proposals and refusal rows.
+proposals and refusal rows (and, on a store that lacks it, the `side_views`
+index on `document_id`). Named `documents` are looked up through that index;
+a whole collection is read in pages, and a selection of more than 10,000 side
+views is refused as soon as the count passes it.
 
 A trigger-ablation measurement
 on two small public kits nominated every missing expected fact. It also
@@ -386,7 +435,9 @@ cargo run --release -p cognigraph-construct --example blind_recheck -- ./myspace
 ## 5. Review: the neuron lifecycle
 
 Neurons live in the `neurons` collection and move through
-`proposed → accepted | rejected`, later `retired`. Author or submit one:
+`proposed → accepted | rejected`, and `accepted → retired`. Rejected and
+retired are final, and a repeat of the current status is not a transition:
+any other move answers 409 and changes nothing. Author or submit one:
 
 ```sh
 curl -s -X POST $COGNIGRAPH_URL/api/neurons -H "content-type: application/json" -d '{
@@ -416,25 +467,37 @@ already-accepted set so conflicting states cannot be assembled stepwise:
 ```sh
 cognigraph neuron pending acme_supply     # the review queue, digested
 cognigraph neuron show hint-nimbus-datacloud-1
-# → the neuron PLUS every chunk its triggers match (verbatim text), and
-#   any trigger matching no chunk at all — a dead trigger to question
-#   before accepting. No second tool needed to see what you approve.
+# → the neuron PLUS, per trigger, the number of chunks it matches
+#   (case-insensitive) and the verbatim text of the first three, and any
+#   trigger matching no chunk at all — a dead trigger to question before
+#   accepting. The server does the matching, so a large space does not
+#   make the answer larger. No second tool needed to see what you approve.
 cognigraph neuron accept hint-nimbus-datacloud-1 --note "verified against p.3"
 cognigraph neuron reject some-other-key              # POST /api/neurons/{key}/reject
 ```
 
 Every transition is attributed: the neuron records `proposed_by`/
-`proposed_at` at creation and `reviewed_by`/`reviewed_at` (plus your
-optional `--note`) at accept/reject/retire — the reviewer is the
-authenticated user, or `"anonymous"` when auth is disabled. The audit
-fields show up in `GET /api/neurons` and on graduation candidates.
+`proposed_at` at creation, and each accept, reject or retire, by a
+reviewer or by the judge's automatic lane, appends an entry to
+`review_history` (`sequence`, `by`, `from`, `to`, `at` and the
+optional `--note`). `reviewed_by`, `reviewed_at` and `review_note`
+describe the latest transition only. The reviewer is the authenticated
+user, or `"anonymous"` when auth is disabled. The audit fields show up in
+`GET /api/neurons` and on graduation candidates.
 
-This legacy row stores the **latest** review attribution; it is not an
-append-only transition ledger, and the legacy route does not enforce a distinct
-proposer/reviewer principal. A later transition overwrites those latest-review
-fields. M25 does not pretend otherwise: its immutable signed candidate revision
-and independent final review provide separation and history at the exact
-candidate boundary, not a retroactive event log for every mutable neuron row.
+A fact edge carries the `neuron_id` and `reviewed_by` of the accepted
+relation hint whose trigger licensed it. A hint is credited only with the
+triggers it adds to a rule: a trigger the ontology author wrote stays
+unattributed even when a hint lists it too, and when two accepted hints add
+the same trigger, the hint with the lower id is credited.
+
+The row's `review_history` is appended by the server, but the row itself
+is an ordinary mutable document, not a signed ledger, and the legacy route
+does not enforce a distinct proposer/reviewer principal. Neurons stored
+before the history existed start their history at their next transition.
+M25's immutable signed candidate revision and independent final review
+provide separation and tamper-evident history at the exact candidate
+boundary.
 
 **At volume: the risk-tiered review policy.** For a pre-existing legacy
 `review_policies/{space}` document, `POST /api/construct/review` (or
@@ -528,6 +591,15 @@ The four neuron types, and what accepting each means:
 A hint and a blocker for the same triple cannot both be accepted — the
 conflict is rejected at transition time.
 
+Every alias and every hint or blocker trigger must contain non-whitespace
+text; a neuron with one blank element is rejected, naming the neuron. A hint
+trigger may use the `{source}` and `{target}` placeholders of the rule it
+extends: they expand to that triple's own endpoints, so they can only narrow
+what the hint matches. A hint cannot add a sentence gate. Blocker phrases are
+matched literally. Grounding also skips a blank entity name or alias and a
+whitespace-only trigger in a space type, so such a surface is never
+"mentioned" everywhere and such a trigger never grounds.
+
 ### Authorize one exact repair candidate (M25)
 
 The mutable neuron lifecycle above is an authoring workspace. A proposed,
@@ -588,7 +660,9 @@ deterministic grounder from the exact signed candidate, and requires its sorted
 semantic facts to equal both original and replay derivation receipts. The
 immutable generation contains the complete entity/chunk/mention/fact
 occurrence projection and exact candidate-versus-baseline added, removed, and
-unchanged fact sets. A stale head or failed CAS/derivation check stores no
+unchanged fact sets. Its mention occurrences follow the pinned materializer,
+which still counts a name or alias found inside a longer word, so generations
+built earlier keep verifying; facts follow the receipt's deriver version. A stale head or failed CAS/derivation check stores no
 generation and changes no graph rows.
 
 Building is inert. Inspect its projection and impact, complete the public
@@ -637,8 +711,12 @@ cognigraph neuron graduation acme_supply     # GET /api/neurons/graduation
 
 Graduation is a leave-one-out analysis: a hint whose fact now grounds
 *without* it is flagged `covered_by_base` (the ontology or another neuron
-took over); a blocker whose forbidden fact no longer grounds even
-unvetoed is flagged inert. Flags are advisories — **retirement stays a
+took over). A blocker whose forbidden fact does not ground even with every
+veto on its triple removed is flagged `inert_blocker`; one whose fact other
+accepted blockers keep from grounding without it is flagged
+`covered_by_others`. Retiring every inert blocker never lets a forbidden
+fact ground, but two blockers covered by each other must not both be
+retired. Flags are advisories — **retirement stays a
 human decision** (`cognigraph neuron retire KEY`).
 
 ## 6b. Trace: what the gates refused
@@ -673,8 +751,12 @@ FOR r IN construction_refusals
 
 Directed gate codes, in gate order: `relation_not_in_taxonomy`,
 `chunk_not_in_request`, `empty_endpoint`, `unusable_endpoint_identity`,
-`evidence_not_verbatim`, `source_not_in_sentence`, `target_not_in_sentence`,
-`vocabulary_not_affirmed`. Proposal codes: `proposal_rejected`,
+`self_loop`, `entity_key_collision`, `evidence_too_short`, `evidence_not_verbatim`, `evidence_too_long`,
+`source_not_in_sentence`, `target_not_in_sentence`, `vocabulary_not_affirmed`.
+An evidence quote needs at least three words and may reach at most into the
+sentence after the one it starts in. Every occurrence of the quote in the
+chunk is judged; the first that passes every gate is stored as the evidence
+span, and when none passes the first occurrence's gate is recorded. Proposal codes: `proposal_rejected`,
 `forbidden_fact_not_grounded`, `blocker_rejected`, `blocker_round_failed`,
 `blocker_round_dry`, `validation_failed`, `duplicate_id`.
 
@@ -683,7 +765,12 @@ still returned in the response (`refusals[].stored: false`,
 `refusals_dropped`) but not written; there is no retention sweeper yet, so
 clearing the ledger is an operator action through snapshot tooling. A
 ledger write failure is reported as `refusals_error` and never fails the
-construction that already happened.
+construction that already happened: the response still lists every refusal,
+the unwritten ones with `stored: false` and counted in `refusals_dropped`.
+A refusal another request recorded first counts as stored. When a proposal
+run stops on a storage error, the refusals gathered before it are recorded
+before the error is returned, and a failed evidence search fails the request
+rather than proposing from less evidence.
 
 ## 7. Answer-level checks
 
@@ -702,7 +789,11 @@ curl -s -X POST $COGNIGRAPH_URL/api/construct/answer-eval \
 ```
 
 Uses the stored eval spec (or an inline `eval`) and needs the
-completion provider. `two_pass: true` adds a completeness-critic second
+completion provider and write scope; a spec of more than 100 questions is
+refused before any model call. A response (first pass or critic) without a
+`facts` array of strings fails the request rather than counting as an answer
+that asserted nothing, which would otherwise read as clean restraint.
+`two_pass: true` adds a completeness-critic second
 pass per question — additions only, trace-checked — which recovered the
 measured selectivity residue (answer recall 77/105 → 91/105 across the
 five reference kits) with restraint clean (0/54) and zero fabrications

@@ -9,9 +9,24 @@ pub struct JobManager {
     pub(super) scheduled: Mutex<HashSet<(String, String)>>,
     pub(super) active_jobs: Mutex<HashSet<(String, String, String)>>,
     pub(super) paused_tenants: Mutex<HashSet<String>>,
+    /// Tenants whose durable jobs could not be recovered, with the error.
+    /// Fenced like a paused tenant, but lifted only by a successful
+    /// recovery, so lifting it never resumes a suspended tenant.
+    pub(super) unrecovered_tenants: Mutex<HashMap<String, String>>,
+    /// Tenants whose snapshot import failed while their own promotion
+    /// authority was degraded, with the reason queue status reports.
+    pub(super) import_fences: Mutex<HashMap<String, String>>,
+    /// Bodies of recently stepped jobs, newest last, keyed by tenant and id.
+    pub(super) step_bodies: Mutex<VecDeque<(String, String, Arc<JobBody>)>>,
     pub(super) running_tenant: Mutex<Option<String>>,
     pub(super) shutting_down: AtomicBool,
     pub(super) batch_size: AtomicUsize,
+    /// Documents per checkpoint of the model-bound kinds (`construct.draft`,
+    /// `sideviews.generate`), frozen into each job at submission.
+    pub(super) model_batch_size: AtomicUsize,
+    /// How long tenant suspension and deletion wait, outside the admission
+    /// lock, for a running step of the tenant to end.
+    pub(super) tenant_drain_timeout_ms: AtomicU64,
     pub(super) max_active_total: AtomicUsize,
     pub(super) max_active_per_tenant: AtomicUsize,
     pub(super) retention_secs: AtomicU64,
@@ -21,6 +36,13 @@ pub struct JobManager {
     pub(super) data_errors: Mutex<HashMap<String, String>>,
     pub(super) catalog_errors: Mutex<HashMap<String, String>>,
     pub(super) last_reconciliation: Mutex<HashMap<String, ReconcileResult>>,
+    /// Jobs whose failure or requeue could not be written, keyed by tenant
+    /// and id; `Some` carries the failure message to record.
+    pub(super) stranded: Mutex<HashMap<(String, String), Option<String>>>,
+    #[cfg(test)]
+    pub(super) injected_write_faults: Mutex<Option<(Vec<JobStatus>, usize)>>,
+    #[cfg(test)]
+    pub(super) failure_write_attempts: AtomicUsize,
     #[cfg(test)]
     pub(super) worker_claims_paused: AtomicBool,
     #[cfg(test)]
@@ -35,6 +57,13 @@ pub struct JobManager {
     pub(super) artifact_consumption_delay_ms: AtomicU64,
     #[cfg(test)]
     pub(super) artifact_consumption_started: AtomicBool,
+    /// Hold the next batch checkpoint until the test releases it.
+    #[cfg(test)]
+    pub(super) checkpoint_hold: AtomicBool,
+    #[cfg(test)]
+    pub(super) checkpoint_reached: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(super) checkpoint_release: tokio::sync::Notify,
 }
 
 impl JobManager {
@@ -46,9 +75,14 @@ impl JobManager {
             scheduled: Mutex::new(HashSet::new()),
             active_jobs: Mutex::new(HashSet::new()),
             paused_tenants: Mutex::new(HashSet::new()),
+            unrecovered_tenants: Mutex::new(HashMap::new()),
+            import_fences: Mutex::new(HashMap::new()),
+            step_bodies: Mutex::new(VecDeque::new()),
             running_tenant: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             batch_size: AtomicUsize::new(batch_size.max(1)),
+            model_batch_size: AtomicUsize::new(1),
+            tenant_drain_timeout_ms: AtomicU64::new(30_000),
             max_active_total: AtomicUsize::new(1_000),
             max_active_per_tenant: AtomicUsize::new(100),
             retention_secs: AtomicU64::new(30 * 24 * 60 * 60),
@@ -58,6 +92,11 @@ impl JobManager {
             data_errors: Mutex::new(HashMap::new()),
             catalog_errors: Mutex::new(HashMap::new()),
             last_reconciliation: Mutex::new(HashMap::new()),
+            stranded: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            injected_write_faults: Mutex::new(None),
+            #[cfg(test)]
+            failure_write_attempts: AtomicUsize::new(0),
             #[cfg(test)]
             worker_claims_paused: AtomicBool::new(false),
             #[cfg(test)]
@@ -72,11 +111,39 @@ impl JobManager {
             artifact_consumption_delay_ms: AtomicU64::new(0),
             #[cfg(test)]
             artifact_consumption_started: AtomicBool::new(false),
+            #[cfg(test)]
+            checkpoint_hold: AtomicBool::new(false),
+            #[cfg(test)]
+            checkpoint_reached: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            checkpoint_release: tokio::sync::Notify::new(),
         }
     }
 
     pub fn set_batch_size(&self, batch_size: usize) {
         self.batch_size.store(batch_size.max(1), Ordering::Relaxed);
+    }
+
+    pub fn set_model_batch_size(&self, batch_size: usize) {
+        self.model_batch_size
+            .store(batch_size.max(1), Ordering::Relaxed);
+    }
+
+    /// The batch size a job of `kind` freezes at submission.
+    pub(crate) fn batch_size_for(&self, kind: JobKind) -> usize {
+        match kind {
+            JobKind::ConstructDraft | JobKind::SideviewsGenerate => {
+                self.model_batch_size.load(Ordering::Relaxed)
+            }
+            _ => self.batch_size.load(Ordering::Relaxed),
+        }
+    }
+
+    pub fn set_tenant_drain_timeout(&self, timeout: std::time::Duration) {
+        self.tenant_drain_timeout_ms.store(
+            u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
     }
 
     pub fn configure_governance(
@@ -148,11 +215,11 @@ impl JobManager {
     }
 
     pub fn metrics_text(&self) -> String {
-        let scheduler = self.scheduler.lock().expect("job scheduler lock");
+        let scheduler = self.scheduler.lock().recover();
         let ready_tenants = scheduler.rotation.len();
-        let scheduled = self.scheduled.lock().expect("job schedule lock").len();
+        let scheduled = self.scheduled.lock().recover().len();
         drop(scheduler);
-        let active = self.active_jobs.lock().expect("active jobs lock").len();
+        let active = self.active_jobs.lock().recover().len();
         self.metrics.render(active, scheduled, ready_tenants)
     }
 
@@ -160,21 +227,28 @@ impl JobManager {
         let mut errors = self
             .collection_errors
             .lock()
-            .expect("job collection health lock")
+            .recover()
             .iter()
             .map(|(tenant, error)| format!("tenant `{tenant}` collection: {error}"))
             .collect::<Vec<_>>();
         errors.extend(
             self.data_errors
                 .lock()
-                .expect("job data health lock")
+                .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` data: {error}")),
         );
         errors.extend(
+            self.unrecovered_tenants
+                .lock()
+                .recover()
+                .iter()
+                .map(|(tenant, error)| format!("tenant `{tenant}` recovery: {error}")),
+        );
+        errors.extend(
             self.catalog_errors
                 .lock()
-                .expect("job catalog health lock")
+                .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` catalog: {error}")),
         );

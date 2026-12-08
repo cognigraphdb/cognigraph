@@ -15,9 +15,11 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
             let lifecycle = async {
                 let cas_root = TestArtifactCasRoot::new();
                 let fail_next_batch = Arc::new(AtomicBool::new(false));
+                let faults = Arc::new(StoreFaults::default());
                 let raw: Arc<dyn GraphBackend> = Arc::new(FailNextBatchBackend {
                     inner: Arc::new(NativeBackend::new()),
                     fail_next_batch: fail_next_batch.clone(),
+                    faults: faults.clone(),
                 });
                 let mut state = AppState::new_shared(raw.clone());
                 let live_auth = AuthProvider::new(raw.clone()).await.unwrap();
@@ -296,12 +298,21 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         INCARNATION,
                         promoter.actor.clone(),
                         build_a_key,
-                        build_a_request,
+                        build_a_request.clone(),
                     )
                     .await
                     .unwrap();
                 assert!(generation_a_replay.replayed);
                 assert_eq!(generation_a_replay.record, generation_a);
+                assert_rebuilds_under_new_keys_replay(
+                    &manager,
+                    state.artifact_cas.as_deref().unwrap(),
+                    &build_a_request,
+                    &generation_a,
+                    &promoter.actor,
+                    &alternate_promoter.actor,
+                )
+                .await;
 
                 for (collection, kind) in [
                     ("entities", CollectionType::Document),
@@ -923,7 +934,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     "failed M26 activation partially inserted a generation-only entity"
                 );
 
-                let deployment_a = crate::routes::construct::directed_tests::deploy_after_directed(
+                let deployment_a = crate::routes::construct::directed_tests::deploy_during_directed(
                     &state,
                     SPACE,
                     manager.deploy_semantic_repair_generation(
@@ -1186,6 +1197,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .await
                     .unwrap()
                     .unwrap();
+                faults.reset_document_reads();
                 let generation_b = manager
                     .build_semantic_repair_generation(
                         state.artifact_cas.as_deref().unwrap(),
@@ -1201,6 +1213,11 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .await
                     .unwrap()
                     .record;
+                super::governed_read_costs::assert_build_reads_no_stored_generation(
+                    &faults,
+                    &generation_a,
+                    &generation_b,
+                );
                 assert_eq!(generation_b.impact.added_count, 1);
                 assert_eq!(generation_b.impact.removed_count, 1);
                 assert_eq!(generation_b.impact.unchanged_count, 1);
@@ -1493,6 +1510,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     &generation_a.projection.facts,
                 )
                 .await;
+                faults.reset_document_reads();
                 assert_eq!(
                     manager
                         .current_semantic_repair_deployment(TENANT, INCARNATION, SPACE)
@@ -1500,6 +1518,12 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         .unwrap(),
                     Some(deployment_rollback.head.clone())
                 );
+                super::governed_read_costs::assert_no_read_per_entity(&faults, &generation_a);
+                super::chain_read_cost::assert_one_read_per_record(
+                    &manager,
+                    [&generation_a, &generation_b],
+                )
+                .await;
                 for (collection, key, expected) in &other_rows {
                     assert_eq!(
                         raw.get_document(collection, key).await.unwrap().as_ref(),
@@ -1540,6 +1564,14 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 }
 
+                super::import_in_parts::assert_restores_in_parts(
+                    &snapshot,
+                    &root.public_key,
+                    &deployment_rollback.head,
+                    &generation_a.projection,
+                )
+                .await;
+
                 let mut wrong_existing_type = snapshot.clone();
                 assert_eq!(
                     wrong_existing_type["collections"]["facts"]["type"],
@@ -1563,7 +1595,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 let wrong_type_error = wrong_type_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &wrong_existing_type)
+                    .import_snapshot(TENANT, INCARNATION, wrong_existing_type.clone())
                     .await
                     .unwrap_err();
                 assert!(
@@ -1611,7 +1643,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 assert!(matches!(
                     mismatched_key_state
                         .promotions
-                        .import_snapshot(TENANT, INCARNATION, &mismatched_target_key)
+                        .import_snapshot(TENANT, INCARNATION, mismatched_target_key.clone())
                         .await,
                     Err(CogniGraphError::DocumentConflict(_))
                 ));
@@ -1660,7 +1692,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 assert!(matches!(
                     duplicate_idempotency_state
                         .promotions
-                        .import_snapshot(TENANT, INCARNATION, &duplicate_idempotency)
+                        .import_snapshot(TENANT, INCARNATION, duplicate_idempotency.clone())
                         .await,
                     Err(CogniGraphError::DocumentConflict(_))
                 ));
@@ -1690,7 +1722,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 assert!(forged_field_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &forged_generation_field)
+                    .import_snapshot(TENANT, INCARNATION, forged_generation_field.clone())
                     .await
                     .is_err());
                 assert_eq!(
@@ -1730,7 +1762,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 let generation_tamper_error = generation_tamper_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &tampered_generation)
+                    .import_snapshot(TENANT, INCARNATION, tampered_generation.clone())
                     .await
                     .unwrap_err();
                 assert!(
@@ -1785,7 +1817,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 let decision_tamper_error = decision_tamper_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &tampered_decision)
+                    .import_snapshot(TENANT, INCARNATION, tampered_decision.clone())
                     .await
                     .unwrap_err();
                 assert!(
@@ -1863,7 +1895,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 restored_state
                     .promotions
-                    .import_snapshot(TENANT, INCARNATION, &untrusted_head_snapshot)
+                    .import_snapshot(TENANT, INCARNATION, untrusted_head_snapshot.clone())
                     .await
                     .unwrap();
                 assert_eq!(

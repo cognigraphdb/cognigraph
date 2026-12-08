@@ -1,12 +1,21 @@
 //! Hand-rolled argument parsing — the CLI's whole surface is small enough
 //! that a parser dependency would outweigh it. Pure function, unit-tested.
 
+use crate::store_repair::StoreCommand;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invocation {
     /// Server base URL (--url / COGNIGRAPH_URL / default localhost:3000).
     pub url: Option<String>,
-    /// Bearer token (--token / COGNIGRAPH_TOKEN).
+    /// Bearer token given on the command line (--token); a warning is
+    /// printed, because the process list shows it.
     pub token: Option<String>,
+    /// File holding the bearer token, `-` for standard input (--token-file).
+    /// Without either flag the token comes from COGNIGRAPH_TOKEN.
+    pub token_file: Option<String>,
+    /// Total request timeout in seconds, 0 for none (--timeout /
+    /// COGNIGRAPH_CLI_TIMEOUT_SECS / none).
+    pub timeout_secs: Option<u64>,
     pub command: Command,
 }
 
@@ -27,9 +36,13 @@ pub enum Command {
     },
     Import {
         file: Option<String>,
+        /// Largest import request to send; `None` is the default part size.
+        part_bytes: Option<usize>,
     },
     /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
     ImportArangodump(crate::arangodump::Options),
+    /// Offline `store check|export-row|remove-row`; see store_repair.
+    Store(StoreCommand),
     Query {
         query: String,
         write: bool,
@@ -75,6 +88,12 @@ pub enum Command {
     UserDelete {
         key: String,
     },
+    UserPassword {
+        key: String,
+    },
+    UserRevokeSessions {
+        key: String,
+    },
     TokenIssue {
         user: String,
         ttl_secs: Option<u64>,
@@ -91,12 +110,7 @@ pub enum Command {
         token: String,
         ttl_secs: Option<u64>,
     },
-    Embed {
-        collection: String,
-        file: String,
-        text_field: Option<String>,
-        batch_size: Option<u64>,
-    },
+    Embed(crate::embed::Options),
     CacheStats,
     CacheClear,
     NeuronList {
@@ -134,6 +148,9 @@ pub enum Command {
     TenantList,
     TenantCreate {
         name: String,
+        /// Attach store files already in the data directory (recovery or
+        /// migration); without it the server refuses a name that has them.
+        adopt: bool,
     },
     TenantBootstrapAdmin {
         name: String,
@@ -157,7 +174,6 @@ pub enum Command {
         limit: Option<u64>,
         cursor: Option<String>,
         archived: Option<String>,
-        offset: Option<u64>,
     },
     JobQueueStatus,
     JobReconcile {
@@ -165,9 +181,13 @@ pub enum Command {
         limit: Option<u64>,
         cursor: Option<String>,
     },
+    JobRecover {
+        dry_run: bool,
+    },
     JobArchive {
-        before_ms: u64,
+        before_ms: Option<u64>,
         limit: Option<u64>,
+        cursor: Option<String>,
         dry_run: bool,
         reason: Option<String>,
     },
@@ -371,6 +391,9 @@ pub enum Command {
     },
     Login {
         username: String,
+        /// The tenant whose account to sign in to; needed when the password
+        /// opens accounts of this name in more than one tenant.
+        tenant: Option<String>,
     },
 }
 
@@ -381,25 +404,40 @@ pub const USAGE: &str = include_str!("usage-community.txt");
 pub const USAGE: &str = "\
 cognigraph — CogniGraph server administration
 
-USAGE: cognigraph [--url URL] [--token TOKEN] <command>
+USAGE: cognigraph [--url URL] [--token-file FILE] [--timeout SECS] <command>
 
 Connection (flags override env):
-  --url URL       server base URL   [env COGNIGRAPH_URL, default http://127.0.0.1:3000]
-  --token TOKEN   bearer token      [env COGNIGRAPH_TOKEN]
+  --url URL          server base URL [env COGNIGRAPH_URL, default http://127.0.0.1:$COGNIGRAPH_PORT or :3000]
+  bearer token       env COGNIGRAPH_TOKEN by default, or:
+  --token-file FILE  read it from FILE (one line), or from standard input with -
+  --token TOKEN      on the command line; prints a warning, because other local
+                     users can see it in the process list and it stays in shell history
+  --timeout SECS     total time one request may take, 0 for no limit
+                     [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
+                      connecting is limited to 10 seconds]
 
 COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
-  import [FILE]                   restore a snapshot (stdin if no FILE)
+  import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
+                                  requests of at most N bytes (default 64 MiB)
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
+         [--max-record-bytes N] [--max-expanded-bytes N] [--max-files N]
                                   offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
                                   offline explicit repair to a NEW snapshot
+  store check STORE               offline: list document rows that cannot be read
+  store export-row STORE COLLECTION KEY --out FILE
+                                  offline: write one row's stored text to a NEW file
+  store remove-row STORE COLLECTION KEY --output STORE
+                                  offline: a NEW store without one unreadable row
   query [--write] [--bind k=JSON]... QUERY
                                   run CGQL (EXPLAIN supported; --write for mutations)
   doc get COLLECTION KEY
   doc list COLLECTION [--limit N] [--offset N]
+                                  one page: 100 by default, at most 1000;
+                                  next_offset in the reply starts the next
   doc put COLLECTION JSON|@FILE   create a document
   doc delete COLLECTION KEY
   index list COLLECTION
@@ -409,19 +447,24 @@ COMMANDS
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
   user delete KEY
+  user password KEY               reset; new password from COGNIGRAPH_PASSWORD or stdin
+  user revoke-sessions KEY        end the user's sign-in sessions (API tokens stay)
   token issue USERKEY [--ttl-secs N]   secret printed once (0 = non-expiring)
   token list USERKEY
   token revoke USERKEY TOKENKEY
   token rotate USERKEY TOKENKEY [--ttl-secs N]   same key, fresh secret
   embed COLLECTION FILE.jsonl [--text-field F] [--batch-size N]
-                                  server-side embed + atomic store (H8)
+        [--request-bytes N] [--request-items N] [--start-line N]
+                                  server-side embed and store, sent in requests of
+                                  at most N bytes (default 1 MiB) and N items
+                                  (default 1000); each request is atomic
   cache stats | cache clear
   neuron list [--space S] [--status proposed|accepted|rejected|retired]
   neuron propose JSON|@FILE       validated authoring (stored as proposed)
   neuron pending [SPACE] [--limit N]   the review queue, digested (oldest first)
   neuron review SPACE             judge proposals + apply the review policy
   neuron audit SPACE              sampled auto-accepts awaiting human audit
-  neuron show KEY                 a neuron WITH the evidence its triggers match
+  neuron show KEY                 a neuron WITH 3 example chunks per trigger and a count
   neuron accept|reject|retire KEY [--note \"...\"]   lifecycle transitions
   neuron graduation SPACE         leave-one-out redundancy candidates
   advise SPACE                    gate advisor: where require_in_sentence is safe/needed
@@ -429,17 +472,19 @@ COMMANDS
   draft accept SPACE              accept a reviewed draft into space_types (attributed)
   tenant list|create NAME|suspend NAME|activate NAME|delete NAME
                                   tenant lifecycle (host-admin / TenantAdmin scope)
+  tenant create NAME --adopt      attach NAME's store files already in COGNIGRAPH_DATA_DIR
   tenant bootstrap-admin NAME USERNAME
                                   provision first tenant Admin; password from COGNIGRAPH_PASSWORD or stdin
   job submit KIND JSON|@FILE --idempotency-key KEY
                                   submit durable governed work idempotently
   job list [--kind K] [--status S] [--limit N] [--cursor C]
-           [--archived exclude|include|only] [--offset N]
-                                  cursor pagination is preferred; --offset is deprecated
+           [--archived exclude|include|only]
+                                  follow next_cursor with --cursor for later pages
   job queue-status                tenant queue, quota, catalog, and archive status (Admin)
+  job recover [--dry-run]         finish jobs left Running or CancelRequested with no worker (Admin)
   job reconcile [--dry-run] [--limit N] [--cursor C]
                                   inspect or repair tenant job catalog drift (Admin)
-  job archive --before-ms N [--limit N] [--dry-run] [--reason TEXT]
+  job archive [--before-ms N] [--limit N] [--cursor C] [--dry-run] [--reason TEXT]
                                   archive terminal jobs older than the cutoff (Admin)
   job status ID
   job cancel ID [--reason TEXT]
@@ -497,23 +542,50 @@ COMMANDS
                                   verify the closed bundle without restoring it
   artifact custody restore BUNDLE --cas-root DIR --expected-plan-digest SHA256
                            --tenant T --incarnation I --receipt FILE [--max-bytes N]
-                                  atomically restore an absent tenant-incarnation CAS scope
-  login USERNAME                  print a JWT (password like `user create`)
+                                  restore the tenant-incarnation CAS scope; an existing
+                                  scope gains only the verified blobs it lacks
+  login USERNAME [--tenant T]     print a JWT (password like `user create`);
+                                  T picks the account when the password opens
+                                  one of this name in several tenants
+  help
+
+A password typed at a terminal is not shown. Commands that read standard input
+themselves (import without FILE, password prompts) refuse --token-file -.
+
+EXIT CODES
+  0 success; 1 the command failed (server error, connection, local file or
+  JSON); 2 usage error, including an unreadable token file.
+  import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
+  store check: 3 unreadable rows found.
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut url = None;
     let mut token = None;
+    let mut token_file = None;
+    let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
     let mut iter = args.iter().map(String::as_str);
     while let Some(arg) = iter.next() {
         match arg {
             "--url" => url = Some(required_value(&mut iter, "--url")?),
             "--token" => token = Some(required_value(&mut iter, "--token")?),
+            "--token-file" => {
+                let value = required_value(&mut iter, "--token-file")?;
+                token_file = Some(nonempty(&value, "--token-file")?);
+            }
+            "--timeout" => {
+                let value = required_value(&mut iter, "--timeout")?;
+                timeout_secs = Some(value.parse::<u64>().map_err(|_| {
+                    format!("--timeout must be a whole number of seconds (0 for no limit), got {value:?}")
+                })?);
+            }
             "--help" | "-h" | "help" if rest.is_empty() => {
                 return Ok(Invocation {
                     url: None,
                     token: None,
+                    token_file: None,
+                    timeout_secs: None,
                     command: Command::Help,
                 });
             }
@@ -521,11 +593,36 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         }
     }
     let command = parse_command(&rest)?;
+    if token.is_some() && token_file.is_some() {
+        return Err("give the token with --token or --token-file, not both".into());
+    }
+    if token_file.as_deref() == Some("-") && reads_standard_input(&command) {
+        return Err(
+            "--token-file - reads standard input, which this command reads too; \
+             name a file or set COGNIGRAPH_TOKEN"
+                .into(),
+        );
+    }
     Ok(Invocation {
         url,
         token,
+        token_file,
+        timeout_secs,
         command,
     })
+}
+
+/// Commands that read standard input themselves: a snapshot without a
+/// file, or a password when COGNIGRAPH_PASSWORD is unset.
+fn reads_standard_input(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Import { file: None, .. }
+            | Command::UserCreate { .. }
+            | Command::UserPassword { .. }
+            | Command::TenantBootstrapAdmin { .. }
+            | Command::Login { .. }
+    )
 }
 
 fn required_value<'a>(
@@ -618,6 +715,31 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             plan: plan.to_string(),
             out: out.to_string(),
         }),
+        ["store", "check", store] => Ok(Command::Store(StoreCommand::Check {
+            store: store.to_string(),
+        })),
+        ["store", "export-row", store, collection, key, "--out", out] => {
+            Ok(Command::Store(StoreCommand::ExportRow {
+                store: store.to_string(),
+                collection: collection.to_string(),
+                key: key.to_string(),
+                out: out.to_string(),
+            }))
+        }
+        [
+            "store",
+            "remove-row",
+            store,
+            collection,
+            key,
+            "--output",
+            output,
+        ] => Ok(Command::Store(StoreCommand::RemoveRow {
+            store: store.to_string(),
+            collection: collection.to_string(),
+            key: key.to_string(),
+            output: output.to_string(),
+        })),
         ["export", tail @ ..] => match tail {
             [] => Ok(Command::Export { out: None }),
             ["--out", file] => Ok(Command::Export {
@@ -628,10 +750,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         ["import", tail @ ..] if tail.contains(&"--from-arangodump") => Ok(
             Command::ImportArangodump(crate::arangodump::options::parse(tail)?),
         ),
-        ["import"] => Ok(Command::Import { file: None }),
-        ["import", file] => Ok(Command::Import {
-            file: Some(file.to_string()),
-        }),
+        ["import", tail @ ..] => parse_import(tail),
         ["query", tail @ ..] => parse_query(tail),
         ["doc", "get", collection, key] => Ok(Command::DocGet {
             collection: collection.to_string(),
@@ -725,6 +844,12 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             })
         }
         ["user", "list"] => Ok(Command::UserList),
+        ["user", "password", key] => Ok(Command::UserPassword {
+            key: key.to_string(),
+        }),
+        ["user", "revoke-sessions", key] => Ok(Command::UserRevokeSessions {
+            key: key.to_string(),
+        }),
         ["user", "delete", key] => Ok(Command::UserDelete {
             key: key.to_string(),
         }),
@@ -745,29 +870,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             ttl_secs: parse_ttl_flag(tail)?,
         }),
         ["embed", collection, file, tail @ ..] => {
-            let mut text_field = None;
-            let mut batch_size = None;
-            let mut iter = tail.iter();
-            while let Some(flag) = iter.next() {
-                let value = iter
-                    .next()
-                    .ok_or_else(|| format!("{flag} requires a value"))?;
-                match *flag {
-                    "--text-field" => text_field = Some(value.to_string()),
-                    "--batch-size" => {
-                        batch_size = Some(value.parse().map_err(|_| {
-                            format!("--batch-size expects a number, got `{value}`")
-                        })?);
-                    }
-                    other => return Err(format!("unknown flag `{other}`")),
-                }
-            }
-            Ok(Command::Embed {
-                collection: collection.to_string(),
-                file: file.to_string(),
-                text_field,
-                batch_size,
-            })
+            crate::embed::parse(collection, file, tail).map(Command::Embed)
         }
         ["neuron", "list", tail @ ..] => {
             let mut space = None;
@@ -843,9 +946,17 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             space: space.to_string(),
         }),
         ["tenant", "list"] => Ok(Command::TenantList),
-        ["tenant", "create", name] => Ok(Command::TenantCreate {
+        // Tenant names never start with '-', so a flag is not a name.
+        ["tenant", "create", name] if !name.starts_with('-') => Ok(Command::TenantCreate {
             name: name.to_string(),
+            adopt: false,
         }),
+        ["tenant", "create", name, "--adopt"] if !name.starts_with('-') => {
+            Ok(Command::TenantCreate {
+                name: name.to_string(),
+                adopt: true,
+            })
+        }
         ["tenant", "bootstrap-admin", name, username] => Ok(Command::TenantBootstrapAdmin {
             name: name.to_string(),
             username: username.to_string(),
@@ -892,7 +1003,6 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             let mut limit = None;
             let mut cursor = None;
             let mut archived = None;
-            let mut offset = None;
             let mut iter = tail.iter();
             while let Some(flag) = iter.next() {
                 let value = iter
@@ -918,16 +1028,13 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
                         ));
                     }
                     "--offset" => {
-                        offset =
-                            Some(value.parse().map_err(|_| {
-                                format!("--offset expects a number, got `{value}`")
-                            })?);
+                        return Err(
+                            "job list pages by cursor only: omit --offset and pass the reply's next_cursor to --cursor"
+                                .into(),
+                        );
                     }
                     other => return Err(format!("unknown flag `{other}`")),
                 }
-            }
-            if cursor.is_some() && offset.is_some() {
-                return Err("--cursor and deprecated --offset are mutually exclusive".into());
             }
             Ok(Command::JobList {
                 kind,
@@ -935,10 +1042,11 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
                 limit,
                 cursor,
                 archived,
-                offset,
             })
         }
         ["job", "queue-status"] => Ok(Command::JobQueueStatus),
+        ["job", "recover"] => Ok(Command::JobRecover { dry_run: false }),
+        ["job", "recover", "--dry-run"] => Ok(Command::JobRecover { dry_run: true }),
         ["job", "reconcile", tail @ ..] => {
             let mut dry_run = false;
             let mut limit = None;
@@ -975,6 +1083,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         ["job", "archive", tail @ ..] => {
             let mut before_ms = None;
             let mut limit = None;
+            let mut cursor: Option<String> = None;
             let mut dry_run = false;
             let mut reason = None;
             let mut iter = tail.iter();
@@ -1008,12 +1117,22 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
                             .ok_or_else(|| "--reason requires a value".to_string())?;
                         reason = Some(value.to_string());
                     }
+                    "--cursor" => {
+                        let value = iter
+                            .next()
+                            .filter(|value| !value.is_empty())
+                            .ok_or_else(|| "--cursor requires a value".to_string())?;
+                        if cursor.replace(value.to_string()).is_some() {
+                            return Err("--cursor may only be specified once".into());
+                        }
+                    }
                     other => return Err(format!("unknown flag `{other}`")),
                 }
             }
             Ok(Command::JobArchive {
-                before_ms: before_ms.ok_or("job archive requires --before-ms N")?,
+                before_ms,
                 limit,
+                cursor,
                 dry_run,
                 reason,
             })
@@ -1338,9 +1457,17 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         }),
         ["cache", "stats"] => Ok(Command::CacheStats),
         ["cache", "clear"] => Ok(Command::CacheClear),
-        ["login", username] => Ok(Command::Login {
-            username: username.to_string(),
-        }),
+        ["login", username, tail @ ..] => {
+            let tenant = match tail {
+                [] => None,
+                ["--tenant", value] => Some(nonempty(value, "--tenant")?),
+                other => return Err(unexpected(other)),
+            };
+            Ok(Command::Login {
+                username: username.to_string(),
+                tenant,
+            })
+        }
         other => Err(format!("unknown command: {} (try --help)", other.join(" "))),
     }
 }
@@ -1675,8 +1802,6 @@ mod tests {
                 "failed",
                 "--limit",
                 "20",
-                "--offset",
-                "5",
             ])
             .command,
             Command::JobList {
@@ -1685,7 +1810,6 @@ mod tests {
                 limit: Some(20),
                 cursor: None,
                 archived: None,
-                offset: Some(5),
             }
         );
         assert_eq!(
@@ -1704,7 +1828,6 @@ mod tests {
                 limit: None,
                 cursor: Some("v1.abc_DEF-42~".into()),
                 archived: Some("include".into()),
-                offset: None,
             }
         );
         assert_eq!(
@@ -1742,8 +1865,9 @@ mod tests {
             ])
             .command,
             Command::JobArchive {
-                before_ms: 1_780_000_000_000,
+                before_ms: Some(1_780_000_000_000),
                 limit: Some(100),
+                cursor: None,
                 dry_run: true,
                 reason: Some("retention policy".into()),
             }
@@ -1810,8 +1934,10 @@ mod tests {
             ]))
             .is_err()
         );
+        let retired = parse(&args(&["job", "list", "--offset", "10"])).unwrap_err();
+        assert!(retired.contains("next_cursor"), "{retired}");
         assert!(parse(&args(&["job", "list", "--archived", "yes"])).is_err());
-        assert!(parse(&args(&["job", "archive", "--dry-run"])).is_err());
+        assert!(parse(&args(&["job", "archive", "--before"])).is_err());
         assert!(parse(&args(&["job", "archive", "--before-ms", "yesterday"])).is_err());
         assert!(parse(&args(&["job", "reconcile", "--limit"])).is_err());
     }
@@ -2710,3 +2836,67 @@ mod tests {
 #[cfg(test)]
 #[path = "args_index_tests.rs"]
 mod index_tests;
+
+#[cfg(test)]
+#[path = "args_tenant_tests.rs"]
+mod tenant_tests;
+
+#[cfg(test)]
+#[path = "args_job_tests.rs"]
+mod job_tests;
+
+/// `import [FILE] [--part-bytes N]`, the options in either order.
+fn parse_import(tail: &[&str]) -> Result<Command, String> {
+    let mut file = None;
+    let mut part_bytes = None;
+    let mut rest = tail;
+    while let Some((word, after)) = rest.split_first() {
+        rest = after;
+        if *word == "--part-bytes" {
+            let Some((value, after)) = rest.split_first() else {
+                return Err("--part-bytes needs a size in bytes".into());
+            };
+            rest = after;
+            if part_bytes.is_some() {
+                return Err("--part-bytes is given twice".into());
+            }
+            let (min, max) = (
+                crate::snapshot_parts::MIN_PART_BYTES,
+                cognigraph_core::snapshot::IMPORT_BODY_LIMIT,
+            );
+            match value.parse::<usize>() {
+                Ok(bytes) if (min..=max).contains(&bytes) => part_bytes = Some(bytes),
+                _ => {
+                    return Err(format!(
+                        "--part-bytes must be a whole number of bytes from {min} to {max}, not `{value}`"
+                    ));
+                }
+            }
+        } else if word.starts_with("--") || file.is_some() {
+            return Err(format!("unexpected arguments: import {}", tail.join(" ")));
+        } else {
+            file = Some(word.to_string());
+        }
+    }
+    Ok(Command::Import { file, part_bytes })
+}
+
+#[cfg(test)]
+#[path = "args_import_tests.rs"]
+mod import_tests;
+
+#[cfg(test)]
+#[path = "args_user_tests.rs"]
+mod user_tests;
+
+#[cfg(test)]
+#[path = "args_embed_tests.rs"]
+mod embed_tests;
+
+#[cfg(test)]
+#[path = "args_connection_tests.rs"]
+mod connection_tests;
+
+#[cfg(test)]
+#[path = "args_usage_tests.rs"]
+mod usage_tests;

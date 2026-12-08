@@ -9,6 +9,18 @@
   color: #2fc69d;
 }
 
+.health-line[data-health="warning"] .health-dot {
+  color: var(--warning);
+}
+
+.health-line[data-health="offline"] .health-dot {
+  color: var(--danger);
+}
+
+.health-line[data-health="checking"] .health-dot {
+  color: var(--text-soft);
+}
+
 .select-wrap,
 .search-field {
   position: relative;
@@ -393,4 +405,12 @@ tbody tr.selected {
 .pagination .current-page {
   border-color: var(--accent);
   color: var(--accent-dark);
+}
+
+/* A copy that did not happen: the value is selected for a manual copy. */
+.copy-failure {
+  margin: 6px 0 10px;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
 }

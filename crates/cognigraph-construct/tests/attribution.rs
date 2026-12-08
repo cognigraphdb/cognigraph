@@ -102,3 +102,81 @@ fn a_rejected_neuron_licenses_nothing() {
     let config = effective_config(&space(), &[rejected]);
     assert!(ground_chunk("c1", "Acme runs DataCloud.", &config, &[]).is_empty());
 }
+
+/// An accepted hint that lists the AUTHORED trigger next to a new one does
+/// not take credit for the authored trigger: facts it licenses stay
+/// unattributed, and the hint is credited only with the trigger it added.
+#[test]
+fn a_hint_repeating_an_authored_trigger_does_not_claim_it() {
+    let mut neuron = hint("n-42", "operates", Some("alice@corp"));
+    neuron.triggers.push("runs".into());
+    let config = effective_config(&space(), &[neuron]);
+
+    let authored = ground_chunk("c1", "Acme operates DataCloud.", &config, &[]);
+    assert_eq!(authored.len(), 1);
+    assert_eq!(authored[0].licensed_by_neuron, None, "authored trigger");
+    assert_eq!(authored[0].reviewed_by, None);
+
+    let added = ground_chunk("c2", "Acme runs DataCloud.", &config, &[]);
+    assert_eq!(added[0].licensed_by_neuron.as_deref(), Some("n-42"));
+    assert_eq!(added[0].reviewed_by.as_deref(), Some("alice@corp"));
+}
+
+/// Retiring that hint changes nothing for facts of the authored trigger:
+/// they read the same with the hint accepted, retired or absent.
+#[test]
+fn retiring_a_hint_that_repeats_an_authored_trigger_changes_no_attribution() {
+    let accepted = hint("n-42", "operates", Some("alice@corp"));
+    let mut retired = accepted.clone();
+    retired.status = NeuronStatus::Retired;
+    let attribution = |neurons: &[Neuron]| {
+        let config = effective_config(&space(), neurons);
+        let facts = ground_chunk("c1", "Acme operates DataCloud.", &config, &[]);
+        assert_eq!(facts.len(), 1);
+        (
+            facts[0].licensed_by_neuron.clone(),
+            facts[0].reviewed_by.clone(),
+        )
+    };
+    assert_eq!(attribution(&[accepted]), (None, None));
+    assert_eq!(attribution(&[retired]), (None, None));
+    assert_eq!(attribution(&[]), (None, None));
+}
+
+/// Two accepted hints that both add the same new trigger: the credit goes to
+/// the same hint whichever order the neurons are listed in (the lower id).
+#[test]
+fn a_trigger_added_by_two_hints_is_credited_independently_of_list_order() {
+    let first = hint("n-1", "runs", Some("alice@corp"));
+    let second = hint("n-2", "runs", Some("bob@corp"));
+    for neurons in [
+        vec![first.clone(), second.clone()],
+        vec![second.clone(), first.clone()],
+    ] {
+        let config = effective_config(&space(), &neurons);
+        let facts = ground_chunk("c1", "Acme runs DataCloud.", &config, &[]);
+        assert_eq!(facts[0].licensed_by_neuron.as_deref(), Some("n-1"));
+        assert_eq!(facts[0].reviewed_by.as_deref(), Some("alice@corp"));
+    }
+}
+
+/// The same holds when the two hints CREATE the rule rather than extend one.
+#[test]
+fn a_rule_created_by_two_hints_is_credited_independently_of_list_order() {
+    let created = |id: &str, reviewer: &str| {
+        let mut neuron = hint(id, "powers", Some(reviewer));
+        neuron.relation = "SUPPLIES".into();
+        neuron
+    };
+    let first = created("n-1", "alice@corp");
+    let second = created("n-2", "bob@corp");
+    for neurons in [
+        vec![first.clone(), second.clone()],
+        vec![second.clone(), first.clone()],
+    ] {
+        let config = effective_config(&space(), &neurons);
+        let facts = ground_chunk("c1", "Acme powers DataCloud.", &config, &[]);
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].licensed_by_neuron.as_deref(), Some("n-1"));
+    }
+}

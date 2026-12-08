@@ -1,0 +1,14 @@
+{
+  "name": "cognigraph-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Repository tooling: checks, gates and harness helpers, run with Bun.",
+  "scripts": {
+    "check": "biome check . ../docs/verification/harnesses ../.claude/hooks && tsc --noEmit"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

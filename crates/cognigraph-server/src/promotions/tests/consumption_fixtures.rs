@@ -101,7 +101,7 @@ pub(super) async fn stored_consumed_context(
                 schema_version: 1,
                 case_manifest_digest: context.case_manifest.digest.clone(),
                 corpus_manifest_digest: corpus_manifest_digest.clone(),
-                eval_spec: eval_spec(),
+                eval_spec: attested_oracle_spec(),
             };
             let oracle_manifest = staged_manifest(
                 cas_root,

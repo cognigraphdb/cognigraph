@@ -32,7 +32,9 @@ async fn derivative_identity_is_safe_and_distinct_across_restarts() {
     for mode in [StorageMode::Resident, StorageMode::Paged] {
         let dir = TempDir::new();
         // Both traversal-shaped names and field delimiters are opaque data.
-        let collection = "probe/../../escaped";
+        // A collection name cannot contain `/`; dots and the Windows
+        // separator still must not become path components.
+        let collection = "probe\\..\\..\\escaped";
         {
             let backend = dir.open(mode);
             backend

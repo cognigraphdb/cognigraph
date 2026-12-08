@@ -270,3 +270,27 @@ pub(super) fn not_found(collection: &str, id: &str) -> CogniGraphError {
         key: id.into(),
     }
 }
+/// The one spelling of a principal identifier: NFC, without leading or
+/// trailing whitespace, lower case. Separation of duties compares these
+/// forms, so `Ops-Lead `, `ops-lead` and `OPS-LEAD` are one principal.
+pub(crate) fn canonical_principal_id(value: &str) -> String {
+    value
+        .nfc()
+        .collect::<String>()
+        .to_lowercase()
+        .nfc()
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+/// A newly registered principal identifier must already be canonical.
+/// Stored records are not held to this, so keys accepted earlier still load.
+pub(super) fn validate_canonical_principal_id(value: &str) -> Result<(), CogniGraphError> {
+    let canonical = canonical_principal_id(value);
+    if canonical != value {
+        return Err(validation(format!(
+            "principal_id must be in canonical form (NFC, no leading or trailing whitespace, lower case); register it as \"{canonical}\""
+        )));
+    }
+    Ok(())
+}

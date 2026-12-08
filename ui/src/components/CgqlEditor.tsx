@@ -5,7 +5,6 @@ import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 import { cgqlLanguage } from "../lib/cgql-language.ts";
 import { dropSpuriousTrailingBreak } from "../lib/editor-input-fix.ts";
-import "../styles/cgql-editor.css";
 
 interface CgqlEditorProps {
   value: string;

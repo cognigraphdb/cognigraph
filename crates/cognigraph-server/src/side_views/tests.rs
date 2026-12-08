@@ -5,6 +5,8 @@ use std::sync::atomic::Ordering;
 
 mod fault_backend;
 mod isolation;
+mod lookup_cost;
+mod poison;
 use fault_backend::FaultBackend;
 
 async fn seed(state: &AppState, collection: &str, key: &str, sides: usize) {
@@ -17,6 +19,12 @@ async fn seed(state: &AppState, collection: &str, key: &str, sides: usize) {
         state.managed_backend.create_document(SIDE_VIEWS_COLLECTION,
             json!({"_key":format!("{collection}-{key}-{n}"),"document_id":format!("{collection}/{key}"),"question":"Old question"})
         ).await.unwrap();
+    }
+    // As generation leaves them: the parent index is declared with the rows.
+    if sides > 0 {
+        indexed_side_views(state.managed_backend.as_ref())
+            .await
+            .unwrap();
     }
 }
 
@@ -47,7 +55,19 @@ async fn exact_unicode_source_handles_are_supported_and_slash_collections_reject
         ("cafe\u{301}", "a"),
         ("nested/source", "a"),
     ] {
-        seed(&state, collection, key, 0).await;
+        if collection.contains('/') {
+            // Such a collection can no longer be created; the side-view
+            // check still refuses the handle on its own.
+            assert!(matches!(
+                state
+                    .backend
+                    .create_document(collection, json!({"_key": key}))
+                    .await,
+                Err(CogniGraphError::ValidationError(_))
+            ));
+        } else {
+            seed(&state, collection, key, 0).await;
+        }
         let result = state
             .side_views
             .prepare(

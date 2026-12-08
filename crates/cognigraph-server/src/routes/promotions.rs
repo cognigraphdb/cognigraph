@@ -337,12 +337,19 @@ pub(crate) async fn recover(
 ) -> Result<Json<Value>, AppError> {
     require_role(&state, user, Role::Admin).await?;
     let (tenant, incarnation) = scope(&state).await?;
-    let recovery = state.promotions.recover_tenant(&tenant, &incarnation).await;
+    // A tenant fenced by a failed recovery has its jobs recovered again too.
+    let recovery = match crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await
+    {
+        Ok(()) => state.promotions.recover_tenant(&tenant, &incarnation).await,
+        Err(error) => Err(error),
+    };
     // Recovery can commit an earlier repair before a later validation or
     // backend operation fails. Invalidate after every attempt so a partial
     // failure cannot leave cached reads ahead of durable graph state.
     state.invalidate_search_results().await;
     let repaired = recovery?;
+    // Healthy again: a job fence left by a failed snapshot import is lifted.
+    state.jobs.lift_import_fence(&tenant);
     Ok(Json(json!({
         "tenant": tenant,
         "tenant_incarnation": incarnation,

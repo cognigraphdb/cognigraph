@@ -6,6 +6,7 @@ use anyhow::Result;
 use cognigraph_embeddings::completion::CompletionProvider;
 use serde_json::json;
 
+use crate::corpus::FoldedCorpus;
 use crate::types::{Chunk, Fact, Neuron, NeuronSet, NeuronStatus, SpaceType};
 use crate::validate::validate_neurons;
 
@@ -95,11 +96,12 @@ pub async fn propose_neurons_report(
     missing: &[Fact],
     chunks: &[Chunk],
 ) -> Result<ProposalReport> {
+    let corpus = FoldedCorpus::new(chunks);
     let mut neurons: Vec<Neuron> = Vec::new();
     let mut skipped: Vec<ProposalSkip> = Vec::new();
     for (index, fact) in missing.iter().enumerate() {
-        let evidence = candidate_chunks(fact, space, chunks);
-        match propose_one(provider, space, fact, index, evidence, chunks, &neurons).await {
+        let evidence = candidate_chunks(fact, space, &corpus);
+        match propose_one(provider, space, fact, index, evidence, &corpus, &neurons).await {
             Ok(neuron) => neurons.push(neuron),
             Err(reason) => skipped.push(ProposalSkip {
                 fact: fact.clone(),
@@ -117,7 +119,44 @@ pub async fn propose_neurons_report(
     })
 }
 
-/// B4 (roadmap-2026-h2.md): gap-directed proposing with evidence retrieved
+/// Search hits of the space that extend a gap's evidence.
+const EVIDENCE_SEARCH_HITS: usize = 8;
+
+/// Keys of the top `want` BM25 hits over `chunks` that belong to
+/// `space_id`, in rank order. The search spans every space, so the limit
+/// widens until `want` hits of this space are found or the collection runs
+/// out; another space's chunks can no longer take every place. With no
+/// chunk collection there is nothing to find; any other search failure is
+/// the caller's error, so an outage is never read as missing evidence.
+async fn space_text_hits(
+    backend: &dyn cognigraph_core::GraphBackend,
+    query: &str,
+    space_id: &str,
+    want: usize,
+) -> cognigraph_core::Result<Vec<String>> {
+    let fields = ["text".to_string()];
+    let mut limit = want;
+    loop {
+        let hits = match backend.text_search("chunks", query, &fields, limit).await {
+            Ok(hits) => hits,
+            Err(cognigraph_core::CogniGraphError::CollectionNotFound(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let exhausted = hits.len() < limit;
+        let keys: Vec<String> = hits
+            .iter()
+            .filter(|hit| hit.document.get("space_id").and_then(|v| v.as_str()) == Some(space_id))
+            .filter_map(|hit| hit.document.get("_key")?.as_str().map(str::to_string))
+            .take(want)
+            .collect();
+        if keys.len() >= want || exhausted {
+            return Ok(keys);
+        }
+        limit = limit.saturating_mul(2);
+    }
+}
+
+/// Gap-directed proposing with evidence retrieved
 /// through the backend's own search instead of surface matching — the
 /// generalization experiment proved retrieval bounds proposal recall.
 /// Per gap: BM25 over the ingested `chunks` collection (query = endpoints +
@@ -138,7 +177,7 @@ pub async fn propose_neurons_via_backend(
         op: PredicateOp::Eq,
         value: serde_json::Value::String(space_id.to_string()),
     }];
-    let corpus: Vec<Chunk> = backend
+    let chunks: Vec<Chunk> = backend
         .list_documents_filtered("chunks", &predicate, None, None, None)
         .await?
         .into_iter()
@@ -154,6 +193,7 @@ pub async fn propose_neurons_via_backend(
             })
         })
         .collect();
+    let corpus = FoldedCorpus::new(&chunks);
 
     let mut neurons: Vec<Neuron> = Vec::new();
     let mut skipped: Vec<ProposalSkip> = Vec::new();
@@ -168,22 +208,11 @@ pub async fn propose_neurons_via_backend(
             fact.relation.replace('_', " ").to_lowercase(),
             fact.target
         );
-        if let Ok(hits) = backend
-            .text_search("chunks", &query, &["text".into()], 8)
-            .await
-        {
-            for hit in hits {
-                let Some(key) = hit.document.get("_key").and_then(|k| k.as_str()) else {
-                    continue;
-                };
-                if hit.document.get("space_id").and_then(|v| v.as_str()) != Some(space_id) {
-                    continue;
-                }
-                if let Some(chunk) = corpus.iter().find(|c| c.id == key)
-                    && !evidence.iter().any(|c| c.id == chunk.id)
-                {
-                    evidence.push(chunk);
-                }
+        for key in space_text_hits(backend, &query, space_id, EVIDENCE_SEARCH_HITS).await? {
+            if let Some(chunk) = corpus.get(&key)
+                && !evidence.iter().any(|c| c.id == chunk.id)
+            {
+                evidence.push(chunk);
             }
         }
         evidence.truncate(6);

@@ -1,7 +1,7 @@
 # CGQL Specification
 
-(Referenced elsewhere as "cgql-v1" — the filename is stable; the language
-has grown well past its v1 read-only scope and this document tracks it.)
+The language has grown well past its v1 read-only scope; this document
+tracks it.
 
 CogniGraph Query Language (CGQL) is the native query language for CogniGraph:
 an executable, read-write language covering iteration, filtering, LET
@@ -40,22 +40,21 @@ Current CGQL keeps that form valid and extends it with zero-FOR expressions,
 multiple `FOR` clauses, positional `LET`/`FILTER` semantics, LET subqueries,
 grouping, and mutations.
 
+A read query is a body of zero or more `FOR`, `LET` and `FILTER` clauses in
+any order, executed as written, followed by the tail clauses in this order:
+
 ```text
-FOR ...
-FILTER ...     // optional, repeatable before SORT/LIMIT
-SORT ...       // optional
-LIMIT ...      // optional
-RETURN ...
+FOR | LET | FILTER ...   // zero or more, any interleaving
+COLLECT ...              // optional (grouping)
+SORT ...                 // optional, one or more keys
+LIMIT ...                // optional
+RETURN [DISTINCT] ...
 ```
 
-Clause order is fixed:
-
-1. `FOR`
-2. zero or more `LET` and `FILTER`, in any interleaving
-3. optional `COLLECT` (grouping)
-4. optional `SORT` (one or more keys)
-5. optional `LIMIT`
-6. `RETURN` (optionally `RETURN DISTINCT`)
+A body with no `FOR` evaluates once (`RETURN 1 + 1`). A mutation query is an
+optional `FOR` with its `LET` and `FILTER` clauses, one mutation clause and an
+optional `RETURN` (see [Mutations](#mutations)). Either kind may be prefixed
+with `EXPLAIN` or `EXPLAIN ANALYZE`.
 
 `LET name = expr` binds a per-row variable. The body executes in written
 order: a `LET` sees variables bound above it, and a following `FILTER` sees
@@ -65,9 +64,9 @@ reference earlier bindings.
 
 `COLLECT name = expr [, ...] [AGGREGATE name = SUM|MIN|MAX|AVG(expr) [, ...]] [WITH COUNT INTO total]` groups rows
 by the evaluated key tuple (numeric-aware equality), preserving
-first-occurrence order. After `COLLECT`, only the binding names and the
-count variable are in scope — `SORT` and `RETURN` cannot reference the
-original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object of all in-scope variables per row (keys sorted). `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
+first-occurrence order. After `COLLECT`, only its own names (the group
+bindings, the aggregates, the `INTO` variable and the count variable) are in
+scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object of all in-scope variables per row (keys sorted). `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
 first-occurrence order, using numeric-aware equality.
@@ -99,7 +98,7 @@ RETURN { vertex: v, edge: e, path: p }
 Only the vertex is required — `FOR v IN …` and `FOR v, e IN …` are both legal.
 Nothing is bound for a variable that is not named, and the engine skips building
 it, which matters most for the path: it carries every vertex and edge along the
-way (see `benchmarks.md`).
+way (see the [native backend benchmarks](../research/benchmarks/native-backend.md)).
 
 Traversal directions:
 
@@ -145,12 +144,18 @@ knowing before reaching for it:
 
 - The backend is traversed once per **distinct start value**, not once per outer
   row, and the plan runs twice — once to discover the starts, once to answer.
-  Over a whole collection that is one call per member.
+  Over a whole collection that is one call per member; the calls of one round
+  run concurrently, at most eight in flight. A chain of correlated traversals
+  (`FOR b IN 1..1 OUTBOUND a._id …` after `FOR a IN 1..1 OUTBOUND p._id …`)
+  runs the plan once more per level: each level's starts exist only after the
+  previous level resolved. The rows a run reads from the collections are
+  fetched once and shared by every run, not copied per run.
 - The join rewrite (`FOR e IN edges FILTER e._to == p._id`) is roughly **twice
   as fast** for a 1-hop question at that scale, because the edge site is grouped
   once and answered by hash lookup. Prefer the traversal when the outer side is
   bounded, when the depth exceeds 1 — which no single join clause expresses — or
-  for readability. Measured numbers are in `benchmarks.md`.
+  for readability. Measured numbers are in the
+  [native backend benchmarks](../research/benchmarks/native-backend.md).
 
 `EXPLAIN` reports `correlated` on each traversal source, which is the quickest
 way to tell which of the two costs a query has.
@@ -174,8 +179,37 @@ The vector input is semantically valid when it is:
 - a bind variable
 - a numeric array literal, for example `[0.1, 0.2, -0.3]`
 
+At run time the vector must not be empty, and its length must equal the
+length of at least one vector stored in the collection; otherwise the query
+fails with a validation error that names the stored length. A query vector
+whose components are not finite, or whose largest component or Euclidean
+norm does not fit a 32-bit float, fails with a validation error that says it
+is out of range. A stored embedding outside that range is never a hit, so
+the document is not returned by `VECTOR_SEARCH`. A collection that holds no
+vector returns no rows.
+
+The search reads the K nearest documents, in descending score order, and
+the rest of the query works on those. `LIMIT` is K when nothing between the
+search and `LIMIT` can drop or reorder rows: `VECTOR_SEARCH` is the query's
+only `FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
+`d._score >= x` (or `> x`) threshold. Otherwise K is 100, or the `LIMIT`'s
+`offset + count` when that is larger, so a `FILTER`, `SORT` or `COLLECT`
+works on at least the 100 nearest documents, not only on the first `LIMIT`
+of them:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+FILTER d.lang == "de"
+LIMIT 10
+RETURN d
+```
+
+returns up to 10 German documents among the 100 nearest. EXPLAIN shows K as
+`top_k` on the `vector_search` source, and `limit_pushdown` when `LIMIT` is
+K.
+
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
-function call in v1.
+function call.
 
 ## Filters
 
@@ -200,6 +234,16 @@ SORT d.category ASC, d.score DESC
 
 Multiple keys compare lexicographically, each with its own direction.
 If no direction is provided, a key sorts ascending.
+
+SORT uses the same total order as `SORTED`. Numbers compare by value,
+strings by codepoint (or by `COLLATE`), and `false < true`. Arrays compare
+element by element, then the shorter first; objects compare by their sorted
+key lists, then value by value (strings inside arrays and objects compare by
+codepoint, also under `COLLATE`). Values of different kinds are ordered
+null < bool < number < string < array < object, and a missing attribute
+reads as null, so it sorts first ascending and last descending. The sort
+is stable: rows whose keys compare equal keep the order they arrived in.
+`DESC` reverses all of this except that order of equal rows.
 
 ## Limit
 
@@ -265,6 +309,7 @@ The current positions and restrictions are:
 | Inline subquery in `COLLECT … INTO name = expression` | Not lifted; rejected by validation: [rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_into_inline.cgql). Precompute it with `LET`, then project the variable: [working form](../../crates/cognigraph-query/tests/corpus/exec/sq_precollect_into.cgql) |
 | Inline subquery in a mutation selector or payload (`INSERT`, `UPDATE`, `REPLACE`, `REMOVE`, or an `UPSERT` operand) | Not lifted; rejected by validation: [payload rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_mutation_operand.cgql). Use the supported body forms described under [Mutations](#mutations) |
 | Mutation inside a subquery | Rejected by the read-query grammar: [rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_contains_mutation.cgql) |
+| Subquery in a mutation's `RETURN` | Rejected during parsing/desugaring: lifted, it would run before the write and could not see `NEW` or `OLD` ([rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_mutation_return.cgql)). Return `NEW` or `OLD` and read related documents in a separate query |
 
 For a post-`COLLECT` result, precompute the subquery before grouping **and carry
 its value through `COLLECT`** using a group binding, aggregate, or `INTO`
@@ -319,7 +364,10 @@ Supported literals:
 
 - strings with the full JSON escape set
   (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`)
-- numbers with required leading digits, for example `1`, `1.5`, `-1`
+- numbers with required leading digits, for example `1`, `1.5`, `-1`. A
+  number without a fraction is an integer (64-bit, signed or unsigned) and
+  stays one in results and stored documents; a number with a fraction, or an
+  integer too large for 64 bits, is a double
 - booleans: `true`, `false`
 - `null`
 - arrays
@@ -329,7 +377,7 @@ Supported references:
 
 - identifiers: `d`
 - paths: `d.title`, `d.metadata.source`
-- bind variables: `@category`
+- bind variables: `@category` (one token: `@ category` does not parse)
 
 A field may also be read off a parenthesised expression or a function result,
 not only off a variable:
@@ -350,10 +398,23 @@ Supported operators, from highest to lowest precedence:
 | 5 | `AND` |
 | 6 | `OR` |
 
-Numbers compare by numeric value regardless of their JSON representation:
-a stored integer `2` equals the literal `2` (and `2.0`). `==`, `!=`, `IN`,
-and `UNIQUE` all follow this rule, including inside nested arrays and
-objects.
+Numbers compare by exact value regardless of their JSON representation: a
+stored integer `2` equals the literal `2` and `2.0`, an integer equals a
+double only when the double is exactly that integer, and integers above 2^53
+that round to the same double stay apart (`9007199254740993 !=
+9007199254740992`). `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `SORT`,
+`COLLECT`, `DISTINCT`, the match of `UPSERT`, `SORTED`, `UNIQUE`,
+`SORTED_UNIQUE`, `INTERSECTION` and `MINUS` all follow this rule, including
+inside nested arrays and objects.
+
+Arithmetic on two integers gives an integer while the result is exact: `+`,
+`-` and `*` when the 64-bit result does not overflow, `/` when it leaves no
+remainder (`6 / 2` is `3`, `7 / 2` is `3.5`). Otherwise the operation runs on
+doubles, where division by zero yields `null`. Unary `-` keeps an integer.
+
+A unique index keys a value by its JSON spelling, so it treats `7` and `7.0`
+as different values although `==` calls them equal; an equality filter
+answered from an index still finds every spelling.
 
 Comparison operators are non-associative: `a == b == c` is a parse error and
 must be written with explicit parentheses or logical operators.
@@ -386,23 +447,23 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `UPPER(s)` / `LOWER(s)` / `TRIM(s)` | 1 | string transforms; non-string → null |
 | `CONTAINS(s, needle)` | 2 | substring test → bool |
 | `STARTS_WITH(s, prefix)` | 2 | prefix test → bool |
-| `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; clamps at the end |
-| `CONCAT(...)` | 1+ | strings/numbers/bools concatenated; nulls skipped; arrays/objects → null |
+| `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
+| `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | non-number → null; ROUND is half-away-from-zero |
 | `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements; none → null |
-| `SUM(arr)` | 1 | sum of numeric elements; empty → 0 |
-| `AVG(arr)` | 1 | mean of numeric elements; empty → null |
+| `SUM(arr)` | 1 | sum of numeric elements; none → 0; never a negative zero (`SUM([-0.0])` is 0) |
+| `AVG(arr)` | 1 | mean of numeric elements; none → null; never a negative zero |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
-| `UNIQUE(arr)` | 1 | dedupe preserving first occurrence |
-| `SORTED(arr)` | 1 | ascending; same-type order matches the SORT clause, mixed types take the ladder null < bool < number < string < array < object; non-array → null |
-| `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `UNIQUE`'s equality (`1` and `1.0` are one value), first of each tie kept |
-| `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; out-of-range clamps |
+| `UNIQUE(arr)` | 1 | dedupe under `==`, first occurrence kept, input order |
+| `SORTED(arr)` | 1 | ascending, in the SORT clause's order (without collation); non-array → null |
+| `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `==` (`1` and `1.0` are one value, also inside arrays and objects), first of each tie kept |
+| `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; fractions truncate toward zero; out-of-range arguments, however large, clamp |
 | `FLATTEN(arr[, depth])` | 1–2 | depth defaults to 1 |
 | `INTERSECTION(a, b, ...)` | 2+ | values in EVERY argument, deduped, first-argument order; non-array → null |
 | `MINUS(a, b, ...)` | 2+ | values in the first and in none of the others, deduped |
 | `TO_NUMBER(v)` | 1 | number as-is, numeric string parsed, bool → 1/0; otherwise **null** (not 0) |
-| `TO_STRING(v)` | 1 | scalars rendered (integral numbers without a fraction); containers → null |
+| `TO_STRING(v)` | 1 | scalars rendered: an integer as itself, a double without a fraction below 2^53 in magnitude without `.0` (`4096.0` → `"4096"`), any other double as JSON writes it; containers → null |
 | `TO_BOOL(v)` | 1 | bool as-is; number ≠ 0; non-empty string; otherwise null |
 | `REGEX_TEST(s, pattern[, ci])` | 2–3 | bool; non-string or uncompilable pattern → null |
 | `REGEX_REPLACE(s, pattern, repl[, ci])` | 3–4 | replaces every match; `$1` / `${name}` reference groups |
@@ -417,7 +478,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component; accepts RFC 3339 or `YYYY-MM-DD` (four-digit year, two-digit month and day, years 0000–9999); bad input → null |
 | `DATE_TIMESTAMP(s)` | 1 | unix epoch milliseconds |
 | `DATE_DIFF(from, to, unit)` | 3 | signed, fractional; unit: "days", "hours", "minutes", "seconds" |
-| `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds. A result after 9999-12-31 → null |
+| `DATE_ADD(date, amount, unit)` | 3 | RFC 3339 string; same units as `DATE_DIFF`, so the two are inverses. Calendar units (months, years) are absent: they are not a fixed number of seconds. A fractional amount is kept to the millisecond; an amount or result outside the supported range (years 0000–9999) → null |
 
 Arithmetic producing non-finite numbers (for example division by zero)
 yields `null`.
@@ -456,19 +517,36 @@ inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
 
-- **Fetches are batched, not per row.** Row evaluation is synchronous, so a
-  query runs, records the ids it could not resolve, fetches those in one batch,
-  and runs again with them available. Each distinct id costs one fetch for the
-  whole query regardless of how many rows ask for it. Reads are side-effect
-  free, so the repeat is safe.
-- **Nesting is bounded.** `DOCUMENT(DOCUMENT(x)._id)` resolves, because a later
-  round sees the ids the earlier one produced. Four rounds are allowed; a query
-  that keeps deriving fresh ids from fetched documents past that is rejected
-  rather than looped on. Any wall-clock budget spans all rounds.
+- **Fetches are grouped, not per row.** Row evaluation is synchronous, so a
+  query runs, records the ids it could not resolve, fetches those together,
+  and runs again with them available. Each distinct id costs one lookup for
+  the whole query regardless of how many rows ask for it. The lookups of one
+  round go to the backend concurrently, at most eight in flight; each is
+  charged to the source-row budget before it is sent, and once the
+  wall-clock budget has passed no further lookup starts. Reads are
+  side-effect free, so the repeat is safe.
+- **Nesting resolves level by level.** `DOCUMENT(DOCUMENT(x)._id)` resolves,
+  because a later round sees the ids the earlier one produced. A query may
+  take one round per `DOCUMENT()` call and correlated traversal it contains,
+  plus one: a chain of dependent reads is never longer than the number of
+  reads in the query, so every query settles within that, however deeply it
+  nests. Each round runs the query again; any wall-clock budget spans all
+  rounds.
 
-A traversal's start expression is evaluated before the query runs, so
-`DOCUMENT()` is not available there — that position still takes a bind variable
-or a literal.
+A traversal start that names no variable (a literal, a bind variable or an
+expression of those) is evaluated once before the query runs, so `DOCUMENT()` is
+not available in it: give such a start as an id. Validation refuses a
+`DOCUMENT()` call there with `DOCUMENT() is not supported in a traversal start
+that reads no variable: pass the start id, or bind the document with LET and
+start from that variable`. A start that reads a variable bound above it is
+correlated, resolved per row, and may use `DOCUMENT()`, as in
+`FOR o IN 1..1 OUTBOUND DOCUMENT(p.owner)._id manages` or
+`LET g = DOCUMENT("growers/g1") FOR o IN 1..1 OUTBOUND g._id manages`.
+An uncorrelated start that is not a string, whether written as a literal or
+passed as a bind variable, fails with `traversal start must be a document id
+string, got <kind>` (`a number`, `a boolean`, `null`, `an array` or
+`an object`). A correlated start that is not a string for some row yields no
+rows for that row.
 
 ## Bind Variables
 
@@ -533,7 +611,7 @@ deterministic error and no partial result. Over HTTP the answer is 422 with
 |---|---|---|---|
 | Source rows | `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` | unlimited | Rows materialized from sources; units below |
 | Intermediate rows | `COGNIGRAPH_CGQL_MAX_INTERMEDIATE_ROWS` | 100,000,000 | Rows every `FOR` produces and rows `COLLECT` and `SORT` read |
-| Memory | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1,073,741,824 (1 GiB) | Approximate bytes of what the query builds and keeps |
+| Memory | `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` | 1,073,741,824 (1 GiB) | Approximate bytes of what the query fetches, builds and keeps |
 | Time | `COGNIGRAPH_CGQL_TIME_BUDGET_MS` | nine tenths of the request timeout | Wall-clock time of the execution, from when the query starts to run |
 
 `0` switches a budget off. The settings apply to both HTTP query routes and
@@ -542,6 +620,12 @@ to Lua `graph.query()`.
 The time budget is checked per row in every stage: scans, joins, `LET`,
 `FILTER`, `COLLECT`, `SORT`, projection and mutation loops. A sort of more
 than 16,384 rows is done in runs and merges so that it can stop as well.
+A single built-in function call is not interrupted: the budget is checked
+between rows, not inside a call. Each built-in takes time about linear in the size of
+its arguments, except `SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
+`REGEX_TEST` and `REGEX_REPLACE` (pattern size times text length), so one
+call on arguments inside the memory budget ends in time set by their size.
+`UNIQUE`, `INTERSECTION` and `MINUS` hash their values to get there.
 Unset, the budget is nine tenths of `COGNIGRAPH_REQUEST_TIMEOUT_SECS`
 (27 seconds by default), so that the query's own 422 arrives before the
 request timeout's 408.
@@ -576,6 +660,14 @@ A join `FILTER a.x == b.y` is served from a hash index when the key is a
 string. Any other key type expands every inner row for that outer row and is
 charged for all of them.
 
+`x IN list` costs the same per row however long the list is when the list
+is a bind variable (`IN @ids`), an array of literals, or a variable bound to
+a subquery that does not read the row (the semi-join
+`LET allowed = (FOR …) FOR u IN users FILTER u.role IN allowed`): the query
+builds a hash set from it once. Any other list, such as an attribute of the
+row, is compared element by element. `REGEX_TEST` and `REGEX_REPLACE`
+compile a pattern once and reuse the compiled pattern for every row.
+
 ### Memory
 
 The budget counts an estimate of the memory a query builds, modelled on how
@@ -592,9 +684,15 @@ the engine holds JSON. It is not an allocator measurement.
 A small object costs about 700 bytes however few fields it has, because its
 field map is allocated a node at a time.
 
-- Kept until the query ends: each `LET` value, each row a join produces
-  (the outer row's variables are copied into it), what `COLLECT` keeps per
-  group, and each result.
+- Kept until the query ends: what each scan, vector search and traversal
+  fetched, each `LET` value, each row a join produces (its variables: the
+  outer row's values and the document the inner `FOR` binds are shared
+  with it, not copied, so a large document on either side is counted once,
+  where it was fetched, however many rows it joins), what `COLLECT`
+  keeps per group (its keys, one running value per aggregate, and the values
+  `INTO` captures), and each result. A `LET` whose subquery does not read the row,
+  such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
+  shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the rows a subquery
   builds, which are returned when the subquery finishes, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
@@ -602,11 +700,18 @@ field map is allocated a node at a time.
   parameter and string literal it reads and every function result counts
   towards the same limit, before the value is copied. That is what stops
   `CONCAT(a, a, a, …)` chains, nested array literals and `REGEX_REPLACE`
-  with a large replacement before the oversized value exists.
+  with a large replacement before the oversized value exists. The list on
+  the right of `IN` is read where it is, not copied, and is not counted.
 
-Documents moved out of a scan by the first `FOR` are source rows and are not
-counted again as memory. Returning them is: `FOR d IN c RETURN d` counts
-every returned document.
+The documents a scan fetches are counted when they arrive, whether the
+query keeps them or filters them out afterwards, so a large collection read
+in full stops at the budget even when the result is small. A filter the
+scan applies itself, and the fields the query reads (projection), reduce
+what arrives. Returning a document counts the copy as well:
+`FOR d IN c RETURN d` counts every document twice.
+
+`SORT` followed by `LIMIT` picks the rows the limit keeps and sorts only
+those; the others are dropped before the sort.
 
 ### Source rows
 
@@ -615,6 +720,11 @@ query-head and deferred-tail passes, and nested plans. Its units are:
 
 - Collection-scan, vector-search, and static-traversal rows count when
   materialized. Reusing these cached sites does not count as another fetch.
+  With a cap set, a collection scan asks the backend for no more than the
+  rows the cap has left plus one, so a scan over the cap fails after
+  fetching that many, not the whole collection.
+- Each `UPSERT` search counts once, found or not, plus any further candidate
+  it reads (only when a search field is `null`).
 - Each distinct backend `DOCUMENT()` lookup counts once, including a missing
   document. Duplicate IDs share the lookup. Non-string values and strings
   without a collection/key separator cause no backend lookup and cost no
@@ -696,33 +806,49 @@ FILTER d.published == true
 
 The validator checks:
 
-- referenced root identifiers are in scope
-- traversal variables are distinct
+- referenced root identifiers are in scope, and a `FILTER` or `LET` reads only
+  variables bound above it
+- variables are declared once, and traversal variables are distinct
 - variable names do not use reserved words
 - object projection fields are unique
 - collection names do not use reserved words
-- `VECTOR_SEARCH` is not used as a normal function name
-- `LIMIT` is greater than zero and below the configured maximum
-- traversal depth is below the configured maximum
-- vector search input is a bind variable or numeric array literal
+- every function name is known and called with an accepted number of
+  arguments; `VECTOR_SEARCH` is not used as a normal function
+- `LIMIT` is greater than zero and below the configured maximum; a `LIMIT`
+  bind variable is checked before execution to be a non-negative integer
+- traversal depth is below the configured maximum, a traversal start is not
+  a literal that could never be an id, and a start that reads no variable
+  does not call `DOCUMENT()`
+- vector search input is a bind variable or numeric array literal, and
+  `VECTOR_SEARCH` is the first `FOR` of the outermost query
+- subqueries are `LET` values (expression-position subqueries are rewritten
+  into `LET`s first) and nest no deeper than the configured maximum
+- `COLLATE` names a valid locale
+- mutation rules: no `COLLECT` with a mutation, an `UPSERT` search names a
+  field, a mutation query contains no `DOCUMENT()` and no correlated traversal
+  start, and `EXPLAIN ANALYZE` is refused for a mutation
 
 ## Logical Planning
 
 The non-executing planner validates a parsed query and converts it into a
 logical plan. A logical plan contains:
 
-- one source:
-  - collection scan
-  - vector search
-  - traversal
-- zero or more filter expressions
-- optional sort expression
-- optional limit
-- one projection expression from `RETURN`
-- sorted unique bind variable names
+- the body: an ordered list of operations executed as written — `FOR` over a
+  collection scan, vector search, traversal, array variable or array
+  expression; `LET`; `LET` subqueries, planned in advance and marked
+  correlated or not; and `FILTER`
+- optional `COLLECT`, `SORT` and `LIMIT`, and whether `RETURN` is `DISTINCT`
+- an optional mutation clause
+- the projection from `RETURN` (optional in a mutation query)
+- the `EXPLAIN` and `EXPLAIN ANALYZE` flags, the sorted unique bind variable
+  names and the `LIMIT` ceiling
+- where the body's tail begins when its operations only feed the projection;
+  those run after `SORT` and `LIMIT`, on the surviving rows
 
-Planning does not evaluate expressions, access storage, optimize indexes, or
-translate CGQL into another query language.
+Planning does not evaluate expressions, access storage or translate CGQL into
+another query language. Choices that depend on the data — index lookups,
+hashed joins and pushdown — are made by the executor and reported by
+[EXPLAIN](#explain).
 
 ## In-Memory Test Execution
 
@@ -799,9 +925,23 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   selects a candidate by `_key` when present, then checks every search field.
   Otherwise it selects the first document (key order) whose fields all equal
   the search fields. Both paths use numeric-aware equality; an absent field
-  does not match an explicit null.
+  does not match an explicit null. The search object must name at least one
+  field: `UPSERT {}` is a validation error, and an empty object from a bind
+  variable fails the statement before it writes.
   Found → partial UPDATE merge (`OLD` = prior document); absent → the
   INSERT document is created as-is (`OLD` = null).
+- An `UPSERT` without `_key` passes its search fields to the storage scan,
+  which reads only matching documents and stops at the first; a unique index
+  on a search field turns it into a lookup. A field searched for `null` is
+  checked after the scan, so such a search reads every document matching its
+  other fields.
+- The search and the write are separate steps. Two statements running at
+  the same time with the same search can both find nothing and both insert.
+  A unique index on a search field makes the second insert fail with a
+  conflict (409) instead.
+- `OLD` and `NEW` are read only when the statement's `RETURN` uses them; a
+  mutation without `RETURN` issues only its writes (and an `UPSERT` its
+  search).
 - Keys accept a plain `_key` or a full `collection/key` id of the mutation's
   own collection. An id is split once from the left, as `PARSE_IDENTIFIER`
   does. An id that names another collection is an error (HTTP 400), so
@@ -836,7 +976,13 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   variable when appropriate; separate queries do not guarantee a shared
   transactional snapshot. No committed mutation is replayed to resolve reads.
 - **CGQL bulk-mutation atomicity is per document**: a FOR-driven mutation that
-  fails midway leaves earlier operations applied. For explicitly atomic groups
+  fails midway leaves earlier operations applied. Each row is written and
+  committed on its own, so a row sees what the rows before it wrote (an
+  `UPSERT` finds a document an earlier row inserted). On a persistent
+  native store the rows of one statement do not each wait for the disk: they
+  are made durable together, with one sync when the statement ends, also when
+  it fails. If the server stops before that sync, the statement's rows are
+  lost together; it had not answered. For explicitly atomic groups
   of heterogeneous writes, use `GraphBackend::execute_batch`, `POST /api/batch`,
   or `graph.batch`; the native backend commits the whole group in one redb
   transaction.
@@ -876,9 +1022,15 @@ any other non-array is an error.
 
 Execution: every collection-scan site is **materialized once** per query
 with its own projection/filter pushdown; nested loops run in memory.
-Correlated join predicates are evaluated in-engine (no hash joins yet —
-EXPLAIN shows each source's strategy). LIMIT pushdown applies only to
-single-FOR bodies.
+Correlated join predicates are evaluated in-engine. A top-level `FILTER`
+conjunct `b.path == expr` on a collection `FOR b`, where `expr` does not read
+`b` and reads only variables bound before `FOR b` (no subquery), groups
+that collection by `b.path` once and answers each outer row by hash lookup;
+the whole `FILTER` still applies to what the lookup returns. When `expr`
+reads `b` anywhere (inside a conditional, a function argument, a field of a
+call), or reads a variable bound by a later `FOR`, the pair is evaluated
+row by row instead. EXPLAIN shows
+each source's strategy. LIMIT pushdown applies only to single-FOR bodies.
 
 ### Subqueries (LET and expression positions)
 
@@ -891,6 +1043,13 @@ FOR d IN documents
 The parenthesized body is the full read grammar (COLLECT/SORT/LIMIT/
 DISTINCT included) and always evaluates to an array. Subqueries referencing
 outer variables are correlated and run per row; uncorrelated ones run once.
+The `COLLECT` scope rule holds inside a subquery: after its `COLLECT` only
+the group names are in scope, so its `SORT` and `RETURN` cannot read the
+enclosing row's variables. To use one there, carry it through the grouping
+as a group binding, an aggregate or an `INTO` projection. A `COLLECT` name
+may reuse the name of an enclosing variable: the clauses before the
+`COLLECT` read the enclosing value, `SORT` and `RETURN` read the group
+binding, and the subquery is correlated when it reads the enclosing value.
 Expression-position subqueries are lowered to this LET form as described
 [above](#subqueries-in-expression-position); the remaining placement restrictions
 are listed there. Subqueries contain no mutations and nesting depth is at most
@@ -939,8 +1098,14 @@ returns a single row:
 `collection_scan`, `var_ref`, `expression`, `vector_search`, `traversal`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
-Both executors return the identical document. `EXPLAIN` and `ANALYZE` are
-reserved words.
+Both executors return the identical document, except that a storage
+backend adds `lookup` to a `collection_scan` whose pushed equality it reads
+from an index instead of scanning:
+`"lookup": {"index": "email_unique", "field": "email"}`, or
+`{"index": "primary", "field": "_key"}` for the primary key (see
+[index lookups](#pushdown-collection-scans)). Plain `EXPLAIN` decides it
+from the path, without the bind value; `EXPLAIN ANALYZE` decides it for the
+bound value. `EXPLAIN` and `ANALYZE` are reserved words.
 
 ### EXPLAIN ANALYZE
 
@@ -999,9 +1164,27 @@ The executor delegates work to the backend when semantics allow:
   missing paths read null); the engine re-applies filters after the fetch
   as a correctness belt. Anything else (OR, functions, LET references)
   stays in-engine as a residual filter.
+- **Index lookups** — a pushed `var._key == value` reads that one
+  document, a pushed `var._key IN [...]` (literal list or bound list)
+  reads the listed keys that exist, and a pushed `var.field == value` on a single-field unique
+  index reads the documents the index names, instead of scanning; the
+  other pushed predicates are then checked on what was read, so results
+  are those of the scan. The value must be a string, a boolean or a number
+  (stored integers and doubles that equal it are all found; above 2^53 an
+  integer finds only itself); `null`, arrays and objects scan. A path
+  segment that itself contains `.` names a literal key and never uses an
+  index. Pushed `==` predicates on every field of a non-unique index read
+  the documents it names the same way. Compound unique constraints are not
+  used for reads. EXPLAIN reports a single-field index, and the primary key
+  for a `_key` list, as `lookup`; a lookup through a compound non-unique
+  index is not shown there.
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.
+- **Vector top-K** — on a `VECTOR_SEARCH` source, `LIMIT` becomes the
+  number of nearest hits read only under the conditions in
+  [Vector Search Source](#vector-search-source); otherwise the search reads
+  100, or `offset + count` when larger.
 - **Vector threshold pushdown** — a `var._score >= x` (or `> x`) conjunct
   on a `VECTOR_SEARCH` source becomes the backend search threshold
   (top-K-above-threshold equals filtering top-K). `model_name` is
@@ -1031,7 +1214,8 @@ Still unsupported:
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal
   reads anywhere in a mutation query
 - mutations driven by more than one FOR
-- cost-based join reordering / hash joins
+- cost-based join reordering (equality joins are hashed; see
+  [Multiple FOR](#multiple-for-joins-and-array-iteration))
 - graph named views
 - user-defined functions
 - string interpolation

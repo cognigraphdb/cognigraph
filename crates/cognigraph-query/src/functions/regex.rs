@@ -6,7 +6,7 @@
 //! user input is a memory-growth vector.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
@@ -14,26 +14,32 @@ use serde_json::{Value, json};
 /// Plenty for real queries, where the pattern set is fixed by the query text.
 const CACHE_CAPACITY: usize = 256;
 
-fn compiled(pattern: &str, case_insensitive: bool) -> Option<Regex> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, bool), Regex>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = (pattern.to_string(), case_insensitive);
+/// Patterns by case flag. Shared rather than cloned: a cloned `Regex`
+/// starts with an empty search cache, which every row would then rebuild.
+type Patterns = [HashMap<String, Arc<Regex>>; 2];
+
+fn compiled(pattern: &str, case_insensitive: bool) -> Option<Arc<Regex>> {
+    static CACHE: OnceLock<Mutex<Patterns>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Mutex::default);
+    let slot = usize::from(case_insensitive);
     // A poisoned lock must not take the query down: fall back to compiling.
     if let Ok(guard) = cache.lock()
-        && let Some(found) = guard.get(&key)
+        && let Some(found) = guard[slot].get(pattern)
     {
         return Some(found.clone());
     }
-    let built = RegexBuilder::new(pattern)
-        .case_insensitive(case_insensitive)
-        .size_limit(1 << 20)
-        .build()
-        .ok()?;
+    let built = Arc::new(
+        RegexBuilder::new(pattern)
+            .case_insensitive(case_insensitive)
+            .size_limit(1 << 20)
+            .build()
+            .ok()?,
+    );
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= CACHE_CAPACITY {
-            guard.clear();
+        if guard[0].len() + guard[1].len() >= CACHE_CAPACITY {
+            guard.iter_mut().for_each(HashMap::clear);
         }
-        guard.insert(key, built.clone());
+        guard[slot].insert(pattern.to_string(), built.clone());
     }
     Some(built)
 }
@@ -94,3 +100,7 @@ pub(crate) fn regex_replace_bounded(args: &[Value], limit: u64) -> Option<Value>
     }
     Some(json!(out))
 }
+
+#[cfg(test)]
+#[path = "regex_tests.rs"]
+mod regex_tests;

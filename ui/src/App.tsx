@@ -4,25 +4,36 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { ApiError, CogniGraphApi } from "./api/client.ts";
 import { AccessBoundary, AccessContext } from "./components/AccessBoundary.tsx";
+import { ChangePasswordDialog } from "./components/ChangePasswordDialog.tsx";
 import { ConnectionGate } from "./components/ConnectionGate.tsx";
+import { lazyScreen, OnDemand } from "./components/LazyScreen.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { TopBar } from "./components/TopBar.tsx";
+import { useHealthPoll } from "./hooks/useHealthPoll.ts";
 import { consoleAccess, landingRoute, type SessionContext } from "./lib/access.ts";
 import { defaultApiOrigin } from "./lib/api-origin.ts";
+import { settledSession } from "./lib/poll-state.ts";
 import { CollectionsIndexScreen } from "./screens/CollectionsIndexScreen.tsx";
 import { CollectionsScreen } from "./screens/CollectionsScreen.tsx";
 import { ConstructScreen } from "./screens/ConstructScreen.tsx";
-import { GraphScreen } from "./screens/GraphScreen.tsx";
 import { LoginScreen } from "./screens/LoginScreen.tsx";
-import { LuaScreen } from "./screens/LuaScreen.tsx";
 import { OperationsScreen } from "./screens/OperationsScreen.tsx";
 import { OverviewScreen } from "./screens/OverviewScreen.tsx";
-import { QueryScreen } from "./screens/QueryScreen.tsx";
 import { ReviewScreen } from "./screens/ReviewScreen.tsx";
 import { TenantsScreen } from "./screens/TenantsScreen.tsx";
 import { UserDetailScreen } from "./screens/UserDetailScreen.tsx";
 import { UsersScreen } from "./screens/UsersScreen.tsx";
-import type { ApiConfig, AuthSession, HealthSnapshot, Notify } from "./types.ts";
+import type { ApiConfig, AuthSession, Notify } from "./types.ts";
+
+// The screens that carry the graph library or the code editor are fetched
+// when first opened, so the login page and the other screens do not load them.
+const QueryScreen = lazyScreen(() =>
+  import("./screens/QueryScreen.tsx").then((m) => m.QueryScreen),
+);
+const GraphScreen = lazyScreen(() =>
+  import("./screens/GraphScreen.tsx").then((m) => m.GraphScreen),
+);
+const LuaScreen = lazyScreen(() => import("./screens/LuaScreen.tsx").then((m) => m.LuaScreen));
 
 type AuthGate = "checking" | "login" | "ready" | "unavailable";
 
@@ -43,9 +54,10 @@ export function App() {
   const [verified, setVerified] = useState<{ api: CogniGraphApi; value: SessionContext }>();
   const [gateError, setGateError] = useState("");
   const [gate, setGate] = useState<AuthGate>("checking");
-  const [health, setHealth] = useState<HealthSnapshot>({ status: "checking" });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const api = useMemo(() => new CogniGraphApi(config), [config]);
+  const { health, refresh: refreshHealth } = useHealthPoll(api);
   const context = verified?.api === api ? verified.value : undefined;
   const session = context?.user ?? null;
   const access = context ? consoleAccess(context) : undefined;
@@ -87,17 +99,6 @@ export function App() {
     };
   }, [api, notify]);
 
-  const refreshHealth = useCallback(async () => {
-    setHealth((current) => ({ ...current, status: "checking" }));
-    setHealth(await api.health());
-  }, [api]);
-
-  useEffect(() => {
-    void refreshHealth();
-    const timer = window.setInterval(refreshHealth, 15_000);
-    return () => window.clearInterval(timer);
-  }, [refreshHealth]);
-
   // Decide whether to show the login screen: if the server enforces auth and the
   // current token can't satisfy it, gate on login. Re-runs whenever the client
   // (URL or token) changes, so a successful sign-in flips straight to ready and
@@ -113,7 +114,7 @@ export function App() {
         .then((value) => {
           if (!cancelled) {
             established = true;
-            setVerified({ api, value });
+            setVerified((current) => settledSession(current, api, value));
             if (value.user)
               sessionStorage.setItem("cognigraph-session", JSON.stringify(value.user));
             else {
@@ -160,6 +161,17 @@ export function App() {
     setConfig((current) => ({ ...current, token: "" }));
   };
 
+  // DELETE /api/auth/sessions ends this session with the others.
+  const signOutEverywhere = async () => {
+    try {
+      await api.delete("/auth/sessions");
+      logout();
+      notify("Signed out of every session");
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : "Sign out everywhere failed", "error");
+    }
+  };
+
   if (gate === "checking" || gate === "unavailable" || (gate === "ready" && !access)) {
     return (
       <ConnectionGate
@@ -189,7 +201,13 @@ export function App() {
   }
 
   if (gate === "login") {
-    return <LoginScreen defaultBaseUrl={config.baseUrl} onAuthenticated={onAuthenticated} />;
+    return (
+      <LoginScreen
+        defaultBaseUrl={config.baseUrl}
+        edition={health.edition}
+        onAuthenticated={onAuthenticated}
+      />
+    );
   }
 
   if (!access) return null;
@@ -210,8 +228,22 @@ export function App() {
             session?.username ??
             (config.token ? "Authenticated session" : "Authentication disabled")
           }
+          onChangePassword={session ? () => setChangingPassword(true) : undefined}
           onLogout={session ? logout : undefined}
+          onSignOutEverywhere={session ? () => void signOutEverywhere() : undefined}
         />
+        {changingPassword && session ? (
+          <ChangePasswordDialog
+            api={api}
+            onChanged={() => {
+              setChangingPassword(false);
+              logout();
+              notify("Password changed — sign in with the new password");
+            }}
+            onClose={() => setChangingPassword(false)}
+            username={session.username}
+          />
+        ) : null}
         <AccessBoundary>
           <Routes>
             <Route element={<Navigate replace to={landingRoute(access)} />} path="/" />
@@ -231,28 +263,51 @@ export function App() {
               path="/collections"
             />
             <Route
-              element={<CollectionsScreen api={api} connection={health.status} notify={notify} />}
+              element={
+                <CollectionsScreen
+                  api={api}
+                  connection={health.status}
+                  notify={notify}
+                  onCheckConnection={() => void refreshHealth()}
+                />
+              }
               path="/collections/:collection"
             />
-            <Route element={<QueryScreen api={api} notify={notify} />} path="/query" />
             <Route
               element={
-                <GraphScreen
-                  api={api}
-                  notify={notify}
-                  onOpenDocument={(id) => {
-                    const [collection, key] = id.split("/");
-                    navigate(
-                      `/collections/${encodeURIComponent(collection ?? "documents")}?doc=${encodeURIComponent(key ?? "")}`,
-                    );
-                  }}
-                />
+                <OnDemand>
+                  <QueryScreen api={api} notify={notify} />
+                </OnDemand>
+              }
+              path="/query"
+            />
+            <Route
+              element={
+                <OnDemand>
+                  <GraphScreen
+                    api={api}
+                    notify={notify}
+                    onOpenDocument={(id) => {
+                      const [collection, key] = id.split("/");
+                      navigate(
+                        `/collections/${encodeURIComponent(collection ?? "documents")}?doc=${encodeURIComponent(key ?? "")}`,
+                      );
+                    }}
+                  />
+                </OnDemand>
               }
               path="/graph"
             />
             <Route element={<ReviewScreen api={api} notify={notify} />} path="/review" />
             <Route element={<ConstructScreen api={api} notify={notify} />} path="/construct" />
-            <Route element={<LuaScreen api={api} notify={notify} />} path="/lua" />
+            <Route
+              element={
+                <OnDemand>
+                  <LuaScreen api={api} notify={notify} />
+                </OnDemand>
+              }
+              path="/lua"
+            />
             <Route
               element={
                 <UsersScreen

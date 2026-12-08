@@ -60,11 +60,20 @@ and uses the image's CA certificates; host names are resolved from
 `/etc/hosts` and the DNS servers in `/etc/resolv.conf` only. The server in
 the image uses the mimalloc allocator. It keeps the persistent native backend at
 `/data/cognigraph.redb`. Its HEALTHCHECK runs the bundled `cognigraph health`
-command, which checks `/health` and `/health/database`. Debug with the
+command, which checks `/health` and `/health/database` on the port in
+`COGNIGRAPH_PORT`, so a container started with another port stays healthy. Debug with the
 bundled CLI or a helper container sharing the process or volume, for example
 `docker run --rm --pid=container:cognigraph busybox cat /proc/1/status`. A local `docker build`
 produces an image for the Docker host's own platform; published releases
 after 2.7.27 are `linux/amd64` and `linux/arm64` indexes.
+
+The Dockerfile pins each base image by digest, so rebuilding a commit uses
+the same base images. Its builder compiles both editions in one layer before
+`COGNIGRAPH_EDITION` is read: the second edition's build reuses that layer,
+and a single-edition build still compiles both. `task dependencies` (part of
+`task ci` and the daily dependency drift run) reports a pin whose tag now
+resolves to another digest; refresh it by replacing the digest with the one
+`docker buildx imagetools inspect IMAGE:TAG` prints.
 
 ### Bare binary
 
@@ -74,11 +83,16 @@ COGNIGRAPH_NATIVE_PATH=/var/lib/cognigraph/cognigraph.redb \
     target/release/cognigraph-server
 ```
 
-A `.env` file in the working directory is loaded at startup. The server
-drains connections on SIGTERM/SIGINT (systemd `Type=exec` works as-is).
+A `.env` file in the working directory is loaded at startup. On SIGTERM or
+SIGINT the server stops accepting, drains connections and checkpoints running
+jobs together, and exits within `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` (25 s by
+default; set it below the orchestrator's stop grace period). systemd
+`Type=exec` works as-is. A connection must deliver each request head within
+`COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` and the server holds at most
+`COGNIGRAPH_MAX_CONNECTIONS` connections ([configuration](configuration.md)).
 Supported build platforms are Linux `amd64`/`arm64` and macOS Apple
 Silicon: CI builds both editions on arm64 macOS and runs
-`scripts/check-platform-smoke.py` (startup, `/health/database`, an
+`scripts/check-platform-smoke.ts` (`task platform-smoke`: startup, `/health/database`, an
 authenticated write, restart persistence and a CLI read), and the same
 script qualifies any developer machine.
 
@@ -103,7 +117,8 @@ WantedBy=multi-user.target
 
 A single-node Helm chart lives in [`deploy/helm/cognigraph`](../../deploy/helm/cognigraph/README.md):
 StatefulSet with a persistent volume, auth Secret, probes on `/health` and
-`/health/database`, and an optional snapshot-backup CronJob. `replicaCount`
+`/health/database`. Back it up with the bundled `cognigraph export` or a volume
+snapshot (see the chart README). `replicaCount`
 is fixed at 1; read replicas are not implemented.
 
 ```sh
@@ -118,19 +133,30 @@ All application endpoints are served under **`/api`** (`/api/documents`,
 web UI can own `/` and serve its built assets without shadowing an API route.
 The operational routes stay at the **root** by convention: `GET /health`,
 `GET /health/database`, `GET /health/jobs`, `GET /health/promotions`,
-`GET /metrics`, and `GET /openapi.yaml`. The router/spec agreement is enforced by the
-`openapi_drift` tests.
+`GET /metrics`, and `GET /openapi.yaml`. The `openapi_drift` tests enforce that
+the router and the specification agree on every path and its HTTP methods in
+both editions.
 
 ## Health and monitoring
 
 - `GET /health` — process liveness (no auth). `GET /health/database` — backend
   readiness: HTTP 200 with `database: connected`, or HTTP 503 with
-  `database: disconnected`. Use the latter for platform readiness probes. In
-  multi-tenant mode this unauthenticated probe resolves the implicit `default`
-  tenant; it is not an aggregate check of every tenant store.
+  `database: disconnected`; the cause is logged, not returned. Use the latter
+  for platform readiness probes. In multi-tenant mode it checks the control
+  store (without authentication, that the data directory exists) and opens no
+  tenant store; it is not a check of every tenant store.
 - `GET /health/jobs` and `GET /health/promotions` — generic subsystem
-  readiness (Enterprise only); detailed tenant-local diagnostics stay behind Admin endpoints.
-- `GET /metrics` — request counts/latencies in Prometheus text format.
+  readiness (Enterprise only); they name no tenant and return no error text.
+  Detailed tenant-local diagnostics stay behind Admin endpoints and in the log.
+- `GET /metrics` — request counts/latencies in Prometheus text format, and
+  `cognigraph_handler_panics_total`, the requests whose handler panicked.
+  The counters cover the whole process, so with authentication enabled the
+  route needs a credential whose role grants the Admin scope, or in
+  multi-tenant mode, where an Admin administers one tenant, the host
+  administrator's: give the scraper that account's API token (the Helm
+  chart's `metrics.serviceMonitor.bearerTokenSecret`).
+  Every answer is counted, including a 408 from the request timeout and a
+  429 from the rate limiter.
 - Load envelope (single node, in-memory, 2026-07-03 benchmarks): ~135k
   point reads/s and ~120k pushdown CGQL queries/s at 128 concurrent
   clients with p99 < 3 ms; vector search saturates CPU around 13k req/s
@@ -141,8 +167,20 @@ The operational routes stay at the **root** by convention: `GET /health`,
 - Every **non-2xx response is logged to stdout** (structured `tracing`;
   set `COGNIGRAPH_LOG_FORMAT=json` for JSON lines) with method, path,
   status, latency, tenant, and the error message — `warn` for 5xx,
-  `info` for 4xx. In production, capture stdout (docker/journald/etc.).
-- The same events also fill a bounded in-memory ring (last 200), exposed
+  `info` for 4xx, including 408 and 429. The message is read from the
+  first 64 KiB of the body; a longer body still reaches the client whole
+  and is logged as its opening characters. In production, capture stdout
+  (docker/journald/etc.).
+- A request whose handler panics is answered 500 with `internal error: the
+  request could not be completed`; other requests, including those on the
+  same connection, are not affected. It is counted with the 5xx responses
+  and in `cognigraph_handler_panics_total`, listed in the recent errors, and
+  the panic message is logged at `error` level with the method and path. A
+  panic does not leave the tenant store registry, the rate limiter or the
+  recent-errors ring unusable: later requests keep using them.
+- The same events also fill a bounded in-memory log (the last 200 of an
+  identified caller and, apart, the last 200 without one, so failing
+  requests without a credential cannot push a tenant's events out), exposed
   at **`GET /api/admin/logs`** (Admin scope) and shown in the console's
   Operations screen. It is scoped to the caller's tenant: a request
   rejected after its caller was identified (a 403, a suspended tenant)
@@ -169,7 +207,8 @@ The operational routes stay at the **root** by convention: `GET /health`,
   keep health checks and other requests waiting. It is ended by its time
   budget (nine tenths of the request timeout by default) or by its request
   going away. Worst-case CGQL memory is that limit times
-  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`.
+  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, which also caps what each Lua script
+  allocates.
 - Single-node by design. HA/replication is out of scope for this phase;
   disaster recovery composes tested backend recovery, an M24 artifact bundle,
   and separately retained configuration/trust/secrets. No one component is a
@@ -189,7 +228,18 @@ server. The production console calls the origin it was loaded from, preserving
 the scheme, host and port. Direct page URLs and reloads use the server's SPA
 fallback. The build explicitly removes the development API-port override.
 
-For the split-port development setup, start the Rust API on port 3001, then run
+The shell (`index.html`) is served `no-cache` and the content-hashed build
+files `immutable`, so a browser picks up an upgrade at its next load. A
+missing top-level file such as an older build's script answers 404 rather
+than the shell. Every console response carries a same-origin content
+security policy (no inline scripts, `frame-ancestors 'none'`),
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: no-referrer`; the console cannot be embedded in another
+site's frame.
+
+For the split-port development setup, start the Rust API on port 3001 with
+`COGNIGRAPH_CORS_ALLOWED_ORIGINS=http://localhost:3000` (the console's origin;
+without it the browser refuses the API's answers), then run
 `bun run dev` from `ui/`. Bun serves the UI on its advertised localhost URL
 (normally port 3000); the dev command explicitly selects API port 3001 while
 keeping the browser's host and protocol. To select different ports:
@@ -212,3 +262,70 @@ A saved session can retain an older API target. If verification fails,
 **Use default server** removes that target and its token/session together before
 returning to the current production origin (or explicitly configured dev port).
 A fresh session on an authentication-disabled server is labelled accordingly.
+
+JSON results in the console (Query, Lua, Graph, Construct, Operations, search
+and the inspectors) show at most the first 1,000 pretty-printed lines. A
+longer result says how many lines are not shown and offers **Download full
+JSON**, which saves the whole response as `result.json`. The document
+inspector's JSON tab shows a stored embedding vector as its length, for
+example `"[1536 numbers, not shown]"`; **Edit** still opens the full stored
+document. To keep a large read fast end to end, bound it in CGQL with
+`LIMIT` or set `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`.
+
+Document content keeps the server's number text in the Collections screen,
+the document inspector and Query results: an integer past 2^53 such as
+`9007199254740993` and a float written as `1.0` are shown as stored, and an
+inspector edit sends them back unchanged, including when it resends a
+top-level object because a value inside it changed. This relies on the
+browser's `JSON.rawJSON` and the source text `JSON.parse` passes to a
+reviver; a browser without them shows such numbers as JavaScript prints them. Other screens
+(search results, Lua, Graph, Construct) show numbers as JavaScript prints
+them; their raw response is the download.
+
+The Graph screen shows at most 300 nodes. A traversal or **Expand from
+here** that reaches more keeps the nodes already shown, adds the nearest
+ones (the start vertex first, then by depth, then by path score) up to the
+limit, and states how many nodes and edges it left out; the JSON view still
+has the full response. Nodes are placed on rings around the start vertex,
+and an expansion places only its new nodes, fanned out from the expanded
+node, so nodes already shown stay where they are.
+
+A running CGQL query shows **Cancel**. Cancel, a newer run, or leaving the
+Query, search or Graph screen drops that read's request, and the server
+stops the query instead of holding one of its CGQL slots until the query
+ends. The editor's background validation (an `EXPLAIN` of the query after
+each pause in typing) likewise drops the previous check. Requests that may
+write, including Lua scripts, are never dropped by the console. Every
+console request gives up after 300 seconds (a snapshot export after 30
+minutes) and reports that no answer came; the server's own request timeout
+(`COGNIGRAPH_REQUEST_TIMEOUT_SECS`) normally ends a request first. A write
+that reports this may still have been applied.
+
+The console checks `/health` and `/health/database` every 15 seconds, each
+for at most 10 seconds, and never starts a check while the previous one is
+still waiting. A server that answers `/health` is shown as reachable; if its
+database ping fails (`/health/database` answers 503) the status reads
+**Database unavailable** rather than offline. Only a `/health` that fails or
+does not answer shows **Offline**. While offline, the Collections screen
+does not request its list or search and says so, with **Check connection**
+to check again at once.
+
+In the Collections screen the inspector, and its Edit, Embed and Delete
+actions, always refer to the document you selected or the one you just
+created. A document created while a search is active is shown from the
+server's copy even if the search does not list it; on a plain page the page
+is read again, so it keeps its size. When the selected document is not in
+the current view, the inspector closes rather than showing another one.
+
+Browsers allow the console's Copy buttons (a new API token, a document key)
+only on a page served over HTTPS or from localhost. On a console opened as
+`http://host:port` on a network name, or when the browser refuses the
+copy, the button selects the value and says to press Ctrl+C (⌘C on a Mac);
+it shows **Copied** only after a real copy. Serve the console over HTTPS
+for one-click copying.
+
+The graph, query and Lua screens are fetched when first opened, as separate
+files served from the same console directory. A browser still showing a
+console from before a server upgrade may ask for files the server no longer
+has; the screen then says it could not be loaded and offers **Reload the
+console**.

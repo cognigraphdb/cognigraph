@@ -122,12 +122,8 @@ fn ids(response: &Value) -> Vec<String> {
 async fn colliding_collection_names_never_share_graph_results_or_facts() {
     let middle = ";t=0.7;seeds=5;l=10;depth=2;dir=outbound;minc=;decay=0.8;neurons=";
     for query in ["needle", "alias", "related"] {
-        let left = request(
-            json!({"edge_collection": format!("edges{middle}first"), "neurons_collection": "second"}),
-        );
-        let right = request(
-            json!({"edge_collection": "edges", "neurons_collection": format!("first{middle}second"), "query": query}),
-        );
+        let left = request(json!({"edge_collection": format!("edges{middle}first")}));
+        let right = request(json!({"edge_collection": "edges", "query": query}));
         let backend = NativeBackend::new();
         for key in ["root", "left", "right"] {
             backend

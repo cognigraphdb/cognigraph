@@ -5,6 +5,7 @@
 //! walk identically, so ids line up by construction.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
@@ -12,15 +13,21 @@ use serde_json::Value;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::eval::eval_expr;
-use super::memory::{MemoryMeter, env_weight, weight};
+use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
 use super::pipeline::{apply_collect_sort_limit, apply_projection};
-use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
+use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Materialized rows per For site.
 #[derive(Clone)]
 pub(super) enum SiteRows {
     /// Collection scan results (documents; site-specific pushdown applied).
     Docs(Vec<Value>),
+    /// The same documents held by pointer, so the rows a join builds share
+    /// each document instead of each holding a copy. A site becomes this the
+    /// first time it is expanded without being moved. The documents were
+    /// charged when they were fetched; the rows that point at them are
+    /// charged for the binding only.
+    SharedDocs(Vec<Arc<Value>>),
     /// The same documents plus a hash index on ONE attribute path, built the
     /// first time a correlated equality filters this site.
     ///
@@ -35,7 +42,7 @@ pub(super) enum SiteRows {
     /// lookup skip every other document without changing which rows survive;
     /// a non-string correlated key falls back to the full expansion.
     IndexedDocs {
-        docs: Vec<Value>,
+        docs: Vec<Arc<Value>>,
         path: Vec<String>,
         buckets: HashMap<String, Vec<usize>>,
     },
@@ -81,12 +88,22 @@ pub(super) trait TraversalSource: Send + Sync {
     fn miss(&self, _site: usize, _start: &str) {}
 }
 
-impl SiteRows {
-    fn docs(&self) -> Option<&Vec<Value>> {
-        match self {
-            SiteRows::Docs(docs) | SiteRows::IndexedDocs { docs, .. } => Some(docs),
-            SiteRows::Envs(_) | SiteRows::CorrelatedTraversal { .. } => None,
-        }
+/// Hold each document by pointer. Moves the documents; copies none.
+fn share_docs(docs: Vec<Value>) -> Vec<Arc<Value>> {
+    docs.into_iter().map(Arc::new).collect()
+}
+
+/// The scan site's documents held by pointer, converted the first time.
+fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Value>]> {
+    if let Some(entry) = materialized.get_mut(&site)
+        && let SiteRows::Docs(docs) = entry
+    {
+        let shared = share_docs(std::mem::take(docs));
+        *entry = SiteRows::SharedDocs(shared);
+    }
+    match materialized.get(&site)? {
+        SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => Some(docs),
+        SiteRows::Docs(_) | SiteRows::Envs(_) | SiteRows::CorrelatedTraversal { .. } => None,
     }
 }
 
@@ -146,6 +163,8 @@ pub(super) struct RunCx<'a> {
     pub used_intermediate_rows: std::sync::Arc<AtomicU64>,
     /// What the query has built and kept, against its memory budget.
     pub memory: MemoryMeter,
+    /// `IN` lists hashed once for the whole query.
+    pub lists: std::sync::Arc<super::eval::ListCache>,
     /// Present under EXPLAIN ANALYZE; None costs one branch per stage.
     pub analyze: Option<std::sync::Arc<std::sync::Mutex<AnalyzeState>>>,
 }
@@ -162,6 +181,7 @@ impl<'a> RunCx<'a> {
             max_intermediate_rows: budget.max_intermediate_rows,
             used_intermediate_rows: std::sync::Arc::new(AtomicU64::new(0)),
             memory: MemoryMeter::new(budget.max_memory_bytes),
+            lists: std::sync::Arc::default(),
             analyze: None,
         }
     }
@@ -182,6 +202,7 @@ impl<'a> RunCx<'a> {
             bind_vars: self.bind_vars,
             documents: self.documents,
             memory: self.memory.enabled().then_some(&self.memory),
+            lists: Some(&self.lists),
         }
     }
 
@@ -259,6 +280,31 @@ impl<'a> RunCx<'a> {
         Ok(())
     }
 
+    /// How many rows a scan may fetch: what the source-row cap has left
+    /// plus one, the row that shows the cap was exceeded. `None` uncapped.
+    pub fn fetch_allowance(&self) -> Option<usize> {
+        let max = self.max_source_rows?;
+        let left = max.saturating_sub(self.used_rows.load(Ordering::Relaxed));
+        Some(usize::try_from(left.saturating_add(1)).unwrap_or(usize::MAX))
+    }
+
+    /// Count a materialized source against the memory budget: its rows are
+    /// held until the query ends.
+    pub fn retain_site(&self, rows: &SiteRows) -> Result<(), ExecutionError> {
+        if !self.memory.enabled() {
+            return Ok(());
+        }
+        let bytes = match rows {
+            SiteRows::Docs(docs) => docs_weight(docs),
+            SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => docs_weight(docs),
+            SiteRows::Envs(envs) => envs
+                .iter()
+                .fold(0u64, |total, env| total.saturating_add(env_weight(env))),
+            SiteRows::CorrelatedTraversal { .. } => 0,
+        };
+        self.memory.retain(bytes)
+    }
+
     /// Charge rows a `FOR` is about to produce, or rows `COLLECT`/`SORT` are
     /// about to read, against the intermediate row budget. Called before the
     /// rows exist, so an over-budget join allocates nothing.
@@ -276,8 +322,9 @@ impl<'a> RunCx<'a> {
     }
 
     /// Charge the rows one outer row expands into: `produced` rows, each a
-    /// copy of `outer`, plus `binding_bytes` for the values bound in them
-    /// when those are copies and not moved out of their source.
+    /// copy of `outer`, plus `binding_bytes` for what they bind beyond it:
+    /// the values when those are copies, or only the bindings when the
+    /// values are moved out of their source or held by pointer.
     pub fn charge_joined(
         &self,
         outer: &Env,
@@ -321,9 +368,10 @@ impl<'a> RunCx<'a> {
 /// Rows reserved up front for a join result; the rest grows as it fills.
 const JOIN_RESERVE_ROWS: usize = 1 << 16;
 
-fn docs_weight(docs: &[Value]) -> u64 {
-    docs.iter()
-        .fold(0u64, |total, doc| total.saturating_add(weight(doc)))
+pub(super) fn docs_weight<D: std::borrow::Borrow<Value>>(docs: &[D]) -> u64 {
+    docs.iter().fold(0u64, |total, doc| {
+        total.saturating_add(weight(doc.borrow()))
+    })
 }
 
 /// Number of pipeline stages a plan contributes: one per body op (a LET
@@ -579,7 +627,9 @@ fn run_ops(
             PlanOp::For { var, source } => {
                 let this_site = *site;
                 *site += 1;
-                let hint = correlated_eq_hint(plan, var);
+                let hint = rows
+                    .first()
+                    .and_then(|row| correlated_eq_hint(plan, var, row));
                 rows = expand_for(
                     var,
                     source,
@@ -600,7 +650,7 @@ fn run_ops(
                     cx.deadline.check()?;
                     let value = eval_expr(&let_clause.expr, env, &cx.eval())?;
                     cx.memory.retain_value(&value)?;
-                    env.insert(let_clause.name.clone(), value);
+                    env.insert(let_clause.name.clone(), value.into());
                 }
                 cx.record_stage(*stage, rows.len());
                 *stage += 1;
@@ -635,7 +685,7 @@ fn run_ops(
                         )?);
                         cx.memory.release_to(mark);
                         cx.memory.retain_value(&value)?;
-                        env.insert(name.clone(), value);
+                        env.insert(name.clone(), value.into());
                     }
                 } else {
                     // Runs once per enclosing execution — single-pass iff
@@ -653,13 +703,13 @@ fn run_ops(
                         single_pass,
                     )?);
                     cx.memory.release_to(mark);
-                    // Every row gets its own copy of the result.
-                    if cx.memory.enabled() {
-                        cx.memory
-                            .retain(weight(&value).saturating_mul(rows.len() as u64))?;
+                    // One result, shared by every row and held once.
+                    if !rows.is_empty() {
+                        cx.memory.retain_value(&value)?;
                     }
+                    let shared = Binding::Shared(std::sync::Arc::new(value));
                     for env in rows.iter_mut() {
-                        env.insert(name.clone(), value.clone());
+                        env.insert(name.clone(), shared.clone());
                     }
                 }
                 cx.record_stage(let_stage, rows.len());
@@ -708,7 +758,8 @@ fn index_site(
         return Err(ExecutionError::CollectionNotFound(collection.to_string()));
     };
     let docs = match entry {
-        SiteRows::Docs(docs) | SiteRows::IndexedDocs { docs, .. } => docs,
+        SiteRows::Docs(docs) => share_docs(docs),
+        SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => docs,
         other => {
             materialized.insert(site, other);
             return Err(ExecutionError::CollectionNotFound(collection.to_string()));
@@ -732,14 +783,21 @@ fn index_site(
 }
 
 /// `var.path == <expr>` (either side) among this plan's filters, where `<expr>`
-/// does not itself reference `var` — i.e. a value fixed by the enclosing row.
+/// does not itself reference `var` and reads only names the rows reaching this
+/// `FOR` already bind (`row` is one of them; they all bind the same names) —
+/// i.e. a value fixed by the enclosing row. A conjunct over a variable bound
+/// by a later `FOR` is not a hint here.
 ///
 /// Restricted to a top-level conjunct so the surviving FILTER still applies the
 /// whole expression: the index only narrows candidates, it never decides.
-fn correlated_eq_hint(plan: &LogicalPlan, var: &str) -> Option<(Vec<String>, crate::ast::Expr)> {
+fn correlated_eq_hint(
+    plan: &LogicalPlan,
+    var: &str,
+    row: &Env,
+) -> Option<(Vec<String>, crate::ast::Expr)> {
     for op in &plan.body {
         if let PlanOp::Filter(filter) = op
-            && let Some(hint) = eq_conjunct(filter, var)
+            && let Some(hint) = eq_conjunct(filter, var, row)
         {
             return Some(hint);
         }
@@ -747,24 +805,28 @@ fn correlated_eq_hint(plan: &LogicalPlan, var: &str) -> Option<(Vec<String>, cra
     None
 }
 
-fn eq_conjunct(expr: &crate::ast::Expr, var: &str) -> Option<(Vec<String>, crate::ast::Expr)> {
+fn eq_conjunct(
+    expr: &crate::ast::Expr,
+    var: &str,
+    row: &Env,
+) -> Option<(Vec<String>, crate::ast::Expr)> {
     use crate::ast::{BinaryOp, Expr};
     match expr {
         Expr::Binary {
             left,
             op: BinaryOp::And,
             right,
-        } => eq_conjunct(left, var).or_else(|| eq_conjunct(right, var)),
+        } => eq_conjunct(left, var, row).or_else(|| eq_conjunct(right, var, row)),
         Expr::Binary {
             left,
             op: BinaryOp::Eq,
             right,
         } => scan_path(left, var)
-            .filter(|_| !mentions_var(right, var))
+            .filter(|_| !mentions_var(right, var) && bound_in(right, row))
             .map(|path| (path, (**right).clone()))
             .or_else(|| {
                 scan_path(right, var)
-                    .filter(|_| !mentions_var(left, var))
+                    .filter(|_| !mentions_var(left, var) && bound_in(left, row))
                     .map(|path| (path, (**left).clone()))
             }),
         _ => None,
@@ -778,37 +840,55 @@ fn scan_path(expr: &crate::ast::Expr, var: &str) -> Option<Vec<String>> {
     (parts.len() >= 2 && parts[0] == var).then(|| parts[1..].to_vec())
 }
 
-/// Conservative: any mention of `var` anywhere disqualifies the expression as a
-/// row-fixed key. Walking every variant would be exhaustive and brittle, so this
-/// checks the rendered form — a false positive only costs the optimization.
-fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
-    fn walk(expr: &crate::ast::Expr, var: &str, found: &mut bool) {
-        use crate::ast::Expr;
-        if *found {
-            return;
-        }
-        match expr {
-            Expr::Identifier(parts) => {
-                if parts.first().is_some_and(|p| p == var) {
-                    *found = true;
-                }
-            }
-            Expr::Binary { left, right, .. } => {
-                walk(left, var, found);
-                walk(right, var, found);
-            }
-            Expr::Unary { expr, .. } => walk(expr, var, found),
-            Expr::FunctionCall { args, .. } => args.iter().for_each(|a| walk(a, var, found)),
-            Expr::Array(items) => items.iter().for_each(|i| walk(i, var, found)),
-            Expr::Object(fields) => fields.iter().for_each(|f| walk(&f.value, var, found)),
-            // A subquery may close over anything; never treat it as row-fixed.
-            Expr::Subquery(_) => *found = true,
-            _ => {}
-        }
+/// Whether every name `expr` reads is bound in `row`. Conservative like
+/// [`mentions_var`]: a subquery counts as unbound, and every variant is
+/// classified so none falls through.
+fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
+    use crate::ast::Expr;
+    match expr {
+        Expr::Identifier(parts) => parts.first().is_some_and(|p| row.contains_key(p)),
+        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => true,
+        Expr::Array(items) => items.iter().all(|i| bound_in(i, row)),
+        Expr::Object(fields) => fields.iter().all(|f| bound_in(&f.value, row)),
+        Expr::Unary { expr, .. } => bound_in(expr, row),
+        Expr::Binary { left, right, .. } => bound_in(left, row) && bound_in(right, row),
+        Expr::FunctionCall { args, .. } => args.iter().all(|a| bound_in(a, row)),
+        Expr::Field { base, .. } => bound_in(base, row),
+        Expr::Conditional {
+            condition,
+            then_branch,
+            else_branch,
+        } => bound_in(condition, row) && bound_in(then_branch, row) && bound_in(else_branch, row),
+        Expr::Subquery(_) => false,
     }
-    let mut found = false;
-    walk(expr, var, &mut found);
-    found
+}
+
+/// Whether `expr` may read `var`. Conservative: a mention anywhere, or a
+/// subquery (which may close over anything), counts. A false positive only
+/// costs an optimization; a false negative would evaluate `expr` without
+/// `var` bound, so every variant is classified and none falls through.
+pub(super) fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
+    use crate::ast::Expr;
+    match expr {
+        Expr::Identifier(parts) => parts.first().is_some_and(|p| p == var),
+        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => false,
+        Expr::Array(items) => items.iter().any(|i| mentions_var(i, var)),
+        Expr::Object(fields) => fields.iter().any(|f| mentions_var(&f.value, var)),
+        Expr::Unary { expr, .. } => mentions_var(expr, var),
+        Expr::Binary { left, right, .. } => mentions_var(left, var) || mentions_var(right, var),
+        Expr::FunctionCall { args, .. } => args.iter().any(|a| mentions_var(a, var)),
+        Expr::Field { base, .. } => mentions_var(base, var),
+        Expr::Conditional {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            mentions_var(condition, var)
+                || mentions_var(then_branch, var)
+                || mentions_var(else_branch, var)
+        }
+        Expr::Subquery(_) => true,
+    }
 }
 
 /// How one `FOR` site may be expanded.
@@ -819,11 +899,22 @@ struct ExpandOpts<'a> {
     correlated_eq: Option<&'a (Vec<String>, crate::ast::Expr)>,
 }
 
+/// Hold each value `env` owns by pointer, so the rows a `FOR` builds from it
+/// share the value instead of each holding a copy. The value was charged when
+/// it was bound; the rows that share it are not charged for it again.
+fn share_row(env: &mut Env) {
+    for binding in env.values_mut() {
+        if let Binding::Owned(value) = binding {
+            *binding = Binding::Row(std::sync::Arc::new(std::mem::take(value)));
+        }
+    }
+}
+
 fn expand_for(
     var: &str,
     source: &PlanSource,
     this_site: usize,
-    rows: Vec<Env>,
+    mut rows: Vec<Env>,
     materialized: &mut Materialized,
     cx: &RunCx<'_>,
     opts: ExpandOpts<'_>,
@@ -832,11 +923,14 @@ fn expand_for(
         single_pass,
         correlated_eq,
     } = opts;
+    // Every source below copies the outer row into each row it produces.
+    rows.iter_mut().for_each(share_row);
     match source {
         PlanSource::CollectionScan { collection } => {
             // Single-pass bodies consume the site by move: the common
             // single-FOR scan binds each fetched document without cloning
-            // it (measured ~25% on 10k-row scans; see benchmarks.md).
+            // it (measured ~25% on 10k-row scans; see
+            // docs/research/benchmarks/native-backend.md).
             if single_pass && rows.len() == 1 {
                 let Some(SiteRows::Docs(docs)) = materialized.remove(&this_site) else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));
@@ -848,7 +942,7 @@ fn expand_for(
                     .into_iter()
                     .map(|doc| {
                         let mut next = base.clone();
-                        next.insert(var.to_string(), doc);
+                        next.insert(var.to_string(), doc.into());
                         next
                     })
                     .collect());
@@ -863,26 +957,24 @@ fn expand_for(
                 else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));
                 };
+                // Each row binds a pointer to a document the site holds.
+                let per_row = binding_weight(var);
                 let mut out = Vec::new();
-                let mut site_bytes: Option<u64> = None;
                 let mut ticks = 0u32;
                 for env in &rows {
                     cx.deadline.check()?;
                     match eval_expr(expr, env, &cx.eval())? {
                         Value::String(key) => {
                             let matches = buckets.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                            let bytes = if cx.memory.enabled() {
-                                matches
-                                    .iter()
-                                    .fold(0u64, |total, &i| total.saturating_add(weight(&docs[i])))
-                            } else {
-                                0
-                            };
-                            cx.charge_joined(env, matches.len(), bytes)?;
+                            cx.charge_joined(
+                                env,
+                                matches.len(),
+                                per_row.saturating_mul(matches.len() as u64),
+                            )?;
                             for &i in matches {
                                 cx.deadline.check_every(&mut ticks)?;
                                 let mut next = env.clone();
-                                next.insert(var.to_string(), docs[i].clone());
+                                next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[i])));
                                 out.push(next);
                             }
                         }
@@ -890,16 +982,15 @@ fn expand_for(
                         // back to the full expansion for this row only. It is
                         // charged like any other join before it is built.
                         _ => {
-                            let bytes = if cx.memory.enabled() {
-                                *site_bytes.get_or_insert_with(|| docs_weight(docs))
-                            } else {
-                                0
-                            };
-                            cx.charge_joined(env, docs.len(), bytes)?;
+                            cx.charge_joined(
+                                env,
+                                docs.len(),
+                                per_row.saturating_mul(docs.len() as u64),
+                            )?;
                             for doc in docs {
                                 cx.deadline.check_every(&mut ticks)?;
                                 let mut next = env.clone();
-                                next.insert(var.to_string(), doc.clone());
+                                next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
                                 out.push(next);
                             }
                         }
@@ -907,11 +998,14 @@ fn expand_for(
                 }
                 return Ok(out);
             }
-            let Some(docs) = materialized.get(&this_site).and_then(SiteRows::docs) else {
+            let Some(docs) = shared_docs(materialized, this_site) else {
                 return Err(ExecutionError::CollectionNotFound(collection.clone()));
             };
-            // The whole product is charged before a row of it exists.
-            cx.charge_product(&rows, docs.len(), || docs_weight(docs))?;
+            // The whole product is charged before a row of it exists. Each
+            // row binds a pointer to a document the site holds.
+            cx.charge_product(&rows, docs.len(), || {
+                binding_weight(var).saturating_mul(docs.len() as u64)
+            })?;
             let mut out =
                 Vec::with_capacity(rows.len().saturating_mul(docs.len()).min(JOIN_RESERVE_ROWS));
             let mut ticks = 0u32;
@@ -920,7 +1014,7 @@ fn expand_for(
                 for doc in docs {
                     cx.deadline.check_every(&mut ticks)?;
                     let mut next = env.clone();
-                    next.insert(var.to_string(), doc.clone());
+                    next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
                     out.push(next);
                 }
             }
@@ -980,12 +1074,12 @@ fn expand_for(
                 cx.charge_joined(env, hits.len(), bytes)?;
                 for hit in hits {
                     let mut next = env.clone();
-                    next.insert(var.to_string(), hit.vertex);
+                    next.insert(var.to_string(), hit.vertex.into());
                     if *bind_edge {
-                        next.insert(edge_var.to_string(), hit.edge);
+                        next.insert(edge_var.to_string(), hit.edge.into());
                     }
                     if *bind_path {
-                        next.insert(path_var.to_string(), hit.path);
+                        next.insert(path_var.to_string(), hit.path.into());
                     }
                     out.push(next);
                 }
@@ -1006,11 +1100,15 @@ fn expand_for(
                 cx.charge_rows(envs.len() as u64)?;
                 return Ok(envs);
             }
-            let Some(SiteRows::Envs(envs)) = materialized.get(&this_site) else {
+            let Some(SiteRows::Envs(envs)) = materialized.get_mut(&this_site) else {
                 return Err(ExecutionError::Backend(
                     "special source was not materialized".into(),
                 ));
             };
+            // Hold the site's values by pointer, so the rows below share them;
+            // they were charged when the site was materialized.
+            envs.iter_mut().for_each(share_row);
+            let envs = &*envs;
             let envs_weight = || {
                 envs.iter()
                     .fold(0u64, |total, env| total.saturating_add(env_weight(env)))
@@ -1040,7 +1138,7 @@ fn expand_for(
             let mut out = Vec::new();
             for env in &rows {
                 cx.deadline.check()?;
-                let value = env.get(name).cloned().unwrap_or(Value::Null);
+                let value = env.get(name).map_or(Value::Null, |b| Value::clone(b));
                 expand_array(var, value, env, &mut out, cx)?;
             }
             Ok(out)
@@ -1080,7 +1178,7 @@ fn expand_array(
             cx.charge_joined(base, items.len(), bytes)?;
             for item in items {
                 let mut next = base.clone();
-                next.insert(var.to_string(), item);
+                next.insert(var.to_string(), item.into());
                 out.push(next);
             }
             Ok(())
@@ -1089,3 +1187,7 @@ fn expand_array(
         _ => Err(ExecutionError::ExpectedArraySource),
     }
 }
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod tests;

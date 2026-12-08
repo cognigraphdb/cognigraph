@@ -66,10 +66,24 @@ M19 adds authority around those gates without weakening them:
 1. An external root signs a purpose-bound registration for each tenant user.
    The server stores only the public registration. An Admin submits
    registrations and prospective revocations but cannot use the registered
-   principal's signing authority.
+   principal's signing authority. A `principal_id` must be registered in its
+   canonical form (NFC, no leading or trailing whitespace, lower case), or
+   it is refused with 400 naming that form; duty separation compares
+   canonical forms, so `Ops-Lead` and `ops-lead` are one principal. One user
+   account holds one principal: registering a key for a `subject_user_key`
+   already registered under another principal is refused with 409, also
+   after the user's role changes.
 2. The `policy-author` user submits a signed immutable resolved-policy
    revision. The `policy-approver` user, with a different stable
    `principal_id`, signs exactly that revision, target, and digest.
+   The revision may set `minimum_authority_generation` (`M18` to `M23`, oldest
+   first): evidence of an older authority generation is refused with 409
+   when it is registered and when a decision is made on it. The approval
+   signs the revision's `policy_revision_digest`, so it pins that minimum
+   too. A revision without the field accepts any generation and signs the
+   same bytes as before the field existed. The revision id covers the
+   target, `policy_id` and `policy_revision` only, so a different minimum
+   needs a new `policy_revision`.
 3. `GET /api/governance/bindings/{approval_id}` returns the exact public
    governance binding to place in `PromotionContext` schema version 2. All
    four candidate/baseline original/replay jobs must freeze the same binding.
@@ -77,6 +91,10 @@ M19 adds authority around those gates without weakening them:
    principals, registers the resulting evidence and supplies a signed intent
    for promote, reject, or rollback. The signature does not bypass any M18
    gate or stale-head compare-and-set.
+   A rejection is final for its evidence: a later promote, reject or
+   rollback to that bundle, by any promoter or key, is refused with 409 and
+   new evidence has to be registered. An identical replay of the rejection
+   still answers. Histories stored before this rule still load.
 
 M20 adds exact external artifact authority around that workflow:
 
@@ -94,6 +112,14 @@ M20 adds exact external artifact authority around that workflow:
    `cognigraph.artifact-attestation.v1` statement with the Artifact Attestor
    key. Locations must not contain userinfo, queries, fragments, whitespace,
    or credentials.
+
+   Every string in a signed statement must already be NFC: location
+   `uri`, `object_version`, `etag`, `last_modified` and `content_encoding`,
+   as well as identifiers, paths and the `reason` of key revocations,
+   policy approvals, promotion decisions, rollbacks and repair requests.
+   Signatures and digests cover the NFC spelling, so a decomposed spelling
+   is refused with 400 and is never taken as a replay of a stored
+   composed one.
 4. Submit the five immutable attestations and call
    `POST /api/governance/artifact-bindings/resolve` with their ids. The response
    is the exact five-slot set to freeze in `PromotionContext` schema version 3
@@ -103,6 +129,41 @@ M20 adds exact external artifact authority around that workflow:
    scorer, and verifier bindings; only a policy-authorized `graph_revision`
    difference may carry another graph binding. Evidence stores both sets and
    the promoter's signed intent binds their aggregate authority digest.
+6. Once a channel has a selected head, the baseline of the next evidence must
+   be the head candidate's construction: the same candidate, construction
+   configuration, corpus and graph revisions, the same corpus and graph
+   artifacts (manifest and subject, whichever key attested them), and the
+   construction part of the consumption plan (resolver, loader, corpus and
+   graph slots, derivation and preparation). The oracle, scorer and verifier
+   bindings and the reproducibility environment are not part of that identity.
+   After a server upgrade, attest the scorer and verifier for the new
+   executable and re-evaluate the head's candidate on it as the baseline; the
+   channel keeps its regression-versus-baseline history. Candidate and
+   baseline of one evidence still share every environment binding.
+7. Rollback judges its target evidence by the authority that evidence was
+   accepted under: its policy author, approver and artifact attestor keys
+   must have been usable then, and a revocation counts only if it was
+   recorded and effective before that acceptance. A later expiry or
+   revocation does not remove the way back; the promoter signing the
+   rollback must be active now. New evidence, promote and reject still
+   require every bound key to be active. To continue a channel after
+   rotating a key bound into its head, register the new key, attest the same
+   artifacts again with a rotated attestor, and, for a rotated policy author
+   or approver, author and approve a new policy revision (a new
+   `policy_revision` label: a revision's identity is its target and resolved
+   policy, and it has one approval). Then evaluate the head's candidate as
+   the baseline under the new authority.
+8. The server stamps each record it accepts with an acceptance time that
+   never moves backwards within a process and is held at or after the
+   newest acceptance in the stored history it has read; recovery reads that
+   history at start. A clock that steps back (an NTP step, a restored
+   virtual machine) therefore cannot date a record before the authority it
+   depends on. If the clock is behind authority the server has not read
+   yet, admission refuses with a conflict that names both times instead of
+   accepting a record that recovery would later reject. A key is revoked
+   from its revocation's effective time. A semantic repair review may be
+   signed up to five minutes, the allowed clock skew, before its revision
+   was accepted; an earlier signature is refused with both timestamps.
 
 The manifest limits are 100,000 entries, 1 TiB declared total bytes, and 16 MiB
 of canonical manifest JSON. Artifact-attestation HTTP bodies alone are capped

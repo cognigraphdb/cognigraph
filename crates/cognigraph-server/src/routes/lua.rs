@@ -49,6 +49,10 @@ async fn execute_script(
     let allow_writes = user
         .as_ref()
         .is_some_and(|Extension(user)| user.role.grants(Scope::DocumentsWrite));
+    // Every authenticated request carries a user, so a request without one
+    // reached a server with authentication disabled, where Lua is read-only.
+    let authentication_disabled = user.is_none();
+    let budget = state.cgql_budget;
     let control = cognigraph_lua::LuaExecutionControl::new(state.cgql_budget);
     let _cancel_on_drop = CancelOnDrop(control.clone());
     // The supervisor survives an HTTP timeout long enough to join the worker
@@ -67,16 +71,12 @@ async fn execute_script(
                 engine.set_instruction_limit(instruction_limit);
             }
             engine.execute(&req.script).map_err(|error| {
-                let message = error.to_string();
-                if cognigraph_lua::is_access_denied(&error)
-                    || cognigraph_lua::is_forbidden_backend_access(&error)
-                {
-                    cognigraph_core::CogniGraphError::Forbidden(message)
-                } else if cognigraph_lua::is_backend_unavailable(&error) {
-                    cognigraph_core::CogniGraphError::ConnectionError(message)
-                } else {
-                    cognigraph_core::CogniGraphError::LuaError(message)
-                }
+                super::lua_errors::script_error(
+                    cognigraph_lua::ScriptFailure::of(&error),
+                    error.to_string(),
+                    authentication_disabled,
+                    &budget,
+                )
             })
         })
         .await;
@@ -98,6 +98,10 @@ async fn execute_script(
         "result": result,
     })))
 }
+
+#[cfg(test)]
+#[path = "lua_error_tests.rs"]
+mod error_tests;
 
 #[cfg(test)]
 mod tests {
@@ -145,6 +149,7 @@ mod tests {
             )
             .await
             .unwrap();
+            // CGQL integer literals stay integers; Lua passes them through unchanged.
             assert_eq!(result["result"], serde_json::json!([1, 2]));
         }
     }

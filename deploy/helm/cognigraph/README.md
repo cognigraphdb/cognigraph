@@ -36,7 +36,6 @@ helm install cognigraph ./deploy/helm/cognigraph -n cognigraph \
 | StatefulSet (1 replica) | `cognigraph-server`, non-root, read-only root FS, `/data` on the PVC |
 | Service + headless Service | ClusterIP on 3000; stable DNS for the pod |
 | Secret (optional) | `admin-password`, `host-admin-password`, `jwt-secret` |
-| CronJob + PVC (optional) | Hot JSON snapshots via `GET /api/admin/export`, with retention |
 | Ingress, ServiceMonitor, NetworkPolicy (optional) | Off by default |
 
 Probes: liveness `GET /health`, readiness `GET /health/database` (503 until the
@@ -48,8 +47,9 @@ store is open), startup probe allows five minutes for a large resident store.
 For datasets larger than memory set `storage.mode=paged` and
 `storage.vectorMode=sidecar`, then size `storage.cacheBytes` and
 `resources.limits.memory` together. The volume holds `cognigraph.redb` plus
-rebuildable `*.sidecar` and `*.tantivy/` derivatives; budget roughly 2× the
-raw JSON size.
+rebuildable derivatives next to it: `.vectors` sidecars, unfinished
+`.vectors.tmp` builds and `.tantivy` directories, each named
+`cognigraph.redb.<hash>.<kind>`. Budget roughly 2× the raw JSON size.
 
 ## Values the server reads
 
@@ -60,8 +60,14 @@ and the chart refuses the same values at render time. Numbers such as
 whole numbers; they are rendered in plain digits, never as `1e+06`. The
 switches `auth.enabled`, `server.cgql.mutationsEnabled` and
 `server.queryCache.enabled` must be YAML booleans: with `--set-string`, or
-quoted in a values file, the render fails. Variables passed through
-`extraEnv` are not checked by the chart; the server checks them at startup.
+quoted in a values file, the render fails. The server also refuses a
+setting that cannot take effect, and so does the chart: `storage.cacheBytes`
+without `storage.mode=paged`, and `server.queryCache.backend=persistent`
+with `enterprise.multiTenant` (each tenant's query cache is kept in memory).
+In multi-tenant mode the chart clears the image's single-store path,
+because the server refuses both storage roots together. Variables passed
+through `extraEnv` are not checked by the chart; the server checks them at
+startup, including their names: a misspelt `COGNIGRAPH_*` name stops it.
 
 ## Upgrades
 
@@ -73,47 +79,75 @@ across upgrades and uninstalls (`helm uninstall` does not delete the PVC).
 
 `enterprise.multiTenant`, `enterprise.governanceRootPublicKey` and
 `enterprise.artifactCas` require `edition: enterprise`; Community values with
-these settings fail rendering. Build the image with
-`--build-arg COGNIGRAPH_EDITION=enterprise`. Production use requires the
+these settings fail rendering. Production use requires the
 [Enterprise License](../../../LICENSE-COMMERCIAL). See
 [LICENSING.md](../../../LICENSING.md).
 
-`edition` defaults to `community`. Without an explicit `image.tag`, the chart
-selects `appVersion` for Community and `appVersion-enterprise` for Enterprise.
-An explicit tag takes precedence: the operator must supply the matching build.
-The chart selects an image; it does not compile or publish one. `/health` reports
-the running edition. Both editions remain single-writer deployments.
+## Image
+
+`edition` defaults to `community` and selects the published repository:
+`cognigraph/cognigraph` for Community, `cognigraph/cognigraph-enterprise` for
+Enterprise. Both use plain `x.y.z` version tags, and the chart's `appVersion`
+is the CogniGraph version it was released with, so the defaults run the
+published image of that version.
+
+- `image.repository` replaces the published repository, for a mirror or a
+  local build; the image must match `edition` (an Enterprise build uses
+  `--build-arg COGNIGRAPH_EDITION=enterprise`).
+- `image.tag` selects another version.
+- `image.digest` (`sha256:` and 64 hexadecimal digits) pins the image as
+  `repository@digest`, which is the recommended way to deploy a recorded
+  release; the tag then only names the `app.kubernetes.io/version` label.
+
+The chart selects an image; it does not compile or publish one. `/health`
+reports the running edition. Both editions remain single-writer deployments.
+
+The image serves the web console on the database port. `server.serveConsole`
+defaults to `false`, which clears the image's console path so the pod answers
+only the API; set it to `true` to serve the console from
+`server.consolePath` (`/ui` in the published images).
 
 ## Values
 
 See [values.yaml](values.yaml); every key is commented.
 
-## Backup behavior and verification
+## Backups
 
-The optional job uses `python:slim` and the packaged Python standard-library
-client. It safely encodes credentials, downloads to a temporary file, parses the
-complete snapshot and publishes it before pruning older snapshots. Set a positive
-`backup.retentionDays`. Failed exports leave completed backups untouched. Snapshot
-validation loads decoded JSON into memory: increase `backup.resources.limits.memory`
-for large stores. External artifact CAS and rebuildable indexes are not included;
-follow the [recovery guide](../../../docs/operations/recovery.md).
-
-Server selectors exclude backup pods. Custom `podLabels` apply to the server pod
-and cannot replace chart identity labels. Set `image.repository` and `image.tag`
-to an image available to the cluster; this chart does not publish the local
-`cognigraph:2.7.1` image.
-
-From the repository root, with Helm and Bun installed:
+The chart runs no backup job. The CogniGraph image includes the `cognigraph`
+CLI, whose `export` writes a hot JSON snapshot; with `--out FILE` the file is
+private and never replaces an existing one. Run it on a schedule you control
+with an admin token, for example from outside the cluster:
 
 ```sh
-python3 scripts/check-helm.py
-python3 scripts/verify.py --suite docker
-# Also requires Docker and access to the configured backup image:
-python3 scripts/check-helm.py --live
-python3 scripts/check-helm.py --live --enterprise
+printf '%s\n' "$TOKEN" | kubectl exec -i -n cognigraph cognigraph-0 -- cognigraph --token-file - export > snapshot.json
 ```
 
-The live check starts isolated containers with the rendered environment and
-security settings, seeds a synthetic document and runs the packaged backup.
+or snapshot the data volume with your storage tooling. With Enterprise
+multi-tenancy, `export` covers the store of the token user's tenant, so export
+each tenant under one of its own users; a volume snapshot holds every tenant
+(one store file each) and the control store. External artifact CAS
+and rebuildable indexes are not in the snapshot; follow the
+[recovery guide](../../../docs/operations/recovery.md). Values that still set
+`backup.enabled=true` are refused, so an upgrade cannot drop a backup silently.
+
+## Labels and verification
+
+Custom `podLabels` apply to the server pod
+and cannot replace chart identity labels. The ServiceMonitor scrapes the main
+Service only, so each pod is scraped once. With `auth.enabled`, `/metrics`
+answers only an Admin credential (the host administrator's in multi-tenant
+mode): create a Secret holding that account's API token and name it in `metrics.serviceMonitor.bearerTokenSecret` (`name`, `key`);
+the chart refuses to render a ServiceMonitor without it.
+
+From the repository root, with Task, Helm, Bun and Docker installed:
+
+```sh
+task helm     # render and check both editions
+task docker   # build both images, then the live checks against them
+```
+
+The live check starts an isolated container with the rendered environment and
+security settings, seeds a synthetic document and exports it with the bundled
+CLI.
 It removes its containers, network and temporary files. This is Docker/HTTP
 verification, not a Kubernetes cluster deployment or restore drill.

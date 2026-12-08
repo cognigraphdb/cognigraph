@@ -160,6 +160,18 @@ impl PreparedChunkCorpusArtifact {
         Ok(())
     }
 
+    /// The chunks, moved out of the corpus without copying their text.
+    pub(super) fn into_chunks(self) -> Vec<Chunk> {
+        self.chunks
+            .into_iter()
+            .map(|chunk| Chunk {
+                id: chunk.id,
+                title: chunk.title,
+                text: chunk.text,
+            })
+            .collect()
+    }
+
     pub(super) fn chunks(&self) -> Vec<Chunk> {
         self.chunks
             .iter()

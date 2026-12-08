@@ -1,0 +1,147 @@
+# One entry point for local and CI checks: `task --list` shows them.
+# `task ci` runs what CI's source job runs and `task docker` what its image job
+# runs. Nothing here updates a dependency or publishes an image unless the task
+# name says so. Every list stops at the first failing command.
+version: "3"
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  ci:
+    desc: The source gates CI runs, both editions, in order
+    cmds:
+      - task: ui
+      - cargo fmt --all -- --check
+      - actionlint
+      - bun scripts/check-public-distribution.ts
+      - bun scripts/check-no-python.ts
+      - bun scripts/check-arangodump-fixtures.ts
+      - task: advisories
+      - task: dependencies
+      - task: scripts
+      - bun scripts/check-server-modularity.ts
+      - bun scripts/check-editions.ts
+      - bun scripts/check-docs.ts
+      - bun scripts/check-http-reference.ts
+      - bun scripts/check-decision-index.ts
+      - bun scripts/issue.ts check
+      - task: rust
+      - task: helm
+      - task: native
+      - task: client
+      - task: ui-browser
+
+  rust:
+    desc: Clippy and tests for both editions; live-LLM loop tests stay off
+    cmds:
+      - cargo clippy --locked --all-targets -- -D warnings
+      # Set on the command: an inherited shell value would win over a task env.
+      - COGNIGRAPH_LIVE_LLM=0 cargo test --locked --all
+      - cargo clippy --locked --all-targets --features enterprise -- -D warnings
+      - COGNIGRAPH_LIVE_LLM=0 cargo test --locked --all --features enterprise
+
+  ui:
+    desc: Install, check, test and build the console in ui/
+    dir: ui
+    cmds:
+      - bun install --frozen-lockfile
+      - bun run check
+      - bun test
+      - bun run build
+
+  ui-browser:
+    desc: Browser suite against both editions
+    cmds:
+      - bun scripts/ui_browser.ts
+
+  client:
+    desc: TypeScript client checks, then its live tests against a fresh Community server
+    dir: clients/typescript
+    cmds:
+      - bun install --frozen-lockfile
+      - bun run check
+      - bun test test/unit
+      - bun run build
+      - cd "{{.ROOT_DIR}}" && cargo build --locked --release --no-default-features -p cognigraph-server
+      - CG_CLIENT_SERVER_BIN="{{.ROOT_DIR}}/target/release/cognigraph-server" bun test test/live
+
+  scripts:
+    desc: Tests and type checks for the repository tooling in scripts/
+    cmds:
+      - cd scripts && bun install --frozen-lockfile
+      - cd scripts && bun run check
+      - cd scripts && bun test
+
+  native:
+    desc: Build and qualify both Native release editions in every storage mode
+    cmds:
+      - bun scripts/native_ci.ts
+
+  helm:
+    desc: Render and check the Helm chart for both editions
+    cmds:
+      - bun scripts/check-helm.ts
+      - bun scripts/check-helm.ts --enterprise
+
+  advisories:
+    desc: Security advisories for Rust and every Bun project
+    cmds:
+      - cargo audit --deny unsound
+      - cd ui && bun audit
+      - cd clients/typescript && bun audit
+      - cd scripts && bun audit
+
+  dependencies:
+    desc: Report dependencies with newer compatible releases and base images behind their tags; changes nothing
+    cmds:
+      - bun scripts/dependency_freshness.ts
+      - bun scripts/check-base-images.ts
+
+  docker:
+    desc: Build both images, then check them, their startup and the Helm chart against them
+    vars:
+      VERSION:
+        sh: bun -e 'console.log(Bun.TOML.parse(await Bun.file("Cargo.toml").text()).workspace.package.version)'
+      REVISION:
+        sh: git rev-parse HEAD
+    cmds:
+      - docker build --pull --no-cache-filter runtime --build-arg COGNIGRAPH_EDITION=community --build-arg COGNIGRAPH_VERSION={{.VERSION}} --build-arg COGNIGRAPH_REVISION={{.REVISION}} -t cognigraph:ci .
+      - docker build --pull --no-cache-filter runtime --build-arg COGNIGRAPH_EDITION=enterprise --build-arg COGNIGRAPH_VERSION={{.VERSION}} --build-arg COGNIGRAPH_REVISION={{.REVISION}} -t cognigraph:ci-enterprise .
+      - bun scripts/check-image-vulnerabilities.ts
+      - bun scripts/docker_images.ts check
+      - bun scripts/check-container-startup.ts
+      - bun scripts/check-helm.ts --live
+      - bun scripts/check-helm.ts --live --enterprise
+
+  incoming:
+    desc: "Account for open pull requests (pass -- --mode compare to recheck)"
+    cmds:
+      - bun scripts/check-incoming.ts {{.CLI_ARGS}}
+
+  platform-smoke:
+    desc: Build both editions and smoke the bare binaries on this platform
+    cmds:
+      - bun scripts/check-platform-smoke.ts
+
+  images:preflight:
+    desc: Check a publication candidate and that its version tags are unused
+    cmds:
+      - bun scripts/docker_images.ts preflight
+
+  images:export:
+    desc: Export the tested images for the publish job
+    cmds:
+      - bun scripts/docker_images.ts export
+
+  images:publish:
+    desc: Publish both tested editions (CI's publish job on main only)
+    cmds:
+      - bun scripts/docker_images.ts publish
+
+  hooks:install:
+    desc: Use the tracked pre-push hook in this checkout
+    cmds:
+      - bun scripts/install-hooks.ts

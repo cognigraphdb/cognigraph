@@ -44,8 +44,10 @@ changes, finish with the repository standard:
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all
+cargo clippy --locked --all-targets --features enterprise -- -D warnings
+cargo test --locked --all --features enterprise
 ```
 
 Follow [AGENTS.md](../../../AGENTS.md) for Enterprise checks, real-binary

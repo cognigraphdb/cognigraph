@@ -67,7 +67,7 @@ impl PromotionManager {
         validate_record_id("to_evidence_id", &request.to_evidence_id)?;
         self.ensure_repository(tenant).await?;
         self.ensure_governance_repository(tenant).await?;
-        let _guard = self.transition_lock.lock().await;
+        let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = new_record_id(tenant, incarnation, "decision", &key_hash);
@@ -112,6 +112,10 @@ impl PromotionManager {
             .reconcile_locked(tenant, incarnation, target, false)
             .await?;
         ensure_actionable_capacity(reconciliation.decisions_scanned)?;
+        ensure_evidence_not_rejected(
+            &reconciliation.rejected_evidence_ids,
+            &request.to_evidence_id,
+        )?;
         let current = self
             .current_raw(tenant, incarnation, target)
             .await?
@@ -150,24 +154,28 @@ impl PromotionManager {
             prior_evidence_id: Some(current.selection.evidence_id.clone()),
         };
         let gate_assessment_digest = canonical_digest(&target_evidence.gates)?;
-        let accepted_at_ms = now_millis();
-        self.validate_evidence_artifact_authority_active(
+        let accepted_at_ms = self.accepted_now();
+        // The target is judged by the authority it was accepted under: a
+        // later expiry or revocation of its signers does not take away the
+        // way back to it. The promoter's own intent is checked as active.
+        let target_authority = crate::governance::KeyUse::AcceptedAt(target_evidence.created_at_ms);
+        self.validate_evidence_artifact_authority(
             tenant,
             incarnation,
             &target_evidence,
-            accepted_at_ms,
+            target_authority,
         )
         .await?;
         let governance = if let Some(submission) = intent_submission {
             let binding = target_evidence.governance.as_ref();
             if let Some(binding) = binding {
-                self.validate_policy_binding_locked(
+                self.validate_policy_binding_for(
                     tenant,
                     incarnation,
                     &target_evidence.target,
                     &target_evidence.policy,
                     binding,
-                    accepted_at_ms,
+                    target_authority,
                 )
                 .await?;
             }
@@ -305,10 +313,14 @@ impl PromotionManager {
             .await
         {
             let committed = conflict(format!(
-                "rollback decision {} committed but its head projection failed: {error}; replay the same idempotent request or run reconciliation",
+                "rollback decision {} committed but its head projection failed: {error}; replay the same idempotent request or reconcile the target to write the head, which also lifts this block; if promotion mutations stay blocked, run POST /api/admin/promotions/recover",
                 decision.id
             ));
-            self.record_error(tenant, committed.to_string());
+            self.record_head_projection_failure(
+                tenant,
+                head_key(tenant, incarnation, &decision.target)?,
+                committed.to_string(),
+            );
             return Err(committed);
         }
         Ok(PromotionMutation {

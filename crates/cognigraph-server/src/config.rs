@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::Path;
 
@@ -37,10 +38,27 @@ pub struct Config {
     pub openai_api_key: Option<String>,
     /// OpenAI base URL override
     pub openai_base_url: Option<String>,
+    /// A separate OpenAI-compatible embedding endpoint
+    /// (`COGNIGRAPH_EMBEDDING_BASE_URL`) and its key.
+    pub embedding_base_url: Option<String>,
+    pub embedding_api_key: Option<String>,
+    /// Where the `openai` embedding provider sends requests, resolved and
+    /// checked at start; `None` for other providers.
+    pub(crate) openai_embedding: Option<crate::embedding_endpoint::OpenAiEmbeddingEndpoint>,
+    /// Other origins a browser may call the API from.
+    pub cors_allowed_origins: crate::cors::CorsOrigins,
     /// Embedding model name override
     pub embedding_model: Option<String>,
     /// Ollama base URL override
     pub ollama_base_url: Option<String>,
+    /// How long one embedding request may take, in seconds (1 to 3600).
+    pub embedding_timeout_secs: u64,
+    /// Whether the embedding provider marks queries and documents the way its
+    /// model expects (`COGNIGRAPH_EMBEDDING_INPUT_HINTS`, off by default).
+    pub embedding_input_hints: bool,
+    /// Failed sign-ins of one account from one address before the next is
+    /// refused for a while; 0 switches the throttle off.
+    pub login_failure_limit: usize,
     pub gemini_api_key: Option<String>,
     /// The semantic query cache (`COGNIGRAPH_QUERY_CACHE_*`), checked
     /// whether or not it is enabled.
@@ -53,12 +71,22 @@ pub struct Config {
     /// `<dir>/_control.redb`. Mutually exclusive with the single-store
     /// COGNIGRAPH_NATIVE_PATH.
     pub data_dir: Option<String>,
-    /// Embedded (default) or sidecar — see docs/vector-sidecar-design.md.
+    /// Embedded (default) or sidecar — see docs/architecture/native-storage.md.
     pub vector_mode: VectorMode,
-    /// Resident (default) or paged — see docs/redb-primary-design.md.
+    /// Resident (default) or paged — see docs/architecture/native-storage.md.
     pub storage_mode: StorageMode,
-    /// Paged-mode document cache bound in bytes.
+    /// Paged-mode document cache bound in bytes. With COGNIGRAPH_DATA_DIR it
+    /// is the budget for all open tenant stores together.
     pub cache_bytes: usize,
+    /// redb page-cache bound in bytes; with COGNIGRAPH_DATA_DIR, the budget
+    /// for all open tenant stores together.
+    pub page_cache_bytes: usize,
+    /// Most tenant stores open at once (COGNIGRAPH_DATA_DIR, Enterprise).
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub max_open_tenant_stores: usize,
+    /// Close a tenant store nothing has used for this long; 0 = never.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub tenant_store_idle_secs: u64,
     /// Enables the read-write CGQL endpoint (POST /api/query).
     pub cgql_mutations_enabled: bool,
     /// Bearer-token auth + RBAC; open access when false.
@@ -96,6 +124,13 @@ pub struct Config {
     /// Chunks committed per durable construction checkpoint.
     #[cfg(feature = "enterprise")]
     pub job_ingest_batch_size: usize,
+    /// Documents per durable checkpoint of the model-bound job kinds
+    /// (`construct.draft`, `sideviews.generate`).
+    #[cfg(feature = "enterprise")]
+    pub job_model_batch_size: usize,
+    /// Seconds tenant suspension and deletion wait for a running job step.
+    #[cfg(feature = "enterprise")]
+    pub tenant_drain_timeout_secs: u64,
     /// Maximum number of nonterminal durable jobs across all tenants.
     #[cfg(feature = "enterprise")]
     pub job_max_active_total: usize,
@@ -127,6 +162,13 @@ pub struct Config {
     pub rate_limit_per_minute: u32,
     /// Whole-request timeout in seconds.
     pub request_timeout_secs: u64,
+    /// Seconds a connection has to deliver a complete request head (its
+    /// first, and on HTTP/1 each later one) before it is closed.
+    pub header_read_timeout_secs: u64,
+    /// Open client connections at most; further clients wait to be accepted.
+    pub max_connections: usize,
+    /// Seconds shutdown waits for in-flight requests and job checkpoints.
+    pub shutdown_timeout_secs: u64,
     pub log_format: LogFormat,
     /// Directory with the built console UI (ui/dist). When set, the
     /// server serves it with an SPA fallback: real files win, any other
@@ -148,7 +190,36 @@ impl Config {
     /// the default.
     pub fn from_env() -> Result<Self, InvalidSettings> {
         warn_legacy_env();
-        Self::from_settings(Settings::from_env())
+        let names: Vec<String> = std::env::vars_os()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        Self::load(&names, |name| std::env::var_os(name))
+    }
+
+    /// Read every setting through `lookup`, then refuse the names in
+    /// `names` that no CogniGraph program reads and the settings that
+    /// cannot take effect in the configured mode. One start reports all of
+    /// them.
+    pub(crate) fn load(
+        names: &[String],
+        lookup: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, InvalidSettings> {
+        let mut problems = names::unknown(names);
+        match Self::from_settings(Settings::new(&lookup)) {
+            Ok(config) => {
+                let set = |name: &str| lookup(name).is_some_and(|value| !value.is_empty());
+                problems.extend(config.inapplicable(&set));
+                if problems.is_empty() {
+                    Ok(config)
+                } else {
+                    Err(InvalidSettings(problems))
+                }
+            }
+            Err(InvalidSettings(errors)) => {
+                problems.extend(errors);
+                Err(InvalidSettings(problems))
+            }
+        }
     }
 
     pub(crate) fn from_settings(mut s: Settings<'_>) -> Result<Self, InvalidSettings> {
@@ -166,7 +237,7 @@ impl Config {
         // A timeout of zero would answer 408 to every request.
         let request_timeout_secs: u64 = s.whole("COGNIGRAPH_REQUEST_TIMEOUT_SECS", 30, 1);
 
-        let config = Self {
+        let mut config = Self {
             listen_addr,
             embedding_provider: s.choice(
                 "COGNIGRAPH_EMBEDDING_PROVIDER",
@@ -180,8 +251,19 @@ impl Config {
             ),
             openai_api_key: s.text("OPENAI_API_KEY"),
             openai_base_url: s.text("OPENAI_BASE_URL"),
+            embedding_base_url: s.text("COGNIGRAPH_EMBEDDING_BASE_URL"),
+            embedding_api_key: s.text("COGNIGRAPH_EMBEDDING_API_KEY"),
+            openai_embedding: None,
+            cors_allowed_origins: Default::default(),
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
+            embedding_timeout_secs: embedding_timeout_secs(&mut s),
+            embedding_input_hints: s.flag("COGNIGRAPH_EMBEDDING_INPUT_HINTS", false),
+            login_failure_limit: s.whole(
+                "COGNIGRAPH_LOGIN_FAILURE_LIMIT",
+                crate::login_throttle::PER_ACCOUNT_AND_SOURCE,
+                0,
+            ),
             gemini_api_key: s.text("GEMINI_API_KEY"),
             query_cache: CacheConfig::from_settings(&mut s),
             native_path: s.text("COGNIGRAPH_NATIVE_PATH"),
@@ -203,14 +285,17 @@ impl Config {
                 ],
             ),
             cache_bytes: s.whole("COGNIGRAPH_CACHE_BYTES", 268_435_456, 0),
+            page_cache_bytes: s.whole("COGNIGRAPH_PAGE_CACHE_BYTES", 1_073_741_824, 0),
+            max_open_tenant_stores: s.whole("COGNIGRAPH_MAX_OPEN_TENANT_STORES", 64, 1),
+            tenant_store_idle_secs: s.whole("COGNIGRAPH_TENANT_STORE_IDLE_SECS", 300, 0),
             cgql_mutations_enabled: s.flag("COGNIGRAPH_CGQL_MUTATIONS_ENABLED", false),
             auth_enabled: s.flag("COGNIGRAPH_AUTH_ENABLED", false),
-            admin_password: s.text("COGNIGRAPH_ADMIN_PASSWORD"),
-            host_admin_password: s.text("COGNIGRAPH_HOST_ADMIN_PASSWORD"),
-            jwt_secret: s.text("COGNIGRAPH_JWT_SECRET"),
+            admin_password: secret(&mut s, "COGNIGRAPH_ADMIN_PASSWORD", 1),
+            host_admin_password: secret(&mut s, "COGNIGRAPH_HOST_ADMIN_PASSWORD", 1),
+            jwt_secret: secret(&mut s, "COGNIGRAPH_JWT_SECRET", MIN_JWT_SECRET_BYTES),
             // A session that lasts zero seconds is expired when it is issued.
-            jwt_ttl_secs: s.whole("COGNIGRAPH_JWT_TTL_SECS", 3600, 1),
-            token_ttl_secs: s.whole("COGNIGRAPH_TOKEN_TTL_SECS", 0, 0),
+            jwt_ttl_secs: lifetime(&mut s, "COGNIGRAPH_JWT_TTL_SECS", 3600, 1),
+            token_ttl_secs: lifetime(&mut s, "COGNIGRAPH_TOKEN_TTL_SECS", 0, 0),
             governance_root_public_key: s.text("COGNIGRAPH_GOVERNANCE_ROOT_PUBLIC_KEY"),
             #[cfg(feature = "enterprise")]
             allow_legacy_promotion_import: s
@@ -237,6 +322,10 @@ impl Config {
             // setting never means something other than what was written.
             #[cfg(feature = "enterprise")]
             job_ingest_batch_size: s.whole("COGNIGRAPH_JOB_INGEST_BATCH_SIZE", 25, 1),
+            #[cfg(feature = "enterprise")]
+            job_model_batch_size: s.whole("COGNIGRAPH_JOB_MODEL_BATCH_SIZE", 1, 1),
+            #[cfg(feature = "enterprise")]
+            tenant_drain_timeout_secs: s.whole("COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS", 30, 1),
             #[cfg(feature = "enterprise")]
             job_max_active_total: s.whole("COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL", 1_000, 1),
             #[cfg(feature = "enterprise")]
@@ -266,6 +355,9 @@ impl Config {
             lua_instruction_limit: s.whole("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", 0, 0),
             rate_limit_per_minute: s.whole("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", 0, 0),
             request_timeout_secs,
+            header_read_timeout_secs: s.whole("COGNIGRAPH_HEADER_READ_TIMEOUT_SECS", 30, 1),
+            max_connections: s.whole("COGNIGRAPH_MAX_CONNECTIONS", 4096, 1),
+            shutdown_timeout_secs: s.whole("COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS", 25, 1),
             log_format: s.choice(
                 "COGNIGRAPH_LOG_FORMAT",
                 LogFormat::Text,
@@ -273,6 +365,22 @@ impl Config {
             ),
             ui_dist: s.text("COGNIGRAPH_UI_DIST"),
         };
+        match crate::embedding_endpoint::openai_embedding_endpoint(
+            &crate::embedding_endpoint::EndpointSettings {
+                provider: config.embedding_provider,
+                embedding_base_url: config.embedding_base_url.as_deref(),
+                embedding_api_key: config.embedding_api_key.as_deref(),
+                openai_base_url: config.openai_base_url.as_deref(),
+                openai_api_key: config.openai_api_key.as_deref(),
+            },
+        ) {
+            Ok(endpoint) => config.openai_embedding = endpoint,
+            Err(error) => s.reject(&error.name, error.problem),
+        }
+        match crate::cors::parse(s.text(crate::cors::SETTING).as_deref()) {
+            Ok(origins) => config.cors_allowed_origins = origins,
+            Err(problem) => s.reject(crate::cors::SETTING, problem),
+        }
         s.finish()?;
         Ok(config)
     }
@@ -301,6 +409,32 @@ impl Config {
             self.artifact_max_evaluation_bytes,
             self.artifact_max_custody_bytes,
         )
+    }
+}
+
+/// One open tenant store's share of the process-wide cache budgets.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TenantStoreShare {
+    pub document_cache_bytes: usize,
+    pub page_cache_bytes: usize,
+    pub query_cache_entries: usize,
+    pub query_cache_bytes: usize,
+}
+
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+impl Config {
+    /// Each of at most `max_open_tenant_stores` stores gets an equal share,
+    /// so the open stores together stay within each budget (a query cache
+    /// keeps at least one entry and a budget of at least one byte).
+    pub fn tenant_store_share(&self) -> TenantStoreShare {
+        let stores = self.max_open_tenant_stores.max(1);
+        TenantStoreShare {
+            document_cache_bytes: self.cache_bytes / stores,
+            page_cache_bytes: self.page_cache_bytes / stores,
+            query_cache_entries: (self.query_cache.max_entries / stores).max(1),
+            query_cache_bytes: (self.query_cache.max_bytes / stores).max(1),
+        }
     }
 }
 
@@ -335,6 +469,56 @@ fn validate_artifact_config(
             "COGNIGRAPH_ARTIFACT_SOURCE must be `disabled` or `local-cas`, got `{other}`"
         )),
     }
+}
+
+/// The HS256 key signs every session, so it is at least as long as the
+/// hash it keys.
+pub(crate) const MIN_JWT_SECRET_BYTES: usize = 32;
+
+/// Values `.env.example` once shipped for the secrets. A server that finds
+/// one was configured by copying the example, and its key is public.
+const PUBLISHED_PLACEHOLDERS: [&str; 3] = [
+    "change-me",
+    "use-a-different-secret",
+    "replace-with-at-least-32-random-bytes",
+];
+
+/// A secret setting: refused when it is a published placeholder or shorter
+/// than `min_bytes`. The refusal never shows the value.
+fn secret(s: &mut Settings, name: &str, min_bytes: usize) -> Option<String> {
+    let value = s.text(name)?;
+    if PUBLISHED_PLACEHOLDERS.contains(&value.as_str()) {
+        s.reject(
+            name,
+            "is a placeholder published in .env.example; set a secret of your own",
+        );
+        return None;
+    }
+    if value.len() < min_bytes {
+        s.reject(
+            name,
+            format!("must be at least {min_bytes} bytes, got {}", value.len()),
+        );
+        return None;
+    }
+    Some(value)
+}
+
+/// A session or token lifetime: a whole number of at least `min` and at
+/// most `MAX_TOKEN_TTL_SECS`, so an expiry cannot overflow.
+fn lifetime(s: &mut Settings, name: &str, default: u64, min: u64) -> u64 {
+    let value = s.whole(name, default, min);
+    if value > cognigraph_auth::MAX_TOKEN_TTL_SECS {
+        s.reject(
+            name,
+            format!(
+                "must be at most {} (100 years), got {value}",
+                cognigraph_auth::MAX_TOKEN_TTL_SECS
+            ),
+        );
+        return default;
+    }
+    value
 }
 
 fn validate_bootstrap_access(
@@ -429,6 +613,28 @@ pub(crate) fn refuse(problems: &str) -> ! {
     std::process::exit(EXIT_CONFIGURATION)
 }
 
+/// `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS`, from 1 second to 1 hour.
+fn embedding_timeout_secs(s: &mut Settings<'_>) -> u64 {
+    const NAME: &str = "COGNIGRAPH_EMBEDDING_TIMEOUT_SECS";
+    let default = cognigraph_embeddings::DEFAULT_REQUEST_TIMEOUT.as_secs();
+    let secs = s.whole(NAME, default, 1);
+    if secs > 3600 {
+        s.reject(NAME, format!("must be at most 3600, got {secs}"));
+        return default;
+    }
+    secs
+}
+
+#[path = "config_applicable.rs"]
+mod applicable;
+
+#[path = "config_names.rs"]
+mod names;
+
+#[cfg(test)]
+#[path = "config_applicable_tests.rs"]
+mod applicable_tests;
+
 #[cfg(test)]
 #[path = "config_cgql_budget_tests.rs"]
 mod cgql_budget_tests;
@@ -438,5 +644,37 @@ mod cgql_budget_tests;
 mod settings_tests;
 
 #[cfg(test)]
+#[path = "config_tenant_store_tests.rs"]
+mod tenant_store_tests;
+
+#[cfg(test)]
 #[path = "config_validation_tests.rs"]
 mod validation_tests;
+
+#[cfg(test)]
+#[path = "config_embedding_timeout_tests.rs"]
+mod embedding_timeout_tests;
+
+#[cfg(test)]
+#[path = "config_input_hints_tests.rs"]
+mod input_hints_tests;
+
+#[cfg(test)]
+#[path = "config_embedding_endpoint_tests.rs"]
+mod embedding_endpoint_tests;
+
+#[cfg(test)]
+#[path = "config_cors_tests.rs"]
+mod cors_tests;
+
+#[cfg(test)]
+#[path = "config_login_failure_limit_tests.rs"]
+mod login_failure_limit_tests;
+
+#[cfg(test)]
+#[path = "config_token_ttl_tests.rs"]
+mod token_ttl_tests;
+
+#[cfg(test)]
+#[path = "config_secrets_tests.rs"]
+mod secrets_tests;

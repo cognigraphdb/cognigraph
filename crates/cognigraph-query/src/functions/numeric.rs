@@ -47,39 +47,85 @@ pub(super) fn fn_round(args: &[Value]) -> Value {
     number(&args[0]).map_or(Value::Null, |n| json_number(n.round()))
 }
 
-fn numeric_items(value: &Value) -> Option<Vec<f64>> {
-    Some(value.as_array()?.iter().filter_map(Value::as_f64).collect())
+/// `SUM`, `AVG`, `MIN` or `MAX` fed one value at a time. Values that are
+/// not numbers are skipped. The array functions are built on it, so a
+/// grouped aggregate and the function over the group's list cannot differ.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Running {
+    Sum { total: f64 },
+    Avg { total: f64, count: usize },
+    Min(Option<f64>),
+    Max(Option<f64>),
+}
+
+impl Running {
+    /// The accumulator for an aggregate function name, any case.
+    pub(crate) fn new(function: &str) -> Option<Self> {
+        // A positive zero: a sum with nothing to add is 0, and since
+        // 0.0 + -0.0 is 0.0 under IEEE 754, no sum or average is ever a
+        // negative zero. (`Iterator::sum` starts from -0.0.)
+        Some(match function.to_ascii_uppercase().as_str() {
+            "SUM" => Running::Sum { total: 0.0 },
+            "AVG" => Running::Avg {
+                total: 0.0,
+                count: 0,
+            },
+            "MIN" => Running::Min(None),
+            "MAX" => Running::Max(None),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn push(&mut self, value: &Value) {
+        let Some(n) = value.as_f64() else {
+            return;
+        };
+        match self {
+            Running::Sum { total } => *total += n,
+            Running::Avg { total, count } => {
+                *total += n;
+                *count += 1;
+            }
+            Running::Min(least) => *least = Some(least.map_or(n, |a| a.min(n))),
+            Running::Max(most) => *most = Some(most.map_or(n, |a| a.max(n))),
+        }
+    }
+
+    pub(crate) fn finish(self) -> Value {
+        match self {
+            Running::Sum { total } => json_number(total),
+            Running::Avg { count: 0, .. } => Value::Null,
+            // A tiny negative total divided by the count can round to -0.0;
+            // adding 0.0 turns that into 0.0 and changes no other value.
+            Running::Avg { total, count } => json_number(total / count as f64 + 0.0),
+            Running::Min(found) | Running::Max(found) => found.map_or(Value::Null, json_number),
+        }
+    }
+}
+
+/// An aggregate over an array argument; anything else is null.
+fn aggregate(args: &[Value], function: &str) -> Value {
+    let (Some(items), Some(mut running)) = (args[0].as_array(), Running::new(function)) else {
+        return Value::Null;
+    };
+    for item in items {
+        running.push(item);
+    }
+    running.finish()
 }
 
 pub(super) fn fn_min(args: &[Value]) -> Value {
-    match numeric_items(&args[0]) {
-        Some(items) => items
-            .into_iter()
-            .fold(None::<f64>, |acc, n| Some(acc.map_or(n, |a| a.min(n))))
-            .map_or(Value::Null, json_number),
-        None => Value::Null,
-    }
+    aggregate(args, "MIN")
 }
 
 pub(super) fn fn_max(args: &[Value]) -> Value {
-    match numeric_items(&args[0]) {
-        Some(items) => items
-            .into_iter()
-            .fold(None::<f64>, |acc, n| Some(acc.map_or(n, |a| a.max(n))))
-            .map_or(Value::Null, json_number),
-        None => Value::Null,
-    }
+    aggregate(args, "MAX")
 }
 
 pub(super) fn fn_sum(args: &[Value]) -> Value {
-    numeric_items(&args[0]).map_or(Value::Null, |items| json_number(items.iter().sum()))
+    aggregate(args, "SUM")
 }
 
 pub(super) fn fn_avg(args: &[Value]) -> Value {
-    match numeric_items(&args[0]) {
-        Some(items) if !items.is_empty() => {
-            json_number(items.iter().sum::<f64>() / items.len() as f64)
-        }
-        _ => Value::Null,
-    }
+    aggregate(args, "AVG")
 }

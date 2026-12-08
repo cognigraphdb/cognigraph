@@ -94,7 +94,7 @@ impl PromotionManager {
             tenant,
             incarnation,
             &evidence,
-            now_millis(),
+            self.accepted_now(),
         )
         .await?;
         Ok(PinnedMaterializationAuthority {

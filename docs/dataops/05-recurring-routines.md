@@ -18,9 +18,11 @@ while nothing errors. The routine:
    Compare recall to the previous run. The evaluate call is read-scope
    and takes a stored spec, so this pair belongs in a cron job.
 3. **Triage possible dead pathways** — the library/example degradation report
-   checks literal trigger presence. It is not exposed over HTTP/CLI and does not
-   reproduce template expansion, sentence endpoint gates, or blocker effects,
-   so it can miss or falsely report a production pathway. Use it to nominate
+   grounds each base rule and accepted hint alone, through the same plan as
+   ingest: templated triggers expand against the endpoints (accepted aliases
+   included) and a rule's sentence gate applies, inherited by its hints. It
+   is not exposed over HTTP/CLI and does not apply blockers, so a pathway
+   suppressed only by a veto is still reported alive. Use it to nominate
    checks, then compare exact derived facts and evaluation gates; a durable
    generation-to-generation causal drift report remains future work.
 4. **Repair the misses** (propose → review → accept) and **re-measure**:

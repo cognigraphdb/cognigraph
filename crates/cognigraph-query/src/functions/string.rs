@@ -49,7 +49,7 @@ pub(super) fn fn_substring(args: &[Value]) -> Value {
             if len < 0.0 {
                 return Value::Null;
             }
-            (start + len as usize).min(chars.len())
+            start.saturating_add(len as usize).min(chars.len())
         }
         None => chars.len(),
     };
@@ -65,7 +65,7 @@ pub(super) fn fn_concat(args: &[Value]) -> Value {
         match arg {
             Value::Null => {}
             Value::String(s) => out.push_str(s),
-            Value::Number(n) => out.push_str(&n.to_string()),
+            Value::Number(n) => out.push_str(&super::value::number_text(n)),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             _ => return Value::Null,
         }

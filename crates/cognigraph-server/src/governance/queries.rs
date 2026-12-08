@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// When a signer's key must have been usable.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum KeyUse {
+    /// Active at this moment, for a new authority decision.
+    ActiveAt(u64),
+    /// Usable when an existing record was accepted at this moment, given the
+    /// revocations recorded by then: the record's history, not the key's
+    /// current state.
+    AcceptedAt(u64),
+}
+
 impl PromotionManager {
     pub async fn list_governance_keys(
         &self,
@@ -157,24 +168,70 @@ impl PromotionManager {
                 "governance key is inactive or has the wrong purpose".into(),
             ));
         }
-        let revocation_id = key_revocation_id(tenant, incarnation, id);
+        if self
+            .key_revocation_locked(tenant, incarnation, id)
+            .await?
+            .is_some_and(|revocation| revocation.effective_at_ms <= at_ms)
+        {
+            return Err(CogniGraphError::Forbidden(
+                "governance key is revoked".into(),
+            ));
+        }
+        Ok(record)
+    }
+
+    /// The registered key `id` for `purpose`, usable as `key_use` asks.
+    pub(crate) async fn require_key_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        id: &str,
+        purpose: KeyPurpose,
+        key_use: KeyUse,
+    ) -> Result<GovernanceKeyRecord, CogniGraphError> {
+        match key_use {
+            KeyUse::ActiveAt(at_ms) => {
+                self.get_active_key_locked(tenant, incarnation, id, purpose, at_ms)
+                    .await
+            }
+            KeyUse::AcceptedAt(accepted_at_ms) => {
+                let record = self.get_key_locked(tenant, incarnation, id).await?;
+                let revocation = self.key_revocation_locked(tenant, incarnation, id).await?;
+                validate_historical_key_use(
+                    &record,
+                    purpose,
+                    accepted_at_ms,
+                    accepted_at_ms,
+                    revocation.as_ref(),
+                )?;
+                Ok(record)
+            }
+        }
+    }
+
+    /// The validated revocation of one registered key, if any: a single
+    /// keyed read, so a check of one signer does not load the tenant's
+    /// whole revocation list.
+    pub(crate) async fn key_revocation_locked(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        registration_id: &str,
+    ) -> Result<Option<GovernanceKeyRevocation>, CogniGraphError> {
+        let revocation_id = key_revocation_id(tenant, incarnation, registration_id);
         let revocation_key = scoped_key(tenant, incarnation, "gkr", &revocation_id);
-        if let Some(revocation) = self
+        let Some(revocation) = self
             .get_authority_raw::<GovernanceKeyRevocation>(
                 tenant,
                 GOVERNANCE_KEY_REVOCATIONS_COLLECTION,
                 &revocation_key,
             )
             .await?
-        {
-            self.validate_stored_revocation_record(&revocation, tenant, incarnation)?;
-            if revocation.recorded_at_ms <= at_ms && revocation.effective_at_ms <= at_ms {
-                return Err(CogniGraphError::Forbidden(
-                    "governance key is revoked".into(),
-                ));
-            }
-        }
-        Ok(record)
+        else {
+            return Ok(None);
+        };
+        self.validate_stored_revocation_record(&revocation, tenant, incarnation)?;
+        Ok(Some(revocation))
     }
 
     pub(super) async fn get_policy_locked(

@@ -101,6 +101,7 @@ pub async fn generate_sideviews(
             &sideviews_schema(),
         )
         .await
+        .map_err(cognigraph_embeddings::ProviderError::wrap)
         .context("side-view generation request")?;
     let pairs = value
         .get("pairs")

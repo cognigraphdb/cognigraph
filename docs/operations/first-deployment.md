@@ -45,8 +45,9 @@ read-only. Enable `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` only when the separat
 mutation endpoint is wanted. Lua writes additionally require a write scope.
 
 For a repeatable disposable acceptance run, build each edition into separate
-directories and run [the Native harness](../../scripts/check-native-readiness.py)
-with `--binary`, `--edition` and a new `--output` path. It exercises authentication,
+directories and run [the Native harness](../../scripts/check-native-readiness.ts)
+with Bun (`bun scripts/check-native-readiness.ts`), `--binary`, `--edition` and
+a new `--output` path. It exercises authentication,
 CRUD, query/Lua permissions and budgets, search, snapshots, restart and invalid
 bootstrap/provider settings with a local embedding fixture.
 
@@ -74,7 +75,7 @@ bootstrap/provider settings with a local embedding fixture.
    Local acceptance covers the Docker host's platform; CI covers `linux/amd64`
    and `linux/arm64` natively. The [Helm guide](../../deploy/helm/cognigraph/README.md)
    requires an explicitly available image; local tags are not published images.
-   Keep one replica. Helm rendering and Docker backup checks do not qualify a
+   Keep one replica. Helm rendering and Docker checks do not qualify a
    particular cluster, storage class, ingress or operator recovery procedure.
 
 Before first live deployment, choose the target environment and execute that

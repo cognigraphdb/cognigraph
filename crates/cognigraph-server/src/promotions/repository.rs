@@ -9,14 +9,23 @@ impl PromotionManager {
         incarnation: &str,
         id: &str,
     ) -> Result<PromotionEvaluationSource, CogniGraphError> {
-        let result = self
+        match self
             .jobs
-            .promotion_evaluation_source(tenant, incarnation, id)
-            .await;
-        if let Err(error @ CogniGraphError::BackendError(_)) = &result {
-            self.record_error(tenant, error.to_string());
+            .checked_promotion_evaluation_source(tenant, incarnation, id)
+            .await
+        {
+            Ok(source) => Ok(source),
+            Err(EvaluationSourceError::Store(error)) => Err(error),
+            Err(EvaluationSourceError::Refused(error)) => {
+                // The job layer reports a stored job that contradicts itself
+                // (input digest mismatch, malformed archive copy) as a
+                // backend error; that is a failed check, so it fences.
+                if matches!(error, CogniGraphError::BackendError(_)) {
+                    self.record_error(tenant, error.to_string());
+                }
+                Err(error)
+            }
         }
-        result
     }
 
     pub(crate) async fn ensure_repository(&self, tenant: &str) -> Result<(), CogniGraphError> {
@@ -26,7 +35,11 @@ impl PromotionManager {
                 .ensure_collection(collection, CollectionType::Document)
                 .await
             {
-                self.record_error(tenant, format!("repository initialization failed: {error}"));
+                self.record_integrity_failure(
+                    tenant,
+                    &error,
+                    format!("repository initialization failed: {error}"),
+                );
                 return Err(error);
             }
         }
@@ -49,8 +62,9 @@ impl PromotionManager {
             )
             .await
         {
-            self.record_error(
+            self.record_integrity_failure(
                 tenant,
+                &error,
                 format!("repository index initialization failed: {error}"),
             );
             return Err(error);

@@ -1,5 +1,5 @@
 import { Button, Spin } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import type { CogniGraphApi } from "../api/client.ts";
 import { useAccess } from "../components/AccessBoundary.tsx";
@@ -11,6 +11,9 @@ import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
+import { keptSelection, selectedDocument } from "../lib/collection-selection.ts";
+import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
+import { documentCreateBody } from "../lib/document-create.ts";
 import type { DocumentEdit } from "../lib/document-edit.ts";
 import type {
   ConnectionStatus,
@@ -24,9 +27,16 @@ interface CollectionsScreenProps {
   api: CogniGraphApi;
   connection: ConnectionStatus;
   notify: Notify;
+  /** Check the server again now (the health poll). */
+  onCheckConnection: () => void;
 }
 
-export function CollectionsScreen({ api, connection, notify }: CollectionsScreenProps) {
+export function CollectionsScreen({
+  api,
+  connection,
+  notify,
+  onCheckConnection,
+}: CollectionsScreenProps) {
   // The browsed collection comes from the URL (/collections/{collection});
   // An optional ?doc={key} enters whole-collection search, so off-page
   // documents are resolved by key instead of silently selecting the first row.
@@ -39,6 +49,12 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
   // most `pageSize` documents, and the heading must not conflate the two.
   const [totalCount, setTotalCount] = useState<number>();
   const [selectedKey, setSelectedKey] = useState<string>();
+  // The read-back of the document just created: shown in the inspector even
+  // when the current search or page does not contain it. The ref lets the
+  // list and search effects keep that selection without reloading on it.
+  const [created, setCreated] = useState<GraphDocument>();
+  const createdKey = useRef<string | undefined>(undefined);
+  createdKey.current = created?._key;
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [search, setSearch] = useState(targetKey ?? "");
   const [category, setCategory] = useState("all");
@@ -55,8 +71,17 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
   const [dialog, setDialog] = useState<"create" | "delete" | null>(null);
   const [loading, setLoading] = useState(false);
   const serverQuery = search.trim();
+  // While the last health check found the server unreachable, no list or
+  // search request is sent; the screen says so instead of showing an empty
+  // result.
   const connected = connection !== "offline";
   const searchState = useCollectionSearch(api, collection, serverQuery, connection);
+  // A new search result selects its first hit unless the selection is among
+  // the hits or is the document just created.
+  const hits = searchState.result?.documents;
+  useEffect(() => {
+    if (hits) setSelectedKey((current) => keptSelection(current, hits, createdKey.current));
+  }, [hits]);
   const [loadedPage, setLoadedPage] = useState("");
   const [listError, setListError] = useState("");
   const [listRevision, setListRevision] = useState(0);
@@ -71,6 +96,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
     setDocuments([]);
     setTotalCount(undefined);
     setSelectedKey(undefined);
+    setCreated(undefined);
     setInspectorOpen(true);
     setDialog(null);
   }
@@ -100,7 +126,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
     setListError("");
     setLoadedPage("");
     api
-      .get<{ results: JsonObject[] }>(
+      .getExact<{ results: JsonObject[] }>(
         `/documents?collection=${encodeURIComponent(collection)}&limit=${pageSize}&offset=${
           (page - 1) * pageSize
         }`,
@@ -110,12 +136,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
         const next = results.map((item) => normalizeDocument(item, collection));
         setDocuments(next);
         setLoadedPage(listOwner);
-        setSelectedKey((current) => {
-          if (current && next.some((document) => document._key === current)) {
-            return current;
-          }
-          return next[0]?._key;
-        });
+        setSelectedKey((current) => keptSelection(current, next, createdKey.current));
       })
       .catch((error: Error) => {
         if (active) setListError(`Documents: ${error.message}`);
@@ -162,8 +183,14 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
   );
   const busy = serverQuery ? searchState.searching : loading;
   const errors = serverQuery ? (searchState.result?.errors ?? []) : listError ? [listError] : [];
-  const selected =
-    view.visible.find((document) => document._key === selectedKey) ?? view.visible[0];
+  const status = collectionStatus({
+    unreachable: !connected,
+    busy,
+    failed: errors.length > 0,
+    pageUnavailable: !serverQuery && Boolean(listError),
+    summary: view.summary,
+  });
+  const selected = selectedDocument(view.visible, selectedKey, created);
   const filterChanged = (set: (value: string) => void) => (value: string) => {
     set(value);
     if (serverQuery) setPage(1);
@@ -171,18 +198,10 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
 
   const createDocument = async (draft: DocumentDraft) => {
     try {
-      const now = new Date().toISOString();
-      const payload = {
-        collection,
-        ...draft,
-        owner: "admin@cognigraph.local",
-        tags: [],
-        createdAt: now,
-        updatedAt: now,
-        embedding_status: "missing",
-        content: { status: "draft" },
-      };
-      const created = await api.post<JsonObject>("/documents", payload);
+      const created = await api.post<JsonObject>(
+        "/documents",
+        documentCreateBody(collection, draft),
+      );
       // POST returns an identity receipt, not the stored JSON. Read it back
       // before exposing the inspector; request metadata is not document data.
       setTotalCount((current) => (current === undefined ? undefined : current + 1));
@@ -190,7 +209,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
       const key = String(created._key);
       let stored: JsonObject;
       try {
-        stored = await api.get<JsonObject>(
+        stored = await api.getExact<JsonObject>(
           `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`,
         );
       } catch (error) {
@@ -201,9 +220,13 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
         return;
       }
       const document = normalizeDocument(stored, collection);
-      setDocuments((current) => [document, ...current]);
+      // Shown from its read-back; the page is read again rather than having
+      // the document spliced in, so it keeps `pageSize` rows in server order.
+      createdKey.current = document._key;
+      setCreated(document);
       setSelectedKey(document._key);
       setInspectorOpen(true);
+      if (!serverQuery) setListRevision((current) => current + 1);
       notify("Document created through the API");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Document creation failed", "error");
@@ -212,7 +235,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
 
   const updateDocument = async (updated: DocumentEdit) => {
     if (Object.keys(updated.patch).length === 0) return;
-    const saved = await api.patch<JsonObject>(
+    const saved = await api.patchExact<JsonObject>(
       `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(updated.key)}`,
       updated.patch,
     );
@@ -221,6 +244,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
       current.map((document) => (document._key === normalized._key ? normalized : document));
     setDocuments(replace);
     searchState.updateDocuments(replace);
+    setCreated((current) => (current?._key === normalized._key ? normalized : current));
     notify("Document saved through the API");
   };
 
@@ -232,7 +256,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
         embedDocumentRequest(collection, selected),
       );
       // The server stored the vector; show the document as it now is.
-      const saved = await api.get<JsonObject>(
+      const saved = await api.getExact<JsonObject>(
         `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(selected._key)}`,
       );
       const normalized = normalizeDocument(saved, collection);
@@ -240,6 +264,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
         current.map((document) => (document._key === normalized._key ? normalized : document));
       setDocuments(replace);
       searchState.updateDocuments(replace);
+      setCreated((current) => (current?._key === normalized._key ? normalized : current));
       notify(`Embedded through ${response.model ?? "the configured provider"}`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
@@ -256,6 +281,7 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
         current.filter((document) => document._key !== selected._key);
       setDocuments(drop);
       searchState.updateDocuments(drop);
+      setCreated((current) => (current?._key === selected._key ? undefined : current));
       setTotalCount((current) => (current === undefined ? undefined : Math.max(0, current - 1)));
       setSelectedKey(undefined);
       setInspectorOpen(false);
@@ -310,10 +336,16 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
               browse the full collection.
             </p>
           )}
-          {errors.length ? (
+          {!connected ? <ErrorAlert title={UNREACHABLE_NOTICE} /> : null}
+          {!connected ? (
+            <Button onClick={onCheckConnection} size="small">
+              Check connection
+            </Button>
+          ) : null}
+          {connected && errors.length ? (
             <ErrorAlert title={`Results may be incomplete. ${errors.join(" ")}`} />
           ) : null}
-          {errors.length ? (
+          {connected && errors.length ? (
             <Button
               onClick={
                 serverQuery ? searchState.retry : () => setListRevision((current) => current + 1)
@@ -333,22 +365,10 @@ export function CollectionsScreen({ api, connection, notify }: CollectionsScreen
           page={view.page}
           pageSize={pageSize}
           selectedKey={selected?._key}
-          summary={
-            busy
-              ? "Loading documents…"
-              : !serverQuery && listError
-                ? "Collection page unavailable"
-                : view.summary
-          }
+          summary={status.summary}
           hasNextPage={view.hasNext}
           busy={busy}
-          emptyDescription={
-            busy
-              ? "Loading documents…"
-              : errors.length
-                ? "The request failed. Use Retry above to load this view."
-                : "Change or reset the filters, or browse another collection page."
-          }
+          emptyDescription={status.empty}
         />
       </section>
       {inspectorOpen && selected ? (

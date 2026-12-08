@@ -1,7 +1,6 @@
 use axum::Json;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 use cognigraph_cache::{CacheKey, QueryCache, SearchMode, cache_weight, normalize_query};
 use cognigraph_core::{GraphBackend, VectorSearchOpts};
@@ -14,92 +13,46 @@ use super::{
     require_embedder,
 };
 
-/// Cache-assisted retrieval for semantic search.
-///
-/// Merges cached document IDs with a fresh vector search using RRF.
-/// The `weight` parameter (computed from `cache_weight()`) determines
-/// the overall cache influence. Within cached results, each document's
-/// contribution decays by its original rank position — top-ranked cached
-/// docs influence more, tail docs fade out.
-async fn cache_assisted_semantic(
+/// Rank-fusion constant shared by both fused signals.
+const RRF_K: f64 = 60.0;
+
+/// Runs the vector search and builds the response rows: cosine `score`, the
+/// resolved `document_id` and its document (see `resolve_hit`).
+async fn fresh_rows(
     backend: &dyn GraphBackend,
-    cached: &[cognigraph_core::SearchHit],
-    weight: f64,
-    query_vector: &[f64],
     collection: &str,
+    query_vector: &[f64],
     opts: &VectorSearchOpts,
 ) -> Result<Vec<serde_json::Value>, AppError> {
-    let fresh_hits = backend
+    let hits = backend
         .vector_search(collection, query_vector, opts)
         .await?;
-
-    const RRF_K: f64 = 60.0;
-
-    let mut fused: HashMap<String, (f64, Option<serde_json::Value>)> = HashMap::new();
-    let mut fresh_ids = std::collections::HashSet::new();
-
-    // Score cached results with per-document rank decay.
-    // Each cached doc gets: weight * rank_decay / (K + rank + 1)
-    // where rank_decay = 1 / (1 + rank * 0.15) — top docs keep ~full
-    // weight, tail docs fade to ~40% influence by rank 10.
-    for (rank, hit) in cached.iter().enumerate() {
-        let doc_id = super::result_doc_id(&hit.document)
-            .unwrap_or_default()
-            .to_string();
-        if !doc_id.is_empty() {
-            let rank_decay = 1.0 / (1.0 + rank as f64 * 0.15);
-            let rrf = (weight * rank_decay) / (RRF_K + rank as f64 + 1.0);
-            let entry = fused.entry(doc_id).or_insert((0.0, None));
-            entry.0 += rrf;
-        }
-    }
-
-    // Score fresh results at full strength (always the primary signal)
-    for (rank, hit) in fresh_hits.iter().enumerate() {
-        let doc_id = super::result_doc_id(&hit.document)
-            .unwrap_or_default()
-            .to_string();
-        if !doc_id.is_empty() {
-            fresh_ids.insert(doc_id.clone());
-            let rrf = 1.0 / (RRF_K + rank as f64 + 1.0);
-            let entry = fused.entry(doc_id).or_insert((0.0, None));
-            entry.0 += rrf;
-        }
-    }
-
-    // Sort by fused score
-    let mut ranked: Vec<_> = fused.into_iter().collect();
-    ranked.sort_by(|a, b| {
-        b.1.0
-            .partial_cmp(&a.1.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    if opts.limit == 0 {
-        return Ok(Vec::new());
-    }
-    // Fetch fresh documents
-    let mut results = Vec::with_capacity(opts.limit.min(ranked.len()));
-    for (doc_id, (score, _)) in &ranked {
-        let document = if let Some((coll, key)) = doc_id.split_once('/') {
-            backend.get_document(coll, key).await.ok().flatten()
-        } else {
-            None
-        };
-        if !fresh_ids.contains(doc_id) && document.is_none() {
-            continue;
-        }
-
-        results.push(serde_json::json!({
+    let mut rows = Vec::with_capacity(hits.len());
+    for hit in &hits {
+        let (doc_id, document) = super::resolve_hit(backend, &hit.document).await?;
+        rows.push(serde_json::json!({
+            "score": hit.score,
             "document_id": doc_id,
-            "score": score,
             "document": document,
         }));
-        if results.len() == opts.limit {
-            break;
-        }
     }
+    Ok(rows)
+}
 
-    Ok(results)
+/// Cache-assisted ordering for semantic search.
+///
+/// The cache only reorders what the fresh search returned: every row is a
+/// document at or above the request threshold for this query, and `score`
+/// stays its cosine similarity. The fresh term of a row is its rank term
+/// `1 / (60 + rank + 1)`; see `reorder_by_cache` for the cached term.
+fn assist_order(
+    rows: Vec<serde_json::Value>,
+    cached: &[cognigraph_core::SearchHit],
+    weight: f64,
+) -> Vec<serde_json::Value> {
+    super::reorder_by_cache(rows, cached, weight, RRF_K, |rank, _| {
+        1.0 / (RRF_K + rank as f64 + 1.0)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -120,6 +73,9 @@ pub(super) struct SemanticSearchRequest {
     limit: usize,
     #[serde(default)]
     model_name: Option<String>,
+    /// Refused when true: reads never return a stored vector.
+    #[serde(default)]
+    include_embedding: bool,
 }
 
 impl SemanticSearchRequest {
@@ -137,7 +93,9 @@ pub(super) async fn semantic_search(
     State(state): State<AppState>,
     Json(req): Json<SemanticSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
+    super::check_threshold(req.threshold)?;
     let embedder = require_embedder(&state)?;
     let cache = state.cache.as_deref();
     let result_generation = cache.map(QueryCache::result_generation);
@@ -187,75 +145,28 @@ pub(super) async fn semantic_search(
         (0.0, 0.0)
     };
 
-    // Always run fresh search. If cache has any signal, merge it in.
-    if weight > 0.0 {
-        let results = cache_assisted_semantic(
-            &*state.backend,
-            &cache_hit.as_ref().unwrap().results,
-            weight,
-            &query_vector,
-            &req.collection,
-            &opts,
-        )
-        .await?;
-
-        // Store the merged results back into cache for future queries
-        if let (Some(c), Some(generation)) = (cache, result_generation) {
-            let cache_entries: Vec<cognigraph_core::SearchHit> = results
-                .iter()
-                .map(|r| cognigraph_core::SearchHit {
-                    document: r.clone(),
-                    score: r["score"].as_f64().unwrap_or(0.0),
-                    source: Some("semantic".into()),
-                })
-                .collect();
-            c.put_results_if_generation(
-                generation,
-                &cache_key,
-                Some(query_vector),
-                cache_entries,
-                None,
-            )
-            .await;
-        }
-
-        return Ok(Json(serde_json::json!({
-            "results": results,
-            "count": results.len(),
-            "cached": "assisted",
-            "cache_similarity": similarity,
-            "cache_weight": (weight * 1000.0).round() / 1000.0,
-        })));
+    // Always run the fresh search; a cache signal can only reorder its rows.
+    let mut results = {
+        let backend = state.backend.clone();
+        let collection = req.collection.clone();
+        let vector = query_vector.clone();
+        crate::offload::off_runtime(move || async move {
+            fresh_rows(&*backend, &collection, &vector, &opts)
+                .await
+                .map_err(|error| error.0)
+        })
+        .await?
+    };
+    if !req.include_embedding {
+        super::drop_row_embeddings(&mut results);
+    }
+    let assisted = weight > 0.0;
+    if let Some(hit) = cache_hit.as_ref().filter(|_| assisted) {
+        results = assist_order(results, &hit.results, weight);
     }
 
-    // Pure fresh search (no cache signal available)
-    let hits = state
-        .backend
-        .vector_search(&req.collection, &query_vector, &opts)
-        .await?;
-
-    let mut results = Vec::with_capacity(hits.len());
-    for hit in &hits {
-        let doc_id = super::result_doc_id(&hit.document);
-
-        let full_doc = if let Some(doc_id) = doc_id {
-            if let Some((coll, key)) = doc_id.split_once('/') {
-                state.backend.get_document(coll, key).await.ok().flatten()
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        results.push(serde_json::json!({
-            "score": hit.score,
-            "document_id": doc_id,
-            "document": full_doc,
-        }));
-    }
-
-    // Store in cache for future queries
+    // What is stored meets the same rule as what is returned, so an exact or
+    // strong hit, or a later assist, never serves a row this query rejected.
     if let (Some(c), Some(generation)) = (cache, result_generation) {
         let cache_hits: Vec<cognigraph_core::SearchHit> = results
             .iter()
@@ -269,6 +180,15 @@ pub(super) async fn semantic_search(
             .await;
     }
 
+    if assisted {
+        return Ok(Json(serde_json::json!({
+            "results": results,
+            "count": results.len(),
+            "cached": "assisted",
+            "cache_similarity": similarity,
+            "cache_weight": (weight * 1000.0).round() / 1000.0,
+        })));
+    }
     Ok(Json(serde_json::json!({
         "results": results,
         "count": results.len(),
@@ -278,6 +198,10 @@ pub(super) async fn semantic_search(
 #[cfg(test)]
 #[path = "semantic_cache_tests.rs"]
 mod cache_tests;
+
+#[cfg(test)]
+#[path = "semantic_tie_tests.rs"]
+mod tie_tests;
 
 #[cfg(test)]
 mod tests {
@@ -294,69 +218,6 @@ mod tests {
         async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f64>>> {
             Ok(vec![vec![1.0, 0.0]; texts.len()])
         }
-    }
-
-    #[tokio::test]
-    async fn assisted_semantic_skips_ghosts_without_consuming_the_limit() {
-        let backend = NativeBackend::new();
-        backend
-            .create_document("documents", serde_json::json!({"_key": "fresh"}))
-            .await
-            .unwrap();
-        backend
-            .create_document("documents", serde_json::json!({"_key": "cached"}))
-            .await
-            .unwrap();
-        backend
-            .create_document(
-                "embeddings",
-                serde_json::json!({
-                    "_key": "fresh",
-                    "document_id": "documents/fresh",
-                    "embedding": [1.0, 0.0]
-                }),
-            )
-            .await
-            .unwrap();
-        let cached = vec![
-            cognigraph_core::SearchHit {
-                document: serde_json::json!({"document_id": "documents/deleted"}),
-                score: 1.0,
-                source: Some("semantic".into()),
-            },
-            cognigraph_core::SearchHit {
-                document: serde_json::json!({"document_id": "documents/cached"}),
-                score: 0.9,
-                source: Some("semantic".into()),
-            },
-        ];
-        let results = cache_assisted_semantic(
-            &backend,
-            &cached,
-            2.0,
-            &[1.0, 0.0],
-            "embeddings",
-            &VectorSearchOpts {
-                threshold: Some(0.0),
-                limit: 2,
-                model_name: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 2, "{results:?}");
-        assert!(
-            results
-                .iter()
-                .all(|row| row["document_id"] != "documents/deleted"),
-            "{results:?}"
-        );
-        assert!(
-            results
-                .iter()
-                .any(|row| row["document_id"] == "documents/fresh"),
-            "a lower-ranked valid candidate must fill the vacated slot: {results:?}"
-        );
     }
 
     #[tokio::test]
@@ -388,6 +249,7 @@ mod tests {
             threshold: 0.0,
             limit: 10,
             model_name: None,
+            include_embedding: false,
         };
         let cached_key = request.cache_key().unwrap();
         cache
@@ -456,6 +318,7 @@ mod tests {
             threshold,
             limit: 10,
             model_name: None,
+            include_embedding: false,
         };
 
         // Warm the cache at a loose threshold: both docs return.
@@ -500,6 +363,7 @@ mod tests {
                 threshold: 0.0,
                 limit: 5,
                 model_name: None,
+                include_embedding: false,
             }),
         )
         .await

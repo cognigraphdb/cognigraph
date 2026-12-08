@@ -3,5 +3,5 @@
 env = "COGNIGRAPH_UI_DEV_*"
 
 [test]
-# Browser cases use Playwright and real Rust APIs through scripts/ui_browser.py.
+# Browser cases use Playwright and real Rust APIs through scripts/ui_browser.ts.
 root = "./src"

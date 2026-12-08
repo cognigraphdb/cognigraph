@@ -9,8 +9,9 @@
 edition: community         # community | enterprise; must match the image build
 
 image:
-  repository: cognigraph
-  tag: ""            # defaults to appVersion (Community) or appVersion-enterprise
+  repository: ""     # "" = the published image for the edition: cognigraph/cognigraph or cognigraph/cognigraph-enterprise
+  tag: ""            # "" = the chart's appVersion; both repositories use plain x.y.z tags
+  digest: ""         # sha256:<64 hex> pins the image (repository@digest); the tag then only names the version label
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
@@ -59,7 +60,7 @@ storage:
   # resident: everything in RAM, fastest. paged: keys + LRU in RAM, requires vectorMode=sidecar.
   mode: resident          # resident | paged
   vectorMode: embedded    # embedded | sidecar (int8 mmap, ~7x less RAM)
-  cacheBytes: ""          # paged-mode document cache budget in bytes; "" = server default (256 MiB)
+  cacheBytes: ""          # paged-mode document cache budget in bytes; "" = server default (256 MiB); only with mode: paged
 
 # ---------------------------------------------------------------------------
 # Authentication and secrets
@@ -90,7 +91,7 @@ server:
     instructionLimit: 0            # 0 = engine default (1,000,000)
   queryCache:
     enabled: true
-    backend: memory                # memory | persistent (persistent stores embeddings on the data volume)
+    backend: memory                # memory | persistent (persistent stores embeddings on the data volume; not with enterprise.multiTenant)
   serveConsole: false              # true requires an image that contains ui/dist at /ui
   consolePath: /ui
 
@@ -108,26 +109,6 @@ extraEnv: []
 #  - name: COGNIGRAPH_TOKEN_TTL_SECS
 #    value: "7776000"
 extraEnvFrom: []
-
-# ---------------------------------------------------------------------------
-# Backups: hot JSON snapshot via GET /api/admin/export, written to a second PVC.
-# Requires auth.enabled=true (the export route is admin-only).
-# ---------------------------------------------------------------------------
-backup:
-  enabled: false
-  schedule: "0 3 * * *"
-  retentionDays: 14                 # positive integer; prune only after a verified snapshot
-  persistence:
-    storageClass: ""
-    size: 20Gi
-    accessModes: [ReadWriteOnce]
-    # existingClaim: ""
-  image:
-    repository: python
-    tag: "slim"
-  resources:
-    requests: { cpu: 50m, memory: 64Mi }
-    limits: { memory: 256Mi }
 
 # ---------------------------------------------------------------------------
 # Resources and scheduling
@@ -182,6 +163,13 @@ metrics:
     enabled: false                 # requires the Prometheus Operator CRDs
     interval: 30s
     labels: {}
+    # With auth.enabled, /metrics answers only an Admin credential (the host
+    # administrator's in multi-tenant mode): name a Secret in this namespace
+    # holding that account's API token, sent as a bearer token. Required when
+    # both auth and the ServiceMonitor are enabled.
+    bearerTokenSecret:
+      name: ""
+      key: token
 
 networkPolicy:
   enabled: false

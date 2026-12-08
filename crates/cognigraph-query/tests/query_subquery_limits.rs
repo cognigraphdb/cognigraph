@@ -50,7 +50,7 @@ fn many_small_clauses_in_a_subquery_are_not_one_deep_expression() {
         run(format!(
             "LET a = (FOR d IN docs {lets}RETURN v1999) RETURN a"
         )),
-        vec![json!([2.0])]
+        vec![json!([2])]
     );
     // In expression position, where the parser lifts it into a LET.
     let filters = "FILTER d.n == 1 ".repeat(1_000);
@@ -87,27 +87,27 @@ fn every_clause_of_a_subquery_may_carry_a_long_chain() {
             "LET r = (FOR d IN docs {lets}FILTER d.n{chain} > 0 SORT d.n{chain} DESC \
              LIMIT 1 RETURN v39{chain}) RETURN r"
         )),
-        vec![json!([401.0])]
+        vec![json!([401])]
     );
     assert_eq!(
         run(format!(
             "LET r = (FOR d IN docs COLLECT k = d.n{chain} AGGREGATE s = SUM(d.n{chain}) \
              RETURN k{chain}) RETURN r"
         )),
-        vec![json!([401.0])]
+        vec![json!([401])]
     );
     assert_eq!(
         run(format!(
             "LET r = (FOR d IN docs COLLECT WITH COUNT INTO total RETURN total{chain}) RETURN r"
         )),
-        vec![json!([201.0])]
+        vec![json!([201])]
     );
     assert_eq!(
         run(format!(
             "LET r = (FOR d IN docs COLLECT k = d.n{chain} INTO g = d.n{chain} \
              RETURN LENGTH(g){chain}) RETURN r"
         )),
-        vec![json!([201.0])]
+        vec![json!([201])]
     );
     // A traversal inside a subquery parses; its edge collection follows the
     // start expression with no keyword between them.
@@ -130,7 +130,7 @@ fn one_clause_of_a_subquery_is_bounded_exactly_as_before() {
             "LET a = (RETURN 1{}) RETURN a",
             " + 1".repeat(at_limit)
         )),
-        vec![json!([at_limit as f64 + 1.0])]
+        vec![json!([at_limit + 1])]
     );
     let error = refused(format!(
         "LET a = (RETURN 1{}) RETURN a",
@@ -219,7 +219,7 @@ fn a_subquery_does_not_end_the_chain_around_it() {
             "RETURN 1{}",
             " + LENGTH((FOR d IN docs FILTER d.n == 1 RETURN 1))".repeat(100)
         )),
-        vec![json!(101.0)]
+        vec![json!(101)]
     );
 }
 

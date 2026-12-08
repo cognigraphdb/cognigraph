@@ -9,7 +9,7 @@ export function useCollectionSearch(
   query: string,
   connection: ConnectionStatus,
 ) {
-  // Periodic health probes briefly report "checking". They do not invalidate
+  // A manual health refresh briefly reports "checking". They do not invalidate
   // authenticated data or restart the current search.
   const connected = connection !== "offline";
   const [revision, setRevision] = useState(0);

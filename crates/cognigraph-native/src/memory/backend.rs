@@ -7,8 +7,9 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -140,6 +141,17 @@ impl GraphBackend for NativeBackend {
         self.get_edges_impl(collection_name, vertex_id, direction)
     }
 
+    async fn get_edges_page(
+        &self,
+        collection_name: &str,
+        vertex_id: &str,
+        direction: Direction,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<EdgePage> {
+        self.get_edges_page_impl(collection_name, vertex_id, direction, after_key, limit)
+    }
+
     /// Atomic batch: everything validated and prepared under the write
     /// lock, persisted in ONE redb transaction, and only then applied to
     /// memory/cache/sidecar — all-or-nothing by construction.
@@ -184,6 +196,17 @@ impl GraphBackend for NativeBackend {
 
     async fn export_snapshot(&self) -> Result<Value> {
         self.export_json().await
+    }
+
+    async fn export_snapshot_chunks(&self) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.export_chunks(None)
+    }
+
+    async fn export_snapshot_chunks_where(
+        &self,
+        filter: cognigraph_core::snapshot::DocumentFilter,
+    ) -> Result<cognigraph_core::snapshot::SnapshotChunks> {
+        self.export_chunks(Some(filter))
     }
 
     async fn import_snapshot(&self, data: &Value) -> Result<()> {
@@ -235,10 +258,13 @@ impl GraphBackend for NativeBackend {
         if state.collection_types.contains_key(name) {
             return Ok(());
         }
-        self.persist(&[StoreOp::PutCollection {
-            name,
-            collection_type,
-        }])?;
+        self.persist(
+            &mut state,
+            &[StoreOp::PutCollection {
+                name,
+                collection_type,
+            }],
+        )?;
         if self.paged() {
             state
                 .collection_types
@@ -263,18 +289,42 @@ impl GraphBackend for NativeBackend {
         self.drop_index_impl(collection, name)
     }
 
+    async fn equality_index(
+        &self,
+        collection: &str,
+        path: &[String],
+        value: Option<&Value>,
+    ) -> Result<Option<String>> {
+        let state = self.read_state()?;
+        Ok(super::indexes::equality_index(
+            &state, collection, path, value,
+        ))
+    }
+
+    async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
+        let state = self.read_state()?;
+        Ok(super::indexes::answers_equality(&state, collection, name))
+    }
+
     async fn drop_collection(&self, name: &str) -> Result<()> {
         let mut state = self.write_state()?;
-        self.persist(&[StoreOp::DropCollection { name }])?;
+        // Nothing to drop commits nothing, so derivatives stay current.
+        if !state.collection_types.contains_key(name)
+            && !state.collections.contains_key(name)
+            && !state.keys.contains_key(name)
+            && !state.indexes.contains_key(name)
+        {
+            return Ok(());
+        }
+        self.persist(&mut state, &[StoreOp::DropCollection { name }])?;
         self.triples_invalidate(name);
         state.collections.remove(name);
+        state.forget_vectors(name);
         state.keys.remove(name);
         state.collection_types.remove(name);
         self.indexes_forget_collection(&mut state, name);
         self.cache_remove_collection(name);
-        if let Ok(mut sidecars) = self.sidecars.write() {
-            sidecars.remove(name);
-        }
+        self.forget_derivatives(name);
         Ok(())
     }
 }
