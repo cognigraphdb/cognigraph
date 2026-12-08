@@ -603,7 +603,13 @@ impl NativeBackend {
                     collection,
                     key,
                     doc,
-                } => crate::storage::check_document_depth(collection, key, doc)?,
+                } => {
+                    debug_assert!(
+                        doc.get(vectors::MARKER).is_none(),
+                        "the read-only vector marker reached storage: {collection}/{key}"
+                    );
+                    crate::storage::check_document_depth(collection, key, doc)?
+                }
                 StoreOp::PutCollection { name, .. }
                     if !session
                         .state

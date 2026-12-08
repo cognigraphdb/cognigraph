@@ -3,7 +3,8 @@
 //! Unlike the ordinary write path, documents are stored exactly as given: no
 //! `created_at`/`updated_at` stamps and no edge `relation_type`/`confidence`
 //! defaults, because an importer must preserve the source's JSON values. Only
-//! `_id` is derived from the collection and `_key`. Every document is checked
+//! `_id` is derived from the collection and `_key`, and a read-only `_vector`
+//! marker is dropped. Every document is checked
 //! under the single write lock (shape, existing and repeated keys, unique
 //! constraints against the store and earlier documents in the call) before
 //! one store transaction persists them all; a refusal changes nothing.
@@ -49,6 +50,8 @@ fn prepare(
         }
     }
     object.insert("_id".into(), json!(id));
+    // The one field not stored as given: the vector marker is read-only.
+    super::vectors::drop_marker(&mut doc);
     Ok((key, doc))
 }
 

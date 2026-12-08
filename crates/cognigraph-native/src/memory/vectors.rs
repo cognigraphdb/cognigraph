@@ -6,6 +6,12 @@
 //! back only where the whole stored document is needed (a partial update,
 //! index bookkeeping, an in-memory snapshot).
 //!
+//! A read cannot show the vector, so it says that one is there: a document
+//! whose `embedding` is a non-empty array of numbers is held, and read, with
+//! a read-only `_vector: {"dimension": n}`. The marker is derived here, where
+//! every mode splits the vector off, and is never stored: write paths drop a
+//! written marker and [`NativeState::whole_document`] takes it off again.
+//!
 //! The packing is exact: a component written as a JSON integer is put back
 //! as one, and an `embedding` that is not an array of numbers each exactly
 //! representable as an `f64` is held as written.
@@ -13,11 +19,14 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use serde_json::{Number, Value};
+use serde_json::{Number, Value, json};
 
 use super::NativeState;
 
 pub(super) const EMBEDDING: &str = "embedding";
+
+/// The read-only field that tells a read a stored vector is there.
+pub(super) const MARKER: &str = "_vector";
 
 /// Integers above this magnitude are not all representable as `f64`.
 const EXACT_INTEGER: u64 = 1 << 53;
@@ -117,13 +126,52 @@ impl StoredVector {
     }
 }
 
-/// `doc` without its `embedding`, and the `embedding` it had.
+/// `doc` as reads see it, and the `embedding` it had: the vector is taken
+/// out and, when it is one a search can score, marked in its place.
 pub(super) fn split(mut doc: Value) -> (Value, Option<Value>) {
     let vector = match &mut doc {
-        Value::Object(object) => object.remove(EMBEDDING),
+        Value::Object(object) => {
+            object.remove(MARKER);
+            let vector = object.remove(EMBEDDING);
+            if let Some(marker) = vector.as_ref().and_then(marker) {
+                object.insert(MARKER.to_string(), marker);
+            }
+            vector
+        }
         _ => None,
     };
     (doc, vector)
+}
+
+/// The marker for an `embedding`: its dimension, when it is a non-empty
+/// array of numbers.
+fn marker(vector: &Value) -> Option<Value> {
+    let components = vector.as_array()?;
+    (!components.is_empty() && components.iter().all(Value::is_number))
+        .then(|| json!({ "dimension": components.len() }))
+}
+
+/// A replace that sends back the marker a read gave it, and no `embedding`,
+/// keeps the stored vector: it is a read-modify-write of the document, and
+/// the read could not carry the vector. Without the marker, a replace that
+/// names no `embedding` removes the vector, as it always did.
+pub(super) fn keep_read_vector(doc: &mut Value, previous: Option<&Value>) {
+    let Value::Object(object) = doc else {
+        return;
+    };
+    if object.contains_key(EMBEDDING) || !object.contains_key(MARKER) {
+        return;
+    }
+    if let Some(vector) = previous.and_then(|previous| previous.get(EMBEDDING)) {
+        object.insert(EMBEDDING.to_string(), vector.clone());
+    }
+}
+
+/// Drop a marker a caller wrote: it is derived on reads, never stored.
+pub(super) fn drop_marker(doc: &mut Value) {
+    if let Value::Object(object) = doc {
+        object.remove(MARKER);
+    }
 }
 
 impl NativeState {
@@ -170,6 +218,7 @@ impl NativeState {
     /// stored.
     pub(super) fn whole_document(&self, collection: &str, key: &str) -> Option<Value> {
         let mut doc = self.collections.get(collection)?.get(key)?.clone();
+        drop_marker(&mut doc);
         if let Some(vector) = self.vector(collection, key)
             && let Value::Object(object) = &mut doc
         {

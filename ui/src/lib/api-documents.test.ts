@@ -29,6 +29,26 @@ describe("embedding state normalization", () => {
     expect(doc.dimensions).toBe(3);
   });
 
+  test("the server's vector marker reads as ready with its dimension", () => {
+    // Reads leave the stored vector out and say it is there instead.
+    const doc = normalizeDocument(
+      { _key: "a", title: "A", _vector: { dimension: 384 }, note: "kept" },
+      "docs",
+    );
+    expect(doc.embedding).toBe("ready");
+    expect(doc.dimensions).toBe(384);
+    expect(doc.content).toEqual({ note: "kept" });
+  });
+
+  test("no vector and no marker reads as missing", () => {
+    expect(normalizeDocument({ _key: "a", title: "A" }, "docs").embedding).toBe("missing");
+    for (const marker of [null, 3, "384", {}, { dimension: 0 }, { dimension: "384" }]) {
+      const doc = normalizeDocument({ _key: "a", _vector: marker }, "docs");
+      expect(doc.embedding).toBe("missing");
+      expect(doc.dimensions).toBeUndefined();
+    }
+  });
+
   test("an explicit processing status wins over the vector", () => {
     const doc = normalizeDocument(
       { _key: "a", embedding_status: "processing", embedding: [0.1] },

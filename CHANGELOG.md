@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.0 - 2026-12-08
+
+- Reads now say when a document has a stored vector: a read-only
+  `_vector: {"dimension": n}` field, in every storage mode. The console uses
+  it to show embedding state again. Writing back a document as it was read
+  (for example a `PUT` or a CGQL `REPLACE` of the read) keeps its vector.
+  `_vector` is reserved and never stored.
+
 ## v2.8.2 - 2026-12-08
 
 - Test suite only: the CLI request-timeout tests now fail after a fixed bound

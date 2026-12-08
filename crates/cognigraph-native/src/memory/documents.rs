@@ -16,7 +16,7 @@ use super::helpers::{
     check_collection_type, check_shape, collection, collection_mut, document_key, merge_json,
     stamp_document,
 };
-use super::{NativeBackend, VectorMode, indexes};
+use super::{NativeBackend, VectorMode, indexes, vectors};
 
 impl NativeBackend {
     pub(super) fn create_document_impl(&self, collection: &str, doc: Value) -> Result<DocumentId> {
@@ -228,6 +228,8 @@ impl NativeBackend {
                 .as_ref()
                 .map(|old| indexes::entries_of(&state, collection_name, old))
                 .unwrap_or_default();
+            let mut doc = doc;
+            vectors::keep_read_vector(&mut doc, previous.as_ref());
             check_shape(collection_type_of(&state, collection_name), &doc)?;
             let doc = stamp_document(collection_name, key, doc);
             let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;
@@ -262,6 +264,8 @@ impl NativeBackend {
             .as_ref()
             .map(|old| indexes::entries_of(&state, collection_name, old))
             .unwrap_or_default();
+        let mut doc = doc;
+        vectors::keep_read_vector(&mut doc, previous.as_ref());
         check_shape(collection_type_of(&state, collection_name), &doc)?;
         let doc = stamp_document(collection_name, key, doc);
         let added = indexes::check(&state, &Default::default(), collection_name, key, &doc)?;

@@ -109,6 +109,15 @@ Notes:
   a 64-bit float (a string, an object, an integer beyond 2^53) is held as
   written. The quantized index and the exact re-rank read the packed values,
   so scores are those of the stored JSON numbers.
+- In place of the vector, a read carries a read-only `_vector:
+  {"dimension": n}` when the stored `embedding` is a non-empty array of
+  numbers. The marker is derived where every mode splits the vector off the
+  document (the resident tree, the paged document cache, a paged read), so a
+  read pays nothing for it; it is never stored. Every write path drops a
+  written `_vector` (stamping, bulk insert, snapshot import), and the whole
+  document a partial update or an export starts from has none. A replace whose
+  body carries `_vector` and no `embedding` takes the stored vector over,
+  so a read-modify-write keeps it.
 - Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
   describe, so the constraint is exact after reopen in every mode without

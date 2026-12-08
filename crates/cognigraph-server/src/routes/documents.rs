@@ -874,3 +874,7 @@ mod embed_tests;
 #[cfg(test)]
 #[path = "documents_list_tests.rs"]
 mod list_tests;
+
+#[cfg(test)]
+#[path = "documents_vector_marker_tests.rs"]
+mod vector_marker_tests;

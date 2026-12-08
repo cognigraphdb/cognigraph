@@ -11,7 +11,7 @@ use crate::storage::StoreOp;
 use super::helpers::{
     check_shape, collection_mut, document_key, merge_json, stamp_document, stamp_edge,
 };
-use super::{NativeBackend, NativeState, VectorMode, indexes};
+use super::{NativeBackend, NativeState, VectorMode, indexes, vectors};
 
 impl NativeBackend {
     /// Atomic batch: everything validated and prepared under the write
@@ -162,10 +162,14 @@ impl NativeBackend {
                             key: key.clone(),
                         });
                     }
-                    let removed = base_doc(&state, &planned, &latest, collection, key)?
-                        .map(|old| indexes::entries_of(&state, collection, &old))
+                    let previous = base_doc(&state, &planned, &latest, collection, key)?;
+                    let removed = previous
+                        .as_ref()
+                        .map(|old| indexes::entries_of(&state, collection, old))
                         .unwrap_or_default();
-                    let doc = stamp(collection, key, collection_type, doc.clone())?;
+                    let mut doc = doc.clone();
+                    vectors::keep_read_vector(&mut doc, previous.as_ref());
+                    let doc = stamp(collection, key, collection_type, doc)?;
                     let added = indexes::check(&state, &shadow, collection, key, &doc)?;
                     indexes::shadow_write(&mut shadow, collection, key, &removed, &added);
                     deltas.push((removed, added));

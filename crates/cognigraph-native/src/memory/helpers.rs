@@ -112,6 +112,7 @@ pub(super) fn edge_key(edge: &Value) -> String {
 /// strings can be opaque references, hashes, or signed/custodied payloads.
 pub(super) fn stamp_document(collection: &str, key: &str, mut doc: Value) -> Value {
     let now = cognigraph_core::timestamp::now_rfc3339();
+    super::vectors::drop_marker(&mut doc);
     if let Value::Object(obj) = &mut doc {
         obj.insert("_key".into(), json!(key));
         obj.insert("_id".into(), json!(format!("{collection}/{key}")));
@@ -122,6 +123,7 @@ pub(super) fn stamp_document(collection: &str, key: &str, mut doc: Value) -> Val
 }
 
 pub(super) fn stamp_edge(collection: &str, key: &str, mut edge: Value) -> Value {
+    super::vectors::drop_marker(&mut edge);
     if let Value::Object(obj) = &mut edge {
         obj.insert("_key".into(), json!(key));
         obj.insert("_id".into(), json!(format!("{collection}/{key}")));

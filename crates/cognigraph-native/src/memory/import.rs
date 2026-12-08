@@ -289,7 +289,10 @@ fn plan_collection<'a>(
     let mut documents = Vec::new();
     if let Some(docs) = entry.get("documents").and_then(Value::as_object) {
         for (key, given) in docs {
-            let doc = cognigraph_core::snapshot::identified_document(name, key, given)?;
+            let mut doc = cognigraph_core::snapshot::identified_document(name, key, given)?;
+            if doc.get(super::vectors::MARKER).is_some() {
+                super::vectors::drop_marker(doc.to_mut());
+            }
             if let Some(problem) = super::helpers::shape_problem(collection_type, &doc) {
                 return Err(CogniGraphError::ValidationError(format!(
                     "snapshot document `{key}` in `{name}`: {problem}"

@@ -75,7 +75,7 @@ impl NativeBackend {
                 .or_default()
                 .insert(key.clone());
             indexes::apply(&mut state, collection_name, &key, &indexes::NONE, &added);
-            self.cache_put(collection_name, &key, &edge);
+            self.cache_put(collection_name, &key, &self.without_vector(edge));
             self.triples_invalidate(collection_name);
             return Ok(DocumentId::new(collection_name, key));
         }
@@ -163,9 +163,10 @@ impl NativeBackend {
                 .or_default()
                 .insert(key.clone());
             indexes::apply(&mut state, collection_name, &key, &removed, &added);
-            self.cache_put(collection_name, &key, &edge);
+            let stored = self.without_vector(edge);
+            self.cache_put(collection_name, &key, &stored);
             self.triple_record(collection_name, from, to, relation_type, &key);
-            return Ok(edge);
+            return Ok(stored);
         }
         if let Value::Object(obj) = &mut data {
             obj.insert("_from".into(), json!(from));

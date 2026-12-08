@@ -73,11 +73,19 @@ fn the_tree_holds_no_vector_and_the_whole_document_puts_it_back() {
     let mut state = NativeState::default();
     let doc = json!({"_key": "a", "text": "t", "embedding": [1, 0.5]});
     let held = state.put_resident("c", "a", doc.clone(), true).clone();
-    assert_eq!(held, json!({"_key": "a", "text": "t"}));
+    assert_eq!(
+        held,
+        json!({"_key": "a", "text": "t", "_vector": {"dimension": 2}})
+    );
     assert_eq!(state.whole_document("c", "a").unwrap(), doc);
 
-    // Not kept: the tree drops it and no vector is left behind.
+    // Not kept: the tree drops it and no vector is left behind; the marker
+    // stays on reads and never reaches the whole document.
     state.put_resident("c", "a", doc.clone(), false);
+    assert_eq!(
+        state.collections["c"]["a"]["_vector"],
+        json!({"dimension": 2})
+    );
     assert!(state.vector("c", "a").is_none());
     assert_eq!(
         state.whole_document("c", "a").unwrap(),
