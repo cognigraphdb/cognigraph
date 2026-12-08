@@ -74,8 +74,7 @@ impl Default for EdgeSelectOpts {
 /// Return a compact, deterministic edge set for a retrieval trace:
 /// rank by (relation score, seed adjacency, evidence presence, then
 /// lexicographic), dedupe, and cap low-signal relations globally and
-/// per entity. Faithful to `select_graph_edges` in the research repo,
-/// with `boosts` as the `relation_rank_hint` parameterization.
+/// per entity. `boosts` carries the `relation_rank_hint` parameterization.
 pub fn select_graph_edges(
     edges: &[GraphEdge],
     seeds: &HashSet<String>,

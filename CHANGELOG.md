@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.268 - 2026-12-08
+
+- Source comments in the construction and core crates describe the design on
+  its own terms, and the directed-construction tests use a synthetic party
+  name.
+
 ## v2.7.267 - 2026-12-08
 
 - `LICENSING.md` lists only capabilities the Community binaries ship: index

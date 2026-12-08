@@ -1,5 +1,4 @@
-//! Parity with the research repo's evaluation results (the M14 acceptance
-//! test): SOTU recall with accepted neurons, case:alpha and study:px-101 on
+//! Construction acceptance results (the M14 acceptance test): SOTU recall with accepted neurons, case:alpha and study:px-101 on
 //! the base ontology alone, and Case Bravo's negative probe — full recall
 //! with zero forbidden facts constructed.
 

@@ -1,5 +1,5 @@
-//! Configuration types — JSON-compatible with the research repo's YAML
-//! (converted fixtures live under fixtures/semantic-neurons/).
+//! Configuration types: space types, neurons and evaluation specs as JSON
+//! (fixtures live under fixtures/semantic-neurons/).
 
 use std::collections::BTreeMap;
 
@@ -171,7 +171,7 @@ pub struct Fact {
 }
 
 impl Fact {
-    /// Parse the research repo's `"A --REL--> B"` notation.
+    /// Parse the `"A --REL--> B"` fact notation of evaluation specs.
     pub fn parse(raw: &str) -> Option<Self> {
         let (source, rest) = raw.split_once("--")?;
         let (relation, target) = rest.split_once("-->")?;

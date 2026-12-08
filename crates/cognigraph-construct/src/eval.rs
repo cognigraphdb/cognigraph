@@ -2,9 +2,8 @@
 //! constructed, with evidence) and restraint (forbidden facts were NOT).
 //!
 //! This scores construction coverage — facts present in the graph — which
-//! is deliberately narrower than the research repo's retrieval-path metric
-//! (their fixed-query-seeder asterisk applies there; here the asterisk is
-//! "construction only").
+//! is deliberately narrower than a retrieval-path metric, which would also
+//! depend on how queries are seeded; here the measure is construction only.
 
 use std::collections::HashSet;
 
