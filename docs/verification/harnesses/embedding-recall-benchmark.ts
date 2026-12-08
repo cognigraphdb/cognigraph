@@ -86,9 +86,15 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   "openai-small": ["openai", "text-embedding-3-small"],
   "openai-large": ["openai", "text-embedding-3-large"],
   "gemini-2": ["gemini", "gemini-embedding-2"],
+  "gemini-2-hints": ["gemini", "gemini-embedding-2"],
   "qwen3-8b": ["ollama", "qwen3-embedding:8b"],
   "bge-m3": ["ollama", "bge-m3"],
 };
+// Server settings an embedder adds to its provider and model.
+export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
+  "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+};
+const HINTS_LOG = "Embedding input hints on";
 const PROVIDER_LOG: Record<string, string> = {
   openai: "Embedding provider: OpenAI",
   gemini: "Embedding provider: Gemini",
@@ -1026,6 +1032,8 @@ async function cmdRun(args: Args): Promise<void> {
     COGNIGRAPH_EMBEDDING_MODEL: model,
   };
   if (provider === "ollama") config.OLLAMA_BASE_URL = args.ollamaUrl as string;
+  const settings = EMBEDDER_SETTINGS[args.embedder as string] ?? {};
+  Object.assign(config, settings);
   const started = isoUtc();
   // The server's Ollama client gives each request 120 s; large local models
   // need smaller provider batches to finish in time.
@@ -1038,6 +1046,12 @@ async function cmdRun(args: Args): Promise<void> {
       const found = logLines().filter((line) => line.toLowerCase().includes("provider"));
       if (!found.some((line) => line.includes(PROVIDER_LOG[provider] as string))) {
         throw new Error(`embedding provider is not ${provider}: ${JSON.stringify(found)}`);
+      }
+      const hinted = logLines().some((line) => line.includes(HINTS_LOG));
+      if (hinted !== (settings.COGNIGRAPH_EMBEDDING_INPUT_HINTS === "true")) {
+        throw new Error(
+          `input hints are ${hinted ? "on" : "off"}, not as ${args.embedder} sets them`,
+        );
       }
       return [
         await runEmbedder(
@@ -1062,6 +1076,7 @@ async function cmdRun(args: Args): Promise<void> {
     started_at: started,
     finished_at: isoUtc(),
     provider_lines: lines,
+    ...(Object.keys(settings).length ? { settings } : {}),
     labels: docs.length,
     queries: queries.length,
     provider_batch: providerBatch,

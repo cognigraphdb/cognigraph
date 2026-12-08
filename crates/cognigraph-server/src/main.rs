@@ -310,6 +310,11 @@ async fn serve() {
 
     // Configure embedding provider
     let embedding_timeout = std::time::Duration::from_secs(config.embedding_timeout_secs);
+    if config.embedding_input_hints {
+        tracing::info!(
+            "Embedding input hints on: queries and documents are marked for models trained to tell them apart"
+        );
+    }
     match config.embedding_provider {
         config::EmbeddingProvider::OpenAi => {
             let api_key = config
@@ -321,7 +326,8 @@ async fn serve() {
                 config.embedding_model,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
-            .expect("Failed to create OpenAI embedding provider");
+            .expect("Failed to create OpenAI embedding provider")
+            .with_input_hints(config.embedding_input_hints);
             tracing::info!("Embedding provider: OpenAI");
             state = state.with_embedder(provider);
         }
@@ -331,7 +337,8 @@ async fn serve() {
                 config.embedding_model,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
-            .expect("Failed to create Ollama embedding provider");
+            .expect("Failed to create Ollama embedding provider")
+            .with_input_hints(config.embedding_input_hints);
             tracing::info!("Embedding provider: Ollama");
             state = state.with_embedder(provider);
         }
@@ -346,7 +353,8 @@ async fn serve() {
                 None,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
-            .expect("Failed to create Gemini embedding provider");
+            .expect("Failed to create Gemini embedding provider")
+            .with_input_hints(config.embedding_input_hints);
             tracing::info!("Embedding provider: Gemini");
             state = state.with_embedder(provider);
         }

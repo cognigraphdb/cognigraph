@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::EmbeddingProvider;
+use crate::{EmbeddingProvider, InputKind};
 
 /// Ollama embeddings provider for local model inference.
 pub struct OllamaProvider {
@@ -13,6 +13,7 @@ pub struct OllamaProvider {
     retry: crate::RetryPolicy,
     timeout: std::time::Duration,
     dimension: crate::vectors::Dimension,
+    input_hints: bool,
 }
 
 impl OllamaProvider {
@@ -29,6 +30,7 @@ impl OllamaProvider {
             retry: crate::RetryPolicy::default(),
             timeout,
             dimension: crate::vectors::Dimension::new(None),
+            input_hints: false,
         })
     }
 
@@ -43,6 +45,13 @@ impl OllamaProvider {
     /// How long one request may take.
     pub fn request_timeout(&self) -> std::time::Duration {
         self.timeout
+    }
+
+    /// Mark queries and documents the way this model expects (see
+    /// [`EmbeddingProvider::embed_as`]); off by default.
+    pub fn with_input_hints(mut self, on: bool) -> Self {
+        self.input_hints = on;
+        self
     }
 
     /// Replace the retry policy (the default retries twice).
@@ -76,6 +85,16 @@ impl EmbeddingProvider for OllamaProvider {
 
     fn dimension(&self) -> Option<usize> {
         self.dimension.get()
+    }
+
+    async fn embed_as(&self, texts: &[&str], kind: InputKind) -> Result<Vec<Vec<f64>>> {
+        if self.input_hints && kind == InputKind::Query && crate::input_hints::is_qwen3(&self.model)
+        {
+            let texts = crate::input_hints::prefixed(crate::input_hints::QWEN3_QUERY, texts);
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            return self.embed(&texts).await;
+        }
+        self.embed(texts).await
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f64>>> {

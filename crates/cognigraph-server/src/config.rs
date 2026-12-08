@@ -44,6 +44,9 @@ pub struct Config {
     pub ollama_base_url: Option<String>,
     /// How long one embedding request may take, in seconds (1 to 3600).
     pub embedding_timeout_secs: u64,
+    /// Whether the embedding provider marks queries and documents the way its
+    /// model expects (`COGNIGRAPH_EMBEDDING_INPUT_HINTS`, off by default).
+    pub embedding_input_hints: bool,
     /// Failed sign-ins of one account from one address before the next is
     /// refused for a while; 0 switches the throttle off.
     pub login_failure_limit: usize,
@@ -242,6 +245,7 @@ impl Config {
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
             embedding_timeout_secs: embedding_timeout_secs(&mut s),
+            embedding_input_hints: s.flag("COGNIGRAPH_EMBEDDING_INPUT_HINTS", false),
             login_failure_limit: s.whole(
                 "COGNIGRAPH_LOGIN_FAILURE_LIMIT",
                 crate::login_throttle::PER_ACCOUNT_AND_SOURCE,
@@ -621,6 +625,10 @@ mod validation_tests;
 #[cfg(test)]
 #[path = "config_embedding_timeout_tests.rs"]
 mod embedding_timeout_tests;
+
+#[cfg(test)]
+#[path = "config_input_hints_tests.rs"]
+mod input_hints_tests;
 
 #[cfg(test)]
 #[path = "config_login_failure_limit_tests.rs"]

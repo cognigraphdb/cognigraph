@@ -372,7 +372,7 @@ impl JobManager {
                                 pairs.iter().map(|pair| pair.question.as_str()).collect();
                             let context = format!("embedding side-views for `{parent}`");
                             let embeddings = embedder
-                                .embed(&questions)
+                                .embed_as(&questions, cognigraph_embeddings::InputKind::Document)
                                 .await
                                 .map_err(|error| embedding_failure(&context, &error))?;
                             if embeddings.len() != pairs.len() {

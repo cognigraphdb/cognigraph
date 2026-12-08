@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.7 - 2026-12-08
+
+- `COGNIGRAPH_EMBEDDING_INPUT_HINTS=true` marks search queries and stored
+  texts the way embedding models trained for asymmetric retrieval expect
+  (Gemini and Qwen3 embeddings). Off by default; turning it on means
+  re-embedding what the provider stored.
+
 ## v2.9.6 - 2026-12-08
 
 - Hybrid search takes `parent_hits` (`sum`, `best` or `collapsed`): how a
