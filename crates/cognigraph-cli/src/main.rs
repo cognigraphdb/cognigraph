@@ -39,6 +39,9 @@ fn main() {
         print!("{USAGE}");
         return;
     }
+    if invocation.token.is_some() {
+        eprintln!("{}", client::TOKEN_FLAG_WARNING);
+    }
     // Offline: no server, URL or token.
     if let Command::ImportArangodump(options) = &invocation.command {
         std::process::exit(arangodump::run_cli(options));
@@ -54,11 +57,18 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let token = invocation.token.or_else(|| {
-        std::env::var("COGNIGRAPH_TOKEN")
-            .ok()
-            .filter(|v| !v.is_empty())
-    });
+    let token = match client::resolve_token(
+        invocation.token,
+        invocation.token_file.as_deref(),
+        std::env::var("COGNIGRAPH_TOKEN").ok(),
+        &mut std::io::stdin(),
+    ) {
+        Ok(token) => token,
+        Err(message) => {
+            eprintln!("error: {message}");
+            std::process::exit(2);
+        }
+    };
     let timeout_env = std::env::var(client::TIMEOUT_ENV).ok();
     let timeout = match client::request_timeout(invocation.timeout_secs, timeout_env.as_deref()) {
         Ok(timeout) => timeout,

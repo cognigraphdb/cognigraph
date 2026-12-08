@@ -28,7 +28,7 @@ First query{{ if .Values.auth.enabled }} (replace TOKEN with the login response 
 
 Backups: the redb file on the data PVC is the single source of truth. Take a hot
 snapshot with the bundled CLI and an admin token, for example
-  kubectl exec -n {{ .Release.Namespace }} {{ include "cognigraph.fullname" . }}-0 -- cognigraph --token TOKEN export > snapshot.json
+  kubectl exec -n {{ .Release.Namespace }} {{ include "cognigraph.fullname" . }}-0 -i -- cognigraph --token-file - export < token.txt > snapshot.json
 or snapshot the volume. Restore: docs/operations/recovery.md.
 
 {{- if .Values.enterprise.multiTenant }}

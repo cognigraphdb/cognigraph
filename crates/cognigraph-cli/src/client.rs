@@ -239,23 +239,125 @@ fn excerpt(text: &str) -> String {
 
 /// Password source for `login` / `user create`: COGNIGRAPH_PASSWORD, or a
 /// single line from stdin (pipeable; the prompt goes to stderr so stdout
-/// stays clean for scripting).
+/// stays clean for scripting). Typed at a terminal, it is not shown.
 pub fn read_password() -> Result<String, String> {
+    use std::os::fd::AsFd as _;
     if let Ok(password) = std::env::var("COGNIGRAPH_PASSWORD")
         && !password.is_empty()
     {
         return Ok(password);
     }
     eprint!("password: ");
+    let stdin = std::io::stdin();
+    let fd = stdin.as_fd();
+    let tty = rustix::termios::isatty(fd).then_some(fd);
+    read_secret_line(tty, &mut stdin.lock())
+}
+
+/// One line from `input`, without its line ending. With `tty`, the terminal
+/// does not echo what is typed until the line is read, and its settings are
+/// put back afterwards, also when the read fails.
+pub(crate) fn read_secret_line(
+    tty: Option<std::os::fd::BorrowedFd<'_>>,
+    input: &mut impl std::io::BufRead,
+) -> Result<String, String> {
+    let quiet = tty.map(EchoOff::new).transpose()?;
     let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("failed to read password: {e}"))?;
+    let read = input.read_line(&mut line);
+    drop(quiet);
+    read.map_err(|e| format!("failed to read password: {e}"))?;
     let password = line.trim_end_matches(['\r', '\n']).to_string();
     if password.is_empty() {
         return Err("empty password (set COGNIGRAPH_PASSWORD or pipe one line)".into());
     }
     Ok(password)
+}
+
+/// Turns terminal echo off for as long as it lives. The newline is still
+/// echoed, so the next output starts on its own line.
+struct EchoOff<'a> {
+    fd: std::os::fd::BorrowedFd<'a>,
+    saved: rustix::termios::Termios,
+}
+
+impl<'a> EchoOff<'a> {
+    fn new(fd: std::os::fd::BorrowedFd<'a>) -> Result<Self, String> {
+        use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+        let saved = tcgetattr(fd).map_err(|e| format!("read the terminal settings: {e}"))?;
+        let mut quiet = saved.clone();
+        quiet.local_modes.remove(LocalModes::ECHO);
+        quiet.local_modes.insert(LocalModes::ECHONL);
+        tcsetattr(fd, OptionalActions::Now, &quiet)
+            .map_err(|e| format!("turn off terminal echo: {e}"))?;
+        Ok(Self { fd, saved })
+    }
+}
+
+impl Drop for EchoOff<'_> {
+    fn drop(&mut self) {
+        let _ =
+            rustix::termios::tcsetattr(self.fd, rustix::termios::OptionalActions::Now, &self.saved);
+    }
+}
+
+/// The most a token file may hold.
+pub const TOKEN_FILE_LIMIT: usize = 16 * 1024;
+
+/// Printed when the token is given with `--token`.
+pub const TOKEN_FLAG_WARNING: &str = "warning: --token shows the token in the process list and \
+     keeps it in shell history; prefer COGNIGRAPH_TOKEN or --token-file";
+
+/// The bearer token: `--token`, else the `--token-file` file (`-` reads
+/// `stdin`), else a non-empty COGNIGRAPH_TOKEN. A token file holds one line;
+/// a final line ending and trailing spaces are dropped. Errors name the source
+/// and never the token.
+pub fn resolve_token(
+    flag: Option<String>,
+    file: Option<&str>,
+    env: Option<String>,
+    stdin: &mut dyn std::io::Read,
+) -> Result<Option<String>, String> {
+    use std::io::Read as _;
+    if flag.is_some() {
+        return Ok(flag);
+    }
+    let Some(path) = file else {
+        return Ok(env.filter(|value| !value.is_empty()));
+    };
+    let source = if path == "-" {
+        "standard input".to_string()
+    } else {
+        format!("token file {path}")
+    };
+    let limit = TOKEN_FILE_LIMIT as u64 + 1;
+    let mut bytes = Vec::new();
+    let read = if path == "-" {
+        stdin.take(limit).read_to_end(&mut bytes)
+    } else {
+        std::fs::File::open(path).and_then(|file| file.take(limit).read_to_end(&mut bytes))
+    };
+    read.map_err(|e| format!("read the token from {source}: {e}"))?;
+    if bytes.len() > TOKEN_FILE_LIMIT {
+        return Err(format!(
+            "the token in {source} is longer than {TOKEN_FILE_LIMIT} bytes"
+        ));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| format!("the token in {source} is not UTF-8"))?;
+    let line = text
+        .strip_suffix('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .unwrap_or(&text)
+        .trim_end_matches([' ', '\t']);
+    if line.is_empty() {
+        return Err(format!("the token in {source} is empty"));
+    }
+    if line.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!(
+            "the token in {source} must be one line with no spaces or control characters"
+        ));
+    }
+    Ok(Some(line.to_string()))
 }
 
 #[cfg(test)]
@@ -309,3 +411,7 @@ mod timeout_tests;
 #[cfg(test)]
 #[path = "client_url_tests.rs"]
 mod url_tests;
+
+#[cfg(test)]
+#[path = "client_secret_tests.rs"]
+mod secret_tests;
