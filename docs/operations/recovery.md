@@ -149,8 +149,11 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
   store's file mode; its text indexes and vector sidecars rebuild when the
   server first opens it.
 
-The source store is opened read-only and is never written. A store that a
-running server holds open is refused, and while a command runs no server can
-open the store. Neither command replaces an existing file. Point
+No row of the source store is written. A store that was closed cleanly is
+opened read-only and its file is not written at all. A store whose server was
+killed while it held the file needs recovery first: the command recovers it
+in place, as the server itself would on its next start, says so, and then
+only reads it. A store that a running server holds open is refused, and while
+a command runs no server can open the store. Neither command replaces an existing file. Point
 `COGNIGRAPH_NATIVE_PATH` at the new store once `store check` reports it
 clean, and keep the old one until the server has started on the new one.

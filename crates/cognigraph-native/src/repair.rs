@@ -4,14 +4,19 @@
 //! a resident store does not open and a paged store fails every scan of the
 //! collection. These functions run without a server: they list the unreadable
 //! rows, hand out one row's stored text, and write a copy of the store without
-//! one unreadable row. The source store is never written.
+//! one unreadable row. No row of the source store is written. A clean store
+//! is opened read-only and its file is not written at all; a store a killed
+//! server left open is first recovered in place, as the server's own next
+//! open would recover it.
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
 use cognigraph_core::{CogniGraphError, Result};
-use redb::{DatabaseError, ReadOnlyDatabase, ReadableDatabase, ReadableTable};
+use redb::{
+    Database, DatabaseError, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable,
+};
 
 use crate::storage::{DOCUMENTS, RedbStore, SEP, StoreOp, composite_key, parse_stored, store_err};
 
@@ -25,15 +30,33 @@ pub struct UnreadableRow {
     pub error: String,
 }
 
-/// A store opened read-only for offline repair. While it is open no server
-/// can open the file, and it cannot be opened while a server holds it.
+/// A store opened for offline repair, only ever read through. While it is
+/// open no server can open the file, and it cannot be opened while a server
+/// holds it.
 pub struct OfflineStore {
-    db: ReadOnlyDatabase,
+    db: Handle,
+}
+
+enum Handle {
+    ReadOnly(ReadOnlyDatabase),
+    /// Opened for writing so that redb could recover it; still only read.
+    Recovered(Database),
+}
+
+impl Handle {
+    fn begin_read(&self) -> Result<ReadTransaction> {
+        match self {
+            Handle::ReadOnly(db) => db.begin_read(),
+            Handle::Recovered(db) => db.begin_read(),
+        }
+        .map_err(store_err)
+    }
 }
 
 impl OfflineStore {
     /// Open an existing store. A missing file is an error (nothing is
-    /// created), and so is a store another process holds open.
+    /// created), and so is a store another process holds open. A store that
+    /// needs recovery (its server was killed) is recovered in place first.
     pub fn open(path: &Path) -> Result<Self> {
         if !path.is_file() {
             return Err(CogniGraphError::ValidationError(format!(
@@ -41,19 +64,31 @@ impl OfflineStore {
                 path.display()
             )));
         }
-        match redb::Builder::new().open_read_only(path) {
-            Ok(db) => Ok(Self { db }),
-            Err(DatabaseError::DatabaseAlreadyOpen) => Err(store_err(format!(
+        let refused = |error: DatabaseError| match error {
+            DatabaseError::DatabaseAlreadyOpen => store_err(format!(
                 "{} is open in another process; stop the server that uses it first",
                 path.display()
-            ))),
-            Err(error) => Err(store_err(format!("{}: {error}", path.display()))),
-        }
+            )),
+            error => store_err(format!("{}: {error}", path.display())),
+        };
+        let db = match redb::Builder::new().open_read_only(path) {
+            Ok(db) => Handle::ReadOnly(db),
+            Err(DatabaseError::RepairAborted) => {
+                Handle::Recovered(Database::open(path).map_err(refused)?)
+            }
+            Err(error) => return Err(refused(error)),
+        };
+        Ok(Self { db })
+    }
+
+    /// Whether opening recovered the store in place.
+    pub fn recovered(&self) -> bool {
+        matches!(self.db, Handle::Recovered(_))
     }
 
     /// Every document row that cannot be parsed, in key order.
     pub fn unreadable_rows(&self) -> Result<Vec<UnreadableRow>> {
-        let txn = self.db.begin_read().map_err(store_err)?;
+        let txn = self.db.begin_read()?;
         let documents = match txn.open_table(DOCUMENTS) {
             Ok(table) => table,
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
@@ -77,7 +112,7 @@ impl OfflineStore {
 
     /// The stored text of one row, readable or not; `None` when absent.
     pub fn raw_row(&self, collection: &str, key: &str) -> Result<Option<String>> {
-        let txn = self.db.begin_read().map_err(store_err)?;
+        let txn = self.db.begin_read()?;
         let documents = match txn.open_table(DOCUMENTS) {
             Ok(table) => table,
             Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),

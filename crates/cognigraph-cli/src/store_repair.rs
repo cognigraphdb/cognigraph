@@ -1,7 +1,7 @@
 //! Offline `store` commands for a store that holds a document row the JSON
 //! parser cannot read: list such rows, write one row's stored text to a new
 //! file, or write a new store without one such row. No server is involved,
-//! the source store is not written, and a store another process holds open
+//! no row of the source store is written, and a store another process holds open
 //! is refused. New files never replace a file: the exported row is created
 //! owner-only, and the new store gets the source store's mode.
 
@@ -83,7 +83,15 @@ fn open(store: &Path) -> Result<OfflineStore, Stop> {
             store.display()
         )));
     }
-    OfflineStore::open(store).map_err(failed)
+    let opened = OfflineStore::open(store).map_err(failed)?;
+    if opened.recovered() {
+        eprintln!(
+            "note: {} was not closed cleanly (its server was killed); it was recovered in place, \
+             as the server would on its next start, and no row changed",
+            store.display()
+        );
+    }
+    Ok(opened)
 }
 
 fn check(store: &Path) -> Result<i32, Stop> {

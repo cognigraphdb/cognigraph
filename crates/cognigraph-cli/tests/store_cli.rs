@@ -241,3 +241,23 @@ fn a_store_another_process_holds_open_is_refused() {
     assert!(!output.exists());
     assert_eq!(leftovers(temp.path()), Vec::<String>::new());
 }
+
+#[test]
+fn a_store_left_by_a_killed_server_is_recovered_and_said_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = store(temp.path(), true);
+    let image = temp.path().join("crashed.redb");
+    let writer = Database::open(&path).unwrap();
+    std::fs::copy(&path, &image).unwrap();
+    drop(writer);
+    let check = cli(&["store", "check"], &[&image]);
+    assert_eq!(check.status.code(), Some(3), "{}", stderr(&check));
+    assert!(
+        stderr(&check).contains("recovered in place"),
+        "{}",
+        stderr(&check)
+    );
+    let again = cli(&["store", "check"], &[&image]);
+    assert_eq!(again.status.code(), Some(3), "{}", stderr(&again));
+    assert!(!stderr(&again).contains("recovered"), "{}", stderr(&again));
+}

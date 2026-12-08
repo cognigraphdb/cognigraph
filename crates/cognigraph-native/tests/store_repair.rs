@@ -259,3 +259,35 @@ async fn a_server_cannot_open_the_store_during_repair() {
     assert!(opened.is_err(), "a writer opened the store under repair");
     drop(store);
 }
+
+/// The bytes a store has on disk while a writer holds it open, as a server
+/// killed at that moment leaves them: the next open has to recover it.
+fn crash_image(path: &Path, image: &Path) {
+    let writer = Database::open(path).unwrap();
+    std::fs::copy(path, image).unwrap();
+    drop(writer);
+}
+
+#[tokio::test]
+async fn a_store_left_by_a_killed_server_is_recovered_then_repaired() {
+    let dir = TempDir::new();
+    let path = store_with_unreadable_row(&dir.0).await;
+    let image = dir.0.join("crashed.redb");
+    crash_image(&path, &image);
+    assert!(
+        redb::Builder::new().open_read_only(&image).is_err(),
+        "the image needs recovery"
+    );
+    let store = OfflineStore::open(&image).unwrap();
+    assert!(store.recovered());
+    assert_eq!(store.unreadable_rows().unwrap().len(), 1);
+    let target = empty_file(&dir.0.join("repaired.redb"));
+    store.write_without(&image, &target, "docs", "bad").unwrap();
+    drop(store);
+    let backend = open(&target, "paged-sidecar");
+    assert!(backend.get_document("docs", "ok").await.unwrap().is_some());
+    assert_eq!(backend.get_document("docs", "bad").await.unwrap(), None);
+    drop(backend);
+    let clean = OfflineStore::open(&path).unwrap();
+    assert!(!clean.recovered());
+}
