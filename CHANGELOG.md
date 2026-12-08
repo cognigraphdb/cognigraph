@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.2 - 2026-12-08
+
+- Verification only: the Native release checks expect the typed 422 answer
+  for a Lua query that exceeds its row budget.
+
 ## v2.9.1 - 2026-12-08
 
 - Security: `serde_json` 1.0.157 fixes a stack overflow when parsing deeply
