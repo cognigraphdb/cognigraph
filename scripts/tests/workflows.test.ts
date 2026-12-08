@@ -213,6 +213,33 @@ describe("CI workflow", async () => {
     expect(platforms.needs).toBeUndefined();
   });
 
+  test("a job installs Bun before it runs a Taskfile task that calls Bun", async () => {
+    type Task = { cmds?: (string | { task?: string })[] };
+    const tasks = (
+      Bun.YAML.parse(await Bun.file(resolve(root, "Taskfile.yml")).text()) as {
+        tasks: Record<string, Task>;
+      }
+    ).tasks;
+    const callsBun = (name: string, seen = new Set<string>()): boolean => {
+      if (seen.has(name)) return false;
+      seen.add(name);
+      return (tasks[name]?.cmds ?? []).some((cmd) =>
+        typeof cmd === "string"
+          ? /(^|[\s;&|(])bunx?\s/.test(cmd)
+          : cmd.task !== undefined && callsBun(cmd.task, seen),
+      );
+    };
+    for (const [name, j] of Object.entries(flow.jobs)) {
+      const bun = j.steps.findIndex((s) => s.uses?.startsWith("oven-sh/setup-bun@"));
+      j.steps.forEach((step, index) => {
+        const task = step.run?.match(/^task ([\w:-]+)/)?.[1];
+        if (!task || !callsBun(task)) return;
+        expect(bun, `${name}: ${step.run}`).toBeGreaterThan(-1);
+        expect(bun, `${name}: ${step.run}`).toBeLessThan(index);
+      });
+    }
+  });
+
   test("incoming work is checked read-only before and after qualification", () => {
     const gates = job(flow, "gates");
     const before = stepRunning(gates, "task incoming");
