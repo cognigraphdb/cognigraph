@@ -124,6 +124,7 @@ impl PromotionManager {
             idempotency_key_hash: key_hash,
             request_digest,
             policy_revision_digest: String::new(),
+            minimum_authority_generation: payload.minimum_authority_generation,
         };
         record.policy_revision_digest = record_digest(&record, "policy_revision_digest")?;
         self.validate_policy_record(&record, tenant, incarnation)

@@ -16,17 +16,17 @@ use cognigraph_governance::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use unicode_normalization::is_nfc;
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::artifact_attestations::{
     ARTIFACT_ATTESTATIONS_COLLECTION, ArtifactAttestationRecord,
     MAX_ARTIFACT_ATTESTATIONS_PER_TENANT, MAX_ARTIFACT_MANIFEST_BYTES_PER_TENANT,
 };
 use crate::promotions::{
-    DIGEST_ALGORITHM, Fingerprint, PolicyGovernanceBinding, PromotionActor, PromotionDecision,
-    PromotionEvidence, PromotionManager, PromotionPage, PromotionTarget, ResolvedPromotionPolicy,
-    canonical_digest, digest_bytes, record_digest, same_stored_record, scoped_key,
-    validate_idempotency_key, validate_reason,
+    AuthorityGeneration, DIGEST_ALGORITHM, Fingerprint, PolicyGovernanceBinding, PromotionActor,
+    PromotionDecision, PromotionEvidence, PromotionManager, PromotionPage, PromotionTarget,
+    ResolvedPromotionPolicy, canonical_digest, digest_bytes, record_digest, same_stored_record,
+    scoped_key, validate_idempotency_key, validate_reason,
 };
 use crate::semantic_repairs::{
     MAX_SEMANTIC_REPAIR_CANDIDATE_BYTES_PER_TENANT, MAX_SEMANTIC_REPAIR_REVIEWS_PER_TENANT,

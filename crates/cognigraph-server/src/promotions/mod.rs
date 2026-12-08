@@ -241,6 +241,7 @@ pub(crate) use storage::unparseable;
 mod target_history;
 
 mod generation_boundaries;
+pub use generation_boundaries::AuthorityGeneration;
 use generation_boundaries::*;
 
 mod head_validation;

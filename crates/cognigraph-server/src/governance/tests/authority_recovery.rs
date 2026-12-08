@@ -188,6 +188,7 @@ async fn recovery_keeps_policy_accepted_before_revocation_and_new_use_is_blocked
             author_registration_id: key.registration_id.clone(),
             author_principal_id: key.principal_id.clone(),
             signed_at_ms,
+            minimum_authority_generation: None,
         },
     );
     let accepted = state
@@ -264,6 +265,7 @@ async fn recovery_keeps_policy_accepted_before_revocation_and_new_use_is_blocked
             author_registration_id: key.registration_id,
             author_principal_id: key.principal_id,
             signed_at_ms,
+            minimum_authority_generation: None,
         },
     );
     assert!(matches!(

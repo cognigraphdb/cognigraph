@@ -56,7 +56,20 @@ pub(super) async fn approved_policy_binding(
     resolved_policy: ResolvedPromotionPolicy,
     label: &str,
 ) -> PolicyGovernanceBinding {
-    let policy_record = create_test_policy_revision(state, author, resolved_policy, label).await;
+    pinned_policy_binding(state, author, approver, resolved_policy, label, None).await
+}
+/// [`approved_policy_binding`] whose signed revision pins `minimum` as the
+/// oldest authority generation it accepts.
+pub(super) async fn pinned_policy_binding(
+    state: &AppState,
+    author: TestGovernancePrincipal,
+    approver: TestGovernancePrincipal,
+    resolved_policy: ResolvedPromotionPolicy,
+    label: &str,
+    minimum: Option<AuthorityGeneration>,
+) -> PolicyGovernanceBinding {
+    let policy_record =
+        create_pinned_policy_revision(state, author, resolved_policy, label, minimum).await;
     let approval = approve_test_policy_revision(state, approver, &policy_record, label).await;
     state
         .promotions
@@ -70,6 +83,16 @@ pub(super) async fn create_test_policy_revision(
     author: TestGovernancePrincipal,
     resolved_policy: ResolvedPromotionPolicy,
     label: &str,
+) -> PolicyRevisionRecord {
+    create_pinned_policy_revision(state, author, resolved_policy, label, None).await
+}
+/// [`create_test_policy_revision`] pinning `minimum`.
+pub(super) async fn create_pinned_policy_revision(
+    state: &AppState,
+    author: TestGovernancePrincipal,
+    resolved_policy: ResolvedPromotionPolicy,
+    label: &str,
+    minimum: Option<AuthorityGeneration>,
 ) -> PolicyRevisionRecord {
     let target = PromotionTarget {
         space_type: SPACE.into(),
@@ -88,6 +111,7 @@ pub(super) async fn create_test_policy_revision(
             author_registration_id: author.record.registration_id.clone(),
             author_principal_id: author.record.principal_id.clone(),
             signed_at_ms: now_millis(),
+            minimum_authority_generation: minimum,
         },
     );
     state

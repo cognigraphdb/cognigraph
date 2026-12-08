@@ -43,6 +43,11 @@ impl PromotionManager {
             return Err(error);
         }
         let total = decisions.len();
+        let rejected_evidence_ids = decisions
+            .iter()
+            .filter(|decision| decision.action == PromotionAction::Reject)
+            .map(|decision| decision.evidence_id.clone())
+            .collect::<BTreeSet<_>>();
         let mut actionable = decisions
             .into_iter()
             .filter(|decision| decision.resulting_selection.is_some())
@@ -139,6 +144,7 @@ impl PromotionManager {
             dry_run,
             decisions_scanned,
             non_actionable_scanned,
+            rejected_evidence_ids,
             head_changed: changed,
             head: expected,
         })

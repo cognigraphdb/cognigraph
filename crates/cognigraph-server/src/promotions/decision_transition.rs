@@ -81,6 +81,7 @@ impl PromotionManager {
         let reconciliation = self
             .reconcile_locked(tenant, incarnation, &evidence.target, false)
             .await?;
+        ensure_evidence_not_rejected(&reconciliation.rejected_evidence_ids, &evidence.id)?;
         let current = self
             .current_raw(tenant, incarnation, &evidence.target)
             .await?;
@@ -128,15 +129,17 @@ impl PromotionManager {
                     "legacy unsigned M18 evidence cannot receive a new signed M19 decision".into(),
                 )
             })?;
-            self.validate_policy_binding_locked(
-                tenant,
-                incarnation,
-                &evidence.target,
-                &evidence.policy,
-                binding,
-                accepted_at_ms,
-            )
-            .await?;
+            let minimum = self
+                .validate_policy_binding_locked(
+                    tenant,
+                    incarnation,
+                    &evidence.target,
+                    &evidence.policy,
+                    binding,
+                    accepted_at_ms,
+                )
+                .await?;
+            ensure_minimum_authority_generation(minimum, evidence_generation(&evidence)?)?;
             let supplied = &submission.statement.payload;
             if evidence
                 .artifact_attestations
