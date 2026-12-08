@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.8.2 - 2026-12-08
+
+- Test suite only: the CLI request-timeout tests now fail after a fixed bound
+  instead of hanging when a test connection stalls.
+
 ## v2.8.1 - 2026-12-08
 
 - A CGQL traversal start that calls `DOCUMENT()` without reading a variable is
