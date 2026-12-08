@@ -1,19 +1,11 @@
-//! Embedding providers for CogniGraph.
-//!
-//! Supports: OpenAI, Ollama, ONNX, Cloudflare, OAuth.
+//! Embedding providers for CogniGraph: OpenAI-compatible APIs, Ollama and
+//! Gemini, the ones the server can be configured with. Chat-completion
+//! clients are in [`completion`].
 
-#[cfg(feature = "cloudflare")]
-pub mod cloudflare;
-#[cfg(feature = "ollama")]
 pub mod completion;
 pub mod gemini;
 mod http;
-#[cfg(feature = "oauth")]
-pub mod oauth;
 pub mod ollama;
-#[cfg(feature = "onnx")]
-pub mod onnx;
-#[cfg(feature = "openai")]
 pub mod openai;
 mod provider_error;
 pub mod retry;
@@ -41,6 +33,6 @@ pub trait EmbeddingProvider: Send + Sync {
     }
 }
 
-#[cfg(all(test, feature = "openai", feature = "ollama"))]
+#[cfg(test)]
 #[path = "base_url_tests.rs"]
 mod base_url_tests;

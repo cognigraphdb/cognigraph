@@ -33,24 +33,6 @@ fn gemini(base: &str, dimension: Option<usize>) -> crate::gemini::GeminiProvider
     .with_retry(quick())
 }
 
-fn oauth(base: &str) -> crate::oauth::OAuthProvider {
-    crate::oauth::OAuthProvider::new(
-        format!("{base}/token"),
-        "synthetic-client".into(),
-        "synthetic-secret".into(),
-        None,
-        base.into(),
-        None,
-        false,
-    )
-    .unwrap()
-    .with_retry(quick())
-}
-
-fn token() -> Reply {
-    Reply::json(json!({"access_token": "synthetic-token", "expires_in": 3600}))
-}
-
 /// An OpenAI-shaped answer: `(index, vector)` pairs, `None` leaving the
 /// index out.
 fn openai_answer(items: &[(Option<usize>, Value)]) -> Reply {
@@ -198,41 +180,6 @@ async fn openai_refuses_a_dimension_that_changes_between_calls() {
     assert_eq!(provider.dimension(), Some(2));
     refused(provider.embed(&["b"]).await, "3-dimensional");
     assert_eq!(provider.dimension(), Some(2));
-}
-
-#[tokio::test]
-async fn oauth_places_vectors_by_index_and_refuses_a_duplicate() {
-    let (base, _) = stub(vec![
-        token(),
-        openai_answer(&[(Some(1), json!([0.0, 2.0])), (Some(0), json!([1.0, 0.0]))]),
-    ])
-    .await;
-    let vectors = oauth(&base).embed(&["a", "b"]).await.unwrap();
-    assert_eq!(vectors, vec![vec![1.0, 0.0], vec![0.0, 2.0]]);
-
-    let (base, _) = stub(vec![
-        token(),
-        openai_answer(&[(Some(1), json!([0.0, 2.0])), (Some(1), json!([1.0, 0.0]))]),
-    ])
-    .await;
-    refused(
-        oauth(&base).embed(&["a", "b"]).await,
-        "index 1 more than once",
-    );
-}
-
-#[tokio::test]
-async fn oauth_refuses_an_empty_vector_and_a_short_answer() {
-    let (base, _) = stub(vec![token(), openai_answer(&[(Some(0), json!([]))])]).await;
-    refused(
-        oauth(&base).embed(&["a"]).await,
-        "empty embedding for input 0",
-    );
-    let (base, _) = stub(vec![token(), openai_answer(&[])]).await;
-    refused(
-        oauth(&base).embed(&["a"]).await,
-        "0 embeddings for 1 inputs",
-    );
 }
 
 // Ollama and Gemini answer in input order, without an index.

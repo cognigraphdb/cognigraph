@@ -39,30 +39,6 @@ async fn gemini_retries() {
 }
 
 #[tokio::test]
-async fn oauth_retries_the_token_and_the_embedding_call() {
-    let (base, count) = stub(vec![
-        Reply::status(503),
-        Reply::json(json!({"access_token": "synthetic-token", "expires_in": 3600})),
-        Reply::status(502),
-        Reply::json(json!({"data": [{"embedding": [1.0, 0.0]}]})),
-    ])
-    .await;
-    let provider = crate::oauth::OAuthProvider::new(
-        format!("{base}/token"),
-        "synthetic-client".into(),
-        "synthetic-secret".into(),
-        None,
-        base,
-        None,
-        false,
-    )
-    .unwrap()
-    .with_retry(quick());
-    assert_eq!(provider.embed(&["a"]).await.unwrap(), vec![vec![1.0, 0.0]]);
-    assert_eq!(count.load(Ordering::SeqCst), 4);
-}
-
-#[tokio::test]
 async fn openai_completion_retries() {
     let (base, count) = stub(vec![
         Reply::status(429).retry_after("0"),
