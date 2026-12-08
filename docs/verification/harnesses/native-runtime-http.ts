@@ -198,15 +198,23 @@ export async function verify(
         ),
       );
     }
+    // graph.query() refusals keep the status and typed body of the query routes.
     const exhausted = await call(
       "/api/lua/execute",
       { script: "return graph.query('FOR n IN [1,2,3,4,5] RETURN n')" },
       undefined,
-      500,
+      422,
     );
     expect(
       "Lua source-row budget enforced",
       String(exhausted.error).includes("source row budget (4 rows)"),
+    );
+    expect(
+      "Lua budget refusal is typed",
+      same(
+        [exhausted.code, exhausted.budget, exhausted.limit, exhausted.unit],
+        ["query_budget_exceeded", "source_rows", 4, "rows"],
+      ),
     );
     await call(
       "/api/batch",
