@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.1 - 2026-12-08
+
+- Security: `serde_json` 1.0.157 fixes a stack overflow when parsing deeply
+  nested untrusted JSON and a missed validation of raw values
+  (RUSTSEC-2026-0650, RUSTSEC-2026-0649). Other dependencies refreshed to
+  their current releases.
+
 ## v2.9.0 - 2026-12-08
 
 - Reads now say when a document has a stored vector: a read-only
