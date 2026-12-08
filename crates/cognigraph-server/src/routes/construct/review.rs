@@ -1,7 +1,7 @@
 //! Review.
 
 use super::*;
-use crate::routes::stored_reads;
+use crate::routes::{neuron_transitions, stored_reads};
 
 /// POST /api/construct/review — judge the space's proposed neurons and apply
 /// the authored review policy: Lane A auto-accepts (whitelisted kinds,
@@ -325,11 +325,26 @@ pub(super) async fn review(
                 } else {
                     json!(judged_by)
                 };
-                merge["reviewed_at"] = json!(now_secs());
+                let reviewed_at = now_secs();
+                merge["reviewed_at"] = json!(reviewed_at);
                 let mut note = verdict.reasoning.clone();
                 let boundary = note.floor_char_boundary(300.min(note.len()));
                 note.truncate(boundary);
                 merge["review_note"] = json!(note);
+                // The automatic lane is a proposed → accepted transition like a
+                // reviewer's, so it appends to the same history.
+                let by = merge["reviewed_by"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                merge[neuron_transitions::HISTORY] = neuron_transitions::appended(
+                    &doc,
+                    &by,
+                    NeuronStatus::Proposed,
+                    NeuronStatus::Accepted,
+                    Some(&note),
+                    reviewed_at,
+                )?;
                 if sampled(&key, policy.sampling_rate) {
                     merge["audit_sample"] = json!(true);
                 }

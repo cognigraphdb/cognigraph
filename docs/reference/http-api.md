@@ -227,7 +227,7 @@ backend.
 | POST | `/api/neurons` | Author a neuron (validated; always stored `proposed`) |
 | GET | `/api/neurons` | List (`space_type`/`status` filters). Pages of `limit` neurons, 100 by default and at most 1,000 (`0` or above 1,000 is 400), from `offset`; the response carries `count`, the effective `limit`, `offset` and `has_more` |
 | GET | `/api/neurons/graduation` | Leave-one-out redundancy candidates. The corpus is grounded twice whatever the number of accepted neurons |
-| POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions |
+| POST | `/api/neurons/{key}/accept\|reject\|retire` | Attributed lifecycle transitions: accept or reject a proposed neuron, retire an accepted one; any other move answers 409. Each appends to `review_history` |
 
 Graduation, review and the neuron list never run on a partial read: a failed
 read of the space's chunks or neurons is 503, and so is a stored chunk

@@ -435,7 +435,9 @@ cargo run --release -p cognigraph-construct --example blind_recheck -- ./myspace
 ## 5. Review: the neuron lifecycle
 
 Neurons live in the `neurons` collection and move through
-`proposed → accepted | rejected`, later `retired`. Author or submit one:
+`proposed → accepted | rejected`, and `accepted → retired`. Rejected and
+retired are final, and a repeat of the current status is not a transition:
+any other move answers 409 and changes nothing. Author or submit one:
 
 ```sh
 curl -s -X POST $COGNIGRAPH_URL/api/neurons -H "content-type: application/json" -d '{
@@ -475,10 +477,13 @@ cognigraph neuron reject some-other-key              # POST /api/neurons/{key}/r
 ```
 
 Every transition is attributed: the neuron records `proposed_by`/
-`proposed_at` at creation and `reviewed_by`/`reviewed_at` (plus your
-optional `--note`) at accept/reject/retire — the reviewer is the
-authenticated user, or `"anonymous"` when auth is disabled. The audit
-fields show up in `GET /api/neurons` and on graduation candidates.
+`proposed_at` at creation, and each accept, reject or retire, by a
+reviewer or by the judge's automatic lane, appends an entry to
+`review_history` (`sequence`, `by`, `from`, `to`, `at` and the
+optional `--note`). `reviewed_by`, `reviewed_at` and `review_note`
+describe the latest transition only. The reviewer is the authenticated
+user, or `"anonymous"` when auth is disabled. The audit fields show up in
+`GET /api/neurons` and on graduation candidates.
 
 A fact edge carries the `neuron_id` and `reviewed_by` of the accepted
 relation hint whose trigger licensed it. A hint is credited only with the
@@ -486,12 +491,13 @@ triggers it adds to a rule: a trigger the ontology author wrote stays
 unattributed even when a hint lists it too, and when two accepted hints add
 the same trigger, the hint with the lower id is credited.
 
-This legacy row stores the **latest** review attribution; it is not an
-append-only transition ledger, and the legacy route does not enforce a distinct
-proposer/reviewer principal. A later transition overwrites those latest-review
-fields. M25 does not pretend otherwise: its immutable signed candidate revision
-and independent final review provide separation and history at the exact
-candidate boundary, not a retroactive event log for every mutable neuron row.
+The row's `review_history` is appended by the server, but the row itself
+is an ordinary mutable document, not a signed ledger, and the legacy route
+does not enforce a distinct proposer/reviewer principal. Neurons stored
+before the history existed start their history at their next transition.
+M25's immutable signed candidate revision and independent final review
+provide separation and tamper-evident history at the exact candidate
+boundary.
 
 **At volume: the risk-tiered review policy.** For a pre-existing legacy
 `review_policies/{space}` document, `POST /api/construct/review` (or

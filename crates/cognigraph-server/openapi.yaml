@@ -6072,7 +6072,9 @@ paths:
         other accepted neurons — the accepted-hint/accepted-blocker
         same-triple conflict cannot be assembled one edit at a time.
         Stamps reviewed_by/reviewed_at (the authenticated user, or
-        "anonymous" when auth is disabled).
+        "anonymous" when auth is disabled) and appends an entry to
+        review_history. Allowed only from proposed; any other current
+        status, accepted included, answers 409 and writes nothing.
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6082,13 +6084,14 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, description: "optional reviewer note, stored with the attribution" }
+                note: { type: string, description: "optional reviewer note, stored with this transition's attribution and history entry" }
       responses:
         '200': { description: Accepted }
         '400': { description: Validation/conflict failure }
+        '409': { description: The neuron is not proposed }
   /api/neurons/{key}/reject:
     post:
-      summary: Reject a neuron (stamps reviewed_by/reviewed_at)
+      summary: Reject a proposed neuron (stamps reviewed_by/reviewed_at, appends to review_history)
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6098,12 +6101,13 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, description: "optional reviewer note, stored with the attribution" }
+                note: { type: string, description: "optional reviewer note, stored with this transition's attribution and history entry" }
       responses:
         '200': { description: Rejected }
+        '409': { description: The neuron is not proposed }
   /api/neurons/{key}/retire:
     post:
-      summary: Retire an accepted neuron (stamps reviewed_by/reviewed_at)
+      summary: Retire an accepted neuron (stamps reviewed_by/reviewed_at, appends to review_history)
       parameters:
         - { name: key, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6113,9 +6117,10 @@ paths:
             schema:
               type: object
               properties:
-                note: { type: string, description: "optional reviewer note, stored with the attribution" }
+                note: { type: string, description: "optional reviewer note, stored with this transition's attribution and history entry" }
       responses:
         '200': { description: Retired }
+        '409': { description: The neuron is not accepted }
   /api/admin/jobs/status:
     get:
       summary: Tenant-local durable queue, admission, scheduler, retention, and catalog status (Admin)
