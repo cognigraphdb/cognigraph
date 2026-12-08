@@ -38,6 +38,13 @@ pub struct Config {
     pub openai_api_key: Option<String>,
     /// OpenAI base URL override
     pub openai_base_url: Option<String>,
+    /// A separate OpenAI-compatible embedding endpoint
+    /// (`COGNIGRAPH_EMBEDDING_BASE_URL`) and its key.
+    pub embedding_base_url: Option<String>,
+    pub embedding_api_key: Option<String>,
+    /// Where the `openai` embedding provider sends requests, resolved and
+    /// checked at start; `None` for other providers.
+    pub(crate) openai_embedding: Option<crate::embedding_endpoint::OpenAiEmbeddingEndpoint>,
     /// Embedding model name override
     pub embedding_model: Option<String>,
     /// Ollama base URL override
@@ -228,7 +235,7 @@ impl Config {
         // A timeout of zero would answer 408 to every request.
         let request_timeout_secs: u64 = s.whole("COGNIGRAPH_REQUEST_TIMEOUT_SECS", 30, 1);
 
-        let config = Self {
+        let mut config = Self {
             listen_addr,
             embedding_provider: s.choice(
                 "COGNIGRAPH_EMBEDDING_PROVIDER",
@@ -242,6 +249,9 @@ impl Config {
             ),
             openai_api_key: s.text("OPENAI_API_KEY"),
             openai_base_url: s.text("OPENAI_BASE_URL"),
+            embedding_base_url: s.text("COGNIGRAPH_EMBEDDING_BASE_URL"),
+            embedding_api_key: s.text("COGNIGRAPH_EMBEDDING_API_KEY"),
+            openai_embedding: None,
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
             embedding_timeout_secs: embedding_timeout_secs(&mut s),
@@ -352,6 +362,18 @@ impl Config {
             ),
             ui_dist: s.text("COGNIGRAPH_UI_DIST"),
         };
+        match crate::embedding_endpoint::openai_embedding_endpoint(
+            &crate::embedding_endpoint::EndpointSettings {
+                provider: config.embedding_provider,
+                embedding_base_url: config.embedding_base_url.as_deref(),
+                embedding_api_key: config.embedding_api_key.as_deref(),
+                openai_base_url: config.openai_base_url.as_deref(),
+                openai_api_key: config.openai_api_key.as_deref(),
+            },
+        ) {
+            Ok(endpoint) => config.openai_embedding = endpoint,
+            Err(error) => s.reject(&error.name, error.problem),
+        }
         s.finish()?;
         Ok(config)
     }
@@ -629,6 +651,10 @@ mod embedding_timeout_tests;
 #[cfg(test)]
 #[path = "config_input_hints_tests.rs"]
 mod input_hints_tests;
+
+#[cfg(test)]
+#[path = "config_embedding_endpoint_tests.rs"]
+mod embedding_endpoint_tests;
 
 #[cfg(test)]
 #[path = "config_login_failure_limit_tests.rs"]

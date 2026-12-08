@@ -7,7 +7,9 @@ use crate::{EmbeddingProvider, InputKind};
 
 /// OpenAI-compatible embeddings provider.
 ///
-/// Works with OpenAI API and any compatible endpoint (Azure, LiteLLM, etc.).
+/// Works with OpenAI API and any compatible endpoint (Azure, LiteLLM, Hugging
+/// Face Text Embeddings Inference, vLLM). An empty key sends no
+/// `Authorization` header.
 pub struct OpenAiProvider {
     client: reqwest::Client,
     api_key: String,
@@ -132,10 +134,14 @@ impl EmbeddingProvider for OpenAiProvider {
         let response = self
             .retry
             .send(|| {
-                self.client
-                    .post(&url)
-                    .header("Authorization", format!("Bearer {}", self.api_key))
-                    .json(&request)
+                let request_builder = self.client.post(&url).json(&request);
+                // A local OpenAI-compatible server often runs without
+                // authentication; an empty key sends no header.
+                if self.api_key.is_empty() {
+                    request_builder
+                } else {
+                    request_builder.bearer_auth(&self.api_key)
+                }
             })
             .await
             .map_err(|error| {
