@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.5 - 2026-12-08
+
+- Test suite only: the login layout browser test allows sub-pixel layout
+  differences between platforms.
+
 ## v2.9.4 - 2026-12-08
 
 - CI only: the Apple Silicon smoke job and the image publication job install
