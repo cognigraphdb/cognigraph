@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.19 - 2026-12-08
+
+- The embedding recall harness has entries for Qwen3-Embedding 8B and BGE-M3
+  served by a local OpenAI-compatible sidecar (Qwen3 with and without input
+  hints) and for DashScope `text-embedding-v4` and `text-embedding-v3`
+  through their OpenAI-compatible endpoint, read from `DASHSCOPE_API_URL`
+  and `DASHSCOPE_API_KEY`.
+
 ## v2.9.18 - 2026-12-08
 
 - A verification harness checks Enterprise side views against a local
