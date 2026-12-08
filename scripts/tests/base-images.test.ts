@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { checkPins, parsePins } from "../check-base-images.ts";
+import { checkPins, type Pin, parsePins } from "../check-base-images";
 
 const root = resolve(import.meta.dir, "../..");
 const dockerfile = readFileSync(resolve(root, "Dockerfile"), "utf8");
@@ -62,7 +62,7 @@ describe("parsePins", () => {
 });
 
 describe("checkPins", () => {
-  const pins = [
+  const pins: Pin[] = [
     { image: "rust", tag: "1-alpine", digest: DIGEST, line: 1 },
     { image: "oven/bun", tag: "latest", digest: DIGEST, line: 2 },
   ];
@@ -71,7 +71,7 @@ describe("checkPins", () => {
     const result = await checkPins(pins, async (ref) =>
       ref === "oven/bun:latest" ? OTHER : DIGEST,
     );
-    expect(result.behind).toEqual([{ ...pins[1], current: OTHER }]);
+    expect(result.behind).toEqual([{ ...(pins[1] as Pin), current: OTHER }]);
     expect(result.errors).toEqual([]);
   });
 
