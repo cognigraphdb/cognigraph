@@ -14,6 +14,7 @@ import {
   vertexUrl,
   withRetry,
 } from "../../docs/verification/harnesses/vertex-embedding-bridge";
+import { rejects } from "./rejects";
 
 describe("vertexUrl", () => {
   test("the global location uses the host without a region", () => {
@@ -83,27 +84,31 @@ describe("withRetry", () => {
   test("does not retry a 400 or 403", async () => {
     for (const status of [400, 403, 404]) {
       let calls = 0;
-      await expect(
-        withRetry(async () => {
-          calls++;
-          return { status, value: undefined, message: "bad" };
-        }, noSleep),
-      ).rejects.toThrow(`${status}`);
+      (
+        await rejects(
+          withRetry(async () => {
+            calls++;
+            return { status, value: undefined, message: "bad" };
+          }, noSleep),
+        )
+      ).toThrow(`${status}`);
       expect(calls).toBe(1);
     }
   });
   test("gives up after the attempt limit", async () => {
     let calls = 0;
-    await expect(
-      withRetry(
-        async () => {
-          calls++;
-          return { status: 429, value: undefined, message: "slow down" };
-        },
-        noSleep,
-        3,
-      ),
-    ).rejects.toThrow("429");
+    (
+      await rejects(
+        withRetry(
+          async () => {
+            calls++;
+            return { status: 429, value: undefined, message: "slow down" };
+          },
+          noSleep,
+          3,
+        ),
+      )
+    ).toThrow("429");
     expect(calls).toBe(3);
   });
 });
@@ -128,7 +133,7 @@ describe("embedAll", () => {
       if (text === "b") throw new Error("upstream 400");
       return [1];
     };
-    await expect(embedAll(["a", "b", "c"], one, 3)).rejects.toThrow("upstream 400");
+    (await rejects(embedAll(["a", "b", "c"], one, 3))).toThrow("upstream 400");
   });
 });
 
