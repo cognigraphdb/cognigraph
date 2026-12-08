@@ -55,16 +55,29 @@ async fn document(backend: &NativeBackend) -> Value {
     doc
 }
 
-/// The stored document as reads return it: without its stored vector.
+/// The stored document as reads return it: without its stored vector, with
+/// the read-only marker that says one is there.
 fn read_back() -> Value {
     let mut doc = stored();
     doc.as_object_mut().unwrap().remove("embedding");
+    doc["_vector"] = json!({"dimension": 5});
     doc
 }
 
 /// The stored document compared field by field, so a failure names the field.
 fn assert_unchanged(actual: &Value) {
-    let expected = read_back();
+    assert_fields(actual, &read_back());
+}
+
+/// A copy inserted from a read: the same fields, but no stored vector, since
+/// the read it was made from could not carry one.
+fn assert_copied(actual: &Value) {
+    let mut expected = read_back();
+    expected.as_object_mut().unwrap().remove("_vector");
+    assert_fields(actual, &expected);
+}
+
+fn assert_fields(actual: &Value, expected: &Value) {
     for (field, value) in expected.as_object().unwrap() {
         assert_eq!(
             serde_json::to_string(&actual[field]).unwrap(),
@@ -128,7 +141,7 @@ async fn batch_keeps_every_number() {
     for field in ["_id", "_rev", "created_at", "updated_at", "seen"] {
         copy.as_object_mut().unwrap().remove(field);
     }
-    assert_unchanged(&copy);
+    assert_copied(&copy);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -295,7 +308,7 @@ async fn every_binding_keeps_numbers_both_ways() {
     let copy = backend.get_document("events", "f").await.unwrap().unwrap();
     let mut copy = strip(copy);
     copy["_key"] = json!("e");
-    assert_unchanged(&copy);
+    assert_copied(&copy);
     for (label, edge) in [
         ("upsert_edge", &result["edge"]),
         ("neighbors", &result["neighbors"][0]),
@@ -322,7 +335,7 @@ async fn every_binding_keeps_numbers_both_ways() {
         let mut doc = strip(doc.clone());
         assert_eq!(doc["_key"], json!("f"), "{label}");
         doc["_key"] = json!("e");
-        assert_unchanged(&doc);
+        assert_copied(&doc);
     }
 }
 

@@ -62,6 +62,17 @@ included. The vector, semantic, hybrid and graph-augmented routes refuse
 `include_embedding: true` with 400; `false` or no flag is accepted. The
 result cache stores the rows as returned.
 
+A read says that a vector is stored instead: when a document's `embedding` is
+a non-empty array of numbers, every read of it (the same reads as above)
+carries a read-only `_vector` field, `{"dimension": 384}` for a
+384-component vector. The marker is never stored and a written `_vector` is
+ignored on every write, with one meaning: a replace (`PUT`, a batch
+`replace`, CGQL `REPLACE`) whose body carries `_vector` and no `embedding`
+keeps the stored vector, so writing back a document as it was read does not
+drop it. A replace with neither removes the vector, and a partial update that
+does not name `embedding` keeps it. `_vector` is reserved: a document field
+of that name is not stored.
+
 The vector route refuses an empty `vector`, and one whose length matches no
 vector stored in the collection, with 400 naming the stored length (a
 collection that holds no vector answers with no results). The semantic,
