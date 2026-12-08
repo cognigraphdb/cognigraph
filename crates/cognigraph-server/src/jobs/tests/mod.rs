@@ -8,6 +8,7 @@ use fixtures::*;
 
 mod sideviews;
 
+mod sideview_execution;
 mod sideview_keys;
 use sideviews::*;
 
