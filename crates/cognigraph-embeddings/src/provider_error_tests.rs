@@ -106,7 +106,7 @@ async fn openai_embedding_401_is_a_provider_failure() {
 }
 
 #[tokio::test]
-async fn a_json_error_from_ollama_gemini_or_oauth_is_a_provider_failure() {
+async fn a_json_error_from_ollama_or_gemini_is_a_provider_failure() {
     let keyed = || json!({"error": {"message": format!("{MARKER} invalid key")}});
     let (base, _) = stub(vec![Reply::json_status(
         401,
@@ -121,15 +121,9 @@ async fn a_json_error_from_ollama_gemini_or_oauth_is_a_provider_failure() {
         crate::gemini::GeminiProvider::new("synthetic-test-key".into(), Some(base), None, None)
             .unwrap()
             .with_retry(quick());
-    let (base, _) = stub(vec![
-        Reply::json(json!({"access_token": "synthetic-token", "expires_in": 3600})),
-        Reply::json_status(401, keyed()),
-    ])
-    .await;
     for error in [
         ollama.embed(&["a"]).await.unwrap_err(),
         gemini.embed(&["a"]).await.unwrap_err(),
-        oauth(base).embed(&["a"]).await.unwrap_err(),
     ] {
         assert!(is_provider_failure(&error), "{error:#}");
         let text = format!("{error:#}");
@@ -158,36 +152,6 @@ async fn gemini_error_body_is_capped_and_typed() {
             .unwrap()
             .with_retry(quick());
     assert_capped(&provider.embed(&["a"]).await.unwrap_err());
-}
-
-fn oauth(base: String) -> crate::oauth::OAuthProvider {
-    crate::oauth::OAuthProvider::new(
-        format!("{base}/token"),
-        "synthetic-client".into(),
-        "synthetic-secret".into(),
-        None,
-        base,
-        None,
-        false,
-    )
-    .unwrap()
-    .with_retry(quick())
-}
-
-#[tokio::test]
-async fn oauth_token_error_body_is_capped_and_typed() {
-    let (base, _) = stub(vec![Reply::body(401, large_page(100_000))]).await;
-    assert_capped(&oauth(base).embed(&["a"]).await.unwrap_err());
-}
-
-#[tokio::test]
-async fn oauth_embedding_error_body_is_capped_and_typed() {
-    let (base, _) = stub(vec![
-        Reply::json(json!({"access_token": "synthetic-token", "expires_in": 3600})),
-        Reply::body(500, large_page(100_000)),
-    ])
-    .await;
-    assert_capped(&oauth(base).embed(&["a"]).await.unwrap_err());
 }
 
 #[tokio::test]

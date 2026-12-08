@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.260 - 2026-12-08
+
+- The embeddings library ships only the providers the server can be
+  configured with (OpenAI-compatible, Ollama, Gemini). Three unused providers
+  and the optional ONNX feature were removed, which also drops 52 packages
+  from the build's dependency tree.
+
 ## v2.7.259 - 2026-12-08
 
 - `cognigraph --token-file FILE` (or `-` for standard input) supplies the
