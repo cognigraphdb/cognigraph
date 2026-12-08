@@ -62,7 +62,8 @@ Never splice them into CGQL text.
 
 Every failure is a `CogniGraphError` with `status` (0 when no response
 arrived), the server's `message` and `code`, the parsed `body`, `retryable`
-and `retryAfterMs`.
+and `retryAfterMs`, except that aborting a call through its `signal` rejects
+with the signal's reason, at any point of the call, and is never retried.
 
 | Class | When | `retryable` |
 |---|---|---|
@@ -71,13 +72,13 @@ and `retryAfterMs`.
 | `ForbiddenError` | 403; `code` may be `enterprise_feature_required` | no |
 | `NotFoundError` | 404 (except `documents.get`, which returns `null`) | no |
 | `ConflictError` / `UniqueViolationError` | 409; the latter for `code: "unique_violation"` | no |
-| `TimeoutError` | 408, or no response within `timeoutMs` (status 0) | yes |
+| `TimeoutError` | 408, or no complete response within `timeoutMs`, headers and body (status 0) | yes |
 | `RateLimitError` | 429, with `retryAfterMs` from `Retry-After` | yes |
 | `ServerError` | 500 and other 5xx not listed here | no |
 | `BadGatewayError` | 502, usually from a proxy in front of the server; a `ServerError` | yes |
 | `UnavailableError` | 503 | yes |
 | `GatewayTimeoutError` | 504, usually from a proxy; a `ServerError` | yes |
-| `NetworkError` | connection refused, reset or DNS failure (status 0) | yes |
+| `NetworkError` | connection refused or DNS failure, or a reset before or during the body (status 0) | yes |
 | `ProtocolError` | a success status whose body is not the documented JSON | no |
 
 ## Retries

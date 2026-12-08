@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.261 - 2026-12-08
+
+- TypeScript client: a timeout, connection reset or abort while a response
+  body is still arriving now raises `TimeoutError`, `NetworkError` or the
+  caller's abort reason, and idempotent reads are retried under the retry
+  policy, as for failures before the headers.
+
 ## v2.7.260 - 2026-12-08
 
 - The embeddings library ships only the providers the server can be
