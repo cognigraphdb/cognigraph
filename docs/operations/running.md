@@ -125,8 +125,9 @@ All application endpoints are served under **`/api`** (`/api/documents`,
 web UI can own `/` and serve its built assets without shadowing an API route.
 The operational routes stay at the **root** by convention: `GET /health`,
 `GET /health/database`, `GET /health/jobs`, `GET /health/promotions`,
-`GET /metrics`, and `GET /openapi.yaml`. The router/spec agreement is enforced by the
-`openapi_drift` tests.
+`GET /metrics`, and `GET /openapi.yaml`. The `openapi_drift` tests enforce that
+the router and the specification agree on every path and its HTTP methods in
+both editions.
 
 ## Health and monitoring
 

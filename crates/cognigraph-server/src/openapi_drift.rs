@@ -3,8 +3,13 @@
 //! every `.nest("/prefix", …)` in main.rs plus every `.route("…", …)` in
 //! the module that prefix maps to yields a full path, and the set must
 //! correspond BOTH WAYS with the `paths:` section of openapi.yaml.
-//! The nest→file mapping below is asserted complete against main.rs, so
-//! adding a new router module without updating this test fails loudly.
+//! The nest→file mapping below is asserted complete against main.rs, and
+//! every `.merge(…)` in main.rs and `routes/` must name a listed module or a
+//! router function of the same file, so adding a router module or fragment
+//! without updating this test fails loudly. Every path is also compared by
+//! HTTP method in both editions (`coverage.rs`); the Community tenant stubs,
+//! left out of the Community specification, must mirror the Enterprise
+//! tenant routes.
 
 /// (nest prefix, module source) — extend when mounting a new router.
 const MODULES: &[(&str, &str)] = &[
@@ -36,21 +41,25 @@ const MODULES: &[(&str, &str)] = &[
 /// Router fragments merged by one of the primary modules rather than nested
 /// directly in `main.rs`. They share the parent's mount prefix but remain a
 /// separate source file for bounded feature ownership.
-const MERGED_MODULES: &[(&str, &str)] = &[(
+/// Each entry is (mount prefix, module name, source); the module name is what
+/// a `.merge(…::<module>::router())` call names.
+const MERGED_MODULES: &[(&str, &str, &str)] = &[(
     "/semantic-repairs",
+    "materialized_repairs",
     include_str!("routes/materialized_repairs.rs"),
 )];
 
 const MAIN: &str = include_str!("main.rs");
 // Routers merged at the root, outside `/api`, like the routes main.rs
 // registers itself.
-const ROOT_MODULES: &[&str] = &[include_str!("routes/metrics.rs")];
+const ROOT_MODULES: &[(&str, &str)] = &[("metrics", include_str!("routes/metrics.rs"))];
 const SPEC: &str = crate::edition::OPENAPI;
 #[path = "edition_paths.rs"]
 mod edition_paths;
 
 #[cfg(feature = "enterprise")]
 mod contracts;
+mod coverage;
 
 #[cfg(feature = "enterprise")]
 struct M18Route {
@@ -345,7 +354,6 @@ fn literal_args(source: &str, pattern: &str) -> Vec<String> {
 /// combinators such as `post(handler).get(other)`. This is intentionally small
 /// and source-oriented; it only needs to understand ordinary Rust strings and
 /// balanced parentheses used by the router declarations in this crate.
-#[cfg(feature = "enterprise")]
 fn route_calls(source: &str) -> Vec<(String, String)> {
     const PATTERN: &str = ".route(";
     let mut calls = Vec::new();
@@ -399,13 +407,31 @@ fn route_calls(source: &str) -> Vec<(String, String)> {
     calls
 }
 
-#[cfg(feature = "enterprise")]
+/// HTTP methods a route expression declares: a whole identifier `get`,
+/// `post`, `put`, `patch` or `delete` called with `(`, so `forget(` or
+/// `post_guard(` do not count.
 fn route_methods(expression: &str) -> std::collections::BTreeSet<String> {
-    ["delete", "get", "patch", "post", "put"]
-        .into_iter()
-        .filter(|method| expression.contains(&format!("{method}(")))
-        .map(str::to_string)
-        .collect()
+    const METHODS: [&str; 5] = ["delete", "get", "patch", "post", "put"];
+    let mut methods = std::collections::BTreeSet::new();
+    let bytes = expression.as_bytes();
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut start = 0;
+    while start < bytes.len() {
+        if !is_word(bytes[start]) {
+            start += 1;
+            continue;
+        }
+        let mut end = start;
+        while end < bytes.len() && is_word(bytes[end]) {
+            end += 1;
+        }
+        let word = &expression[start..end];
+        if bytes.get(end) == Some(&b'(') && METHODS.contains(&word) {
+            methods.insert(word.to_string());
+        }
+        start = end;
+    }
+    methods
 }
 
 /// The application API is mounted under this prefix; `/health` stays at root.
@@ -430,7 +456,7 @@ fn mounted_paths() -> Vec<String> {
             paths.push(full);
         }
     }
-    for (prefix, source) in MERGED_MODULES {
+    for (prefix, _, source) in MERGED_MODULES {
         let base = base_for(prefix);
         for route in literal_args(source, ".route(") {
             paths.push(format!("{base}{prefix}{route}"));
@@ -438,7 +464,7 @@ fn mounted_paths() -> Vec<String> {
     }
     // Top-level routes registered in main.rs (`/openapi.yaml`) or merged at
     // the root (`/metrics`) — deliberately not under `/api`.
-    for source in std::iter::once(MAIN).chain(ROOT_MODULES.iter().copied()) {
+    for source in std::iter::once(MAIN).chain(ROOT_MODULES.iter().map(|(_, source)| *source)) {
         for route in literal_args(source, ".route(") {
             paths.push(route);
         }
@@ -451,12 +477,86 @@ fn mounted_paths() -> Vec<String> {
     paths
 }
 
+/// Every mounted path with the methods its router declares, in this edition.
+fn mounted_routes() -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    let mut sources: Vec<(String, &str)> = Vec::new();
+    for (prefix, source) in MODULES {
+        sources.push((format!("{}{prefix}", base_for(prefix)), source));
+    }
+    for (prefix, _, source) in MERGED_MODULES {
+        sources.push((format!("{}{prefix}", base_for(prefix)), source));
+    }
+    sources.push((String::new(), MAIN));
+    for (_, source) in ROOT_MODULES {
+        sources.push((String::new(), source));
+    }
+    let mut routes: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for (mount, source) in sources {
+        for (route, expression) in route_calls(source) {
+            let full = if route == "/" && !mount.is_empty() {
+                mount.clone()
+            } else {
+                format!("{mount}{route}")
+            };
+            if !cfg!(feature = "enterprise") && edition_paths::enterprise_path(&full) {
+                continue;
+            }
+            routes
+                .entry(full)
+                .or_default()
+                .extend(route_methods(&expression));
+        }
+    }
+    routes
+}
+
+/// `.merge(...)` calls in `source` whose routes this check would not see:
+/// a `<module>::router(…)` not listed in `MERGED_MODULES` or `ROOT_MODULES`,
+/// or a local router function `source` does not define (its routes are then
+/// in another file). Anything else merged cannot be followed and is reported.
+fn unlisted_merges(file: &str, source: &str) -> Vec<String> {
+    const PATTERN: &str = ".merge(";
+    let mut unlisted = Vec::new();
+    let mut rest = source;
+    while let Some(at) = rest.find(PATTERN) {
+        rest = &rest[at + PATTERN.len()..];
+        let argument = rest.trim_start();
+        let callee: String = argument
+            .chars()
+            .take_while(|character| character.is_ascii_alphanumeric() || "_:".contains(*character))
+            .collect();
+        let called = argument[callee.len()..].starts_with('(');
+        let segments: Vec<&str> = callee.split("::").collect();
+        match (called, segments.as_slice()) {
+            (true, [.., module, function]) => {
+                let listed = MERGED_MODULES.iter().any(|(_, name, _)| name == module)
+                    || ROOT_MODULES.iter().any(|(name, _)| name == module);
+                if !listed {
+                    unlisted.push(format!("{file} merges {module}::{function}"));
+                }
+            }
+            (true, [function]) => {
+                if !source.contains(&format!("fn {function}(")) {
+                    unlisted.push(format!(
+                        "{file} merges {function}, which it does not define"
+                    ));
+                }
+            }
+            _ => unlisted.push(format!(
+                "{file} merges `{}`, which this check cannot follow",
+                argument.lines().next().unwrap_or_default()
+            )),
+        }
+    }
+    unlisted
+}
+
 fn spec_paths() -> Vec<String> {
     let spec: serde_json::Value = serde_json::from_str(SPEC).unwrap();
     spec["paths"].as_object().unwrap().keys().cloned().collect()
 }
 
-#[cfg(feature = "enterprise")]
 fn spec_method_map() -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
     let spec: serde_json::Value = serde_json::from_str(SPEC).unwrap();
     spec["paths"]
@@ -502,12 +602,23 @@ fn nest_mapping_is_complete() {
     );
 }
 
+const COMMUNITY_FLOOR: usize = 35;
+const ENTERPRISE_FLOOR: usize = 95;
+
 #[test]
 fn extraction_is_not_vacuous() {
     // If a style change ever breaks both extractors the same way, the
-    // directional checks would pass on empty sets. 30 paths exist today.
-    assert!(mounted_paths().len() >= 25, "route extraction broke");
-    assert!(spec_paths().len() >= 25, "spec path parsing broke");
+    // directional checks would pass on empty sets. The floors sit a little
+    // under today's counts for each edition; raise them as routes are added.
+    let floor = if cfg!(feature = "enterprise") {
+        ENTERPRISE_FLOOR
+    } else {
+        COMMUNITY_FLOOR
+    };
+    assert!(mounted_paths().len() >= floor, "route extraction broke");
+    assert!(spec_paths().len() >= floor, "spec path parsing broke");
+    let methods: usize = mounted_routes().values().map(|methods| methods.len()).sum();
+    assert!(methods >= floor, "route method extraction broke");
 }
 
 #[test]
