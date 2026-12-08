@@ -54,7 +54,7 @@ describe("validateReport", () => {
   });
 
   test("expects the readiness script's case counts per edition", () => {
-    expect(STARTUP_REJECTIONS).toEqual({ community: 19, enterprise: 21 });
+    expect(STARTUP_REJECTIONS).toEqual({ community: 19, enterprise: 23 });
   });
 });
 

@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.22 - 2026-12-08
+
+- Enterprise: an invalid completion, side-view, judge or partner-judge
+  setting (an unknown provider, or a provider without its key) now stops the
+  start like every other refused setting: one line naming the variable and
+  exit status 78. It used to panic and exit 101.
+
 ## v2.9.21 - 2026-12-08
 
 - Dependencies: `schannel` 0.1.31, the Windows TLS crate, which is not

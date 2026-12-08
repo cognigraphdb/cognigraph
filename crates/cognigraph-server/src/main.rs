@@ -137,26 +137,27 @@ async fn serve() {
         .validate()
         .unwrap_or_else(|error| config::refuse(&error));
 
-    // Validate completion and judge lanes before opening stores or binding HTTP.
-    // An unconfigured lane is optional; explicit configuration errors are fatal.
+    // Validate completion, side-view and judge lanes before opening stores or
+    // binding HTTP. An unconfigured lane is optional; an explicit setting that
+    // cannot be used is refused like any other (exit 78, naming the variable).
     #[cfg(feature = "enterprise")]
     let completion_config = cognigraph_embeddings::completion::CompletionConfig::from_env();
     #[cfg(feature = "enterprise")]
     let completion = completion_config
         .completion_provider()
-        .unwrap_or_else(|error| panic!("Invalid completion configuration: {error:#}"));
+        .unwrap_or_else(|error| config::refuse(&format!("{error:#}")));
     #[cfg(feature = "enterprise")]
     let sideviews_completion = completion_config
         .sideviews_provider()
-        .unwrap_or_else(|error| panic!("Invalid side-view configuration: {error:#}"));
+        .unwrap_or_else(|error| config::refuse(&format!("{error:#}")));
     #[cfg(feature = "enterprise")]
     let judge = completion_config
         .judge_provider()
-        .unwrap_or_else(|error| panic!("Invalid judge configuration: {error:#}"));
+        .unwrap_or_else(|error| config::refuse(&format!("{error:#}")));
     #[cfg(feature = "enterprise")]
     let judge_partner = completion_config
         .judge_partner_provider()
-        .unwrap_or_else(|error| panic!("Invalid partner judge configuration: {error:#}"));
+        .unwrap_or_else(|error| config::refuse(&format!("{error:#}")));
 
     let subscriber = tracing_subscriber::fmt().with_env_filter(
         EnvFilter::from_default_env().add_directive("cognigraph=info".parse().unwrap()),

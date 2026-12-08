@@ -15,7 +15,7 @@ function folder(): string {
 
 type Mode = {
   exit?: number;
-  // Enterprise provider lanes stop with a panic rather than EX_CONFIG.
+  // Exit status for the Enterprise completion, side-view and judge lanes.
   providerExit?: number;
   panic?: boolean;
   write?: boolean;
@@ -38,7 +38,7 @@ function fake(dir: string, edition: (typeof EDITIONS)[number], mode: Mode): stri
     path,
     `#!/usr/bin/env bun
 const mode = await Bun.file(import.meta.dir + "/mode.json").json();
-const provider = process.env.COGNIGRAPH_COMPLETION_PROVIDER || process.env.COGNIGRAPH_JUDGE_MODEL;
+const provider = process.env.COGNIGRAPH_COMPLETION_PROVIDER || process.env.COGNIGRAPH_SIDEVIEWS_PROVIDER || process.env.COGNIGRAPH_JUDGE_MODEL || process.env.COGNIGRAPH_JUDGE_PARTNER_MODEL;
 console.error(mode.messages.join("\\n"));
 if (mode.panic) console.error("thread 'main' panicked");
 if (mode.write) await Bun.write(process.cwd() + "/store.redb", "x");
@@ -88,6 +88,14 @@ describe("cases", () => {
     expect(community).not.toContain("two-storage-roots");
     expect(enterprise).toContain("two-storage-roots");
     expect(enterprise).not.toContain("enterprise-directory");
+    for (const lane of [
+      "invalid-completion-provider",
+      "sideviews-provider-without-key",
+      "judge-without-key",
+      "partner-judge-without-key",
+    ]) {
+      expect(enterprise).toContain(lane);
+    }
     expect(cases("community", "/r").find((c) => c.name === "enterprise-directory")?.config).toEqual(
       {
         COGNIGRAPH_DATA_DIR: "/r/tenants",
@@ -97,9 +105,9 @@ describe("cases", () => {
 });
 
 describe("rejectedConfiguration", () => {
-  test("refusals with EX_CONFIG that write nothing are recorded, provider panics allowed", () => {
+  test("refusals with EX_CONFIG that write nothing are recorded", () => {
     for (const edition of EDITIONS) {
-      const records = attempt(edition, { providerExit: 101 });
+      const records = attempt(edition, {});
       expect(records).toHaveLength(STARTUP_REJECTIONS[edition] as number);
       expect(records[0]).toEqual({
         case: "bootstrap-without-auth",
@@ -112,14 +120,17 @@ describe("rejectedConfiguration", () => {
 
   test("a start that succeeds or exits without EX_CONFIG fails the probe", () => {
     expect(() => attempt("community", { exit: 0 })).toThrow("bootstrap-without-auth");
-    // A provider lane may panic, but it may not start.
     expect(() => attempt("enterprise", { providerExit: 0 })).toThrow("invalid-completion-provider");
     expect(() => attempt("community", { exit: 1 })).toThrow("exit 78");
-    // A provider lane that exits 1 is fine; a refused setting that does is not.
-    expect(() => attempt("enterprise", { exit: 1, providerExit: 1 })).toThrow("exit 78");
+    // The completion, side-view and judge lanes are settings like any other:
+    // a panic (101) or another status is not a refusal.
+    expect(() => attempt("enterprise", { providerExit: 101 })).toThrow(
+      "invalid-completion-provider: expected exit 78",
+    );
+    expect(() => attempt("enterprise", { providerExit: 1 })).toThrow("expected exit 78");
   });
 
-  test("only the provider and CAS lanes may stop without EX_CONFIG", () => {
+  test("only the CAS lanes may stop without EX_CONFIG", () => {
     expect(attempt("enterprise", { casExit: 101 })).toHaveLength(
       STARTUP_REJECTIONS.enterprise as number,
     );
