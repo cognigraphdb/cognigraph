@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.15 - 2026-12-08
+
+- Hybrid search now counts only each document's best chunk hit per retrieval
+  leg (`parent_hits: best`) by default, so a document with many matching
+  chunks no longer outvotes the text leg. Pass `parent_hits: sum` for the
+  previous ranking; it can rank better when queries and documents are in
+  different languages. Cached results from the old default are not reused.
+
 ## v2.9.14 - 2026-12-08
 
 - CI, the toolchain canary and the daily drift check run on the Ubuntu 26.04

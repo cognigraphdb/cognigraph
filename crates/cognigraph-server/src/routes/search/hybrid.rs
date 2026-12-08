@@ -56,9 +56,10 @@ pub(super) struct HybridSearchRequest {
     #[serde(default = "default_weight")]
     side_view_weight: f64,
     /// How a leg's several hits for one parent document count; see
-    /// [`ParentHits`]. Left out of the cache key at its default, so keys made
-    /// before the option existed still match.
-    #[serde(default, skip_serializing_if = "ParentHits::is_sum")]
+    /// [`ParentHits`]. Always part of the cache key: keys made while `sum`
+    /// was the default leave the field out and must not match a `best`
+    /// search.
+    #[serde(default)]
     parent_hits: ParentHits,
     /// Refused when true: reads never return a stored vector.
     #[serde(default)]

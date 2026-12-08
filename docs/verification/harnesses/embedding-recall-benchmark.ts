@@ -113,6 +113,9 @@ const COMMON = {
   search_fields: ["content", "title"],
   threshold: new PyFloat(-1.0),
   limit: 10,
+  // Named on every search: the server's default changed from sum to best,
+  // and the base configurations are the sum side of every pairing.
+  parent_hits: "sum",
 };
 export const CONFIGS: Record<string, Record<string, Json>> = {
   bm25: {
@@ -158,6 +161,10 @@ for (const base of ["vector", "vector+sv", "hybrid", "hybrid+sv"]) {
   for (const mode of PARENT_HITS) {
     CONFIGS[`${mode}:${base}`] = { ...(CONFIGS[base] as Record<string, Json>), parent_hits: mode };
   }
+}
+/** The hybrid search body for one query under one configuration. */
+export function searchBody(query: string, config: string): Record<string, Json> {
+  return { query, ...COMMON, ...CONFIGS[config] };
 }
 const FORM_WORDS = new Set(
   `TABLET TABLETS CAPSULE CAPSULES CREAM OINTMENT GEL LOTION SOLUTION SUSPENSION INJECTION INJECTABLE
@@ -991,11 +998,7 @@ async function runEmbedder(
     Object.keys(CONFIGS).map((name) => [query, name] as const),
   );
   const rows = await mapPool(jobs, workers, async ([query, name]) => {
-    const response = await api.call("POST", "/api/search/hybrid", {
-      query: query.text,
-      ...COMMON,
-      ...CONFIGS[name],
-    });
+    const response = await api.call("POST", "/api/search/hybrid", searchBody(query.text, name));
     const results = response.results as Json[];
     const skipped: Record<string, Json> = {};
     for (const key of ["bm25", "side_views"]) if (key in response) skipped[key] = response[key];

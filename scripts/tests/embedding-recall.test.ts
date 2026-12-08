@@ -37,6 +37,7 @@ import {
   serverEnv,
   summarize,
   transient,
+  searchBody,
   writeReport,
 } from "../../docs/verification/harnesses/embedding-recall-benchmark";
 import { dumps, floatRepr, PyFloat } from "../lib/pyjson";
@@ -300,6 +301,19 @@ describe("summary and report", () => {
     for (const name of ["bm25", "vector", "vector+sv", "hybrid", "hybrid+sv", "hybrid+sv0.35"]) {
       expect(CONFIGS[name]).not.toHaveProperty("parent_hits");
     }
+  });
+
+  test("every search names its parent_hits mode, so the base configurations stay sum whatever the server's default", () => {
+    for (const name of ["vector", "vector+sv", "hybrid", "hybrid+sv", "hybrid+sv0.35", "bm25"]) {
+      expect(searchBody("q", name).parent_hits).toBe("sum");
+    }
+    for (const base of ["vector", "hybrid+sv"]) {
+      for (const mode of ["best", "collapsed"]) {
+        expect(searchBody("q", `${mode}:${base}`).parent_hits).toBe(mode);
+      }
+    }
+    expect(searchBody("what dose", "hybrid").query).toBe("what dose");
+    expect(searchBody("q", "hybrid").vector_weight).toEqual(CONFIGS.hybrid?.vector_weight);
   });
 
   test("a variant is paired with the same embedder's sum configuration and gets its own table", () => {

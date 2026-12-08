@@ -10,20 +10,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ParentHits {
-    /// Every hit adds its own reciprocal rank to its parent.
-    #[default]
+    /// Every hit adds its own reciprocal rank to its parent, so a parent
+    /// with many matching chunks collects several contributions.
     Sum,
-    /// Only a parent's best hit counts, at that hit's rank in the leg.
+    /// Only a parent's best hit counts, at that hit's rank in the leg. The
+    /// default: a leg then gives each parent at most one contribution, as
+    /// the BM25 leg always does.
+    #[default]
     Best,
     /// The leg is reduced to its distinct parents first, ranked 0, 1, 2, ...
     /// in the order their best hits appear.
     Collapsed,
-}
-
-impl ParentHits {
-    pub(super) fn is_sum(&self) -> bool {
-        *self == Self::Sum
-    }
 }
 
 /// The ranks one leg contributes, in the order the leg returned its hits.
