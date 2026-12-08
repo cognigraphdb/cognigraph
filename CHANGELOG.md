@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.6 - 2026-12-08
+
+- Hybrid search takes `parent_hits` (`sum`, `best` or `collapsed`): how a
+  leg's several chunk or side-view hits for one document count in the fused
+  score. The default, `sum`, keeps the current ranking.
+
 ## v2.9.5 - 2026-12-08
 
 - Test suite only: the login layout browser test allows sub-pixel layout

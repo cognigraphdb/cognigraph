@@ -12,6 +12,7 @@ mod graph_seeds;
 #[cfg(feature = "enterprise")]
 mod graph_warnings;
 mod hybrid;
+mod parent_hits;
 mod semantic;
 
 #[cfg(test)]

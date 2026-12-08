@@ -102,7 +102,7 @@ const COMMON = {
   threshold: new PyFloat(-1.0),
   limit: 10,
 };
-const CONFIGS: Record<string, Record<string, Json>> = {
+export const CONFIGS: Record<string, Record<string, Json>> = {
   bm25: {
     bm25_weight: new PyFloat(1.0),
     vector_weight: new PyFloat(0.0),
@@ -137,6 +137,16 @@ const CONFIGS: Record<string, Record<string, Json>> = {
     side_view_weight: new PyFloat(0.35),
   },
 };
+// How a vector leg's several hits for one parent document count (`parent_hits`):
+// every configuration with a vector leg also runs with only each parent's best
+// hit and with the leg collapsed to its parents, and the report pairs each
+// variant with the same configuration under the default sum.
+export const PARENT_HITS = ["best", "collapsed"] as const;
+for (const base of ["vector", "vector+sv", "hybrid", "hybrid+sv"]) {
+  for (const mode of PARENT_HITS) {
+    CONFIGS[`${mode}:${base}`] = { ...(CONFIGS[base] as Record<string, Json>), parent_hits: mode };
+  }
+}
 const FORM_WORDS = new Set(
   `TABLET TABLETS CAPSULE CAPSULES CREAM OINTMENT GEL LOTION SOLUTION SUSPENSION INJECTION INJECTABLE
 ORAL ORALLY TOPICAL FILM COATED EXTENDED DELAYED RELEASE CHEWABLE DISINTEGRATING POWDER KIT SPRAY
@@ -440,6 +450,16 @@ export function writeReport(resultsDir: string, reference: string): string {
     if (!base) throw new Error(`${name}/${lang}/${config} has no configuration without side views`);
     report.side_view_lift[`${name}/${lang}/${config}`] = paired(values, base, 19);
   }
+  const variants = ordered.filter(({ key }) => (key[2] as string).includes(":"));
+  if (variants.length) {
+    report.parent_hits_vs_sum = {};
+    for (const { key, values } of variants) {
+      const [name, lang, config] = key as [string, string, string];
+      const sum = lookup([name, lang, config.slice(config.indexOf(":") + 1)]);
+      if (!sum) throw new Error(`${name}/${lang}/${config} has no sum configuration`);
+      report.parent_hits_vs_sum[`${name}/${lang}/${config}`] = paired(values, sum, 23);
+    }
+  }
   writeFileSync(
     join(resultsDir, "report.json"),
     `${dumps(report, { indent: 2, ensureAscii: true })}\n`,
@@ -452,7 +472,9 @@ export function writeReport(resultsDir: string, reference: string): string {
     ),
   );
   const lines: string[] = [];
+  const measured = new Set([...perQuery.values()].map(({ key }) => key[2]));
   for (const config of Object.keys(CONFIGS)) {
+    if (config.includes(":") && !measured.has(config)) continue;
     lines.push(`\n${config}: MRR@10 by language`);
     lines.push(`| embedder | ${langs.join(" | ")} |`);
     lines.push(`|---|${"---|".repeat(langs.length)}`);
