@@ -24,6 +24,7 @@ import {
   drugKey,
   EMBEDDER_SETTINGS,
   EMBEDDERS,
+  SIDECAR_EMBEDDERS,
   fakeEmbedding,
   fold,
   leaks,
@@ -468,6 +469,18 @@ describe("embedders", () => {
       "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
     });
   });
+
+  test("the Granite R2 embedders reach a sidecar through the OpenAI-compatible provider", () => {
+    expect([...SIDECAR_EMBEDDERS].sort()).toEqual(["granite-r2-311m", "granite-r2-97m"]);
+    expect(EMBEDDERS["granite-r2-311m"]).toEqual([
+      "openai",
+      "ibm-granite/granite-embedding-311m-multilingual-r2",
+    ]);
+    expect(EMBEDDERS["granite-r2-97m"]).toEqual([
+      "openai",
+      "ibm-granite/granite-embedding-97m-multilingual-r2",
+    ]);
+  });
 });
 
 describe("server environment", () => {
@@ -649,8 +662,24 @@ describe("arguments", () => {
       parseArgs(["run", "--bin", "/b", "--env-dir", "/e", "--embedder", "bge-m3", "--out", "/o"]),
     ).toMatchObject({
       ollamaUrl: "http://127.0.0.1:11434",
+      sidecarUrl: "http://127.0.0.1:8081/v1",
       embedder: "bge-m3",
     });
+    expect(
+      parseArgs([
+        "run",
+        "--bin",
+        "/b",
+        "--env-dir",
+        "/e",
+        "--embedder",
+        "granite-r2-97m",
+        "--sidecar-url",
+        "http://embed:80/v1",
+        "--out",
+        "/o",
+      ]),
+    ).toMatchObject({ sidecarUrl: "http://embed:80/v1" });
     const select = parseArgs(["--inputs", "/i", "select"]);
     expect([select.inputs, select.data?.endsWith("/data/dailymed-pilot")]).toEqual(["/i", true]);
     expect(parseArgs(["--inputs=/j", "preflight", "--bin=/b", "--labels=3"])).toMatchObject({

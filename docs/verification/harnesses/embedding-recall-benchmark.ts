@@ -89,7 +89,13 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   "gemini-2-hints": ["gemini", "gemini-embedding-2"],
   "qwen3-8b": ["ollama", "qwen3-embedding:8b"],
   "bge-m3": ["ollama", "bge-m3"],
+  "granite-r2-311m": ["openai", "ibm-granite/granite-embedding-311m-multilingual-r2"],
+  "granite-r2-97m": ["openai", "ibm-granite/granite-embedding-97m-multilingual-r2"],
 };
+// Embedders served by a local OpenAI-compatible sidecar (such as Text
+// Embeddings Inference) at --sidecar-url, through COGNIGRAPH_EMBEDDING_BASE_URL.
+export const SIDECAR_EMBEDDERS = new Set(["granite-r2-311m", "granite-r2-97m"]);
+const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL";
 // Server settings an embedder adds to its provider and model.
 export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
   "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
@@ -1032,6 +1038,8 @@ async function cmdRun(args: Args): Promise<void> {
     COGNIGRAPH_EMBEDDING_MODEL: model,
   };
   if (provider === "ollama") config.OLLAMA_BASE_URL = args.ollamaUrl as string;
+  const sidecar = SIDECAR_EMBEDDERS.has(args.embedder as string);
+  if (sidecar) config.COGNIGRAPH_EMBEDDING_BASE_URL = args.sidecarUrl as string;
   const settings = EMBEDDER_SETTINGS[args.embedder as string] ?? {};
   Object.assign(config, settings);
   const started = isoUtc();
@@ -1046,6 +1054,11 @@ async function cmdRun(args: Args): Promise<void> {
       const found = logLines().filter((line) => line.toLowerCase().includes("provider"));
       if (!found.some((line) => line.includes(PROVIDER_LOG[provider] as string))) {
         throw new Error(`embedding provider is not ${provider}: ${JSON.stringify(found)}`);
+      }
+      if (found.some((line) => line.includes(SIDECAR_LOG)) !== sidecar) {
+        throw new Error(
+          `the embedding endpoint is not ${sidecar ? "the sidecar" : "the provider's"}: ${JSON.stringify(found)}`,
+        );
       }
       const hinted = logLines().some((line) => line.includes(HINTS_LOG));
       if (hinted !== (settings.COGNIGRAPH_EMBEDDING_INPUT_HINTS === "true")) {
@@ -1077,6 +1090,7 @@ async function cmdRun(args: Args): Promise<void> {
     finished_at: isoUtc(),
     provider_lines: lines,
     ...(Object.keys(settings).length ? { settings } : {}),
+    ...(sidecar ? { sidecar_url: args.sidecarUrl } : {}),
     labels: docs.length,
     queries: queries.length,
     provider_batch: providerBatch,
@@ -1193,6 +1207,7 @@ type Args = {
   count?: number;
   embedder?: string;
   ollamaUrl?: string;
+  sidecarUrl?: string;
   labels?: number;
   queries?: number;
   results?: string;
@@ -1249,6 +1264,7 @@ export function parseArgs(argv: string[]): Args & { inputs: string } {
   if (command === "run") {
     spec["--embedder"] = ["embedder", "text"];
     spec["--ollama-url"] = ["ollamaUrl", "text"];
+    spec["--sidecar-url"] = ["sidecarUrl", "text"];
   }
   if (command === "preflight") {
     spec["--labels"] = ["labels", "int"];
@@ -1263,7 +1279,9 @@ export function parseArgs(argv: string[]): Args & { inputs: string } {
     ...(command !== "report" ? { data: join(REPO, "data/dailymed-pilot") } : {}),
     ...(["sideviews", "run", "preflight"].includes(command) ? { workers: 4 } : {}),
     ...(command === "sideviews" ? { model: "gpt-5.6-luna", count: 10 } : {}),
-    ...(command === "run" ? { ollamaUrl: "http://127.0.0.1:11434" } : {}),
+    ...(command === "run"
+      ? { ollamaUrl: "http://127.0.0.1:11434", sidecarUrl: "http://127.0.0.1:8081/v1" }
+      : {}),
     ...(command === "preflight" ? { labels: 20, queries: 20 } : {}),
     ...(command === "report" ? { reference: "gemini-2" } : {}),
   };
