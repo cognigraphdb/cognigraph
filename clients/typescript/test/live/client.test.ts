@@ -55,91 +55,91 @@ test("a sign-in names its tenant: the account's own opens, another tenant's does
 
 test("document CRUD with every key punctuation class, and a missing document is null", async () => {
   const key = "c_5(x)+,=;$!*'%:@.";
-  const created = await db.documents.create("cg84_docs", { _key: key, title: "one", n: 1 });
+  const created = await db.documents.create("client_docs", { _key: key, title: "one", n: 1 });
   expect(created._key).toBe(key);
-  const stored = await db.documents.get<{ title: string; n: number }>("cg84_docs", key);
-  expect(stored).toMatchObject({ _key: key, _id: `cg84_docs/${key}`, title: "one", n: 1 });
-  await db.documents.update("cg84_docs", key, { title: "two" });
-  expect((await db.documents.get("cg84_docs", key))?.title).toBe("two");
-  await db.documents.replace("cg84_docs", key, { only: true });
-  const replaced = await db.documents.get("cg84_docs", key);
+  const stored = await db.documents.get<{ title: string; n: number }>("client_docs", key);
+  expect(stored).toMatchObject({ _key: key, _id: `client_docs/${key}`, title: "one", n: 1 });
+  await db.documents.update("client_docs", key, { title: "two" });
+  expect((await db.documents.get("client_docs", key))?.title).toBe("two");
+  await db.documents.replace("client_docs", key, { only: true });
+  const replaced = await db.documents.get("client_docs", key);
   expect(replaced?.only).toBe(true);
   expect(replaced?.title).toBeUndefined();
-  expect((await db.documents.delete("cg84_docs", key)).deleted).toBe(true);
-  expect(await db.documents.get("cg84_docs", key)).toBeNull();
+  expect((await db.documents.delete("client_docs", key)).deleted).toBe(true);
+  expect(await db.documents.get("client_docs", key)).toBeNull();
 });
 
 test("list pages and CGQL LIMIT binds page the same rows", async () => {
-  for (const n of [1, 2, 3, 4, 5]) await db.documents.create("cg84_pages", { _key: `p${n}`, n });
-  const page = await db.documents.list("cg84_pages", { limit: 2, offset: 1 });
+  for (const n of [1, 2, 3, 4, 5]) await db.documents.create("client_pages", { _key: `p${n}`, n });
+  const page = await db.documents.list("client_pages", { limit: 2, offset: 1 });
   expect(page.results).toHaveLength(2);
   expect(page.nextOffset).toBe(3);
-  expect((await db.documents.list("cg84_pages", { offset: 3 })).nextOffset).toBeNull();
+  expect((await db.documents.list("client_pages", { offset: 3 })).nextOffset).toBeNull();
   const walked: string[] = [];
-  for await (const doc of db.documents.iterate("cg84_pages", { pageSize: 2 }))
+  for await (const doc of db.documents.iterate("client_pages", { pageSize: 2 }))
     walked.push(doc._key);
   expect(walked.sort()).toEqual(["p1", "p2", "p3", "p4", "p5"]);
   const keys = await db.query<string>(
-    "FOR d IN cg84_pages SORT d.n LIMIT @offset, @count RETURN d._key",
+    "FOR d IN client_pages SORT d.n LIMIT @offset, @count RETURN d._key",
     { offset: 1, count: 2 },
   );
   expect(keys).toEqual(["p2", "p3"]);
 });
 
 test("unique constraints: declare, enforce on documents and CGQL, list and drop", async () => {
-  await db.indexes.ensure("cg84_users", { fields: ["email"] });
-  expect((await db.indexes.list("cg84_users")).map((i) => [i.fields, i.unique])).toEqual([
+  await db.indexes.ensure("client_users", { fields: ["email"] });
+  expect((await db.indexes.list("client_users")).map((i) => [i.fields, i.unique])).toEqual([
     [["email"], true],
   ]);
-  await db.documents.create("cg84_users", { _key: "a", email: "a@example.test" });
+  await db.documents.create("client_users", { _key: "a", email: "a@example.test" });
   const duplicate = await db.documents
-    .create("cg84_users", { _key: "b", email: "a@example.test" })
+    .create("client_users", { _key: "b", email: "a@example.test" })
     .catch((e: unknown) => e);
   expect(duplicate).toBeInstanceOf(UniqueViolationError);
   expect(duplicate).toBeInstanceOf(ConflictError);
   expect((duplicate as UniqueViolationError).code).toBe("unique_violation");
   (
     await rejects(
-      db.mutate("INSERT { _key: @k, email: @e } INTO cg84_users", { k: "c", e: "a@example.test" }),
+      db.mutate("INSERT { _key: @k, email: @e } INTO client_users", { k: "c", e: "a@example.test" }),
     )
   ).toBeInstanceOf(UniqueViolationError);
-  const dropped = await db.indexes.drop("cg84_users", "email_unique");
+  const dropped = await db.indexes.drop("client_users", "email_unique");
   expect(dropped.dropped).toBe(true);
-  await db.documents.create("cg84_users", { _key: "b", email: "a@example.test" });
+  await db.documents.create("client_users", { _key: "b", email: "a@example.test" });
 });
 
 test("mutations return rows and a failing batch applies nothing", async () => {
-  const rows = await db.mutate<{ _key: string }>("INSERT { _key: @k } INTO cg84_batch RETURN NEW", {
+  const rows = await db.mutate<{ _key: string }>("INSERT { _key: @k } INTO client_batch RETURN NEW", {
     k: "kept",
   });
   expect(rows[0]?._key).toBe("kept");
   const failure = await db
     .batch([
-      { op: "insert", collection: "cg84_batch", doc: { _key: "fresh" } },
-      { op: "insert", collection: "cg84_batch", doc: { _key: "kept" } },
+      { op: "insert", collection: "client_batch", doc: { _key: "fresh" } },
+      { op: "insert", collection: "client_batch", doc: { _key: "kept" } },
     ])
     .catch((e: unknown) => e);
   expect(failure).toBeInstanceOf(ConflictError);
-  expect(await db.documents.get("cg84_batch", "fresh")).toBeNull();
+  expect(await db.documents.get("client_batch", "fresh")).toBeNull();
   const applied = await db.batch([
-    { op: "insert", collection: "cg84_batch", doc: { _key: "fresh" } },
-    { op: "update", collection: "cg84_batch", key: "kept", merge: { touched: true } },
+    { op: "insert", collection: "client_batch", doc: { _key: "fresh" } },
+    { op: "update", collection: "client_batch", key: "kept", merge: { touched: true } },
   ]);
   expect(applied).toHaveLength(2);
-  expect((await db.documents.get("cg84_batch", "kept"))?.touched).toBe(true);
+  expect((await db.documents.get("client_batch", "kept"))?.touched).toBe(true);
 });
 
 test("CGQL errors are typed: syntax is 400, a viewer's mutation is 403", async () => {
   (await rejects(db.query("FOR d IN"))).toBeInstanceOf(BadRequestError);
   await db.request("POST", "/api/users", {
-    username: "cg84viewer",
+    username: "clientviewer",
     password: PASSWORD,
     role: "viewer",
   });
   const anonymous = new CogniGraph({ baseUrl: server.baseUrl });
-  const viewer = anonymous.withToken((await anonymous.login("cg84viewer", PASSWORD)).token);
+  const viewer = anonymous.withToken((await anonymous.login("clientviewer", PASSWORD)).token);
   expect(await viewer.query("RETURN 1")).toEqual([1]);
-  (await rejects(viewer.mutate("INSERT {} INTO cg84_docs"))).toBeInstanceOf(ForbiddenError);
+  (await rejects(viewer.mutate("INSERT {} INTO client_docs"))).toBeInstanceOf(ForbiddenError);
 });
 
 test("the compiled package runs under Node and the docs example runs under Bun", async () => {

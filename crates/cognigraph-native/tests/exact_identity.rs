@@ -207,7 +207,7 @@ async fn writes(backend: &NativeBackend, collection: &str) {
 }
 
 async fn lifecycle(vector: VectorMode, storage: StorageMode) {
-    let path = std::env::temp_dir().join(format!("cg33-{}", uuid::Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("exact-identity-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&path).unwrap();
     let open =
         || NativeBackend::open_with_modes(path.join("db.redb"), vector, storage, 1 << 20).unwrap();

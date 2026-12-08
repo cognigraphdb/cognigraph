@@ -34,7 +34,7 @@ impl CompletionProvider for CountingProvider {
     }
 
     fn model_name(&self) -> &str {
-        "cg3-test"
+        "directed-test"
     }
 }
 
@@ -47,7 +47,7 @@ fn request(space: &str) -> DirectedRequest {
             require_in_sentence: vec!["supplies".into()],
         }],
         chunks: vec![Chunk {
-            id: "cg3-directed-chunk".into(),
+            id: "directed-chunk".into(),
             title: String::new(),
             text: "Acme supplies Beta.".into(),
         }],
@@ -59,7 +59,7 @@ async fn undeployed_space_accepts_directed_ingestion_and_releases_transition() {
     let mut state = AppState::new(NativeBackend::new());
     let provider = Arc::new(CountingProvider::default());
     state.completion = Some(provider.clone());
-    let Json(result) = directed(State(state.clone()), None, Json(request("cg3-open")))
+    let Json(result) = directed(State(state.clone()), None, Json(request("directed-open")))
         .await
         .unwrap();
     assert_eq!(result["chunks"], 1);
@@ -67,7 +67,7 @@ async fn undeployed_space_accepts_directed_ingestion_and_releases_transition() {
     assert!(
         state
             .backend
-            .get_document(SPACE_TYPES, "cg3-open")
+            .get_document(SPACE_TYPES, "directed-open")
             .await
             .unwrap()
             .is_some()
@@ -97,7 +97,7 @@ async fn paused_tenant_rejects_directed_before_space_creation_or_completion() {
     state.completion = Some(provider.clone());
     state.promotions.pause_tenant(&current_tenant()).await;
     let before = state.backend.export_snapshot().await.unwrap();
-    let err = directed(State(state.clone()), None, Json(request("cg3-paused")))
+    let err = directed(State(state.clone()), None, Json(request("directed-paused")))
         .await
         .unwrap_err();
     assert!(matches!(err.0, CogniGraphError::Forbidden(_)), "{err:?}");
@@ -117,9 +117,13 @@ async fn degraded_authority_rejects_directed_before_space_creation_or_completion
         .unwrap()
         .insert(current_tenant(), "synthetic recovery failure".into());
     let before = state.backend.export_snapshot().await.unwrap();
-    let err = directed(State(state.clone()), None, Json(request("cg3-degraded")))
-        .await
-        .unwrap_err();
+    let err = directed(
+        State(state.clone()),
+        None,
+        Json(request("directed-degraded")),
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(err.0, CogniGraphError::ConnectionError(_)),
         "{err:?}"
@@ -161,7 +165,8 @@ async fn directed_in_flight(
 #[tokio::test]
 async fn the_completion_runs_outside_the_transition_boundary() {
     let state = AppState::new(NativeBackend::new());
-    let (provider, ingestion) = directed_in_flight(&state, &current_tenant(), "cg214-open").await;
+    let (provider, ingestion) =
+        directed_in_flight(&state, &current_tenant(), "in-flight-open").await;
     assert!(
         state
             .promotions
@@ -214,7 +219,7 @@ async fn the_completion_runs_outside_the_transition_boundary() {
     assert!(
         state
             .backend
-            .get_document(SPACE_TYPES, "cg214-open")
+            .get_document(SPACE_TYPES, "in-flight-open")
             .await
             .unwrap()
             .is_none()
@@ -227,7 +232,7 @@ async fn the_completion_runs_outside_the_transition_boundary() {
     assert!(
         state
             .backend
-            .get_document(SPACE_TYPES, "cg214-open")
+            .get_document(SPACE_TYPES, "in-flight-open")
             .await
             .unwrap()
             .is_some()
@@ -238,7 +243,8 @@ async fn the_completion_runs_outside_the_transition_boundary() {
 async fn a_pause_during_the_completion_wins_and_nothing_is_written() {
     let state = AppState::new(NativeBackend::new());
     let before = state.backend.export_snapshot().await.unwrap();
-    let (provider, ingestion) = directed_in_flight(&state, &current_tenant(), "cg214-paused").await;
+    let (provider, ingestion) =
+        directed_in_flight(&state, &current_tenant(), "in-flight-paused").await;
     tokio::time::timeout(
         Duration::from_secs(2),
         state.promotions.pause_tenant(&current_tenant()),
@@ -260,7 +266,7 @@ async fn a_tenant_recreated_during_the_completion_gets_nothing_written() {
         .unwrap();
     auth.create_tenant("acme", None).await.unwrap();
     let state = AppState::new_shared(backend).with_auth(auth);
-    let (provider, ingestion) = directed_in_flight(&state, "acme", "cg214-acme").await;
+    let (provider, ingestion) = directed_in_flight(&state, "acme", "in-flight-acme").await;
     let auth = state.auth.as_ref().unwrap();
     assert!(auth.delete_tenant("acme").await.unwrap());
     auth.create_tenant("acme", None).await.unwrap();
@@ -274,7 +280,7 @@ async fn a_tenant_recreated_during_the_completion_gets_nothing_written() {
     assert!(
         state
             .backend
-            .get_document(SPACE_TYPES, "cg214-acme")
+            .get_document(SPACE_TYPES, "in-flight-acme")
             .await
             .unwrap()
             .is_none()

@@ -173,7 +173,7 @@ impl cognigraph_embeddings::completion::CompletionProvider for Stub {
         Ok(json!({"facts": []}))
     }
     fn model_name(&self) -> &str {
-        "cg22-synthetic"
+        "example-synthetic"
     }
 }
 #[async_trait::async_trait]
@@ -219,7 +219,7 @@ async fn documented_job_required_fields_and_unknown_field_policy_match_routes() 
     );
     state
         .managed_backend
-        .create_document("cg22-notes", json!({"_key":"n","text":"Synthetic note"}))
+        .create_document("example-notes", json!({"_key":"n","text":"Synthetic note"}))
         .await
         .unwrap();
     let app = routes::jobs::router().with_state(state.clone());
@@ -316,7 +316,7 @@ async fn sideview_clamping_defaults_and_draft_wrapper_match_schema() {
     let state = state();
     state
         .managed_backend
-        .create_document("cg22-notes", json!({"_key":"n"}))
+        .create_document("example-notes", json!({"_key":"n"}))
         .await
         .unwrap();
     let app = routes::sideviews::router().with_state(state.clone());
@@ -330,7 +330,7 @@ async fn sideview_clamping_defaults_and_draft_wrapper_match_schema() {
         let (status, body) = post(
             app.clone(),
             "/generate",
-            json!({"collection":"cg22-notes","count":count,"text_field":" "}),
+            json!({"collection":"example-notes","count":count,"text_field":" "}),
             Some(&format!("count-{i}")),
         )
         .await;

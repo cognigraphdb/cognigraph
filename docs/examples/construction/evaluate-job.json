@@ -1,9 +1,9 @@
 {
   "kind": "construct.evaluate",
   "input": {
-    "space_type": "cg22-demo",
+    "space_type": "example-space",
     "eval": {
-      "space_id": "cg22-demo",
+      "space_id": "example-space",
       "questions": [
         {
           "id": "supply",

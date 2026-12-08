@@ -340,7 +340,7 @@ export async function verify(
       }
 
       for (const [name, query, expectedStatus, detail] of [
-        ["forbidden", 'RETURN DOCUMENT("_users/cg38-missing")', 403, "system-reserved"],
+        ["forbidden", 'RETURN DOCUMENT("_users/subquery-missing")', 403, "system-reserved"],
         ["runtime", "FOR x IN 1 RETURN x", 400, "FOR source must be an array"],
       ] as [string, string, number, string][]) {
         for (const prefix of ["", "EXPLAIN ANALYZE "]) {

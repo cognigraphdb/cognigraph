@@ -182,7 +182,7 @@ export async function run(binDir: string, edition: string) {
   const cli = join(binDir, "cognigraph");
   const server = join(binDir, "cognigraph-server");
   const results = [];
-  const root = mkdtempSync(join(tmpdir(), "cg66-live-"));
+  const root = mkdtempSync(join(tmpdir(), "arangodump-live-"));
   try {
     for (const source of SOURCES) {
       const label = source.replaceAll("/", "-");

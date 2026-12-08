@@ -1,7 +1,7 @@
 {
   "kind": "sideviews.generate",
   "input": {
-    "collection": "cg22-notes",
+    "collection": "example-notes",
     "text_field": "text",
     "count": 12,
     "regenerate": false

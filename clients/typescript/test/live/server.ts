@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const PASSWORD = "synthetic-cg84-password";
+export const PASSWORD = "synthetic-client-password";
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -29,7 +29,7 @@ export interface LiveServer {
 export async function startServer(): Promise<LiveServer> {
   const binary = process.env.CG_CLIENT_SERVER_BIN;
   if (!binary) throw new Error("CG_CLIENT_SERVER_BIN must name a cognigraph-server binary");
-  const directory = mkdtempSync(join(tmpdir(), "cg84-live-"));
+  const directory = mkdtempSync(join(tmpdir(), "client-live-"));
   const port = await freePort();
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "",
@@ -39,7 +39,7 @@ export async function startServer(): Promise<LiveServer> {
     COGNIGRAPH_AUTH_ENABLED: "true",
     COGNIGRAPH_ADMIN_PASSWORD: PASSWORD,
     COGNIGRAPH_HOST_ADMIN_PASSWORD: PASSWORD,
-    COGNIGRAPH_JWT_SECRET: "synthetic-cg84-jwt-secret-with-enough-length",
+    COGNIGRAPH_JWT_SECRET: "synthetic-client-jwt-secret-with-enough-length",
     COGNIGRAPH_CGQL_MUTATIONS_ENABLED: "true",
     COGNIGRAPH_EMBEDDING_PROVIDER: "none",
     COGNIGRAPH_NATIVE_PATH: join(directory, "store.redb"),

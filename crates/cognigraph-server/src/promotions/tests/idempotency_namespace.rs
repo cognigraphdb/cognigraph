@@ -5,8 +5,8 @@ use super::*;
 use crate::artifact_attestations::ARTIFACT_ATTESTATIONS_COLLECTION;
 use crate::governance::GOVERNANCE_KEY_REVOCATIONS_COLLECTION;
 
-const REVISION_KEY: &str = "cg112-repair-revision";
-const REVIEW_KEY: &str = "cg112-repair-review";
+const REVISION_KEY: &str = "idempotency-repair-revision";
+const REVIEW_KEY: &str = "idempotency-repair-review";
 
 #[test]
 fn a_key_spent_on_semantic_repair_authority_is_refused_for_every_governance_record() {
@@ -46,8 +46,8 @@ async fn flow() {
         &root,
         KeyPurpose::PolicyAuthor,
         Role::PolicyAuthor,
-        "cg112-author-principal",
-        "cg112-author-user",
+        "idempotency-author-principal",
+        "idempotency-author-user",
     )
     .await;
     let approver = register_test_governance_principal(
@@ -55,8 +55,8 @@ async fn flow() {
         &root,
         KeyPurpose::PolicyApprover,
         Role::PolicyApprover,
-        "cg112-approver-principal",
-        "cg112-approver-user",
+        "idempotency-approver-principal",
+        "idempotency-approver-user",
     )
     .await;
     let attestor = register_test_governance_principal(
@@ -64,8 +64,8 @@ async fn flow() {
         &root,
         KeyPurpose::ArtifactAttestor,
         Role::ArtifactAttestor,
-        "cg112-attestor-principal",
-        "cg112-attestor-user",
+        "idempotency-attestor-principal",
+        "idempotency-attestor-user",
     )
     .await;
     let target = PromotionTarget {
@@ -78,7 +78,7 @@ async fn flow() {
     };
 
     // The two semantic-repair record kinds spend one key each.
-    let (_, candidate) = governed_semantic_context("cg112-candidate", &binding);
+    let (_, candidate) = governed_semantic_context("idempotency-candidate", &binding);
     let revision = create_test_semantic_repair_revision(
         &state,
         &author,
@@ -106,7 +106,7 @@ async fn flow() {
             TENANT,
             INCARNATION,
             author.actor.clone(),
-            "cg112-canary-policy",
+            "idempotency-canary-policy",
             policy_request(&author, &canary),
         )
         .await
@@ -125,7 +125,7 @@ async fn flow() {
                 signed_artifact_attestation_request(
                     &attestor,
                     ArtifactKind::Verifier,
-                    "cg112-verifier",
+                    "idempotency-verifier",
                     verifier_subject(),
                 ),
             )
@@ -138,9 +138,13 @@ async fn flow() {
                 TENANT,
                 INCARNATION,
                 governance_admin(),
-                governance_user(Role::Promoter, "cg112-spare-user"),
+                governance_user(Role::Promoter, "idempotency-spare-user"),
                 REVIEW_KEY,
-                registration_request(&root, "cg112-spare-principal", "cg112-spare-user"),
+                registration_request(
+                    &root,
+                    "idempotency-spare-principal",
+                    "idempotency-spare-user",
+                ),
             )
             .await,
         "key registration",
@@ -233,11 +237,11 @@ async fn flow() {
             TENANT,
             INCARNATION,
             attestor.actor.clone(),
-            "cg112-attestation",
+            "idempotency-attestation",
             signed_artifact_attestation_request(
                 &attestor,
                 ArtifactKind::Verifier,
-                "cg112-verifier",
+                "idempotency-verifier",
                 verifier_subject(),
             ),
         )
@@ -249,7 +253,7 @@ async fn flow() {
             TENANT,
             INCARNATION,
             approver.actor.clone(),
-            "cg112-canary-approval",
+            "idempotency-canary-approval",
             approval_request(&approver, &canary_policy),
         )
         .await
@@ -257,7 +261,7 @@ async fn flow() {
     healthy(&state, &target, "after the accepted records").await;
 
     // The reverse order was always refused and still is.
-    let (_, second_candidate) = governed_semantic_context("cg112-candidate-b", &binding);
+    let (_, second_candidate) = governed_semantic_context("idempotency-candidate-b", &binding);
     let second = SemanticRepairRevisionPayload {
         semantic_repair_revision_id: semantic_repair_revision_id(
             TENANT,
@@ -283,7 +287,7 @@ async fn flow() {
                 TENANT,
                 INCARNATION,
                 author.actor.clone(),
-                "cg112-attestation",
+                "idempotency-attestation",
                 CreateSemanticRepairRevisionRequest {
                     author_signature: author.signing_key.sign(&statement).unwrap(),
                     statement,

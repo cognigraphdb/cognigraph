@@ -91,6 +91,7 @@ beforeEach(() => {
     ],
     internal_records: ["docs/architecture/design-notes/", "ui/TODO.md"],
     internal_reference_exempt: ["scripts/issue.ts", "scripts/tests/"],
+    ticket_number_fixed_bytes: {},
     semantic_neuron_test_inputs: {},
   });
   catalog = {
@@ -384,7 +385,7 @@ describe("public tree", () => {
   test("source and documentation do not name tickets or decision records", () => {
     const allowed: Record<string, string> = {
       "crates/a/src/lib.rs":
-        "// CG-N tickets are private; see ACG-1x, CG- 12, cg-12 and CG-x9.\nlet expected_promotion_head_decision_id = decision_2;\n",
+        "// CG-N tickets are private; see ACG-1x, CG- 12 and CG-x9.\nlet expected_promotion_head_decision_id = decision_2;\n",
       "docs/reference/page.md":
         "The decision_index.md.bak and decision_.md names are not records.\n",
       "docs/reference/more.md": "decision_x.mdx and decision_x.md_old are other files.\n",
@@ -411,6 +412,58 @@ describe("public tree", () => {
     expect(errors.some((e) => e.includes("CG-104") || e.includes("decision_cgql"))).toBe(false);
   });
 
+  test("a ticket number in lower case or with an underscore is refused; cgql and the like are not", () => {
+    write(
+      "crates/a/src/words.rs",
+      "// cgql, CGQL_2, cgroup, cg-x, acg12, xcg_5 and cg 12 are not ticket numbers.\n",
+    );
+    expect(run().errors).toEqual([]);
+    const refused: Record<string, string> = {
+      "clients/t/test/live.ts": 'const docs = "cg84_docs";\n',
+      "crates/a/tests/ids.rs": 'let space = "cg112";\n',
+      "scripts/probe.ts": 'mkdtempSync("cg45-live-");\n',
+      "crates/a/tests/upper.rs": 'assert_eq!(title, "CG45");\n',
+      "docs/reference/forms.md": "Named cg-12 and cg_7.\n",
+      "crates/a/tests/glued.rs": 'let marker = "cg113_marker";\n',
+    };
+    for (const [name, text] of Object.entries(refused)) write(name, text);
+    const errors = run().errors;
+    expect(errors.length).toBe(Object.keys(refused).length);
+    for (const name of Object.keys(refused))
+      expect(errors).toContain(`${name}: names an internal ticket or decision record`);
+  });
+
+  test("fixed bytes carrying a ticket number pass only as listed, with a reason, while present", () => {
+    const p = policy();
+    p.ticket_number_fixed_bytes = {
+      "crates/a/tests/legacy.rs": {
+        literals: ["legacy-CG83-"],
+        reason: "Argon2 0.5.3 hash fixture",
+      },
+    };
+    write(POLICY, p);
+    write("crates/a/tests/legacy.rs", 'verify("legacy-CG83-\u0394!");\n');
+    expect(run().errors).toEqual([]);
+    write("crates/a/tests/legacy.rs", 'verify("legacy-CG83-\u0394!"); let other = "cg84";\n');
+    expect(run().errors).toEqual([
+      "crates/a/tests/legacy.rs: names an internal ticket or decision record",
+    ]);
+    write("crates/a/tests/legacy.rs", 'verify("renamed");\n');
+    expect(run().errors).toEqual([
+      "crates/a/tests/legacy.rs: fixed ticket-number bytes `legacy-CG83-` are gone; remove the exemption",
+    ]);
+    p.ticket_number_fixed_bytes["crates/a/tests/legacy.rs"].reason = "";
+    write(POLICY, p);
+    write("crates/a/tests/legacy.rs", 'verify("legacy-CG83-\u0394!");\n');
+    expect(run().errors).toEqual([
+      "crates/a/tests/legacy.rs: fixed ticket-number bytes lack a rationale",
+    ]);
+    write("crates/a/tests/other.rs", 'verify("legacy-CG83-x");\n');
+    expect(run().errors).toContain(
+      "crates/a/tests/other.rs: names an internal ticket or decision record",
+    );
+  });
+
   test("binary content is searched as bytes", () => {
     write(
       "assets/blob.bin",
@@ -424,6 +477,7 @@ describe("public tree", () => {
     for (const key of [
       "internal_records",
       "internal_reference_exempt",
+      "ticket_number_fixed_bytes",
       "semantic_neuron_test_inputs",
     ]) {
       const broken = Object.fromEntries(Object.entries(p).filter(([name]) => name !== key));
