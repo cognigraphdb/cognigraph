@@ -8,7 +8,6 @@ use tokio::sync::RwLock;
 
 use cognigraph_core::SearchHit;
 
-use crate::normalize::normalize_query;
 use crate::similarity::{unit_similarity, unit_vector};
 use crate::size::entry_bytes;
 use crate::traits::QueryCache;
@@ -60,7 +59,8 @@ pub struct InMemoryCache {
     /// Advanced by every result invalidation. A search captures this before
     /// reading backend data and may insert only if it is unchanged.
     result_generation: AtomicU64,
-    /// Embedding cache: (normalized_query, model) → embedding vector
+    /// Embedding cache: (exact query text, model) → embedding vector. The
+    /// key is the text the provider embedded, so "IT" and "it" never share.
     embeddings: RwLock<EmbeddingCache>,
     /// Search result cache: CacheKey → results, bounded by count and bytes
     results: RwLock<Results>,
@@ -208,8 +208,7 @@ impl InMemoryCache {
 #[async_trait]
 impl QueryCache for InMemoryCache {
     async fn get_embedding(&self, query: &str, model: &str) -> Option<Vec<f64>> {
-        let normalized = normalize_query(query);
-        let key = (normalized, model.to_string());
+        let key = (query.to_string(), model.to_string());
         let mut cache = self.embeddings.write().await;
 
         if let Some(entry) = cache.get(&key) {
@@ -223,8 +222,11 @@ impl QueryCache for InMemoryCache {
     }
 
     async fn put_embedding(&self, query: &str, model: &str, embedding: Vec<f64>) {
-        let normalized = normalize_query(query);
-        let key = (normalized, model.to_string());
+        // An empty vector could only be replayed as a wrong answer.
+        if embedding.is_empty() {
+            return;
+        }
+        let key = (query.to_string(), model.to_string());
         let entry = CacheEntry {
             data: embedding,
             meta: None,

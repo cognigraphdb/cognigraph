@@ -33,12 +33,12 @@ async fn embeddings_survive_reopen() {
                 vec![0.1, 0.2, 0.3],
             )
             .await;
-        // Normalization applies on the persistent path too.
+        // Keys are the exact text the provider embedded: no folding.
         assert_eq!(
             cache
                 .get_embedding("  what is cognigraph?  ", "text-embedding-3-small")
                 .await,
-            Some(vec![0.1, 0.2, 0.3])
+            None
         );
         // Different model = different entry.
         assert_eq!(

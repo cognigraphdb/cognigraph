@@ -1,94 +1,173 @@
 //! Persistent query cache: in-memory semantics with a redb-backed
 //! embedding store underneath.
 //!
-//! Only EMBEDDINGS persist. They are deterministic per (query, model), so
-//! surviving a restart saves real provider calls; search RESULTS are
-//! TTL-bounded and go stale with the data, so they stay memory-only and
-//! die with the process. Store commits are the default `Immediate`
-//! (~4 ms fsync, benchmarks.md H4) — affordable because a store write
-//! only happens right after a fresh provider embedding call that already
-//! cost hundreds of ms; reads and result puts never touch the store.
+//! Only EMBEDDINGS persist. They are deterministic per (exact query text,
+//! model), so surviving a restart saves real provider calls; search RESULTS
+//! are TTL-bounded and go stale with the data, so they stay memory-only and
+//! die with the process.
+//!
+//! Each stored vector carries its dimension, and a row whose bytes do not
+//! match it is a miss. The store keeps at most `max_entries` embeddings and
+//! removes the oldest written first. Store reads and writes are blocking redb
+//! transactions (a write commits with an fsync), so they run on the blocking
+//! pool, never on an async worker.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 
 use cognigraph_core::SearchHit;
 
 use crate::memory::InMemoryCache;
-use crate::normalize::normalize_query;
 use crate::traits::QueryCache;
 use crate::types::{CacheConfig, CacheHit, CacheKey, CacheStats};
 
-/// (model, normalized_query) → embedding as little-endian f64 bytes.
+/// (model, exact query) → `MAGIC`, dimension (u32 LE), write sequence
+/// (u64 LE), then the vector as little-endian f64s.
 const EMBEDDINGS: TableDefinition<'_, (&str, &str), &[u8]> = TableDefinition::new("embeddings");
+/// Write sequence → (model, exact query): the eviction order.
+const ORDER: TableDefinition<'_, u64, (&str, &str)> = TableDefinition::new("embedding_order");
+/// "format" → the layout version of the two tables above.
+const META: TableDefinition<'_, &str, u64> = TableDefinition::new("embedding_meta");
+const FORMAT: u64 = 2;
+const MAGIC: &[u8; 4] = b"CGE2";
+const HEADER: usize = MAGIC.len() + 4 + 8;
 
 pub struct PersistentCache {
     memory: InMemoryCache,
-    store: Database,
+    store: Arc<Database>,
+    max_entries: usize,
 }
 
-fn encode(embedding: &[f64]) -> Vec<u8> {
-    embedding.iter().flat_map(|v| v.to_le_bytes()).collect()
+fn encode(embedding: &[f64], sequence: u64) -> Option<Vec<u8>> {
+    let dimension = u32::try_from(embedding.len()).ok()?;
+    let mut bytes = Vec::with_capacity(HEADER + embedding.len() * 8);
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&dimension.to_le_bytes());
+    bytes.extend_from_slice(&sequence.to_le_bytes());
+    bytes.extend(embedding.iter().flat_map(|v| v.to_le_bytes()));
+    Some(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Vec<f64> {
-    bytes
+/// The sequence and vector of a stored row, or `None` when the row is not in
+/// this layout or its length disagrees with its stated dimension.
+fn decode(bytes: &[u8]) -> Option<(u64, Vec<f64>)> {
+    let rest = bytes.strip_prefix(MAGIC)?;
+    let (dimension, rest) = rest.split_first_chunk::<4>()?;
+    let (sequence, floats) = rest.split_first_chunk::<8>()?;
+    let dimension = u32::from_le_bytes(*dimension) as usize;
+    if dimension == 0 || floats.len() != dimension.checked_mul(8)? {
+        return None;
+    }
+    let vector = floats
         .as_chunks::<8>()
         .0
         .iter()
         .map(|chunk| f64::from_le_bytes(*chunk))
-        .collect()
+        .collect();
+    Some((u64::from_le_bytes(*sequence), vector))
+}
+
+fn store_get(store: &Database, model: &str, query: &str) -> Option<Vec<f64>> {
+    let txn = store.begin_read().ok()?;
+    let table = txn.open_table(EMBEDDINGS).ok()?;
+    let value = table.get((model, query)).ok()??;
+    decode(value.value()).map(|(_, vector)| vector)
+}
+
+fn store_put(
+    store: &Database,
+    max_entries: usize,
+    model: &str,
+    query: &str,
+    embedding: &[f64],
+) -> Result<(), redb::Error> {
+    let txn = store.begin_write()?;
+    {
+        let mut embeddings = txn.open_table(EMBEDDINGS)?;
+        let mut order = txn.open_table(ORDER)?;
+        let previous = embeddings
+            .get((model, query))?
+            .and_then(|value| decode(value.value()))
+            .map(|(sequence, _)| sequence);
+        if let Some(sequence) = previous {
+            order.remove(sequence)?;
+        }
+        let sequence = order.last()?.map_or(0, |(last, _)| last.value() + 1);
+        let Some(bytes) = encode(embedding, sequence) else {
+            return Ok(());
+        };
+        embeddings.insert((model, query), bytes.as_slice())?;
+        order.insert(sequence, (model, query))?;
+        while embeddings.len()? > max_entries as u64 {
+            let Some((_, oldest)) = order.pop_first()? else {
+                break;
+            };
+            let (old_model, old_query) = oldest.value();
+            embeddings.remove((old_model, old_query))?;
+        }
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+fn store_clear(store: &Database) -> Result<(), redb::Error> {
+    let txn = store.begin_write()?;
+    txn.delete_table(EMBEDDINGS)?;
+    txn.delete_table(ORDER)?;
+    txn.open_table(EMBEDDINGS)?;
+    txn.open_table(ORDER)?;
+    txn.commit()?;
+    Ok(())
 }
 
 impl PersistentCache {
     /// Open (or create) the embedding store at `path`. Fails loudly on an
     /// unopenable file — a configured-but-broken cache path should not
-    /// silently degrade to memory-only.
+    /// silently degrade to memory-only. A store written in an earlier layout
+    /// is emptied: it is a cache, and its rows could be neither verified nor
+    /// evicted in order.
     pub fn open(config: CacheConfig, path: impl AsRef<Path>) -> Result<Self, String> {
         let store = Database::create(path.as_ref())
             .map_err(|e| format!("cannot open cache store {}: {e}", path.as_ref().display()))?;
-        // Ensure the table exists so first reads don't error.
-        let txn = store.begin_write().map_err(|e| e.to_string())?;
-        txn.open_table(EMBEDDINGS).map_err(|e| e.to_string())?;
-        txn.commit().map_err(|e| e.to_string())?;
+        let fail = |e: redb::Error| format!("cannot prepare cache store: {e}");
+        let txn = store.begin_write().map_err(|e| fail(e.into()))?;
+        {
+            let mut meta = txn.open_table(META).map_err(|e| fail(e.into()))?;
+            let format = meta
+                .get("format")
+                .map_err(|e| fail(e.into()))?
+                .map(|value| value.value());
+            if format != Some(FORMAT) {
+                txn.delete_table(EMBEDDINGS).map_err(|e| fail(e.into()))?;
+                txn.delete_table(ORDER).map_err(|e| fail(e.into()))?;
+                meta.insert("format", FORMAT).map_err(|e| fail(e.into()))?;
+            }
+        }
+        txn.open_table(EMBEDDINGS).map_err(|e| fail(e.into()))?;
+        txn.open_table(ORDER).map_err(|e| fail(e.into()))?;
+        txn.commit().map_err(|e| fail(e.into()))?;
+        let max_entries = config.max_entries.max(1);
         Ok(Self {
             memory: InMemoryCache::new(config),
-            store,
+            store: Arc::new(store),
+            max_entries,
         })
     }
 
-    fn store_get(&self, model: &str, query: &str) -> Option<Vec<f64>> {
-        let txn = self.store.begin_read().ok()?;
-        let table = txn.open_table(EMBEDDINGS).ok()?;
-        let value = table.get((model, query)).ok()??;
-        Some(decode(value.value()))
-    }
-
-    fn store_put(&self, model: &str, query: &str, embedding: &[f64]) {
-        let result: Result<(), redb::Error> = (|| {
-            let txn = self.store.begin_write()?;
-            txn.open_table(EMBEDDINGS)?
-                .insert((model, query), encode(embedding).as_slice())?;
-            txn.commit()?;
-            Ok(())
-        })();
-        if let Err(e) = result {
-            tracing::warn!("cache store write failed: {e}");
-        }
-    }
-
-    fn store_clear(&self) {
-        let result: Result<(), redb::Error> = (|| {
-            let txn = self.store.begin_write()?;
-            txn.delete_table(EMBEDDINGS)?;
-            txn.open_table(EMBEDDINGS)?;
-            txn.commit()?;
-            Ok(())
-        })();
-        if let Err(e) = result {
-            tracing::warn!("cache store clear failed: {e}");
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Database) -> T + Send + 'static,
+    ) -> Option<T> {
+        let store = Arc::clone(&self.store);
+        match tokio::task::spawn_blocking(move || work(&store)).await {
+            Ok(value) => Some(value),
+            Err(e) => {
+                tracing::warn!("cache store task failed: {e}");
+                None
+            }
         }
     }
 }
@@ -100,10 +179,12 @@ impl QueryCache for PersistentCache {
             return Some(hit);
         }
         // Read-through: promote a stored embedding into memory. Stored
-        // embeddings never expire (they are deterministic); promotion
-        // gives the hot ones memory-speed on subsequent lookups.
-        let normalized = normalize_query(query);
-        let embedding = self.store_get(model, &normalized)?;
+        // embeddings do not expire (they are deterministic for the exact
+        // text); promotion gives the hot ones memory speed.
+        let (model_key, query_key) = (model.to_string(), query.to_string());
+        let embedding = self
+            .blocking(move |store| store_get(store, &model_key, &query_key))
+            .await??;
         self.memory
             .put_embedding(query, model, embedding.clone())
             .await;
@@ -111,7 +192,19 @@ impl QueryCache for PersistentCache {
     }
 
     async fn put_embedding(&self, query: &str, model: &str, embedding: Vec<f64>) {
-        self.store_put(model, &normalize_query(query), &embedding);
+        // An empty vector could only be replayed as a wrong answer.
+        if embedding.is_empty() {
+            return;
+        }
+        let max_entries = self.max_entries;
+        let (model_key, query_key, stored) =
+            (model.to_string(), query.to_string(), embedding.clone());
+        let written = self
+            .blocking(move |store| store_put(store, max_entries, &model_key, &query_key, &stored))
+            .await;
+        if let Some(Err(e)) = written {
+            tracing::warn!("cache store write failed: {e}");
+        }
         self.memory.put_embedding(query, model, embedding).await;
     }
 
@@ -165,7 +258,9 @@ impl QueryCache for PersistentCache {
     }
 
     async fn clear(&self) {
-        self.store_clear();
+        if let Some(Err(e)) = self.blocking(store_clear).await {
+            tracing::warn!("cache store clear failed: {e}");
+        }
         self.memory.clear().await
     }
 
