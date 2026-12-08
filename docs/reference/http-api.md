@@ -149,6 +149,15 @@ scores are ordinary in hybrid search: with equal weights, a document found
 only by the text leg and one found only by the vector leg at the same rank
 score exactly the same.
 
+In hybrid search a chunk row or side view counts for the parent document its
+`document_id` names, so the vector and side-view legs can return one parent
+several times. `parent_hits` says how those hits count: `sum` (the default)
+adds every hit at its own rank, so a document with many matching chunks
+collects several contributions while the text leg gives it at most one;
+`best` counts only the parent's best hit, at that hit's rank in the leg;
+`collapsed` first reduces each leg to its distinct parents and ranks them 1,
+2, 3 and so on. Any other value is refused.
+
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and
 `graph_facts_limit` at 10,000. The cap is checked before anything else, so it
