@@ -3,6 +3,17 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.23 - 2026-12-08
+
+- The embedding recall benchmark page has December 2026 results: DashScope,
+  Granite R2, BGE-M3 and Qwen3 (with and without query hints) on a local
+  sidecar, every model under the `parent_hits` modes, and
+  `text-embedding-3-large` at 1536 to 256 dimensions. Under the default
+  `best`, hybrid search ranks queries in another language than the
+  documents well below vector search; the page says what to use instead.
+- The recall harness can measure Gemini on Vertex AI through a loopback
+  bridge, and checks the vector size it asked for against the stored one.
+
 ## v2.9.22 - 2026-12-08
 
 - Enterprise: an invalid completion, side-view, judge or partner-judge

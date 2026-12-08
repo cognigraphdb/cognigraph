@@ -21,6 +21,7 @@ import {
   bootstrapCi,
   CONFIGS,
   chunkLabel,
+  dimensionsLogged,
   drugKey,
   EMBEDDER_SETTINGS,
   EMBEDDERS,
@@ -35,10 +36,12 @@ import {
   parseArgs,
   providerBatchFor,
   rankOf,
+  requestedDimensions,
   SIDECAR_EMBEDDERS,
   searchBody,
   selectLabels,
   serverEnv,
+  storedDimensions,
   summarize,
   transient,
   writeReport,
@@ -483,10 +486,71 @@ describe("embedders", () => {
   test("each -hints embedder is its base embedder with input hints on; no other embedder sets them", () => {
     expect(EMBEDDERS["gemini-2-hints"]).toEqual(EMBEDDERS["gemini-2"]);
     expect(EMBEDDERS["qwen3-8b-sidecar-hints"]).toEqual(EMBEDDERS["qwen3-8b-sidecar"]);
-    expect(EMBEDDER_SETTINGS).toEqual({
+    const hinted = Object.fromEntries(
+      Object.entries(EMBEDDER_SETTINGS).filter(
+        ([, settings]) => "COGNIGRAPH_EMBEDDING_INPUT_HINTS" in settings,
+      ),
+    );
+    expect(hinted).toEqual({
       "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
       "qwen3-8b-sidecar-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
     });
+  });
+
+  test("each openai-large-N embedder asks text-embedding-3-large for N dimensions and sets nothing else", () => {
+    for (const size of ["1536", "1024", "512", "256"]) {
+      expect(EMBEDDERS[`openai-large-${size}`]).toEqual(EMBEDDERS["openai-large"]);
+      expect(EMBEDDER_SETTINGS[`openai-large-${size}`]).toEqual({
+        COGNIGRAPH_EMBEDDING_DIMENSIONS: size,
+      });
+    }
+    const sized = Object.keys(EMBEDDER_SETTINGS).filter(
+      (name) => "COGNIGRAPH_EMBEDDING_DIMENSIONS" in (EMBEDDER_SETTINGS[name] as object),
+    );
+    expect(sized.sort()).toEqual([
+      "openai-large-1024",
+      "openai-large-1536",
+      "openai-large-256",
+      "openai-large-512",
+    ]);
+  });
+
+  test("requestedDimensions reads the setting, or none", () => {
+    expect(requestedDimensions({ COGNIGRAPH_EMBEDDING_DIMENSIONS: "512" })).toBe(512);
+    expect(requestedDimensions({ COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" })).toBeNull();
+    expect(requestedDimensions({})).toBeNull();
+  });
+
+  test("storedDimensions lists each collection's distinct sizes and refuses a mismatch", () => {
+    expect(storedDimensions({ label_chunks: [512, 512], sv: [512] }, 512)).toEqual({
+      label_chunks: [512],
+      sv: [512],
+    });
+    expect(storedDimensions({ label_chunks: [3072, 3072], sv: [3072] }, null)).toEqual({
+      label_chunks: [3072],
+      sv: [3072],
+    });
+    expect(() => storedDimensions({ label_chunks: [512, 3072], sv: [512] }, 512)).toThrow(
+      "label_chunks",
+    );
+    expect(() => storedDimensions({ label_chunks: [256], sv: [3072] }, 256)).toThrow("sv");
+    expect(() => storedDimensions({ label_chunks: [], sv: [256] }, 256)).toThrow("label_chunks");
+    expect(() => storedDimensions({ label_chunks: [null, 256], sv: [256] }, 256)).toThrow(
+      "label_chunks",
+    );
+    expect(() => storedDimensions({ label_chunks: [1024, 3072], sv: [3072] }, null)).toThrow(
+      "label_chunks",
+    );
+  });
+
+  test("dimensionsLogged requires the start line naming the requested size", () => {
+    const line =
+      "INFO cognigraph_server: Embedding dimensions requested from the model dimensions=512";
+    expect(dimensionsLogged([line], 512)).toBe(true);
+    expect(dimensionsLogged([line], 256)).toBe(false);
+    expect(dimensionsLogged([line.replace("512", "5120")], 512)).toBe(false);
+    expect(dimensionsLogged([], null)).toBe(true);
+    expect(dimensionsLogged([line], null)).toBe(false);
   });
 
   test("the Qwen3 sidecar entries use the Hugging Face name, which the server recognises as Qwen3", () => {
@@ -499,12 +563,16 @@ describe("embedders", () => {
   test("the Granite R2 and Qwen3 sidecar embedders reach a sidecar through the OpenAI-compatible provider", () => {
     expect([...SIDECAR_EMBEDDERS].sort()).toEqual([
       "bge-m3-sidecar",
+      "gemini-2-vertex",
       "granite-r2-311m",
       "granite-r2-97m",
       "qwen3-8b-sidecar",
       "qwen3-8b-sidecar-hints",
     ]);
     expect(EMBEDDERS["bge-m3-sidecar"]).toEqual(["openai", "BAAI/bge-m3"]);
+    // Gemini on Vertex AI through the local bridge, under the model name the
+    // Gemini Developer API run used.
+    expect(EMBEDDERS["gemini-2-vertex"]).toEqual(["openai", "gemini-embedding-2"]);
     expect(EMBEDDERS["granite-r2-311m"]).toEqual([
       "openai",
       "ibm-granite/granite-embedding-311m-multilingual-r2",
