@@ -222,7 +222,7 @@ pub trait QueryCache: Send + Sync {
 Client Request → Rate Limit → Auth/RBAC → Axum Router → Handler → GraphBackend trait
                                                                        → NativeBackend (memory + redb)
                                     │
-                                    ├── EmbeddingProvider trait → OpenAI / Ollama
+                                    ├── EmbeddingProvider trait → the configured provider
                                     │
                                     ├── QueryCache trait → InMemoryCache (LRU + similarity)
                                     │
