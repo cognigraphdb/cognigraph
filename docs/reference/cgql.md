@@ -535,9 +535,18 @@ Two behaviours follow from how it executes, and are worth knowing:
 
 A traversal start that names no variable (a literal, a bind variable or an
 expression of those) is evaluated once before the query runs, so `DOCUMENT()` is
-not available in it: give such a start as an id. A start that reads a variable
-bound above it is correlated, resolved per row, and may use `DOCUMENT()`, as in
-`FOR o IN 1..1 OUTBOUND DOCUMENT(p.owner)._id manages`.
+not available in it: give such a start as an id. Validation refuses a
+`DOCUMENT()` call there with `DOCUMENT() is not supported in a traversal start
+that reads no variable: pass the start id, or bind the document with LET and
+start from that variable`. A start that reads a variable bound above it is
+correlated, resolved per row, and may use `DOCUMENT()`, as in
+`FOR o IN 1..1 OUTBOUND DOCUMENT(p.owner)._id manages` or
+`LET g = DOCUMENT("growers/g1") FOR o IN 1..1 OUTBOUND g._id manages`.
+An uncorrelated start that is not a string, whether written as a literal or
+passed as a bind variable, fails with `traversal start must be a document id
+string, got <kind>` (`a number`, `a boolean`, `null`, `an array` or
+`an object`). A correlated start that is not a string for some row yields no
+rows for that row.
 
 ## Bind Variables
 
@@ -807,8 +816,9 @@ The validator checks:
   arguments; `VECTOR_SEARCH` is not used as a normal function
 - `LIMIT` is greater than zero and below the configured maximum; a `LIMIT`
   bind variable is checked before execution to be a non-negative integer
-- traversal depth is below the configured maximum, and a traversal start is
-  not a literal that could never be an identifier
+- traversal depth is below the configured maximum, a traversal start is not
+  a literal that could never be an id, and a start that reads no variable
+  does not call `DOCUMENT()`
 - vector search input is a bind variable or numeric array literal, and
   `VECTOR_SEARCH` is the first `FOR` of the outermost query
 - subqueries are `LET` values (expression-position subqueries are rewritten

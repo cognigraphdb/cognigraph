@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.8.1 - 2026-12-08
+
+- A CGQL traversal start that calls `DOCUMENT()` without reading a variable is
+  refused with a message that says how to write it, and a start that is not a
+  string names what it got instead of reporting an unknown identifier.
+
 ## v2.8.0 - 2026-12-08
 
 - Reads no longer return a document's stored `embedding` in any storage
