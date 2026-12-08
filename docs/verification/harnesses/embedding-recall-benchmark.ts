@@ -85,6 +85,11 @@ const SENTENCE_END = new RegExp(`(?<=[.!?])[${PY_SPACE_CLASS}]+`);
 export const EMBEDDERS: Record<string, [string, string]> = {
   "openai-small": ["openai", "text-embedding-3-small"],
   "openai-large": ["openai", "text-embedding-3-large"],
+  // The same model asked for fewer dimensions (COGNIGRAPH_EMBEDDING_DIMENSIONS).
+  "openai-large-1536": ["openai", "text-embedding-3-large"],
+  "openai-large-1024": ["openai", "text-embedding-3-large"],
+  "openai-large-512": ["openai", "text-embedding-3-large"],
+  "openai-large-256": ["openai", "text-embedding-3-large"],
   "gemini-2": ["gemini", "gemini-embedding-2"],
   "gemini-2-hints": ["gemini", "gemini-embedding-2"],
   // The same model on Vertex AI, through vertex-embedding-bridge.ts at
@@ -153,7 +158,52 @@ export const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING
 export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
   "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
   "qwen3-8b-sidecar-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+  "openai-large-1536": { COGNIGRAPH_EMBEDDING_DIMENSIONS: "1536" },
+  "openai-large-1024": { COGNIGRAPH_EMBEDDING_DIMENSIONS: "1024" },
+  "openai-large-512": { COGNIGRAPH_EMBEDDING_DIMENSIONS: "512" },
+  "openai-large-256": { COGNIGRAPH_EMBEDDING_DIMENSIONS: "256" },
 };
+
+const DIMENSIONS_LOG = "Embedding dimensions requested from the model";
+
+/** The vector size an embedder's settings request, if any. */
+export function requestedDimensions(settings: Record<string, string>): number | null {
+  const value = settings.COGNIGRAPH_EMBEDDING_DIMENSIONS;
+  return value === undefined ? null : Number(value);
+}
+
+/** Whether the start log names exactly the requested size, or no size when none was requested. */
+export function dimensionsLogged(lines: string[], expected: number | null): boolean {
+  const logged = lines.filter((line) => line.includes(DIMENSIONS_LOG));
+  if (expected === null) return logged.length === 0;
+  return logged.some((line) => new RegExp(`dimensions=${expected}(?![0-9])`).test(line));
+}
+
+/**
+ * Each collection's distinct stored vector sizes (from the read-only
+ * `_vector.dimension` marker). Every collection must hold one size, the
+ * requested one when a size was requested.
+ */
+export function storedDimensions(
+  sizes: Record<string, (number | null)[]>,
+  expected: number | null,
+): Record<string, number[]> {
+  const distinct: Record<string, number[]> = {};
+  for (const [collection, values] of Object.entries(sizes)) {
+    const found = [...new Set(values)];
+    if (
+      found.length !== 1 ||
+      typeof found[0] !== "number" ||
+      (expected !== null && found[0] !== expected)
+    ) {
+      throw new Error(
+        `${collection} holds vectors of sizes ${JSON.stringify(found)}, expected ${expected ?? "one size"}`,
+      );
+    }
+    distinct[collection] = found as number[];
+  }
+  return distinct;
+}
 const HINTS_LOG = "Embedding input hints on";
 const PROVIDER_LOG: Record<string, string> = {
   openai: "Embedding provider: OpenAI",
@@ -1128,16 +1178,32 @@ async function cmdRun(args: Args): Promise<void> {
           `input hints are ${hinted ? "on" : "off"}, not as ${args.embedder} sets them`,
         );
       }
+      const expectedSize = requestedDimensions(settings);
+      if (!dimensionsLogged(logLines(), expectedSize)) {
+        throw new Error(
+          `the start log does not confirm ${expectedSize ?? "the model's own"} dimensions`,
+        );
+      }
+      const api = await login(base);
+      const outcome = await runEmbedder(
+        api,
+        docs,
+        sideviews,
+        queries,
+        model,
+        args.workers as number,
+        providerBatch,
+      );
+      const sizes: Record<string, (number | null)[]> = {};
+      for (const collection of ["label_chunks", "sv"]) {
+        sizes[collection] = (
+          await api.call("POST", "/api/search/query", {
+            query: `FOR d IN ${collection} RETURN d._vector.dimension`,
+          })
+        ).results;
+      }
       return [
-        await runEmbedder(
-          await login(base),
-          docs,
-          sideviews,
-          queries,
-          model,
-          args.workers as number,
-          providerBatch,
-        ),
+        { ...outcome, vector_dimensions: storedDimensions(sizes, expectedSize) },
         found,
       ] as const;
     },
