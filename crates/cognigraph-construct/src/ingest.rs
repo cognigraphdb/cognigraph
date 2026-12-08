@@ -235,6 +235,27 @@ pub async fn ingest_chunks_grounded_within(
         }
     }
 
+    // A fact edge addresses its endpoints as `entities/<key>`; a rule whose
+    // endpoint is not a declared entity would write an edge to a vertex that
+    // does not exist (materialization refuses the same configuration).
+    for rule in &config.relation_rules {
+        for endpoint in [&rule.source, &rule.target] {
+            let key = entity_key(endpoint);
+            if key.is_empty() {
+                return Err(CogniGraphError::ValidationError(format!(
+                    "relation rule `{} --{}--> {}` endpoint `{endpoint}` must contain at least one ASCII letter or digit",
+                    rule.source, rule.relation, rule.target
+                )));
+            }
+            if !entities_by_key.contains_key(&key) {
+                return Err(CogniGraphError::ValidationError(format!(
+                    "relation rule `{} --{}--> {}` names `{endpoint}`, which is not a declared entity",
+                    rule.source, rule.relation, rule.target
+                )));
+            }
+        }
+    }
+
     // Hold this through the snapshot reads and the replacement transaction.
     // Unsupported backends and malformed requests fail before entering the
     // critical section or creating collections.

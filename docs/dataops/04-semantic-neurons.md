@@ -251,7 +251,9 @@ it.
 
 Readable sanitized keys are not collision-free. Ingestion validates each
 stored chunk's raw `space_id` and `chunk_id`, rejects colliding chunk or entity
-identities, and rejects identifiers that sanitize to an empty key. A legacy
+identities, and rejects identifiers that sanitize to an empty key. A relation
+rule whose source or target is not a declared entity is rejected before
+anything is written, as a governed materialization rejects it. A legacy
 chunk without raw `chunk_id` cannot be distinguished safely from a collision:
 rebuild the derived `chunks`, `mentions`, and `facts` collections before
 re-ingesting that key.

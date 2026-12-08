@@ -494,3 +494,60 @@ async fn materialization_grounds_with_the_revision_of_the_derivation_it_reproduc
     );
     assert_eq!(semantic[1].len(), 1);
 }
+
+/// An edited space type renamed an entity but not the rule naming it: ingest
+/// refuses it before writing anything, as materialization does.
+#[tokio::test]
+async fn a_rule_naming_an_undeclared_entity_fails_ingest_and_materialization_alike() {
+    let dangling = space(json!({
+        "id": "dangling",
+        "entities": [{"name": "Alpha", "type": "company", "aliases": []}],
+        "relation_rules": [{
+            "source": "Alpha", "relation": "CONNECTS", "target": "Beta",
+            "when_any": ["connects"]
+        }]
+    }));
+    let chunks = vec![Chunk {
+        id: "c1".into(),
+        title: String::new(),
+        text: "Alpha connects Beta.".into(),
+    }];
+    let backend = NativeBackend::new();
+    let error = ingest_chunks(&backend, "dangling", &dangling, &chunks, &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("`Beta`") && error.contains("not a declared entity"),
+        "{error}"
+    );
+    assert!(
+        !matches!(backend.get_document("entities", "alpha").await, Ok(Some(_))),
+        "nothing is written"
+    );
+    assert_eq!(
+        derive_materialized_graph("dangling", &chunks, &dangling, &[], options()).await,
+        Err(MaterializationError::MissingEntityDefinition {
+            name: "Beta".into()
+        })
+    );
+
+    // An endpoint with no ASCII letter or digit has no entity key at all.
+    let unkeyed = space(json!({
+        "id": "unkeyed",
+        "entities": [{"name": "Alpha", "type": "company", "aliases": []}],
+        "relation_rules": [{
+            "source": "Alpha", "relation": "CONNECTS", "target": "!!!",
+            "when_any": ["connects"]
+        }]
+    }));
+    let error = ingest_chunks(&backend, "unkeyed", &unkeyed, &chunks, &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("`!!!`"), "{error}");
+    assert_eq!(
+        derive_materialized_graph("unkeyed", &chunks, &unkeyed, &[], options()).await,
+        Err(MaterializationError::MissingEntityDefinition { name: "!!!".into() })
+    );
+}
