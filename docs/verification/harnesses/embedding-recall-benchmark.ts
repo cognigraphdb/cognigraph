@@ -87,6 +87,9 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   "openai-large": ["openai", "text-embedding-3-large"],
   "gemini-2": ["gemini", "gemini-embedding-2"],
   "gemini-2-hints": ["gemini", "gemini-embedding-2"],
+  // The same model on Vertex AI, through vertex-embedding-bridge.ts at
+  // --sidecar-url, for Google access by Application Default Credentials.
+  "gemini-2-vertex": ["openai", "gemini-embedding-2"],
   "qwen3-8b": ["ollama", "qwen3-embedding:8b"],
   // Qwen3-Embedding 8B behind an OpenAI-compatible sidecar; the Hugging Face
   // name is what the server matches to apply the Qwen3 query instruction.
@@ -104,6 +107,7 @@ export const EMBEDDERS: Record<string, [string, string]> = {
 // Embeddings Inference) at --sidecar-url, through COGNIGRAPH_EMBEDDING_BASE_URL.
 export const SIDECAR_EMBEDDERS = new Set([
   "bge-m3-sidecar",
+  "gemini-2-vertex",
   "granite-r2-311m",
   "granite-r2-97m",
   "qwen3-8b-sidecar",
