@@ -7,6 +7,9 @@ fixes are named as such.
 
 - Dependencies: `schannel` 0.1.31, the Windows TLS crate, which is not
   compiled into the Linux or macOS builds.
+- The pre-push gate no longer passes git's repository variables to the
+  suites it runs. A push from a linked worktree could otherwise let the
+  tooling tests write commits and settings into the real repository.
 
 ## v2.9.20 - 2026-12-08
 

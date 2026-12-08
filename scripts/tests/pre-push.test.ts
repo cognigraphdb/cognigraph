@@ -365,6 +365,38 @@ describe("main", () => {
     );
   });
 
+  test("git's repository variables do not reach the suites; other variables do", () => {
+    // Git exports these to the hook. From a linked worktree GIT_DIR is an
+    // absolute path into the shared repository, so a suite's own `git init`
+    // and `git commit` in a scratch directory would write to the real one.
+    const hook = {
+      GIT_DIR: join(box.root, ".git"),
+      GIT_WORK_TREE: box.root,
+      GIT_INDEX_FILE: join(box.root, ".git", "index"),
+      GIT_COMMON_DIR: join(box.root, ".git"),
+      GIT_OBJECT_DIRECTORY: join(box.root, ".git", "objects"),
+      GIT_PREFIX: "scripts/",
+    };
+    const kept = { GIT_SSH_COMMAND: "ssh -o ServerAliveInterval=30", GIT_TERMINAL_PROMPT: "0" };
+    const seen: Record<string, string | undefined>[] = [];
+    spyOn(gate, "suite").mockImplementation(() => {
+      seen.push({ ...process.env });
+    });
+    spyOn(gate, "clean").mockImplementation(() => {});
+    Object.assign(process.env, hook, kept);
+    try {
+      main();
+    } finally {
+      for (const name of [...Object.keys(hook), ...Object.keys(kept)]) delete process.env[name];
+    }
+    expect(seen).toHaveLength(2);
+    for (const env of seen) {
+      for (const name of Object.keys(hook)) expect(env[name]).toBeUndefined();
+      expect(env.GIT_SSH_COMMAND).toBe(kept.GIT_SSH_COMMAND);
+      expect(env.GIT_TERMINAL_PROMPT).toBe("0");
+    }
+  });
+
   test("no updates means nothing to check", () => {
     const suite = spyOn(gate, "suite").mockImplementation(() => {});
     gate.main(["origin", box.remote], "");
