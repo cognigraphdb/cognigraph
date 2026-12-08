@@ -39,6 +39,7 @@ pub(crate) fn cgql_error(error: ExecutionError, budget: &ExecutionBudget) -> App
         | E::ExpectedBool
         | E::ExpectedVector
         | E::ExpectedArraySource
+        | E::TraversalStartNotId(_)
         // The caller named the wrong document: 400.
         | E::InvalidDocumentKey
         | E::MutationKeyOutsideCollection { .. } => CogniGraphError::ValidationError(message),

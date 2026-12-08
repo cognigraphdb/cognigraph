@@ -580,12 +580,7 @@ async fn materialize_backend_plan(
                             );
                             continue;
                         }
-                        let start_vertex = eval_expr(start, &Env::new(), &cx.eval())?
-                            .as_str()
-                            .map(str::to_string)
-                            .ok_or_else(|| {
-                                ExecutionError::IdentifierNotFound("traversal start".into())
-                            })?;
+                        let start_vertex = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
                         let paths = backend
                             .traverse(&start_vertex, &opts)
                             .await
@@ -781,47 +776,28 @@ pub(super) fn is_synthetic_var(name: &str) -> bool {
     name.starts_with('$')
 }
 
-/// Does this traversal start expression read the enclosing row?
-///
-/// An expression that names no variable — a literal or a bind variable — has
-/// the same value for every row, so it is materialized once before the run, as
-/// it always was. Anything that reaches for an identifier is correlated and can
-/// only be resolved per row. Erring toward "correlated" is the safe direction:
-/// it costs a per-row resolution, while erring the other way would evaluate the
-/// start against an environment that does not have the variable.
+/// Does this traversal start expression read the enclosing row? See
+/// [`crate::validation::reads_variable`].
 pub(super) fn is_correlated_start(start: &Expr) -> bool {
-    fn walk(expr: &Expr, found: &mut bool) {
-        if *found {
-            return;
-        }
-        match expr {
-            Expr::Identifier(_) => *found = true,
-            Expr::Unary { expr, .. } => walk(expr, found),
-            Expr::Binary { left, right, .. } => {
-                walk(left, found);
-                walk(right, found);
+    crate::validation::reads_variable(start)
+}
+
+/// An uncorrelated start, evaluated once, as the id it must be.
+pub(super) fn start_id(value: Value) -> Result<String, ExecutionError> {
+    match value {
+        Value::String(id) => Ok(id),
+        other => Err(ExecutionError::TraversalStartNotId(
+            match other {
+                Value::Number(_) => "a number",
+                Value::Bool(_) => "a boolean",
+                Value::Null => "null",
+                Value::Array(_) => "an array",
+                Value::Object(_) => "an object",
+                Value::String(_) => unreachable!("matched above"),
             }
-            Expr::FunctionCall { args, .. } => args.iter().for_each(|a| walk(a, found)),
-            Expr::Field { base, .. } => walk(base, found),
-            Expr::Array(items) => items.iter().for_each(|i| walk(i, found)),
-            Expr::Object(fields) => fields.iter().for_each(|f| walk(&f.value, found)),
-            Expr::Conditional {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                walk(condition, found);
-                walk(then_branch, found);
-                walk(else_branch, found);
-            }
-            // A subquery cannot appear here (grammar restricts it to LET
-            // values), and the remaining variants are literals.
-            _ => {}
-        }
+            .to_string(),
+        )),
     }
-    let mut found = false;
-    walk(start, &mut found);
-    found
 }
 
 struct TraversalPlanRef<'a> {
@@ -840,10 +816,11 @@ fn traversal_rows(
     dataset: &InMemoryDataset,
     bind_vars: &BindVars,
 ) -> Result<Vec<Env>, ExecutionError> {
-    let start_id = eval_expr(plan.start, &Env::new(), &EvalCtx::new(bind_vars))?
-        .as_str()
-        .map(str::to_string)
-        .ok_or(ExecutionError::IdentifierNotFound("traversal start".into()))?;
+    let start_id = start_id(eval_expr(
+        plan.start,
+        &Env::new(),
+        &EvalCtx::new(bind_vars),
+    )?)?;
     let hits = traversal_hits(
         dataset,
         &start_id,

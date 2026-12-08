@@ -14,6 +14,8 @@ mod document_errors;
 mod dynamic_analysis;
 #[path = "backend_executor/limit_binds.rs"]
 mod limit_binds;
+#[path = "backend_executor/traversal_start.rs"]
+mod traversal_start;
 
 #[tokio::test]
 async fn executes_collection_query_against_graph_backend() {

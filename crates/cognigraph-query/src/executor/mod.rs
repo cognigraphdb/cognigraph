@@ -171,6 +171,11 @@ pub enum ExecutionError {
     #[error("identifier `{0}` not found")]
     IdentifierNotFound(String),
 
+    /// A traversal start that is uncorrelated (it reads no variable) evaluated
+    /// to something other than an id string; the payload names what it got.
+    #[error("traversal start must be a document id string, got {0}")]
+    TraversalStartNotId(String),
+
     #[error("expected numeric value")]
     ExpectedNumber,
 
