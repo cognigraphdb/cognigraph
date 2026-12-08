@@ -45,6 +45,8 @@ pub struct Config {
     /// Where the `openai` embedding provider sends requests, resolved and
     /// checked at start; `None` for other providers.
     pub(crate) openai_embedding: Option<crate::embedding_endpoint::OpenAiEmbeddingEndpoint>,
+    /// Other origins a browser may call the API from.
+    pub cors_allowed_origins: crate::cors::CorsOrigins,
     /// Embedding model name override
     pub embedding_model: Option<String>,
     /// Ollama base URL override
@@ -252,6 +254,7 @@ impl Config {
             embedding_base_url: s.text("COGNIGRAPH_EMBEDDING_BASE_URL"),
             embedding_api_key: s.text("COGNIGRAPH_EMBEDDING_API_KEY"),
             openai_embedding: None,
+            cors_allowed_origins: Default::default(),
             embedding_model: s.text("COGNIGRAPH_EMBEDDING_MODEL"),
             ollama_base_url: s.text("OLLAMA_BASE_URL"),
             embedding_timeout_secs: embedding_timeout_secs(&mut s),
@@ -373,6 +376,10 @@ impl Config {
         ) {
             Ok(endpoint) => config.openai_embedding = endpoint,
             Err(error) => s.reject(&error.name, error.problem),
+        }
+        match crate::cors::parse(s.text(crate::cors::SETTING).as_deref()) {
+            Ok(origins) => config.cors_allowed_origins = origins,
+            Err(problem) => s.reject(crate::cors::SETTING, problem),
         }
         s.finish()?;
         Ok(config)
@@ -655,6 +662,10 @@ mod input_hints_tests;
 #[cfg(test)]
 #[path = "config_embedding_endpoint_tests.rs"]
 mod embedding_endpoint_tests;
+
+#[cfg(test)]
+#[path = "config_cors_tests.rs"]
+mod cors_tests;
 
 #[cfg(test)]
 #[path = "config_login_failure_limit_tests.rs"]

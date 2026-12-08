@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.10 - 2026-12-08
+
+- Security: the server no longer allows every origin by default. Browser
+  pages on other origins can call the API only when
+  `COGNIGRAPH_CORS_ALLOWED_ORIGINS` lists them (or `*`); the embedded
+  console is unaffected. Set it to the console's origin for the split-port
+  development setup. Preflights now name `Authorization` instead of `*`,
+  so a listed page can send its token.
+
 ## v2.9.9 - 2026-12-08
 
 - A daily CI run checks `develop` and `main` for new security advisories
