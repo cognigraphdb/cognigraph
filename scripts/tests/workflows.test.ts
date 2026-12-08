@@ -166,8 +166,8 @@ describe("CI workflow", async () => {
       (docker.strategy?.matrix.include ?? []).map((leg) => [leg.platform, leg]),
     );
     expect(Object.keys(legs).sort()).toEqual(["linux/amd64", "linux/arm64"]);
-    expect(legs["linux/amd64"]?.runner).toBe("ubuntu-24.04");
-    expect(legs["linux/arm64"]?.runner).toBe("ubuntu-24.04-arm");
+    expect(legs["linux/amd64"]?.runner).toBe("ubuntu-26.04");
+    expect(legs["linux/arm64"]?.runner).toBe("ubuntu-26.04-arm");
     expect(new Set(Object.values(legs).map((leg) => leg.arch))).toEqual(
       new Set(["amd64", "arm64"]),
     );
@@ -188,7 +188,7 @@ describe("CI workflow", async () => {
     expect(publish.if).toBe(PUBLISH);
     expect(publish.needs).toContain("docker");
     expect(publish.needs).toContain("gates");
-    expect(publish["runs-on"]).toBe("ubuntu-24.04");
+    expect(publish["runs-on"]).toBe("ubuntu-26.04");
     expect(Object.values(publish.permissions ?? {}).every((value) => value === "read")).toBe(true);
     const download = publish.steps.findIndex((s) =>
       s.uses?.startsWith("actions/download-artifact@"),
@@ -282,7 +282,7 @@ describe("toolchain canary", async () => {
   test("is read-only and uses the reviewed action revisions", async () => {
     expect(flow.permissions).toEqual({ contents: "read" });
     expect(Object.values(lints.permissions ?? {}).every((value) => value === "read")).toBe(true);
-    expect(lints["runs-on"]).toBe("ubuntu-24.04");
+    expect(lints["runs-on"]).toBe("ubuntu-26.04");
     const reviewed = new Set(
       Object.values((await workflow()).jobs).flatMap((j) =>
         (j.steps ?? []).flatMap((s) => (s.uses ? [s.uses] : [])),
@@ -339,7 +339,7 @@ describe("dependency drift", async () => {
   test("is read-only and uses the reviewed action revisions", async () => {
     expect(flow.permissions).toEqual({ contents: "read" });
     expect(Object.values(drift.permissions ?? {}).every((value) => value === "read")).toBe(true);
-    expect(drift["runs-on"]).toBe("ubuntu-24.04");
+    expect(drift["runs-on"]).toBe("ubuntu-26.04");
     const reviewed = new Set(
       Object.values((await workflow()).jobs).flatMap((j) =>
         (j.steps ?? []).flatMap((s) => (s.uses ? [s.uses] : [])),
@@ -368,5 +368,31 @@ describe("dependency drift", async () => {
       true,
     );
     expect(drift.steps.some((s) => "continue-on-error" in s)).toBe(false);
+  });
+});
+
+describe("runner image", () => {
+  // Every Linux job runs on the reviewed Ubuntu image, never on a moving alias:
+  // the runner changes only through an edit of these files.
+  test("every Linux job and matrix leg names the pinned Ubuntu 26.04 image", async () => {
+    const names = [...new Bun.Glob("*.yml").scanSync(resolve(root, ".github/workflows"))].sort();
+    expect(names.length).toBeGreaterThan(0);
+    const labels: string[] = [];
+    for (const name of names) {
+      for (const [id, j] of Object.entries((await workflow(name)).jobs)) {
+        const legs = j.strategy?.matrix.include ?? [];
+        const runner = j["runs-on"];
+        if (runner.includes("${{")) {
+          for (const leg of legs) labels.push(`${name}/${id}: ${leg.runner}`);
+        } else {
+          labels.push(`${name}/${id}: ${runner}`);
+        }
+      }
+    }
+    const linux = labels.filter((l) => /: ubuntu/.test(l));
+    expect(linux.length).toBeGreaterThan(0);
+    const off = linux.filter((l) => !/: ubuntu-26\.04(-arm)?$/.test(l));
+    expect(off).toEqual([]);
+    expect(labels.some((l) => l.endsWith(": ubuntu-26.04-arm"))).toBe(true);
   });
 });
