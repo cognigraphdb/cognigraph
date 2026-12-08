@@ -498,11 +498,13 @@ describe("embedders", () => {
 
   test("the Granite R2 and Qwen3 sidecar embedders reach a sidecar through the OpenAI-compatible provider", () => {
     expect([...SIDECAR_EMBEDDERS].sort()).toEqual([
+      "bge-m3-sidecar",
       "granite-r2-311m",
       "granite-r2-97m",
       "qwen3-8b-sidecar",
       "qwen3-8b-sidecar-hints",
     ]);
+    expect(EMBEDDERS["bge-m3-sidecar"]).toEqual(["openai", "BAAI/bge-m3"]);
     expect(EMBEDDERS["granite-r2-311m"]).toEqual([
       "openai",
       "ibm-granite/granite-embedding-311m-multilingual-r2",

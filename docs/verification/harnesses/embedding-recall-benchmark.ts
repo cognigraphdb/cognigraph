@@ -96,12 +96,14 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   "dashscope-v4": ["openai", "text-embedding-v4"],
   "dashscope-v3": ["openai", "text-embedding-v3"],
   "bge-m3": ["ollama", "bge-m3"],
+  "bge-m3-sidecar": ["openai", "BAAI/bge-m3"],
   "granite-r2-311m": ["openai", "ibm-granite/granite-embedding-311m-multilingual-r2"],
   "granite-r2-97m": ["openai", "ibm-granite/granite-embedding-97m-multilingual-r2"],
 };
 // Embedders served by a local OpenAI-compatible sidecar (such as Text
 // Embeddings Inference) at --sidecar-url, through COGNIGRAPH_EMBEDDING_BASE_URL.
 export const SIDECAR_EMBEDDERS = new Set([
+  "bge-m3-sidecar",
   "granite-r2-311m",
   "granite-r2-97m",
   "qwen3-8b-sidecar",
