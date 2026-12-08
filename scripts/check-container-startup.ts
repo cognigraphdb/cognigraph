@@ -93,10 +93,48 @@ export const startup = {
     }
   },
 
-  async origin(container: string): Promise<string> {
-    const base = origin(container);
+  async origin(container: string, port = 3000): Promise<string> {
+    const base = origin(container, port);
     await ready(base);
     return base;
+  },
+
+  /** The image HEALTHCHECK status once it leaves `starting` (90 s at most). */
+  async health(container: string): Promise<string> {
+    let health = "starting";
+    for (let attempt = 0; attempt < 90; attempt++) {
+      health = docker.output("docker", "inspect", "-f", "{{.State.Health.Status}}", container);
+      if (health !== "starting") break;
+      await docker.sleep(1000);
+    }
+    return health;
+  },
+
+  /** A container serving on another COGNIGRAPH_PORT: the HEALTHCHECK must
+   * follow it to that port. The container is always removed. */
+  async healthyOnPort(
+    create: string[],
+    image: string,
+    env: Record<string, string | undefined>,
+    port: number,
+  ): Promise<void> {
+    const command = [
+      ...create,
+      "--publish",
+      `127.0.0.1::${port}`,
+      "--env",
+      `COGNIGRAPH_PORT=${port}`,
+      image,
+    ];
+    const container = docker.command(command, { env });
+    try {
+      docker.output("docker", "start", container);
+      await startup.origin(container, port);
+      const health = await startup.health(container);
+      require(health === "healthy", `Image HEALTHCHECK on port ${port} reported ${health}`);
+    } finally {
+      docker.output("docker", "rm", "--force", "--volumes", container);
+    }
   },
 
   async run(image: string, edition: string, browser: boolean): Promise<void> {
@@ -130,13 +168,11 @@ export const startup = {
       // Root without an explicit mount contract must never start the server.
       startup.rejected(common, image);
       // Secrets are passed by name; their values come from this process's environment.
-      const command = [
+      const create = [
         "docker",
         "create",
         ...common,
         ...settings,
-        "--publish",
-        "127.0.0.1::3000",
         "--env",
         "COGNIGRAPH_AUTH_ENABLED=true",
         "--env",
@@ -146,8 +182,8 @@ export const startup = {
         "--env",
         "COGNIGRAPH_EMBEDDING_PROVIDER=none",
       ];
-      if (edition === "enterprise") command.push("--env", "COGNIGRAPH_HOST_ADMIN_PASSWORD");
-      container = docker.command([...command, image], { env });
+      if (edition === "enterprise") create.push("--env", "COGNIGRAPH_HOST_ADMIN_PASSWORD");
+      container = docker.command([...create, "--publish", "127.0.0.1::3000", image], { env });
       docker.output("docker", "start", container);
       let base = await startup.origin(container);
       const status = pid1Status(container);
@@ -175,12 +211,7 @@ export const startup = {
       ) === "10001:10001:700", "Unexpected data directory permissions");
       await consoleCheck(base);
       // The image HEALTHCHECK runs the bundled CLI (no curl ships); it must pass.
-      let health = "starting";
-      for (let attempt = 0; attempt < 90; attempt++) {
-        health = docker.output("docker", "inspect", "-f", "{{.State.Health.Status}}", container);
-        if (health !== "starting") break;
-        await docker.sleep(1000);
-      }
+      const health = await startup.health(container);
       require(health === "healthy", `Image HEALTHCHECK reported ${health}`);
       await http(
         base,
@@ -228,6 +259,8 @@ export const startup = {
       docker.output("docker", "stop", "--timeout", "30", container);
       require(docker.output("docker", "inspect", "--format", "{{.State.ExitCode}}", container) ===
         "0", "Server did not shut down cleanly");
+      // The same volume served on another port: the HEALTHCHECK follows COGNIGRAPH_PORT.
+      await startup.healthyOnPort(create, image, env, 8080);
       // A pre-existing symlink must fail before ownership changes or server startup.
       docker.output(
         "docker",
@@ -244,7 +277,8 @@ export const startup = {
       startup.rejected([...common, ...settings], image);
       console.log(
         `PASS container [${edition}]: console/assets, root rejection, UID/capabilities, ` +
-          `private volume, restart, shutdown, symlink rejection; browser=${browser}`,
+          `private volume, restart, shutdown, health check on another port, symlink rejection; ` +
+          `browser=${browser}`,
       );
     } finally {
       if (container) docker.output("docker", "rm", "--force", "--volumes", container);

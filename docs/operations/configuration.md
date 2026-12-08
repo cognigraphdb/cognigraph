@@ -180,7 +180,7 @@ itself, and may share its environment.
 |---|---|---|
 | `COGNIGRAPH_CONTAINER_INIT` | Container image | Set to `1` by the image. When the process starts as root with it set, start-up requires the Railway volume (`RAILWAY_VOLUME_MOUNT_PATH=/data` and `COGNIGRAPH_NATIVE_PATH=/data/native/cognigraph.redb`), creates the private `/data/native` directory once, then drops to user 10001 before the server starts. Ignored when not root |
 | `RAILWAY_VOLUME_MOUNT_PATH` | Container image | The volume mount Railway reports; checked only by the root start-up above |
-| `COGNIGRAPH_URL` / `COGNIGRAPH_TOKEN` | CLI | Server address and API token when `--url` / `--token` are not given ([CLI](cli.md)) |
+| `COGNIGRAPH_URL` / `COGNIGRAPH_TOKEN` | CLI | Server address and API token when `--url` / `--token` are not given; without a URL the CLI uses `http://127.0.0.1:$COGNIGRAPH_PORT` (3000 when unset) ([CLI](cli.md)) |
 | `COGNIGRAPH_PASSWORD` | CLI | Password for `login`, `user create`, `user password` and the first tenant Admin; without it the CLI reads one line from standard input |
 | `COGNIGRAPH_CLI_TIMEOUT_SECS` | CLI | Total time limit of one CLI request when `--timeout` is not given; `0` or unset means none |
 

@@ -66,7 +66,8 @@ count blank lines. On success the command prints the totals: `stored`,
 empty file sends nothing and reports `stored: 0`.
 
 Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
-env; user/token commands accept usernames or raw user keys; exit code 0 on
+env; with neither URL the CLI uses `http://127.0.0.1` on `COGNIGRAPH_PORT`
+(3000 when unset), the port a server sharing its environment listens on; user/token commands accept usernames or raw user keys; exit code 0 on
 success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
 everything.
 

@@ -43,14 +43,17 @@ fn main() {
     if let Command::ImportArangodump(options) = &invocation.command {
         std::process::exit(arangodump::run_cli(options));
     }
-    let url = invocation
-        .url
-        .or_else(|| {
-            std::env::var("COGNIGRAPH_URL")
-                .ok()
-                .filter(|v| !v.is_empty())
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:3000".into());
+    let url = match client::server_url(
+        invocation.url,
+        std::env::var("COGNIGRAPH_URL").ok().as_deref(),
+        std::env::var("COGNIGRAPH_PORT").ok().as_deref(),
+    ) {
+        Ok(url) => url,
+        Err(message) => {
+            eprintln!("error: {message}");
+            std::process::exit(2);
+        }
+    };
     let token = invocation.token.or_else(|| {
         std::env::var("COGNIGRAPH_TOKEN")
             .ok()

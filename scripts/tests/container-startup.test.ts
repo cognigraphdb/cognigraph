@@ -253,6 +253,35 @@ describe("startup", () => {
     }
   });
 
+  test("a container on another COGNIGRAPH_PORT must turn healthy and is always removed", async () => {
+    const calls: string[][] = [];
+    let health = "healthy";
+    spy(docker, "output").mockImplementation((...args: string[]) => {
+      calls.push(args);
+      return args[1] === "inspect" ? health : "";
+    });
+    const create = spy(docker, "command").mockImplementation(() => "port-1");
+    const origin = spy(startup, "origin").mockImplementation(async () => "http://127.0.0.1:1");
+    const base = ["docker", "create", "--env", "COGNIGRAPH_JWT_SECRET"];
+    await startup.healthyOnPort(base, "sha256:image", {}, 8080);
+    expect(create.mock.calls[0]?.[0]).toEqual([
+      ...base,
+      "--publish",
+      "127.0.0.1::8080",
+      "--env",
+      "COGNIGRAPH_PORT=8080",
+      "sha256:image",
+    ]);
+    expect(origin.mock.calls[0]).toEqual(["port-1", 8080]);
+    expect(calls.at(-1)).toEqual(["docker", "rm", "--force", "--volumes", "port-1"]);
+    health = "unhealthy";
+    calls.length = 0;
+    (await rejects(startup.healthyOnPort(base, "sha256:image", {}, 8080))).toThrow(
+      "HEALTHCHECK on port 8080 reported unhealthy",
+    );
+    expect(calls.at(-1)).toEqual(["docker", "rm", "--force", "--volumes", "port-1"]);
+  });
+
   test("a command failure carries the command, never its output", () => {
     const error = new CommandError(["docker", "start", "x"], 125);
     expect(error.message).toBe("docker start x exited 125");
