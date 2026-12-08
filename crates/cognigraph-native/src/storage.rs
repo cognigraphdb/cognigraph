@@ -4,7 +4,7 @@
 //! `docs/architecture/native-storage.md`. One write transaction per backend
 //! operation, committed before the in-memory state is mutated.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Bound;
 use std::path::Path;
 
@@ -389,23 +389,42 @@ impl RedbStore {
 
     /// Load the entire database into the in-memory representation.
     #[allow(clippy::type_complexity)]
+    #[cfg(test)]
     pub(crate) fn load(
         &self,
     ) -> Result<(
-        HashMap<String, BTreeMap<String, Value>>,
+        HashMap<String, std::collections::BTreeMap<String, Value>>,
         HashMap<String, CollectionType>,
     )> {
-        let txn = self.db.begin_read().map_err(store_err)?;
+        let mut collections: HashMap<String, std::collections::BTreeMap<String, Value>> =
+            HashMap::new();
+        let collection_types = self.load_each(|collection, key, doc| {
+            collections
+                .entry(collection.to_string())
+                .or_default()
+                .insert(key.to_string(), doc);
+        })?;
+        for name in collection_types.keys() {
+            collections.entry(name.clone()).or_default();
+        }
+        Ok((collections, collection_types))
+    }
 
-        let mut collections: HashMap<String, BTreeMap<String, Value>> = HashMap::new();
+    /// Every stored document, handed to `put` one at a time as it is
+    /// parsed, so the caller never holds more than it keeps; returns the
+    /// collection types.
+    pub(crate) fn load_each(
+        &self,
+        mut put: impl FnMut(&str, &str, Value),
+    ) -> Result<HashMap<String, CollectionType>> {
+        let txn = self.db.begin_read().map_err(store_err)?;
         let mut collection_types = HashMap::new();
 
         let types_table = txn.open_table(COLLECTIONS).map_err(store_err)?;
         for entry in types_table.iter().map_err(store_err)? {
             let (key, value) = entry.map_err(store_err)?;
             let name = key.value().to_string();
-            collection_types.insert(name.clone(), collection_type_from_u8(value.value())?);
-            collections.entry(name).or_default();
+            collection_types.insert(name, collection_type_from_u8(value.value())?);
         }
 
         let docs_table = txn.open_table(DOCUMENTS).map_err(store_err)?;
@@ -415,14 +434,10 @@ impl RedbStore {
             let Some((collection, doc_key)) = composite.split_once(SEP) else {
                 return Err(store_err(format!("malformed document key `{composite}`")));
             };
-            let doc = parse_stored(composite, value.value())?;
-            collections
-                .entry(collection.to_string())
-                .or_default()
-                .insert(doc_key.to_string(), doc);
+            put(collection, doc_key, parse_stored(composite, value.value())?);
         }
 
-        Ok((collections, collection_types))
+        Ok(collection_types)
     }
 
     /// Load only collection types and key sets (no JSON parsing) — the

@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.8.0 - 2026-12-08
+
+- Reads no longer return a document's stored `embedding` in any storage
+  mode: document reads, listings, search results, traversals and CGQL leave it
+  out, while vector search still uses it and a snapshot export keeps it. The
+  search routes refuse `include_embedding: true`. In the default embedded
+  mode vectors are held packed, which cuts resident memory for embedded
+  documents to about a third.
+
 ## v2.7.271 - 2026-12-08
 
 - An Admin's snapshot export no longer includes host-admin accounts, their

@@ -1,5 +1,6 @@
-//! Search responses and cached results leave out stored vectors unless the
-//! request asks for them, and the two answers never share a cache entry.
+//! Search responses and cached results never carry a stored vector, and a
+//! request that asks for one with `include_embedding: true` is refused
+//! rather than answered without it.
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -69,6 +70,12 @@ async fn state() -> AppState {
 }
 
 async fn post(state: &AppState, path: &str, body: Value) -> Value {
+    let (status, body) = send(state, path, body).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    body
+}
+
+async fn send(state: &AppState, path: &str, body: Value) -> (StatusCode, Value) {
     let app = axum::Router::new()
         .nest("/search", super::router())
         .with_state(state.clone());
@@ -83,9 +90,7 @@ async fn post(state: &AppState, path: &str, body: Value) -> Value {
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 10_000_000).await.unwrap();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(status, StatusCode::OK, "{path}: {body}");
-    body
+    (status, serde_json::from_slice(&bytes).unwrap())
 }
 
 /// Every document object in the response's rows, wherever the route puts it.
@@ -106,7 +111,7 @@ fn vectors(response: &Value) -> usize {
 }
 
 #[tokio::test]
-async fn search_rows_leave_out_stored_vectors_unless_asked() {
+async fn search_rows_never_carry_stored_vectors_and_asking_for_them_is_refused() {
     let state = state().await;
     for (path, body) in [
         (
@@ -137,20 +142,23 @@ async fn search_rows_leave_out_stored_vectors_unless_asked() {
             "{path}: {plain}"
         );
 
-        let mut asked = body.clone();
-        asked["include_embedding"] = json!(true);
-        let full = post(&state, path, asked.clone()).await;
-        assert_eq!(vectors(&full), documents(&full).len(), "{path}: {full}");
-
-        // Asked again: each answer comes from its own cache entry.
+        // Asked again, the cached answer holds no vector either.
         if path != "/search/vector" {
-            let again = post(&state, path, body).await;
+            let again = post(&state, path, body.clone()).await;
             assert_eq!(again["cached"], json!(true), "{path}: {again}");
             assert_eq!(vectors(&again), 0, "{path}: {again}");
-            let again = post(&state, path, asked).await;
-            assert_eq!(again["cached"], json!(true), "{path}: {again}");
-            assert_eq!(vectors(&again), documents(&again).len(), "{path}: {again}");
         }
+
+        let mut unasked = body.clone();
+        unasked["include_embedding"] = json!(false);
+        assert_eq!(vectors(&post(&state, path, unasked).await), 0, "{path}");
+        let mut asked = body;
+        asked["include_embedding"] = json!(true);
+        let (status, refused) = send(&state, path, asked).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {refused}");
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("include_embedding"), "{path}: {error}");
+        assert!(error.contains("export a snapshot"), "{path}: {error}");
     }
 }
 

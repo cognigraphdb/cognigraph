@@ -389,6 +389,14 @@ mod tests {
         AppState::new(NativeBackend::new()).with_embedder(MockEmbedder)
     }
 
+    /// The stored vector of `documents/{key}`: reads leave it out, the
+    /// snapshot export has it.
+    async fn stored_vector(state: &AppState, key: &str) -> serde_json::Value {
+        state.backend.export_snapshot().await.unwrap()["collections"]["documents"]["documents"][key]
+            ["embedding"]
+            .clone()
+    }
+
     fn request(items: Vec<serde_json::Value>, batch_size: usize) -> EmbedBatchRequest {
         EmbedBatchRequest {
             collection: "documents".into(),
@@ -436,7 +444,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(doc["embedding"], json!([5.0, 1.0, 0.0]));
+        assert!(doc.get("embedding").is_none(), "{doc}");
+        assert_eq!(stored_vector(&state, "doc1").await, json!([5.0, 1.0, 0.0]));
         assert_eq!(doc["title"], "Original title", "{doc}");
         assert_eq!(doc["kept"], true, "{doc}");
         assert_eq!(doc["text"], "alpha");
@@ -467,20 +476,8 @@ mod tests {
         assert_eq!(response["batches"], 2); // 3 items, batch_size 2
 
         // Embeddings landed per item, order preserved across batches.
-        let doc = state
-            .backend
-            .get_document("documents", "c2")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc["embedding"], json!([9.0, 1.0, 0.0]));
-        let doc = state
-            .backend
-            .get_document("documents", "c3")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(doc["embedding"], json!([1.0, 1.0, 0.0]));
+        assert_eq!(stored_vector(&state, "c2").await, json!([9.0, 1.0, 0.0]));
+        assert_eq!(stored_vector(&state, "c3").await, json!([1.0, 1.0, 0.0]));
     }
 
     #[tokio::test]

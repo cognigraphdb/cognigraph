@@ -132,9 +132,11 @@ async fn persistent_modes_keep_verbatim_documents_and_constraints_after_reopen()
                 )
                 .unwrap();
         }
-        // Reopen in embedded mode: the raw stored bytes keep every field.
+        // Reopen in embedded mode: the raw stored bytes keep every field
+        // (reads leave the vector out; the export has it).
         let backend = NativeBackend::open(dir.0.join("store.redb")).unwrap();
-        let stored = backend.get_document("people", "a").await.unwrap().unwrap();
+        let stored =
+            backend.export_json().await.unwrap()["collections"]["people"]["documents"]["a"].clone();
         assert_eq!(
             user_fields(stored),
             json!({"_key": "a", "email": "a@x", "embedding": [0.5, 1.0]}),

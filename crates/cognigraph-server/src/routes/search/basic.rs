@@ -28,7 +28,7 @@ pub(super) struct VectorSearchRequest {
     limit: usize,
     #[serde(default)]
     model_name: Option<String>,
-    /// Keep each document's stored `embedding` field in the rows.
+    /// Refused when true: reads never return a stored vector.
     #[serde(default)]
     include_embedding: bool,
 }
@@ -37,6 +37,7 @@ pub(super) async fn vector_search(
     State(state): State<AppState>,
     Json(req): Json<VectorSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     check_limit("limit", req.limit, MAX_SEARCH_LIMIT)?;
     super::check_threshold(req.threshold)?;
     let opts = VectorSearchOpts {

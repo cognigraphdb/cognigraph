@@ -9,7 +9,10 @@ In the default resident mode, the native backend is **memory-primary,
 redb-durable**:
 
 - The full working set lives in memory (`NativeState`: collection → ordered
-  key → JSON document), exactly as in the pure in-memory backend. All reads —
+  key → JSON document), exactly as in the pure in-memory backend. A
+  document's stored vector (its top-level `embedding`) is not part of that
+  tree: embedded vector mode holds it packed beside it, one 64-bit float per
+  component, and sidecar mode leaves it to the store and the sidecar. All reads —
   document lookups, listing, traversal, vector search, CGQL execution — are
   served from memory and never touch disk.
 - When a storage path is configured, every write operation is **written
@@ -94,9 +97,18 @@ Notes:
   they would store, so a rewrite cannot take an edge's endpoints away, an
   update's merge must itself be an object, and edge upsert data must be an
   object. A refused write changes nothing.
-- In sidecar and paged modes a read returns a document without its
-  `embedding`, and filters and projections see that same document, so a
-  predicate or projection on `embedding` answers the same in every mode.
+- A read returns a document without its `embedding` in every mode (point
+  reads, listings, update and replace results, batch results, search hits,
+  traversal vertices), and filters and projections see that same document,
+  so a predicate or projection on `embedding` answers the same in every
+  mode. The stored document keeps it: redb holds the whole document, a
+  snapshot export returns it as written, and a partial update that does not
+  name it leaves it as it was. In embedded mode the packed vector is exact:
+  components written as JSON integers come back as integers, and an
+  `embedding` that is not an array of numbers each exactly representable as
+  a 64-bit float (a string, an object, an integer beyond 2^53) is held as
+  written. The quantized index and the exact re-rank read the packed values,
+  so scores are those of the stored JSON numbers.
 - Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
   describe, so the constraint is exact after reopen in every mode without

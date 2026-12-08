@@ -73,7 +73,7 @@ pub(super) struct SemanticSearchRequest {
     limit: usize,
     #[serde(default)]
     model_name: Option<String>,
-    /// Keep each document's stored `embedding` field in the rows.
+    /// Refused when true: reads never return a stored vector.
     #[serde(default)]
     include_embedding: bool,
 }
@@ -93,6 +93,7 @@ pub(super) async fn semantic_search(
     State(state): State<AppState>,
     Json(req): Json<SemanticSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
     super::check_threshold(req.threshold)?;
     let embedder = require_embedder(&state)?;

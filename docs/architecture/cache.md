@@ -37,7 +37,7 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
    `COGNIGRAPH_QUERY_CACHE_MAX_BYTES`, estimated over the rows, route
    metadata, keys and query vectors; the least recently used lists are
    evicted first. Rows are cached as returned, without the documents'
-   stored `embedding` field unless the request set `include_embedding`.
+   stored `embedding` field, which no read returns.
    Query vectors are kept at length one, so a similarity lookup is one dot
    product per entry of the bucket. A lookup that finds no entry at or above
    the strong threshold or above the floor copies nothing and leaves the

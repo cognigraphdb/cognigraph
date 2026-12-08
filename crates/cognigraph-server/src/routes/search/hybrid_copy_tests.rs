@@ -112,34 +112,6 @@ async fn without_a_cache_no_document_is_copied() {
     assert_eq!(take_row_copies(), 0);
 }
 
-#[tokio::test]
-async fn a_request_that_keeps_the_vector_gets_it_in_rows_and_cache() {
-    let state = AppState::new(backend().await)
-        .with_embedder(FixedEmbedder)
-        .with_cache(InMemoryCache::new(CacheConfig {
-            enabled: true,
-            ..Default::default()
-        }));
-    let response = hybrid_search(State(state.clone()), Json(request(true)))
-        .await
-        .unwrap()
-        .0;
-    for row in rows(&response) {
-        assert_eq!(row["document"]["embedding"], json!([1.0, 0.0]), "{row}");
-    }
-    let stored = state
-        .cache
-        .as_deref()
-        .unwrap()
-        .get_results(&request(true).cache_key().unwrap(), None)
-        .await
-        .unwrap();
-    assert_eq!(
-        stored.results[0].document["document"]["embedding"],
-        json!([1.0, 0.0])
-    );
-}
-
 /// A document that only the side-view leg found is read after fusion; its
 /// stored vector goes too.
 #[tokio::test]

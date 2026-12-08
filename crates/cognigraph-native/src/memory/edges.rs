@@ -102,7 +102,8 @@ impl NativeBackend {
                 },
             ],
         )?;
-        collection_mut(&mut state, collection_name, CollectionType::Edge).insert(key.clone(), edge);
+        collection_mut(&mut state, collection_name, CollectionType::Edge);
+        state.put_resident(collection_name, &key, edge, self.keeps_vectors());
         indexes::apply(&mut state, collection_name, &key, &indexes::NONE, &added);
         self.triples_invalidate(collection_name);
         debug!(
@@ -188,11 +189,13 @@ impl NativeBackend {
                 },
             ],
         )?;
-        collection_mut(&mut state, collection_name, CollectionType::Edge)
-            .insert(key.clone(), edge.clone());
+        collection_mut(&mut state, collection_name, CollectionType::Edge);
+        let stored = state
+            .put_resident(collection_name, &key, edge, self.keeps_vectors())
+            .clone();
         indexes::apply(&mut state, collection_name, &key, &removed, &added);
         self.triple_record(collection_name, from, to, relation_type, &key);
-        Ok(edge)
+        Ok(stored)
     }
 
     /// The built index entries an upsert removes and adds. Edge collections

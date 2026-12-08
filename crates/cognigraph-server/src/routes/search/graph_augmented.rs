@@ -57,7 +57,7 @@ pub(super) struct GraphAugmentedRequest {
     neurons_collection: String,
     #[serde(default = "default_graph_facts_limit")]
     graph_facts_limit: usize,
-    /// Keep each document's stored `embedding` field in the rows.
+    /// Refused when true: reads never return a stored vector.
     #[serde(default)]
     include_embedding: bool,
 }
@@ -102,6 +102,7 @@ pub(super) async fn graph_augmented_search(
     State(state): State<AppState>,
     Json(req): Json<GraphAugmentedRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
     super::check_limit("seed_limit", req.seed_limit, super::MAX_SEARCH_LIMIT)?;
     super::check_limit(

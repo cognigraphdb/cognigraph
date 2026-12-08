@@ -147,8 +147,8 @@ impl NativeBackend {
             for (key, doc) in &planned.documents {
                 let (removed, added) = deltas.next().expect("one delta per document");
                 indexes::apply(&mut state, planned.name, key, removed, added);
-                let stored = self.strip_embedding_if_sidecar(doc.clone().into_owned());
                 if self.paged() {
+                    let stored = self.without_vector(doc.clone().into_owned());
                     state
                         .keys
                         .entry(planned.name.to_string())
@@ -156,8 +156,9 @@ impl NativeBackend {
                         .insert(key.to_string());
                     self.cache_put(planned.name, key, &stored);
                 } else {
-                    collection_mut(&mut state, planned.name, planned.collection_type)
-                        .insert(key.to_string(), stored);
+                    collection_mut(&mut state, planned.name, planned.collection_type);
+                    let keep = self.keeps_vectors();
+                    state.put_resident(planned.name, key, doc.clone().into_owned(), keep);
                 }
             }
             // Under the write lock, after the writes: an edge upsert cannot

@@ -112,8 +112,10 @@ impl NativeBackend {
     pub(super) fn build_quantized(&self, collection_name: &str) -> Result<QuantizedIndex> {
         let (version, rows) = {
             let state = self.read_state()?;
-            let docs = collection(&state, collection_name)?;
-            (self.collection_version(collection_name), vector_rows(docs))
+            (
+                self.collection_version(collection_name),
+                vector_rows(&state, collection_name)?,
+            )
         };
         self.quantized_builds.fetch_add(1, AtomicOrdering::Relaxed);
         #[cfg(test)]
@@ -200,12 +202,12 @@ impl NativeBackend {
     /// writes to the collection keep outrunning unlocked builds.
     pub(super) fn quantized_index_locked(
         &self,
-        docs: &std::collections::BTreeMap<String, Value>,
+        state: &NativeState,
         collection_name: &str,
     ) -> Result<Arc<QuantizedIndex>> {
         let index = Arc::new(quantized_from(
             self.collection_version(collection_name),
-            vector_rows(docs),
+            vector_rows(state, collection_name)?,
         ));
         self.quantized_builds.fetch_add(1, AtomicOrdering::Relaxed);
         store_derived(&self.quantized, collection_name, index.clone())?;
@@ -268,11 +270,17 @@ impl AdjacencyIndex {
     }
 }
 
-fn vector_rows(docs: &std::collections::BTreeMap<String, Value>) -> Vec<VectorRow> {
-    docs.iter()
+/// The embedded-mode vectors of `collection` with their documents' model
+/// names, in key order.
+fn vector_rows(state: &NativeState, collection_name: &str) -> Result<Vec<VectorRow>> {
+    let docs = collection(state, collection_name)?;
+    let Some(vectors) = state.vectors.get(collection_name) else {
+        return Ok(Vec::new());
+    };
+    Ok(docs
+        .iter()
         .filter_map(|(key, doc)| {
-            let values = doc.get("embedding")?.as_array()?;
-            let vector: Vec<f64> = values.iter().map(Value::as_f64).collect::<Option<_>>()?;
+            let vector = vectors.get(key)?.numbers()?.into_owned();
             // Out of range rows are kept in the store but never scored.
             if !cognigraph_core::scoring::embedding_in_range(&vector) {
                 return None;
@@ -283,7 +291,7 @@ fn vector_rows(docs: &std::collections::BTreeMap<String, Value>) -> Vec<VectorRo
                 .map(str::to_string);
             Some((key.clone(), model, vector))
         })
-        .collect()
+        .collect())
 }
 
 fn quantized_from(version: u64, rows: Vec<VectorRow>) -> QuantizedIndex {

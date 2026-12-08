@@ -95,11 +95,7 @@ impl NativeBackend {
             {
                 return store.get_document_raw(collection, key);
             }
-            Ok(state
-                .collections
-                .get(collection)
-                .and_then(|docs| docs.get(key))
-                .cloned())
+            Ok(state.whole_document(collection, key))
         };
 
         for op in &ops {
@@ -284,18 +280,21 @@ impl NativeBackend {
             indexes::apply(&mut state, collection_name, key, removed, added);
             match effect {
                 Effect::Put { doc } => {
-                    let stored = self.strip_embedding_if_sidecar(doc.clone());
-                    if self.paged() {
+                    let stored = if self.paged() {
+                        let stored = self.without_vector(doc.clone());
                         state
                             .keys
                             .entry(collection_name.clone())
                             .or_default()
                             .insert(key.clone());
                         self.cache_put(collection_name, key, &stored);
+                        stored
                     } else {
-                        collection_mut(&mut state, collection_name, *collection_type)
-                            .insert(key.clone(), stored.clone());
-                    }
+                        collection_mut(&mut state, collection_name, *collection_type);
+                        state
+                            .put_resident(collection_name, key, doc.clone(), self.keeps_vectors())
+                            .clone()
+                    };
                     results.push(stored);
                 }
                 Effect::Delete => {
@@ -304,8 +303,8 @@ impl NativeBackend {
                             keys.remove(key);
                         }
                         self.cache_remove(collection_name, key);
-                    } else if let Some(docs) = state.collections.get_mut(collection_name) {
-                        docs.remove(key);
+                    } else {
+                        state.remove_resident(collection_name, key);
                     }
                     results.push(Value::Null);
                 }

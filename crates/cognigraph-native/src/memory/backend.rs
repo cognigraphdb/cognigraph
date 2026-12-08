@@ -319,6 +319,7 @@ impl GraphBackend for NativeBackend {
         self.persist(&mut state, &[StoreOp::DropCollection { name }])?;
         self.triples_invalidate(name);
         state.collections.remove(name);
+        state.forget_vectors(name);
         state.keys.remove(name);
         state.collection_types.remove(name);
         self.indexes_forget_collection(&mut state, name);

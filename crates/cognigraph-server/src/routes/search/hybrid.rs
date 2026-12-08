@@ -54,7 +54,7 @@ pub(super) struct HybridSearchRequest {
     side_views_collection: String,
     #[serde(default = "default_weight")]
     side_view_weight: f64,
-    /// Keep each document's stored `embedding` field in the rows.
+    /// Refused when true: reads never return a stored vector.
     #[serde(default)]
     include_embedding: bool,
 }
@@ -92,6 +92,7 @@ pub(super) async fn hybrid_search(
     State(state): State<AppState>,
     Json(req): Json<HybridSearchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::refuse_include_embedding(req.include_embedding)?;
     super::check_limit("limit", req.limit, super::MAX_SEARCH_LIMIT)?;
     super::check_threshold(req.threshold)?;
     super::check_rrf_k(req.rrf_k)?;

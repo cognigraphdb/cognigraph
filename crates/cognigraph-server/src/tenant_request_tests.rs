@@ -192,7 +192,10 @@ async fn deletion_during_embedding(recreate_before_resume: bool) {
     );
     let old_document = original.get_document("notes", "a").await.unwrap().unwrap();
     assert_eq!(old_document["text"], "old request");
-    assert_eq!(old_document["embedding"], json!([1.0, 0.0]));
+    assert_eq!(
+        original.export_snapshot().await.unwrap()["collections"]["notes"]["documents"]["a"]["embedding"],
+        json!([1.0, 0.0])
+    );
     if let Some(replacement) = replacement {
         let document = replacement
             .get_document("notes", "a")

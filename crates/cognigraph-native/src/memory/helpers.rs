@@ -190,6 +190,25 @@ pub(super) fn confidence(edge: &Value) -> f64 {
 
 /// Cosine similarity straight over the JSON array — no per-document
 /// Vec<f64> allocation on the scoring hot path.
+/// Exact cosine of two vectors of equal length; `None` when either is zero.
+pub(super) fn cosine(query: &[f64], values: &[f64]) -> Option<f64> {
+    if query.is_empty() || query.len() != values.len() {
+        return None;
+    }
+    let mut dot = 0.0;
+    let mut doc_norm = 0.0;
+    for (q, v) in query.iter().zip(values) {
+        dot += q * v;
+        doc_norm += v * v;
+    }
+    let query_norm = query.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let doc_norm = doc_norm.sqrt();
+    if query_norm == 0.0 || doc_norm == 0.0 {
+        return None;
+    }
+    Some(dot / (query_norm * doc_norm))
+}
+
 pub(super) fn cosine_from_values(query: &[f64], values: &[Value]) -> Option<f64> {
     if query.is_empty() || query.len() != values.len() {
         return None;

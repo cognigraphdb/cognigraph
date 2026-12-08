@@ -192,7 +192,7 @@ impl NativeBackend {
         else {
             return Ok(None);
         };
-        let doc = self.strip_embedding_if_sidecar(doc);
+        let doc = self.without_vector(doc);
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::ReadFill);
         if let Some(cache) = &self.doc_cache {
@@ -258,13 +258,15 @@ impl NativeBackend {
         }
     }
 
-    pub(super) fn strip_embedding_if_sidecar(&self, mut doc: Value) -> Value {
-        if self.vector_mode == VectorMode::Sidecar
-            && let Value::Object(obj) = &mut doc
-        {
-            obj.remove("embedding");
-        }
-        doc
+    /// `doc` as reads return it: without its stored vector, in every mode.
+    pub(super) fn without_vector(&self, doc: Value) -> Value {
+        super::vectors::split(doc).0
+    }
+
+    /// Whether the resident tree keeps stored vectors packed beside it
+    /// (embedded mode); in sidecar mode the store and the sidecar hold them.
+    pub(super) fn keeps_vectors(&self) -> bool {
+        self.vector_mode == VectorMode::Embedded
     }
 }
 

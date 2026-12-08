@@ -159,7 +159,7 @@ fn assert_current(backend: &NativeBackend, expected: Option<u64>) {
     );
     assert_eq!(
         backend.get_document_impl("docs", "a").unwrap(),
-        truth.map(|doc| backend.strip_embedding_if_sidecar(doc)),
+        truth.map(|doc| backend.without_vector(doc)),
         "cached document differs from committed redb truth"
     );
     if expected.is_some() {
