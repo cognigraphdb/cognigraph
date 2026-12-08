@@ -233,8 +233,10 @@ cognigraph artifact custody verify /mnt/backup/cognigraph-$EVIDENCE_ID \
   --tenant "$TENANT" --incarnation "$TENANT_INCARNATION"
 ```
 
-With the server stopped and the target scope absent, restore into an existing
-CAS root/`tenants` boundary and retain the receipt outside the CAS:
+With the server stopped, restore into an existing CAS root/`tenants` boundary
+and retain the receipt outside the CAS. The tenant scope may be absent or may
+already hold blobs from another evidence record's bundle; then only the
+missing, verified blobs are added:
 
 ```bash
 cognigraph artifact custody restore /mnt/backup/cognigraph-$EVIDENCE_ID \

@@ -55,7 +55,7 @@ fn bundled(contents: &[&[u8]]) -> Bundled {
     }
 }
 
-fn restore(bundled: &Bundled, target: &Path) -> Result<ArtifactRestoreReceiptV1, CogniGraphError> {
+fn restore(bundled: &Bundled, target: &Path) -> Result<ArtifactRestoreReceiptV2, CogniGraphError> {
     restore_bundle(
         &bundled.bundle,
         target,

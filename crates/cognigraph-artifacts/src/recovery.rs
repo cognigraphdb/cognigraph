@@ -22,11 +22,13 @@ use crate::cas::{
 pub const ARTIFACT_RECOVERY_PLAN_DOMAIN: &str = "cognigraph.artifact-recovery-plan.v1";
 pub const ARTIFACT_BACKUP_RECEIPT_DOMAIN: &str = "cognigraph.artifact-backup-receipt.v1";
 pub const ARTIFACT_RESTORE_RECEIPT_DOMAIN: &str = "cognigraph.artifact-restore-receipt.v1";
+pub const ARTIFACT_RESTORE_RECEIPT_V2_DOMAIN: &str = "cognigraph.artifact-restore-receipt.v2";
 /// Default upper bound for one evidence-scoped custody operation: two disjoint
 /// 1 GiB evaluation inventories.
 pub const DEFAULT_MAX_CUSTODY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 const RECOVERY_SCHEMA_VERSION: u32 = 1;
+const RESTORE_RECEIPT_V2_SCHEMA_VERSION: u32 = 2;
 const DIGEST_ALGORITHM: &str = "sha256";
 const CUSTODY_FILE: &str = "custody.json";
 const BACKUP_RECEIPT_FILE: &str = "backup-receipt.json";
@@ -313,8 +315,10 @@ impl ArtifactBackupReceiptV1 {
     }
 }
 
-/// Deterministic operation receipt returned only after the final restored CAS
-/// scope was published and reread successfully. It has no trusted timestamp.
+/// Deterministic operation receipt of a whole-scope restore, as earlier
+/// releases wrote it. It has no trusted timestamp. Current restores return
+/// [`ArtifactRestoreReceiptV2`]; this type still validates receipts kept from
+/// those releases.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactRestoreReceiptV1 {
@@ -334,31 +338,6 @@ pub struct ArtifactRestoreReceiptV1 {
 }
 
 impl ArtifactRestoreReceiptV1 {
-    fn new(
-        plan: &ArtifactRecoveryPlanV1,
-        backup: &ArtifactBackupReceiptV1,
-    ) -> Result<Self, CogniGraphError> {
-        backup.validate_against(plan)?;
-        let mut receipt = Self {
-            schema_version: RECOVERY_SCHEMA_VERSION,
-            domain: ARTIFACT_RESTORE_RECEIPT_DOMAIN.into(),
-            digest_algorithm: DIGEST_ALGORITHM.into(),
-            tenant: plan.tenant.clone(),
-            tenant_incarnation: plan.tenant_incarnation.clone(),
-            tenant_scope_digest: plan.tenant_scope_digest.clone(),
-            evidence_id: plan.evidence_id.clone(),
-            evidence_digest: plan.evidence_digest.clone(),
-            plan_digest: plan.plan_digest.clone(),
-            backup_receipt_digest: backup.receipt_digest.clone(),
-            blob_count: plan.blob_count,
-            total_bytes: plan.total_bytes,
-            receipt_digest: String::new(),
-        };
-        receipt.receipt_digest = restore_receipt_digest(&receipt)?;
-        receipt.validate_against(plan, backup)?;
-        Ok(receipt)
-    }
-
     pub fn validate_against(
         &self,
         plan: &ArtifactRecoveryPlanV1,
@@ -392,6 +371,138 @@ impl ArtifactRestoreReceiptV1 {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, CogniGraphError> {
         canonical_bytes(self)
     }
+}
+
+/// Deterministic operation receipt returned only after every blob of the plan
+/// was reread through the destination CAS. It names which blobs this restore
+/// added and which the tenant scope already held (each verified, never
+/// replaced). It has no trusted timestamp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactRestoreReceiptV2 {
+    pub schema_version: u32,
+    pub domain: String,
+    pub digest_algorithm: String,
+    pub tenant: String,
+    pub tenant_incarnation: String,
+    pub tenant_scope_digest: String,
+    pub evidence_id: String,
+    pub evidence_digest: String,
+    pub plan_digest: String,
+    pub backup_receipt_digest: String,
+    pub blob_count: u64,
+    pub total_bytes: u64,
+    /// Sorted digests of the blobs this restore published.
+    pub added_blob_digests: Vec<String>,
+    /// Sorted digests of the blobs the scope already held, verified in place.
+    pub present_blob_digests: Vec<String>,
+    pub receipt_digest: String,
+}
+
+impl ArtifactRestoreReceiptV2 {
+    fn new(
+        plan: &ArtifactRecoveryPlanV1,
+        backup: &ArtifactBackupReceiptV1,
+        mut added_blob_digests: Vec<String>,
+        mut present_blob_digests: Vec<String>,
+    ) -> Result<Self, CogniGraphError> {
+        backup.validate_against(plan)?;
+        added_blob_digests.sort();
+        present_blob_digests.sort();
+        let mut receipt = Self {
+            schema_version: RESTORE_RECEIPT_V2_SCHEMA_VERSION,
+            domain: ARTIFACT_RESTORE_RECEIPT_V2_DOMAIN.into(),
+            digest_algorithm: DIGEST_ALGORITHM.into(),
+            tenant: plan.tenant.clone(),
+            tenant_incarnation: plan.tenant_incarnation.clone(),
+            tenant_scope_digest: plan.tenant_scope_digest.clone(),
+            evidence_id: plan.evidence_id.clone(),
+            evidence_digest: plan.evidence_digest.clone(),
+            plan_digest: plan.plan_digest.clone(),
+            backup_receipt_digest: backup.receipt_digest.clone(),
+            blob_count: plan.blob_count,
+            total_bytes: plan.total_bytes,
+            added_blob_digests,
+            present_blob_digests,
+            receipt_digest: String::new(),
+        };
+        receipt.receipt_digest = restore_receipt_v2_digest(&receipt)?;
+        receipt.validate_against(plan, backup)?;
+        Ok(receipt)
+    }
+
+    pub fn validate_against(
+        &self,
+        plan: &ArtifactRecoveryPlanV1,
+        backup: &ArtifactBackupReceiptV1,
+    ) -> Result<(), CogniGraphError> {
+        backup.validate_against(plan)?;
+        if self.schema_version != RESTORE_RECEIPT_V2_SCHEMA_VERSION
+            || self.domain != ARTIFACT_RESTORE_RECEIPT_V2_DOMAIN
+            || self.digest_algorithm != DIGEST_ALGORITHM
+            || self.tenant != plan.tenant
+            || self.tenant_incarnation != plan.tenant_incarnation
+            || self.tenant_scope_digest != plan.tenant_scope_digest
+            || self.evidence_id != plan.evidence_id
+            || self.evidence_digest != plan.evidence_digest
+            || self.plan_digest != plan.plan_digest
+            || self.backup_receipt_digest != backup.receipt_digest
+            || self.blob_count != plan.blob_count
+            || self.total_bytes != plan.total_bytes
+        {
+            return Err(validation(
+                "artifact restore receipt does not match its recovery plan and backup receipt",
+            ));
+        }
+        validate_blob_partition(plan, &self.added_blob_digests, &self.present_blob_digests)?;
+        validate_digest("restore receipt digest", &self.receipt_digest)?;
+        if self.receipt_digest != restore_receipt_v2_digest(self)? {
+            return Err(validation("artifact restore receipt digest mismatch"));
+        }
+        Ok(())
+    }
+
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, CogniGraphError> {
+        canonical_bytes(self)
+    }
+}
+
+/// The added and present lists are each strictly sorted, valid digests,
+/// disjoint, and together exactly the plan's blob set.
+fn validate_blob_partition(
+    plan: &ArtifactRecoveryPlanV1,
+    added: &[String],
+    present: &[String],
+) -> Result<(), CogniGraphError> {
+    for (label, list) in [("added", added), ("present", present)] {
+        for digest in list {
+            validate_digest(
+                &format!("artifact restore receipt {label} blob digest"),
+                digest,
+            )?;
+        }
+        if list.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(validation(format!(
+                "artifact restore receipt {label} blob digests must be strictly sorted and unique"
+            )));
+        }
+    }
+    let expected = plan
+        .blobs
+        .iter()
+        .map(|blob| blob.blob_digest.as_str())
+        .collect::<BTreeSet<_>>();
+    let listed = added
+        .iter()
+        .chain(present)
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    if listed.len() != added.len() + present.len() || listed != expected {
+        return Err(validation(
+            "artifact restore receipt added and present blobs must partition the plan's blobs",
+        ));
+    }
+    Ok(())
 }
 
 /// Create and atomically publish a closed artifact recovery bundle.
@@ -490,8 +601,16 @@ pub fn verify_bundle(
     verify_bundle_inner(bundle.as_ref(), &expected, max_total_bytes, BlobCheck::Hash)
 }
 
-/// Restore a verified bundle into one absent tenant scope and atomically
-/// publish the complete scope. Existing scopes are never merged or replaced.
+/// Restore a verified bundle into its tenant scope of a destination CAS.
+///
+/// An absent scope is built whole in a sibling stage and published with no
+/// replacement. An existing scope gains only the plan's blobs it lacks: the
+/// blobs it already holds are reread and hashed first, and a mismatch stops
+/// the restore before anything is written; each missing blob is staged, hashed
+/// while copied and published by a per-file no-replace rename. No existing
+/// file is replaced or removed, and blobs of other evidence records in the
+/// scope are left alone. Either way every plan blob is then reread through the
+/// CAS before the receipt is returned.
 pub fn restore_bundle(
     bundle: impl AsRef<Path>,
     destination_cas_root: impl AsRef<Path>,
@@ -499,7 +618,7 @@ pub fn restore_bundle(
     expected_tenant: &str,
     expected_tenant_incarnation: &str,
     max_total_bytes: u64,
-) -> Result<ArtifactRestoreReceiptV1, CogniGraphError> {
+) -> Result<ArtifactRestoreReceiptV2, CogniGraphError> {
     let expected = RecoveryExpectation::new(
         expected_plan_digest,
         expected_tenant,
@@ -516,7 +635,7 @@ pub fn restore_bundle(
     )?;
     let plan = read_plan(&canonical_bundle.join(CUSTODY_FILE))?;
     expected.require_plan(&plan)?;
-    let restore_receipt = ArtifactRestoreReceiptV1::new(&plan, &backup)?;
+    backup.validate_against(&plan)?;
 
     let destination_cas = LocalArtifactCas::open(destination_cas_root, max_total_bytes)?;
     reject_nested_paths(
@@ -526,37 +645,82 @@ pub fn restore_bundle(
         "destination CAS",
     )?;
     let scope_hex = tenant_scope_hex(&plan.tenant, &plan.tenant_incarnation)?;
-    let final_scope = destination_cas.tenants_root().join(&scope_hex);
-    require_absent(&final_scope, "destination artifact tenant scope")?;
+    let restore = ScopeRestore {
+        bundle_algorithm: canonical_bundle
+            .join(BLOBS_DIRECTORY)
+            .join(SHA256_DIRECTORY),
+        final_scope: destination_cas.tenants_root().join(&scope_hex),
+        stage_prefix: format!(".cognigraph-restore-{scope_hex}"),
+        scope_hex,
+        cas: &destination_cas,
+        plan: &plan,
+        backup: &backup,
+        max_total_bytes,
+    };
+    match fs::symlink_metadata(&restore.final_scope) {
+        Ok(_) => additive::restore_into_existing_scope(&restore),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            restore_absent_scope(&restore)
+        }
+        Err(error) => Err(storage_error(
+            "cannot inspect destination artifact tenant scope",
+            error,
+        )),
+    }
+}
 
-    let owned = create_stage(
-        destination_cas.tenants_root(),
-        &format!(".cognigraph-restore-{scope_hex}"),
+/// What both restore paths share: the checked bundle, plan and receipt, and
+/// the destination scope they write.
+struct ScopeRestore<'a> {
+    bundle_algorithm: PathBuf,
+    final_scope: PathBuf,
+    stage_prefix: String,
+    scope_hex: String,
+    cas: &'a LocalArtifactCas,
+    plan: &'a ArtifactRecoveryPlanV1,
+    backup: &'a ArtifactBackupReceiptV1,
+    max_total_bytes: u64,
+}
+
+/// Build the whole scope in a sibling stage and publish it with no
+/// replacement: a scope that appeared meanwhile makes the rename fail.
+fn restore_absent_scope(
+    restore: &ScopeRestore<'_>,
+) -> Result<ArtifactRestoreReceiptV2, CogniGraphError> {
+    let plan = restore.plan;
+    let restore_receipt = ArtifactRestoreReceiptV2::new(
+        plan,
+        restore.backup,
+        plan.blobs
+            .iter()
+            .map(|blob| blob.blob_digest.clone())
+            .collect(),
+        Vec::new(),
     )?;
+    let tenants = restore.cas.tenants_root();
+    let owned = create_stage(tenants, &restore.stage_prefix)?;
     let stage = owned.path.clone();
     let mut published = false;
     let result = (|| {
         let stage_algorithm = stage.join(SHA256_DIRECTORY);
         create_private_directory(&stage_algorithm)?;
-        let bundle_algorithm = canonical_bundle
-            .join(BLOBS_DIRECTORY)
-            .join(SHA256_DIRECTORY);
         // Hash pass one: every blob is hashed while it is copied.
-        copy_plan_from_bundle(&bundle_algorithm, &plan.blobs, &stage_algorithm)?;
+        copy_plan_from_bundle(&restore.bundle_algorithm, &plan.blobs, &stage_algorithm)?;
         verify_scope_tree(&stage, &plan.blobs)?;
         sync_scope_tree(&stage, &plan.blobs)?;
 
-        atomic_publish_no_replace(&stage, &final_scope)?;
+        atomic_publish_no_replace(&stage, &restore.final_scope)?;
         published = true;
-        sync_directory_after_publication(
-            destination_cas.tenants_root(),
-            "restored artifact tenant scope",
-        )?;
+        sync_directory_after_publication(tenants, "restored artifact tenant scope")?;
 
         // Hash pass two: the published scope is reread through the CAS.
-        let final_cas = LocalArtifactCas::open(destination_cas.root(), max_total_bytes)?;
-        verify_plan_in_cas(&final_cas, &plan).map_err(|error| {
-            published_but_unverified("restored artifact tenant scope", &final_scope, error)
+        let final_cas = LocalArtifactCas::open(restore.cas.root(), restore.max_total_bytes)?;
+        verify_plan_in_cas(&final_cas, plan).map_err(|error| {
+            published_but_unverified(
+                "restored artifact tenant scope",
+                &restore.final_scope,
+                error,
+            )
         })?;
         Ok(restore_receipt)
     })();
@@ -1380,6 +1544,64 @@ fn atomic_publish_no_replace(_stage: &Path, _destination: &Path) -> Result<(), C
     ))
 }
 
+/// Rename `name` from one directory into another on the same filesystem
+/// without replacing anything. `Ok(false)` means the destination already
+/// existed and was left as it is.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios"
+))]
+fn publish_file_no_replace(
+    from_directory: &Path,
+    to_directory: &Path,
+    name: &str,
+) -> Result<bool, CogniGraphError> {
+    use rustix::fs::{RenameFlags, renameat_with};
+
+    let from = File::open(from_directory)
+        .map_err(|error| storage_error("cannot open artifact recovery stage shard", error))?;
+    let to = File::open(to_directory)
+        .map_err(|error| storage_error("cannot open restored artifact SHA-256 shard", error))?;
+    match renameat_with(&from, name, &to, name, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(true),
+        Err(rustix::io::Errno::EXIST) => Ok(false),
+        Err(error) => Err(storage_error(
+            "cannot publish restored artifact blob without replacement",
+            std::io::Error::from_raw_os_error(error.raw_os_error()),
+        )),
+    }
+}
+
+#[cfg(windows)]
+fn publish_file_no_replace(
+    _from_directory: &Path,
+    _to_directory: &Path,
+    _name: &str,
+) -> Result<bool, CogniGraphError> {
+    Err(CogniGraphError::BackendError(
+        "atomic no-replace file publication is not implemented safely on Windows".into(),
+    ))
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios",
+    windows
+)))]
+fn publish_file_no_replace(
+    _from_directory: &Path,
+    _to_directory: &Path,
+    _name: &str,
+) -> Result<bool, CogniGraphError> {
+    Err(CogniGraphError::BackendError(
+        "atomic no-replace file publication is unsupported on this platform".into(),
+    ))
+}
+
 /// End a staged operation: an unpublished stage is removed, and a failure to
 /// remove it is added to the operation's error.
 fn finish_stage<T>(
@@ -1440,11 +1662,30 @@ fn with_cleanup_failure(
 
 #[cfg(test)]
 pub(crate) mod test_hooks {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::path::Path;
+
+    type PublicationHook = Box<dyn FnMut(&Path)>;
 
     thread_local! {
         static HASH_PASSES: Cell<usize> = const { Cell::new(0) };
         static CLEANUP_FAILS: Cell<bool> = const { Cell::new(false) };
+        static BEFORE_BLOB_PUBLICATION: RefCell<Option<PublicationHook>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Run `hook` with each destination path an additive restore on this
+    /// thread is about to publish, after its checks and before the rename.
+    pub(crate) fn before_blob_publication(hook: Option<PublicationHook>) {
+        BEFORE_BLOB_PUBLICATION.with(|slot| *slot.borrow_mut() = hook);
+    }
+
+    pub(crate) fn run_before_blob_publication(destination: &Path) {
+        BEFORE_BLOB_PUBLICATION.with(|slot| {
+            if let Some(hook) = slot.borrow_mut().as_mut() {
+                hook(destination);
+            }
+        });
     }
 
     pub(crate) fn count_hash_pass() {
@@ -1474,6 +1715,12 @@ fn backup_receipt_digest(receipt: &ArtifactBackupReceiptV1) -> Result<String, Co
 }
 
 fn restore_receipt_digest(receipt: &ArtifactRestoreReceiptV1) -> Result<String, CogniGraphError> {
+    typed_record_digest(receipt, "receipt_digest")
+}
+
+fn restore_receipt_v2_digest(
+    receipt: &ArtifactRestoreReceiptV2,
+) -> Result<String, CogniGraphError> {
     typed_record_digest(receipt, "receipt_digest")
 }
 
@@ -1661,9 +1908,16 @@ fn capacity(message: impl Into<String>) -> CogniGraphError {
     CogniGraphError::CapacityExceeded(message.into())
 }
 
+#[path = "recovery_additive.rs"]
+mod additive;
+
 #[cfg(test)]
 #[path = "recovery_custody_tests.rs"]
 mod custody_tests;
+
+#[cfg(test)]
+#[path = "recovery_additive_tests.rs"]
+mod additive_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1711,7 +1965,7 @@ mod tests {
         }
     }
 
-    fn attestations() -> Vec<ArtifactRecoveryAttestation> {
+    pub(super) fn attestations() -> Vec<ArtifactRecoveryAttestation> {
         ["corpus", "graph", "oracle", "scorer", "verifier"]
             .into_iter()
             .map(|kind| ArtifactRecoveryAttestation {
@@ -1752,10 +2006,17 @@ mod tests {
         let restore: ArtifactRestoreReceiptV1 =
             serde_json::from_str(include_str!("../../../fixtures/m24/restore-receipt.json"))
                 .unwrap();
+        let restore_v2: ArtifactRestoreReceiptV2 = serde_json::from_str(include_str!(
+            "../../../fixtures/m24/restore-receipt-v2.json"
+        ))
+        .unwrap();
 
         plan.validate().unwrap();
         backup.validate_against(&plan).unwrap();
         restore.validate_against(&plan, &backup).unwrap();
+        restore_v2.validate_against(&plan, &backup).unwrap();
+        assert_eq!(restore_v2.added_blob_digests.len(), 2);
+        assert!(restore_v2.present_blob_digests.is_empty());
         assert!(
             plan.attestations
                 .iter()
@@ -1911,6 +2172,10 @@ mod tests {
         )
         .unwrap();
         restore.validate_against(&plan, &backup).unwrap();
+        let mut every_blob = vec![first.blob_digest.clone(), second.blob_digest.clone()];
+        every_blob.sort();
+        assert_eq!(restore.added_blob_digests, every_blob);
+        assert!(restore.present_blob_digests.is_empty());
 
         let restored = LocalArtifactCas::open(target_root.path(), 1024).unwrap();
         let mut budget = restored.begin_evaluation(TENANT, INCARNATION).unwrap();
@@ -2044,18 +2309,20 @@ mod tests {
             .join(tenant_scope_hex(TENANT, INCARNATION).unwrap());
         fs::create_dir(&scope).unwrap();
         fs::write(scope.join("sentinel"), b"keep").unwrap();
-        assert!(
-            restore_bundle(
-                &bundle,
-                target_root.path(),
-                &plan.plan_digest,
-                TENANT,
-                INCARNATION,
-                1024,
-            )
-            .is_err()
-        );
+        // An existing scope is restored into additively, but only through a
+        // normal SHA-256 directory; this one has none and nothing is created.
+        let error = restore_bundle(
+            &bundle,
+            target_root.path(),
+            &plan.plan_digest,
+            TENANT,
+            INCARNATION,
+            1024,
+        )
+        .expect_err("a scope without a SHA-256 directory");
+        assert!(error.to_string().contains("SHA-256 directory"), "{error}");
         assert_eq!(fs::read(scope.join("sentinel")).unwrap(), b"keep");
+        assert!(!scope.join(SHA256_DIRECTORY).exists());
     }
 
     #[test]

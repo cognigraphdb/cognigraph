@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.11 - 2026-12-08
+
+- Artifact custody restore can add a bundle to a tenant scope that already
+  exists: it verifies the blobs already there, adds only the missing ones and
+  never replaces a file, so one restored scope serves several evidence
+  records. The restore receipt (now version 2) lists which blobs were added
+  and which were already present.
+
 ## v2.9.10 - 2026-12-08
 
 - Security: the server no longer allows every origin by default. Browser
