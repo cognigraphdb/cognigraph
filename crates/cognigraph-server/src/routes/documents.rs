@@ -298,7 +298,10 @@ async fn embed_documents(
             let embedder = embedder.clone();
             pending.spawn(async move {
                 let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
-                embedder.embed(&refs).await.map(|vectors| (index, vectors))
+                embedder
+                    .embed_as(&refs, cognigraph_embeddings::InputKind::Document)
+                    .await
+                    .map(|vectors| (index, vectors))
             });
         }
         let Some(joined) = pending.join_next().await else {
@@ -878,3 +881,7 @@ mod list_tests;
 #[cfg(test)]
 #[path = "documents_vector_marker_tests.rs"]
 mod vector_marker_tests;
+
+#[cfg(test)]
+#[path = "documents_input_kind_tests.rs"]
+mod input_kind_tests;

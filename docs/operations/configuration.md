@@ -95,7 +95,7 @@ its tuning being removed or rewritten:
 |---|---|---|
 | The other `COGNIGRAPH_QUERY_CACHE_*` settings | `COGNIGRAPH_QUERY_CACHE_ENABLED=false` | The cache is switched on and off with that setting alone |
 | `COGNIGRAPH_JWT_SECRET`, `COGNIGRAPH_TOKEN_TTL_SECS`, `COGNIGRAPH_LOGIN_FAILURE_LIMIT` | `COGNIGRAPH_AUTH_ENABLED=false` | Authentication is switched with that setting alone; the bootstrap passwords are refused without it, because they would create accounts |
-| `COGNIGRAPH_EMBEDDING_MODEL`, `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` | `COGNIGRAPH_EMBEDDING_PROVIDER=none` | Embeddings are switched with the provider alone |
+| `COGNIGRAPH_EMBEDDING_MODEL`, `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS`, `COGNIGRAPH_EMBEDDING_INPUT_HINTS` | `COGNIGRAPH_EMBEDDING_PROVIDER=none` | Embeddings are switched with the provider alone |
 | `COGNIGRAPH_ARTIFACT_MAX_EVALUATION_BYTES` | Enterprise, `COGNIGRAPH_ARTIFACT_SOURCE=disabled` | Artifact consumption is switched with the source alone; the custody limit applies in either mode |
 
 ## Configuration reference
@@ -190,6 +190,7 @@ itself, and may share its environment.
 |---|---|---|
 | `COGNIGRAPH_EMBEDDING_MODEL` | Provider default | Model name override |
 | `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS` | `120` | How long one request to the embedding provider may take, connection included, from 1 to 3600 seconds. Each retry gets the whole limit again. Raise it for a large local model that embeds a 32-text batch slowly; a request that runs out of time is logged as `… embeddings request timed out after …`, not as a connection failure |
+| `COGNIGRAPH_EMBEDDING_INPUT_HINTS` | `false` | `true` marks each text as a search query or a stored document, the way models trained for asymmetric retrieval expect: `gemini-embedding-2` gets the prefixes `task: search result \| query: ` and `title: none \| text: `, earlier Gemini models the task types `RETRIEVAL_QUERY` and `RETRIEVAL_DOCUMENT`, and Qwen3 embeddings (`qwen3-embedding` on Ollama, `Qwen/Qwen3-Embedding-*` behind an OpenAI-compatible server) an instruction on queries only. Other models get the text unchanged. Search queries are queries; texts sent to `/api/documents/embed` and generated side-view questions are documents. Vectors stored with one setting do not match queries embedded with the other, so after changing it re-embed every collection this provider filled (documents, chunks and side views) |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL for embeddings when `COGNIGRAPH_EMBEDDING_PROVIDER=ollama`; a trailing slash is ignored. Ollama is not a completion provider |
 | `COGNIGRAPH_QUERY_CACHE_TTL_SECS` | `900` | Time-to-live for cache entries, at least 1 |
 | `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` | `1000` | Most cached result lists, and most cached query embeddings (in memory and, with the persistent backend, in its file, where the oldest written are removed first), from 1 to 100000. Nothing is reserved up front. In multi-tenant mode it is shared among open tenant stores (at least 1 entry each) |

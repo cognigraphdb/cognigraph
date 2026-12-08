@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::EmbeddingProvider;
+use crate::{EmbeddingProvider, InputKind};
 
 pub struct GeminiProvider {
     client: reqwest::Client,
@@ -19,6 +19,7 @@ pub struct GeminiProvider {
     retry: crate::RetryPolicy,
     timeout: std::time::Duration,
     dimension: crate::vectors::Dimension,
+    input_hints: bool,
 }
 
 impl GeminiProvider {
@@ -40,6 +41,7 @@ impl GeminiProvider {
             retry: crate::RetryPolicy::default(),
             timeout,
             dimension: crate::vectors::Dimension::new(output_dimensionality),
+            input_hints: false,
         })
     }
 
@@ -54,6 +56,13 @@ impl GeminiProvider {
     /// How long one request may take.
     pub fn request_timeout(&self) -> std::time::Duration {
         self.timeout
+    }
+
+    /// Mark queries and documents the way this model expects (see
+    /// [`EmbeddingProvider::embed_as`]); off by default.
+    pub fn with_input_hints(mut self, on: bool) -> Self {
+        self.input_hints = on;
+        self
     }
 
     /// Replace the retry policy (the default retries twice).
@@ -76,6 +85,8 @@ struct EmbedRequest<'a> {
     content: Content<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_dimensionality: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_type: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -119,6 +130,32 @@ impl EmbeddingProvider for GeminiProvider {
     }
 
     async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f64>>> {
+        self.send(texts, None).await
+    }
+
+    async fn embed_as(&self, texts: &[&str], kind: InputKind) -> Result<Vec<Vec<f64>>> {
+        if !self.input_hints {
+            return self.send(texts, None).await;
+        }
+        if crate::input_hints::is_gemini_2(&self.model) {
+            let prefix = match kind {
+                InputKind::Query => crate::input_hints::GEMINI_2_QUERY,
+                InputKind::Document => crate::input_hints::GEMINI_2_DOCUMENT,
+            };
+            let texts = crate::input_hints::prefixed(prefix, texts);
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            return self.send(&texts, None).await;
+        }
+        let task = match kind {
+            InputKind::Query => crate::input_hints::GEMINI_QUERY_TASK,
+            InputKind::Document => crate::input_hints::GEMINI_DOCUMENT_TASK,
+        };
+        self.send(texts, Some(task)).await
+    }
+}
+
+impl GeminiProvider {
+    async fn send(&self, texts: &[&str], task_type: Option<&'static str>) -> Result<Vec<Vec<f64>>> {
         if texts.is_empty() {
             return Ok(vec![]);
         }
@@ -133,6 +170,7 @@ impl EmbeddingProvider for GeminiProvider {
                         parts: vec![Part { text }],
                     },
                     output_dimensionality: self.output_dimensionality,
+                    task_type,
                 })
                 .collect(),
         };

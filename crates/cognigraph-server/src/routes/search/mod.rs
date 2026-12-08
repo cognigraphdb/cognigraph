@@ -275,12 +275,15 @@ async fn embed_query(
     embedder: &dyn cognigraph_embeddings::EmbeddingProvider,
     query: &str,
 ) -> Result<Vec<f64>, AppError> {
-    let vectors = embedder.embed(&[query]).await.map_err(|e| {
-        AppError(crate::provider_failure::embedding_failure(
-            "query embedding",
-            &e,
-        ))
-    })?;
+    let vectors = embedder
+        .embed_as(&[query], cognigraph_embeddings::InputKind::Query)
+        .await
+        .map_err(|e| {
+            AppError(crate::provider_failure::embedding_failure(
+                "query embedding",
+                &e,
+            ))
+        })?;
 
     vectors.into_iter().next().ok_or_else(|| {
         AppError(crate::provider_failure::embedding_failure(
@@ -342,3 +345,7 @@ mod hydration_failure_tests;
 #[cfg(test)]
 #[path = "embedding_cache_tests.rs"]
 mod embedding_cache_tests;
+
+#[cfg(test)]
+#[path = "input_kind_tests.rs"]
+mod input_kind_tests;

@@ -22,6 +22,8 @@ import {
   CONFIGS,
   chunkLabel,
   drugKey,
+  EMBEDDER_SETTINGS,
+  EMBEDDERS,
   fakeEmbedding,
   fold,
   leaks,
@@ -456,6 +458,15 @@ describe("api", () => {
     const api = new Api(server.base, async () => {});
     expect(await api.call("POST", "/x", undefined, [202])).toBeNull();
     expect(server.seen[0]?.auth).toBeNull();
+  });
+});
+
+describe("embedders", () => {
+  test("gemini-2-hints is gemini-2 with query and document hints on; no other embedder sets them", () => {
+    expect(EMBEDDERS["gemini-2-hints"]).toEqual(EMBEDDERS["gemini-2"]);
+    expect(EMBEDDER_SETTINGS).toEqual({
+      "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+    });
   });
 });
 
