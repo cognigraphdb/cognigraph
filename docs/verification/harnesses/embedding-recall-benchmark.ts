@@ -92,6 +92,9 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   // name is what the server matches to apply the Qwen3 query instruction.
   "qwen3-8b-sidecar": ["openai", "Qwen/Qwen3-Embedding-8B"],
   "qwen3-8b-sidecar-hints": ["openai", "Qwen/Qwen3-Embedding-8B"],
+  // Alibaba Cloud Model Studio (DashScope), OpenAI-compatible mode.
+  "dashscope-v4": ["openai", "text-embedding-v4"],
+  "dashscope-v3": ["openai", "text-embedding-v3"],
   "bge-m3": ["ollama", "bge-m3"],
   "granite-r2-311m": ["openai", "ibm-granite/granite-embedding-311m-multilingual-r2"],
   "granite-r2-97m": ["openai", "ibm-granite/granite-embedding-97m-multilingual-r2"],
@@ -104,6 +107,41 @@ export const SIDECAR_EMBEDDERS = new Set([
   "qwen3-8b-sidecar",
   "qwen3-8b-sidecar-hints",
 ]);
+// Embedders served by a hosted OpenAI-compatible endpoint other than the
+// provider's own: `PREFIX_URL` and `PREFIX_KEY` from the harness environment
+// (Bun loads a `.env` in the current directory) become the server's separate
+// embedding endpoint settings. `batch` is the endpoint's inputs-per-request limit.
+export const HOSTED_ENDPOINTS: Record<string, { prefix: string; batch: number }> = {
+  "dashscope-v4": { prefix: "DASHSCOPE_API", batch: 10 },
+  "dashscope-v3": { prefix: "DASHSCOPE_API", batch: 10 },
+};
+
+/** The separate embedding endpoint settings an embedder adds, if any. */
+export function embeddingEndpoint(
+  embedder: string,
+  env: Record<string, string | undefined>,
+  sidecarUrl: string,
+): Record<string, string> {
+  if (SIDECAR_EMBEDDERS.has(embedder)) return { COGNIGRAPH_EMBEDDING_BASE_URL: sidecarUrl };
+  const hosted = HOSTED_ENDPOINTS[embedder];
+  if (!hosted) return {};
+  const url = env[`${hosted.prefix}_URL`];
+  const key = env[`${hosted.prefix}_KEY`];
+  if (!url || !key) {
+    throw new Error(`${hosted.prefix}_URL and ${hosted.prefix}_KEY must both be set`);
+  }
+  return { COGNIGRAPH_EMBEDDING_BASE_URL: url, COGNIGRAPH_EMBEDDING_API_KEY: key };
+}
+
+/**
+ * Inputs per provider request. The server's Ollama client gives each request
+ * 120 s, so large local models need smaller batches; hosted endpoints cap it.
+ */
+export function providerBatchFor(embedder: string): number {
+  if (EMBEDDERS[embedder]?.[0] === "ollama") return 8;
+  return HOSTED_ENDPOINTS[embedder]?.batch ?? 32;
+}
+
 const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL";
 // Server settings an embedder adds to its provider and model.
 export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
@@ -1051,14 +1089,19 @@ async function cmdRun(args: Args): Promise<void> {
     COGNIGRAPH_EMBEDDING_MODEL: model,
   };
   if (provider === "ollama") config.OLLAMA_BASE_URL = args.ollamaUrl as string;
+  const endpoint = embeddingEndpoint(
+    args.embedder as string,
+    process.env,
+    args.sidecarUrl as string,
+  );
+  Object.assign(config, endpoint);
   const sidecar = SIDECAR_EMBEDDERS.has(args.embedder as string);
-  if (sidecar) config.COGNIGRAPH_EMBEDDING_BASE_URL = args.sidecarUrl as string;
+  // The server logs the separate endpoint for a sidecar and a hosted endpoint alike.
+  const separate = "COGNIGRAPH_EMBEDDING_BASE_URL" in endpoint;
   const settings = EMBEDDER_SETTINGS[args.embedder as string] ?? {};
   Object.assign(config, settings);
   const started = isoUtc();
-  // The server's Ollama client gives each request 120 s; large local models
-  // need smaller provider batches to finish in time.
-  const providerBatch = provider === "ollama" ? 8 : 32;
+  const providerBatch = providerBatchFor(args.embedder as string);
   const [result, lines] = await withServer(
     join(args.bin as string, "cognigraph-server"),
     args.envDir as string,
@@ -1068,9 +1111,9 @@ async function cmdRun(args: Args): Promise<void> {
       if (!found.some((line) => line.includes(PROVIDER_LOG[provider] as string))) {
         throw new Error(`embedding provider is not ${provider}: ${JSON.stringify(found)}`);
       }
-      if (found.some((line) => line.includes(SIDECAR_LOG)) !== sidecar) {
+      if (found.some((line) => line.includes(SIDECAR_LOG)) !== separate) {
         throw new Error(
-          `the embedding endpoint is not ${sidecar ? "the sidecar" : "the provider's"}: ${JSON.stringify(found)}`,
+          `the embedding endpoint is not ${separate ? "the separate endpoint" : "the provider's"}: ${JSON.stringify(found)}`,
         );
       }
       const hinted = logLines().some((line) => line.includes(HINTS_LOG));
@@ -1104,6 +1147,9 @@ async function cmdRun(args: Args): Promise<void> {
     provider_lines: lines,
     ...(Object.keys(settings).length ? { settings } : {}),
     ...(sidecar ? { sidecar_url: args.sidecarUrl } : {}),
+    ...(separate && !sidecar
+      ? { endpoint_host: new URL(endpoint.COGNIGRAPH_EMBEDDING_BASE_URL as string).host }
+      : {}),
     labels: docs.length,
     queries: queries.length,
     provider_batch: providerBatch,
