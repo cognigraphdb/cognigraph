@@ -20,7 +20,13 @@ import { basename, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { DATASETS, expected } from "../arangodump_dataset";
 import { DERIVED, DUMPS, files as listFiles, observations, VERSIONS } from "../arangodump_fixtures";
-import { checkName, read, reservedNames, valueKey } from "../arangodump_reader";
+import {
+  checkName,
+  read,
+  reservedNames,
+  UNRESOLVED_EDGE_REPORT_LIMIT,
+  valueKey,
+} from "../arangodump_reader";
 import { check } from "../check-arangodump-fixtures";
 import { dumps, parseTyped } from "../lib/pyjson";
 
@@ -462,7 +468,55 @@ describe("records", () => {
     ]);
   });
 
-  test("numeric document keys keep file order", async () => {
+  test("unresolved edges are listed in key order up to the limit, then counted", async () => {
+    const dump = copy("3.12/shop-plain");
+    const { _id, _rev, ...template } = JSON.parse(dump.lines("referrals")[0] as string);
+    const key = (i: number) => `r${String(i).padStart(3, "0")}`;
+    // File order is the reverse of key order.
+    const rows = Array.from({ length: 150 }, (_, i) =>
+      JSON.stringify({ ...template, _key: key(149 - i), _to: `vendors/v${i}` }),
+    );
+    dump.write("referrals", rows);
+    const report = await read(dump.dump);
+    const listed = report.errors
+      .filter((e: { code: string }) => e.code === "unresolved_edge")
+      .map((e: { key: string }) => e.key);
+    expect(listed).toEqual(Array.from({ length: UNRESOLVED_EDGE_REPORT_LIMIT }, (_, i) => key(i)));
+    expect(report.errors.at(-1)).toEqual({
+      code: "unresolved_edges_truncated",
+      collection: "referrals",
+      count: 150,
+    });
+    expect(report.errors).toHaveLength(UNRESOLVED_EDGE_REPORT_LIMIT + 1);
+  });
+
+  test("exactly the limit of unresolved edges adds no total", async () => {
+    const dump = copy("3.12/shop-plain");
+    const { _id, _rev, ...template } = JSON.parse(dump.lines("referrals")[0] as string);
+    const rows = Array.from({ length: UNRESOLVED_EDGE_REPORT_LIMIT }, (_, i) =>
+      JSON.stringify({ ...template, _key: `r${i}`, _to: `vendors/v${i}` }),
+    );
+    dump.write("referrals", rows);
+    const [, codes] = await dump.codes();
+    expect(codes).toEqual(Array(UNRESOLVED_EDGE_REPORT_LIMIT).fill("unresolved_edge"));
+  });
+
+  test("edges into a collection whose name is refused are not reported again", async () => {
+    const dump = copy("3.12/shop-plain");
+    const structure = dump.file("customers", "structure");
+    const parsed = JSON.parse(readFileSync(structure, "utf8"));
+    parsed.parameters.name = "custom-ers";
+    writeFileSync(structure, JSON.stringify(parsed));
+    for (const collection of ["referrals", "orders"]) {
+      dump.write(
+        collection,
+        dump.lines(collection).map((line) => line.replaceAll('"customers/', '"custom-ers/')),
+      );
+    }
+    expect(await dump.codes()).toEqual(["rejected", ["incompatible_collection_name"]]);
+  });
+
+  test("numeric edge keys are reported in code-point order, not numeric order", async () => {
     const dump = copy("3.12/shop-plain");
     const edges = dump.lines("referrals");
     const rows = ["20", "3", "100"].map((key) => {
@@ -474,7 +528,7 @@ describe("records", () => {
     });
     dump.write("referrals", rows);
     const report = await read(dump.dump);
-    expect(report.errors.map((e) => e.key)).toEqual(["20", "3", "100"]);
+    expect(report.errors.map((e) => e.key)).toEqual(["100", "20", "3"]);
   });
 
   test("exact integers and floats survive into the report", async () => {

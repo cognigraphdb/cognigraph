@@ -285,3 +285,102 @@ async fn bulk_inserted_edges_are_traversable() {
         .unwrap();
     assert_eq!(rows, vec![json!("b")]);
 }
+
+#[tokio::test]
+async fn a_located_refusal_names_the_document_it_stopped_at() {
+    for mode in MODES {
+        let dir = TempDir::new();
+        let backend = open(&dir, mode);
+        setup(&backend).await;
+        backend
+            .bulk_insert("people", vec![json!({"_key": "a", "email": "a@x"})])
+            .unwrap();
+        let cases: [(Vec<Value>, Option<usize>); 4] = [
+            (
+                vec![
+                    json!({"_key": "n1", "email": "n1"}),
+                    json!({"_key": "n2", "email": "n2"}),
+                    json!({"_key": "a", "email": "fresh"}),
+                ],
+                Some(2),
+            ),
+            (
+                vec![
+                    json!({"_key": "n1", "email": "s"}),
+                    json!({"_key": "n2", "email": "s"}),
+                ],
+                Some(1),
+            ),
+            (vec![json!({"_key": "n1", "email": "a@x"})], Some(0)),
+            (
+                vec![
+                    json!({"_key": "n1", "email": "ok"}),
+                    json!({"email": "no key"}),
+                ],
+                Some(1),
+            ),
+        ];
+        for (docs, index) in cases {
+            let refusal = backend
+                .bulk_insert_locating("people", docs.clone())
+                .unwrap_err();
+            assert_eq!(
+                refusal.index, index,
+                "{mode}: {docs:?} -> {:?}",
+                refusal.error
+            );
+            assert!(
+                backend
+                    .get_document("people", "n1")
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{mode}: a located refusal wrote"
+            );
+        }
+        let missing = backend
+            .bulk_insert_locating("absent", vec![json!({"_key": "x"})])
+            .unwrap_err();
+        assert_eq!(missing.index, None, "{mode}");
+        assert!(matches!(
+            missing.error,
+            CogniGraphError::CollectionNotFound(_)
+        ));
+        backend
+            .bulk_insert_locating("people", vec![json!({"_key": "n1", "email": "ok"})])
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn document_presence_is_answered_from_keys_in_every_mode() {
+    for mode in MODES {
+        let dir = TempDir::new();
+        let backend = open(&dir, mode);
+        setup(&backend).await;
+        backend
+            .bulk_insert("people", vec![json!({"_key": "a", "email": "a@x"})])
+            .unwrap();
+        assert!(backend.contains_document("people", "a").unwrap(), "{mode}");
+        assert!(!backend.contains_document("people", "b").unwrap(), "{mode}");
+        assert!(!backend.contains_document("knows", "a").unwrap(), "{mode}");
+        assert!(!backend.contains_document("absent", "a").unwrap(), "{mode}");
+        backend.delete_document("people", "a").await.unwrap();
+        assert!(!backend.contains_document("people", "a").unwrap(), "{mode}");
+    }
+}
+
+#[tokio::test]
+async fn document_presence_survives_reopen_in_paged_mode() {
+    let dir = TempDir::new();
+    {
+        let backend = open(&dir, "paged-sidecar");
+        setup(&backend).await;
+        backend
+            .bulk_insert("people", vec![json!({"_key": "a", "email": "a@x"})])
+            .unwrap();
+    }
+    let backend = open(&dir, "paged-sidecar");
+    assert!(backend.contains_document("people", "a").unwrap());
+    assert!(!backend.contains_document("people", "z").unwrap());
+}

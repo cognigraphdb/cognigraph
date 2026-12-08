@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.256 - 2026-12-08
+
+- The ArangoDB dump importer resolves edges in one pass with key lookups
+  (200,000 edges: 17 s to about 1 s in a debug build), lists at most 100
+  unresolved edges per collection with a total, and no longer reports edges
+  into a collection whose name it refused.
+
 ## v2.7.255 - 2026-12-08
 
 - The OpenAPI agreement tests now compare the HTTP methods of every route in
