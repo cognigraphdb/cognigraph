@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.20 - 2026-12-08
+
+- `COGNIGRAPH_EMBEDDING_DIMENSIONS` asks the embedding model for vectors of
+  that size, for stored texts and search queries alike, with the `openai`
+  provider (including OpenAI-compatible endpoints) and `gemini`. Smaller
+  vectors use less memory; re-embed what the provider stored after changing
+  it. A response of another size is refused, and the `ollama` provider
+  with the setting stops the start.
+
 ## v2.9.19 - 2026-12-08
 
 - The embedding recall harness has entries for Qwen3-Embedding 8B and BGE-M3

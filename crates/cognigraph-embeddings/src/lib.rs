@@ -62,3 +62,7 @@ mod input_hints_tests;
 #[cfg(test)]
 #[path = "openai_auth_tests.rs"]
 mod openai_auth_tests;
+
+#[cfg(test)]
+#[path = "dimensions_tests.rs"]
+mod dimensions_tests;
