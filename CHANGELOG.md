@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.258 - 2026-12-08
+
+- `cognigraph references repair` refuses the construction refusal ledger, like
+  the other generated collections. The reference repair guide now says import
+  is additive: it overwrites matching documents and never deletes absent ones.
+
 ## v2.7.257 - 2026-12-08
 
 - The query embedding cache is keyed on the exact query text, so differently
