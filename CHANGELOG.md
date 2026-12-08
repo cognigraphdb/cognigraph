@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.8 - 2026-12-08
+
+- Embeddings can use their own OpenAI-compatible endpoint, such as a local
+  Text Embeddings Inference sidecar: `COGNIGRAPH_EMBEDDING_BASE_URL` and an
+  optional `COGNIGRAPH_EMBEDDING_API_KEY`. The completion key is never sent
+  there, and no `Authorization` header is sent without a key. The
+  `openai` embedding provider without any key now stops the start.
+
 ## v2.9.7 - 2026-12-08
 
 - `COGNIGRAPH_EMBEDDING_INPUT_HINTS=true` marks search queries and stored

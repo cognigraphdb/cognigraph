@@ -58,3 +58,7 @@ mod base_url_tests;
 #[cfg(test)]
 #[path = "input_hints_tests.rs"]
 mod input_hints_tests;
+
+#[cfg(test)]
+#[path = "openai_auth_tests.rs"]
+mod openai_auth_tests;
