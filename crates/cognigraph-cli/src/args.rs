@@ -1,6 +1,8 @@
 //! Hand-rolled argument parsing — the CLI's whole surface is small enough
 //! that a parser dependency would outweigh it. Pure function, unit-tested.
 
+use crate::store_repair::StoreCommand;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invocation {
     /// Server base URL (--url / COGNIGRAPH_URL / default localhost:3000).
@@ -39,6 +41,8 @@ pub enum Command {
     },
     /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
     ImportArangodump(crate::arangodump::Options),
+    /// Offline `store check|export-row|remove-row`; see store_repair.
+    Store(StoreCommand),
     Query {
         query: String,
         write: bool,
@@ -423,6 +427,11 @@ COMMANDS
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
                                   offline explicit repair to a NEW snapshot
+  store check STORE               offline: list document rows that cannot be read
+  store export-row STORE COLLECTION KEY --out FILE
+                                  offline: write one row's stored text to a NEW file
+  store remove-row STORE COLLECTION KEY --output STORE
+                                  offline: a NEW store without one unreadable row
   query [--write] [--bind k=JSON]... QUERY
                                   run CGQL (EXPLAIN supported; --write for mutations)
   doc get COLLECTION KEY
@@ -546,6 +555,7 @@ EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
   import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
+  store check: 3 unreadable rows found.
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
@@ -704,6 +714,31 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             plan: plan.to_string(),
             out: out.to_string(),
         }),
+        ["store", "check", store] => Ok(Command::Store(StoreCommand::Check {
+            store: store.to_string(),
+        })),
+        ["store", "export-row", store, collection, key, "--out", out] => {
+            Ok(Command::Store(StoreCommand::ExportRow {
+                store: store.to_string(),
+                collection: collection.to_string(),
+                key: key.to_string(),
+                out: out.to_string(),
+            }))
+        }
+        [
+            "store",
+            "remove-row",
+            store,
+            collection,
+            key,
+            "--output",
+            output,
+        ] => Ok(Command::Store(StoreCommand::RemoveRow {
+            store: store.to_string(),
+            collection: collection.to_string(),
+            key: key.to_string(),
+            output: output.to_string(),
+        })),
         ["export", tail @ ..] => match tail {
             [] => Ok(Command::Export { out: None }),
             ["--out", file] => Ok(Command::Export {

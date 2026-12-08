@@ -95,6 +95,7 @@ Exit codes:
 | 1 | The command failed: a server error, no connection, a local file that cannot be read or written, or a reply that is not JSON |
 | 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
 | 3, 4, 5 | `import --from-arangodump` only; see [below](#arangodb-dump-import) |
+| 3 | `store check` found rows that cannot be read; see [Recovery](recovery.md#unreadable-document-row) |
 
 Collection names, keys, index names, user and token keys, tenant names,
 job IDs, space types and other identifiers are sent percent-encoded, so a
@@ -121,7 +122,7 @@ the import's own error leaves it; check the result with `cognigraph job
 queue-status` and the imported collections before retrying. A Community import is
 one store transaction and is either applied or not. An embedding request
 stops starting provider calls and stores nothing, because its documents are
-written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md).
+written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md). The offline `store check`, `store export-row` and `store remove-row` commands repair a store that holds a document row the parser cannot read; see [Recovery](recovery.md#unreadable-document-row).
 
 ## ArangoDB dump import
 

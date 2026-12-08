@@ -13,6 +13,7 @@ mod neuron_pages;
 mod references;
 mod snapshot_export;
 mod snapshot_parts;
+mod store_repair;
 
 use api_path::api_path;
 use args::{Command, USAGE, parse};
@@ -45,6 +46,9 @@ fn main() {
     // Offline: no server, URL or token.
     if let Command::ImportArangodump(options) = &invocation.command {
         std::process::exit(arangodump::run_cli(options));
+    }
+    if let Command::Store(command) = &invocation.command {
+        std::process::exit(store_repair::run(command));
     }
     let url = match client::server_url(
         invocation.url,
@@ -91,7 +95,9 @@ fn main() {
 
 fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
     match command {
-        Command::Help | Command::ImportArangodump(_) => unreachable!("handled in main"),
+        Command::Help | Command::ImportArangodump(_) | Command::Store(_) => {
+            unreachable!("handled in main")
+        }
         Command::ReferencesAudit { snapshot } => references::audit_file(&snapshot).map(Some),
         Command::ReferencesRepair {
             snapshot,

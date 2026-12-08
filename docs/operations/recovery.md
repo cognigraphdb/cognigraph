@@ -121,3 +121,39 @@ Keep all snapshots private: they contain user password hashes and may contain
 other sensitive records. Retain secrets/configuration separately and remove
 temporary restore credentials and disposable targets after the drill. This
 Community result does not qualify Enterprise tenant or external-CAS recovery.
+
+## Unreadable document row
+
+A store written before the document depth limit existed can hold a row that
+the JSON parser cannot read. Such a store fails closed: a resident store does
+not open, a paged store fails every scan of that collection, and the error
+names the row, for example "stored document `deep/d` cannot be read:
+recursion limit exceeded". Stop the server, then repair the store offline
+with the CLI. No server, URL or token is needed:
+
+```sh
+cognigraph store check ./data.redb
+cognigraph store export-row ./data.redb deep d --out ./deep-d.json
+cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
+```
+
+- `store check` prints one line per unreadable row (`collection/key`, its
+  size and the parser's error) and exits 3 when it finds any, 0 when every
+  row can be read.
+- `store export-row` writes the row's stored text, as it is, to a new
+  owner-only file, so it can be kept or rewritten by hand.
+- `store remove-row` writes a new store without that row and without the
+  unique-index entries that name it. Every other row, index and collection is
+  copied unchanged. It refuses a row that can be read (remove that one through
+  the API) and a row that does not exist. The new store gets the source
+  store's file mode; its text indexes and vector sidecars rebuild when the
+  server first opens it.
+
+No row of the source store is written. A store that was closed cleanly is
+opened read-only and its file is not written at all. A store whose server was
+killed while it held the file needs recovery first: the command recovers it
+in place, as the server itself would on its next start, says so, and then
+only reads it. A store that a running server holds open is refused, and while
+a command runs no server can open the store. Neither command replaces an existing file. Point
+`COGNIGRAPH_NATIVE_PATH` at the new store once `store check` reports it
+clean, and keep the old one until the server has started on the new one.
