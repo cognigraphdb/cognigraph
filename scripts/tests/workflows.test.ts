@@ -22,7 +22,10 @@ type Job = {
   needs?: string | string[];
   "runs-on": string;
   permissions?: Record<string, string>;
-  strategy?: { "fail-fast": boolean; matrix: { include: Record<string, string>[] } };
+  strategy?: {
+    "fail-fast": boolean;
+    matrix: { include?: Record<string, string>[]; ref?: string[] };
+  };
   env?: Record<string, string>;
   steps: Step[];
 };
@@ -309,5 +312,61 @@ describe("toolchain canary", async () => {
     );
     expect(commands.some((run) => run.includes("rustc --version"))).toBe(true);
     expect(lints.steps.some((s) => "continue-on-error" in s)).toBe(false);
+  });
+});
+
+describe("dependency drift", async () => {
+  const flow = await workflow("dependency-drift.yml");
+  const drift = job(flow, "drift");
+  const commands = drift.steps.flatMap((step) => (step.run ? [step.run] : []));
+
+  test("runs daily or by hand and never on untrusted events", () => {
+    expect(new Set(Object.keys(flow.on))).toEqual(new Set(["schedule", "workflow_dispatch"]));
+    expect(flow.on.schedule).toHaveLength(1);
+    const [minute, hour, day, month, weekday] = String(flow.on.schedule?.[0]?.cron).split(" ");
+    for (const field of [minute, hour]) expect(field).toMatch(/^\d+$/);
+    expect([day, month, weekday]).toEqual(["*", "*", "*"]);
+  });
+
+  test("checks both long-lived branches, each to the end", () => {
+    expect(drift.strategy?.["fail-fast"]).toBe(false);
+    expect(new Set(drift.strategy?.matrix.ref)).toEqual(new Set(["develop", "main"]));
+    const checkout = drift.steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+    expect(checkout?.with?.ref).toBe("${{ matrix.ref }}");
+    expect(checkout?.with?.["persist-credentials"]).toBe(false);
+  });
+
+  test("is read-only and uses the reviewed action revisions", async () => {
+    expect(flow.permissions).toEqual({ contents: "read" });
+    expect(Object.values(drift.permissions ?? {}).every((value) => value === "read")).toBe(true);
+    expect(drift["runs-on"]).toBe("ubuntu-24.04");
+    const reviewed = new Set(
+      Object.values((await workflow()).jobs).flatMap((j) =>
+        (j.steps ?? []).flatMap((s) => (s.uses ? [s.uses] : [])),
+      ),
+    );
+    const used = drift.steps.flatMap((s) => (s.uses ? [s.uses] : []));
+    expect(used.length).toBeGreaterThan(0);
+    for (const action of used) {
+      expect(action).toMatch(/^[\w-]+\/[\w-]+@[a-f0-9]{40}$/);
+      expect(reviewed.has(action), action).toBe(true);
+    }
+  });
+
+  test("runs the advisory and freshness gates a push runs, with the same audit tool", async () => {
+    expect(commands).toContain("task advisories");
+    expect(commands).toContain("task dependencies");
+    const install = (await workflow()).jobs.gates?.steps?.find(
+      (s) => s.name === "Install workflow and advisory tools",
+    );
+    const audit = String(install?.run)
+      .split("\n")
+      .find((line) => line.includes("cargo install cargo-audit"))
+      ?.trim();
+    expect(audit).toBeDefined();
+    expect(commands.some((run) => run.split("\n").some((line) => line.trim() === audit))).toBe(
+      true,
+    );
+    expect(drift.steps.some((s) => "continue-on-error" in s)).toBe(false);
   });
 });

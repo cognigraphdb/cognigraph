@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.9 - 2026-12-08
+
+- A daily CI run checks `develop` and `main` for new security advisories
+  and compatible dependency releases, so drift is reported within a day
+  instead of at the next push.
+
 ## v2.9.8 - 2026-12-08
 
 - Embeddings can use their own OpenAI-compatible endpoint, such as a local
