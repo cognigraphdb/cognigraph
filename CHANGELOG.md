@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.250 - 2026-12-08
+
+- Neuron proposals fail with an error when the evidence search fails, instead
+  of recording refusals for missing evidence. A failed refusal-ledger write
+  still returns every refusal, marked unstored, and a refusal already
+  recorded by a concurrent request no longer loses the others.
+
 ## v2.7.249 - 2026-12-08
 
 - Ingestion refuses a space type whose relation rule names an entity it does

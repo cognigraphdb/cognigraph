@@ -125,19 +125,22 @@ const EVIDENCE_SEARCH_HITS: usize = 8;
 /// Keys of the top `want` BM25 hits over `chunks` that belong to
 /// `space_id`, in rank order. The search spans every space, so the limit
 /// widens until `want` hits of this space are found or the collection runs
-/// out; another space's chunks can no longer take every place. A failed
-/// search contributes nothing, as the surface matches still stand.
+/// out; another space's chunks can no longer take every place. With no
+/// chunk collection there is nothing to find; any other search failure is
+/// the caller's error, so an outage is never read as missing evidence.
 async fn space_text_hits(
     backend: &dyn cognigraph_core::GraphBackend,
     query: &str,
     space_id: &str,
     want: usize,
-) -> Vec<String> {
+) -> cognigraph_core::Result<Vec<String>> {
     let fields = ["text".to_string()];
     let mut limit = want;
     loop {
-        let Ok(hits) = backend.text_search("chunks", query, &fields, limit).await else {
-            return Vec::new();
+        let hits = match backend.text_search("chunks", query, &fields, limit).await {
+            Ok(hits) => hits,
+            Err(cognigraph_core::CogniGraphError::CollectionNotFound(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
         };
         let exhausted = hits.len() < limit;
         let keys: Vec<String> = hits
@@ -147,7 +150,7 @@ async fn space_text_hits(
             .take(want)
             .collect();
         if keys.len() >= want || exhausted {
-            return keys;
+            return Ok(keys);
         }
         limit = limit.saturating_mul(2);
     }
@@ -205,7 +208,7 @@ pub async fn propose_neurons_via_backend(
             fact.relation.replace('_', " ").to_lowercase(),
             fact.target
         );
-        for key in space_text_hits(backend, &query, space_id, EVIDENCE_SEARCH_HITS).await {
+        for key in space_text_hits(backend, &query, space_id, EVIDENCE_SEARCH_HITS).await? {
             if let Some(chunk) = corpus.get(&key)
                 && !evidence.iter().any(|c| c.id == chunk.id)
             {

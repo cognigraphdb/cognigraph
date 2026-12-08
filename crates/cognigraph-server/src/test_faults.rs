@@ -1,12 +1,17 @@
 //! A store double for tests: the Native backend, except that reads of the
-//! collections it is told to fail return a connection error.
+//! collections it is told to fail return a connection error, text searches
+//! fail when told to, writes to the collections it is told to fail return a
+//! connection error, and a document can be slipped in just before the next
+//! batch, the way a concurrent request would land it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cognigraph_core::{
-    CogniGraphError, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend, IndexDef,
-    QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionInfo, CollectionType, Direction, DocumentId,
+    FieldPredicate, GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts,
+    TraversalPath, VectorSearchOpts,
 };
 use cognigraph_native::NativeBackend;
 use serde_json::Value;
@@ -18,6 +23,12 @@ pub(crate) struct FaultyBackend {
     failing_lists: Mutex<HashSet<String>>,
     /// Collections whose single-document reads fail.
     failing_gets: Mutex<HashSet<String>>,
+    /// Collections whose document creates and batch writes fail.
+    failing_writes: Mutex<HashSet<String>>,
+    /// Every text search fails.
+    failing_searches: AtomicBool,
+    /// A document inserted into the store just before the next batch runs.
+    before_next_batch: Mutex<Option<(String, Value)>>,
 }
 
 impl FaultyBackend {
@@ -36,6 +47,36 @@ impl FaultyBackend {
 
     pub(crate) fn fail_gets(&self, collection: &str) {
         self.failing_gets.lock().unwrap().insert(collection.into());
+    }
+
+    // Only the Enterprise construction routes write a ledger or search chunks.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn fail_writes(&self, collection: &str) {
+        self.failing_writes
+            .lock()
+            .unwrap()
+            .insert(collection.into());
+    }
+
+    // Only the Enterprise construction routes write a ledger or search chunks.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn fail_searches(&self) {
+        self.failing_searches.store(true, Ordering::SeqCst);
+    }
+
+    // Only the Enterprise construction routes write a ledger or search chunks.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn insert_before_next_batch(&self, collection: &str, doc: Value) {
+        *self.before_next_batch.lock().unwrap() = Some((collection.into(), doc));
+    }
+
+    fn check_write(&self, collection: &str) -> Result<()> {
+        if self.failing_writes.lock().unwrap().contains(collection) {
+            return Err(CogniGraphError::ConnectionError(format!(
+                "synthetic outage writing `{collection}`"
+            )));
+        }
+        Ok(())
     }
 
     fn check(&self, failing: &Mutex<HashSet<String>>, collection: &str) -> Result<()> {
@@ -57,6 +98,7 @@ impl GraphBackend for FaultyBackend {
         self.inner.query_language()
     }
     async fn create_document(&self, c: &str, doc: Value) -> Result<DocumentId> {
+        self.check_write(c)?;
         self.inner.create_document(c, doc).await
     }
     async fn get_document(&self, c: &str, key: &str) -> Result<Option<Value>> {
@@ -140,6 +182,11 @@ impl GraphBackend for FaultyBackend {
         fields: &[String],
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
+        if self.failing_searches.load(Ordering::SeqCst) {
+            return Err(CogniGraphError::ConnectionError(format!(
+                "synthetic outage searching `{c}`"
+            )));
+        }
         self.inner.text_search(c, query, fields, limit).await
     }
     async fn query(&self, query: &str, binds: HashMap<String, Value>) -> Result<Vec<Value>> {
@@ -153,5 +200,26 @@ impl GraphBackend for FaultyBackend {
     }
     async fn drop_collection(&self, c: &str) -> Result<()> {
         self.inner.drop_collection(c).await
+    }
+    async fn list_collections(&self) -> Result<Vec<CollectionInfo>> {
+        self.inner.list_collections().await
+    }
+    fn supports_atomic_batches(&self) -> bool {
+        self.inner.supports_atomic_batches()
+    }
+    async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
+        for op in &ops {
+            let (BatchOp::Insert { collection, .. }
+            | BatchOp::Update { collection, .. }
+            | BatchOp::Replace { collection, .. }
+            | BatchOp::Delete { collection, .. }
+            | BatchOp::Upsert { collection, .. }) = op;
+            self.check_write(collection)?;
+        }
+        let pending = self.before_next_batch.lock().unwrap().take();
+        if let Some((collection, doc)) = pending {
+            self.inner.create_document(&collection, doc).await?;
+        }
+        self.inner.execute_batch(ops).await
     }
 }
