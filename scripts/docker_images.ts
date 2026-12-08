@@ -386,18 +386,27 @@ export const images = {
     const digest = index.digest;
     require(typeof digest === "string" &&
       DIGEST.test(digest), `${target}: missing or invalid index digest`);
-    const covered = [
-      ...new Set(
-        ((index.manifests ?? []) as Json[]).map(
-          (m) => `${m.platform?.os}/${m.platform?.architecture}`,
-        ),
-      ),
-    ].sort();
+    // Docker's containerd image store attaches a build attestation to each image; the index
+    // lists it as unknown/unknown with an annotation naming the image it describes.
+    const entries = (index.manifests ?? []) as Json[];
+    const isAttestation = (m: Json) =>
+      m.annotations?.["vnd.docker.reference.type"] === "attestation-manifest";
+    const imageEntries = entries.filter((m) => !isAttestation(m));
+    const covered = imageEntries.map((m) => `${m.platform?.os}/${m.platform?.architecture}`).sort();
     const expected = Object.keys(PLATFORMS).sort();
-    require(sameSet(
-      covered,
-      expected,
-    ), `${target}: index covers ${JSON.stringify(covered)}, expected ${JSON.stringify(expected)}`);
+    require(covered.length === expected.length &&
+      sameSet(
+        covered,
+        expected,
+      ), `${target}: index covers ${JSON.stringify(covered)}, expected ${JSON.stringify(expected)}`);
+    const imageDigests = new Set(imageEntries.map((m) => m.digest));
+    for (const attestation of entries.filter(isAttestation)) {
+      const describes = attestation.annotations?.["vnd.docker.reference.digest"];
+      require(typeof describes === "string" &&
+        imageDigests.has(
+          describes,
+        ), `${target}: attestation ${attestation.digest} describes ${describes ?? "no image"}, not an image of this index`);
+    }
     return digest;
   },
 
