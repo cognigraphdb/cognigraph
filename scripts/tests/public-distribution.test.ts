@@ -317,6 +317,34 @@ describe("public tree", () => {
     }
   });
 
+  test("configuration naming a home directory is rejected without echo", () => {
+    const home = ["/Users/", "qz7/"].join("");
+    for (const [name, value] of [
+      ["ui/.npmrc", `cache=${home}work/ui/.npm-cache\n`],
+      ["config/app.toml", `path = "/home/qz7/data"\n`],
+      ["deploy/values.yaml", `dir: '/home/qz7/x'\n`],
+      ["settings.json", JSON.stringify({ cache: "C:\\Users\\qz7\\cache" })],
+      [".env.example", `DATA=${home}store\n`],
+    ] as [string, string][]) {
+      write(name, value);
+      const errors = run().errors;
+      expect([name, errors.length]).toEqual([name, 1]);
+      expect(String(errors)).toContain(name);
+      expect(String(errors)).not.toContain("qz7");
+      rmSync(join(root, name));
+    }
+    for (const [name, value] of [
+      ["ui/.npmrc", "fund=false\naudit=false\n"],
+      ["config/app.toml", 'path = "./data" # or $HOME/data\n'],
+      ["deploy/values.yaml", "dir: /var/lib/cognigraph\nhome: /home\n"],
+      ["docs/reference/example.md", `run from ${home}work\n`],
+    ] as [string, string][]) {
+      write(name, value);
+      expect([name, run().errors]).toEqual([name, []]);
+      rmSync(join(root, name));
+    }
+  });
+
   test("docs/ holds only the listed developer documentation", () => {
     const allowed = [
       "docs/README.md",

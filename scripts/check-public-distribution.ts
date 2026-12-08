@@ -40,6 +40,14 @@ const HOST = /(?<![a-zA-Z0-9-])[a-zA-Z0-9][a-zA-Z0-9.-]*\.up\.railway\.app\b/;
 const SECRET =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bdckr_pat_[A-Za-z0-9_-]{20,}|\bsk-(?:proj-)?[A-Za-z0-9_-]{30,}/;
 
+// A home directory in tracked configuration exposes a local user name and points tools
+// at a path that exists on one machine only. Configuration means dotfiles and data or
+// settings formats; documentation and code are not checked, as their examples may name
+// such paths.
+const HOME_PATH =
+  /(?<![A-Za-z0-9_.~-])(?:\/Users|\/home)\/[A-Za-z0-9._-]+\/|(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s"']+\\/;
+const CONFIGURATION = /(?:^|\/)\.[^/]+$|\.(?:toml|json|ya?ml|ini|cfg|conf)$/;
+
 const isDict = (value: Json): value is Record<string, Json> =>
   typeof value === "object" &&
   value !== null &&
@@ -196,6 +204,9 @@ export function check(root: string, names?: string[], privateRoot?: string): Rep
       errors.push(`${name}: use an example origin; actual Railway hostname is private`);
     }
     if (SECRET.test(bytes)) errors.push(`${name}: credential-shaped content requires review`);
+    if (CONFIGURATION.test(name) && HOME_PATH.test(bytes)) {
+      errors.push(`${name}: configuration names a home directory; use a relative path`);
+    }
     let searched = bytes;
     if (name === POLICY) {
       // The policy names the fixed bytes it allows; those names are not references.
