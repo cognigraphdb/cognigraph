@@ -85,7 +85,10 @@ rebuild).
 Neither Native mechanism includes the M21-M24 external artifact CAS; pair it
 with the matching M24 bundle and separately retained configuration, trust
 anchor, and secrets. The CAS bundle and Native database backup must belong to
-the same recovery plan.
+the same recovery plan. A restored artifact scope serves only the evidence of
+the one bundle restored into it: the bundle of another evidence record of the
+same tenant incarnation cannot be restored into that scope afterwards, so
+choose the evidence to re-evaluate before restoring.
 
 ## Exact authenticated restore
 

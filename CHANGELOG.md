@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.254 - 2026-12-08
+
+- Artifact custody `create` and `restore` remove the partial stage a killed
+  run left for the same bundle path or tenant scope, report a stage they
+  could not remove, and hash each blob twice instead of four times.
+
 ## v2.7.253 - 2026-12-08
 
 - Reading Semantic Repair generations or deployments on a tenant that never
