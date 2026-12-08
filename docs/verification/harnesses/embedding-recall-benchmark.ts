@@ -88,17 +88,27 @@ export const EMBEDDERS: Record<string, [string, string]> = {
   "gemini-2": ["gemini", "gemini-embedding-2"],
   "gemini-2-hints": ["gemini", "gemini-embedding-2"],
   "qwen3-8b": ["ollama", "qwen3-embedding:8b"],
+  // Qwen3-Embedding 8B behind an OpenAI-compatible sidecar; the Hugging Face
+  // name is what the server matches to apply the Qwen3 query instruction.
+  "qwen3-8b-sidecar": ["openai", "Qwen/Qwen3-Embedding-8B"],
+  "qwen3-8b-sidecar-hints": ["openai", "Qwen/Qwen3-Embedding-8B"],
   "bge-m3": ["ollama", "bge-m3"],
   "granite-r2-311m": ["openai", "ibm-granite/granite-embedding-311m-multilingual-r2"],
   "granite-r2-97m": ["openai", "ibm-granite/granite-embedding-97m-multilingual-r2"],
 };
 // Embedders served by a local OpenAI-compatible sidecar (such as Text
 // Embeddings Inference) at --sidecar-url, through COGNIGRAPH_EMBEDDING_BASE_URL.
-export const SIDECAR_EMBEDDERS = new Set(["granite-r2-311m", "granite-r2-97m"]);
+export const SIDECAR_EMBEDDERS = new Set([
+  "granite-r2-311m",
+  "granite-r2-97m",
+  "qwen3-8b-sidecar",
+  "qwen3-8b-sidecar-hints",
+]);
 const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL";
 // Server settings an embedder adds to its provider and model.
 export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
   "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+  "qwen3-8b-sidecar-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
 };
 const HINTS_LOG = "Embedding input hints on";
 const PROVIDER_LOG: Record<string, string> = {

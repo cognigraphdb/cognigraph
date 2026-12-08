@@ -477,15 +477,29 @@ describe("api", () => {
 });
 
 describe("embedders", () => {
-  test("gemini-2-hints is gemini-2 with query and document hints on; no other embedder sets them", () => {
+  test("each -hints embedder is its base embedder with input hints on; no other embedder sets them", () => {
     expect(EMBEDDERS["gemini-2-hints"]).toEqual(EMBEDDERS["gemini-2"]);
+    expect(EMBEDDERS["qwen3-8b-sidecar-hints"]).toEqual(EMBEDDERS["qwen3-8b-sidecar"]);
     expect(EMBEDDER_SETTINGS).toEqual({
       "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
+      "qwen3-8b-sidecar-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
     });
   });
 
-  test("the Granite R2 embedders reach a sidecar through the OpenAI-compatible provider", () => {
-    expect([...SIDECAR_EMBEDDERS].sort()).toEqual(["granite-r2-311m", "granite-r2-97m"]);
+  test("the Qwen3 sidecar entries use the Hugging Face name, which the server recognises as Qwen3", () => {
+    expect(EMBEDDERS["qwen3-8b-sidecar"]).toEqual(["openai", "Qwen/Qwen3-Embedding-8B"]);
+    expect((EMBEDDERS["qwen3-8b-sidecar"] as string[])[1]?.toLowerCase()).toContain(
+      "qwen3-embedding",
+    );
+  });
+
+  test("the Granite R2 and Qwen3 sidecar embedders reach a sidecar through the OpenAI-compatible provider", () => {
+    expect([...SIDECAR_EMBEDDERS].sort()).toEqual([
+      "granite-r2-311m",
+      "granite-r2-97m",
+      "qwen3-8b-sidecar",
+      "qwen3-8b-sidecar-hints",
+    ]);
     expect(EMBEDDERS["granite-r2-311m"]).toEqual([
       "openai",
       "ibm-granite/granite-embedding-311m-multilingual-r2",
