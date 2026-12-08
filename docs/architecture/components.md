@@ -52,6 +52,7 @@ cognigraph/
 │   │       ├── ollama.rs
 │   │       ├── gemini.rs
 │   │       ├── http.rs           # Provider HTTP client and send-failure reporting
+│   │       ├── input_hints.rs    # Query and document markers for asymmetric embedding models
 │   │       ├── retry.rs          # Bounded retry for provider calls
 │   │       ├── vectors.rs        # Checks on returned vectors before use
 │   │       ├── provider_error.rs # Upstream text to the log, never to a client
