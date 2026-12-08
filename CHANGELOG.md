@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.18 - 2026-12-08
+
+- A verification harness checks Enterprise side views against a local
+  OpenAI-compatible embedding sidecar: side-view generation, hybrid search
+  and directed construction, with the completion provider on its own
+  endpoint and no credentials sent to the sidecar.
+
 ## v2.9.17 - 2026-12-08
 
 - Signed promotion governance (Enterprise): a rejection is now final for its
