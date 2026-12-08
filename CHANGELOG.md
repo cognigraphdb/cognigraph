@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.12 - 2026-12-08
+
+- The embedding recall harness can measure a model served by a local
+  OpenAI-compatible sidecar (`--sidecar-url`), with entries for both IBM
+  Granite Embedding Multilingual R2 sizes, and checks that the server really
+  used the separate embedding endpoint.
+
 ## v2.9.11 - 2026-12-08
 
 - Artifact custody restore can add a bundle to a tenant scope that already
