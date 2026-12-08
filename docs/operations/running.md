@@ -60,7 +60,8 @@ and uses the image's CA certificates; host names are resolved from
 `/etc/hosts` and the DNS servers in `/etc/resolv.conf` only. The server in
 the image uses the mimalloc allocator. It keeps the persistent native backend at
 `/data/cognigraph.redb`. Its HEALTHCHECK runs the bundled `cognigraph health`
-command, which checks `/health` and `/health/database`. Debug with the
+command, which checks `/health` and `/health/database` on the port in
+`COGNIGRAPH_PORT`, so a container started with another port stays healthy. Debug with the
 bundled CLI or a helper container sharing the process or volume, for example
 `docker run --rm --pid=container:cognigraph busybox cat /proc/1/status`. A local `docker build`
 produces an image for the Docker host's own platform; published releases

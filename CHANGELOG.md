@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.247 - 2026-12-08
+
+- The Docker image's health check follows `COGNIGRAPH_PORT`: a container
+  started on another port no longer reports unhealthy. Without `--url` or
+  `COGNIGRAPH_URL`, the CLI now connects to `127.0.0.1` on
+  `COGNIGRAPH_PORT` (3000 when unset).
+
 ## v2.7.246 - 2026-12-08
 
 - The TypeScript client and the console refuse a key or collection name of

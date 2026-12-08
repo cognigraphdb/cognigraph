@@ -81,9 +81,9 @@ export async function ready(base: string, attempts = 60): Promise<void> {
 }
 
 /** The loopback origin a running container publishes for its port 3000. */
-export function origin(container: string): string {
+export function origin(container: string, containerPort = 3000): string {
   const port = Number.parseInt(
-    docker.output("docker", "port", container, "3000/tcp").split(":").at(-1) ?? "",
+    docker.output("docker", "port", container, `${containerPort}/tcp`).split(":").at(-1) ?? "",
     10,
   );
   require(Number.isInteger(port) && port > 0, `${container}: no published port`);

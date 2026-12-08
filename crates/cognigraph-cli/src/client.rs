@@ -33,6 +33,38 @@ pub fn request_timeout(flag: Option<u64>, env: Option<&str>) -> Result<Option<Du
     Ok((seconds > 0).then(|| Duration::from_secs(seconds)))
 }
 
+/// The server base URL: the `--url` flag, else a non-empty `COGNIGRAPH_URL`,
+/// else the local server on `COGNIGRAPH_PORT` (3000 when unset or empty). A
+/// CLI that shares the server's environment, such as the image health check,
+/// so reaches the port the server listens on. The port is read only when no
+/// URL is given, and must be one the CLI can connect to (1 to 65535).
+pub fn server_url(
+    flag: Option<String>,
+    url_env: Option<&str>,
+    port_env: Option<&str>,
+) -> Result<String, String> {
+    if let Some(url) = flag {
+        return Ok(url);
+    }
+    if let Some(url) = url_env.filter(|url| !url.is_empty()) {
+        return Ok(url.to_string());
+    }
+    let port = match port_env.map(str::trim) {
+        None | Some("") => 3000,
+        Some(value) => value
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port > 0)
+            .ok_or_else(|| {
+                format!(
+                    "COGNIGRAPH_PORT must be a port from 1 to 65535 for the default server URL, \
+                 got {value:?}; pass --url or set COGNIGRAPH_URL"
+                )
+            })?,
+    };
+    Ok(format!("http://127.0.0.1:{port}"))
+}
+
 fn request_failed(error: reqwest::Error) -> String {
     if error.is_timeout() {
         format!("request failed: {error} (timed out){TIMEOUT_HINT}")
@@ -273,3 +305,7 @@ mod tests {
 #[cfg(test)]
 #[path = "client_timeout_tests.rs"]
 mod timeout_tests;
+
+#[cfg(test)]
+#[path = "client_url_tests.rs"]
+mod url_tests;
