@@ -3,7 +3,10 @@
 //! surfaces.
 
 use super::*;
+use std::sync::Arc;
+
 use crate::system_collections::REFUSALS_COLLECTION;
+use crate::test_faults::FaultyBackend;
 
 fn taxonomy() -> Vec<DirectedRelation> {
     vec![DirectedRelation {
@@ -272,5 +275,126 @@ async fn propose_records_a_rejected_proposal_and_stores_no_neuron() {
             .unwrap()
             .is_none(),
         "a refused proposal never reaches the neurons collection"
+    );
+}
+
+/// Answers each gap by its relation: a rejected HOSTS proposal and a valid
+/// SUPPLIES one, whatever order the gaps are proposed in.
+struct ByRelation;
+#[async_trait::async_trait]
+impl cognigraph_embeddings::completion::CompletionProvider for ByRelation {
+    async fn complete_json(
+        &self,
+        _system: &str,
+        user: &str,
+        schema: &Value,
+    ) -> anyhow::Result<Value> {
+        if schema["properties"].get("tainted").is_some() {
+            return Ok(json!({"tainted": false, "confidence": 0.99, "reasoning": "clean"}));
+        }
+        let mut hint = scripted_hint(0.8);
+        if user.contains("SUPPLIES") {
+            hint["id"] = json!("p-supplies");
+            hint["relation"] = json!("SUPPLIES");
+        } else {
+            hint["confidence"] = json!(2.0);
+        }
+        Ok(hint)
+    }
+    fn model_name(&self) -> &str {
+        "by-relation"
+    }
+}
+
+/// A seeded, ingested space over the fault-injecting store.
+async fn faulty_state() -> (AppState, Arc<FaultyBackend>) {
+    let backend = Arc::new(FaultyBackend::default());
+    let seed = seeded_state().await;
+    for doc in seed
+        .backend
+        .list_documents("space_types", None, None)
+        .await
+        .unwrap()
+    {
+        backend
+            .inner
+            .create_document("space_types", doc)
+            .await
+            .unwrap();
+    }
+    let state = AppState::new_shared(backend.clone()).with_completion(ByRelation);
+    let _ = ingest(
+        State(state.clone()),
+        Json(IngestRequest {
+            space_type: "acme".into(),
+            chunks: chunks("Nimbus hosts the DataCloud platform for Acme."),
+        }),
+    )
+    .await
+    .unwrap();
+    (state, backend)
+}
+
+fn two_gaps() -> Json<ProposeRequest> {
+    Json(ProposeRequest {
+        space_type: "acme".into(),
+        gaps: Some(vec![
+            "Nimbus --HOSTS--> DataCloud".into(),
+            "Nimbus --SUPPLIES--> DataCloud".into(),
+        ]),
+        eval: None,
+        side_views: None,
+    })
+}
+
+async fn ledger_gates(backend: &FaultyBackend) -> Vec<String> {
+    backend
+        .inner
+        .list_documents(REFUSALS_COLLECTION, None, None)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| row["gate"].as_str().map(str::to_string))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_failed_evidence_search_fails_the_proposal_instead_of_refusing_it() {
+    let (state, backend) = faulty_state().await;
+    backend.fail_searches();
+    let error = propose(State(state.clone()), None, two_gaps())
+        .await
+        .expect_err("a search outage is a request error");
+    assert!(
+        error.0.to_string().contains("synthetic outage searching"),
+        "{}",
+        error.0
+    );
+    assert!(ledger_gates(&backend).await.is_empty(), "nothing refused");
+    assert!(
+        backend
+            .inner
+            .get_document(NEURONS, "p-supplies")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn refusals_gathered_before_a_storage_error_are_still_recorded() {
+    let (state, backend) = faulty_state().await;
+    backend.fail_writes(NEURONS);
+    let error = propose(State(state.clone()), None, two_gaps())
+        .await
+        .expect_err("the neuron write failed");
+    assert!(
+        error.0.to_string().contains("synthetic outage writing"),
+        "{}",
+        error.0
+    );
+    assert_eq!(
+        ledger_gates(&backend).await,
+        vec!["proposal_rejected".to_string()]
     );
 }

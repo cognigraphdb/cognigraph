@@ -759,7 +759,12 @@ still returned in the response (`refusals[].stored: false`,
 `refusals_dropped`) but not written; there is no retention sweeper yet, so
 clearing the ledger is an operator action through snapshot tooling. A
 ledger write failure is reported as `refusals_error` and never fails the
-construction that already happened.
+construction that already happened: the response still lists every refusal,
+the unwritten ones with `stored: false` and counted in `refusals_dropped`.
+A refusal another request recorded first counts as stored. When a proposal
+run stops on a storage error, the refusals gathered before it are recorded
+before the error is returned, and a failed evidence search fails the request
+rather than proposing from less evidence.
 
 ## 7. Answer-level checks
 
