@@ -68,6 +68,10 @@ describe("ci", () => {
     }
   });
 
+  test("the freshness gate also reports base images behind their tags", () => {
+    expect(commands("dependencies")).toContain("bun scripts/check-base-images.ts");
+  });
+
   test("builds and tests with the lockfile and keeps live-LLM loops off", () => {
     const cargo = ci.filter((command) => /\bcargo (clippy|test)\b/.test(command));
     expect(cargo).toHaveLength(4);
