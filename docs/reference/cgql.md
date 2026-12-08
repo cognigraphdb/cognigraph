@@ -40,22 +40,21 @@ Current CGQL keeps that form valid and extends it with zero-FOR expressions,
 multiple `FOR` clauses, positional `LET`/`FILTER` semantics, LET subqueries,
 grouping, and mutations.
 
+A read query is a body of zero or more `FOR`, `LET` and `FILTER` clauses in
+any order, executed as written, followed by the tail clauses in this order:
+
 ```text
-FOR ...
-FILTER ...     // optional, repeatable before SORT/LIMIT
-SORT ...       // optional
-LIMIT ...      // optional
-RETURN ...
+FOR | LET | FILTER ...   // zero or more, any interleaving
+COLLECT ...              // optional (grouping)
+SORT ...                 // optional, one or more keys
+LIMIT ...                // optional
+RETURN [DISTINCT] ...
 ```
 
-Clause order is fixed:
-
-1. `FOR`
-2. zero or more `LET` and `FILTER`, in any interleaving
-3. optional `COLLECT` (grouping)
-4. optional `SORT` (one or more keys)
-5. optional `LIMIT`
-6. `RETURN` (optionally `RETURN DISTINCT`)
+A body with no `FOR` evaluates once (`RETURN 1 + 1`). A mutation query is an
+optional `FOR` with its `LET` and `FILTER` clauses, one mutation clause and an
+optional `RETURN` (see [Mutations](#mutations)). Either kind may be prefixed
+with `EXPLAIN` or `EXPLAIN ANALYZE`.
 
 `LET name = expr` binds a per-row variable. The body executes in written
 order: a `LET` sees variables bound above it, and a following `FILTER` sees
@@ -210,7 +209,7 @@ returns up to 10 German documents among the 100 nearest. EXPLAIN shows K as
 K.
 
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
-function call in v1.
+function call.
 
 ## Filters
 
@@ -534,9 +533,11 @@ Two behaviours follow from how it executes, and are worth knowing:
   nests. Each round runs the query again; any wall-clock budget spans all
   rounds.
 
-A traversal's start expression is evaluated before the query runs, so
-`DOCUMENT()` is not available there — that position still takes a bind variable
-or a literal.
+A traversal start that names no variable (a literal, a bind variable or an
+expression of those) is evaluated once before the query runs, so `DOCUMENT()` is
+not available in it: give such a start as an id. A start that reads a variable
+bound above it is correlated, resolved per row, and may use `DOCUMENT()`, as in
+`FOR o IN 1..1 OUTBOUND DOCUMENT(p.owner)._id manages`.
 
 ## Bind Variables
 
@@ -796,33 +797,48 @@ FILTER d.published == true
 
 The validator checks:
 
-- referenced root identifiers are in scope
-- traversal variables are distinct
+- referenced root identifiers are in scope, and a `FILTER` or `LET` reads only
+  variables bound above it
+- variables are declared once, and traversal variables are distinct
 - variable names do not use reserved words
 - object projection fields are unique
 - collection names do not use reserved words
-- `VECTOR_SEARCH` is not used as a normal function name
-- `LIMIT` is greater than zero and below the configured maximum
-- traversal depth is below the configured maximum
-- vector search input is a bind variable or numeric array literal
+- every function name is known and called with an accepted number of
+  arguments; `VECTOR_SEARCH` is not used as a normal function
+- `LIMIT` is greater than zero and below the configured maximum; a `LIMIT`
+  bind variable is checked before execution to be a non-negative integer
+- traversal depth is below the configured maximum, and a traversal start is
+  not a literal that could never be an identifier
+- vector search input is a bind variable or numeric array literal, and
+  `VECTOR_SEARCH` is the first `FOR` of the outermost query
+- subqueries are `LET` values (expression-position subqueries are rewritten
+  into `LET`s first) and nest no deeper than the configured maximum
+- `COLLATE` names a valid locale
+- mutation rules: no `COLLECT` with a mutation, an `UPSERT` search names a
+  field, a mutation query contains no `DOCUMENT()` and no correlated traversal
+  start, and `EXPLAIN ANALYZE` is refused for a mutation
 
 ## Logical Planning
 
 The non-executing planner validates a parsed query and converts it into a
 logical plan. A logical plan contains:
 
-- one source:
-  - collection scan
-  - vector search
-  - traversal
-- zero or more filter expressions
-- optional sort expression
-- optional limit
-- one projection expression from `RETURN`
-- sorted unique bind variable names
+- the body: an ordered list of operations executed as written — `FOR` over a
+  collection scan, vector search, traversal, array variable or array
+  expression; `LET`; `LET` subqueries, planned in advance and marked
+  correlated or not; and `FILTER`
+- optional `COLLECT`, `SORT` and `LIMIT`, and whether `RETURN` is `DISTINCT`
+- an optional mutation clause
+- the projection from `RETURN` (optional in a mutation query)
+- the `EXPLAIN` and `EXPLAIN ANALYZE` flags, the sorted unique bind variable
+  names and the `LIMIT` ceiling
+- where the body's tail begins when its operations only feed the projection;
+  those run after `SORT` and `LIMIT`, on the surviving rows
 
-Planning does not evaluate expressions, access storage, optimize indexes, or
-translate CGQL into another query language.
+Planning does not evaluate expressions, access storage or translate CGQL into
+another query language. Choices that depend on the data — index lookups,
+hashed joins and pushdown — are made by the executor and reported by
+[EXPLAIN](#explain).
 
 ## In-Memory Test Execution
 
@@ -1188,7 +1204,8 @@ Still unsupported:
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal
   reads anywhere in a mutation query
 - mutations driven by more than one FOR
-- cost-based join reordering / hash joins
+- cost-based join reordering (equality joins are hashed; see
+  [Multiple FOR](#multiple-for-joins-and-array-iteration))
 - graph named views
 - user-defined functions
 - string interpolation

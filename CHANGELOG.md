@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.266 - 2026-12-08
+
+- CGQL reference: the query shape, validation rules and logical plan now match
+  the language as implemented (any order of `FOR`/`LET`/`FILTER`, hashed
+  equality joins, `DOCUMENT()` in correlated traversal starts); the AQL
+  migration example keeps `LIMIT @top`.
+
 ## v2.7.265 - 2026-12-08
 
 - Documentation: the Lua examples and components guide describe Native as the
