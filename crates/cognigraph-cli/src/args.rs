@@ -166,7 +166,6 @@ pub enum Command {
         limit: Option<u64>,
         cursor: Option<String>,
         archived: Option<String>,
-        offset: Option<u64>,
     },
     JobQueueStatus,
     JobReconcile {
@@ -462,8 +461,8 @@ COMMANDS
   job submit KIND JSON|@FILE --idempotency-key KEY
                                   submit durable governed work idempotently
   job list [--kind K] [--status S] [--limit N] [--cursor C]
-           [--archived exclude|include|only] [--offset N]
-                                  cursor pagination is preferred; --offset is deprecated
+           [--archived exclude|include|only]
+                                  follow next_cursor with --cursor for later pages
   job queue-status                tenant queue, quota, catalog, and archive status (Admin)
   job recover [--dry-run]         finish jobs left Running or CancelRequested with no worker (Admin)
   job reconcile [--dry-run] [--limit N] [--cursor C]
@@ -921,7 +920,6 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
             let mut limit = None;
             let mut cursor = None;
             let mut archived = None;
-            let mut offset = None;
             let mut iter = tail.iter();
             while let Some(flag) = iter.next() {
                 let value = iter
@@ -947,16 +945,13 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
                         ));
                     }
                     "--offset" => {
-                        offset =
-                            Some(value.parse().map_err(|_| {
-                                format!("--offset expects a number, got `{value}`")
-                            })?);
+                        return Err(
+                            "job list pages by cursor only: omit --offset and pass the reply's next_cursor to --cursor"
+                                .into(),
+                        );
                     }
                     other => return Err(format!("unknown flag `{other}`")),
                 }
-            }
-            if cursor.is_some() && offset.is_some() {
-                return Err("--cursor and deprecated --offset are mutually exclusive".into());
             }
             Ok(Command::JobList {
                 kind,
@@ -964,7 +959,6 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
                 limit,
                 cursor,
                 archived,
-                offset,
             })
         }
         ["job", "queue-status"] => Ok(Command::JobQueueStatus),
@@ -1725,8 +1719,6 @@ mod tests {
                 "failed",
                 "--limit",
                 "20",
-                "--offset",
-                "5",
             ])
             .command,
             Command::JobList {
@@ -1735,7 +1727,6 @@ mod tests {
                 limit: Some(20),
                 cursor: None,
                 archived: None,
-                offset: Some(5),
             }
         );
         assert_eq!(
@@ -1754,7 +1745,6 @@ mod tests {
                 limit: None,
                 cursor: Some("v1.abc_DEF-42~".into()),
                 archived: Some("include".into()),
-                offset: None,
             }
         );
         assert_eq!(
@@ -1861,6 +1851,8 @@ mod tests {
             ]))
             .is_err()
         );
+        let retired = parse(&args(&["job", "list", "--offset", "10"])).unwrap_err();
+        assert!(retired.contains("next_cursor"), "{retired}");
         assert!(parse(&args(&["job", "list", "--archived", "yes"])).is_err());
         assert!(parse(&args(&["job", "archive", "--before"])).is_err());
         assert!(parse(&args(&["job", "archive", "--before-ms", "yesterday"])).is_err());

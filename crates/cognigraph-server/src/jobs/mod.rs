@@ -50,7 +50,6 @@ const M22_JOB_SCHEMA_VERSION: u32 = 3;
 const M23_JOB_SCHEMA_VERSION: u32 = 4;
 const JOB_CATALOG_SCHEMA_VERSION: u32 = 1;
 pub const MAX_JOB_INPUT_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_JOB_LIST_OFFSET: usize = 10_000;
 pub const MAX_JOB_CURSOR_SCAN: usize = 2_048;
 pub const MAX_JOB_OPERATOR_BATCH: usize = 1_000;
 const MAX_INGEST_CHUNKS: usize = 100_000;

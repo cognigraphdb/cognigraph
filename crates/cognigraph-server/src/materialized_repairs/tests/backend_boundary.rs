@@ -113,3 +113,46 @@ fn deployment_nullable_fields_are_required_and_unknown_fields_fail() {
     unknown["private_key"] = json!("must-never-be-accepted");
     assert!(serde_json::from_value::<SemanticRepairDeploymentIntentPayload>(unknown).is_err());
 }
+
+#[tokio::test]
+async fn an_unresolvable_tenant_store_reports_its_own_error_not_unsupported() {
+    use crate::tenancy::{RoutedBackend, TenantRegistry};
+
+    let registry = Arc::new(TenantRegistry::new(
+        Box::new(|_| {
+            Err(CogniGraphError::ConnectionError(
+                "tenant store offline".into(),
+            ))
+        }),
+        None,
+    ));
+    let backend: Arc<dyn cognigraph_core::GraphBackend> = Arc::new(RoutedBackend::new(registry));
+    let jobs = Arc::new(JobManager::new(backend.clone(), 1));
+    let manager = PromotionManager::new(backend, jobs);
+    let cas_root = TestCasRoot::new();
+    let cas = LocalArtifactCas::open(&cas_root.0, 1).expect("open empty read-only CAS");
+
+    let error = Box::pin(manager.build_semantic_repair_generation(
+        &cas,
+        "tenant",
+        "incarnation",
+        GovernanceActor {
+            user_key: "promoter-user".into(),
+            username: "promoter@example.test".into(),
+            role: Role::Promoter,
+        },
+        "m26-unresolvable-store",
+        BuildSemanticRepairGenerationRequest {
+            target: PromotionTarget {
+                space_type: "pharma".into(),
+                channel: "stable".into(),
+            },
+            expected_promotion_head_decision_id: "a".repeat(64),
+        },
+    ))
+    .await
+    .expect_err("no store, no build");
+    let message = error.to_string();
+    assert!(message.contains("tenant store offline"), "{message}");
+    assert!(!message.contains("unsupported"), "{message}");
+}

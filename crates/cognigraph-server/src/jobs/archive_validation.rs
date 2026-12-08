@@ -2,14 +2,6 @@
 
 use super::*;
 
-pub(super) fn sort_job_summaries(jobs: &mut [JobSummaryRecord]) {
-    jobs.sort_by(|left, right| {
-        right
-            .created_at_ms
-            .cmp(&left.created_at_ms)
-            .then_with(|| right.id.cmp(&left.id))
-    });
-}
 pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphError> {
     if !matches!(
         job.schema_version,

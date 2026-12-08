@@ -205,9 +205,12 @@ impl GraphBackend for RoutedBackend {
         QueryLanguage::Cgql
     }
 
+    /// A store that cannot be resolved is not a capability answer: reporting
+    /// it as non-atomic would turn a resolution failure into "unsupported
+    /// backend". The storage call that follows reports the real error.
     fn supports_atomic_batches(&self) -> bool {
         self.store()
-            .is_ok_and(|backend| backend.supports_atomic_batches())
+            .map_or(true, |backend| backend.supports_atomic_batches())
     }
 
     async fn ping(&self) -> Result<()> {

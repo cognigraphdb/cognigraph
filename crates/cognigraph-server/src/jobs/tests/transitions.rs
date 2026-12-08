@@ -163,12 +163,20 @@ async fn concurrent_same_key_creates_one_job() {
     let right = right.unwrap();
     assert_eq!(left.job.id, right.job.id);
     assert_ne!(left.replayed, right.replayed);
-    let (jobs, total) = state
+    let jobs = state
         .jobs
-        .list("default", "default", None, None, 10, 0)
+        .list_cursor(
+            "default",
+            "default",
+            None,
+            None,
+            ArchiveFilter::Exclude,
+            10,
+            None,
+        )
         .await
-        .unwrap();
-    assert_eq!(total, 1);
+        .unwrap()
+        .jobs;
     assert_eq!(jobs.len(), 1);
     let summary = jobs[0].public_value();
     assert!(summary.get("input").is_none());

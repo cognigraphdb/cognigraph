@@ -51,17 +51,6 @@ pub(super) fn decode_cursor(
                 CogniGraphError::ValidationError(format!("invalid or stale {purpose} cursor"))
             })?
         }
-        // Read legacy v1 cursors so an in-flight client page does not break
-        // during the M17 upgrade. New responses always emit v2.
-        Some("v1")
-            if !encoded.is_empty()
-                && encoded.len() <= MAX_CURSOR_POSITION_BYTES
-                && encoded.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~')
-                }) =>
-        {
-            encoded.to_string()
-        }
         _ => {
             return Err(CogniGraphError::ValidationError(format!(
                 "invalid or stale {purpose} cursor"

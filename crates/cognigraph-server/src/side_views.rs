@@ -282,8 +282,8 @@ pub(crate) fn require_source_identity(parent: &DocumentId) -> Result<()> {
 }
 
 async fn has_side_views(backend: &dyn GraphBackend) -> Result<bool> {
-    // Explicit existence check also supports remote backends that surface a
-    // missing collection as a query error. Other errors must propagate.
+    // Check the collection list first, so a store without side views reads
+    // as "none" rather than as a lookup error. Other errors must propagate.
     Ok(backend
         .list_collections()
         .await?
