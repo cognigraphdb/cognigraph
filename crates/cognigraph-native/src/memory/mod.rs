@@ -35,6 +35,7 @@ mod shape_tests;
 mod sidecar_validity_tests;
 mod traversal;
 mod vector;
+mod vectors;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
@@ -174,6 +175,9 @@ fn quantize(vector: &[f64]) -> (Vec<i8>, f64, f64) {
 #[derive(Debug, Default)]
 struct NativeState {
     collections: HashMap<String, BTreeMap<String, Value>>,
+    /// Embedded mode: the stored vectors of the resident documents, packed
+    /// beside them (see `vectors.rs`).
+    vectors: vectors::Vectors,
     /// Paged mode: resident key sets instead of resident documents.
     keys: HashMap<String, std::collections::BTreeSet<String>>,
     collection_types: HashMap<String, CollectionType>,
@@ -321,28 +325,31 @@ impl NativeBackend {
         }
         let store = RedbStore::open_with_page_cache(path.as_ref(), page_cache_bytes)?;
         let (indexes, unique) = store.load_indexes()?;
-        let (collections, keys, collection_types) = if storage_mode == StorageMode::Paged {
-            let (keys, collection_types) = store.load_keys()?;
-            (HashMap::new(), keys, collection_types)
+        // The resident tree never holds a stored vector: each row is split
+        // as it is read, so a load never holds the whole tree with its
+        // vectors as JSON. Embedded mode keeps them packed beside the tree,
+        // sidecar mode leaves them to the store.
+        let mut resident = NativeState::default();
+        let (keys, collection_types) = if storage_mode == StorageMode::Paged {
+            store.load_keys()?
         } else {
-            let (mut collections, collection_types) = store.load()?;
-            if vector_mode == VectorMode::Sidecar {
-                for docs in collections.values_mut() {
-                    for doc in docs.values_mut() {
-                        if let Value::Object(obj) = doc {
-                            obj.remove("embedding");
-                        }
-                    }
-                }
+            let keep = vector_mode == VectorMode::Embedded;
+            let collection_types = store.load_each(|collection, key, doc| {
+                resident.put_resident(collection, key, doc, keep);
+            })?;
+            for name in collection_types.keys() {
+                resident.collections.entry(name.clone()).or_default();
             }
-            (collections, HashMap::new(), collection_types)
+            (HashMap::new(), collection_types)
         };
+        let (collections, vectors) = (resident.collections, resident.vectors);
         let published = Published::load(&store, collection_types.keys().cloned())?;
         lifecycle::sweep_derivatives(path.as_ref(), store.database_id(), collection_types.keys());
         Ok(Self {
             writer: Default::default(),
             state: RwLock::new(NativeState {
                 collections,
+                vectors,
                 keys,
                 collection_types,
                 indexes,
@@ -427,8 +434,10 @@ impl NativeBackend {
                 Some(CollectionType::Edge) => "edge",
                 _ => "document",
             };
-            let documents: Map<String, Value> =
-                docs.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            let documents: Map<String, Value> = docs
+                .keys()
+                .filter_map(|key| Some((key.clone(), state.whole_document(name, key)?)))
+                .collect();
             collections.insert(
                 name.clone(),
                 Self::snapshot_entry(&state, name, collection_type, documents),
@@ -572,11 +581,7 @@ impl NativeBackend {
                 _ => Ok(None),
             };
         }
-        Ok(state
-            .collections
-            .get(collection)
-            .and_then(|docs| docs.get(key))
-            .cloned())
+        Ok(state.whole_document(collection, key))
     }
 
     /// Write-through: commit to durable storage (when present) before the

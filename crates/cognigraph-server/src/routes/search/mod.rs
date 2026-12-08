@@ -89,10 +89,8 @@ fn reorder_by_cache(
 }
 
 /// Search rows leave out each document's stored vector (its top-level
-/// `embedding` field) unless the request sets `include_embedding`: the
-/// vector is usually most of a document's size and rarely what a search
-/// caller reads. The field is removed before a row is cached, so a cache
-/// entry holds no vectors either; the flag is part of the cache key.
+/// `embedding` field). Native reads already leave it out; this keeps any
+/// backend's rows, and so every cache entry, without one.
 fn drop_embedding(document: &mut serde_json::Value) {
     if let Some(fields) = document.as_object_mut() {
         fields.remove("embedding");
@@ -199,6 +197,19 @@ pub(crate) const MAX_SEARCH_LIMIT: usize = 1_000;
 
 /// Largest number of graph facts the graph-augmented route returns.
 pub(crate) const MAX_GRAPH_FACTS_LIMIT: usize = 10_000;
+
+/// Reads never return a document's stored vector, in any storage mode, so
+/// a request that asks for one is refused rather than answered without it.
+fn refuse_include_embedding(include_embedding: bool) -> Result<(), AppError> {
+    if include_embedding {
+        return Err(invalid(
+            "`include_embedding` is not supported: reads never return a document's \
+             stored vector; export a snapshot to read it"
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 /// Refuse a caller-supplied count above its cap with a validation error.
 fn check_limit(name: &str, value: usize, max: usize) -> Result<(), AppError> {

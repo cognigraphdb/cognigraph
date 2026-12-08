@@ -54,11 +54,13 @@ both reads and writes.
 | POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
 | POST | `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
 
-The vector, semantic, hybrid and graph-augmented routes leave each returned
-document's stored vector (its top-level `embedding` field) out of the rows.
-Send `include_embedding: true` to keep it. The result cache stores the rows
-as returned, and requests that differ in this flag never share a cache
-entry. Plain text search returns documents as stored.
+No read returns a document's stored vector (its top-level `embedding`
+field), in any storage mode: document reads, listings, search rows, CGQL
+results and traversals leave it out, while vector search still uses it and a
+snapshot export (`/api/admin/export`) returns the document as stored, vector
+included. The vector, semantic, hybrid and graph-augmented routes refuse
+`include_embedding: true` with 400; `false` or no flag is accepted. The
+result cache stores the rows as returned.
 
 The vector route refuses an empty `vector`, and one whose length matches no
 vector stored in the collection, with 400 naming the stored length (a

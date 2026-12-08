@@ -23,6 +23,7 @@ fn stored() -> Value {
         "count": 7,
         "half": 0.5,
         "large_float": 1.0e15,
+        "series": [0.0, 0.5, 1.0, -2.0, 3],
         "embedding": [0.0, 0.5, 1.0, -2.0, 3],
         "nested": { "weight": 3.0, "rank": 2, "deep": [[1.0, 2]] },
     })
@@ -54,9 +55,16 @@ async fn document(backend: &NativeBackend) -> Value {
     doc
 }
 
+/// The stored document as reads return it: without its stored vector.
+fn read_back() -> Value {
+    let mut doc = stored();
+    doc.as_object_mut().unwrap().remove("embedding");
+    doc
+}
+
 /// The stored document compared field by field, so a failure names the field.
 fn assert_unchanged(actual: &Value) {
-    let expected = stored();
+    let expected = read_back();
     for (field, value) in expected.as_object().unwrap() {
         assert_eq!(
             serde_json::to_string(&actual[field]).unwrap(),
@@ -181,8 +189,8 @@ async fn an_exact_integer_binds_exactly() {
     let bound = run(
         backend,
         r#"local d = graph.get_document("events", "e")
-           return graph.query("RETURN [@near, @beyond, @embedding]",
-                              { near = d.near, beyond = d.beyond, embedding = d.embedding })"#,
+           return graph.query("RETURN [@near, @beyond, @series]",
+                              { near = d.near, beyond = d.beyond, series = d.series })"#,
     )
     .await
     .unwrap();
@@ -205,16 +213,16 @@ async fn a_whole_float_key_stays_a_float_and_other_keys_are_unchanged() {
            d.half = 2
            d.count = 8
            d.fresh = 5
-           d.embedding[1] = 7
-           d.embedding[2] = 6
+           d.series[1] = 7
+           d.series[2] = 6
            d.copy = d.one
            return { one = d.one, half = d.half, count = d.count, fresh = d.fresh,
-                    copy = d.copy, embedding = d.embedding, doc = d }"#,
+                    copy = d.copy, series = d.series, doc = d }"#,
     )
     .await
     .unwrap();
     assert_eq!(
-        serde_json::to_string(&result["embedding"]).unwrap(),
+        serde_json::to_string(&result["series"]).unwrap(),
         "[7.0,6,1.0,-2.0,3]"
     );
     assert_eq!(serde_json::to_string(&result["doc"]["one"]).unwrap(), "4.0");

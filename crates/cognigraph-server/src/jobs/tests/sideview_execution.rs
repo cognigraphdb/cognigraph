@@ -120,7 +120,11 @@ async fn each_batch_checkpoints_with_the_rows_it_wrote() {
         .await
         .unwrap()[0];
     assert_eq!(row["kind"], "side_view");
-    assert_eq!(row["embedding"], json!([0.25, 0.5, 0.75]));
+    let key = row["_key"].as_str().unwrap();
+    assert_eq!(
+        raw.export_json().await.unwrap()["collections"][SIDE_VIEWS_COLLECTION]["documents"][key]["embedding"],
+        json!([0.25, 0.5, 0.75])
+    );
     state.jobs.shutdown().await;
 }
 

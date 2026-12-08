@@ -129,7 +129,7 @@ impl NativeBackend {
                 if let Some(score) = score
                     && opts.threshold.is_none_or(|t| score >= t)
                 {
-                    scored.push((score, self.strip_embedding_if_sidecar(row)));
+                    scored.push((score, self.without_vector(row)));
                 }
             }
             scored.sort_by(|a, b| score_descending(a.0, b.0));

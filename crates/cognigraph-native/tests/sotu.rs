@@ -86,11 +86,9 @@ async fn sotu_ingest_and_query() {
     );
 
     // Vector search: a paragraph's own embedding must return itself first.
-    let probe = backend
-        .get_document("sotu", "p0010")
-        .await
-        .unwrap()
-        .unwrap();
+    // Reads leave the stored vector out; the snapshot export has it.
+    let probe =
+        backend.export_json().await.unwrap()["collections"]["sotu"]["documents"]["p0010"].clone();
     let probe_vec: Vec<f64> = probe["embedding"]
         .as_array()
         .unwrap()

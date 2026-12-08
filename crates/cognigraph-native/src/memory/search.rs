@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::text_index::TextIndex;
 
 use super::NativeState;
-use super::helpers::{collection, cosine_from_values, full_vertex_doc};
+use super::helpers::{collection, cosine, full_vertex_doc};
 use super::{NativeBackend, VectorMode, quantize};
 
 impl NativeBackend {
@@ -63,7 +63,7 @@ impl NativeBackend {
         let docs = collection(&state, collection_name)?;
         let index = match index {
             Some(index) => index,
-            None => self.quantized_index_locked(docs, collection_name)?,
+            None => self.quantized_index_locked(&state, collection_name)?,
         };
 
         // Stage 1: int8 scan — approximate cosine via integer dot products,
@@ -113,9 +113,10 @@ impl NativeBackend {
         let mut scored: Vec<(f64, &Value)> = candidates
             .into_iter()
             .filter_map(|(_, position)| {
-                let doc = docs.get(&index.entries[position].key)?;
-                let values = doc.get("embedding")?.as_array()?;
-                let score = cosine_from_values(query_vector, values)?;
+                let key = &index.entries[position].key;
+                let doc = docs.get(key)?;
+                let values = state.vector(collection_name, key)?.numbers()?;
+                let score = cosine(query_vector, &values)?;
                 opts.threshold
                     .is_none_or(|t| score >= t)
                     .then_some((score, doc))

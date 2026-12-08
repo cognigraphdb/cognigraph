@@ -62,11 +62,7 @@ impl NativeBackend {
                 .entry(collection.to_string())
                 .or_default()
                 .insert(key.clone());
-            self.cache_put(
-                collection,
-                &key,
-                &self.strip_embedding_if_sidecar(doc.clone()),
-            );
+            self.cache_put(collection, &key, &self.without_vector(doc.clone()));
             return Ok(DocumentId::new(collection, key));
         }
         if state
@@ -97,8 +93,8 @@ impl NativeBackend {
         ops.extend(indexes::ops(collection, &key, &indexes::NONE, &added));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection, &key, &indexes::NONE, &added);
-        collection_mut(&mut state, collection, CollectionType::Document)
-            .insert(key.clone(), self.strip_embedding_if_sidecar(doc.clone()));
+        collection_mut(&mut state, collection, CollectionType::Document);
+        state.put_resident(collection, &key, doc, self.keeps_vectors());
         debug!(collection, key, "native document created");
         Ok(DocumentId::new(collection, key))
     }
@@ -158,7 +154,7 @@ impl NativeBackend {
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
             self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.strip_embedding_if_sidecar(updated.clone());
+            let stored = self.without_vector(updated.clone());
             self.cache_put(collection_name, key, &stored);
             self.triples_invalidate(collection_name);
             drop(state);
@@ -167,14 +163,14 @@ impl NativeBackend {
         let mut state = self.write_state()?;
         let collection = state
             .collections
-            .get_mut(collection_name)
+            .get(collection_name)
             .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?;
+        if !collection.contains_key(key) {
+            return Err(not_found());
+        }
+        // Merge against the whole stored document, so a partial update
+        // cannot drop the vector the resident tree leaves out.
         let mut updated = if self.vector_mode == VectorMode::Sidecar {
-            // Merge against the redb truth so a partial update cannot
-            // silently drop the (stripped) embedding.
-            if !collection.contains_key(key) {
-                return Err(not_found());
-            }
             self.store
                 .as_ref()
                 .ok_or_else(|| {
@@ -183,7 +179,9 @@ impl NativeBackend {
                 .get_document_raw(collection_name, key)?
                 .ok_or_else(not_found)?
         } else {
-            collection.get(key).cloned().ok_or_else(not_found)?
+            state
+                .whole_document(collection_name, key)
+                .ok_or_else(not_found)?
         };
         let removed = indexes::entries_of(&state, collection_name, &updated);
         check_patch(&update)?;
@@ -199,12 +197,9 @@ impl NativeBackend {
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
-        let stored = self.strip_embedding_if_sidecar(updated.clone());
-        state
-            .collections
-            .get_mut(collection_name)
-            .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?
-            .insert(key.to_string(), stored.clone());
+        let stored = state
+            .put_resident(collection_name, key, updated, self.keeps_vectors())
+            .clone();
         self.triples_invalidate(collection_name);
         Ok(stored)
     }
@@ -244,7 +239,7 @@ impl NativeBackend {
             ops.extend(indexes::ops(collection_name, key, &removed, &added));
             self.persist(&mut state, &ops)?;
             indexes::apply(&mut state, collection_name, key, &removed, &added);
-            let stored = self.strip_embedding_if_sidecar(doc);
+            let stored = self.without_vector(doc);
             self.cache_put(collection_name, key, &stored);
             self.triples_invalidate(collection_name);
             drop(state);
@@ -278,12 +273,9 @@ impl NativeBackend {
         ops.extend(indexes::ops(collection_name, key, &removed, &added));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &removed, &added);
-        let stored = self.strip_embedding_if_sidecar(doc);
-        state
-            .collections
-            .get_mut(collection_name)
-            .ok_or_else(|| CogniGraphError::CollectionNotFound(collection_name.to_string()))?
-            .insert(key.to_string(), stored.clone());
+        let stored = state
+            .put_resident(collection_name, key, doc, self.keeps_vectors())
+            .clone();
         self.triples_invalidate(collection_name);
         Ok(stored)
     }
@@ -338,10 +330,7 @@ impl NativeBackend {
         ops.extend(indexes::ops(collection_name, key, &freed, &indexes::NONE));
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection_name, key, &freed, &indexes::NONE);
-        let removed = state
-            .collections
-            .get_mut(collection_name)
-            .is_some_and(|docs| docs.remove(key).is_some());
+        let removed = state.remove_resident(collection_name, key);
         self.triples_invalidate(collection_name);
         Ok(removed)
     }
@@ -364,7 +353,7 @@ impl NativeBackend {
                 .require_store()?
                 .scan_collection_page(collection_name, limit, offset)?
                 .into_iter()
-                .map(|doc| self.strip_embedding_if_sidecar(doc))
+                .map(|doc| self.without_vector(doc))
                 .collect());
         }
         let state = self.read_state()?;
@@ -396,7 +385,7 @@ impl NativeBackend {
                 .require_store()?
                 .scan_collection_page(collection_name, limit, offset)?
                 .into_iter()
-                .map(|doc| project_fields(&self.strip_embedding_if_sidecar(doc), fields))
+                .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
         }
         let state = self.read_state()?;
@@ -446,7 +435,7 @@ impl NativeBackend {
                 .require_store()?
                 .scan_collection_after_key(collection_name, after_key, limit)?
                 .into_iter()
-                .map(|doc| project_fields(&self.strip_embedding_if_sidecar(doc), fields))
+                .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
         }
 
@@ -583,7 +572,7 @@ impl NativeBackend {
             return Ok(self
                 .require_store()?
                 .scan_collection_filtered(collection_name, predicates, limit, offset, |doc| {
-                    self.strip_embedding_if_sidecar(doc)
+                    self.without_vector(doc)
                 })?
                 .into_iter()
                 .map(|doc| match fields {

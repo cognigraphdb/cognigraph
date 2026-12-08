@@ -4120,7 +4120,7 @@ paths:
                 threshold: { type: number, minimum: -1, maximum: 1 }
                 limit: { type: integer, default: 10 }
                 model_name: { type: string, nullable: true }
-                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
         '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), a vector out of range (a non-finite component, or a largest component or norm that does not fit a 32-bit float), threshold outside [-1, 1], or limit above 1000' }
@@ -4184,7 +4184,7 @@ paths:
                 threshold: { type: number, minimum: -1, maximum: 1 }
                 limit: { type: integer }
                 model_name: { type: string, nullable: true, description: 'Optional exact stored model-name filter; empty string is distinct from omitted/null.' }
-                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits; may be cache-direct or cache-assisted }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -4209,7 +4209,7 @@ paths:
                 rrf_k: { type: number, default: 60, minimum: 0, exclusiveMinimum: true }
                 bm25_weight: { type: number, default: 0.5, minimum: 0 }
                 vector_weight: { type: number, default: 0.5, minimum: 0 }
-                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Fused hits }
         '400': { description: 'threshold outside [-1, 1], rrf_k of 0 or less, a negative weight, or limit above 1000 (checked before embedding); an embedded query whose length matches no stored vector' }
@@ -4261,7 +4261,7 @@ paths:
                 limit: { type: integer }
                 neurons_collection: { type: string, default: neurons, description: 'Enterprise. Only "neurons" is accepted; any other name is refused with 400' }
                 graph_facts_limit: { type: integer, default: 12 }
-                include_embedding: { type: boolean, default: false, description: 'Keep each document''s stored embedding field in the rows; left out by default' }
+                include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; warnings [{code: unexpanded_seeds, message, seeds: [{document_id, reason}]}] when a seed was not expanded; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

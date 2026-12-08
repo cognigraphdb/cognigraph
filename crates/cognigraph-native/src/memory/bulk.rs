@@ -140,8 +140,8 @@ impl NativeBackend {
         self.triples_invalidate(collection);
         for (key, doc, added) in &planned {
             indexes::apply(&mut state, collection, key, &indexes::NONE, added);
-            let stored = self.strip_embedding_if_sidecar(doc.clone());
             if self.paged() {
+                let stored = self.without_vector(doc.clone());
                 state
                     .keys
                     .entry(collection.to_string())
@@ -149,7 +149,8 @@ impl NativeBackend {
                     .insert(key.clone());
                 self.cache_put(collection, key, &stored);
             } else {
-                collection_mut(&mut state, collection, collection_type).insert(key.clone(), stored);
+                collection_mut(&mut state, collection, collection_type);
+                state.put_resident(collection, key, doc.clone(), self.keeps_vectors());
             }
         }
         Ok(())
