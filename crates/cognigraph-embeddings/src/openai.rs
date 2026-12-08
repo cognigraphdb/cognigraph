@@ -18,6 +18,8 @@ pub struct OpenAiProvider {
     retry: crate::RetryPolicy,
     timeout: std::time::Duration,
     dimension: crate::vectors::Dimension,
+    /// The output size requested from the model, if any.
+    dimensions: Option<usize>,
     input_hints: bool,
 }
 
@@ -40,6 +42,7 @@ impl OpenAiProvider {
             retry: crate::RetryPolicy::default(),
             timeout,
             dimension: crate::vectors::Dimension::new(None),
+            dimensions: None,
             input_hints: false,
         })
     }
@@ -64,6 +67,16 @@ impl OpenAiProvider {
         self
     }
 
+    /// Ask the model for vectors of `dimensions` components (the `dimensions`
+    /// request field, which reduced-size models such as OpenAI
+    /// `text-embedding-3-*` accept) and refuse any answer of another length.
+    /// `None`, the default, sends no field and takes the model's own size.
+    pub fn with_dimensions(mut self, dimensions: Option<usize>) -> Self {
+        self.dimensions = dimensions;
+        self.dimension = crate::vectors::Dimension::new(dimensions);
+        self
+    }
+
     /// Replace the retry policy (the default retries twice).
     pub fn with_retry(mut self, retry: crate::RetryPolicy) -> Self {
         self.retry = retry;
@@ -75,6 +88,8 @@ impl OpenAiProvider {
 struct EmbeddingRequest<'a> {
     model: &'a str,
     input: &'a [&'a str],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dimensions: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -129,6 +144,7 @@ impl EmbeddingProvider for OpenAiProvider {
         let request = EmbeddingRequest {
             model: &self.model,
             input: texts,
+            dimensions: self.dimensions,
         };
 
         let response = self

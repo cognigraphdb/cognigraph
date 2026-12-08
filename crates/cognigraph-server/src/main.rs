@@ -317,6 +317,9 @@ async fn serve() {
             "Embedding input hints on: queries and documents are marked for models trained to tell them apart"
         );
     }
+    if let Some(dimensions) = config.embedding_dimensions {
+        tracing::info!(dimensions, "Embedding dimensions requested from the model");
+    }
     match config.embedding_provider {
         config::EmbeddingProvider::OpenAi => {
             // Resolved and checked with the rest of the configuration.
@@ -331,7 +334,8 @@ async fn serve() {
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create OpenAI embedding provider")
-            .with_input_hints(config.embedding_input_hints);
+            .with_input_hints(config.embedding_input_hints)
+            .with_dimensions(config.embedding_dimensions);
             if endpoint.separate {
                 tracing::info!(
                     "Embedding provider: OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL"
@@ -360,7 +364,7 @@ async fn serve() {
                 api_key,
                 None,
                 config.embedding_model,
-                None,
+                config.embedding_dimensions,
             )
             .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create Gemini embedding provider")
