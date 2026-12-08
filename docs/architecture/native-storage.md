@@ -66,7 +66,7 @@ Four data tables plus metadata and identity:
 | Table | Key | Value |
 |-------|-----|-------|
 | `meta` | `&str` (`"schema_version"`, `"data_generation"`) | `u32` — schema `3`, numeric mutation generation |
-| `identity` | `&str` (`"database_id"`, `"data_revision"`, `"collection_revision\0{collection}"`, `"collection_revisions_through"`) | UUID strings — immutable database identity, unique token for the latest commit, the latest commit that changed each collection, and the latest commit that maintained the per-collection revisions |
+| `identity` | `&str` (`"database_id"`, `"data_revision"`, `"collection_revision\0{collection}"`, `"collection_revisions_through"`) | UUID strings — the database identity (kept by every open and write; replaced once by a schema upgrade), unique token for the latest commit, the latest commit that changed each collection, and the latest commit that maintained the per-collection revisions |
 | `collections` | `&str` collection name | `u8` — `0` = Document, `1` = Edge |
 | `documents` | `&str` composite `"{collection}\u{0}{key}"` | `&str` — the document as compact JSON |
 | `indexes` | `&str` composite `"{collection}\u{0}{index}"` | `&str` — the `IndexDef` as JSON, name resolved |
@@ -202,12 +202,17 @@ JSON remains the portable migration path. Export omits physical database and
 revision identity; import writes into the destination's own identity and
 advances its revision.
 
-Schema 2 adds an atomic metadata-only exception: opening schema 1 creates the
-identity records and changes the schema marker to 2 without rewriting user
-rows or advancing their numeric generation. Existing derivatives rebuild
-under the new identity. **Schema-1 binaries reject upgraded databases.**
+### Schema upgrade and rollback
+
+Schema upgrades are atomic and metadata-only. A schema-3 binary (v2.7.26 and
+later) opening a schema-1 or schema-2 file writes a new `database_id` and
+`data_revision`, adds the unique-index tables and sets the schema marker to 3,
+without rewriting user rows or advancing their numeric generation. Because the
+identity changes, existing derivatives (`.vectors` sidecars and `.tantivy`
+indexes) are not reused: they rebuild once under the new identity. **Older
+binaries reject the upgraded file** as a schema newer than they support.
 Downgrade uses a pre-upgrade backup or imports a JSON export into a separate
-database using the older binary. A schema-2 store with missing or malformed
+database using the older binary. A schema-3 store with missing or malformed
 identity records refuses to open instead of silently generating another identity.
 
 ## Migration path beyond v1

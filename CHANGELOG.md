@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.264 - 2026-12-08
+
+- Operator documents now name the real derivative files next to a database
+  (`.vectors`, `.vectors.tmp`, `.tantivy`) and describe the upgrade to
+  storage schema 3: a new database identity, one derivative rebuild, and
+  older binaries refusing the upgraded file.
+
 ## v2.7.263 - 2026-12-08
 
 - The documentation check now covers every tracked Markdown page and the
