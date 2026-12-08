@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.249 - 2026-12-08
+
+- Ingestion refuses a space type whose relation rule names an entity it does
+  not declare, before writing anything, instead of writing fact edges to a
+  missing entity.
+
 ## v2.7.248 - 2026-12-08
 
 - The construction examples use descriptive names (`example-space`,
