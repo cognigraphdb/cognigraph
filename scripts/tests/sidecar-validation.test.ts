@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   CheckFailed,
   Checks,
+  completionEndpoint,
   documentKey,
   hybridOutcome,
   logChecks,
@@ -128,6 +129,32 @@ describe("server settings", () => {
     });
   });
 
+  test("a named completion endpoint comes from PREFIX_URL and PREFIX_KEY of the harness environment", () => {
+    const env = { DS_URL: "https://compat.example/v1", DS_KEY: "k-1", OTHER: "x" };
+    expect(completionEndpoint(env, "DS")).toEqual({
+      OPENAI_BASE_URL: "https://compat.example/v1",
+      OPENAI_API_KEY: "k-1",
+    });
+    expect(completionEndpoint(env, null)).toEqual({});
+  });
+
+  test("a named completion endpoint must have both settings, and never names the key in the error", () => {
+    expect(() => completionEndpoint({ DS_URL: "https://compat.example/v1" }, "DS")).toThrow(
+      "DS_URL and DS_KEY must both be set",
+    );
+    expect(() => completionEndpoint({ DS_KEY: "k-1" }, "DS")).toThrow("DS_URL and DS_KEY");
+    expect(() => completionEndpoint({ DS_URL: "", DS_KEY: "k-1" }, "DS")).toThrow(
+      "DS_URL and DS_KEY",
+    );
+    let message = "";
+    try {
+      completionEndpoint({ DS_KEY: "k-secret" }, "DS");
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).not.toContain("k-secret");
+  });
+
   test("the log must name the separate embedding endpoint and the pinned model on both lanes", () => {
     expect(logChecks([SIDECAR_LINE, ...lanes("gpt-x")], "gpt-x")).toEqual({
       separate_endpoint: true,
@@ -217,6 +244,7 @@ describe("arguments", () => {
     expect(args.sidecarUrl).toBe("u");
     expect(args.bin.endsWith("/b")).toBe(true);
     expect(args.envDir.endsWith("/e")).toBe(true);
+    expect(args.completionEnv).toBeNull();
   });
 
   test("overrides", () => {
@@ -230,8 +258,15 @@ describe("arguments", () => {
       "2",
       "--completion-model",
       "gpt-y",
+      "--completion-env",
+      "DASHSCOPE_API",
     ]);
-    expect([args.dims, args.count, args.completionModel]).toEqual([384, 2, "gpt-y"]);
+    expect([args.dims, args.count, args.completionModel, args.completionEnv]).toEqual([
+      384,
+      2,
+      "gpt-y",
+      "DASHSCOPE_API",
+    ]);
   });
 
   test("every required flag is required", () => {
@@ -249,6 +284,9 @@ describe("arguments", () => {
     expect(() => parseArgs([...required, "--out"])).toThrow("unknown argument --out");
     expect(() => parseArgs([...required, "--out", "o", "--dims", "7.5"])).toThrow(
       "--dims must be a positive integer",
+    );
+    expect(() => parseArgs([...required, "--out", "o", "--completion-env", "lower-case"])).toThrow(
+      "--completion-env must be an environment variable prefix",
     );
     expect(() => parseArgs([...required, "--out", "o", "--count", "0"])).toThrow(
       "--count must be a positive integer",

@@ -25,7 +25,9 @@ stores. They need nothing outside this repository.
   OpenAI-compatible sidecar (see [embedding sidecar](../operations/embedding-sidecar.md))
   and completions from a separately configured provider. A recording proxy in
   front of the sidecar fails the run if any embedding request carries
-  credentials. It is run by hand:
+  credentials. `--completion-env PREFIX` sends completions to another
+  OpenAI-compatible endpoint, read from `PREFIX_URL` and `PREFIX_KEY`. It is
+  run by hand:
   `bun docs/verification/harnesses/sidecar-embedding-validation.ts --bin DIR --env-dir CODE_DIR --sidecar-url http://127.0.0.1:8081/v1 --model MODEL --out OUT`.
 - [Runtime build comparison harness](harnesses/runtime-build-comparison.ts)
   drives the same work at two or more container images and reports the server's

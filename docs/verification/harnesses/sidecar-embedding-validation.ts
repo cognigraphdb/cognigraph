@@ -9,7 +9,11 @@
 //   to the sidecar carries an `Authorization` header;
 // - completions: pinned provider and model. The server runs with --env-dir as
 //   its working directory and loads the provider key from the `.env` file
-//   there itself; this harness never reads that file.
+//   there itself; this harness never reads that file. With
+//   `--completion-env PREFIX` the completion lane goes instead to any
+//   OpenAI-compatible endpoint: the harness hands `PREFIX_URL` and
+//   `PREFIX_KEY` from its own environment to the server as `OPENAI_BASE_URL`
+//   and `OPENAI_API_KEY` (Bun loads a `.env` in the current directory).
 //
 // Side views: the public forensics alpha and bravo chunks become documents and
 // embedded chunks; the side-view job generates, embeds and stores side views;
@@ -117,6 +121,22 @@ export function sidecarConfig(
   };
 }
 
+/**
+ * The completion endpoint named by `prefix`: `PREFIX_URL` and `PREFIX_KEY`
+ * from `env`, as the server's OpenAI settings. No prefix leaves the server's
+ * own configuration in place.
+ */
+export function completionEndpoint(
+  env: Record<string, string | undefined>,
+  prefix: string | null,
+): Record<string, string> {
+  if (prefix === null) return {};
+  const url = env[`${prefix}_URL`];
+  const key = env[`${prefix}_KEY`];
+  if (!url || !key) throw new Error(`${prefix}_URL and ${prefix}_KEY must both be set`);
+  return { OPENAI_BASE_URL: url, OPENAI_API_KEY: key };
+}
+
 /** What the server log confirms about the configured providers. */
 export function logChecks(lines: string[], completionModel: string) {
   return {
@@ -165,6 +185,7 @@ export type Args = {
   model: string;
   dims: number;
   completionModel: string;
+  completionEnv: string | null;
   count: number;
   out: string;
 };
@@ -177,6 +198,7 @@ export function parseArgs(argv: string[]): Args {
     "--model",
     "--dims",
     "--completion-model",
+    "--completion-env",
     "--count",
     "--out",
   ];
@@ -188,6 +210,10 @@ export function parseArgs(argv: string[]): Args {
   }
   for (const flag of ["--bin", "--env-dir", "--sidecar-url", "--model", "--out"]) {
     if (!values[flag]) throw new Error(`${flag} is required`);
+  }
+  const completionEnv = values["--completion-env"] ?? null;
+  if (completionEnv !== null && !/^[A-Z][A-Z0-9_]*$/.test(completionEnv)) {
+    throw new Error("--completion-env must be an environment variable prefix");
   }
   const positive = (name: string, fallback: number) => {
     const text = values[name];
@@ -203,6 +229,7 @@ export function parseArgs(argv: string[]): Args {
     model: values["--model"] as string,
     dims: positive("--dims", 768),
     completionModel: values["--completion-model"] ?? "gpt-5.6-luna",
+    completionEnv,
     count: positive("--count", 6),
     out: values["--out"] as string,
   };
@@ -393,7 +420,13 @@ async function neurons(api: Api, checks: Checks, record: Record<string, Json>) {
 export async function validate(args: Args, checks: Checks, record: Record<string, Json>) {
   const proxy = startRecordingProxy(args.sidecarUrl);
   try {
-    const config = sidecarConfig(proxy.url, args.model, args.completionModel);
+    const config = {
+      ...sidecarConfig(proxy.url, args.model, args.completionModel),
+      ...completionEndpoint(process.env, args.completionEnv),
+    };
+    record.completion_endpoint = args.completionEnv
+      ? new URL(config.OPENAI_BASE_URL as string).host
+      : "server configuration";
     await withServer(join(args.bin, "cognigraph-server"), args.envDir, config, async (server) => {
       const lines = server.logLines().filter((line) => line.toLowerCase().includes("provider"));
       record.provider_lines = lines;
