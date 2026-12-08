@@ -12,6 +12,11 @@ pub struct PolicyRevisionPayload {
     pub author_registration_id: String,
     pub author_principal_id: String,
     pub signed_at_ms: u64,
+    /// The oldest authority generation of evidence this policy accepts.
+    /// Absent in statements signed before the field existed, and then
+    /// omitted from the signed bytes, so their digests do not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_authority_generation: Option<AuthorityGeneration>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +47,9 @@ pub struct PolicyRevisionRecord {
     pub idempotency_key_hash: String,
     pub request_digest: String,
     pub policy_revision_digest: String,
+    /// See [`PolicyRevisionPayload::minimum_authority_generation`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_authority_generation: Option<AuthorityGeneration>,
 }
 impl PolicyRevisionRecord {
     pub fn public_value(&self) -> Result<Value, CogniGraphError> {

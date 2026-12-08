@@ -66,10 +66,24 @@ M19 adds authority around those gates without weakening them:
 1. An external root signs a purpose-bound registration for each tenant user.
    The server stores only the public registration. An Admin submits
    registrations and prospective revocations but cannot use the registered
-   principal's signing authority.
+   principal's signing authority. A `principal_id` must be registered in its
+   canonical form (NFC, no leading or trailing whitespace, lower case), or
+   it is refused with 400 naming that form; duty separation compares
+   canonical forms, so `Ops-Lead` and `ops-lead` are one principal. One user
+   account holds one principal: registering a key for a `subject_user_key`
+   already registered under another principal is refused with 409, also
+   after the user's role changes.
 2. The `policy-author` user submits a signed immutable resolved-policy
    revision. The `policy-approver` user, with a different stable
    `principal_id`, signs exactly that revision, target, and digest.
+   The revision may set `minimum_authority_generation` (`M18` to `M23`, oldest
+   first): evidence of an older authority generation is refused with 409
+   when it is registered and when a decision is made on it. The approval
+   signs the revision's `policy_revision_digest`, so it pins that minimum
+   too. A revision without the field accepts any generation and signs the
+   same bytes as before the field existed. The revision id covers the
+   target, `policy_id` and `policy_revision` only, so a different minimum
+   needs a new `policy_revision`.
 3. `GET /api/governance/bindings/{approval_id}` returns the exact public
    governance binding to place in `PromotionContext` schema version 2. All
    four candidate/baseline original/replay jobs must freeze the same binding.
@@ -77,6 +91,10 @@ M19 adds authority around those gates without weakening them:
    principals, registers the resulting evidence and supplies a signed intent
    for promote, reject, or rollback. The signature does not bypass any M18
    gate or stale-head compare-and-set.
+   A rejection is final for its evidence: a later promote, reject or
+   rollback to that bundle, by any promoter or key, is refused with 409 and
+   new evidence has to be registered. An identical replay of the rejection
+   still answers. Histories stored before this rule still load.
 
 M20 adds exact external artifact authority around that workflow:
 

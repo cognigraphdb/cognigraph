@@ -327,7 +327,11 @@ The external root public key is process configuration, never tenant data. The
 HTTP service and CLI accept already signed statements only; private-key fields
 are rejected and no accepted authority or stored record contains signer private
 material. Stable principal ids enforce author/approver/promoter/attestor duty
-separation across key rotation. Revocation is prospective.
+separation across key rotation; they are registered in canonical form (NFC,
+trimmed, lower case) and compared in that form, and one user account holds
+one principal. Revocation is prospective. A signed policy revision may pin
+`minimum_authority_generation`; older evidence is refused at registration and
+at decision time. A rejection is final for its evidence bundle.
 
 M20 artifact records bind one canonical manifest and exact usage subject for
 each of corpus, graph, oracle, scorer, and verifier. Context v3 requires all

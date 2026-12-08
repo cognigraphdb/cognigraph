@@ -73,6 +73,7 @@ impl PromotionManager {
                 author_registration_id: record.author_registration_id.clone(),
                 author_principal_id: record.author_principal_id.clone(),
                 signed_at_ms: record.signed_at_ms,
+                minimum_authority_generation: record.minimum_authority_generation,
             },
         );
         author

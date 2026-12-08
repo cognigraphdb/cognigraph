@@ -18,6 +18,10 @@ pub struct ReconcileResult {
     /// public answer).
     #[serde(skip)]
     pub non_actionable_scanned: usize,
+    /// Evidence bundles of the target that hold a rejection (not part of
+    /// the public answer). A rejection is final for its bundle.
+    #[serde(skip)]
+    pub rejected_evidence_ids: BTreeSet<String>,
     pub head_changed: bool,
     pub head: Option<PromotionHead>,
 }

@@ -2403,8 +2403,8 @@ components:
       required: [registration_id, principal_id, subject_user_key, verification_key, not_before_ms, not_after_ms, signed_at_ms]
       properties:
         registration_id: { type: string, minLength: 1 }
-        principal_id: { type: string, minLength: 1 }
-        subject_user_key: { type: string, minLength: 1 }
+        principal_id: { type: string, minLength: 1, description: "Canonical form only: NFC, no leading or trailing whitespace, lower case. Separation of duties compares canonical forms." }
+        subject_user_key: { type: string, minLength: 1, description: "One user account holds one principal: a key for a user already registered under another principal is refused with 409." }
         verification_key: { $ref: '#/components/schemas/GovernanceVerificationKey' }
         not_before_ms: { type: integer, format: int64, minimum: 1 }
         not_after_ms: { type: integer, format: int64, minimum: 1, nullable: true }
@@ -2568,6 +2568,10 @@ components:
         author_registration_id: { type: string, minLength: 1 }
         author_principal_id: { type: string, minLength: 1 }
         signed_at_ms: { type: integer, format: int64, minimum: 1 }
+        minimum_authority_generation:
+          type: string
+          enum: [M18, M19, M20, M21, M22, M23]
+          description: Optional oldest authority generation of evidence this policy accepts, ordered M18 (oldest) to M23. Evidence of an older generation is refused at registration and at decision time. Omit it to accept any generation; a statement without the field signs the same bytes as before the field existed. The approval signs policy_revision_digest, so it pins this value too.
       additionalProperties: false
     GovernancePolicyRevisionStatement:
       type: object
@@ -2608,6 +2612,10 @@ components:
         created_at_ms: { type: integer, format: int64, minimum: 1 }
         request_digest: { $ref: '#/components/schemas/Sha256Digest' }
         policy_revision_digest: { $ref: '#/components/schemas/Sha256Digest' }
+        minimum_authority_generation:
+          type: string
+          enum: [M18, M19, M20, M21, M22, M23]
+          description: The oldest authority generation the signed revision accepts. Absent when the revision pins none.
       additionalProperties: false
     GovernancePolicyRevisionMutation:
       type: object
@@ -5219,11 +5227,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GovernanceKeyMutation' }
-        '400': { description: "Malformed statement, scope, key, validity interval, or idempotency key" }
+        '400': { description: "Malformed statement, scope, key, validity interval, idempotency key, or a principal_id not in canonical form" }
         '401': { description: Live authenticated Admin is required }
         '403': { description: "Root/possession signature is invalid, or caller/subject role, identity, or tenant does not match" }
         '404': { description: Subject user is absent from this tenant }
-        '409': { description: "Immutable key identity, principal separation, or idempotency conflict" }
+        '409': { description: "Immutable key identity, principal separation (compared in canonical form), a subject user key already registered under another principal, or idempotency conflict" }
         '503': { description: Trust root is not configured or governance repository is unavailable }
   /api/governance/keys/{id}:
     get:
@@ -5856,7 +5864,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Caller is not a Promoter, does not own the governed principal, or referenced governance authority is inactive/revoked" }
         '404': { description: A source job is absent from this tenant incarnation }
-        '409': { description: "Idempotency conflict, stale expected head, or immutable evidence conflict" }
+        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, or evidence older than the minimum authority generation its signed policy pins" }
         '503': { description: Promotion repository is degraded or unavailable }
     get:
       summary: List immutable evaluation evidence in the authenticated tenant (governance reader)
@@ -5914,7 +5922,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: "Stale head, idempotency conflict, or divergent authoritative chain" }
+        '409': { description: "Stale head, idempotency conflict, divergent authoritative chain, evidence already rejected (a rejection is final; register new evidence), or evidence older than the minimum authority generation its signed policy pins" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/evidence/{id}/reject:
     post:
@@ -5937,7 +5945,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: Idempotency or immutable decision conflict }
+        '409': { description: "Idempotency or immutable decision conflict, or the evidence was already rejected (a rejection is final; register new evidence)" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/decisions:
     get:
@@ -6009,7 +6017,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Current or rollback evidence absent from this tenant incarnation }
-        '409': { description: "Stale head, invalid rollback target, idempotency conflict, or divergent authoritative chain" }
+        '409': { description: "Stale head, invalid rollback target (including evidence that was rejected), idempotency conflict, or divergent authoritative chain" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/neurons:
     post:

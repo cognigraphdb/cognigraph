@@ -10,7 +10,7 @@ impl PromotionManager {
         target: &PromotionTarget,
         policy: &ResolvedPromotionPolicy,
         binding: &PolicyGovernanceBinding,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<Option<AuthorityGeneration>, CogniGraphError> {
         self.ensure_governance_repository(tenant).await?;
         let _guard = self.transition_lock.lock(tenant).await;
         self.validate_policy_binding_locked(
@@ -32,7 +32,7 @@ impl PromotionManager {
         policy: &ResolvedPromotionPolicy,
         binding: &PolicyGovernanceBinding,
         at_ms: u64,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<Option<AuthorityGeneration>, CogniGraphError> {
         self.validate_policy_binding_for(
             tenant,
             incarnation,
@@ -45,7 +45,9 @@ impl PromotionManager {
     }
 
     /// The binding matches its signed revision and approval, whose author
-    /// and approver keys are usable as `key_use` asks.
+    /// and approver keys are usable as `key_use` asks. Returns the oldest
+    /// authority generation the revision accepts, when it pins one; the
+    /// approval signs the revision digest, so it pins that floor too.
     pub(crate) async fn validate_policy_binding_for(
         &self,
         tenant: &str,
@@ -54,7 +56,7 @@ impl PromotionManager {
         policy: &ResolvedPromotionPolicy,
         binding: &PolicyGovernanceBinding,
         key_use: KeyUse,
-    ) -> Result<(), CogniGraphError> {
+    ) -> Result<Option<AuthorityGeneration>, CogniGraphError> {
         binding.validate()?;
         let root = self.root_key()?;
         if binding.root_key_id != root.key_id {
@@ -112,7 +114,7 @@ impl PromotionManager {
             key_use,
         )
         .await?;
-        Ok(())
+        Ok(revision.minimum_authority_generation)
     }
 
     pub async fn policy_binding(

@@ -3,6 +3,18 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.17 - 2026-12-08
+
+- Signed promotion governance (Enterprise): a rejection is now final for its
+  evidence. A later promote, reject or rollback to the same bundle answers
+  409; register new evidence instead. Stored histories still load.
+- Governance principal ids must be registered in canonical form (NFC, no
+  surrounding whitespace, lower case; 400 otherwise), duty separation
+  compares that form, and one user account can hold only one principal (409).
+- A signed policy revision can pin `minimum_authority_generation` (`M18` to
+  `M23`); evidence of an older generation is refused with 409. Revisions
+  without the field are unchanged.
+
 ## v2.9.16 - 2026-12-08
 
 - Semantic Neurons follow a fixed review lifecycle: accept or reject a
