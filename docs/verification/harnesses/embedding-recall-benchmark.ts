@@ -95,7 +95,7 @@ export const EMBEDDERS: Record<string, [string, string]> = {
 // Embedders served by a local OpenAI-compatible sidecar (such as Text
 // Embeddings Inference) at --sidecar-url, through COGNIGRAPH_EMBEDDING_BASE_URL.
 export const SIDECAR_EMBEDDERS = new Set(["granite-r2-311m", "granite-r2-97m"]);
-const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL";
+export const SIDECAR_LOG = "OpenAI-compatible endpoint from COGNIGRAPH_EMBEDDING_BASE_URL";
 // Server settings an embedder adds to its provider and model.
 export const EMBEDDER_SETTINGS: Record<string, Record<string, string>> = {
   "gemini-2-hints": { COGNIGRAPH_EMBEDDING_INPUT_HINTS: "true" },
@@ -742,7 +742,7 @@ export function serverEnv(
 
 type Server = { base: string; logLines: () => string[] };
 
-async function withServer<T>(
+export async function withServer<T>(
   binary: string,
   cwd: string,
   config: Record<string, string>,
@@ -802,7 +802,7 @@ async function withServer<T>(
   }
 }
 
-async function login(base: string): Promise<Api> {
+export async function login(base: string): Promise<Api> {
   const api = new Api(base);
   api.token = (
     await api.call("POST", "/api/auth/login", { username: "admin", password: PASSWORD })

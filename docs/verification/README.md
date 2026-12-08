@@ -20,6 +20,13 @@ stores. They need nothing outside this repository.
   runs the benchmark path against a local fake embedder, and
   `bun docs/verification/harnesses/sideview-gap-measurement.ts --bin DIR --preflight --out OUT`
   checks the side-view measurement path without a model.
+- [Sidecar embedding validation](harnesses/sidecar-embedding-validation.ts)
+  runs side views and Semantic Neurons end to end with embeddings from a local
+  OpenAI-compatible sidecar (see [embedding sidecar](../operations/embedding-sidecar.md))
+  and completions from a separately configured provider. A recording proxy in
+  front of the sidecar fails the run if any embedding request carries
+  credentials. It is run by hand:
+  `bun docs/verification/harnesses/sidecar-embedding-validation.ts --bin DIR --env-dir CODE_DIR --sidecar-url http://127.0.0.1:8081/v1 --model MODEL --out OUT`.
 - [Runtime build comparison harness](harnesses/runtime-build-comparison.ts)
   drives the same work at two or more container images and reports the server's
   own CPU and memory; it is run by hand, not by CI
