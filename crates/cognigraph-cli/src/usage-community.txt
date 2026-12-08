@@ -1,19 +1,24 @@
 cognigraph — CogniGraph Community administration
 
-USAGE: cognigraph [--url URL] [--token TOKEN] [--timeout SECS] <command>
+USAGE: cognigraph [--url URL] [--token-file FILE] [--timeout SECS] <command>
 
 Connection (flags override env):
-  --url URL       server base URL   [env COGNIGRAPH_URL, default http://127.0.0.1:$COGNIGRAPH_PORT or :3000]
-  --token TOKEN   bearer token      [env COGNIGRAPH_TOKEN]
-  --timeout SECS  total time one request may take, 0 for no limit
-                                    [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
-                                     connecting is limited to 10 seconds]
+  --url URL          server base URL [env COGNIGRAPH_URL, default http://127.0.0.1:$COGNIGRAPH_PORT or :3000]
+  bearer token       env COGNIGRAPH_TOKEN by default, or:
+  --token-file FILE  read it from FILE (one line), or from standard input with -
+  --token TOKEN      on the command line; prints a warning, because other local
+                     users can see it in the process list and it stays in shell history
+  --timeout SECS     total time one request may take, 0 for no limit
+                     [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
+                      connecting is limited to 10 seconds]
 
 COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
-  import [FILE]                   restore a snapshot (stdin if no FILE)
+  import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
+                                  requests of at most N bytes (default 64 MiB)
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
+         [--max-record-bytes N] [--max-expanded-bytes N] [--max-files N]
                                   offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
@@ -22,9 +27,15 @@ COMMANDS
                                   run CGQL (EXPLAIN supported; --write for mutations)
   doc get COLLECTION KEY
   doc list COLLECTION [--limit N] [--offset N]
+                                  one page: 100 by default, at most 1000;
+                                  next_offset in the reply starts the next
   doc put COLLECTION JSON|@FILE   create a document
   doc delete COLLECTION KEY
-  user create USERNAME ROLE   password from COGNIGRAPH_PASSWORD or stdin
+  index list COLLECTION
+  index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
+                                  declare a unique constraint
+  index drop COLLECTION NAME
+  user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
   user delete KEY
   user password KEY               reset; new password from COGNIGRAPH_PASSWORD or stdin
@@ -43,6 +54,14 @@ COMMANDS
                                   T picks the account when the password opens
                                   one of this name in several tenants
   help
+
+A password typed at a terminal is not shown. Commands that read standard input
+themselves (import without FILE, password prompts) refuse --token-file -.
+
+EXIT CODES
+  0 success; 1 the command failed (server error, connection, local file or
+  JSON); 2 usage error, including an unreadable token file.
+  import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
 
 Enterprise build required for neurons, construction, jobs, tenants, governance,
 promotions, semantic repairs and artifact custody.

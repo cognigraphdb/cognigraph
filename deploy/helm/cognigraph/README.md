@@ -118,7 +118,7 @@ private and never replaces an existing one. Run it on a schedule you control
 with an admin token, for example from outside the cluster:
 
 ```sh
-kubectl exec -n cognigraph cognigraph-0 -- cognigraph --token "$TOKEN" export > snapshot.json
+printf '%s\n' "$TOKEN" | kubectl exec -i -n cognigraph cognigraph-0 -- cognigraph --token-file - export > snapshot.json
 ```
 
 or snapshot the data volume with your storage tooling. With Enterprise

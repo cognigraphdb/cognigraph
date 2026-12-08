@@ -5,8 +5,12 @@
 pub struct Invocation {
     /// Server base URL (--url / COGNIGRAPH_URL / default localhost:3000).
     pub url: Option<String>,
-    /// Bearer token (--token / COGNIGRAPH_TOKEN).
+    /// Bearer token given on the command line (--token); a warning is
+    /// printed, because the process list shows it.
     pub token: Option<String>,
+    /// File holding the bearer token, `-` for standard input (--token-file).
+    /// Without either flag the token comes from COGNIGRAPH_TOKEN.
+    pub token_file: Option<String>,
     /// Total request timeout in seconds, 0 for none (--timeout /
     /// COGNIGRAPH_CLI_TIMEOUT_SECS / none).
     pub timeout_secs: Option<u64>,
@@ -396,14 +400,17 @@ pub const USAGE: &str = include_str!("usage-community.txt");
 pub const USAGE: &str = "\
 cognigraph — CogniGraph server administration
 
-USAGE: cognigraph [--url URL] [--token TOKEN] [--timeout SECS] <command>
+USAGE: cognigraph [--url URL] [--token-file FILE] [--timeout SECS] <command>
 
 Connection (flags override env):
-  --url URL       server base URL   [env COGNIGRAPH_URL, default http://127.0.0.1:$COGNIGRAPH_PORT or :3000]
-  --token TOKEN   bearer token      [env COGNIGRAPH_TOKEN]
-  --timeout SECS  total time one request may take, 0 for no limit
-                                    [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
-                                     connecting is limited to 10 seconds]
+  --url URL          server base URL [env COGNIGRAPH_URL, default http://127.0.0.1:$COGNIGRAPH_PORT or :3000]
+  bearer token       env COGNIGRAPH_TOKEN by default, or:
+  --token-file FILE  read it from FILE (one line), or from standard input with -
+  --token TOKEN      on the command line; prints a warning, because other local
+                     users can see it in the process list and it stays in shell history
+  --timeout SECS     total time one request may take, 0 for no limit
+                     [env COGNIGRAPH_CLI_TIMEOUT_SECS, default no limit;
+                      connecting is limited to 10 seconds]
 
 COMMANDS
   health                          liveness + backend readiness
@@ -411,6 +418,7 @@ COMMANDS
   import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
                                   requests of at most N bytes (default 64 MiB)
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
+         [--max-record-bytes N] [--max-expanded-bytes N] [--max-files N]
                                   offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
@@ -529,11 +537,21 @@ COMMANDS
   login USERNAME [--tenant T]     print a JWT (password like `user create`);
                                   T picks the account when the password opens
                                   one of this name in several tenants
+  help
+
+A password typed at a terminal is not shown. Commands that read standard input
+themselves (import without FILE, password prompts) refuse --token-file -.
+
+EXIT CODES
+  0 success; 1 the command failed (server error, connection, local file or
+  JSON); 2 usage error, including an unreadable token file.
+  import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut url = None;
     let mut token = None;
+    let mut token_file = None;
     let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
     let mut iter = args.iter().map(String::as_str);
@@ -541,6 +559,10 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         match arg {
             "--url" => url = Some(required_value(&mut iter, "--url")?),
             "--token" => token = Some(required_value(&mut iter, "--token")?),
+            "--token-file" => {
+                let value = required_value(&mut iter, "--token-file")?;
+                token_file = Some(nonempty(&value, "--token-file")?);
+            }
             "--timeout" => {
                 let value = required_value(&mut iter, "--timeout")?;
                 timeout_secs = Some(value.parse::<u64>().map_err(|_| {
@@ -551,6 +573,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
                 return Ok(Invocation {
                     url: None,
                     token: None,
+                    token_file: None,
                     timeout_secs: None,
                     command: Command::Help,
                 });
@@ -559,12 +582,36 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         }
     }
     let command = parse_command(&rest)?;
+    if token.is_some() && token_file.is_some() {
+        return Err("give the token with --token or --token-file, not both".into());
+    }
+    if token_file.as_deref() == Some("-") && reads_standard_input(&command) {
+        return Err(
+            "--token-file - reads standard input, which this command reads too; \
+             name a file or set COGNIGRAPH_TOKEN"
+                .into(),
+        );
+    }
     Ok(Invocation {
         url,
         token,
+        token_file,
         timeout_secs,
         command,
     })
+}
+
+/// Commands that read standard input themselves: a snapshot without a
+/// file, or a password when COGNIGRAPH_PASSWORD is unset.
+fn reads_standard_input(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Import { file: None, .. }
+            | Command::UserCreate { .. }
+            | Command::UserPassword { .. }
+            | Command::TenantBootstrapAdmin { .. }
+            | Command::Login { .. }
+    )
 }
 
 fn required_value<'a>(
@@ -2813,3 +2860,7 @@ mod embed_tests;
 #[cfg(test)]
 #[path = "args_connection_tests.rs"]
 mod connection_tests;
+
+#[cfg(test)]
+#[path = "args_usage_tests.rs"]
+mod usage_tests;

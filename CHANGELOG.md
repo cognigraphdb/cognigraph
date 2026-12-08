@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.259 - 2026-12-08
+
+- `cognigraph --token-file FILE` (or `-` for standard input) supplies the
+  bearer token without putting it on the command line; `--token` still works
+  and prints a warning. A password typed at a terminal is no longer shown.
+- `cognigraph --help` lists every command and flag in both editions,
+  including `index` and the dump import limits, and the exit codes.
+
 ## v2.7.258 - 2026-12-08
 
 - `cognigraph references repair` refuses the construction refusal ledger, like

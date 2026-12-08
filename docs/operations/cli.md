@@ -1,4 +1,4 @@
-# Cli
+# Command-line client
 
 `cognigraph import` accepts CogniGraph JSON snapshots. See the
 [recovery guide](recovery.md) for restore behavior and the
@@ -30,6 +30,7 @@ cognigraph import snapshot.json              # restore, in parts of 64 MiB (--pa
 cognigraph query --bind min=3 'FOR d IN notes FILTER d.score >= @min RETURN d.title'
 cognigraph query 'EXPLAIN FOR d IN notes RETURN d'    # plan + pushdown
 cognigraph doc put notes '{"_key":"n1","title":"hello"}'
+cognigraph index ensure notes slug           # unique constraint; index list/drop
 cognigraph embed notes chunks.jsonl          # server-side embed and store, in bounded requests
 cognigraph user create alice viewer          # password: COGNIGRAPH_PASSWORD or stdin
 cognigraph user password alice              # reset; ends her sessions, keeps tokens
@@ -65,11 +66,35 @@ count blank lines. On success the command prints the totals: `stored`,
 `requests`, `first_line`, `last_line`, `keys`, `model` and `batches`. An
 empty file sends nothing and reports `stored: 0`.
 
-Connection via `--url`/`--token` flags or `COGNIGRAPH_URL`/`COGNIGRAPH_TOKEN`
-env; with neither URL the CLI uses `http://127.0.0.1` on `COGNIGRAPH_PORT`
-(3000 when unset), the port a server sharing its environment listens on; user/token commands accept usernames or raw user keys; exit code 0 on
-success, 1 on server errors, 2 on usage errors. `cognigraph --help` lists
-everything.
+The server is `--url` or `COGNIGRAPH_URL`; with neither the CLI uses
+`http://127.0.0.1` on `COGNIGRAPH_PORT` (3000 when unset), the port a server
+sharing its environment listens on. User and token commands accept usernames
+or raw user keys. `cognigraph --help` lists every command and flag of the
+compiled edition.
+
+The bearer token comes from `COGNIGRAPH_TOKEN` by default. `--token-file FILE`
+reads it from a file holding one line (at most 16 KiB; a final line ending and
+trailing spaces are dropped), and `--token-file -` reads it from standard input,
+for example from a secret manager:
+`your-secret-tool read cognigraph-token | cognigraph --token-file - export --out b.json`.
+Commands that read standard input themselves (`import` without a file and the
+password prompts of `user create`, `user password`, `tenant bootstrap-admin`
+and `login`) refuse `--token-file -`. `--token TOKEN` still works but prints a
+warning: the process list shows it to other local users for the whole run, and
+the shell keeps it in its history. Giving both `--token` and `--token-file` is a
+usage error.
+
+A password read from standard input and typed at a terminal is not shown while
+it is typed; set `COGNIGRAPH_PASSWORD` or pipe one line for scripts.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | The command failed: a server error, no connection, a local file that cannot be read or written, or a reply that is not JSON |
+| 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
+| 3, 4, 5 | `import --from-arangodump` only; see [below](#arangodb-dump-import) |
 
 Collection names, keys, index names, user and token keys, tenant names,
 job IDs, space types and other identifiers are sent percent-encoded, so a
@@ -116,5 +141,7 @@ CogniGraph users, so the server creates its administrator from
 `COGNIGRAPH_ADMIN_PASSWORD` on first start. Exit codes: 0 accepted or
 published, 2 usage (including an existing `--output`), 3 rejected by the
 contract, 4 I/O failure or a dump that changed during the run, 5 published
-but the report could not be written. The [contract](../reference/arangodump-import.md)
-lists supported dumps, error codes, limits and what is carried over.
+but the report could not be written. `--max-record-bytes`, `--max-expanded-bytes`
+and `--max-files` raise or lower the import's limits. The
+[contract](../reference/arangodump-import.md) lists supported dumps, error codes,
+limits and what is carried over.
