@@ -97,7 +97,12 @@ pairs. Negative/fractional counts fail input validation.
 
 Existing rows cause a parent to be skipped unless `regenerate: true`. Regeneration
 atomically replaces a parent's rows after successful completion/embedding;
-provider failure preserves its earlier rows. Only source keys are frozen, not
+provider failure preserves its earlier rows, and so does a completion that
+returns no pairs (nothing is published for that parent).
+`side_views_written` counts rows inserted by batches that reached a
+checkpoint: after a failed job is resumed, parents published before the
+failure in its unfinished batch are skipped as already done (unless
+`regenerate`) and not counted again. Only source keys are frozen, not
 text, completion model, or embedding model. Newly added documents are outside
 that job. Deletes cascade through the shared lifecycle; deleting/recreating a
 source during a provider call rejects stale publication, and retry uses the

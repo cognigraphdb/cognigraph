@@ -127,6 +127,11 @@ impl SideViews {
         if !regenerate && !existing.is_empty() {
             return Ok(0);
         }
+        // Regeneration replaces rows; it never erases them. An answer with no
+        // pairs publishes nothing and keeps whatever the parent had.
+        if documents.is_empty() {
+            return Ok(0);
+        }
         let mut ops = delete_ops(existing)?;
         let count = documents.len();
         for mut document in documents {

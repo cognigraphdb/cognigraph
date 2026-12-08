@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.7.251 - 2026-12-08
+
+- A side-view regeneration whose model answers with no questions keeps the
+  document's existing side views instead of deleting them.
+
 ## v2.7.250 - 2026-12-08
 
 - Neuron proposals fail with an error when the evidence search fails, instead
