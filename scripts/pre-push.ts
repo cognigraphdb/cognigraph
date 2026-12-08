@@ -39,6 +39,19 @@ function pop(name: string): string | undefined {
   return value;
 }
 
+/**
+ * Drop the repository variables git exports to the hook. From a linked
+ * worktree GIT_DIR is an absolute path into the shared repository, and the
+ * suites run tests that call `git init` and `git commit` in scratch
+ * directories: with it inherited they would write to this repository. The
+ * gate finds the repository from its own directory without them.
+ */
+function isolateFromHookRepository(): void {
+  for (const name of splitlines(output(gate.ROOT, ["git", "rev-parse", "--local-env-vars"]))) {
+    delete process.env[name];
+  }
+}
+
 function readStdin(): string {
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(0));
   return text.replace(/\r\n?/g, "\n");
@@ -219,6 +232,7 @@ export const gate: Gate & {
   },
 
   main(argv: string[], stdin?: string): void {
+    isolateFromHookRepository();
     gate.require(argv.length === 2, "Run through git push; expected remote name and URL");
     const [remote, url] = argv as [string, string];
     gate.require(
