@@ -236,5 +236,19 @@ async fn the_last_admin_stays_and_token_lifetimes_are_bounded() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let rotated = auth.create_token(&first.key, "r", None).await.unwrap();
+    for ttl in [cognigraph_auth::MAX_TOKEN_TTL_SECS + 1, u64::MAX] {
+        let (status, body) = call(
+            &state,
+            "POST",
+            &format!("/users/{}/tokens/{}/rotate", first.key, rotated.key),
+            Some(&token),
+            Some(json!({ "expires_in_secs": ttl })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{ttl}: {body}");
+    }
+    auth.validate_token(&rotated.token).await.unwrap();
     finish(state).await;
 }
