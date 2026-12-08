@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.14 - 2026-12-08
+
+- CI, the toolchain canary and the daily drift check run on the Ubuntu 26.04
+  runner images (x64 and arm64), still pinned by name rather than following
+  `ubuntu-latest`.
+
 ## v2.9.13 - 2026-12-08
 
 - The Docker image builds compile both editions in one shared builder stage,
