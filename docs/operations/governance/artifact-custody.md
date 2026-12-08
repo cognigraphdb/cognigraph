@@ -35,9 +35,11 @@ cognigraph artifact custody verify /mnt/backup/cognigraph-evidence-EVIDENCE_ID \
 
 Pin the plan digest and scope outside the bundle, for example in the database
 backup manifest. `create` streams exact source addresses into an absent
-sibling staging directory, verifies both source and copied bytes, writes the
-canonical plan and backup receipt, synchronizes the tree, and publishes
-without replacing an existing path. `verify` rejects unknown entries,
+sibling staging directory, hashing each blob as it is copied, writes the
+canonical plan and backup receipt, synchronizes the tree, checks the staged
+tree's entries, plan and receipt, and publishes without replacing an existing
+path. It then rereads and hashes every blob of the published bundle, so each
+blob is hashed twice in all. `verify` rejects unknown entries,
 symlinks, non-regular files, non-canonical metadata, wrong counts, lengths,
 hashes, scope, or plan digest.
 
@@ -53,16 +55,31 @@ cognigraph artifact custody restore /mnt/backup/cognigraph-evidence-EVIDENCE_ID 
   --receipt /var/lib/cognigraph/restore-EVIDENCE_ID.json
 ```
 
-Restore verifies the complete bundle before copying, builds a complete sibling
-scope, rereads it, publishes it with no-replace semantics, then rereads the
-normal CAS path before emitting the receipt. It never merges, repairs, or
+Restore checks the bundle's entries, plan, receipt and pinned identity before
+copying, hashes each blob as it builds a complete sibling scope (a tampered
+blob stops the restore before anything is published), checks the staged
+tree's entries, publishes it with no-replace semantics, then rereads and
+hashes the normal CAS path before emitting the receipt. It never merges, repairs, or
 overwrites an existing scope. Keep the receipt outside the CAS and run a fresh
 M21-M23 evaluation after restart; also keep it outside the source bundle so
 the closed bundle remains verifiable. That evaluation remains the
 authoritative active-signature and end-to-end consumption check.
 
-Before publication, a failure cleans the owned stage and leaves the requested
-bundle or scope absent. After publication, a parent-directory sync or final
+A restored scope serves only the evidence of the bundle restored into it.
+Restoring the bundle of another evidence record of the same tenant
+incarnation is refused while that scope exists; keep the database backup and
+the bundle of the evidence you intend to evaluate together.
+
+Before publication, a failure removes the owned stage and leaves the requested
+bundle or scope absent. If the stage itself cannot be removed, the error says
+so and names it. A run that is killed or loses power leaves its stage behind:
+`.cognigraph-backup-<hash>-<id>.partial` beside the bundle path, or
+`tenants/.cognigraph-restore-<scope>-<id>.partial` inside the CAS. The next
+`create` of the same bundle path, or the next `restore` of the same scope,
+removes those stages before it starts. A stage that a running operation still
+holds (Unix advisory lock) is left alone, and stages of other paths and scopes
+are never touched. A stage that cannot be removed stops the run with an error
+naming it. After publication, a parent-directory sync or final
 reread failure reports that the exact final path exists but is not verified
 durable. CogniGraph does not remove or replace that path: fix the storage
 fault, inspect/verify the exact path, and do not retry by overwriting it.
