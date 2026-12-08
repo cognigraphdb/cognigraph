@@ -79,23 +79,14 @@ fn records(snapshot: &Value) -> Result<Vec<Record<'_>>, String> {
     }
     Ok(records)
 }
-// Keep aligned with the public mutation guard; never repair authority or
-// generated projections through this generic offline operation.
+// The same lists the server's public mutation guard and the snapshot importer
+// use: never repair authority or generated projections through this generic
+// offline operation.
 fn protected(collection: &str) -> bool {
+    use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
     collection.starts_with('_')
-        || [
-            "space_types",
-            "neurons",
-            "review_policies",
-            "eval_specs",
-            "entities",
-            "chunks",
-            "mentions",
-            "facts",
-            "side_views",
-            "fact_semantics",
-        ]
-        .contains(&collection)
+        || MANAGED_COLLECTIONS.contains(&collection)
+        || GENERATED_COLLECTIONS.contains(&collection)
 }
 fn target_exists(snapshot: &Value, handle: &str) -> bool {
     handle.split_once('/').is_some_and(|(c, k)| {

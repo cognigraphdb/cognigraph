@@ -128,3 +128,33 @@ fn repair_keeps_every_double_digit_for_digit() {
         doubles
     );
 }
+#[test]
+fn every_server_owned_collection_is_protected_from_repair() {
+    let owned = cognigraph_core::snapshot::MANAGED_COLLECTIONS
+        .iter()
+        .chain(cognigraph_core::snapshot::GENERATED_COLLECTIONS.iter());
+    for collection in owned {
+        assert!(protected(collection), "{collection} is server-owned");
+    }
+    assert!(protected("_cognigraph_jobs"));
+    assert!(!protected("docs"));
+}
+#[test]
+fn repair_refuses_a_refusal_ledger_record() {
+    let bytes = serde_json::to_vec(&json!({"collections":{
+        "docs":{"type":"document","documents":{"café":{"_key":"café"},"cafe\u{301}":{"_key":"cafe\u{301}"}}},
+        "construction_refusals":{"type":"document","documents":{"r":{"_key":"r","document_id":"docs/café"}}}
+    }}))
+    .unwrap();
+    let p = json!({"snapshot_sha256":digest(&bytes),"changes":[{
+        "collection":"construction_refusals","key":"r","field":"document_id","from":"docs/café","to":"docs/cafe\u{301}"}]});
+    let refused = repair(&bytes, &serde_json::to_vec(&p).unwrap()).unwrap_err();
+    assert!(refused.contains("forbidden"), "{refused}");
+    let mut docs = p.clone();
+    docs["changes"][0]["collection"] = json!("docs_ok");
+    assert!(
+        !repair(&bytes, &serde_json::to_vec(&docs).unwrap())
+            .unwrap_err()
+            .contains("forbidden")
+    );
+}
