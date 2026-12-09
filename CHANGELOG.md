@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.28 - 2026-12-09
+
+- Tests: the read-cost check for text search no longer fails at random
+  when the text index happens to be built as one segment instead of two; it
+  still fails if a search copies a stored vector.
+
 ## v2.9.27 - 2026-12-09
 
 - Console: each notice stays on screen for its full time; a second notice no
