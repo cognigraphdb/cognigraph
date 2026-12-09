@@ -75,7 +75,12 @@ fn within<T: Send + 'static>(
     (rx.recv_timeout(wait).ok(), handle)
 }
 
-const QUICK: Duration = Duration::from_secs(2);
+/// How long a step that must happen while a writer is paused may take. The
+/// writer never resumes on its own, so a step that waits for the commit can
+/// only finish after this bound has passed and the check fails; the bound
+/// only has to cover a slow machine. A debug build under heavy CPU contention
+/// took 3.7 s for a text search that builds its index.
+const WHILE_PAUSED: Duration = Duration::from_secs(30);
 
 fn seed(backend: &NativeBackend) {
     block(backend.create_document("r", json!({"_key": "x", "text": "steady reader"}))).unwrap();
@@ -96,11 +101,11 @@ fn reads_complete_while_a_commit_is_in_progress() {
             })
         };
         arrived
-            .recv_timeout(QUICK)
+            .recv_timeout(WHILE_PAUSED)
             .expect("writer reached the commit");
 
         let reader = backend.clone();
-        let (read, reader_thread) = within(QUICK, move || {
+        let (read, reader_thread) = within(WHILE_PAUSED, move || {
             let other = block(reader.get_document("r", "x")).unwrap();
             let pending = block(reader.get_document("w", "k")).unwrap();
             let listed = block(reader.list_documents("w", None, None)).unwrap().len();
@@ -139,7 +144,7 @@ fn a_second_writer_on_the_same_key_waits_for_the_first_and_sees_it() {
                 block(backend.create_document("w", json!({"_key": "k", "by": "first"})))
             })
         };
-        arrived.recv_timeout(QUICK).unwrap();
+        arrived.recv_timeout(WHILE_PAUSED).unwrap();
         let second = backend.clone();
         let (early, second_thread) = within(Duration::from_millis(300), move || {
             block(second.create_document("w", json!({"_key": "k", "by": "second"})))
@@ -250,10 +255,10 @@ fn a_text_index_built_during_a_commit_is_not_kept_after_publication() {
             block(backend.create_document("w", json!({"_key": "z", "text": "zebra crossing"})))
         })
     };
-    arrived.recv_timeout(QUICK).unwrap();
+    arrived.recv_timeout(WHILE_PAUSED).unwrap();
     let reader = backend.clone();
     let reader_fields = fields.clone();
-    let (during, reader_thread) = within(QUICK, move || {
+    let (during, reader_thread) = within(WHILE_PAUSED, move || {
         block(reader.text_search("w", "zebra", &reader_fields, 10))
             .unwrap()
             .len()
@@ -306,11 +311,11 @@ fn a_vector_search_during_a_commit_does_not_rebuild_the_sidecar() {
                 ))
             })
         };
-        arrived.recv_timeout(QUICK).unwrap();
+        arrived.recv_timeout(WHILE_PAUSED).unwrap();
         let reader = backend.clone();
         let reader_opts = opts.clone();
         let reader_query = query.clone();
-        let (during, reader_thread) = within(QUICK, move || {
+        let (during, reader_thread) = within(WHILE_PAUSED, move || {
             block(reader.vector_search("v", &reader_query, &reader_opts))
                 .unwrap()
                 .len()
