@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.24 - 2026-12-09
+
+- Docker images: publication accepts the build attestation that Docker 29
+  attaches to each image, and checks that every attestation describes an
+  image of the same index. The 2.9.21 publication stopped on it: the
+  `cognigraph/cognigraph` and `cognigraph/cognigraph-enterprise` 2.9.21
+  tags on Docker Hub are incomplete, `latest` was not moved, and 2.9.24 is
+  the release to pull.
+
 ## v2.9.23 - 2026-12-08
 
 - The embedding recall benchmark page has December 2026 results: DashScope,
