@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.27 - 2026-12-09
+
+- Console: each notice stays on screen for its full time; a second notice no
+  longer cuts the first one short or replaces it, and the same notice raised
+  several times at once is shown once.
+
 ## v2.9.26 - 2026-12-09
 
 - Hybrid search: the BM25 leg is now weighted by how much of the query the
