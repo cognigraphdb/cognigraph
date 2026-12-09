@@ -137,11 +137,33 @@ async fn serve() {
         .validate()
         .unwrap_or_else(|error| config::refuse(&error));
 
+    // Gemini on Vertex AI: find the Application Default Credentials now, and
+    // obtain one token below, so credentials that cannot work stop the start
+    // rather than the first request. One set serves every Gemini lane.
+    let google = config.gemini_vertex.as_ref().map(|_| {
+        std::sync::Arc::new(
+            cognigraph_embeddings::google_auth::GoogleCredentials::from_env().unwrap_or_else(
+                |error| {
+                    config::refuse(&format!(
+                        "{}: {error:#}",
+                        cognigraph_embeddings::vertex::PROJECT
+                    ))
+                },
+            ),
+        )
+    });
+
     // Validate completion, side-view and judge lanes before opening stores or
     // binding HTTP. An unconfigured lane is optional; an explicit setting that
     // cannot be used is refused like any other (exit 78, naming the variable).
     #[cfg(feature = "enterprise")]
-    let completion_config = cognigraph_embeddings::completion::CompletionConfig::from_env();
+    let completion_config = {
+        let settings = cognigraph_embeddings::completion::CompletionConfig::from_env();
+        match &google {
+            Some(google) => settings.with_google_credentials(google.clone()),
+            None => settings,
+        }
+    };
     #[cfg(feature = "enterprise")]
     let completion = completion_config
         .completion_provider()
@@ -159,6 +181,15 @@ async fn serve() {
         .judge_partner_provider()
         .unwrap_or_else(|error| config::refuse(&format!("{error:#}")));
 
+    if let Some(google) = &google
+        && let Err(error) = google.token().await
+    {
+        config::refuse(&format!(
+            "{}: {error:#}",
+            cognigraph_embeddings::vertex::PROJECT
+        ));
+    }
+
     let subscriber = tracing_subscriber::fmt().with_env_filter(
         EnvFilter::from_default_env().add_directive("cognigraph=info".parse().unwrap()),
     );
@@ -169,6 +200,14 @@ async fn serve() {
     }
     if let Some(path) = &dotenv {
         tracing::info!(path = %path.display(), "loaded settings from .env");
+    }
+    if let (Some(google), Some(vertex)) = (&google, &config.gemini_vertex) {
+        tracing::info!(
+            project = %vertex.project,
+            location = %vertex.location,
+            credentials = google.kind(),
+            "Gemini on Vertex AI: Application Default Credentials gave an access token"
+        );
     }
 
     // Multi-tenant mode: one store per
@@ -358,19 +397,34 @@ async fn serve() {
             state = state.with_embedder(provider);
         }
         config::EmbeddingProvider::Gemini => {
-            let api_key = config
-                .gemini_api_key
-                .expect("GEMINI_API_KEY required when COGNIGRAPH_EMBEDDING_PROVIDER=gemini");
-            let provider = cognigraph_embeddings::gemini::GeminiProvider::new(
-                api_key,
-                None,
-                config.embedding_model,
-                config.embedding_dimensions,
-            )
+            use cognigraph_embeddings::gemini::GeminiProvider;
+            // A key or a Vertex project, never both, was checked with the
+            // configuration; Vertex mode always has credentials.
+            let vertex = config.gemini_vertex.clone().zip(google.clone());
+            let on_vertex = vertex.is_some();
+            let provider = match vertex {
+                Some((settings, google)) => GeminiProvider::vertex(
+                    cognigraph_embeddings::vertex::Vertex::new(settings, google),
+                    config.embedding_model,
+                    config.embedding_dimensions,
+                ),
+                None => GeminiProvider::new(
+                    config
+                        .gemini_api_key
+                        .expect("GEMINI_API_KEY is checked with the configuration"),
+                    None,
+                    config.embedding_model,
+                    config.embedding_dimensions,
+                ),
+            }
             .and_then(|provider| provider.with_timeout(embedding_timeout))
             .expect("Failed to create Gemini embedding provider")
             .with_input_hints(config.embedding_input_hints);
-            tracing::info!("Embedding provider: Gemini");
+            if on_vertex {
+                tracing::info!("Embedding provider: Gemini on Vertex AI");
+            } else {
+                tracing::info!("Embedding provider: Gemini");
+            }
             state = state.with_embedder(provider);
         }
         config::EmbeddingProvider::None => {

@@ -174,11 +174,14 @@ fn select_openai_completion_model(explicit: Option<&str>, env_model: Option<&str
         .to_string()
 }
 
-/// Gemini generateContent with a JSON response mime type and native JSON Schema.
+/// Gemini generateContent with a JSON response mime type and native JSON
+/// Schema, with an API key or on Vertex AI.
 pub struct GeminiCompletion {
     client: reqwest::Client,
     api_key: String,
     base_url: String,
+    /// Vertex AI in place of the API key and base URL.
+    vertex: Option<crate::vertex::Vertex>,
     model: String,
     retry: crate::RetryPolicy,
 }
@@ -193,9 +196,17 @@ impl GeminiCompletion {
             api_key,
             base_url: base_url
                 .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".into()),
+            vertex: None,
             model: model.unwrap_or_else(|| DEFAULT_GEMINI_COMPLETION_MODEL.into()),
             retry: crate::RetryPolicy::default(),
         })
+    }
+
+    /// Complete through Vertex AI with Application Default Credentials.
+    pub fn vertex(vertex: crate::vertex::Vertex, model: Option<String>) -> Result<Self> {
+        let mut provider = Self::new(String::new(), None, model)?;
+        provider.vertex = Some(vertex);
+        Ok(provider)
     }
 
     /// Replace the retry policy (the default retries twice).
@@ -218,7 +229,7 @@ impl CompletionProvider for GeminiCompletion {
             // prompt-embedded schema produced ~14% malformed-JSON first
             // attempts in the 2026-07-07 cross-family judge measurement —
             // that run was testing our plumbing, not the model.
-            let body = json!({
+            let mut body = json!({
                 "systemInstruction": { "parts": [{ "text": system }] },
                 "contents": [{ "parts": [{ "text": user }] }],
                 "generationConfig": {
@@ -226,17 +237,28 @@ impl CompletionProvider for GeminiCompletion {
                     "responseJsonSchema": schema
                 }
             });
-            let url = format!("{}/models/{}:generateContent", self.base_url, self.model);
-            let response = self
-                .retry
-                .send(|| {
-                    self.client
-                        .post(&url)
-                        .header("x-goog-api-key", &self.api_key)
-                        .json(&body)
-                })
-                .await
-                .context("Gemini completion request")?;
+            let response = match &self.vertex {
+                Some(vertex) => {
+                    // Vertex AI requires the role of each turn.
+                    body["contents"][0]["role"] = json!("user");
+                    let url = vertex.model_url(&self.model, "generateContent");
+                    vertex
+                        .send(&self.retry, || self.client.post(&url).json(&body))
+                        .await?
+                }
+                None => {
+                    let url = format!("{}/models/{}:generateContent", self.base_url, self.model);
+                    self.retry
+                        .send(|| {
+                            self.client
+                                .post(&url)
+                                .header("x-goog-api-key", &self.api_key)
+                                .json(&body)
+                        })
+                        .await
+                }
+            }
+            .context("Gemini completion request")?;
             let status = response.status();
             if !status.is_success() {
                 let text = crate::provider_error::error_body(response).await;

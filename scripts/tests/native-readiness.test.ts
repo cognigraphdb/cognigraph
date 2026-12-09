@@ -96,6 +96,22 @@ describe("cases", () => {
     ]) {
       expect(enterprise).toContain(lane);
     }
+    for (const gemini of [
+      "gemini-embeddings-without-credentials",
+      "gemini-key-with-vertex",
+      "vertex-location-without-project",
+      "vertex-unreadable-credentials",
+    ]) {
+      expect(community).toContain(gemini);
+      expect(enterprise).toContain(gemini);
+    }
+    // The credentials file is named inside the run's own directory, never a real one.
+    expect(
+      cases("community", "/r").find((c) => c.name === "vertex-unreadable-credentials")?.config,
+    ).toEqual({
+      COGNIGRAPH_GEMINI_VERTEX_PROJECT: "synthetic-project",
+      GOOGLE_APPLICATION_CREDENTIALS: "/r/missing-credentials.json",
+    });
     expect(cases("community", "/r").find((c) => c.name === "enterprise-directory")?.config).toEqual(
       {
         COGNIGRAPH_DATA_DIR: "/r/tenants",

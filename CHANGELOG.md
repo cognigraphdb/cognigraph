@@ -3,6 +3,16 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.25 - 2026-12-09
+
+- Gemini embeddings and the Gemini completion and side-view lanes can run on
+  Vertex AI with Google Application Default Credentials instead of an API
+  key: set `COGNIGRAPH_GEMINI_VERTEX_PROJECT` (and optionally
+  `COGNIGRAPH_GEMINI_VERTEX_LOCATION`). Credentials come from
+  `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud ADC file or the metadata
+  server; credentials that cannot give a token stop the start with exit
+  status 78. See `docs/operations/gemini-vertex.md`.
+
 ## v2.9.24 - 2026-12-09
 
 - Docker images: publication accepts the build attestation that Docker 29
