@@ -3,6 +3,16 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.26 - 2026-12-09
+
+- Hybrid search: the BM25 leg is now weighted by how much of the query the
+  collection's vocabulary knows (`bm25_weight_mode: "evidence"`, the new
+  default). A query whose words the documents mostly do not use, such as one
+  in another language, no longer lets noisy text matches outrank the vector
+  results; below half coverage the leg is left out. Responses report
+  `bm25_weight_applied` and `bm25_term_coverage`. Send
+  `"bm25_weight_mode": "fixed"` for the previous behaviour.
+
 ## v2.9.25 - 2026-12-09
 
 - Gemini embeddings and the Gemini completion and side-view lanes can run on

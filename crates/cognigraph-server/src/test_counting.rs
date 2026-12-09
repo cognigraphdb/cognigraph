@@ -252,6 +252,17 @@ impl GraphBackend for CountingBackend {
     ) -> Result<Vec<SearchHit>> {
         self.inner.text_search(c, query, fields, limit).await
     }
+    async fn text_search_with_coverage(
+        &self,
+        c: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<cognigraph_core::TextSearchResult> {
+        self.inner
+            .text_search_with_coverage(c, query, fields, limit)
+            .await
+    }
     async fn query(
         &self,
         query: &str,

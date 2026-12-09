@@ -15,6 +15,7 @@ fn keys(backend: &NativeBackend, query: &str) -> Vec<String> {
     let mut keys: Vec<String> = backend
         .text_search_impl("docs", query, &["text".to_string()], 10)
         .unwrap()
+        .hits
         .into_iter()
         .map(|hit| hit.document["_key"].as_str().unwrap().to_string())
         .collect();

@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TextSearchResult, TraversalOpts,
+    TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -185,6 +185,18 @@ impl GraphBackend for NativeBackend {
         fields: &[String],
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
+        Ok(self
+            .text_search_impl(collection_name, query, fields, limit)?
+            .hits)
+    }
+
+    async fn text_search_with_coverage(
+        &self,
+        collection_name: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<TextSearchResult> {
         self.text_search_impl(collection_name, query, fields, limit)
     }
 

@@ -158,8 +158,46 @@ every leg gives a document at most one contribution, as the text leg does;
 collects several contributions; `collapsed` first reduces each leg to its
 distinct parents and ranks them 1, 2, 3 and so on. Any other value is
 refused. `best` ranks better when queries and documents share a language;
-when they do not, the text leg matches poorly, and `sum` or a lower
-`bm25_weight` can rank better. Before 2.9.15 the default was `sum`.
+when they do not, the text leg matches poorly, and evidence weighting
+(below) lowers it or leaves it out. Before 2.9.15 the default was `sum`.
+
+The text leg of hybrid search counts by the evidence of its own result.
+Its term coverage is the share of the query's term weight whose terms occur
+in the searched fields of `documents_collection`: each query term weighs
+its BM25 inverse document frequency, and a term no document holds weighs the
+most a term can. It is read from the text index's term dictionary along
+with the hits, without reading any document. Under `bm25_weight_mode:
+"evidence"` (the default) `bm25_weight` is the most the leg can weigh,
+and the weight applied is `bm25_weight × min(1, max(0, 2 × coverage − 1))`:
+
+| Term coverage | Weight applied |
+|---|---|
+| every term known (1.0) | `bm25_weight` |
+| 0.75 | half of `bm25_weight` |
+| one half or less | 0: the leg adds no rows and the vector legs rank alone |
+
+A query in another language than the documents, or one whose distinctive
+words the collection does not use, has a low coverage, so its noisy text
+matches no longer outvote the vector legs. The rule cannot tell an exact
+name inside a sentence in another language from noise: such a query also
+counts as weak evidence. `bm25_weight_mode: "fixed"` applies
+`bm25_weight` as given, as every version before this mode did; any other
+value is refused. A `bm25_weight` of 0 removes the leg in either mode.
+
+The response reports the weight in `bm25_weight_applied` and the coverage
+in `bm25_term_coverage`; an answer served from the result cache reports
+the values it was fused with. The mode is part of the cache key, and every
+write flushes the result cache, so an answer fused against an older
+vocabulary is not served.
+
+```json
+{
+  "count": 2,
+  "results": [ ... ],
+  "bm25_weight_applied": 0.0,
+  "bm25_term_coverage": 0.18
+}
+```
 
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and

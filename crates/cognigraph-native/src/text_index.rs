@@ -58,6 +58,17 @@ pub(crate) struct TextIndex {
     text_fields: Vec<Field>,
 }
 
+/// The query's terms: lower-cased runs of letters and digits, every
+/// occurrence kept.
+fn query_tokens(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
     let mut schema_builder = Schema::builder();
     let key_field = schema_builder.add_text_field("_key", STRING | STORED);
@@ -190,17 +201,44 @@ impl TextIndex {
         })
     }
 
+    /// The share of the query's term weight known to the index; see
+    /// [`cognigraph_core::TextSearchResult::term_coverage`].
+    ///
+    /// It reads only the term dictionary: one document-frequency lookup per
+    /// query term and field, never the documents.
+    pub(crate) fn term_coverage(&self, query: &str) -> f64 {
+        let searcher = self.reader.searcher();
+        let indexed = searcher.num_docs() as f64;
+        // BM25's inverse document frequency, as the scorer computes it.
+        let idf = |df: f64| (1.0 + (indexed - df + 0.5) / (df + 0.5)).ln();
+        let (mut known, mut total) = (0.0, 0.0);
+        for token in query_tokens(query) {
+            // Most common in any searched field: a known term's lowest weight.
+            let df = self
+                .text_fields
+                .iter()
+                .map(|field| {
+                    searcher
+                        .doc_freq(&Term::from_field_text(*field, &token))
+                        .unwrap_or(0)
+                })
+                .max()
+                .unwrap_or(0);
+            let weight = idf(df as f64);
+            total += weight;
+            if df > 0 {
+                known += weight;
+            }
+        }
+        if total > 0.0 { known / total } else { 0.0 }
+    }
+
     /// BM25 search: OR of every (field, token) term. Returns
     /// (score, key) best-first, equal scores in key order, also where they
     /// fall across the limit: the collector itself breaks ties by key rank,
     /// not by where the documents landed among the segments.
     pub(crate) fn search(&self, query: &str, limit: usize) -> Result<Vec<(f64, String)>> {
-        let tokens: Vec<String> = query
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .collect();
+        let tokens = query_tokens(query);
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
@@ -262,3 +300,7 @@ impl TextIndex {
 #[cfg(test)]
 #[path = "text_index_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "text_coverage_tests.rs"]
+mod coverage_tests;

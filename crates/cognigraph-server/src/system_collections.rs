@@ -546,6 +546,24 @@ impl GraphBackend for GuardedBackend {
         Ok(hits)
     }
 
+    async fn text_search_with_coverage(
+        &self,
+        collection: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<cognigraph_core::TextSearchResult> {
+        deny_system_collection(collection)?;
+        let result = self
+            .inner
+            .text_search_with_coverage(collection, query, fields, limit)
+            .await?;
+        for hit in &result.hits {
+            deny_system_vertices_in_value(&hit.document)?;
+        }
+        Ok(result)
+    }
+
     async fn query(
         &self,
         query: &str,
@@ -1260,3 +1278,7 @@ mod tests {
 #[cfg(test)]
 #[path = "edge_page_forwarding_tests.rs"]
 mod edge_page_forwarding_tests;
+
+#[cfg(test)]
+#[path = "text_coverage_forwarding_tests.rs"]
+mod text_coverage_forwarding_tests;

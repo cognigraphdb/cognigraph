@@ -322,6 +322,86 @@ describe("summary and report", () => {
     expect(searchBody("q", "hybrid").vector_weight).toEqual(CONFIGS.hybrid?.vector_weight);
   });
 
+  test("each hybrid configuration has evidence-weighted variants under every parent_hits mode", () => {
+    for (const base of ["hybrid", "hybrid+sv"]) {
+      expect(CONFIGS[`evidence:${base}`]).toEqual({
+        ...CONFIGS[base],
+        bm25_weight_mode: "evidence",
+      });
+      for (const mode of ["best", "collapsed"]) {
+        expect(CONFIGS[`evidence:${mode}:${base}`]).toEqual({
+          ...CONFIGS[`${mode}:${base}`],
+          bm25_weight_mode: "evidence",
+        });
+      }
+    }
+    expect(
+      Object.keys(CONFIGS).filter(
+        (name) => name.startsWith("evidence:") && !name.includes("hybrid"),
+      ),
+    ).toEqual([]);
+  });
+
+  test("every search names its bm25_weight_mode, so every other configuration keeps its weights as given", () => {
+    for (const name of Object.keys(CONFIGS)) {
+      expect(searchBody("q", name).bm25_weight_mode).toBe(
+        name.startsWith("evidence:") ? "evidence" : "fixed",
+      );
+    }
+    expect(searchBody("q", "evidence:best:hybrid").parent_hits).toBe("best");
+    expect(searchBody("q", "evidence:hybrid").parent_hits).toBe("sum");
+  });
+
+  test("an evidence variant is paired with its fixed-weight configuration and with vector search", () => {
+    const dir = mkdtempSync(join(tmpdir(), "recall-evidence-"));
+    try {
+      const fixed = [1, 3, null, 2];
+      const evidence = [1, 2, 4, null];
+      const vector = [2, 1, 1, 1];
+      const ranks: Record<string, (number | null)[]> = {
+        "best:hybrid": fixed,
+        "evidence:best:hybrid": evidence,
+        "best:vector": vector,
+        hybrid: fixed,
+        vector,
+      };
+      const searches = Object.entries(ranks).flatMap(([config, list]) =>
+        list.map((rank, i) => ({
+          id: `q${i}`,
+          lang: "pt",
+          target: "t",
+          config,
+          rank,
+          top: [],
+          skipped: {},
+        })),
+      );
+      const result = { chunks: 1, side_views: 0, models: ["m"], searches, model: "m" };
+      writeFileSync(join(dir, "results-x.json"), `${dumps(result)}\n`);
+      writeReport(dir, "x");
+      const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+      const rr = (list: (number | null)[]) => list.map((r) => (r ? 1 / r : 0));
+      const round = (v: number) => Math.round(v * 10000) / 10000;
+      const pair = (a: (number | null)[], b: (number | null)[], seed: number) =>
+        pairedDelta(rr(a), rr(b), { seed }).map(round);
+      expect(report.evidence_vs_fixed).toEqual({
+        "x/pt/evidence:best:hybrid": pair(evidence, fixed, 29),
+      });
+      expect(report.evidence_vs_vector).toEqual({
+        "x/pt/evidence:best:hybrid": pair(evidence, vector, 31),
+      });
+      expect(Object.keys(report.parent_hits_vs_sum)).toEqual([
+        "x/pt/best:hybrid",
+        "x/pt/best:vector",
+      ]);
+      expect(readFileSync(join(dir, "report.md"), "utf8")).toContain(
+        "evidence:best:hybrid: MRR@10 by language",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a variant is paired with the same embedder's sum configuration and gets its own table", () => {
     const dir = mkdtempSync(join(tmpdir(), "recall-variants-"));
     try {
