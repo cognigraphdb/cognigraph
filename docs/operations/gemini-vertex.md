@@ -44,9 +44,13 @@ A credentials file is either:
 
 Any other `type`, such as `external_account` (workload identity federation)
 or `impersonated_service_account`, stops the start with the type named. A
-file's `token_uri` must be HTTPS. The token is asked for the
-`cloud-platform` scope; the account needs the Vertex AI User role
-(`roles/aiplatform.user`) on the project.
+file's `token_uri` must be HTTPS (plain HTTP is accepted only to the machine
+itself, for a local test endpoint), and a redirect from it is not followed,
+since the request carries the file's secrets. The token is asked for the
+`cloud-platform` scope, from the metadata server too, whatever access scopes
+the machine was given; the account needs the Vertex AI User role
+(`roles/aiplatform.user`) on the project. The metadata server is always
+reached directly, never through `HTTP_PROXY`.
 
 ## Start and tokens
 
@@ -60,10 +64,14 @@ token` with the project, the location and the kind of credentials, and
 
 The token is kept and replaced five minutes before it expires (halfway
 through its life when it was issued for less than ten minutes). Requests
-that find it due at the same time wait for one shared refresh. A request
-answered 401 replaces the token once and is sent again; a second 401 is
-returned as the provider's error. Access tokens, refresh tokens, client
-secrets and keys are not written to logs, errors or the health output.
+that find it due at the same time wait for one shared refresh. If no new
+token can be had, the current one serves until it actually expires, and the
+token endpoint is not asked again for ten seconds; in that time, requests
+that find no working token fail at once with the last error rather than each
+asking again. A request answered 401 replaces the token once and is sent
+again; a second 401 is returned as the provider's error. Access tokens,
+refresh tokens, client secrets and keys are not written to logs, errors or
+the health output.
 
 ## Requests
 

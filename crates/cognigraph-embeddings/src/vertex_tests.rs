@@ -138,7 +138,7 @@ struct Rig {
 async fn rig(location: &str, answer: impl Fn(&Seen) -> Answer + Send + Sync + 'static) -> Rig {
     let tokens = token_answers("t", 3600, Duration::ZERO);
     let mock = Mock::start(move |seen| {
-        if seen.path == TOKEN_PATH {
+        if seen.path.split('?').next() == Some(TOKEN_PATH) {
             tokens(seen)
         } else {
             answer(seen)

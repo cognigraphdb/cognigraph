@@ -40,6 +40,13 @@ const ASSERTION_LIFETIME_SECS: u64 = 3600;
 /// A token is replaced this long before it expires, or at half its life if
 /// it was issued for less than twice this.
 const REFRESH_MARGIN: Duration = Duration::from_secs(300);
+/// After a failed token request the endpoint is left alone this long: a token
+/// that has not expired keeps serving, and requests that find none fail at
+/// once instead of each repeating the request.
+const FAILURE_PAUSE: Duration = Duration::from_secs(10);
+/// Longest lifetime believed from a token endpoint (Google's tokens last an
+/// hour); a larger `expires_in` is taken as this.
+const MAX_LIFETIME_SECS: u64 = 86_400;
 /// Lifetime assumed when a token endpoint does not say.
 const UNSTATED_LIFETIME_SECS: u64 = 300;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -87,7 +94,36 @@ enum Source {
 
 struct Cached {
     token: AccessToken,
+    /// When it is replaced: shortly before it expires.
     fresh_until: Instant,
+    /// When it stops working.
+    expires_at: Instant,
+}
+
+/// The last token, and the last failed attempt to get one.
+#[derive(Default)]
+struct TokenState {
+    cached: Option<Cached>,
+    /// When the last token request failed, and its error.
+    failure: Option<(Instant, String)>,
+}
+
+impl TokenState {
+    /// The cached token if it still works at `now` and is not `refused`.
+    fn usable(&self, now: Instant, refused: Option<&AccessToken>) -> Option<AccessToken> {
+        self.cached
+            .as_ref()
+            .filter(|cached| now < cached.expires_at && Some(&cached.token) != refused)
+            .map(|cached| cached.token.clone())
+    }
+
+    /// The error of a token request that failed less than [`FAILURE_PAUSE`] ago.
+    fn recent_failure(&self, now: Instant) -> Option<anyhow::Error> {
+        self.failure
+            .as_ref()
+            .filter(|(at, _)| now < *at + FAILURE_PAUSE)
+            .map(|(_, message)| anyhow!("{message}"))
+    }
 }
 
 /// Credentials found by the Application Default Credentials search, and the
@@ -98,7 +134,7 @@ pub struct GoogleCredentials {
     origin: String,
     client: reqwest::Client,
     retry: crate::RetryPolicy,
-    cache: tokio::sync::Mutex<Option<Cached>>,
+    cache: tokio::sync::Mutex<TokenState>,
     clock: Clock,
 }
 
@@ -143,20 +179,36 @@ impl GoogleCredentials {
             (parse(&text, &origin)?, origin)
         } else {
             let host = set(METADATA_HOST_ENV).unwrap_or_else(|| METADATA_HOST.to_owned());
-            let url = format!("http://{}{METADATA_TOKEN_PATH}", host.trim());
-            reqwest::Url::parse(&url)
-                .ok()
-                .filter(|url| url.host_str().is_some() && url.path() == METADATA_TOKEN_PATH)
-                .with_context(|| format!("{METADATA_HOST_ENV} must be a host or host:port"))?;
+            let mut url =
+                reqwest::Url::parse(&format!("http://{}{METADATA_TOKEN_PATH}", host.trim()))
+                    .ok()
+                    .filter(|url| {
+                        url.host_str().is_some()
+                            && url.path() == METADATA_TOKEN_PATH
+                            && url.query().is_none()
+                            && url.fragment().is_none()
+                    })
+                    .with_context(|| format!("{METADATA_HOST_ENV} must be a host or host:port"))?;
+            // Ask for the scope Vertex AI needs rather than the machine's access scopes.
+            url.query_pairs_mut().append_pair("scopes", SCOPE);
+            let url = url.to_string();
             let origin = format!(
                 "the metadata server at {host} (no {CREDENTIALS_ENV} is set and there is no \
                  gcloud Application Default Credentials file)"
             );
             (Source::Metadata { url }, origin)
         };
-        let client = reqwest::Client::builder()
+        // Token requests carry secrets: a redirect is not followed, since it
+        // would send the form elsewhere, and the metadata server, which is
+        // plain HTTP on the machine's own network, is never asked through a proxy.
+        let mut client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(TOKEN_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none());
+        if matches!(source, Source::Metadata { .. }) {
+            client = client.no_proxy();
+        }
+        let client = client
             .build()
             .context("Failed to build the HTTP client for Google credentials")?;
         Ok(Self {
@@ -164,7 +216,7 @@ impl GoogleCredentials {
             origin,
             client,
             retry: crate::RetryPolicy::default(),
-            cache: tokio::sync::Mutex::new(None),
+            cache: tokio::sync::Mutex::new(TokenState::default()),
             clock: Arc::new(Instant::now),
         })
     }
@@ -207,43 +259,79 @@ impl GoogleCredentials {
         }
     }
 
-    /// A token valid for a while yet: the cached one, or a new one.
+    /// A token valid for a while yet: the cached one, or a new one. When a
+    /// new one cannot be had, a cached token that has not expired serves.
     pub async fn token(&self) -> Result<AccessToken> {
-        let mut cache = self.cache.lock().await;
-        if let Some(cached) = cache.as_ref()
-            && (self.clock)() < cached.fresh_until
+        let mut state = self.cache.lock().await;
+        let now = (self.clock)();
+        if let Some(cached) = state.cached.as_ref()
+            && now < cached.fresh_until
         {
             return Ok(cached.token.clone());
         }
-        self.refill(&mut cache).await
+        if let Some(failure) = state.recent_failure(now) {
+            return state.usable(now, None).ok_or(failure);
+        }
+        self.refill(&mut state, None).await
     }
 
     /// A token other than `stale`, which a server refused. Callers refused
     /// with the same token share the one replacement.
     pub(crate) async fn refresh_after(&self, stale: &AccessToken) -> Result<AccessToken> {
-        let mut cache = self.cache.lock().await;
-        if let Some(cached) = cache.as_ref()
+        let mut state = self.cache.lock().await;
+        let now = (self.clock)();
+        if let Some(cached) = state.cached.as_ref()
             && cached.token != *stale
-            && (self.clock)() < cached.fresh_until
+            && now < cached.fresh_until
         {
             return Ok(cached.token.clone());
         }
-        self.refill(&mut cache).await
+        if let Some(failure) = state.recent_failure(now) {
+            return state.usable(now, Some(stale)).ok_or(failure);
+        }
+        self.refill(&mut state, Some(stale)).await
     }
 
-    async fn refill(&self, cache: &mut Option<Cached>) -> Result<AccessToken> {
+    /// Ask for a new token. If that fails, the failure is remembered for
+    /// [`FAILURE_PAUSE`] and a cached token that still works (and is not
+    /// `refused`) serves instead.
+    async fn refill(
+        &self,
+        state: &mut TokenState,
+        refused: Option<&AccessToken>,
+    ) -> Result<AccessToken> {
         let asked = (self.clock)();
-        let (token, lifetime) = self
+        match self
             .fetch()
             .await
-            .with_context(|| format!("no Google access token from {}", self.origin))?;
-        let lifetime = Duration::from_secs(lifetime);
-        let margin = REFRESH_MARGIN.min(lifetime / 2);
-        *cache = Some(Cached {
-            token: token.clone(),
-            fresh_until: asked + (lifetime - margin),
-        });
-        Ok(token)
+            .with_context(|| format!("no Google access token from {}", self.origin))
+        {
+            Ok((token, lifetime)) => {
+                let lifetime = Duration::from_secs(lifetime.min(MAX_LIFETIME_SECS));
+                let margin = REFRESH_MARGIN.min(lifetime / 2);
+                state.cached = Some(Cached {
+                    token: token.clone(),
+                    fresh_until: asked + (lifetime - margin),
+                    expires_at: asked + lifetime,
+                });
+                state.failure = None;
+                Ok(token)
+            }
+            Err(error) => {
+                let now = (self.clock)();
+                state.failure = Some((now, format!("{error:#}")));
+                match state.usable(now, refused) {
+                    Some(token) => {
+                        tracing::warn!(
+                            error = %format!("{error:#}"),
+                            "Google access token not renewed; the current one serves until it expires"
+                        );
+                        Ok(token)
+                    }
+                    None => Err(error),
+                }
+            }
+        }
     }
 
     /// Ask the source for a token; returns it and its lifetime in seconds.

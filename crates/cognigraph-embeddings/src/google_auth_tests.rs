@@ -74,6 +74,7 @@ pub(crate) struct Answer {
     pub status: u16,
     pub body: String,
     pub delay: Duration,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Answer {
@@ -82,7 +83,13 @@ impl Answer {
             status,
             body: body.to_string(),
             delay: Duration::ZERO,
+            headers: Vec::new(),
         }
+    }
+
+    pub fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 
     pub fn delayed(mut self, delay: Duration) -> Self {
@@ -163,8 +170,13 @@ impl Mock {
                     let answer = handler(&request);
                     tokio::time::sleep(answer.delay).await;
                     current.fetch_sub(1, Ordering::SeqCst);
+                    let extra: String = answer
+                        .headers
+                        .iter()
+                        .map(|(name, value)| format!("{name}: {value}\r\n"))
+                        .collect();
                     let head = format!(
-                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
                         answer.status,
                         answer.body.len()
                     );
@@ -528,9 +540,16 @@ async fn the_metadata_server_is_asked_when_there_is_no_file() {
     let requests = mock.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "GET");
+    // The token is asked for the scope Vertex AI needs, not whatever access
+    // scopes the machine was given.
+    let url = reqwest::Url::parse(&format!("http://x{}", requests[0].path)).unwrap();
     assert_eq!(
-        requests[0].path,
+        url.path(),
         "/computeMetadata/v1/instance/service-accounts/default/token"
+    );
+    assert_eq!(
+        url.query_pairs().collect::<Vec<_>>(),
+        [("scopes".into(), SCOPE.into())]
     );
     assert_eq!(requests[0].headers["metadata-flavor"], "Google");
 }
@@ -816,4 +835,146 @@ async fn secrets_stay_out_of_debug_output() {
     pairs.push((CREDENTIALS_ENV, file.display().to_string()));
     let text = format!("{:?}", credentials(&pairs));
     assert!(!text.contains("MIIE"), "{text}");
+}
+
+// ---------------------------------------------------------------- failures
+
+/// A token endpoint that grants `first` once and then answers 503.
+fn grants_once(first: u64) -> impl Fn(&Seen) -> Answer + Send + Sync + 'static {
+    let asked = AtomicUsize::new(0);
+    move |_| {
+        if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            Answer::json(
+                200,
+                json!({"access_token": "t-1", "expires_in": first, "token_type": "Bearer"}),
+            )
+        } else {
+            Answer::json(503, json!({"error": "unavailable"}))
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_refresh_keeps_using_a_token_that_has_not_expired() {
+    let mock = Mock::start(grants_once(3600)).await;
+    let home = TempDir::new();
+    let clock = ManualClock::new();
+    let found = user_credentials(&mock, &home)
+        .await
+        .with_clock(clock.clock());
+    assert_eq!(found.token().await.unwrap().secret(), "t-1");
+
+    // Due for replacement but still valid: the endpoint fails, the token serves.
+    clock.advance(Duration::from_secs(3400));
+    assert_eq!(found.token().await.unwrap().secret(), "t-1");
+    let asked = mock.to("/token").len();
+    assert!(asked > 1);
+
+    // Right after a failure the endpoint is left alone.
+    assert_eq!(found.token().await.unwrap().secret(), "t-1");
+    assert_eq!(mock.to("/token").len(), asked);
+
+    // A while later it is asked again, and the token still serves meanwhile.
+    clock.advance(FAILURE_PAUSE + Duration::from_secs(1));
+    assert_eq!(found.token().await.unwrap().secret(), "t-1");
+    assert!(mock.to("/token").len() > asked);
+
+    // Once the token has really expired, the failure is the answer.
+    clock.advance(Duration::from_secs(300));
+    let error = format!("{:#}", found.token().await.unwrap_err());
+    assert!(error.contains("503"), "{error}");
+}
+
+#[tokio::test]
+async fn requests_waiting_on_a_failed_refresh_do_not_each_repeat_it() {
+    let mock = Mock::start(|_| {
+        Answer::json(503, json!({"error": "unavailable"})).delayed(Duration::from_millis(100))
+    })
+    .await;
+    let home = TempDir::new();
+    let clock = ManualClock::new();
+    let found = Arc::new(
+        user_credentials(&mock, &home)
+            .await
+            .with_clock(clock.clock()),
+    );
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let found = found.clone();
+        tasks.push(tokio::spawn(async move { found.token().await }));
+    }
+    for task in tasks {
+        let error = format!("{:#}", task.await.unwrap().unwrap_err());
+        assert!(error.contains("503"), "{error}");
+    }
+    // One refresh with its retries, not one per waiting request.
+    let attempts = quick().attempts as usize;
+    assert_eq!(mock.to("/token").len(), attempts);
+
+    clock.advance(FAILURE_PAUSE + Duration::from_secs(1));
+    assert!(found.token().await.is_err());
+    assert_eq!(mock.to("/token").len(), 2 * attempts);
+}
+
+#[tokio::test]
+async fn an_endless_token_lifetime_is_capped_rather_than_overflowing() {
+    let mock = Mock::start(|_| {
+        Answer::json(
+            200,
+            json!({"access_token": "forever", "expires_in": u64::MAX, "token_type": "Bearer"}),
+        )
+    })
+    .await;
+    let home = TempDir::new();
+    let clock = ManualClock::new();
+    let found = user_credentials(&mock, &home)
+        .await
+        .with_clock(clock.clock());
+    assert_eq!(found.token().await.unwrap().secret(), "forever");
+    clock.advance(Duration::from_secs(2 * 86_400));
+    assert_eq!(found.token().await.unwrap().secret(), "forever");
+    assert_eq!(mock.to("/token").len(), 2);
+}
+
+#[tokio::test]
+async fn a_token_endpoint_redirect_is_not_followed() {
+    let elsewhere = Mock::start(token_answers("stolen", 3600, Duration::ZERO)).await;
+    let target = format!("{}/collect", elsewhere.base);
+    let mock =
+        Mock::start(move |_| Answer::json(307, json!({})).with_header("Location", &target)).await;
+    let home = TempDir::new();
+    let found = user_credentials(&mock, &home).await;
+    let error = format!("{:#}", found.token().await.unwrap_err());
+    assert!(error.contains("307"), "{error}");
+    // The form, with the client secret and refresh token, went nowhere else.
+    assert!(elsewhere.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_token_is_not_handed_back_when_its_replacement_fails() {
+    let mock = Mock::start(grants_once(3600)).await;
+    let home = TempDir::new();
+    let found = user_credentials(&mock, &home).await;
+    let refused = found.token().await.unwrap();
+    // The token has not expired, but a server refused it: it is no answer.
+    let error = format!("{:#}", found.refresh_after(&refused).await.unwrap_err());
+    assert!(error.contains("503"), "{error}");
+    let error = format!("{:#}", found.refresh_after(&refused).await.unwrap_err());
+    assert!(error.contains("503"), "{error}");
+}
+
+#[test]
+fn a_metadata_host_cannot_add_a_path_query_or_fragment() {
+    let home = TempDir::new();
+    for host in [
+        "metadata.example/computeMetadata/v1/instance/service-accounts/default/token?x=1",
+        "metadata.example/other",
+        "metadata.example#x",
+    ] {
+        let mut pairs = nothing_found(&home);
+        pairs.retain(|(name, _)| *name != "GCE_METADATA_HOST");
+        pairs.push(("GCE_METADATA_HOST", host.to_owned()));
+        let error = refused(&pairs);
+        assert!(error.contains("GCE_METADATA_HOST"), "{host}: {error}");
+    }
 }
