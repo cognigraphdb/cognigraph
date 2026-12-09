@@ -76,11 +76,18 @@ async fn read_cost(backend: &NativeBackend, dimension: usize) -> (usize, usize) 
     (point, text)
 }
 
+/// One copied vector of 4096 components: 32 KiB as `f64`s, more as JSON.
+const COPIED_VECTOR: usize = 4096 * std::mem::size_of::<f64>();
+
 fn assert_flat(what: &str, small: usize, large: usize) {
-    // A copied vector of 4096 components is tens of kilobytes; a few
-    // hundred bytes cover incidental differences between two runs.
+    // The text index writer runs two indexing threads, and which of them
+    // takes which document depends on timing, so each collection's index has
+    // one or two segments. A search allocates about 3.3 KB per segment
+    // whatever the vector length. A quarter of one copied vector covers that
+    // and a few hundred bytes of other noise, and a single copied vector
+    // still fails.
     assert!(
-        large.abs_diff(small) < 512,
+        large.abs_diff(small) < COPIED_VECTOR / 4,
         "{what}: {small} bytes at 8 components, {large} at 4096"
     );
 }
