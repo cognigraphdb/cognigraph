@@ -65,7 +65,7 @@ command, which checks `/health` and `/health/database` on the port in
 bundled CLI or a helper container sharing the process or volume, for example
 `docker run --rm --pid=container:cognigraph busybox cat /proc/1/status`. A local `docker build`
 produces an image for the Docker host's own platform; published releases
-after 2.7.27 are `linux/amd64` and `linux/arm64` indexes.
+from 2.9.24 on are `linux/amd64` and `linux/arm64` indexes.
 
 The Dockerfile pins each base image by digest, so rebuilding a commit uses
 the same base images. Its builder compiles both editions in one layer before

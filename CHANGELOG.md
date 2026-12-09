@@ -8,6 +8,8 @@ fixes are named as such.
 - Console: each notice stays on screen for its full time; a second notice no
   longer cuts the first one short or replaces it, and the same notice raised
   several times at once is shown once.
+- Docs: the README and the running guide name 2.9.24 as the first release
+  published on Docker Hub for both `linux/amd64` and `linux/arm64`.
 
 ## v2.9.26 - 2026-12-09
 
