@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.29 - 2026-12-09
+
+- CI: the Apple Silicon build runs on pull requests and dispatched runs, and
+  no longer again on the push that merging a pull request makes; the
+  required check still fails when that build fails or is cancelled.
+
 ## v2.9.28 - 2026-12-09
 
 - Tests: the read-cost check for text search no longer fails at random
