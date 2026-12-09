@@ -24,8 +24,8 @@ export type Case = {
 
 /** The startup rejections each edition must show, in the order they run. */
 export function cases(edition: Edition, root: string): Case[] {
-  // A refused configuration exits with EX_CONFIG; the provider lanes still
-  // stop with a panic.
+  // A refused configuration exits with EX_CONFIG, the completion, side-view
+  // and judge lanes included; only the CAS lanes may stop otherwise.
   const refused = (name: string, config: Record<string, string>, message: string): Case => ({
     name,
     config,
@@ -144,15 +144,25 @@ export function cases(edition: Edition, root: string): Case[] {
       refused: false,
     });
     list.push(
-      lane(
+      refused(
         "invalid-completion-provider",
         { COGNIGRAPH_COMPLETION_PROVIDER: "invalid" },
-        "Invalid completion configuration",
+        "COGNIGRAPH_COMPLETION_PROVIDER: unknown completion provider `invalid`",
       ),
-      lane(
-        "invalid-judge-key",
+      refused(
+        "sideviews-provider-without-key",
+        { COGNIGRAPH_SIDEVIEWS_PROVIDER: "gemini" },
+        "COGNIGRAPH_SIDEVIEWS_PROVIDER: GEMINI_API_KEY required",
+      ),
+      refused(
+        "judge-without-key",
         { COGNIGRAPH_JUDGE_MODEL: "synthetic-model" },
-        "Invalid judge configuration",
+        "COGNIGRAPH_JUDGE_MODEL: OPENAI_API_KEY required",
+      ),
+      refused(
+        "partner-judge-without-key",
+        { COGNIGRAPH_JUDGE_PARTNER_MODEL: "synthetic-model" },
+        "COGNIGRAPH_JUDGE_PARTNER_MODEL: OPENAI_API_KEY required",
       ),
       lane(
         "missing-cas-root",

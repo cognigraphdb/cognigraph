@@ -2,6 +2,8 @@
 
 **Date:** 2026-09-23
 Amends the July recall evaluation.
+**Updated:** 2026-12-08 with more models, `parent_hits` modes, Qwen3 query
+hints and smaller OpenAI vectors; see [December 2026 additions](#december-2026-additions).
 **Verdict up front:** Gemini `gemini-embedding-2` retrieved best in every
 language and every configuration. OpenAI `text-embedding-3-large` was second
 and `text-embedding-3-small` a distant fourth. Gemini lost little when queries
@@ -35,8 +37,8 @@ reported.
 - **Embedders:** OpenAI `text-embedding-3-small` and `text-embedding-3-large`,
   Gemini `gemini-embedding-2`, and through Ollama `qwen3-embedding:8b`
   (Q4_K_M) and `bge-m3`. All used provider defaults, with no dimension
-  reduction and no task type or query instruction. CogniGraph cannot send
-  those yet.
+  reduction and no task type or query instruction. CogniGraph could not send
+  those in September; the December additions measure both.
 - **Metrics:** MRR@10, recall@1, recall@5 and recall@10 against the single
   target label. Intervals are 95% bootstrap intervals over queries. Model
   differences are paired, on the same queries.
@@ -178,3 +180,159 @@ The server does not meter provider cost.
 - **Private inputs.** The frozen inputs and raw results are sealed in the
   private evidence repository, so this run cannot be replayed from the
   public checkout alone.
+
+## December 2026 additions
+
+**Date:** 2026-12-08. The same frozen inputs: the 200 labels, 500 queries and
+2,000 side views above, nothing regenerated.
+
+### What changed in the setup
+
+- **More embedders:** Alibaba Cloud DashScope `text-embedding-v4` and
+  `text-embedding-v3` through their OpenAI-compatible endpoint; IBM Granite
+  Embedding R2 multilingual 311M and 97M; and Qwen3-Embedding 8B (Q4_K_M)
+  and BGE-M3 (F16) served by a local OpenAI-compatible sidecar (llama.cpp, or
+  Text Embeddings Inference for Granite) through `COGNIGRAPH_EMBEDDING_BASE_URL`.
+- **Qwen3 query hints:** one more Qwen3 run with
+  `COGNIGRAPH_EMBEDDING_INPUT_HINTS` on, which sends the model's query
+  instruction with search queries.
+- **`parent_hits`:** hybrid search can count a label's matching chunks in
+  three ways. `sum` adds one reciprocal-rank term per matching chunk, as
+  every September figure did. `best` keeps only the label's best chunk, and
+  `collapsed` collapses chunks to labels before fusion. `best` has been the
+  default since v2.9.15. Every December run reports all three; the
+  September models were rerun to get them.
+- **Gemini through Vertex AI:** the Gemini rerun used `gemini-embedding-2`
+  on Vertex AI's `global` endpoint, through a loopback OpenAI-compatible
+  bridge, because the `gemini` provider calls the Gemini Developer API only.
+- **Smaller OpenAI vectors:** `text-embedding-3-large` at 1536, 1024, 512 and
+  256 dimensions with `COGNIGRAPH_EMBEDDING_DIMENSIONS` (default 3072). Every
+  stored chunk and side-view vector was read back at the requested size.
+- **Servers:** Enterprise release builds 2.9.8 (Granite), 2.9.20 (the
+  OpenAI sizes) and 2.9.17 (everything else).
+
+The reruns reproduce September under `sum`: across every configuration and
+language, MRR@10 moved by at most 0.018 for Gemini through Vertex and 0.011
+for the OpenAI models. Qwen3 and BGE-M3 on the llama.cpp sidecar matched their
+Ollama runs within 0.007, so the serving runtime does not explain their
+September scores.
+
+### Results
+
+MRR@10, hybrid with side views under `sum` (comparable with the first
+September table):
+
+| Embedder | EN | PT | ES | DE | FR |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-Embedding 8B, query hints on | 0.755 | 0.734 | 0.760 | 0.768 | 0.748 |
+| Qwen3-Embedding 8B, sidecar | 0.729 | 0.688 | 0.711 | 0.733 | 0.716 |
+| DashScope `text-embedding-v4` | 0.707 | 0.652 | 0.620 | 0.642 | 0.631 |
+| Granite R2 311M | 0.599 | 0.536 | 0.565 | 0.497 | 0.596 |
+| DashScope `text-embedding-v3` | 0.547 | 0.501 | 0.499 | 0.468 | 0.536 |
+| BGE-M3, sidecar | 0.543 | 0.517 | 0.480 | 0.418 | 0.471 |
+| Granite R2 97M | 0.552 | 0.422 | 0.430 | 0.390 | 0.479 |
+
+MRR@10, vector only under `best`:
+
+| Embedder | EN | PT | ES | DE | FR |
+|---|---:|---:|---:|---:|---:|
+| Gemini `gemini-embedding-2` | 0.943 | 0.952 | 0.942 | 0.944 | 0.938 |
+| Qwen3-Embedding 8B, query hints on | 0.917 | 0.907 | 0.903 | 0.895 | 0.906 |
+| OpenAI `text-embedding-3-large` | 0.871 | 0.827 | 0.845 | 0.822 | 0.832 |
+| DashScope `text-embedding-v4` | 0.817 | 0.807 | 0.729 | 0.782 | 0.785 |
+| OpenAI `text-embedding-3-small` | 0.817 | 0.737 | 0.764 | 0.690 | 0.744 |
+| BGE-M3 | 0.810 | 0.764 | 0.726 | 0.666 | 0.700 |
+| Granite R2 311M | 0.784 | 0.645 | 0.674 | 0.624 | 0.704 |
+| DashScope `text-embedding-v3` | 0.783 | 0.750 | 0.745 | 0.696 | 0.743 |
+| Qwen3-Embedding 8B, hints off | 0.769 | 0.861 | 0.833 | 0.836 | 0.781 |
+| Granite R2 97M | 0.681 | 0.552 | 0.550 | 0.519 | 0.585 |
+
+MRR@10, hybrid with side views under `best` (the default search):
+
+| Embedder | EN | PT | ES | DE | FR |
+|---|---:|---:|---:|---:|---:|
+| Gemini `gemini-embedding-2` | 0.905 | 0.683 | 0.777 | 0.872 | 0.758 |
+| OpenAI `text-embedding-3-large` | 0.850 | 0.649 | 0.721 | 0.829 | 0.662 |
+| Qwen3-Embedding 8B, query hints on | 0.827 | 0.653 | 0.736 | 0.790 | 0.684 |
+| Qwen3-Embedding 8B, hints off | 0.801 | 0.612 | 0.694 | 0.746 | 0.657 |
+| OpenAI `text-embedding-3-small` | 0.777 | 0.536 | 0.613 | 0.657 | 0.554 |
+| DashScope `text-embedding-v4` | 0.769 | 0.530 | 0.608 | 0.684 | 0.587 |
+| Granite R2 311M | 0.733 | 0.469 | 0.531 | 0.576 | 0.561 |
+| Granite R2 97M | 0.705 | 0.358 | 0.439 | 0.441 | 0.443 |
+| DashScope `text-embedding-v3` | 0.675 | 0.454 | 0.459 | 0.506 | 0.510 |
+| BGE-M3 | 0.644 | 0.432 | 0.440 | 0.451 | 0.472 |
+
+`text-embedding-3-large` by vector size, MRR@10 under `sum`, hybrid with
+side views:
+
+| Dimensions | EN | PT | ES | DE | FR |
+|---:|---:|---:|---:|---:|---:|
+| 3072 (default) | 0.795 | 0.759 | 0.749 | 0.774 | 0.770 |
+| 1536 | 0.789 | 0.747 | 0.756 | 0.761 | 0.767 |
+| 1024 | 0.786 | 0.718 | 0.724 | 0.758 | 0.762 |
+| 512 | 0.741 | 0.699 | 0.682 | 0.720 | 0.714 |
+| 256 | 0.753 | 0.661 | 0.651 | 0.630 | 0.693 |
+
+### Findings
+
+1. **`best` lifts vector search for every model.** Paired on the same
+   English queries, vector-only MRR@10 rose by 0.09 (Gemini) to 0.28
+   (BGE-M3) against `sum`, and every interval excludes zero. One label with
+   many weakly matching chunks no longer outranks the label with the one
+   right chunk.
+2. **Under `best`, hybrid search hurts non-English queries.** With every
+   model, hybrid search ranks Portuguese, Spanish and French queries far
+   below vector search alone: Gemini 0.683 against 0.952 in Portuguese. With
+   both legs counted once per label, BM25 weighs as much as the vectors, and
+   BM25 over English labels has little to match in another language. Under
+   `sum` the vector leg outvoted it. English suffers less, but for most
+   models English hybrid search also stays below vector-only on this corpus
+   (Gemini 0.905 against 0.943).
+3. **Gemini is still best.** Under `best` it has the highest vector-only
+   MRR@10 in every language. Against every model but Qwen3 with query hints,
+   every paired interval excludes zero; against that one, only in Portuguese,
+   Spanish and German.
+4. **Query hints make Qwen3 the strongest self-hosted model.** With hints,
+   Qwen3's English vector-only MRR@10 rose by 0.20 under `sum` (interval
+   0.14 to 0.26), confirming the September suspicion. Under `best` it reaches
+   0.895 to 0.917 in every language. In hybrid search with side views under
+   `best` it is level with OpenAI `text-embedding-3-large`: no paired
+   interval excludes zero.
+5. **DashScope `text-embedding-v4` sits between OpenAI small and large.**
+   It is 0.08 to 0.14 below `text-embedding-3-large` in hybrid search with
+   side views under `best`. `text-embedding-v3` is weaker than v4 in
+   hybrid search in every language.
+6. **Granite R2 and BGE-M3 trail.** Under `best` they do reasonably in English
+   vector search (0.78 to 0.81 for Granite 311M and BGE-M3), but lose much more
+   than the stronger models on non-English queries. Granite 97M is weakest.
+7. **`text-embedding-3-large` keeps its recall at 1536 dimensions.** Against
+   the default 3072 on the same queries, 1536 is within the paired interval
+   in every language. 1024 is lower only in Portuguese (by 0.04). 512 costs
+   0.05 to 0.07 everywhere, and 256 up to 0.14 (German).
+
+### Consequences
+
+- **Cross-lingual deployments:** query the vector routes, or pass
+  `parent_hits: sum` to hybrid search, until hybrid fusion weighs BM25 by
+  how much it actually matched. The default hybrid search is not suited to
+  queries in another language than the documents.
+- **Self-hosted:** use Qwen3-Embedding 8B with
+  `COGNIGRAPH_EMBEDDING_INPUT_HINTS` on. It is the only self-hosted model
+  here that comes close to the hosted ones.
+- **OpenAI:** `COGNIGRAPH_EMBEDDING_DIMENSIONS=1536` halves vector memory for
+  `text-embedding-3-large` without a measurable recall loss here.
+- **Gemini on Vertex AI:** CogniGraph cannot call Vertex AI or use Google
+  Application Default Credentials yet; the run here needed a bridge.
+
+### Runtime and limitations
+
+- **Runtime:** DashScope v4 10 minutes and v3 9; OpenAI large 6 and small 5;
+  Gemini through Vertex 8; each OpenAI size about 6. The local models are
+  not comparable: Qwen3 took 88 to 99 minutes on a GPU it shared with other
+  work, BGE-M3 25 minutes, and Granite 311M 49 and 97M 17 minutes on CPU
+  emulation.
+- **Same limits as September:** one corpus, one query author and translator,
+  a single relevant label per query, one side-view generation.
+- **Mixed servers:** the runs used three server patch versions; the `sum`
+  reruns reproduced September within 0.018.
+- **One quantization:** Qwen3 ran as Q4_K_M only.

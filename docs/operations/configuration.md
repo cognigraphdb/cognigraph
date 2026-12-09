@@ -17,6 +17,9 @@ default is the unprotected side (authentication off, no expiry, no limit).
 Every refused setting is printed to stderr on its own line, beginning with
 the variable's name, and the process exits with status 78 before any store is
 opened or any file written.
+This includes the Enterprise completion, side-view and judge settings: a
+provider without its key, or an unknown provider name, stops the start the
+same way.
 
 | Kind of setting | Accepted | Refused |
 |---|---|---|
