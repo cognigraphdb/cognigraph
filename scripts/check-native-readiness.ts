@@ -115,6 +115,30 @@ export function cases(edition: Edition, root: string): Case[] {
       { COGNIGRAPH_JWT_TTL_SECS: "600" },
       "COGNIGRAPH_JWT_TTL_SECS has no effect",
     ),
+    // Gemini: a key or Vertex AI, never both, and credentials that can be read.
+    refused(
+      "gemini-embeddings-without-credentials",
+      { COGNIGRAPH_EMBEDDING_PROVIDER: "gemini" },
+      "GEMINI_API_KEY is required by COGNIGRAPH_EMBEDDING_PROVIDER=gemini",
+    ),
+    refused(
+      "gemini-key-with-vertex",
+      { GEMINI_API_KEY: "synthetic", COGNIGRAPH_GEMINI_VERTEX_PROJECT: "synthetic-project" },
+      "GEMINI_API_KEY cannot be used with COGNIGRAPH_GEMINI_VERTEX_PROJECT",
+    ),
+    refused(
+      "vertex-location-without-project",
+      { COGNIGRAPH_GEMINI_VERTEX_LOCATION: "us-central1" },
+      "COGNIGRAPH_GEMINI_VERTEX_LOCATION has no effect without COGNIGRAPH_GEMINI_VERTEX_PROJECT",
+    ),
+    refused(
+      "vertex-unreadable-credentials",
+      {
+        COGNIGRAPH_GEMINI_VERTEX_PROJECT: "synthetic-project",
+        GOOGLE_APPLICATION_CREDENTIALS: join(root, "missing-credentials.json"),
+      },
+      "COGNIGRAPH_GEMINI_VERTEX_PROJECT: GOOGLE_APPLICATION_CREDENTIALS names",
+    ),
   ];
   const tenants = join(root, "tenants");
   if (edition === "community") {

@@ -7,6 +7,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 mod basic;
+mod bm25_evidence;
 mod graph_augmented;
 mod graph_seeds;
 #[cfg(feature = "enterprise")]

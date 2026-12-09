@@ -48,6 +48,7 @@ async fn every_result_parameter_partitions_exact_and_similarity_lookups() {
         ("limit", json!(3)),
         ("rrf_k", json!(30.0)),
         ("bm25_weight", json!(0.2)),
+        ("bm25_weight_mode", json!("fixed")),
         ("vector_weight", json!(0.8)),
         ("include_side_views", json!(true)),
         ("side_views_collection", json!("other;svw=0.5")),

@@ -384,6 +384,18 @@ impl GraphBackend for RoutedBackend {
             .await
     }
 
+    async fn text_search_with_coverage(
+        &self,
+        collection: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<cognigraph_core::TextSearchResult> {
+        self.store()?
+            .text_search_with_coverage(collection, query, fields, limit)
+            .await
+    }
+
     async fn query(
         &self,
         query: &str,
@@ -645,6 +657,20 @@ impl GraphBackend for TenantScoped {
         scoped!(
             self,
             self.inner.text_search(collection, query, fields, limit)
+        )
+    }
+
+    async fn text_search_with_coverage(
+        &self,
+        collection: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<cognigraph_core::TextSearchResult> {
+        scoped!(
+            self,
+            self.inner
+                .text_search_with_coverage(collection, query, fields, limit)
         )
     }
 

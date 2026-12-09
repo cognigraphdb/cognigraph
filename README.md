@@ -43,11 +43,11 @@ Open the included [console](http://127.0.0.1:3000), or try the HTTP example belo
 The `cognigraph-data` volume keeps your database across container restarts.
 Use `docker stop cognigraph` and `docker start cognigraph` to stop and resume it.
 
-Releases published after 2.7.27 are multi-architecture images for
+Releases published from 2.9.24 on are multi-architecture images for
 `linux/amd64` and `linux/arm64`, so Docker on Apple Silicon and other ARM
-hosts runs a native image. Earlier tags are `linux/amd64` only and need
-`--platform linux/amd64` on ARM hosts. Both editions are also built from
-source and smoke-tested on arm64 macOS in CI. `latest` follows the current
+hosts runs a native image. The earlier published tags, 2.7.11 and 2.7.14,
+are `linux/amd64` only and need `--platform linux/amd64` on ARM hosts. Both
+editions are also built from source and smoke-tested on arm64 macOS in CI. `latest` follows the current
 stable release; use a numbered tag or digest
 when you need a fixed version.
 

@@ -77,6 +77,14 @@ names, codes. The two result lists fuse by reciprocal rank (tunable
 including one that carries its own embedding, fuses into one row. An error
 in either leg fails the request; an empty collection is not an error.
 
+BM25 only helps when the query's words occur in the collection. By default
+the BM25 leg counts by that evidence: when most of the query's term weight
+is unknown to the collection (a query in another language than the
+documents, say) the leg weighs less, down to nothing, and the response's
+`bm25_weight_applied` and `bm25_term_coverage` say so. Send
+`"bm25_weight_mode": "fixed"` to apply `bm25_weight` as given; the
+[HTTP reference](../reference/http-api.md) has the rule.
+
 ## Graph-augmented
 
 ```sh

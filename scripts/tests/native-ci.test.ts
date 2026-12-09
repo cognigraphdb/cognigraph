@@ -45,7 +45,7 @@ describe("validateReport", () => {
       writeFileSync(path, JSON.stringify(report()));
       expect(validateReport(path, "community")).toEqual({
         checks: MODES.length,
-        startup_rejections: 19,
+        startup_rejections: 23,
         binary_sha256: "synthetic",
       });
     } finally {
@@ -54,7 +54,7 @@ describe("validateReport", () => {
   });
 
   test("expects the readiness script's case counts per edition", () => {
-    expect(STARTUP_REJECTIONS).toEqual({ community: 19, enterprise: 23 });
+    expect(STARTUP_REJECTIONS).toEqual({ community: 23, enterprise: 27 });
   });
 });
 

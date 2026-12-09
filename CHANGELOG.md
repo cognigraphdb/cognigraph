@@ -3,6 +3,46 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.29 - 2026-12-09
+
+- CI: the Apple Silicon build runs on pull requests and dispatched runs, and
+  no longer again on the push that merging a pull request makes; the
+  required check still fails when that build fails or is cancelled.
+
+## v2.9.28 - 2026-12-09
+
+- Tests: the read-cost check for text search no longer fails at random
+  when the text index happens to be built as one segment instead of two; it
+  still fails if a search copies a stored vector.
+
+## v2.9.27 - 2026-12-09
+
+- Console: each notice stays on screen for its full time; a second notice no
+  longer cuts the first one short or replaces it, and the same notice raised
+  several times at once is shown once.
+- Docs: the README and the running guide name 2.9.24 as the first release
+  published on Docker Hub for both `linux/amd64` and `linux/arm64`.
+
+## v2.9.26 - 2026-12-09
+
+- Hybrid search: the BM25 leg is now weighted by how much of the query the
+  collection's vocabulary knows (`bm25_weight_mode: "evidence"`, the new
+  default). A query whose words the documents mostly do not use, such as one
+  in another language, no longer lets noisy text matches outrank the vector
+  results; below half coverage the leg is left out. Responses report
+  `bm25_weight_applied` and `bm25_term_coverage`. Send
+  `"bm25_weight_mode": "fixed"` for the previous behaviour.
+
+## v2.9.25 - 2026-12-09
+
+- Gemini embeddings and the Gemini completion and side-view lanes can run on
+  Vertex AI with Google Application Default Credentials instead of an API
+  key: set `COGNIGRAPH_GEMINI_VERTEX_PROJECT` (and optionally
+  `COGNIGRAPH_GEMINI_VERTEX_LOCATION`). Credentials come from
+  `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud ADC file or the metadata
+  server; credentials that cannot give a token stop the start with exit
+  status 78. See `docs/operations/gemini-vertex.md`.
+
 ## v2.9.24 - 2026-12-09
 
 - Docker images: publication accepts the build attestation that Docker 29

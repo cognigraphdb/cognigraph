@@ -17,7 +17,7 @@ import { serverBuild, serverExecutable } from "./lib/cargo";
 const root = resolve(import.meta.dir, "..");
 export const MODES = ["memory", "resident-embedded", "resident-sidecar", "paged-sidecar"];
 // Keep in step with cases() in check-native-readiness.ts; a test ties the two.
-export const STARTUP_REJECTIONS: Record<string, number> = { community: 19, enterprise: 23 };
+export const STARTUP_REJECTIONS: Record<string, number> = { community: 23, enterprise: 27 };
 
 type Report = {
   edition?: string;

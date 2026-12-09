@@ -338,7 +338,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "cognigraph-artifacts"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "cognigraph-core",
  "cognigraph-governance",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-auth"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "argon2",
  "async-trait",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cache"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cli"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "cognigraph-artifacts",
  "cognigraph-core",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-construct"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-core"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "async-trait",
  "serde",
@@ -440,13 +440,16 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-embeddings"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64",
  "dotenvy",
+ "futures-util",
  "httpdate",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tokio",
@@ -455,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-governance"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -469,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-lua"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "cognigraph-core",
  "cognigraph-native",
@@ -483,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-native"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -503,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-query"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -521,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-server"
-version = "2.9.24"
+version = "2.9.29"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2396,7 +2399,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.4",
  "lru-slab",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -2456,9 +2459,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.4",
@@ -3233,7 +3236,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
