@@ -11,6 +11,7 @@ fixes are named as such.
   `cognigraph/cognigraph` and `cognigraph/cognigraph-enterprise` 2.9.21
   tags on Docker Hub are incomplete, `latest` was not moved, and 2.9.24 is
   the release to pull.
+- Dependencies: `serde` 1.0.230.
 
 ## v2.9.23 - 2026-12-08
 
