@@ -444,9 +444,12 @@ version = "2.9.24"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64",
  "dotenvy",
+ "futures-util",
  "httpdate",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tokio",

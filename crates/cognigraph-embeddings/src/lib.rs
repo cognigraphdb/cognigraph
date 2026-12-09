@@ -5,6 +5,7 @@
 
 pub mod completion;
 pub mod gemini;
+pub mod google_auth;
 mod http;
 mod input_hints;
 pub mod ollama;
@@ -12,6 +13,7 @@ pub mod openai;
 mod provider_error;
 pub mod retry;
 mod vectors;
+pub mod vertex;
 
 pub use http::DEFAULT_REQUEST_TIMEOUT;
 pub use provider_error::{

@@ -69,3 +69,58 @@ async fn gemini_embeds_sotu() {
     .unwrap();
     exercise(&provider).await;
 }
+
+/// Vertex AI with Application Default Credentials: the project (and the
+/// location, `global` when unset) come from the process environment, the
+/// credentials from the usual search. No `.env` file is read.
+fn live_vertex() -> cognigraph_embeddings::vertex::Vertex {
+    use cognigraph_embeddings::vertex::{LOCATION, PROJECT, Vertex, VertexSettings};
+    let settings = VertexSettings::read(|name| match name {
+        PROJECT | LOCATION => std::env::var(name).ok(),
+        _ => None,
+    })
+    .unwrap_or_else(|problems| panic!("{problems:?}"))
+    .unwrap_or_else(|| panic!("{PROJECT} is required for opted-in Vertex qualification"));
+    let credentials = cognigraph_embeddings::google_auth::GoogleCredentials::from_env()
+        .unwrap_or_else(|error| panic!("{error:#}"));
+    Vertex::new(settings, std::sync::Arc::new(credentials))
+}
+
+#[tokio::test]
+#[ignore = "external Vertex AI qualification; run explicitly with --ignored"]
+async fn vertex_embeds_sotu_and_completes() {
+    use cognigraph_embeddings::completion::CompletionProvider;
+    let vertex = live_vertex();
+    let provider =
+        cognigraph_embeddings::gemini::GeminiProvider::vertex(vertex.clone(), None, None).unwrap();
+    let started = std::time::Instant::now();
+    vertex.credentials().token().await.unwrap();
+    eprintln!("token: {:?}", started.elapsed());
+    let started = std::time::Instant::now();
+    exercise(&provider).await;
+    eprintln!("4 embeddings: {:?}", started.elapsed());
+
+    let completion =
+        cognigraph_embeddings::completion::GeminiCompletion::vertex(vertex, None).unwrap();
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": { "capital": { "type": "string" } },
+        "required": ["capital"]
+    });
+    let started = std::time::Instant::now();
+    let answer = completion
+        .complete_json(
+            "Answer with JSON only.",
+            "What is the capital of Portugal?",
+            &schema,
+        )
+        .await
+        .unwrap();
+    eprintln!("completion: {:?}", started.elapsed());
+    assert!(
+        answer["capital"]
+            .as_str()
+            .is_some_and(|capital| capital.contains("Lisbon")),
+        "{answer}"
+    );
+}

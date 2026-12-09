@@ -51,6 +51,8 @@ cognigraph/
 │   │       ├── openai.rs
 │   │       ├── ollama.rs
 │   │       ├── gemini.rs
+│   │       ├── vertex.rs         # Gemini on Vertex AI: settings, endpoints, authorised sends
+│   │       ├── google_auth.rs    # Application Default Credentials and cached access tokens
 │   │       ├── http.rs           # Provider HTTP client and send-failure reporting
 │   │       ├── input_hints.rs    # Query and document markers for asymmetric embedding models
 │   │       ├── retry.rs          # Bounded retry for provider calls

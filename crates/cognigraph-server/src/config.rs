@@ -63,6 +63,9 @@ pub struct Config {
     /// refused for a while; 0 switches the throttle off.
     pub login_failure_limit: usize,
     pub gemini_api_key: Option<String>,
+    /// Gemini on Vertex AI (`COGNIGRAPH_GEMINI_VERTEX_PROJECT` and
+    /// `_LOCATION`), authenticated with Application Default Credentials.
+    pub gemini_vertex: Option<cognigraph_embeddings::vertex::VertexSettings>,
     /// The semantic query cache (`COGNIGRAPH_QUERY_CACHE_*`), checked
     /// whether or not it is enabled.
     pub query_cache: CacheConfig,
@@ -269,6 +272,7 @@ impl Config {
                 0,
             ),
             gemini_api_key: s.text("GEMINI_API_KEY"),
+            gemini_vertex: None,
             query_cache: CacheConfig::from_settings(&mut s),
             native_path: s.text("COGNIGRAPH_NATIVE_PATH"),
             data_dir: s.text("COGNIGRAPH_DATA_DIR"),
@@ -381,6 +385,7 @@ impl Config {
             Ok(endpoint) => config.openai_embedding = endpoint,
             Err(error) => s.reject(&error.name, error.problem),
         }
+        gemini_vertex(&mut s, &mut config);
         // Ollama's embedding API takes no output size; the other providers
         // send it, and an unconfigured provider checks it like its other settings.
         if config.embedding_dimensions.is_some()
@@ -628,6 +633,45 @@ pub(crate) fn refuse(problems: &str) -> ! {
     std::process::exit(EXIT_CONFIGURATION)
 }
 
+/// Vertex AI mode for Gemini, refused with an API key or a base URL, and the
+/// credentials the `gemini` embedding provider needs either way.
+fn gemini_vertex(s: &mut Settings<'_>, config: &mut Config) {
+    use cognigraph_embeddings::vertex::{LOCATION, PROJECT, VertexSettings};
+    let values: Vec<(&str, Option<String>)> = vec![
+        (PROJECT, s.text(PROJECT)),
+        (LOCATION, s.text(LOCATION)),
+        ("GEMINI_BASE_URL", s.text("GEMINI_BASE_URL")),
+        ("GEMINI_API_KEY", config.gemini_api_key.clone()),
+    ];
+    let lookup = |name: &str| {
+        values
+            .iter()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value.clone())
+    };
+    match VertexSettings::read(lookup) {
+        Ok(settings) => config.gemini_vertex = settings,
+        Err(problems) => {
+            for problem in problems {
+                s.reject(problem.name, problem.problem);
+            }
+            return;
+        }
+    }
+    if config.embedding_provider == EmbeddingProvider::Gemini
+        && config.gemini_api_key.is_none()
+        && config.gemini_vertex.is_none()
+    {
+        s.reject(
+            "GEMINI_API_KEY",
+            format!(
+                "is required by COGNIGRAPH_EMBEDDING_PROVIDER=gemini, unless {PROJECT} \
+                 selects Vertex AI with Application Default Credentials"
+            ),
+        );
+    }
+}
+
 /// `COGNIGRAPH_EMBEDDING_TIMEOUT_SECS`, from 1 second to 1 hour.
 fn embedding_timeout_secs(s: &mut Settings<'_>) -> u64 {
     const NAME: &str = "COGNIGRAPH_EMBEDDING_TIMEOUT_SECS";
@@ -693,6 +737,10 @@ mod login_failure_limit_tests;
 #[cfg(test)]
 #[path = "config_token_ttl_tests.rs"]
 mod token_ttl_tests;
+
+#[cfg(test)]
+#[path = "config_vertex_tests.rs"]
+mod config_vertex_tests;
 
 #[cfg(test)]
 #[path = "config_secrets_tests.rs"]

@@ -79,7 +79,8 @@ export COGNIGRAPH_TOKEN=$TOKEN     # the CLI reads both
 `/metrics` stay at the root.
 
 Semantic search and the embedding pipeline need an embedding provider
-(`COGNIGRAPH_EMBEDDING_PROVIDER=openai|ollama|gemini` plus the provider's key),
+(`COGNIGRAPH_EMBEDDING_PROVIDER=openai|ollama|gemini` plus the provider's key,
+or [Gemini on Vertex AI](../operations/gemini-vertex.md) with Google credentials),
 and **proposing, judging, and answer evaluation need a completion provider**.
 Documents, CGQL, grounding, and neuron *storage* run fully offline.
 
