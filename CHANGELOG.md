@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.30 - 2026-12-09
+
+- Docs: the embedding recall benchmark page adds results for the BM25
+  evidence weight that hybrid search uses by default since 2.9.26 (it now
+  matches vector-only search for queries in another language) and for
+  Gemini query hints (no measurable effect), and no longer says Gemini
+  cannot run on Vertex AI.
+- Dependencies: `react-router` 8.5.4 in the console.
+
 ## v2.9.29 - 2026-12-09
 
 - CI: the Apple Silicon build runs on pull requests and dispatched runs, and
