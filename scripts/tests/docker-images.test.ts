@@ -611,6 +611,72 @@ describe("manifests", () => {
     );
     expect(() => images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toThrow("digest");
   });
+
+  // Docker's containerd image store attaches a build attestation to each image; the
+  // registry index then lists it as unknown/unknown next to the image it describes.
+  const image = (architecture: string, digest: string) => ({
+    digest,
+    platform: { os: "linux", architecture },
+  });
+  const attestation = (digest: string, describes?: string) => ({
+    digest,
+    platform: { os: "unknown", architecture: "unknown" },
+    annotations: {
+      "vnd.docker.reference.type": "attestation-manifest",
+      ...(describes ? { "vnd.docker.reference.digest": describes } : {}),
+    },
+  });
+  const readBack = (manifests: unknown[]) =>
+    spy(docker, "output").mockImplementation(
+      sequence("", JSON.stringify({ digest: DIGEST, manifests })) as () => string,
+    );
+
+  test("attestations of the index's own images are accepted", () => {
+    readBack([
+      image("amd64", sha("a")),
+      attestation(sha("c"), sha("a")),
+      image("arm64", sha("b")),
+      attestation(sha("d"), sha("b")),
+    ]);
+    expect(images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toBe(DIGEST);
+  });
+
+  test("an attestation of an image outside the index is refused", () => {
+    readBack([image("amd64", sha("a")), image("arm64", sha("b")), attestation(sha("d"), sha("e"))]);
+    expect(() => images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toThrow(sha("e"));
+  });
+
+  test("an attestation naming no image is refused", () => {
+    readBack([image("amd64", sha("a")), image("arm64", sha("b")), attestation(sha("d"))]);
+    expect(() => images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toThrow(
+      "attestation",
+    );
+  });
+
+  test("an unknown platform that is not an attestation is refused", () => {
+    readBack([
+      image("amd64", sha("a")),
+      image("arm64", sha("b")),
+      { digest: sha("d"), platform: { os: "unknown", architecture: "unknown" } },
+    ]);
+    expect(() => images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toThrow(
+      "unknown/unknown",
+    );
+  });
+
+  test("a platform listed twice is refused", () => {
+    readBack([image("amd64", sha("a")), image("arm64", sha("b")), image("arm64", sha("c"))]);
+    expect(() => images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toThrow(
+      "linux/arm64",
+    );
+  });
+
+  test("attestations alone do not stand in for a missing platform", () => {
+    readBack([image("amd64", sha("a")), attestation(sha("c"), sha("a"))]);
+    expect(() => images.createManifest("cognigraph/cognigraph", VERSION, ["x"])).toThrow(
+      "linux/arm64",
+    );
+  });
 });
 
 describe("publication", () => {
