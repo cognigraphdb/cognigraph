@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::scoring::score_descending;
 use cognigraph_core::{
-    CogniGraphError, Direction, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    CogniGraphError, Direction, Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use rayon::prelude::*;
 use serde_json::Value;
@@ -209,7 +210,7 @@ impl NativeBackend {
         query: &str,
         fields: &[String],
         limit: usize,
-    ) -> Result<Vec<SearchHit>> {
+    ) -> Result<TextSearchResult> {
         crate::text_index::validate_text_search_fields(fields)?;
         let cache_key = crate::text_index::index_identity(
             self.store.as_ref().map(|store| store.database_id()),
@@ -238,7 +239,7 @@ impl NativeBackend {
             let version = {
                 let state = self.read_state()?;
                 if collection(&state, collection_name)?.is_empty() {
-                    return Ok(Vec::new());
+                    return Ok(no_vocabulary());
                 }
                 self.text_version(&state, collection_name)?
             };
@@ -274,7 +275,7 @@ impl NativeBackend {
             let state = self.read_state()?;
             let docs = collection(&state, collection_name)?;
             if docs.is_empty() {
-                return Ok(Vec::new());
+                return Ok(no_vocabulary());
             }
             let version = self.text_version(&state, collection_name)?;
             let index = match self.cached_text_index(&cache_key, &version)? {
@@ -348,8 +349,8 @@ fn text_hits(
     docs: &std::collections::BTreeMap<String, Value>,
     query: &str,
     limit: usize,
-) -> Result<Vec<SearchHit>> {
-    Ok(index
+) -> Result<TextSearchResult> {
+    let hits = index
         .search(query, limit)?
         .into_iter()
         .filter_map(|(score, key)| {
@@ -360,7 +361,20 @@ fn text_hits(
             })
         })
         .take(limit)
-        .collect())
+        .collect();
+    Ok(TextSearchResult {
+        hits,
+        term_coverage: Some(index.term_coverage(query)),
+    })
+}
+
+/// The answer for a collection with no documents: no hits, and no word of
+/// the query is known.
+fn no_vocabulary() -> TextSearchResult {
+    TextSearchResult {
+        hits: Vec::new(),
+        term_coverage: Some(0.0),
+    }
 }
 
 /// Resident documents for the shared traversal walk.

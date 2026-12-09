@@ -109,7 +109,8 @@ fn text_a(backend: &NativeBackend) -> Vec<String> {
     keys(
         backend
             .text_search_impl("a", "alpha", &["text".to_string()], 1000)
-            .unwrap(),
+            .unwrap()
+            .hits,
     )
 }
 

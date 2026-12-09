@@ -336,6 +336,22 @@ pub trait GraphBackend: Send + Sync {
         )))
     }
 
+    /// [`Self::text_search`] with the evidence the search found for the
+    /// query, read from the same index as the hits. Backends that do not
+    /// measure it return the hits with no coverage.
+    async fn text_search_with_coverage(
+        &self,
+        collection: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<crate::types::TextSearchResult> {
+        Ok(crate::types::TextSearchResult {
+            hits: self.text_search(collection, query, fields, limit).await?,
+            term_coverage: None,
+        })
+    }
+
     // --- Raw query ---
 
     /// Execute a query in the declared language with bind variables.
