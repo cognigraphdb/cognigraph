@@ -50,8 +50,8 @@ The promotion transition lock stays held through that one atomic graph batch,
 so its selection cannot race its writes. It is not a corpus-wide generation
 transaction: a larger corpus needs multiple requests, and another promotion
 may occur between them. Inspect and retain each response's head, candidate,
-revision, and review ids; if a single materialized generation is required, wait
-use the M26 generation build and signed deployment flow below rather than
+revision, and review ids; if a single materialized generation is required,
+use the [M26 generation build and signed deployment flow](deployment.md#m26-verified-semantic-repair-generation-and-deployment) rather than
 treating multiple governed-ingest calls as atomic deployment.
 
 The CLI mirrors the signed-control flow:

@@ -140,7 +140,8 @@ For M21, use context schema version 4, retain the exact M19 and M20 bindings,
 add the server's one supported consumption-plan schema version 1 from
 [`docs/examples/m21-consumption-plan.json`](../../examples/m21-consumption-plan.json),
 and set `reproducibility.backend` to `artifact-snapshot`. The five manifests
-must use the formats and singleton entrypoints listed above, and every blob must
+must use the M21 formats and singleton entrypoints listed in
+[Governance](../governance.md#signed-evaluation-semantic-repair-authority-and-deployment-m18-m26), and every blob must
 already exist in the tenant-incarnation CAS scope. Do not submit a receipt: the
 server creates `artifact_consumption` only after a successful verified
 evaluation.
@@ -150,7 +151,7 @@ For M22, use a fresh context-v5 target, plan schema version 2 from
 or [`docs/examples/m22-negation-forms-derivation-plan.json`](../../examples/m22-negation-forms-derivation-plan.json)
 or [`docs/examples/m22-word-bounded-derivation-plan.json`](../../examples/m22-word-bounded-derivation-plan.json)),
 the singleton prepared `corpus.json`, and the exact two-entry candidate/graph
-package described above. The public authoring boundary and strict wire-shape
+package described in [Prepared corpus](prepared-corpus.md#m22-prepared-corpus-derivation). The public authoring boundary and strict wire-shape
 examples live in [`fixtures/m22/`](../../../fixtures/m22). They are explanatory
 templates, not signed authority or a complete attestable package.
 For M23, use another fresh context-v6 target and plan schema version 3 from
@@ -162,7 +163,8 @@ or its negation-forms counterpart,
 or its word-bounded counterpart,
 [`docs/examples/m23-word-bounded-preparation-plan.json`](../../examples/m23-word-bounded-preparation-plan.json)).
 Replace the M22 singleton corpus artifact with the exact canonical two-entry
-`corpus.json`/`documents.json` package described above; retain the M22 graph
+`corpus.json`/`documents.json` package described in
+[Raw documents](raw-documents.md#m23-raw-document-preparation); retain the M22 graph
 package and the M21 oracle/scorer/verifier contracts. Stage all exact bytes in
 the tenant-incarnation CAS before submission. Do not submit a preparation
 receipt or claim that an M22 job has M23 preparation authority.
@@ -195,7 +197,7 @@ Candidate and baseline must share the target,
 EvalSpec/case union, evaluator/scorer semantics, policy, corpus/oracle revision,
 graph lineage, and reproducibility environment; only differences explicitly
 listed in the closed policy allowlist may vary. All four source jobs must carry
-the exact oracle-stage contract above. The server records independent
+the exact oracle-stage contract in [Governance](../governance.md#signed-evaluation-semantic-repair-authority-and-deployment-m18-m26). The server records independent
 denominator, recall, restraint, baseline-regression, replay, comparability, and
 oracle-separation gates. A genuine gate failure is retained as immutable
 evidence and produces a `blocked` decision if promotion is attempted;

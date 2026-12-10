@@ -118,9 +118,10 @@ another query. Dropping or timing out a request signals the Lua worker and
 cancels pending backend futures. Cleanup waits for worker completion and
 invalidates the caller's result cache even after partial writes. Synchronous
 backend work must yield or return before cancellation can take effect; it is
-not forcibly killed, and already committed writes remain committed. Budget
-errors retain the existing HTTP 500 error mapping; the outer request timeout
-returns 408.
+not forcibly killed, and already committed writes remain committed. A script
+stopped by the instruction limit, the time budget or the memory ceiling
+answers 422 with `code: "lua_limit_exceeded"`
+([Lua script errors](../reference/http-api.md#lua-script-errors)); the outer request timeout returns 408.
 
 Governed construction ingestion requires atomic batches. Native provides the
 all-or-nothing replacement used by construction and M26 materialization.
