@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.32 - 2026-12-10
+
+- Docs: the DataOps guides and code comments no longer quote measurements
+  that have no published benchmark page, and no public file points at
+  internal records.
+- Tooling: the public-distribution check also refuses Google Cloud project
+  ids and paths into internal records, and a new check applies the same rules
+  to the website and organisation-profile repositories.
+
 ## v2.9.31 - 2026-12-10
 
 - Dependencies: `hyper-util` 0.1.22, with `system-configuration` 0.8 and the
