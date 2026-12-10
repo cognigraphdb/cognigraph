@@ -158,3 +158,80 @@ describe("page-local filters and retrieved-result pagination", () => {
     expect(empty.hasNext).toBe(false);
   });
 });
+
+describe("exact key before the text search", () => {
+  const wide = { _key: "wide", _id: "qa/wide", title: "Wide numbers" };
+  const other = { _key: "other", _id: "qa/other", title: "Mentions wide" };
+  // A text search that answers only when the test lets it, as a first search
+  // does while the server builds the collection's text index.
+  const stub = (keyStatus: 200 | 404) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let keyServed: () => void = () => {};
+    const keyDone = new Promise<void>((resolve) => {
+      keyServed = resolve;
+    });
+    globalThis.fetch = (async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/api/search/text") {
+        await gate;
+        return Response.json({ results: [{ document: other }, { document: wide }] });
+      }
+      queueMicrotask(keyServed);
+      return keyStatus === 200
+        ? Response.json(wide)
+        : Response.json({ error: "Document not found" }, { status: 404 });
+    }) as typeof fetch;
+    return { release, keyDone };
+  };
+
+  test("the exact-key document is reported while the text search is still running", async () => {
+    const { release } = stub(200);
+    const early: Array<{ keys: string[]; pending: boolean | undefined }> = [];
+    let reported: () => void = () => {};
+    const first = new Promise<void>((resolve) => {
+      reported = resolve;
+    });
+    const done = loadCollectionSearch(api, "qa", "wide", (result) => {
+      early.push({ keys: result.documents.map((doc) => doc._key), pending: result.pending });
+      reported();
+    });
+    await first;
+    expect(early).toEqual([{ keys: ["wide"], pending: true }]);
+    release();
+    const result = await done;
+    expect(result.documents.map((doc) => doc._key)).toEqual(["wide", "other"]);
+    expect(result.pending).toBeUndefined();
+    expect(early).toHaveLength(1);
+  });
+
+  test("a key that is not a document reports nothing early", async () => {
+    const { release, keyDone } = stub(404);
+    let calls = 0;
+    const done = loadCollectionSearch(api, "qa", "wide", () => {
+      calls += 1;
+    });
+    await keyDone;
+    await Bun.sleep(5);
+    release();
+    await done;
+    expect(calls).toBe(0);
+  });
+
+  test("a text search that answers first leaves nothing to report early", async () => {
+    globalThis.fetch = (async (url) => {
+      if (new URL(String(url)).pathname === "/api/search/text")
+        return Response.json({ results: [{ document: other }, { document: wide }] });
+      await Bun.sleep(20);
+      return Response.json(wide);
+    }) as typeof fetch;
+    let calls = 0;
+    const result = await loadCollectionSearch(api, "qa", "wide", () => {
+      calls += 1;
+    });
+    expect(result.documents.map((doc) => doc._key)).toEqual(["wide", "other"]);
+    expect(calls).toBe(0);
+  });
+});
