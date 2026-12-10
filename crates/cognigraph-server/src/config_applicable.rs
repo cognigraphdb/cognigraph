@@ -6,7 +6,7 @@
 
 use cognigraph_cache::CacheStore;
 use cognigraph_core::settings::SettingError;
-use cognigraph_native::StorageMode;
+use cognigraph_native::{StorageMode, VectorMode};
 
 use super::Config;
 
@@ -40,6 +40,15 @@ impl Config {
                     ));
                 }
             }
+        } else if self.storage_mode == StorageMode::Paged && self.vector_mode != VectorMode::Sidecar
+        {
+            // The store refuses this when it opens; refused here, it stops the
+            // start before any store is opened, tenant stores included.
+            found.push(refusal(
+                "COGNIGRAPH_STORAGE_MODE",
+                "paged requires COGNIGRAPH_VECTOR_MODE=sidecar (the vector mode defaults \
+                 to embedded): paged storage keeps no vectors in the store",
+            ));
         } else if set("COGNIGRAPH_CACHE_BYTES") && self.storage_mode != StorageMode::Paged {
             found.push(refusal(
                 "COGNIGRAPH_CACHE_BYTES",

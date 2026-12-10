@@ -39,10 +39,12 @@ fn refusal(name: &str, problem: impl Into<String>) -> SettingError {
     }
 }
 
-fn base_url(base: &str) -> Result<String, SettingError> {
+/// An absolute http or https base URL without a query or fragment, trimmed
+/// and without a trailing slash; a refusal names `name`.
+fn checked_base_url(name: &str, base: &str) -> Result<String, SettingError> {
     let invalid = || {
         refusal(
-            BASE,
+            name,
             "must be an absolute http or https URL without a query or fragment",
         )
     };
@@ -59,6 +61,17 @@ fn base_url(base: &str) -> Result<String, SettingError> {
         return Err(invalid());
     }
     Ok(base.trim_end_matches('/').to_owned())
+}
+
+fn base_url(base: &str) -> Result<String, SettingError> {
+    checked_base_url(BASE, base)
+}
+
+/// `OPENAI_BASE_URL`, checked at load whatever uses it: embeddings here, and
+/// in Enterprise the completion, side-view and judge lanes, which apply the
+/// same rule when they are built.
+pub(crate) fn openai_base_url(base: &str) -> Result<String, SettingError> {
+    checked_base_url("OPENAI_BASE_URL", base)
 }
 
 /// The `openai` provider's endpoint; `None` for any other provider.

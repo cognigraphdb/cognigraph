@@ -80,6 +80,7 @@ the start the same way:
 |---|---|
 | `COGNIGRAPH_STORAGE_MODE`, `COGNIGRAPH_VECTOR_MODE`, `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES` | Neither `COGNIGRAPH_NATIVE_PATH` nor `COGNIGRAPH_DATA_DIR` is set: the store is in memory |
 | `COGNIGRAPH_CACHE_BYTES` | `COGNIGRAPH_STORAGE_MODE` is not `paged`: only paged storage keeps a document cache |
+| `COGNIGRAPH_STORAGE_MODE=paged` | `COGNIGRAPH_VECTOR_MODE` is not `sidecar` (it defaults to `embedded`): paged storage keeps no vectors in the store, for one store and for tenant stores alike |
 | `COGNIGRAPH_QUERY_CACHE_PATH` | `COGNIGRAPH_QUERY_CACHE_BACKEND` is `memory` |
 | `COGNIGRAPH_JWT_TTL_SECS` | `COGNIGRAPH_JWT_SECRET` is not set: no sessions are issued |
 | `COGNIGRAPH_NATIVE_PATH` | Enterprise, together with `COGNIGRAPH_DATA_DIR`. The container image sets `COGNIGRAPH_NATIVE_PATH`; clear it with an empty value (`-e COGNIGRAPH_NATIVE_PATH=`) when you set a data directory |
