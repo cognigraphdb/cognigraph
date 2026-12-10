@@ -85,7 +85,9 @@ and **proposing, judging, and answer evaluation need a completion provider**.
 Documents, CGQL, grounding, and neuron *storage* run fully offline.
 
 So "runs offline" is a property of a **deliberately local deployment** (e.g.
-Ollama for both providers), not an intrinsic property of every configuration. If
+Ollama for embeddings, and for completions the `openai` provider with
+`OPENAI_BASE_URL` pointing at a local OpenAI-compatible server; the completion
+provider is `openai` or `gemini`), not an intrinsic property of every configuration. If
 you point it at OpenAI or Gemini, text leaves your perimeter. Choose the
 providers accordingly and state which you chose.
 

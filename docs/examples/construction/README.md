@@ -166,4 +166,5 @@ absent partner. Endpoint configuration does not change model qualification.
 
 The checked-in JSON examples, all four job input kinds, schema enums, directed
 bounds, and wrapper/default semantics are covered by
-`cargo test -p cognigraph-server openapi_drift`.
+`cargo test -p cognigraph-server --features enterprise openapi_drift`; without
+`--features enterprise` the construction checks are not compiled.

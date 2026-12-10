@@ -248,11 +248,13 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/query -H "content-type: application/j
   -d '{"query": "FOR d IN docs COLLECT status = d.status WITH COUNT INTO n RETURN {status: status, n: n}"}'
 ```
 
-Spot-check the embedding pipeline actually wrote vectors:
+Spot-check the embedding pipeline actually wrote vectors. Reads never return
+the stored `embedding`; a chunk that has one carries the read-only
+`_vector` marker with its dimension instead:
 
 ```cgql
 FOR c IN chunks_raw
-  FILTER c.embedding == null
+  FILTER c._vector == null
   RETURN c._key
 ```
 
@@ -261,7 +263,7 @@ FOR c IN chunks_raw
 ```cgql
 FOR c IN chunks_raw
   LIMIT 3
-  RETURN { key: c._key, dim: LENGTH(c.embedding) }
+  RETURN { key: c._key, dim: c._vector.dimension }
 ```
 
 ## 7. Snapshots

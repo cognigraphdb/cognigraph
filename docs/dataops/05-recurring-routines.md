@@ -123,7 +123,7 @@ Weekly-ish, or after every significant load:
 
 ```cgql
 // unembedded chunks (should be zero)
-FOR c IN chunks_raw FILTER c.embedding == null RETURN c._key
+FOR c IN chunks_raw FILTER c._vector == null RETURN c._key
 ```
 
 ```cgql

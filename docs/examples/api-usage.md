@@ -563,21 +563,14 @@ See [lua-scripting.md](lua-scripting.md) for comprehensive Lua examples.
 |----------|---------|-------------|
 | `COGNIGRAPH_HOST` | `0.0.0.0` | Server bind host |
 | `COGNIGRAPH_PORT` | `3000` | Server bind port |
-| `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `openai`, `ollama`, `gemini`, or `none` |
-| `OPENAI_API_KEY` | — | Required when provider is `openai` |
-| `OPENAI_BASE_URL` | — | Override the OpenAI endpoint for completion, side-views, the dedicated primary/partner judges and OpenAI embeddings |
-| `COGNIGRAPH_EMBEDDING_MODEL` | — | Override embedding model name |
-| `COGNIGRAPH_COMPLETION_PROVIDER` | inferred from keys | Explicit `openai` / `gemini`; otherwise OpenAI key takes precedence, then Gemini |
-| `COGNIGRAPH_COMPLETION_MODEL` | `gpt-5.6-luna` / `gemini-3.8-flash` | Main completion provider model for construction/drafting and fallback review |
-| `GEMINI_API_KEY` / `GEMINI_BASE_URL` | unset / provider default | Gemini credentials; the endpoint override applies to completions only, Gemini embeddings use the public endpoint |
-| `COGNIGRAPH_SIDEVIEWS_PROVIDER` | inherits main provider | Separate side-view lane; explicit provider uses its own model default |
-| `COGNIGRAPH_SIDEVIEWS_MODEL` | inherits main model or separate provider default | Override side-view completion model |
-| `OLLAMA_BASE_URL` | — | Override Ollama endpoint |
+| `COGNIGRAPH_EMBEDDING_PROVIDER` | `none` | `openai`, `ollama`, `gemini`, or `none`; without one the semantic routes answer 503 `provider_not_configured` |
 | `COGNIGRAPH_NATIVE_PATH` | — | redb storage path for the native backend; in-memory when unset |
 | `COGNIGRAPH_VECTOR_MODE` | `embedded` | Native vector storage: `embedded` or `sidecar` |
 | `COGNIGRAPH_STORAGE_MODE` | `resident` | Native storage mode: `resident` or `paged` |
 
-This table covers variables used by these examples. See
-[the operations runbook](../operations/configuration.md#configuration-reference) for the
-complete server configuration, including auth, cache, budgets, multi-tenancy,
-and provider-specific settings.
+This table covers the server and storage variables these examples use. The
+providers' keys, endpoints and models (an own embedding endpoint with
+`COGNIGRAPH_EMBEDDING_BASE_URL`, Gemini on Vertex AI, the completion and
+side-view lanes) are in
+[the configuration reference](../operations/configuration.md#configuration-reference),
+with auth, cache, budgets and multi-tenancy.
