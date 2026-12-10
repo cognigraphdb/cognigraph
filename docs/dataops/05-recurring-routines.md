@@ -6,6 +6,8 @@ plus the small set of periodic checks that keep a space healthy.
 
 ## When source documents change
 
+**Edition:** Enterprise
+
 Document text drift is the failure mode Semantic Neurons exist for:
 trigger phrases stop appearing, pathways die silently, recall collapses
 while nothing errors. The routine:
@@ -65,6 +67,8 @@ readout was simulated; it demonstrates the invoked mechanism, not automatic or
 independently validated repair of real-world drift.
 
 ## When the ontology changes
+
+**Edition:** Enterprise
 
 A new entity or relation rule is a *vocabulary* change: bump `version` in the
 candidate's base space, rebuild and re-measure the exact typed candidate, then

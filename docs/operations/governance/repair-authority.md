@@ -1,5 +1,7 @@
 # Repair Authority
 
+**Edition:** Enterprise
+
 ### M25 governed Semantic Repair authority
 
 M25 does not add another promotion generation. It binds the unchanged M22

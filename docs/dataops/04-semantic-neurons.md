@@ -1,5 +1,7 @@
 # 04 — Semantic Neurons: governed graph construction
 
+**Edition:** Enterprise
+
 This is the layer that separates CogniGraph's GraphRAG from "ask an LLM
 to extract triples": facts are built **only** where document evidence
 affirms an ontology trigger, every repair arrives inert, and both *recall*

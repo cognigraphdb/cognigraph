@@ -1,5 +1,7 @@
 # Deployment
 
+**Edition:** Enterprise
+
 ### M26 verified Semantic Repair generation and deployment
 
 M26 leaves every M18-M25 promotion, evidence, job, artifact, preparation,

@@ -1,5 +1,7 @@
 # Governance architecture
 
+**Edition:** Enterprise
+
 ## Governance Model
 
 This section is the short version. The operator's manual is the

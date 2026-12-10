@@ -1,5 +1,7 @@
 # Jobs
 
+**Edition:** Enterprise
+
 ## Durable governed jobs (M16-M17)
 
 Durable jobs cover four kinds. Every generic submission is `{kind,input}`;

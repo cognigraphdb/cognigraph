@@ -15,13 +15,15 @@ curl http://localhost:3000/health
 # Database connectivity
 curl http://localhost:3000/health/database
 
-# Durable-job repository readiness
+# Durable-job repository readiness (Enterprise)
 curl http://localhost:3000/health/jobs
 ```
 
 ---
 
 ## Durable governed jobs
+
+**Edition:** Enterprise
 
 Four kinds are supported: `construct.ingest`, `construct.evaluate`,
 `construct.draft`, and `sideviews.generate`. Each has its own input shape;

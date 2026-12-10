@@ -204,6 +204,8 @@ rotation on personnel change or suspected exposure.
 
 ## Multi-tenancy
 
+**Edition:** Enterprise
+
 One backend store per tenant — isolation is structural, not a filter:
 a request's tenant is resolved in the auth middleware and every backend
 call routes to that tenant's store; there is no cross-tenant read path

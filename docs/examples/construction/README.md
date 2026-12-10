@@ -1,5 +1,7 @@
 # Construction, drafting, and side-view requests
 
+**Edition:** Enterprise
+
 These synthetic request files match the current OpenAPI and are exercised by
 the construction regression test. Run commands from the repository root against a disposable
 Native server. Configure the main completion provider for directed/draft calls;
