@@ -91,6 +91,9 @@ beforeEach(() => {
     ],
     internal_records: ["docs/architecture/design-notes/", "ui/TODO.md"],
     internal_reference_exempt: ["scripts/issue.ts", "scripts/tests/"],
+    internal_path_exempt: [".gitignore", "AGENTS.md", "scripts/"],
+    gcp_project_placeholders: ["synthetic-project"],
+    gcp_project_exempt: [],
     ticket_number_fixed_bytes: {},
     semantic_neuron_test_inputs: {},
   });
@@ -169,6 +172,7 @@ describe("public tree", () => {
       "candidate_files",
       "public_test_inputs",
       "evidence_catalog_checked",
+      "confidential_names",
       "errors",
       "private_artifact_descriptors",
       "private_originals_verified",
@@ -657,6 +661,7 @@ describe("evidence catalog", () => {
       candidate_files: 1,
       public_test_inputs: 0,
       evidence_catalog_checked: false,
+      confidential_names: "skipped",
       errors: [],
     });
     write("docs/decisions/decision_x.md", "record");
@@ -689,6 +694,7 @@ describe("command line", () => {
           candidate_files: 2,
           public_test_inputs: 0,
           evidence_catalog_checked: true,
+          confidential_names: "skipped",
           errors: [],
           private_artifact_descriptors: 1,
           private_originals_verified: 0,

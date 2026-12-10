@@ -29,7 +29,33 @@
   ],
   "internal_reference_exempt": [
     "scripts/issue.ts",
-    "scripts/tests/"
+    "scripts/tests/decision-index.test.ts",
+    "scripts/tests/docs.test.ts",
+    "scripts/tests/issue-branches.test.ts",
+    "scripts/tests/issue-edges.test.ts",
+    "scripts/tests/issue-helpers.ts",
+    "scripts/tests/issue-registry.test.ts",
+    "scripts/tests/public-boundary.test.ts",
+    "scripts/tests/public-distribution.test.ts",
+    "scripts/tests/pystd.test.ts"
+  ],
+  "internal_path_exempt": [
+    ".agents/",
+    ".claude/",
+    ".gitignore",
+    "AGENTS.md",
+    "scripts/",
+    "ui/AGENTS.md"
+  ],
+  "gcp_project_exempt": [
+    "scripts/tests/public-boundary.test.ts"
+  ],
+  "gcp_project_placeholders": [
+    "example-project",
+    "my-project",
+    "project-id",
+    "synthetic-project",
+    "your-project"
   ],
   "ticket_number_fixed_bytes": {
     "crates/cognigraph-auth/tests/password_compatibility.rs": {
