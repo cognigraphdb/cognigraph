@@ -27,11 +27,10 @@ pub struct MineOpts {
 }
 
 impl Default for MineOpts {
-    /// Measured-best on held-out validation: keeping singleton phrasings
-    /// (`min_count = 1`) with a generous per-predicate cap lifts recall ~40%
-    /// relative at no precision cost (the long-tail phrasings are mostly correct
-    /// and disambiguation guards collisions). See the decision-doc recall
-    /// addendum.
+    /// Best on held-out validation: keeping singleton phrasings
+    /// (`min_count = 1`) with a generous per-predicate cap raises recall
+    /// without costing precision (the long-tail phrasings are mostly correct
+    /// and disambiguation guards collisions).
     fn default() -> Self {
         Self {
             min_count: 1,

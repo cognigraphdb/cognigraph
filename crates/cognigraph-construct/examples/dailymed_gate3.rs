@@ -46,13 +46,12 @@ const MARKETED_BY: &str = "MARKETED_BY";
 
 /// Frozen trigger set after calibration (D1), measurement-justified
 /// PER RELATION (the tradeoff is not uniform):
-/// - CONTAINS_INGREDIENT drops the broad `of {target}` — precision
-///   50%->86% for 25% active-recall (production precision is anyway
+/// - CONTAINS_INGREDIENT drops the broad `of {target}` — it buys precision
+///   at a recall cost worth paying (production precision is anyway
 ///   guaranteed by the structured gate, so narrative precision governs
 ///   only review-queue size).
 /// - ADMINISTERED_VIA keeps `{target} administration` — dropping it costs
-///   45 recall points (62%->17%) to gain 12 precision points, an
-///   unacceptable trade; route mentions are far less leakage-prone than
+///   far more recall than the precision it gains; route mentions are far less leakage-prone than
 ///   ingredient mentions.
 fn frozen_triggers(relation: &str) -> Vec<String> {
     let raw: &[&str] = match relation {

@@ -410,8 +410,8 @@ fn collapsing_entities_rewrites_the_rules_that_named_the_dropped_variant() {
     );
 }
 
-/// Regulatory scaffolding is not knowledge: on the 100-label pilot these
-/// rules were 11% of the graph at 19.4% precision.
+/// Regulatory scaffolding is not knowledge: facts built from these rules are
+/// mostly wrong.
 #[test]
 fn administrative_endpoints_do_not_become_rules() {
     let mut space = SpaceType {

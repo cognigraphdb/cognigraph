@@ -12,6 +12,15 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
+  type Confidential,
+  confidentialHits,
+  gcpProjectIds,
+  INTERNAL_REFERENCE,
+  isBinary,
+  loadConfidential,
+  PRIVATE_PATH,
+} from "./lib/public-boundary";
+import {
   byCodePoint,
   dumps,
   floatRepr,
@@ -29,13 +38,10 @@ export const POLICY = "scripts/policies/public-distribution.json";
 export const RECORDS = "docs/private";
 export const CATALOG = `${RECORDS}/evidence/catalog.json`;
 const SHA256 = /^[0-9a-f]{64}$/;
-// Tickets and decision records are private; public files state behaviour instead of naming them.
-// A ticket number counts in any case, with or without `-` or `_` between the letters and
-// the digits; `cgql` and other words are not numbers. Bytes that must stay fixed are listed
-// per file in the policy's `ticket_number_fixed_bytes`.
+// Tickets and decision records are private; public files state behaviour instead of naming
+// them (`INTERNAL_REFERENCE`, shared with the other public repositories). Bytes that must stay
+// fixed are listed per file in the policy's `ticket_number_fixed_bytes`.
 // The patterns run over bytes (latin1), so \w and \b are ASCII as in Python's bytes patterns.
-const INTERNAL_REFERENCE =
-  /(?<![A-Za-z0-9])[Cc][Gg][-_]?[0-9]+|decision_[a-z0-9][a-z0-9_]*\.md(?![A-Za-z0-9_]|\.[A-Za-z0-9_])/;
 const HOST = /(?<![a-zA-Z0-9-])[a-zA-Z0-9][a-zA-Z0-9.-]*\.up\.railway\.app\b/;
 const SECRET =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bdckr_pat_[A-Za-z0-9_-]{20,}|\bsk-(?:proj-)?[A-Za-z0-9_-]{30,}/;
@@ -136,13 +142,19 @@ export type Report = {
   candidate_files: number;
   public_test_inputs: number;
   evidence_catalog_checked: boolean;
+  confidential_names: "checked" | "skipped";
   errors: string[];
   private_artifact_descriptors?: number;
   private_originals_verified?: number;
   private_archive_check_requested?: boolean;
 };
 
-export function check(root: string, names?: string[], privateRoot?: string): Report {
+export function check(
+  root: string,
+  names?: string[],
+  privateRoot?: string,
+  confidential: Confidential | null = loadConfidential(root),
+): Report {
   const policy = JSON.parse(readText(join(root, POLICY)));
   const candidates = names ?? candidateFiles(root);
   const errors: string[] = [];
@@ -150,6 +162,9 @@ export function check(root: string, names?: string[], privateRoot?: string): Rep
   const internal = key(policy, "internal_records");
   const referenceExempt = key(policy, "internal_reference_exempt");
   const fixedBytes = key(policy, "ticket_number_fixed_bytes");
+  const pathExempt = key(policy, "internal_path_exempt");
+  const placeholders = key(policy, "gcp_project_placeholders") as string[];
+  const projectExempt = key(policy, "gcp_project_exempt");
   let checked = 0;
   for (const name of candidates) {
     if (!safePath(name)) {
@@ -232,6 +247,19 @@ export function check(root: string, names?: string[], privateRoot?: string): Rep
     if (INTERNAL_REFERENCE.test(searched) && !listed(name, referenceExempt)) {
       errors.push(`${name}: names an internal ticket or decision record`);
     }
+    if (!isBinary(content)) {
+      if (PRIVATE_PATH.test(bytes) && !listed(name, pathExempt)) {
+        errors.push(`${name}: points into the private records or withdrawn design notes`);
+      }
+      for (const id of listed(name, projectExempt) ? [] : gcpProjectIds(bytes, placeholders)) {
+        errors.push(`${name}: names a Google Cloud project (${id}); use a placeholder`);
+      }
+    }
+    if (confidential !== null) {
+      for (const hit of confidentialHits(bytes, confidential)) {
+        errors.push(`${name}: contains confidential ${hit} of the private list`);
+      }
+    }
     if (name.startsWith("fixtures/semantic-neurons/") && suffix(name) !== ".md") {
       const expected = get(publicInputs, name);
       if (expected === null) errors.push(`${name}: not an approved public test input`);
@@ -256,6 +284,7 @@ export function check(root: string, names?: string[], privateRoot?: string): Rep
     candidate_files: checked,
     public_test_inputs: Object.keys(publicInputs).length,
     evidence_catalog_checked: isFile(join(root, CATALOG)),
+    confidential_names: confidential === null ? "skipped" : "checked",
     errors,
   };
   if (!result.evidence_catalog_checked) {

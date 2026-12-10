@@ -57,6 +57,7 @@ describe("ci", () => {
       "cargo fmt --all -- --check",
       "actionlint",
       "bun scripts/check-public-distribution.ts",
+      "bun scripts/check-public-boundary.ts --siblings",
       "bun scripts/check-no-python.ts",
       "bun scripts/check-arangodump-fixtures.ts",
       "bun scripts/check-docs.ts",

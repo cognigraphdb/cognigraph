@@ -2,9 +2,8 @@
 #
 # This chart deploys one CogniGraph server as a StatefulSet with one persistent
 # volume. Running more than one replica is refused: the Native backend is a
-# single-writer redb file. Read replicas are a separate design
-# (docs/architecture/design-notes/read-replicas.md); sharded clustering is an
-# Enterprise capability.
+# single-writer redb file; read replicas are not part of this chart, and
+# sharded clustering is an Enterprise capability.
 
 edition: community         # community | enterprise; must match the image build
 

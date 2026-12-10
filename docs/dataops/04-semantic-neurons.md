@@ -794,15 +794,12 @@ refused before any model call. A response (first pass or critic) without a
 `facts` array of strings fails the request rather than counting as an answer
 that asserted nothing, which would otherwise read as clean restraint.
 `two_pass: true` adds a completeness-critic second
-pass per question — additions only, trace-checked — which recovered the
-measured selectivity residue (answer recall 77/105 → 91/105 across the
-five reference kits) with restraint clean (0/54) and zero fabrications
-in both modes, at 2× the completion calls. `evidence_sentences: true`
-augments each trace fact line with its licensing sentence (stored
-provenance) — measured best for meta/process-heavy evals (procurement
-11/17 → 15/17, the kit's best-ever) while restraint stayed 0/54; keep
-it off (the default) for entity-dense or adversarial corpora, where it
-distracts, and note the critic pass may then produce guard-caught
+pass per question — additions only, trace-checked — which recovers facts
+the first pass left out without loosening restraint, at 2× the completion
+calls. `evidence_sentences: true` augments each trace fact line with its
+licensing sentence (stored provenance); it helps meta- and process-heavy
+evals. Keep it off (the default) for entity-dense or adversarial corpora,
+where it distracts, and note the critic pass may then produce guard-caught
 fabrications.
 
 Useful CGQL while operating a space:
