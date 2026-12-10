@@ -3,6 +3,18 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.35 - 2026-12-10
+
+- Performance: a text search no longer writes its index to disk before it
+  answers. The index is built in memory and a copy is saved in the
+  background for the next start, so search after a write in the resident
+  and paged persistent modes is as fast as in an in-memory store, also
+  under heavy disk load. A clean shutdown waits for the last save; a copy
+  left half-written by a crash is removed when the store opens.
+- Helm chart 0.5.2: the README lists the `.tantivy.tmp` copies kept on the
+  volume.
+- Dependencies: `@codemirror/view` 6.44.3.
+
 ## v2.9.34 - 2026-12-10
 
 - Fixes: paged storage with any vector mode other than sidecar vectors, and
