@@ -1,7 +1,11 @@
 # Verification harnesses
 
-The acceptance harnesses run against real local binaries and disposable Native
-stores. They need nothing outside this repository.
+The harnesses run against real local binaries and disposable Native stores.
+The native runtime, subquery contract and ArangoDB dump import harnesses need
+nothing outside this repository. The measurement harnesses below call
+embedding or completion providers, and the embedding recall benchmark reads
+its frozen inputs from the private evidence package by default (`--inputs`
+overrides), so the published run cannot be replayed from this checkout alone.
 
 - [Native runtime harness](harnesses/native-runtime-http.ts) is called by
   [Native readiness](../../scripts/check-native-readiness.ts) and the CI runner

@@ -1,7 +1,8 @@
 # Native Backend Storage Model
 
-Status: implemented with M3 (2026-07-02); identity metadata upgraded to schema
-2 (2026-09-08). Applies to `cognigraph-native`.
+Status: implemented with M3 (2026-07-02); identity metadata added with schema
+2 (2026-09-08); the store is at schema 3 since v2.7.26, which added the
+unique-index tables. Applies to `cognigraph-native`.
 
 ## Design
 
@@ -249,8 +250,9 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
    adjacency index** (derivative stamped per edge collection; traversal,
-   `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables deferred to redb-primary reads,
-   where they become load-bearing.
+   `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables were
+   never built: redb-primary (paged) reads build the same adjacency index
+   from a redb scan of the edge collection.
 2. **redb-primary reads — delivered** (`COGNIGRAPH_STORAGE_MODE=paged`):
    RAM holds key sets + a bytes-bounded LRU cache (constant-time hits,
    overwrites and removals; a document larger than the budget is not
