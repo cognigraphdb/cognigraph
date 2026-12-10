@@ -240,8 +240,9 @@ version that wrote it or by restoring the control store.
     closes admission and is not cancellation of every synchronous request.
   - **Delete** removes the tenant record
     AND its users and tokens, evicts the open store handle, and
-    quarantines `{name}.redb`, matching `.tantivy` directories, `.vectors`
-    sidecars, and unfinished `.vectors.tmp` builds, including legacy names.
+    quarantines `{name}.redb`, matching `.tantivy` directories and unfinished
+    `.tantivy.tmp` copies, `.vectors` sidecars, and unfinished `.vectors.tmp`
+    builds, including legacy names.
     They are renamed to `<entry>.deleted-{millis}` in `COGNIGRAPH_DATA_DIR`. Recreating the
     name starts empty — it never reattaches to quarantined data. The
     default tenant cannot be deleted (suspend it instead).

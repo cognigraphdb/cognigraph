@@ -54,7 +54,8 @@ For datasets larger than memory set `storage.mode=paged` and
 `storage.vectorMode=sidecar`, then size `storage.cacheBytes` and
 `resources.limits.memory` together. The volume holds `cognigraph.redb` plus
 rebuildable derivatives next to it: `.vectors` sidecars, unfinished
-`.vectors.tmp` builds and `.tantivy` directories, each named
+`.vectors.tmp` builds, `.tantivy` directories and unfinished `.tantivy.tmp`
+copies, each named
 `cognigraph.redb.<hash>.<kind>`. Budget roughly 2× the raw JSON size.
 
 ## Values the server reads
