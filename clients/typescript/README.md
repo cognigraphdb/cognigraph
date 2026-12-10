@@ -47,10 +47,15 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 the JSON body, the text of a proxy page, or `null` for an empty body.
 
 Collection names and keys are percent-encoded, so every key character
-ArangoDB allows round-trips. A collection name, key or index name of `.`,
-`..` or the empty string is refused with a `RangeError` before any request:
-URLs drop or merge such a path segment whatever its encoding, so the request
-would reach another resource; address those documents with CGQL. A document
+ArangoDB allows round-trips. Where a collection name, key or index name goes
+into the URL path (`documents.get`, `update`, `replace`, `delete` and the
+`indexes` calls), `.`, `..` or the empty string is refused with a
+`RangeError` before any request: URLs drop or merge such a path segment
+whatever its encoding, so the request would reach another resource; address
+those documents with CGQL. Calls that send the name in the body or the query
+string pass it on as it is: the server answers an empty collection name with
+400 from `documents.create`, `batch` and a `@@collection` bind value, and with
+404 from `documents.list`, since no collection has that name. A document
 field named `collection` is refused
 by `documents.create` because the API reserves that name; use a CGQL `INSERT`
 for such documents. Every call accepts `{ signal, timeoutMs }`.
@@ -72,11 +77,14 @@ with the signal's reason, at any point of the call, and is never retried.
 | `ForbiddenError` | 403; `code` may be `enterprise_feature_required` | no |
 | `NotFoundError` | 404 (except `documents.get`, which returns `null`) | no |
 | `ConflictError` / `UniqueViolationError` | 409; the latter for `code: "unique_violation"` | no |
+| `UnprocessableError` | 422: a Lua script error or limit (`code` `lua_script_error` or `lua_limit_exceeded`) | no |
+| `QueryBudgetError` | 422 with `code: "query_budget_exceeded"`: a CGQL execution budget stopped `query` or `mutate`; `body` carries `budget`, `limit` and `unit`. An `UnprocessableError`; the same request stops the same way | no |
 | `TimeoutError` | 408, or no complete response within `timeoutMs`, headers and body (status 0) | yes |
 | `RateLimitError` | 429, with `retryAfterMs` from `Retry-After` | yes |
 | `ServerError` | 500 and other 5xx not listed here | no |
 | `BadGatewayError` | 502, usually from a proxy in front of the server; a `ServerError` | yes |
 | `UnavailableError` | 503 | yes |
+| `ProviderNotConfiguredError` | 503 with `code: "provider_not_configured"`: the server runs without the provider the call needs, so a retry cannot help until it is configured. An `UnavailableError` | no |
 | `GatewayTimeoutError` | 504, usually from a proxy; a `ServerError` | yes |
 | `NetworkError` | connection refused or DNS failure, or a reset before or during the body (status 0) | yes |
 | `ProtocolError` | a success status whose body is not the documented JSON | no |
@@ -84,7 +92,7 @@ with the signal's reason, at any point of the call, and is never retried.
 ## Retries
 
 Off by default. `retry: { attempts, baseMs = 200, maxMs = 5000 }` retries
-retryable failures (408, 429, 502, 503, 504 and network errors) of reads
+retryable failures (408, 429, 502, 503 other than `provider_not_configured`, 504 and network errors) of reads
 (`query`, document reads, index listing, health, and `request` with
 `idempotent: true`) with full-jitter exponential backoff.
 It never waits less than the server's `Retry-After` and never more than
