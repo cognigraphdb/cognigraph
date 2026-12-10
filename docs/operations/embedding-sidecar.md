@@ -69,4 +69,4 @@ to another model, re-embed every collection the provider filled
 embedding models served this way and leaves other models' text unchanged.
 
 The published [embedding recall benchmark](../research/benchmarks/embedding-recall-2026-09-23.md)
-has no figures yet for models served through TEI.
+includes IBM Granite Embedding R2 served through TEI.
