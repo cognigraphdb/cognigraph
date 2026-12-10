@@ -119,7 +119,9 @@ A single-node Helm chart lives in [`deploy/helm/cognigraph`](../../deploy/helm/c
 StatefulSet with a persistent volume, auth Secret, probes on `/health` and
 `/health/database`. Back it up with the bundled `cognigraph export` or a volume
 snapshot (see the chart README). `replicaCount`
-is fixed at 1; read replicas are not implemented.
+is fixed at 1; read replicas are not implemented. Install it from `main`:
+the chart's default image tag is its version, published only for releases
+([chart image notes](../../deploy/helm/cognigraph/README.md#image)).
 
 ```sh
 helm install cognigraph ./deploy/helm/cognigraph -n cognigraph --create-namespace \

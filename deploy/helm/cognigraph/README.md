@@ -9,7 +9,13 @@ replicas or a cluster.
 
 ## Install
 
+Install from `main`, which holds the released version: the chart's default
+image is the one published for its `appVersion` (see [Image](#image)). The
+repository opens on `develop`, whose version is usually not published yet.
+
 ```sh
+git clone --branch main https://github.com/cognigraphdb/cognigraph.git
+cd cognigraph
 helm install cognigraph ./deploy/helm/cognigraph \
   --namespace cognigraph --create-namespace \
   --set auth.adminPassword="$(openssl rand -hex 16)" \
@@ -54,10 +60,15 @@ rebuildable derivatives next to it: `.vectors` sidecars, unfinished
 ## Values the server reads
 
 The server refuses a setting it cannot read
-([configuration guide](../../../docs/operations/configuration.md#how-values-are-read)),
-and the chart refuses the same values at render time. Numbers such as
+([configuration guide](../../../docs/operations/configuration.md#how-values-are-read)).
+The chart refuses the numbers, switches and combinations below at render
+time; a value from a fixed list (`server.logFormat`, `storage.mode`,
+`storage.vectorMode`, `server.queryCache.backend`, `embeddings.provider`) is
+passed as written and checked by the server at start. Numbers such as
 `server.cgql.maxSourceRows` and `storage.cacheBytes` must be non-negative
-whole numbers; they are rendered in plain digits, never as `1e+06`. The
+whole numbers; they are rendered in plain digits, never as `1e+06`, and
+`0` is passed on as `0` (for `storage.cacheBytes` it disables the paged
+document cache). The
 switches `auth.enabled`, `server.cgql.mutationsEnabled` and
 `server.queryCache.enabled` must be YAML booleans: with `--set-string`, or
 quoted in a values file, the render fails. The server also refuses a
@@ -87,9 +98,14 @@ these settings fail rendering. Production use requires the
 
 `edition` defaults to `community` and selects the published repository:
 `cognigraph/cognigraph` for Community, `cognigraph/cognigraph-enterprise` for
-Enterprise. Both use plain `x.y.z` version tags, and the chart's `appVersion`
-is the CogniGraph version it was released with, so the defaults run the
-published image of that version.
+Enterprise. Both use plain `x.y.z` version tags. The default tag is the
+chart's `appVersion`, which is always the version of the code beside it.
+Images are published only for released versions, from `main`, so on `main`
+the default is the published image of that version. On `develop` and other
+branches the version is usually ahead of the newest published image and the
+pull fails: set `image.tag` to a published version, or build the image
+yourself. The published tags are listed on
+[Docker Hub](https://hub.docker.com/r/cognigraph/cognigraph/tags).
 
 - `image.repository` replaces the published repository, for a mirror or a
   local build; the image must match `edition` (an Enterprise build uses
@@ -109,7 +125,9 @@ only the API; set it to `true` to serve the console from
 
 ## Values
 
-See [values.yaml](values.yaml); every key is commented.
+See [values.yaml](values.yaml). The CogniGraph settings are commented there;
+the Kubernetes keys (service, ingress, resources, probes, security contexts,
+scheduling) follow the usual chart conventions.
 
 ## Backups
 

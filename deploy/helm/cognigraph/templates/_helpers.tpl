@@ -132,7 +132,7 @@ Validate the values that must not be wrong silently.
 {{- if and (eq .Values.storage.mode "paged") (ne .Values.storage.vectorMode "sidecar") }}
 {{- fail "cognigraph: storage.mode=paged requires storage.vectorMode=sidecar." }}
 {{- end }}
-{{- if and .Values.storage.cacheBytes (ne .Values.storage.mode "paged") }}
+{{- if and (include "cognigraph.given" .Values.storage.cacheBytes) (ne .Values.storage.mode "paged") }}
 {{- fail "cognigraph: storage.cacheBytes has no effect unless storage.mode=paged; the server refuses it." }}
 {{- end }}
 {{- if and .Values.enterprise.multiTenant (eq .Values.server.queryCache.backend "persistent") }}
@@ -146,6 +146,14 @@ a values file as floats and prints 1000000 as "1e+06", which the server
 refuses (and used to read as "no limit"). Fails on anything that is not a
 non-negative whole number instead of rounding it. Call with (list name value).
 */}}
+{{/*
+Whether an optional value was given. Unlike a template truth test, 0 and
+false count as given; only an absent value (null) and "" do not.
+*/}}
+{{- define "cognigraph.given" -}}
+{{- if not (or (kindIs "invalid" .) (and (kindIs "string" .) (eq . ""))) -}}true{{- end -}}
+{{- end }}
+
 {{- define "cognigraph.whole" -}}
 {{- $name := index . 0 -}}
 {{- $value := index . 1 -}}
