@@ -33,7 +33,7 @@ export const SEARCH_MODE_META: Record<
   hybrid: {
     label: "Hybrid",
     endpoint: "/search/hybrid",
-    hint: "BM25 full-text and vector similarity, fused with reciprocal-rank fusion.",
+    hint: "BM25 full-text and vector similarity, fused with reciprocal-rank fusion. By default the BM25 leg's weight scales with how much of the query the searched fields know, and the leg is left out at half coverage or less.",
   },
   vector: {
     label: "Vector",
@@ -43,7 +43,7 @@ export const SEARCH_MODE_META: Record<
   "graph-augmented": {
     label: "Graph-augmented",
     endpoint: "/search/graph-augmented",
-    hint: "Semantic seeds expanded through typed relationships; accepted rank-hint neurons reweight the results.",
+    hint: "Semantic seeds expanded through typed relationships. In Enterprise, with the edge collection 'facts', accepted rank-hint neurons also reweight the results.",
   },
 };
 
@@ -121,6 +121,17 @@ export function extractHits(response: JsonObject): SearchHit[] {
         document,
       };
     });
+}
+
+/// A hybrid answer's BM25 weighting, as the response reports it: the weight
+/// the text leg was fused with and, when measured, the query's term coverage.
+export function hybridWeighting(response: JsonObject): string | undefined {
+  const applied = response.bm25_weight_applied;
+  if (typeof applied !== "number") return undefined;
+  const parts = [applied === 0 ? "BM25 left out" : `BM25 weight ${applied.toFixed(2)}`];
+  const coverage = response.bm25_term_coverage;
+  if (typeof coverage === "number") parts.push(`term coverage ${coverage.toFixed(2)}`);
+  return parts.join(" · ");
 }
 
 /// The embeddings-disabled server message, mapped to friendlier copy.
