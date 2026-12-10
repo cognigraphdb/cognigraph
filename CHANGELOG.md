@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.33 - 2026-12-10
+
+- Tooling: the public-boundary check lists its findings in path order on
+  every platform, so its report and tests read the same on Linux and macOS.
+
 ## v2.9.32 - 2026-12-10
 
 - Docs: the DataOps guides and code comments no longer quote measurements
