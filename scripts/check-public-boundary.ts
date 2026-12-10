@@ -69,7 +69,8 @@ export function checkTree(
 ): TreeReport {
   const errors: string[] = [];
   const exempt = exemptions(root, errors);
-  const candidates = names ?? candidateFiles(root);
+  // Path order, so the report reads the same whatever order the files are found in.
+  const candidates = [...(names ?? candidateFiles(root))].sort();
   let files = 0;
   for (const name of candidates) {
     const path = join(root, name);

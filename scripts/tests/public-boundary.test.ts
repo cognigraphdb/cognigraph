@@ -241,6 +241,15 @@ describe("the website and profile trees", () => {
     ]);
   });
 
+  test("the report lists files in path order, whatever order they are found in", () => {
+    write(site, "src/c.tsx", "Built with Zentrix\n");
+    write(site, "design/a.md", "CG-4\n");
+    expect(checkTree(site, LIST, ["src/c.tsx", "design/a.md"]).errors).toEqual([
+      "design/a.md: names an internal ticket or decision record",
+      "src/c.tsx: contains confidential name #2 of the private list",
+    ]);
+  });
+
   test("binary files are not read as text", () => {
     write(site, "public/a.png", new Uint8Array([0x89, 0x00, ...new TextEncoder().encode("CG-1")]));
     expect(tree().errors).toEqual([]);
