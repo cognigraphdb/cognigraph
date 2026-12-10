@@ -114,10 +114,10 @@ sorted by `score`.
 
 ### The answer prompt (use this one)
 
-Prompt wording around `graph_facts` is worth real recall: on the blind
-evaluation kits, moving from a "list the facts that answer" phrasing to
-the exhaustive one below took answer-level recall from 47% to 78% with
-zero restraint cost. Hand your answering model this shape:
+Prompt wording around `graph_facts` matters for recall: the exhaustive
+phrasing below recovers more of the expected facts than a "list the facts
+that answer" phrasing, without loosening restraint. Hand your answering
+model this shape:
 
 ```text
 System:

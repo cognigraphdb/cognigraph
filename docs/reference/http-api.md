@@ -418,8 +418,6 @@ canonical evaluation-fact projection. It does not replay raw-document
 preprocessing or reconstruct persistent chunks, entities, mentions, indexes,
 trigger spans, or storage keys. It does not publish or deploy a graph, execute
 staged code, switch a consumer, remotely attest a host, or add quorum or HA.
-Dated release-binary verification is recorded in the
-M22 decision.
 
 M23 preserves that M22 meaning and adds a fresh context-v6 authority
 generation upstream of it. Loader plan v3 requires the corpus attestation to

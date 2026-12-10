@@ -59,8 +59,8 @@ while nothing errors. The routine:
    automatically.
 
 The mechanism was exercised end-to-end in a self-healing experiment: recall
-collapsed 6/6 → 1/6 under a synthetic revision and was restored to 6/6
-with restraint intact. The revision is synthetic and acceptance in that
+collapsed under a synthetic revision and was restored in full with restraint
+intact. The revision is synthetic and acceptance in that
 readout was simulated; it demonstrates the invoked mechanism, not automatic or
 independently validated repair of real-world drift.
 
