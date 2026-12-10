@@ -258,8 +258,8 @@ LIMIT @offset, @count
 LIMIT 10, @count
 ```
 
-Validation rejects `LIMIT 0`. Validation options can set a maximum accepted
-limit. A bound operand must be supplied as a non-negative integer JSON
+Validation rejects `LIMIT 0` and a count above 10,000; the cap is fixed, no
+setting changes it. A bound operand must be supplied as a non-negative integer JSON
 number; strings, floats (including `2.0`), negatives, booleans and null are
 rejected before execution with
 `LIMIT count bind variable `@count` must be a non-negative integer` (or
@@ -768,9 +768,15 @@ is counted on its own, and the subquery as a whole is one operand of the
 expression it stands in. A long `a == 1 OR a == 2 OR …` chain does count;
 pass the values as a bind variable and test them with `IN`.
 
-A clause keyword is also a valid name. Where an operand is expected it is
-read as one: in `LET insert = 1 RETURN insert + insert`, neither `insert`
-after `RETURN` starts a clause or ends the chain.
+Clause and operator keywords are reserved and cannot name a variable:
+`AGGREGATE`, `ANALYZE`, `AND`, `ANY`, `ASC`, `COLLATE`, `COLLECT`,
+`COUNT`, `DESC`, `DISTINCT`, `EXPLAIN`, `FALSE`, `FILTER`, `FOR`, `IN`,
+`INBOUND`, `INTO`, `LET`, `LIMIT`, `NOT`, `NULL`, `OR`, `OUTBOUND`,
+`RETURN`, `SORT`, `TRUE`, `VECTOR_SEARCH` and `WITH`, in any case. The
+mutation keywords (`INSERT`, `UPDATE`, `REPLACE`, `REMOVE`, `UPSERT`) are
+valid names. Where an operand is expected such a name is read as one: in
+`LET insert = 1 RETURN insert + insert`, neither `insert` after `RETURN`
+starts a clause or ends the chain.
 
 A path such as `d.address.city` is one step however many names it has. A
 field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
@@ -814,15 +820,15 @@ The validator checks:
 - collection names do not use reserved words
 - every function name is known and called with an accepted number of
   arguments; `VECTOR_SEARCH` is not used as a normal function
-- `LIMIT` is greater than zero and below the configured maximum; a `LIMIT`
+- `LIMIT` is greater than zero and at most 10,000; a `LIMIT`
   bind variable is checked before execution to be a non-negative integer
-- traversal depth is below the configured maximum, a traversal start is not
+- traversal depth is at most 10, a traversal start is not
   a literal that could never be an id, and a start that reads no variable
   does not call `DOCUMENT()`
 - vector search input is a bind variable or numeric array literal, and
   `VECTOR_SEARCH` is the first `FOR` of the outermost query
 - subqueries are `LET` values (expression-position subqueries are rewritten
-  into `LET`s first) and nest no deeper than the configured maximum
+  into `LET`s first) and nest no deeper than 4 levels
 - `COLLATE` names a valid locale
 - mutation rules: no `COLLECT` with a mutation, an `UPSERT` search names a
   field, a mutation query contains no `DOCUMENT()` and no correlated traversal
@@ -1084,7 +1090,7 @@ returns a single row:
     "depth": 0,
     "pushdown": {
       "projection": ["category", "score", "title"],
-      "predicates": [".score >= 2.0", ".category == @cat"],
+      "predicates": [".score >= 2", ".category == @cat"],
       "all_filters_pushed": true,
       "fetch_limit": 3
     }

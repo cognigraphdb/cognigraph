@@ -483,7 +483,7 @@ cg_...` on protected data and administration requests:
 curl -X POST http://localhost:3000/api/users \
   -H 'Authorization: Bearer cg_ADMIN_TOKEN' \
   -H 'Content-Type: application/json' \
-  -d '{"username": "vera", "password": "s3cret", "role": "viewer"}'
+  -d '{"username": "vera", "password": "correct-horse-staple", "role": "viewer"}'
 
 curl -X POST http://localhost:3000/api/users/USER_KEY/tokens \
   -H 'Authorization: Bearer cg_ADMIN_TOKEN' \
@@ -540,7 +540,7 @@ as bearers:
 curl -X POST http://localhost:3000/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username": "admin", "password": "..."}'
-# -> {"token": "eyJ...", "token_type": "Bearer", "expires_in": 3600, "role": "admin"}
+# -> {"token": "eyJ...", "token_type": "Bearer", "expires_in": 3600, "role": "admin", "tenant": "default"}
 ```
 
 ## Lua Script Execution
