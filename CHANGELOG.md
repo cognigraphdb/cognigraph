@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.31 - 2026-12-10
+
+- Dependencies: `hyper-util` 0.1.22, with `system-configuration` 0.8 and the
+  `windows-*` crates it now uses.
+
 ## v2.9.30 - 2026-12-09
 
 - Docs: the embedding recall benchmark page adds results for the BM25
