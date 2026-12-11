@@ -3,6 +3,23 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.39 - 2026-12-11
+
+- CI: runs for a push to `develop` or `main` no longer check dependency
+  freshness, so a release published after a pull request passed no longer
+  turns the branch red; pull requests, dispatched runs, local pushes and the
+  daily dependency drift run still check it.
+- CI: the image builds start beside the Rust, UI and Native job instead of
+  after it, so a pull request's checks finish sooner; publishing still needs
+  both.
+
+## v2.9.38 - 2026-12-11
+
+- Tooling: a `ci-preflight` agent skill lists the checks to run before a
+  push or merge that the local suites cannot cover (toolchain, dependency
+  releases, runner tools, file order on Linux), and how to triage a red CI
+  run by its signature.
+
 ## v2.9.37 - 2026-12-11
 
 - Dependencies: `cc` 1.14.0 and `find-msvc-tools` 0.1.18 (build time only).

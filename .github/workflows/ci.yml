@@ -147,7 +147,9 @@ jobs:
 
   docker:
     name: Packaged editions and live Helm checks (${{ matrix.arch }})
-    needs: gates
+    # Starts beside the gates: the image builds use nothing the gates job
+    # produces, and waiting added its whole run time to every pull request.
+    # Publication and the required check still need both.
     strategy:
       fail-fast: false
       matrix:
