@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.36 - 2026-12-11
+
+- Console: the CGQL and Lua editors no longer strip a line break that ends
+  text typed over a selection running to the end of the query. CodeMirror
+  6.44.3 no longer adds a line break to the first edit, so the editor filter
+  that removed it is gone.
+- Dependencies: `@playwright/test` 1.66.0.
+
 ## v2.9.35 - 2026-12-10
 
 - Performance: a text search no longer writes its index to disk before it
