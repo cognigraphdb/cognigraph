@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.41 - 2026-12-11
+
+- Dependencies: `rustls` 0.23.49.
+
 ## v2.9.40 - 2026-12-11
 
 - Tooling: the push hook accepts a release tag on a commit already on

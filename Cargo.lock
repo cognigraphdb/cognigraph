@@ -338,7 +338,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "cognigraph-artifacts"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "cognigraph-core",
  "cognigraph-governance",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-auth"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "argon2",
  "async-trait",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cache"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cli"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "cognigraph-artifacts",
  "cognigraph-core",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-construct"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-core"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "async-trait",
  "serde",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-embeddings"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-governance"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-lua"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "cognigraph-core",
  "cognigraph-native",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-native"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-query"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-server"
-version = "2.9.40"
+version = "2.9.41"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -875,7 +875,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2414,7 +2414,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2642,14 +2642,14 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "rustls"
-version = "0.23.48"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
@@ -2699,7 +2699,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3230,7 +3230,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3803,7 +3803,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
