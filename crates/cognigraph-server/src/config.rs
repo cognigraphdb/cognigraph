@@ -373,6 +373,12 @@ impl Config {
             ),
             ui_dist: s.text("COGNIGRAPH_UI_DIST"),
         };
+        if let Some(base) = config.openai_base_url.take() {
+            match crate::embedding_endpoint::openai_base_url(&base) {
+                Ok(base) => config.openai_base_url = Some(base),
+                Err(error) => s.reject(&error.name, error.problem),
+            }
+        }
         match crate::embedding_endpoint::openai_embedding_endpoint(
             &crate::embedding_endpoint::EndpointSettings {
                 provider: config.embedding_provider,

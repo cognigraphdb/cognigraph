@@ -228,25 +228,17 @@ return graph.similarity("embeddings", {0.1, 0.2, 0.3, --[[ ... ]]}, {
 })
 ```
 
-### Find similar documents to a given one
+### Fetch the documents behind similarity hits
+
+Reads never return a stored vector: a read of a document that has one
+carries only the `_vector` marker, such as `{"dimension": 3}`. A script
+therefore cannot look up a document's vector and search with it; it searches
+with a vector written into the script. To find documents similar to a stored
+one, send its text as the `query` of `POST /api/search/semantic`, which
+embeds it (an embedding provider is needed).
 
 ```lua
-local doc_key = "100"
-
--- Get the document and its embedding
-local emb = graph.query([[
-    FOR e IN embeddings
-        FILTER e.document_id == CONCAT("documents/", @key)
-        LIMIT 1
-        RETURN e.embedding
-]], { key = doc_key })
-
-if not emb or #emb == 0 then
-    return { error = "no embedding found for document " .. doc_key }
-end
-
--- Search for similar (works on any backend)
-local hits = graph.similarity("embeddings", emb[1], {
+local hits = graph.similarity("embeddings", {0.1, 0.2, 0.3}, {
     threshold = 0.6,
     limit = 5
 })
@@ -497,7 +489,7 @@ require("socket")          -- attempt to call global 'require' (a nil value)
 | `graph.create_document(collection, doc)` | Create a document (`documents:write`) | All |
 | `graph.update_document(collection, key, merge)` | Partially update a document (`documents:write`) | All |
 | `graph.replace_document(collection, key, doc)` | Replace a document (`documents:write`) | All |
-| `graph.delete_document(collection, key)` | Delete a document | All |
+| `graph.delete_document(collection, key)` | Delete a document (`documents:write`) | All |
 | `graph.neighbors(vertex_id, direction?, collection?, limit?)` | Get adjacent edges (at most 1,000) | All |
 | `graph.traverse(start_vertex, opts)` | Multi-hop graph traversal | All |
 | `graph.upsert_edge(from, to, type, data?, collection?)` | Create or update an edge | All |

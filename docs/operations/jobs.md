@@ -1,5 +1,7 @@
 # Jobs
 
+**Edition:** Enterprise
+
 ## Durable governed jobs (M16-M17)
 
 Durable jobs cover four kinds. Every generic submission is `{kind,input}`;
@@ -56,14 +58,16 @@ all chunks. It uses the normal 2 MiB body ceiling and
 `COGNIGRAPH_REQUEST_TIMEOUT_SECS` (30 seconds by default); split larger corpora
 into consecutive requests. There is no `construct.directed` job kind.
 
-A missing space is created as an accepted, rule-less space before completion;
-that space can remain after a later failure. Facts pass taxonomy, quote,
+A missing space is created as an accepted, rule-less space once the model has
+answered, so a failed completion creates nothing. Facts pass taxonomy, quote,
 endpoint, and affirmative-restraint gates. Text is NFC before hashes and spans;
-quote matching also tolerates ASCII case and whitespace runs. A valid result
-atomically replaces **all occurrences for each supplied chunk**, even if no
-proposal survives or the model returns `{"facts":[]}`. It is not append-only or
-restricted to replacing the requested taxonomy's relations. Other chunks keep
-their evidence. Malformed/failed completions do not replace occurrences.
+quote matching also tolerates ASCII case and whitespace runs. For each supplied
+chunk, a valid result atomically replaces **the directed facts of the requested
+relations**, even if no proposal survives or the model returns
+`{"facts":[]}`. Rule-grounded facts and directed facts of other relations stay
+while the chunk's text is unchanged; changed text removes every earlier
+occurrence of the chunk. Other chunks keep their evidence. Malformed/failed
+completions do not replace occurrences.
 Model output may vary between calls, so request replay is not a frozen result.
 Active governed deployments fence this legacy writer before provider calls;
 use the governed workflow for deployed generations. See the
@@ -114,7 +118,8 @@ instead of reading the whole collection. Submission reads only the source's
 keys, at most one past the 10,000 cap. Ordinary updates require explicit regeneration. Recovery from
 old malformed Unicode references follows the [reference-repair procedure](reference-repair.md).
 
-The configuration table above covers independent provider/model selection.
+Each lane's provider and model are chosen independently in the
+[configuration reference](configuration.md#configuration-reference).
 For example, set the main lane to OpenAI/Luna and the side-view lane to Gemini
 with both provider keys configured. Merely setting `COGNIGRAPH_SIDEVIEWS_MODEL`
 keeps the inherited provider. Dedicated review judges use the shared validated

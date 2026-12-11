@@ -70,7 +70,7 @@ spec:
               value: {{ .Values.storage.mode | quote }}
             - name: COGNIGRAPH_VECTOR_MODE
               value: {{ .Values.storage.vectorMode | quote }}
-            {{- if .Values.storage.cacheBytes }}
+            {{- if include "cognigraph.given" .Values.storage.cacheBytes }}
             - name: COGNIGRAPH_CACHE_BYTES
               value: {{ include "cognigraph.whole" (list "storage.cacheBytes" .Values.storage.cacheBytes) | quote }}
             {{- end }}

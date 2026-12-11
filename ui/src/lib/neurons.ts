@@ -89,6 +89,12 @@ export const KIND_META: Record<NeuronKind, { label: string; hint: string }> = {
   },
 };
 
+/// What a neuron of this kind influences once accepted: rank hints reweight
+/// retrieval only, every other kind takes part in construction.
+export function neuronInfluence(kind: NeuronKind): string {
+  return kind === "relation_rank_hint" ? "retrieval ranking" : "construction";
+}
+
 export const GRADUATION_REASON_META: Record<GraduationReason, string> = {
   covered_by_base: "Covered by base rules — the space grounds this fact without the neuron.",
   covered_by_others: "Covered by other accepted neurons — removing it changes nothing.",

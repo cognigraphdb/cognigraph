@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { NeuronDoc } from "./neurons.ts";
-import { factOf, formatUnixSeconds, triggersOf, verdictsFor } from "./neurons.ts";
+import { factOf, formatUnixSeconds, neuronInfluence, triggersOf, verdictsFor } from "./neurons.ts";
+
+describe("neuronInfluence", () => {
+  test("a rank hint influences retrieval ranking, every other kind construction", () => {
+    expect(neuronInfluence("relation_rank_hint")).toBe("retrieval ranking");
+    for (const kind of ["alias", "relation_hint", "relation_blocker"] as const) {
+      expect(neuronInfluence(kind)).toBe("construction");
+    }
+  });
+});
 
 const base: NeuronDoc = {
   _key: "n1",

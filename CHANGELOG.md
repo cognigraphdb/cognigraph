@@ -3,6 +3,27 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.34 - 2026-12-10
+
+- Fixes: paged storage with any vector mode other than sidecar vectors, and
+  a malformed `OPENAI_BASE_URL`, are refused at start (exit 78) instead of
+  failing after the server is up.
+- Helm chart 0.5.1: `storage.cacheBytes: 0` is passed to the server instead
+  of being treated as unset; the chart README says to install from `main`,
+  where the default image tag is published.
+- Console: a link to a document opens it without waiting for the
+  collection's first text search; the hybrid results line shows the BM25
+  weight applied and the term coverage; tenant, neuron, search, embed and
+  restore explanations match the server.
+- TypeScript client 0.3.0: upsert batch operations, `UnprocessableError`
+  and `QueryBudgetError` for 422 answers, and no retry of a 503 for an
+  unconfigured provider.
+- Docs: Enterprise-only pages and sections are marked; the CGQL and HTTP
+  reference, operations, governance, jobs and authentication guides,
+  examples and DataOps guides, and architecture, benchmark and verification
+  pages now match the code.
+- Dependencies: `@types/node` 26.6.12.
+
 ## v2.9.33 - 2026-12-10
 
 - Tooling: the public-boundary check lists its findings in path order on

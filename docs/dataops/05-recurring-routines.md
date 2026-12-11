@@ -6,6 +6,8 @@ plus the small set of periodic checks that keep a space healthy.
 
 ## When source documents change
 
+**Edition:** Enterprise
+
 Document text drift is the failure mode Semantic Neurons exist for:
 trigger phrases stop appearing, pathways die silently, recall collapses
 while nothing errors. The routine:
@@ -66,6 +68,8 @@ independently validated repair of real-world drift.
 
 ## When the ontology changes
 
+**Edition:** Enterprise
+
 A new entity or relation rule is a *vocabulary* change: bump `version` in the
 candidate's base space, rebuild and re-measure the exact typed candidate, then
 submit a new signed M25 revision and independent review. Generic updates to
@@ -119,7 +123,7 @@ Weekly-ish, or after every significant load:
 
 ```cgql
 // unembedded chunks (should be zero)
-FOR c IN chunks_raw FILTER c.embedding == null RETURN c._key
+FOR c IN chunks_raw FILTER c._vector == null RETURN c._key
 ```
 
 ```cgql

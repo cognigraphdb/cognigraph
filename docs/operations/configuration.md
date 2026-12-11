@@ -80,6 +80,7 @@ the start the same way:
 |---|---|
 | `COGNIGRAPH_STORAGE_MODE`, `COGNIGRAPH_VECTOR_MODE`, `COGNIGRAPH_CACHE_BYTES`, `COGNIGRAPH_PAGE_CACHE_BYTES` | Neither `COGNIGRAPH_NATIVE_PATH` nor `COGNIGRAPH_DATA_DIR` is set: the store is in memory |
 | `COGNIGRAPH_CACHE_BYTES` | `COGNIGRAPH_STORAGE_MODE` is not `paged`: only paged storage keeps a document cache |
+| `COGNIGRAPH_STORAGE_MODE=paged` | `COGNIGRAPH_VECTOR_MODE` is not `sidecar` (it defaults to `embedded`): paged storage keeps no vectors in the store, for one store and for tenant stores alike |
 | `COGNIGRAPH_QUERY_CACHE_PATH` | `COGNIGRAPH_QUERY_CACHE_BACKEND` is `memory` |
 | `COGNIGRAPH_JWT_TTL_SECS` | `COGNIGRAPH_JWT_SECRET` is not set: no sessions are issued |
 | `COGNIGRAPH_NATIVE_PATH` | Enterprise, together with `COGNIGRAPH_DATA_DIR`. The container image sets `COGNIGRAPH_NATIVE_PATH`; clear it with an empty value (`-e COGNIGRAPH_NATIVE_PATH=`) when you set a data directory |
@@ -163,7 +164,7 @@ its tuning being removed or rewritten:
 | `COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` | 30 | Seconds a connection has to deliver a complete request head, counted from the connection's start for its first request and, on HTTP/1, from the end of the previous response for each later one; past it the connection is closed without a response. An idle kept-alive HTTP/1 connection is closed after the same time. At least 1 |
 | `COGNIGRAPH_MAX_CONNECTIONS` | 4096 | Open client connections at most. Past it the server stops accepting until a connection closes; new clients wait in the operating system's listen backlog. Keep it below the process's file-descriptor limit. At least 1 |
 | `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` | 25 | On SIGTERM or SIGINT the server stops accepting, lets in-flight requests finish and, in Enterprise, waits for running job steps to checkpoint, both at once; it exits when they are done or after this many seconds, abandoning what is still running. Set it below the orchestrator's stop grace period (Kubernetes and the Helm chart: 30 s; `docker stop`: 10 s unless `--time` or `stop_grace_period` says otherwise). At least 1 |
-| `COGNIGRAPH_LOG_FORMAT` | `text` | `text` or `json`; `json` for log shippers |
+| `COGNIGRAPH_LOG_FORMAT` | `text` (`json` in the container image) | `text` or `json`; `json` for log shippers |
 | `RUST_LOG` | unset | Log filter in `tracing` directive syntax; the server adds `cognigraph=info` to it. `RUST_LOG=tower_http=info` adds a line per request ([Running](running.md)) |
 | `COGNIGRAPH_UI_DIST` | unset | Directory with the built console (`ui/dist`). When set, the server serves it with an SPA fallback: real files win, a missing top-level file answers 404, any other non-`/api` path answers `index.html` so the console's path URLs deep-link. Unknown `/api` paths stay JSON 404. Cache and security headers: see [Running](running.md). Unset = API-only. |
 

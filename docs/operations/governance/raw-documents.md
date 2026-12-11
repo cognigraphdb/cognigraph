@@ -1,5 +1,7 @@
 # Raw Documents
 
+**Edition:** Enterprise
+
 ### M23 raw-document preparation
 
 M23 does not alter or reinterpret M22. It adds a fresh context generation that

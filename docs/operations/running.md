@@ -45,13 +45,19 @@ docker build -t cognigraph .
 docker run -d -p 3000:3000 -v cognigraph-data:/data cognigraph
 ```
 
-or, production-shaped (auth + cache + budgets + JSON logs):
+or, production-shaped (auth + cache + budgets + JSON logs), with secrets
+generated into a file only you can read:
 
 ```sh
-COGNIGRAPH_ADMIN_PASSWORD=change-me \
-COGNIGRAPH_HOST_ADMIN_PASSWORD=use-another-secret \
-COGNIGRAPH_JWT_SECRET=$(openssl rand -hex 32) docker compose up -d
+umask 077
+printf 'COGNIGRAPH_ADMIN_PASSWORD=%s\nCOGNIGRAPH_HOST_ADMIN_PASSWORD=%s\nCOGNIGRAPH_JWT_SECRET=%s\n' \
+  "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > cognigraph.env
+docker compose --env-file cognigraph.env up -d
 ```
+
+The admin passwords to sign in with are in `cognigraph.env`; keep it out of
+version control. The server refuses the placeholder values published in
+`.env.example` (such as `change-me`) for every secret.
 
 The image runs as UID/GID 10001 on the distroless static runtime: CA
 certificates, time zone data and two static binaries, with no C library,
@@ -83,7 +89,8 @@ COGNIGRAPH_NATIVE_PATH=/var/lib/cognigraph/cognigraph.redb \
     target/release/cognigraph-server
 ```
 
-A `.env` file in the working directory is loaded at startup. On SIGTERM or
+The nearest `.env` file at or above the working directory is loaded at
+startup ([configuration](configuration.md)). On SIGTERM or
 SIGINT the server stops accepting, drains connections and checkpoints running
 jobs together, and exits within `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` (25 s by
 default; set it below the orchestrator's stop grace period). systemd
@@ -119,7 +126,9 @@ A single-node Helm chart lives in [`deploy/helm/cognigraph`](../../deploy/helm/c
 StatefulSet with a persistent volume, auth Secret, probes on `/health` and
 `/health/database`. Back it up with the bundled `cognigraph export` or a volume
 snapshot (see the chart README). `replicaCount`
-is fixed at 1; read replicas are not implemented.
+is fixed at 1; read replicas are not implemented. Install it from `main`:
+the chart's default image tag is its version, published only for releases
+([chart image notes](../../deploy/helm/cognigraph/README.md#image)).
 
 ```sh
 helm install cognigraph ./deploy/helm/cognigraph -n cognigraph --create-namespace \
@@ -245,7 +254,10 @@ without it the browser refuses the API's answers), then run
 keeping the browser's host and protocol. To select different ports:
 
 ```sh
-# From ui/: UI on 3020, an already-running Rust API on 38471.
+# The Rust API on 38471, accepting the UI's origin:
+COGNIGRAPH_HOST=127.0.0.1 COGNIGRAPH_PORT=38471 \
+COGNIGRAPH_CORS_ALLOWED_ORIGINS=http://localhost:3020 cargo run -p cognigraph-server
+# From ui/: UI on 3020.
 COGNIGRAPH_UI_DEV_API_PORT=38471 bun --port=3020 ./index.html
 ```
 
@@ -266,10 +278,8 @@ A fresh session on an authentication-disabled server is labelled accordingly.
 JSON results in the console (Query, Lua, Graph, Construct, Operations, search
 and the inspectors) show at most the first 1,000 pretty-printed lines. A
 longer result says how many lines are not shown and offers **Download full
-JSON**, which saves the whole response as `result.json`. The document
-inspector's JSON tab shows a stored embedding vector as its length, for
-example `"[1536 numbers, not shown]"`; **Edit** still opens the full stored
-document. To keep a large read fast end to end, bound it in CGQL with
+JSON**, which saves the whole response as `result.json`. Reads never return a
+document's stored `embedding`, so the document inspector does not show it. To keep a large read fast end to end, bound it in CGQL with
 `LIMIT` or set `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`.
 
 Document content keeps the server's number text in the Collections screen,

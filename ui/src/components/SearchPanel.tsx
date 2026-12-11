@@ -9,6 +9,7 @@ import {
   buildSearchRequest,
   extractHits,
   friendlySearchError,
+  hybridWeighting,
   SEARCH_MODE_META,
   type SearchFormValues,
   type SearchHit,
@@ -47,6 +48,7 @@ export function SearchPanel({ api, mode }: SearchPanelProps) {
   const running = result.status === "pending";
   const raw = result.status === "success" ? result.data : undefined;
   const hits = raw ? extractHits(raw) : undefined;
+  const weighting = raw ? hybridWeighting(raw) : undefined;
   const elapsed = "elapsed" in result ? result.elapsed : undefined;
 
   useEffect(() => {
@@ -216,6 +218,7 @@ export function SearchPanel({ api, mode }: SearchPanelProps) {
             <span className="workspace-count">
               {hits.length} {hits.length === 1 ? "hit" : "hits"}
               {elapsed !== undefined ? ` · ${elapsed} ms` : ""}
+              {weighting !== undefined ? ` · ${weighting}` : ""}
             </span>
           </div>
           <Table<SearchHit>

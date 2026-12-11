@@ -7,11 +7,18 @@ hints and smaller OpenAI vectors; see [December 2026 additions](#december-2026-a
 2026-12-09 with the BM25 evidence weight that hybrid search uses by default
 since v2.9.26, and Gemini query hints; see
 [Evidence-weighted hybrid search and Gemini hints](#evidence-weighted-hybrid-search-and-gemini-hints).
-**Verdict up front:** Gemini `gemini-embedding-2` retrieved best in every
-language and every configuration. OpenAI `text-embedding-3-large` was second
-and `text-embedding-3-small` a distant fourth. Gemini lost little when queries
-were not in English. Side views helped much less than the July evaluation
-reported.
+**Verdict up front (September runs, chunks counted with `parent_hits: sum`):**
+Gemini `gemini-embedding-2` retrieved best in every language and every
+configuration. OpenAI `text-embedding-3-large` was second and
+`text-embedding-3-small` a distant fourth of five. Gemini lost little when
+queries were not in English. Side views helped much less than the July
+evaluation reported.
+
+**December runs, under the default `best`:** Gemini still retrieved best in
+every language. Qwen3-Embedding 8B with query hints was second in vector-only
+search in every language, ahead of `text-embedding-3-large`, and level with it
+in hybrid search with side views. `text-embedding-3-small` ranked fourth to
+eighth of ten in vector-only search and fifth to seventh in hybrid search.
 
 ## Setup
 
@@ -207,7 +214,9 @@ The server does not meter provider cost.
   September models were rerun to get them.
 - **Gemini through Vertex AI:** the Gemini rerun used `gemini-embedding-2`
   on Vertex AI's `global` endpoint, through a loopback OpenAI-compatible
-  bridge, because the `gemini` provider calls the Gemini Developer API only.
+  bridge, because the `gemini` provider then (2.9.17) called the Gemini
+  Developer API only; since 2.9.25 it runs on Vertex AI itself (see
+  Consequences below).
 - **Smaller OpenAI vectors:** `text-embedding-3-large` at 1536, 1024, 512 and
   256 dimensions with `COGNIGRAPH_EMBEDDING_DIMENSIONS` (default 3072). Every
   stored chunk and side-view vector was read back at the requested size.
@@ -301,9 +310,12 @@ side views:
    0.895 to 0.917 in every language. In hybrid search with side views under
    `best` it is level with OpenAI `text-embedding-3-large`: no paired
    interval excludes zero.
-5. **DashScope `text-embedding-v4` sits between OpenAI small and large.**
-   It is 0.08 to 0.14 below `text-embedding-3-large` in hybrid search with
-   side views under `best`. `text-embedding-v3` is weaker than v4 in
+5. **DashScope `text-embedding-v4` is level with OpenAI small, well below
+   large.** It is 0.08 to 0.14 below `text-embedding-3-large` in hybrid
+   search with side views under `best`. Against `text-embedding-3-small` in
+   the same search it is lower in English, Portuguese and Spanish (by 0.005
+   to 0.008) and higher in German and French; in vector-only search under
+   `best` it is level or higher, except in Spanish. `text-embedding-v3` is weaker than v4 in
    hybrid search in every language.
 6. **Granite R2 and BGE-M3 trail.** Under `best` they do reasonably in English
    vector search (0.78 to 0.81 for Granite 311M and BGE-M3), but lose much more
