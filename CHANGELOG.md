@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.40 - 2026-12-11
+
+- Tooling: the push hook accepts a release tag on a commit already on
+  `develop` or `main`, including `main`'s promotion merge, without a version
+  bump, and its checks skip dependency freshness for it (advisories still
+  run), so a dependency released after integration no longer blocks tagging
+  that version.
+- Dependencies: `@babel/runtime` 8.1.7 and 7.29.19 in the console (indirect); `tracing-core` 0.1.37, `tracing-attributes` 0.1.32, `mio` 1.2.6 and `socket2` 0.6.6.
+
 ## v2.9.39 - 2026-12-11
 
 - CI: runs for a push to `develop` or `main` no longer check dependency
