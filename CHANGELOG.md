@@ -3,6 +3,16 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.39 - 2026-12-11
+
+- CI: runs for a push to `develop` or `main` no longer check dependency
+  freshness, so a release published after a pull request passed no longer
+  turns the branch red; pull requests, dispatched runs, local pushes and the
+  daily dependency drift run still check it.
+- CI: the image builds start beside the Rust, UI and Native job instead of
+  after it, so a pull request's checks finish sooner; publishing still needs
+  both.
+
 ## v2.9.38 - 2026-12-11
 
 - Tooling: a `ci-preflight` agent skill lists the checks to run before a

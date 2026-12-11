@@ -21,7 +21,15 @@ tasks:
       - bun scripts/check-no-python.ts
       - bun scripts/check-arangodump-fixtures.ts
       - task: advisories
+      # Not on a push run: a push to develop or main is a merged pull request
+      # whose run passed this gate on the same tree, and a release published
+      # since would turn the branch red without a change in it. The daily
+      # dependency-drift workflow reports that drift; local pushes, pull
+      # requests and dispatched runs (publishing too) still run the gate.
       - task: dependencies
+        if: '[ "${GITHUB_EVENT_NAME:-}" != push ]'
+      - cmd: echo "Dependency freshness not checked on a push run; the daily dependency-drift workflow reports drift."
+        if: '[ "${GITHUB_EVENT_NAME:-}" = push ]'
       - task: scripts
       - bun scripts/check-server-modularity.ts
       - bun scripts/check-editions.ts

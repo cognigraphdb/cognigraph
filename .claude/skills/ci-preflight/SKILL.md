@@ -28,6 +28,10 @@ run by its signature before changing any code.
    locale-sensitive comparisons: sort explicitly. macOS (APFS) returns
    directory entries in name order; Linux (ext4) does not, so a test can pass
    locally and fail in CI.
+6. Before handing a change to the hook, run the whole suite it touches
+   (`task scripts`, `task ui`, `task rust`), not only its tests: the suites
+   include format, lint and type checks, and a carried-over patch can fail
+   a formatter that changed since it was written.
 
 ## Before a merge into develop
 

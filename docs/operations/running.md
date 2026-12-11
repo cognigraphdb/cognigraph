@@ -77,7 +77,8 @@ The Dockerfile pins each base image by digest, so rebuilding a commit uses
 the same base images. Its builder compiles both editions in one layer before
 `COGNIGRAPH_EDITION` is read: the second edition's build reuses that layer,
 and a single-edition build still compiles both. `task dependencies` (part of
-`task ci` and the daily dependency drift run) reports a pin whose tag now
+`task ci`, except on CI runs for a push, and of the daily dependency drift
+run) reports a pin whose tag now
 resolves to another digest; refresh it by replacing the digest with the one
 `docker buildx imagetools inspect IMAGE:TAG` prints.
 

@@ -216,6 +216,14 @@ describe("CI workflow", async () => {
     expect(runs(job(flow, "docker"))).not.toContain("task images:publish");
   });
 
+  // The image builds use nothing the gates job produces; waiting for it added
+  // its whole run time (26 to 37 minutes) to every pull request. Publication
+  // still needs both, and so does the required check.
+  test("the docker job builds beside the gates; publication still needs both", () => {
+    expect(job(flow, "docker").needs).toBeUndefined();
+    expect(new Set([job(flow, "publish").needs].flat())).toEqual(new Set(["gates", "docker"]));
+  });
+
   test("the Apple Silicon job builds and smokes both editions beside the gates", () => {
     const platforms = job(flow, "platforms");
     expect(platforms["runs-on"]).toBe("macos-15");
