@@ -3,6 +3,10 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.37 - 2026-12-11
+
+- Dependencies: `cc` 1.14.0 and `find-msvc-tools` 0.1.18 (build time only).
+
 ## v2.9.36 - 2026-12-11
 
 - Console: the CGQL and Lua editors no longer strip a line break that ends
