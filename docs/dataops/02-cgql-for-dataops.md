@@ -184,7 +184,9 @@ FOR d IN docs
 ```cgql
 // chunks that never grounded a fact (after guide 04)
 FOR c IN chunks
-  LET used = (FOR f IN facts FILTER f.evidence_chunk_id == c.id RETURN 1)
+  LET used = (FOR f IN facts
+    FILTER f.space_id == c.space_id AND f.evidence_chunk_id == c.chunk_id
+    RETURN 1)
   FILTER LENGTH(used) == 0
   RETURN c._key
 ```

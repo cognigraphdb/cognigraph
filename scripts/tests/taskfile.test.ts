@@ -12,7 +12,9 @@ function planned(name: string, env: Record<string, string | undefined> = {}): [s
   // pattern below; NO_COLOR keeps the plain form on every runner.
   const result = Bun.spawnSync(["task", "--dry", name], {
     cwd: root,
-    env: { ...process.env, NO_COLOR: "1", ...env },
+    // GitHub sets GITHUB_EVENT_NAME in every step; cleared here so a push run
+    // of these tests plans what a local run plans, unless a test sets it.
+    env: { ...process.env, NO_COLOR: "1", GITHUB_EVENT_NAME: "", ...env },
   });
   if (result.exitCode !== 0) throw new Error(`task --dry ${name}: ${result.stderr.toString()}`);
   return result.stderr
@@ -57,6 +59,7 @@ describe("ci", () => {
       "cargo fmt --all -- --check",
       "actionlint",
       "bun scripts/check-public-distribution.ts",
+      "bun scripts/check-public-boundary.ts --siblings",
       "bun scripts/check-no-python.ts",
       "bun scripts/check-arangodump-fixtures.ts",
       "bun scripts/check-docs.ts",
@@ -71,6 +74,36 @@ describe("ci", () => {
 
   test("the freshness gate also reports base images behind their tags", () => {
     expect(commands("dependencies")).toContain("bun scripts/check-base-images.ts");
+  });
+
+  // A push to develop or main is a merged pull request whose run already passed
+  // the freshness gate on the same tree; a release published after that run
+  // would turn the branch red without any change in it. The daily
+  // dependency-drift workflow reports such drift instead.
+  const FRESHNESS = ["bun scripts/dependency_freshness.ts", "bun scripts/check-base-images.ts"];
+  test("a push run skips the freshness gate and keeps the advisories", () => {
+    const push = commands("ci", { GITHUB_EVENT_NAME: "push" });
+    for (const command of FRESHNESS) expect(push).not.toContain(command);
+    expect(push).toContain("cargo audit --deny unsound");
+    expect(push.some((c) => c.startsWith("echo") && c.includes("freshness"))).toBe(true);
+    expect(push.length).toBe(ci.length - FRESHNESS.length + 1);
+  });
+
+  test("local, pull request, dispatched and scheduled runs keep the freshness gate", () => {
+    for (const event of ["", "pull_request", "workflow_dispatch", "schedule"]) {
+      const run = commands("ci", { GITHUB_EVENT_NAME: event });
+      for (const command of FRESHNESS) expect(run, event).toContain(command);
+      expect(
+        run.some((c) => c.startsWith("echo") && c.includes("freshness")),
+        event,
+      ).toBe(false);
+    }
+  });
+
+  test("the freshness task itself runs whatever the event", () => {
+    for (const event of ["", "push", "schedule"]) {
+      expect(commands("dependencies", { GITHUB_EVENT_NAME: event }), event).toEqual(FRESHNESS);
+    }
   });
 
   test("builds and tests with the lockfile and keeps live-LLM loops off", () => {

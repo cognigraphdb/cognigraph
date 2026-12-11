@@ -1,5 +1,7 @@
 # 04 — Semantic Neurons: governed graph construction
 
+**Edition:** Enterprise
+
 This is the layer that separates CogniGraph's GraphRAG from "ask an LLM
 to extract triples": facts are built **only** where document evidence
 affirms an ontology trigger, every repair arrives inert, and both *recall*
@@ -158,7 +160,7 @@ blockers veto):
 curl -s -X POST $COGNIGRAPH_URL/api/construct/ingest -H "content-type: application/json" -d '{
   "space_type": "acme_supply",
   "chunks": [
-    {"id": "report-p3-c2", "text": "Everyone knows DataCloud runs on Nimbus these days."},
+    {"id": "report-p3-c2", "text": "Everyone knows DataCloud is built on Nimbus these days."},
     {"id": "report-p4-c1", "text": "It is not true that Acme operates DataCloud."}
   ]
 }'
@@ -224,10 +226,10 @@ semantic repair as an operational procedure you schedule; stale-edge cleanup
 itself is now an ingestion invariant.
 
 `degradation_report` is not currently an HTTP/CLI operation and is not an exact
-production-grounding diff. It checks literal authored triggers for affirmed
-presence; it does not expand templates, reproduce sentence endpoint gates, or
-attribute blocker effects. An unrelated occurrence can hide a dead gated
-pathway, and a literal template can look dead. Treat its output as triage, then
+production-grounding diff. It grounds each pathway alone through the same plan
+as ingest: templated triggers expand against the endpoints' names and accepted
+aliases, and the rule's sentence gate applies. It does not apply blockers, so a
+pathway whose only occurrences are vetoed still counts as alive. Treat its output as triage, then
 prove a proposed candidate through exact M22/M23 derivation/evaluation and the
 M25 signed selection flow. A generation-to-generation causal drift job remains
 future work.
@@ -794,15 +796,12 @@ refused before any model call. A response (first pass or critic) without a
 `facts` array of strings fails the request rather than counting as an answer
 that asserted nothing, which would otherwise read as clean restraint.
 `two_pass: true` adds a completeness-critic second
-pass per question — additions only, trace-checked — which recovered the
-measured selectivity residue (answer recall 77/105 → 91/105 across the
-five reference kits) with restraint clean (0/54) and zero fabrications
-in both modes, at 2× the completion calls. `evidence_sentences: true`
-augments each trace fact line with its licensing sentence (stored
-provenance) — measured best for meta/process-heavy evals (procurement
-11/17 → 15/17, the kit's best-ever) while restraint stayed 0/54; keep
-it off (the default) for entity-dense or adversarial corpora, where it
-distracts, and note the critic pass may then produce guard-caught
+pass per question — additions only, trace-checked — which recovers facts
+the first pass left out without loosening restraint, at 2× the completion
+calls. `evidence_sentences: true` augments each trace fact line with its
+licensing sentence (stored provenance); it helps meta- and process-heavy
+evals. Keep it off (the default) for entity-dense or adversarial corpora,
+where it distracts, and note the critic pass may then produce guard-caught
 fabrications.
 
 Useful CGQL while operating a space:

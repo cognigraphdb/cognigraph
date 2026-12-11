@@ -329,6 +329,7 @@ Project workflow procedures live in `.claude/skills/`:
 - [/check](.claude/skills/check/SKILL.md) runs the standard Rust validation workflow.
 - [/review-changes](.claude/skills/review-changes/SKILL.md) reviews incoming merged work, not local uncommitted changes.
 - [/rust-release-workflow](.claude/skills/release-workflow/SKILL.md) handles release preparation and must respect its confirmation gates.
+- [/ci-preflight](.claude/skills/ci-preflight/SKILL.md) catches the CI failures a local run can catch before a push or merge, and triages a red run by its signature.
 - [/cgql-dev](.claude/skills/cgql-dev/SKILL.md) guides CGQL grammar, validation, planner, executor, and documentation work.
 - [/native-backend-dev](.claude/skills/native-backend-dev/SKILL.md) guides Native storage, traversal, vector search, and query routing work.
 - [/backend-contract](.claude/skills/backend-contract/SKILL.md) checks shared `GraphBackend` semantics across Native storage modes, the server's wrappers and the capability test doubles.

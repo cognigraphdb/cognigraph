@@ -1,15 +1,30 @@
 //! Shared, snapshot-based completion configuration for servers and harnesses.
 
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
 use anyhow::{Context, Result, bail};
 
 use super::{
     CompletionProvider, DEFAULT_GEMINI_COMPLETION_MODEL, DEFAULT_OPENAI_COMPLETION_MODEL,
     GeminiCompletion, OpenAiCompletion,
 };
+use crate::google_auth::{CREDENTIALS_ENV, GoogleCredentials};
+use crate::vertex::{PROJECT, Vertex, VertexSettings};
+
+/// What the Application Default Credentials search reads.
+const GOOGLE_ENV: [&str; 5] = [
+    CREDENTIALS_ENV,
+    "CLOUDSDK_CONFIG",
+    "HOME",
+    "APPDATA",
+    "GCE_METADATA_HOST",
+];
 
 /// Completion, side-view, and dedicated judge settings captured together. An absent provider and
 /// absent keys disable the optional lane; an explicit provider must be valid
-/// and have its own nonempty key. Never include credentials in diagnostics.
+/// and have its own nonempty key, or for Gemini a Vertex AI project. Never
+/// include credentials in diagnostics.
 pub struct CompletionConfig {
     provider: Option<String>,
     model: Option<String>,
@@ -21,6 +36,13 @@ pub struct CompletionConfig {
     openai_base: Option<String>,
     gemini_key: Option<String>,
     gemini_base: Option<String>,
+    /// Whether a Vertex AI project is set, valid or not.
+    vertex_set: bool,
+    /// Vertex AI mode, or why its settings cannot be used.
+    vertex: Result<Option<VertexSettings>, String>,
+    google_env: HashMap<&'static str, String>,
+    /// Shared by every Gemini lane on Vertex AI; read on first use unless given.
+    google: OnceLock<Arc<GoogleCredentials>>,
 }
 
 impl CompletionConfig {
@@ -28,8 +50,42 @@ impl CompletionConfig {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
+    /// Use these credentials for the Gemini lanes on Vertex AI instead of
+    /// searching for them again (the server checks them once at start).
+    pub fn with_google_credentials(self, credentials: Arc<GoogleCredentials>) -> Self {
+        let _ = self.google.set(credentials);
+        self
+    }
+
     fn from_lookup(mut lookup: impl FnMut(&str) -> Option<String>) -> Self {
+        let mut vertex_env = HashMap::new();
+        for name in [
+            PROJECT,
+            crate::vertex::LOCATION,
+            "GEMINI_API_KEY",
+            "GEMINI_BASE_URL",
+        ] {
+            if let Some(value) = lookup(name) {
+                vertex_env.insert(name, value);
+            }
+        }
+        let vertex =
+            VertexSettings::read(|name| vertex_env.get(name).cloned()).map_err(|problems| {
+                problems
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            });
+        let google_env = GOOGLE_ENV
+            .into_iter()
+            .filter_map(|name| lookup(name).map(|value| (name, value)))
+            .collect();
         Self {
+            vertex_set: nonempty(vertex_env.get(PROJECT).cloned()).is_some(),
+            vertex,
+            google_env,
+            google: OnceLock::new(),
             provider: lookup("COGNIGRAPH_COMPLETION_PROVIDER"),
             model: nonempty(lookup("COGNIGRAPH_COMPLETION_MODEL")),
             sideviews_provider: lookup("COGNIGRAPH_SIDEVIEWS_PROVIDER"),
@@ -47,7 +103,7 @@ impl CompletionConfig {
         let provider = self.provider.as_deref().or_else(|| {
             if self.openai_key.is_some() {
                 Some("openai")
-            } else if self.gemini_key.is_some() {
+            } else if self.gemini_key.is_some() || self.vertex_set {
                 Some("gemini")
             } else {
                 None
@@ -112,6 +168,23 @@ impl CompletionConfig {
     }
 
     fn named_spec(&self, provider: &str, model: Option<String>) -> Result<ProviderSpec> {
+        if provider.trim() == "gemini" {
+            match &self.vertex {
+                Err(problems) => bail!("{problems}"),
+                Ok(Some(settings)) => {
+                    let credentials = self.google_credentials()?;
+                    return Ok(ProviderSpec {
+                        kind: ProviderKind::Gemini,
+                        key: String::new(),
+                        vertex: Some(Vertex::new(settings.clone(), credentials)),
+                        base: String::new(),
+                        model: nonempty(model)
+                            .unwrap_or_else(|| DEFAULT_GEMINI_COMPLETION_MODEL.into()),
+                    });
+                }
+                Ok(None) => {}
+            }
+        }
         let (kind, key, base, base_env, default_model) = match provider.trim() {
             "openai" => (
                 ProviderKind::OpenAi,
@@ -126,9 +199,12 @@ impl CompletionConfig {
             ),
             "gemini" => (
                 ProviderKind::Gemini,
-                self.gemini_key
-                    .as_ref()
-                    .context("GEMINI_API_KEY required for the gemini completion provider")?,
+                self.gemini_key.as_ref().with_context(|| {
+                    format!(
+                        "GEMINI_API_KEY required for the gemini completion provider \
+                             (or {PROJECT} for Vertex AI)"
+                    )
+                })?,
                 self.gemini_base
                     .as_deref()
                     .unwrap_or("https://generativelanguage.googleapis.com/v1beta"),
@@ -149,11 +225,22 @@ impl CompletionConfig {
         Ok(ProviderSpec {
             kind,
             key: key.clone(),
+            vertex: None,
             base: url.as_str().trim_end_matches('/').to_owned(),
             // Always pass a resolved model: OpenAiCompletion's legacy env
             // fallback must not leak into explicitly separate side-view lanes.
             model: nonempty(model).unwrap_or_else(|| default_model.into()),
         })
+    }
+
+    /// The credentials every Gemini lane on Vertex AI shares.
+    fn google_credentials(&self) -> Result<Arc<GoogleCredentials>> {
+        if let Some(found) = self.google.get() {
+            return Ok(found.clone());
+        }
+        let found = GoogleCredentials::from_lookup(|name| self.google_env.get(name).cloned())
+            .context("Application Default Credentials for Vertex AI")?;
+        Ok(self.google.get_or_init(|| Arc::new(found)).clone())
     }
 }
 
@@ -172,6 +259,8 @@ enum ProviderKind {
 struct ProviderSpec {
     kind: ProviderKind,
     key: String,
+    /// Vertex AI in place of the key and base URL (Gemini only).
+    vertex: Option<Vertex>,
     base: String,
     model: String,
 }
@@ -184,6 +273,9 @@ impl ProviderSpec {
                 Some(self.base),
                 Some(self.model),
             )?)),
+            ProviderKind::Gemini if self.vertex.is_some() => Ok(Box::new(
+                GeminiCompletion::vertex(self.vertex.expect("checked"), Some(self.model))?,
+            )),
             ProviderKind::Gemini => Ok(Box::new(GeminiCompletion::new(
                 self.key,
                 Some(self.base),
@@ -198,7 +290,7 @@ impl ProviderSpec {
 pub fn completion_from_env() -> Result<Box<dyn CompletionProvider>> {
     CompletionConfig::from_env()
         .completion_provider()?
-        .context("completion provider requires OPENAI_API_KEY or GEMINI_API_KEY")
+        .context("completion provider requires OPENAI_API_KEY, GEMINI_API_KEY or COGNIGRAPH_GEMINI_VERTEX_PROJECT")
 }
 
 /// Build an explicit benchmark provider/model pair. An omitted model uses the
@@ -216,9 +308,13 @@ pub fn provider_named(
 pub fn sideviews_provider_from_env() -> Result<Box<dyn CompletionProvider>> {
     CompletionConfig::from_env()
         .sideviews_provider()?
-        .context("side-view provider requires OPENAI_API_KEY or GEMINI_API_KEY")
+        .context("side-view provider requires OPENAI_API_KEY, GEMINI_API_KEY or COGNIGRAPH_GEMINI_VERTEX_PROJECT")
 }
 
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "config_vertex_tests.rs"]
+mod vertex_tests;

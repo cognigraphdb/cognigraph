@@ -38,6 +38,20 @@ pub struct SearchHit {
     pub source: Option<String>,
 }
 
+/// A full-text search's hits and the evidence the search found for its query.
+#[derive(Debug, Clone, Default)]
+pub struct TextSearchResult {
+    /// The hits, best first, as [`crate::GraphBackend::text_search`] returns them.
+    pub hits: Vec<SearchHit>,
+    /// The share, from 0 to 1, of the query's term weight whose terms occur
+    /// in the searched fields of the collection. Each query term weighs its
+    /// inverse document frequency, and a term no document holds weighs the
+    /// most a term can, so a query whose distinctive words the collection
+    /// does not use scores near 0. `None` when the backend does not measure
+    /// it.
+    pub term_coverage: Option<f64>,
+}
+
 /// An embedding record stored alongside documents
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Embedding {

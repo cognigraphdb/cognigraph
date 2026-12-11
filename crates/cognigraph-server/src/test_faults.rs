@@ -189,6 +189,22 @@ impl GraphBackend for FaultyBackend {
         }
         self.inner.text_search(c, query, fields, limit).await
     }
+    async fn text_search_with_coverage(
+        &self,
+        c: &str,
+        query: &str,
+        fields: &[String],
+        limit: usize,
+    ) -> Result<cognigraph_core::TextSearchResult> {
+        if self.failing_searches.load(Ordering::SeqCst) {
+            return Err(CogniGraphError::ConnectionError(format!(
+                "synthetic outage searching `{c}`"
+            )));
+        }
+        self.inner
+            .text_search_with_coverage(c, query, fields, limit)
+            .await
+    }
     async fn query(&self, query: &str, binds: HashMap<String, Value>) -> Result<Vec<Value>> {
         self.inner.query(query, binds).await
     }

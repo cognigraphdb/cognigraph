@@ -33,6 +33,9 @@ mod secondary_lookup_tests;
 mod shape_tests;
 #[cfg(test)]
 mod sidecar_validity_tests;
+mod text_index_save;
+#[cfg(test)]
+mod text_index_save_tests;
 mod traversal;
 mod vector;
 mod vectors;
@@ -76,6 +79,9 @@ pub enum StorageMode {
 
 #[derive(Default)]
 pub struct NativeBackend {
+    /// Background saves of text index copies. First, so that dropping the
+    /// backend waits for them before anything else is released.
+    text_index_saves: text_index_save::TextIndexSaves,
     /// Serializes writers from validation through publication. A writer
     /// commits to storage holding only this, so readers are not blocked for
     /// the length of a commit. Lock order is writer, then state.
@@ -99,9 +105,9 @@ pub struct NativeBackend {
     sidecars: RwLock<HashMap<String, std::sync::Arc<VectorSidecar>>>,
     sidecar_rebuilds: AtomicU64,
     /// Lazily built tantivy indexes, keyed by collection + field set.
-    text_indexes: RwLock<HashMap<String, lifecycle::CachedText>>,
+    text_indexes: text_index_save::TextIndexCache,
     /// One build per index identity at a time.
-    text_index_gates: crate::build_gate::BuildGates,
+    text_index_gates: std::sync::Arc<crate::build_gate::BuildGates>,
     text_index_builds: AtomicU64,
     /// Lazily built adjacency indexes per edge collection.
     adjacency: RwLock<HashMap<String, std::sync::Arc<AdjacencyIndex>>>,
@@ -378,8 +384,9 @@ impl NativeBackend {
             quantized: RwLock::new(HashMap::new()),
             sidecars: RwLock::new(HashMap::new()),
             sidecar_rebuilds: AtomicU64::new(0),
-            text_indexes: RwLock::new(HashMap::new()),
-            text_index_gates: crate::build_gate::BuildGates::default(),
+            text_index_saves: Default::default(),
+            text_indexes: Default::default(),
+            text_index_gates: Default::default(),
             text_index_builds: AtomicU64::new(0),
             adjacency: RwLock::new(HashMap::new()),
             quantized_builds: AtomicU64::new(0),

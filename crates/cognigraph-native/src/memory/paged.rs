@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use cognigraph_core::{Result, SearchHit, TraversalOpts, TraversalPath};
+use cognigraph_core::{Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
 
 use crate::text_index::TextIndex;
@@ -102,7 +102,7 @@ impl NativeBackend {
         query: &str,
         fields: &[String],
         limit: usize,
-    ) -> Result<Vec<SearchHit>> {
+    ) -> Result<TextSearchResult> {
         let store = self.require_store()?;
         let version = store.collection_revision(collection_name)?.to_string();
         #[cfg(test)]
@@ -122,7 +122,7 @@ impl NativeBackend {
             Some(&dir),
             || Ok(store.collection_revision(collection_name)?.to_string()),
             || {
-                TextIndex::build_from_rows(fields, Some(&dir), &cache_key, |add| {
+                TextIndex::build_from_rows(fields, |add| {
                     let revision =
                         store.for_each_document(collection_name, |key, doc| add(&key, &doc))?;
                     Ok(revision.to_string())
@@ -144,7 +144,10 @@ impl NativeBackend {
                 });
             }
         }
-        Ok(hits)
+        Ok(TextSearchResult {
+            hits,
+            term_coverage: Some(index.term_coverage(query)),
+        })
     }
 
     /// Paged traversal: adjacency built from a redb scan (stamped per edge

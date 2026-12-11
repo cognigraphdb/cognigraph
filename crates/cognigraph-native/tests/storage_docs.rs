@@ -14,9 +14,10 @@ fn read(relative: &str) -> String {
 /// The derivative suffixes the lifecycle code recognises next to a database.
 fn derivative_suffixes() -> Vec<&'static str> {
     let lifecycle = read("crates/cognigraph-native/src/memory/lifecycle.rs");
-    let suffixes = [".vectors", ".vectors.tmp", ".tantivy"];
+    let suffixes = [".vectors", ".vectors.tmp", ".tantivy", ".tantivy.tmp"];
     assert!(lifecycle.contains(r#"".vectors" | ".vectors.tmp" => VECTORS"#));
     assert!(lifecycle.contains(r#"const TANTIVY: &str = "tantivy";"#));
+    assert!(lifecycle.contains(r#"".tantivy.tmp" => TANTIVY_COPY"#));
     suffixes.to_vec()
 }
 

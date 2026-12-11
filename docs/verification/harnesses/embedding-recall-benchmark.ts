@@ -220,6 +220,10 @@ const COMMON = {
   // Named on every search: the server's default changed from sum to best,
   // and the base configurations are the sum side of every pairing.
   parent_hits: "sum",
+  // Named on every search for the same reason: the server's default weighs
+  // the BM25 leg by its term coverage, and every configuration but the
+  // evidence variants keeps its weights as given.
+  bm25_weight_mode: "fixed",
 };
 export const CONFIGS: Record<string, Record<string, Json>> = {
   bm25: {
@@ -264,6 +268,19 @@ export const PARENT_HITS = ["best", "collapsed"] as const;
 for (const base of ["vector", "vector+sv", "hybrid", "hybrid+sv"]) {
   for (const mode of PARENT_HITS) {
     CONFIGS[`${mode}:${base}`] = { ...(CONFIGS[base] as Record<string, Json>), parent_hits: mode };
+  }
+}
+// The server's default BM25 weighting: the leg's weight scaled by its term
+// coverage. Each hybrid configuration, under every parent_hits mode, also runs
+// that way; the report pairs it with the same configuration at a fixed
+// weight and with vector search under the same mode.
+export const EVIDENCE = "evidence:";
+for (const base of ["hybrid", "hybrid+sv"]) {
+  for (const config of [base, ...PARENT_HITS.map((mode) => `${mode}:${base}`)]) {
+    CONFIGS[`${EVIDENCE}${config}`] = {
+      ...(CONFIGS[config] as Record<string, Json>),
+      bm25_weight_mode: "evidence",
+    };
   }
 }
 /** The hybrid search body for one query under one configuration. */
@@ -573,7 +590,24 @@ export function writeReport(resultsDir: string, reference: string): string {
     if (!base) throw new Error(`${name}/${lang}/${config} has no configuration without side views`);
     report.side_view_lift[`${name}/${lang}/${config}`] = paired(values, base, 19);
   }
-  const variants = ordered.filter(({ key }) => (key[2] as string).includes(":"));
+  const evidence = ordered.filter(({ key }) => (key[2] as string).startsWith(EVIDENCE));
+  if (evidence.length) {
+    report.evidence_vs_fixed = {};
+    report.evidence_vs_vector = {};
+    for (const { key, values } of evidence) {
+      const [name, lang, config] = key as [string, string, string];
+      const fixedConfig = config.slice(EVIDENCE.length);
+      const fixed = lookup([name, lang, fixedConfig]);
+      if (!fixed) throw new Error(`${name}/${lang}/${config} has no fixed-weight configuration`);
+      report.evidence_vs_fixed[`${name}/${lang}/${config}`] = paired(values, fixed, 29);
+      const vector = lookup([name, lang, fixedConfig.replace("hybrid", "vector")]);
+      if (vector)
+        report.evidence_vs_vector[`${name}/${lang}/${config}`] = paired(values, vector, 31);
+    }
+  }
+  const variants = ordered.filter(
+    ({ key }) => (key[2] as string).includes(":") && !(key[2] as string).startsWith(EVIDENCE),
+  );
   if (variants.length) {
     report.parent_hits_vs_sum = {};
     for (const { key, values } of variants) {

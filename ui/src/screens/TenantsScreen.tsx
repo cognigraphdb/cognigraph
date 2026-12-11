@@ -134,15 +134,16 @@ export function TenantsScreen({ api, notify }: { api: CogniGraphApi; notify: Not
       dataIndex: "store_open",
       width: 90,
       // Stores open lazily: creating a tenant writes only its record; the
-      // data store (and its file) appears on the first data access and
-      // stays open until the server restarts.
+      // data store (and its file) appears on the first data access. An open
+      // store closes after COGNIGRAPH_TENANT_STORE_IDLE_SECS unused, or to
+      // make room under COGNIGRAPH_MAX_OPEN_TENANT_STORES.
       render: (value: boolean) =>
         value ? (
-          <Tooltip title="This tenant's database is loaded in server memory (opened on first data access; stays open until restart).">
+          <Tooltip title="This tenant's database is loaded in server memory. It closes after a period unused (5 minutes by default) or when the open-store limit needs the room, and reopens on the next request.">
             <Tag color="geekblue">Open</Tag>
           </Tooltip>
         ) : (
-          <Tooltip title="No data access yet this server run — the store (and its file, on first ever use) opens automatically when a tenant user touches data.">
+          <Tooltip title="Not loaded now: no data access yet, or closed after a period unused. The store (and its file, on first ever use) opens automatically when a tenant user touches data.">
             <Tag>Closed</Tag>
           </Tooltip>
         ),

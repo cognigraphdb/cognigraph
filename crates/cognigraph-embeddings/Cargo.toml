@@ -15,6 +15,10 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 tracing = { workspace = true }
 httpdate = "1"
+base64 = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+# RS256 for service account grants; already in the lockfile through rustls.
+ring = "0.17"
 
 [dev-dependencies]
 tokio = { workspace = true }

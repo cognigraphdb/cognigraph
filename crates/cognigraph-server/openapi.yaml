@@ -4215,7 +4215,8 @@ paths:
                 threshold: { type: number, default: 0.7, minimum: -1, maximum: 1 }
                 limit: { type: integer, default: 10 }
                 rrf_k: { type: number, default: 60, minimum: 0, exclusiveMinimum: true }
-                bm25_weight: { type: number, default: 0.5, minimum: 0 }
+                bm25_weight: { type: number, default: 0.5, minimum: 0, description: 'The text leg''s weight; under bm25_weight_mode evidence the most it can weigh. 0 removes the leg' }
+                bm25_weight_mode: { type: string, enum: [evidence, fixed], default: evidence, description: 'evidence (the default) scales bm25_weight by the text result''s term coverage, the share of the query''s IDF-weighted terms the searched fields know: bm25_weight × min(1, max(0, 2 × coverage − 1)), so a leg with coverage of one half or less adds no rows. fixed applies bm25_weight as given. The response reports bm25_weight_applied and bm25_term_coverage' }
                 vector_weight: { type: number, default: 0.5, minimum: 0 }
                 include_side_views: { type: boolean, default: false, description: 'Add the side-view vector leg; a missing side-view collection is skipped and reported in side_views' }
                 side_views_collection: { type: string, default: side_views }
@@ -4223,7 +4224,7 @@ paths:
                 parent_hits: { type: string, enum: [sum, best, collapsed], default: best, description: 'How one leg''s several hits for the same parent document count: only the best hit (best, the default), every hit at its own rank (sum), or the leg reduced to its distinct parents first (collapsed)' }
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
-        '200': { description: Fused hits }
+        '200': { description: 'Fused hits, with bm25_weight_applied (the text leg''s weight in the fusion) and bm25_term_coverage (0 to 1); a cached answer reports the values it was fused with' }
         '400': { description: 'threshold outside [-1, 1], rrf_k of 0 or less, a negative weight, or limit above 1000 (checked before embedding); an embedded query whose length matches no stored vector' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

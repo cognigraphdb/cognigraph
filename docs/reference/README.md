@@ -1,6 +1,6 @@
 # Reference
 
-Version-neutral implementation references; decisions explain how contracts evolved.
+Version-neutral implementation references; `CHANGELOG.md` says when each contract changed.
 
 - [CGQL, including delivered v2 semantics](cgql.md)
 - [Migrating from ArangoDB: AQL to CGQL](aql-to-cgql.md)

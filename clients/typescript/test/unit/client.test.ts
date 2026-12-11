@@ -9,11 +9,14 @@ import {
   NetworkError,
   NotFoundError,
   ProtocolError,
+  ProviderNotConfiguredError,
+  QueryBudgetError,
   RateLimitError,
   ServerError,
   TimeoutError,
   UnavailableError,
   UniqueViolationError,
+  UnprocessableError,
 } from "../../src/index.js";
 import { rejects } from "../rejects.js";
 import { fakeFetch } from "./fake.js";
@@ -181,12 +184,14 @@ describe("requests", () => {
     const results = await db.batch([
       { op: "insert", collection: "notes", doc: { _key: "a" } },
       { op: "delete", collection: "notes", key: "b" },
+      { op: "upsert", collection: "notes", doc: { _key: "c", n: 1 } },
     ]);
     expect(results).toEqual([{ _key: "a" }, null]);
     expect(calls[0]?.body).toEqual({
       ops: [
         { op: "insert", collection: "notes", doc: { _key: "a" } },
         { op: "delete", collection: "notes", key: "b" },
+        { op: "upsert", collection: "notes", doc: { _key: "c", n: 1 } },
       ],
     });
     await db.indexes.ensure("users", { fields: ["email"] });
@@ -279,9 +284,12 @@ describe("errors", () => {
     [408, "request timed out", TimeoutError],
     [409, { error: "exists" }, ConflictError],
     [409, { error: "dup", code: "unique_violation" }, UniqueViolationError],
+    [422, { error: "script failed", code: "lua_script_error" }, UnprocessableError],
+    [422, { error: "stopped", code: "query_budget_exceeded" }, QueryBudgetError],
     [429, { error: "slow down" }, RateLimitError],
     [500, { error: "boom" }, ServerError],
     [503, { error: "down" }, UnavailableError],
+    [503, { error: "no provider", code: "provider_not_configured" }, ProviderNotConfiguredError],
   ];
 
   for (const [status, body, kind] of cases) {
@@ -295,9 +303,37 @@ describe("errors", () => {
       expect(failure.status).toBe(status);
       expect(failure.message).toBe(typeof body === "string" ? body : String(body.error));
       expect(failure.code).toBe(typeof body === "string" ? undefined : (body.code as string));
-      expect(failure.retryable).toBe([408, 429, 503].includes(status));
+      const permanent = typeof body !== "string" && body.code === "provider_not_configured";
+      expect(failure.retryable).toBe([408, 429, 503].includes(status) && !permanent);
     });
   }
+
+  test("a budget stop is a 422 the caller handles, not a server error", async () => {
+    const { db } = client({
+      status: 422,
+      json: {
+        error: "stopped",
+        code: "query_budget_exceeded",
+        budget: "time",
+        limit: 10,
+        unit: "ms",
+      },
+    });
+    const error = await rejection<QueryBudgetError>(db.query("FOR d IN docs RETURN d"));
+    expect(error).toBeInstanceOf(UnprocessableError);
+    expect(error).not.toBeInstanceOf(ServerError);
+    expect(error.body).toMatchObject({ budget: "time", limit: 10, unit: "ms" });
+  });
+
+  test("a missing provider is a 503 that retrying cannot fix", async () => {
+    const { db } = client({
+      status: 503,
+      json: { error: "no provider", code: "provider_not_configured" },
+    });
+    const error = await rejection<ProviderNotConfiguredError>(db.query("RETURN 1"));
+    expect(error).toBeInstanceOf(UnavailableError);
+    expect(error.retryable).toBe(false);
+  });
 
   test("a unique violation is also a conflict", async () => {
     const { db } = client({ status: 409, json: { error: "dup", code: "unique_violation" } });
@@ -392,6 +428,16 @@ describe("opt-in retries", () => {
       await db.query("RETURN 1").catch(() => undefined);
       expect(fake.calls).toHaveLength(1);
     }
+  });
+
+  test("a 503 for a missing provider is not retried", async () => {
+    const fake = fakeFetch(
+      { status: 503, json: { error: "no provider", code: "provider_not_configured" } },
+      ok({ results: [] }),
+    );
+    const db = new CogniGraph({ baseUrl: BASE, fetch: fake.fetch, retry: fast });
+    (await rejects(db.query("RETURN 1"))).toBeInstanceOf(ProviderNotConfiguredError);
+    expect(fake.calls).toHaveLength(1);
   });
 
   test("mutations, batches, writes and login are never retried automatically", async () => {

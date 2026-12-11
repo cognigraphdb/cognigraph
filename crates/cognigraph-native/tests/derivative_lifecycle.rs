@@ -113,6 +113,9 @@ async fn search(backend: &NativeBackend, collection: &str) {
             2
         );
     }
+    // Text index copies are saved in the background; the counts below are
+    // of what is on disk once they are.
+    backend.flush_text_index_saves();
 }
 
 #[tokio::test]
@@ -272,11 +275,13 @@ async fn opening_a_store_removes_derivatives_of_collections_it_no_longer_has() {
 }
 
 async fn text(backend: &NativeBackend, list: &[String]) -> usize {
-    backend
+    let hits = backend
         .text_search("docs", "beta", list, 5)
         .await
         .unwrap()
-        .len()
+        .len();
+    backend.flush_text_index_saves();
+    hits
 }
 
 /// Searches `list` and reports whether that took a build.

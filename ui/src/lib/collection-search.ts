@@ -9,31 +9,58 @@ export interface CollectionSearchResult {
   documents: GraphDocument[];
   textLimitReached: boolean;
   errors: string[];
+  /** Only the exact-key document so far: the text search is still running. */
+  pending?: boolean;
 }
 
 // The API has a limit, but no offset/cursor or total-match count. An exact key
 // can add one document outside that bounded text result set.
+//
+// The key read answers at once; the text search can take seconds, since its
+// first use on a collection builds the collection's text index. When the key
+// names a document and the text search is still running, `onExact` receives
+// that document alone, marked `pending`, so a link to a document opens it
+// without waiting for the index.
 export async function loadCollectionSearch(
   api: CogniGraphApi,
   collection: string,
   query: string,
+  onExact?: (result: CollectionSearchResult) => void,
 ): Promise<CollectionSearchResult> {
-  const [key, text] = await Promise.allSettled([
-    api
-      .getExact<JsonObject>(
-        `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(query)}`,
-      )
-      .catch((error: unknown) => {
-        if (error instanceof ApiError && error.status === 404) return null;
-        throw error;
-      }),
-    api.postExact<{ results: Array<{ document: JsonObject }> }>("/search/text", {
-      collection,
-      query,
-      fields: ["title", "content", "summary", "text"],
-      limit: COLLECTION_TEXT_LIMIT,
-    }),
-  ]);
+  const keyRequest = api
+    .getExact<JsonObject>(
+      `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(query)}`,
+    )
+    .catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    });
+  const textRequest = api.postExact<{ results: Array<{ document: JsonObject }> }>("/search/text", {
+    collection,
+    query,
+    fields: ["title", "content", "summary", "text"],
+    limit: COLLECTION_TEXT_LIMIT,
+  });
+  let textSettled = false;
+  const settleText = () => {
+    textSettled = true;
+  };
+  textRequest.then(settleText, settleText);
+  if (onExact) {
+    keyRequest.then(
+      (document) => {
+        if (document && !textSettled)
+          onExact({
+            documents: [normalizeDocument(document, collection)],
+            textLimitReached: false,
+            errors: [],
+            pending: true,
+          });
+      },
+      () => {},
+    );
+  }
+  const [key, text] = await Promise.allSettled([keyRequest, textRequest]);
   const hits = text.status === "fulfilled" ? text.value.results : [];
   const documents = hits.map((hit) => normalizeDocument(hit.document, collection));
   if (key.status === "fulfilled" && key.value) {

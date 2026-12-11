@@ -347,3 +347,37 @@ fn every_inapplicable_setting_is_reported_in_one_start() {
         ]
     );
 }
+
+#[test]
+fn paged_storage_without_sidecar_vectors_is_refused_before_the_store_opens() {
+    // The vector mode defaults to embedded, which paged storage cannot hold.
+    for vectors in [None, Some("embedded")] {
+        let mut pairs = vec![STORE, ("COGNIGRAPH_STORAGE_MODE", "paged")];
+        if let Some(mode) = vectors {
+            pairs.push(("COGNIGRAPH_VECTOR_MODE", mode));
+        }
+        assert_eq!(refused(&pairs), ["COGNIGRAPH_STORAGE_MODE"], "{vectors:?}");
+        let text = problem(&pairs, "COGNIGRAPH_STORAGE_MODE");
+        assert!(text.contains("COGNIGRAPH_VECTOR_MODE=sidecar"), "{text}");
+        assert!(!text.contains('\n'), "one line: {text}");
+    }
+    // Resident storage keeps vectors either way.
+    load(&[STORE, ("COGNIGRAPH_VECTOR_MODE", "embedded")]).unwrap();
+}
+
+#[cfg(feature = "enterprise")]
+#[test]
+fn tenant_stores_refuse_paged_storage_without_sidecar_vectors_at_start() {
+    let pairs = [
+        ("COGNIGRAPH_DATA_DIR", "/data/tenants"),
+        ("COGNIGRAPH_STORAGE_MODE", "paged"),
+        ("COGNIGRAPH_VECTOR_MODE", "embedded"),
+    ];
+    assert_eq!(refused(&pairs), ["COGNIGRAPH_STORAGE_MODE"]);
+    load(&[
+        ("COGNIGRAPH_DATA_DIR", "/data/tenants"),
+        ("COGNIGRAPH_STORAGE_MODE", "paged"),
+        ("COGNIGRAPH_VECTOR_MODE", "sidecar"),
+    ])
+    .unwrap();
+}

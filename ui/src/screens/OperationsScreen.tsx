@@ -239,9 +239,9 @@ export function OperationsScreen({
           <Operation
             icon={UploadSimple}
             title="Snapshot import"
-            detail="Restore is deliberately gated until a file-review flow is approved."
+            detail="Restore a snapshot with cognigraph import FILE or POST /api/admin/import; the console does not import files."
           >
-            <Tooltip title="Import requires a reviewed file-preview flow">
+            <Tooltip title="Use cognigraph import FILE or POST /api/admin/import">
               <Button disabled>Choose snapshot</Button>
             </Tooltip>
           </Operation>

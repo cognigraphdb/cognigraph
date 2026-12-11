@@ -133,6 +133,7 @@ fn accepted_spellings_are_read_as_written() {
         ("COGNIGRAPH_STORAGE_MODE", "paged"),
         ("COGNIGRAPH_LOG_FORMAT", "json"),
         ("COGNIGRAPH_EMBEDDING_PROVIDER", "gemini"),
+        ("GEMINI_API_KEY", "synthetic-key"),
         ("COGNIGRAPH_TOKEN_TTL_SECS", "7776000"),
         ("COGNIGRAPH_JWT_TTL_SECS", "1"),
         ("COGNIGRAPH_REQUEST_TIMEOUT_SECS", "1"),

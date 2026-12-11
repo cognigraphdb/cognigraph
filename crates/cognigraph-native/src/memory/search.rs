@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::scoring::score_descending;
 use cognigraph_core::{
-    CogniGraphError, Direction, Result, SearchHit, TraversalOpts, TraversalPath, VectorSearchOpts,
+    CogniGraphError, Direction, Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use rayon::prelude::*;
 use serde_json::Value;
@@ -168,6 +169,7 @@ impl NativeBackend {
             }
             let warm =
                 dir.and_then(|dir| TextIndex::open_if_current(dir, fields, version, cache_key));
+            let built = warm.is_none();
             let index = Arc::new(match warm {
                 Some(index) => index,
                 None => {
@@ -178,10 +180,27 @@ impl NativeBackend {
                 }
             });
             evicted = self.insert_text_index(cache_key, index.clone())?;
+            if built {
+                self.save_text_index(cache_key, &index, dir);
+            }
             Ok(index)
         });
         self.retire_text_index(evicted);
         index
+    }
+
+    /// Queue a copy of a freshly built index to be saved beside a
+    /// persistent store, for warm starts. The search does not wait for it.
+    fn save_text_index(&self, cache_key: &str, index: &Arc<TextIndex>, dir: Option<&Path>) {
+        if let Some(dir) = dir {
+            self.text_index_saves.queue(
+                cache_key,
+                index.clone(),
+                dir.to_path_buf(),
+                self.text_indexes.clone(),
+                self.text_index_gates.clone(),
+            );
+        }
     }
 
     fn cached_text_index(&self, cache_key: &str, version: &str) -> Result<Option<Arc<TextIndex>>> {
@@ -201,6 +220,13 @@ impl NativeBackend {
         self.text_index_builds.load(AtomicOrdering::Relaxed)
     }
 
+    /// Wait until every text index copy queued for saving beside the store
+    /// is saved or discarded. Searches never wait for these saves; dropping
+    /// the backend does.
+    pub fn flush_text_index_saves(&self) {
+        self.text_index_saves.flush();
+    }
+
     /// BM25 via a lazily built in-RAM tantivy index (rebuilt when the
     /// collection changes — same invalidation as the vector indexes).
     pub(super) fn text_search_impl(
@@ -209,7 +235,7 @@ impl NativeBackend {
         query: &str,
         fields: &[String],
         limit: usize,
-    ) -> Result<Vec<SearchHit>> {
+    ) -> Result<TextSearchResult> {
         crate::text_index::validate_text_search_fields(fields)?;
         let cache_key = crate::text_index::index_identity(
             self.store.as_ref().map(|store| store.database_id()),
@@ -238,7 +264,7 @@ impl NativeBackend {
             let version = {
                 let state = self.read_state()?;
                 if collection(&state, collection_name)?.is_empty() {
-                    return Ok(Vec::new());
+                    return Ok(no_vocabulary());
                 }
                 self.text_version(&state, collection_name)?
             };
@@ -253,13 +279,7 @@ impl NativeBackend {
                         let state = self.read_state()?;
                         text_fields_of(collection(&state, collection_name)?, fields)
                     };
-                    TextIndex::build(
-                        &fields_only,
-                        fields,
-                        &version,
-                        index_dir.as_deref(),
-                        &cache_key,
-                    )
+                    TextIndex::build(&fields_only, fields, &version)
                 },
             )?;
             let state = self.read_state()?;
@@ -274,21 +294,16 @@ impl NativeBackend {
             let state = self.read_state()?;
             let docs = collection(&state, collection_name)?;
             if docs.is_empty() {
-                return Ok(Vec::new());
+                return Ok(no_vocabulary());
             }
             let version = self.text_version(&state, collection_name)?;
             let index = match self.cached_text_index(&cache_key, &version)? {
                 Some(index) => index,
                 None => {
                     self.text_index_builds.fetch_add(1, AtomicOrdering::Relaxed);
-                    let index = Arc::new(TextIndex::build(
-                        docs,
-                        fields,
-                        &version,
-                        index_dir.as_deref(),
-                        &cache_key,
-                    )?);
+                    let index = Arc::new(TextIndex::build(docs, fields, &version)?);
                     evicted = self.insert_text_index(&cache_key, index.clone())?;
+                    self.save_text_index(&cache_key, &index, index_dir.as_deref());
                     index
                 }
             };
@@ -348,8 +363,8 @@ fn text_hits(
     docs: &std::collections::BTreeMap<String, Value>,
     query: &str,
     limit: usize,
-) -> Result<Vec<SearchHit>> {
-    Ok(index
+) -> Result<TextSearchResult> {
+    let hits = index
         .search(query, limit)?
         .into_iter()
         .filter_map(|(score, key)| {
@@ -360,7 +375,20 @@ fn text_hits(
             })
         })
         .take(limit)
-        .collect())
+        .collect();
+    Ok(TextSearchResult {
+        hits,
+        term_coverage: Some(index.term_coverage(query)),
+    })
+}
+
+/// The answer for a collection with no documents: no hits, and no word of
+/// the query is known.
+fn no_vocabulary() -> TextSearchResult {
+    TextSearchResult {
+        hits: Vec::new(),
+        term_coverage: Some(0.0),
+    }
 }
 
 /// Resident documents for the shared traversal walk.

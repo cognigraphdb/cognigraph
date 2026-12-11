@@ -12,7 +12,9 @@ export type BatchOp =
   | { op: "insert"; collection: string; doc: Record<string, unknown> }
   | { op: "update"; collection: string; key: string; merge: Record<string, unknown> }
   | { op: "replace"; collection: string; key: string; doc: Record<string, unknown> }
-  | { op: "delete"; collection: string; key: string };
+  | { op: "delete"; collection: string; key: string }
+  /** Merge into the document with the same `_key` when one exists, else insert. */
+  | { op: "upsert"; collection: string; doc: Record<string, unknown> };
 
 export interface CreatedDocument {
   _id: string;

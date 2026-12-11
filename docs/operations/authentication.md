@@ -118,9 +118,10 @@ another query. Dropping or timing out a request signals the Lua worker and
 cancels pending backend futures. Cleanup waits for worker completion and
 invalidates the caller's result cache even after partial writes. Synchronous
 backend work must yield or return before cancellation can take effect; it is
-not forcibly killed, and already committed writes remain committed. Budget
-errors retain the existing HTTP 500 error mapping; the outer request timeout
-returns 408.
+not forcibly killed, and already committed writes remain committed. A script
+stopped by the instruction limit, the time budget or the memory ceiling
+answers 422 with `code: "lua_limit_exceeded"`
+([Lua script errors](../reference/http-api.md#lua-script-errors)); the outer request timeout returns 408.
 
 Governed construction ingestion requires atomic batches. Native provides the
 all-or-nothing replacement used by construction and M26 materialization.
@@ -203,6 +204,8 @@ rotation on personnel change or suspected exposure.
 
 ## Multi-tenancy
 
+**Edition:** Enterprise
+
 One backend store per tenant — isolation is structural, not a filter:
 a request's tenant is resolved in the auth middleware and every backend
 call routes to that tenant's store; there is no cross-tenant read path
@@ -237,8 +240,9 @@ version that wrote it or by restoring the control store.
     closes admission and is not cancellation of every synchronous request.
   - **Delete** removes the tenant record
     AND its users and tokens, evicts the open store handle, and
-    quarantines `{name}.redb`, matching `.tantivy` directories, `.vectors`
-    sidecars, and unfinished `.vectors.tmp` builds, including legacy names.
+    quarantines `{name}.redb`, matching `.tantivy` directories and unfinished
+    `.tantivy.tmp` copies, `.vectors` sidecars, and unfinished `.vectors.tmp`
+    builds, including legacy names.
     They are renamed to `<entry>.deleted-{millis}` in `COGNIGRAPH_DATA_DIR`. Recreating the
     name starts empty — it never reattaches to quarantined data. The
     default tenant cannot be deleted (suspend it instead).

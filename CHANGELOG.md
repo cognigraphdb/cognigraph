@@ -3,6 +3,136 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.39 - 2026-12-11
+
+- CI: runs for a push to `develop` or `main` no longer check dependency
+  freshness, so a release published after a pull request passed no longer
+  turns the branch red; pull requests, dispatched runs, local pushes and the
+  daily dependency drift run still check it.
+- CI: the image builds start beside the Rust, UI and Native job instead of
+  after it, so a pull request's checks finish sooner; publishing still needs
+  both.
+
+## v2.9.38 - 2026-12-11
+
+- Tooling: a `ci-preflight` agent skill lists the checks to run before a
+  push or merge that the local suites cannot cover (toolchain, dependency
+  releases, runner tools, file order on Linux), and how to triage a red CI
+  run by its signature.
+
+## v2.9.37 - 2026-12-11
+
+- Dependencies: `cc` 1.14.0 and `find-msvc-tools` 0.1.18 (build time only).
+
+## v2.9.36 - 2026-12-11
+
+- Console: the CGQL and Lua editors no longer strip a line break that ends
+  text typed over a selection running to the end of the query. CodeMirror
+  6.44.3 no longer adds a line break to the first edit, so the editor filter
+  that removed it is gone.
+- Dependencies: `@playwright/test` 1.66.0.
+
+## v2.9.35 - 2026-12-10
+
+- Performance: a text search no longer writes its index to disk before it
+  answers. The index is built in memory and a copy is saved in the
+  background for the next start, so search after a write in the resident
+  and paged persistent modes is as fast as in an in-memory store, also
+  under heavy disk load. A clean shutdown waits for the last save; a copy
+  left half-written by a crash is removed when the store opens.
+- Helm chart 0.5.2: the README lists the `.tantivy.tmp` copies kept on the
+  volume.
+- Dependencies: `@codemirror/view` 6.44.3.
+
+## v2.9.34 - 2026-12-10
+
+- Fixes: paged storage with any vector mode other than sidecar vectors, and
+  a malformed `OPENAI_BASE_URL`, are refused at start (exit 78) instead of
+  failing after the server is up.
+- Helm chart 0.5.1: `storage.cacheBytes: 0` is passed to the server instead
+  of being treated as unset; the chart README says to install from `main`,
+  where the default image tag is published.
+- Console: a link to a document opens it without waiting for the
+  collection's first text search; the hybrid results line shows the BM25
+  weight applied and the term coverage; tenant, neuron, search, embed and
+  restore explanations match the server.
+- TypeScript client 0.3.0: upsert batch operations, `UnprocessableError`
+  and `QueryBudgetError` for 422 answers, and no retry of a 503 for an
+  unconfigured provider.
+- Docs: Enterprise-only pages and sections are marked; the CGQL and HTTP
+  reference, operations, governance, jobs and authentication guides,
+  examples and DataOps guides, and architecture, benchmark and verification
+  pages now match the code.
+- Dependencies: `@types/node` 26.6.12.
+
+## v2.9.33 - 2026-12-10
+
+- Tooling: the public-boundary check lists its findings in path order on
+  every platform, so its report and tests read the same on Linux and macOS.
+
+## v2.9.32 - 2026-12-10
+
+- Docs: the DataOps guides and code comments no longer quote measurements
+  that have no published benchmark page, and no public file points at
+  internal records.
+- Tooling: the public-distribution check also refuses Google Cloud project
+  ids and paths into internal records, and a new check applies the same rules
+  to the website and organisation-profile repositories.
+
+## v2.9.31 - 2026-12-10
+
+- Dependencies: `hyper-util` 0.1.22, with `system-configuration` 0.8 and the
+  `windows-*` crates it now uses.
+
+## v2.9.30 - 2026-12-09
+
+- Docs: the embedding recall benchmark page adds results for the BM25
+  evidence weight that hybrid search uses by default since 2.9.26 (it now
+  matches vector-only search for queries in another language) and for
+  Gemini query hints (no measurable effect), and no longer says Gemini
+  cannot run on Vertex AI.
+- Dependencies: `react-router` 8.5.4 in the console.
+
+## v2.9.29 - 2026-12-09
+
+- CI: the Apple Silicon build runs on pull requests and dispatched runs, and
+  no longer again on the push that merging a pull request makes; the
+  required check still fails when that build fails or is cancelled.
+
+## v2.9.28 - 2026-12-09
+
+- Tests: the read-cost check for text search no longer fails at random
+  when the text index happens to be built as one segment instead of two; it
+  still fails if a search copies a stored vector.
+
+## v2.9.27 - 2026-12-09
+
+- Console: each notice stays on screen for its full time; a second notice no
+  longer cuts the first one short or replaces it, and the same notice raised
+  several times at once is shown once.
+- Docs: the README and the running guide name 2.9.24 as the first release
+  published on Docker Hub for both `linux/amd64` and `linux/arm64`.
+
+## v2.9.26 - 2026-12-09
+
+- Hybrid search: the BM25 leg is now weighted by how much of the query the
+  collection's vocabulary knows (`bm25_weight_mode: "evidence"`, the new
+  default). A query whose words the documents mostly do not use, such as one
+  in another language, no longer lets noisy text matches outrank the vector
+  results; below half coverage the leg is left out. Responses report
+  `bm25_weight_applied` and `bm25_term_coverage`. Send
+  `"bm25_weight_mode": "fixed"` for the previous behaviour.
+
+## v2.9.25 - 2026-12-09
+
+- Gemini embeddings and the Gemini completion and side-view lanes can run on
+  Vertex AI with Google Application Default Credentials instead of an API
+  key: set `COGNIGRAPH_GEMINI_VERTEX_PROJECT` (and optionally
+  `COGNIGRAPH_GEMINI_VERTEX_LOCATION`). Credentials come from
+  `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud ADC file or the metadata
+  server; credentials that cannot give a token stop the start with exit
+  status 78. See `docs/operations/gemini-vertex.md`.
+
 ## v2.9.24 - 2026-12-09
 
 - Docker images: publication accepts the build attestation that Docker 29

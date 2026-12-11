@@ -69,21 +69,17 @@ pub(super) const ADMINISTRATIVE_ENTITY_TYPES: [&str; 27] = [
 ];
 
 /// Drop rules whose subject or object is administrative furniture rather than a
-/// clinical subject — the single highest-leverage precision fix measured on the
-/// 100-label pilot.
+/// clinical subject — the precision fix with the largest effect in calibration.
 ///
 /// The drafter proposes relations for regulatory scaffolding as readily as for
 /// pharmacology: `drug --REPORT_ADVERSE_REACTIONS_TO--> label manufacturer`,
 /// `Amnesteem --APPROVED_BY--> Food and Drug Administration`,
-/// `Warnings and Precautions --CONTAINS_INFO_ON--> …`. On the pilot these were
-/// 11% of the built graph at **19.4%** precision by relation name — and only
-/// **4.5%** when identified by endpoint type, which is why the check keys on the
-/// ontology's own types rather than on relation labels. Relation names are an
-/// unbounded invented vocabulary (366 types for 1746 facts); entity types are
-/// the smaller, structured axis the drafter already commits to.
-///
-/// Measured on the pilot sample: precision 71.5% → 83.4% while keeping 84% of
-/// the facts, and the only correct facts lost were NDC-code edges.
+/// `Warnings and Precautions --CONTAINS_INFO_ON--> …`. Such facts are mostly
+/// wrong, and they are recognised more reliably by endpoint type than by
+/// relation name, which is why the check keys on the ontology's own types
+/// rather than on relation labels. Relation names are an unbounded invented
+/// vocabulary; entity types are the smaller, structured axis the drafter
+/// already commits to. The only correct facts this drops are NDC-code edges.
 pub(super) fn drop_administrative_relations(
     rules: &mut Vec<RelationRule>,
     entities: &[EntityDef],

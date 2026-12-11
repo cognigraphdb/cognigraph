@@ -64,3 +64,50 @@ fn the_names_are_known_server_settings() {
         assert!(super::names::SERVER.contains(&name), "{name}");
     }
 }
+
+#[test]
+fn a_malformed_openai_base_url_is_refused_whatever_the_provider() {
+    for value in [
+        "https://api.example.test/v1?key=x",
+        "https://api.example.test/v1#part",
+        "api.example.test/v1",
+        "/v1",
+        "ftp://api.example.test/v1",
+    ] {
+        for provider in [
+            ("COGNIGRAPH_EMBEDDING_PROVIDER", "none"),
+            ("COGNIGRAPH_EMBEDDING_PROVIDER", "openai"),
+        ] {
+            assert_eq!(
+                refused(&[
+                    provider,
+                    ("OPENAI_API_KEY", "k"),
+                    ("OPENAI_BASE_URL", value)
+                ]),
+                ["OPENAI_BASE_URL"],
+                "{value} with {provider:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_openai_base_url_is_normalised_where_embeddings_use_it() {
+    let config = Config::from_settings(Settings::from_pairs(&[
+        ("COGNIGRAPH_EMBEDDING_PROVIDER", "openai"),
+        ("OPENAI_API_KEY", "k"),
+        (
+            "OPENAI_BASE_URL",
+            "  https://gateway.example.test/openai/v1/  ",
+        ),
+    ]))
+    .unwrap_or_else(|_| panic!("refused"));
+    assert_eq!(
+        config.openai_base_url.as_deref(),
+        Some("https://gateway.example.test/openai/v1")
+    );
+    assert_eq!(
+        config.openai_embedding.unwrap().base_url.as_deref(),
+        Some("https://gateway.example.test/openai/v1")
+    );
+}

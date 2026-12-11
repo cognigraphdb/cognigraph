@@ -127,13 +127,15 @@ in the H7 section.
   automatically; the dual-engine corpus covers both paths.
 
 - **int8 two-stage vector search**: a lazily built quantized index
-  (invalidated by a global write version) scans i8 vectors with integer
+  (invalidated by a global write version in July 2026; stamped per
+  collection since) scans i8 vectors with integer
   dot products, oversamples candidates 4× (min 32), then re-ranks with
   exact f64 cosine — **returned scores and thresholds are always exact**,
   verified against brute force on 300 pseudo-random vectors. Another 2×
-  on top of rayon. Note: this buys speed, not memory — the JSON documents
-  still hold the f64 arrays; the 4× memory saving arrives when vectors
-  move to a dedicated store (see below).
+  on top of rayon. Note: this buys speed, not memory — in July 2026 the JSON
+  documents still held the f64 arrays; the 4× memory saving arrives when
+  vectors move to a dedicated store (see below). Since v2.8.0 embedded mode
+  holds each vector packed beside its document instead.
 
 ## Quality matrix (quantization + hybrid)
 
@@ -152,6 +154,14 @@ practice on this workload: identical top-10 sets, identical hybrid
 fusion, at 2.5× the speed of the exact scan.
 
 ## Honest limits and next steps
+
+This section is the state of July 2026. Since then, derivatives are named
+`{db}.{sha256(identity)}.{kind}` from a structured identity and stamped per
+collection rather than by a global write version; embedded vector mode holds
+vectors packed beside the documents (v2.8.0); and the redb `edges_from/to`
+tables were never built: paged mode builds the same adjacency index from a
+redb scan. The [storage model](../../architecture/native-storage.md) is
+current.
 
 - BM25 is tantivy-backed with a **persistent, generation-stamped index
   directory** on persistent backends ({db}.{collection}.{fields-hash}.tantivy):

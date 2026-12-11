@@ -4,6 +4,7 @@ import {
   buildSearchRequest,
   extractHits,
   friendlySearchError,
+  hybridWeighting,
   searchDocumentPath,
 } from "./search.ts";
 
@@ -103,5 +104,34 @@ describe("friendlySearchError", () => {
 
   test("passes other messages through", () => {
     expect(friendlySearchError("Collection not found: x")).toBe("Collection not found: x");
+  });
+});
+
+describe("hybridWeighting", () => {
+  test("states the weight the BM25 leg was fused with and the query's term coverage", () => {
+    expect(hybridWeighting({ bm25_weight_applied: 0.4213, bm25_term_coverage: 0.7096 })).toBe(
+      "BM25 weight 0.42 · term coverage 0.71",
+    );
+  });
+
+  test("a weight of zero says the text leg was left out", () => {
+    expect(hybridWeighting({ bm25_weight_applied: 0, bm25_term_coverage: 0.5 })).toBe(
+      "BM25 left out · term coverage 0.50",
+    );
+  });
+
+  test("coverage is optional: a fixed weight is reported alone", () => {
+    expect(hybridWeighting({ bm25_weight_applied: 0.5 })).toBe("BM25 weight 0.50");
+  });
+
+  test("responses without the fields, or with other types, give nothing", () => {
+    for (const response of [
+      {},
+      { results: [] },
+      { bm25_weight_applied: "0.5" },
+      { bm25_weight_applied: null },
+    ]) {
+      expect(hybridWeighting(response)).toBeUndefined();
+    }
   });
 });

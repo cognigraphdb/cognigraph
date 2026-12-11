@@ -9,6 +9,7 @@ use cognigraph_core::{CogniGraphError, VectorSearchOpts};
 use crate::error::AppError;
 use crate::state::AppState;
 
+use super::bm25_evidence::{Bm25WeightMode, applied_bm25_weight};
 use super::parent_hits::{LegRanks, ParentHits};
 use super::{
     default_embeddings_collection, default_limit, default_threshold, embed_query_cached,
@@ -39,8 +40,15 @@ pub(super) struct HybridSearchRequest {
     limit: usize,
     #[serde(default = "default_rrf_k")]
     rrf_k: f64,
+    /// The BM25 leg's weight. Under the default `evidence` mode it is the
+    /// most the leg can count; see [`Bm25WeightMode`].
     #[serde(default = "default_weight")]
     bm25_weight: f64,
+    /// Whether the BM25 leg's weight follows the evidence of its own result.
+    /// Always part of the cache key, so answers fused before the mode
+    /// existed, or under the other mode, are never served for this one.
+    #[serde(default)]
+    bm25_weight_mode: Bm25WeightMode,
     #[serde(default = "default_weight")]
     vector_weight: f64,
     /// Fold generated side-view (context-expansion Q&A) vectors in as an extra
@@ -147,6 +155,14 @@ pub(super) async fn hybrid_search(
             response.insert("results".into(), serde_json::Value::Array(results));
             response.insert("cached".into(), true.into());
             response.insert("cache_similarity".into(), cache_hit.similarity.into());
+            // The BM25 weight the cached answer was fused with.
+            if let Some(serde_json::Value::Object(meta)) = &cache_hit.meta {
+                for field in [APPLIED_FIELD, COVERAGE_FIELD] {
+                    if let Some(value) = meta.get(field) {
+                        response.insert(field.into(), value.clone());
+                    }
+                }
+            }
             return Ok(Json(serde_json::Value::Object(response)));
         }
         let weight = cache_weight(cache_hit.similarity, config.similarity_floor);
@@ -166,7 +182,7 @@ pub(super) async fn hybrid_search(
         limit: fetch_limit,
         model_name: None,
     };
-    let (bm25_hits, vec_results, side_views) = {
+    let (bm25, vec_results, side_views) = {
         let backend = state.backend.clone();
         let documents = req.documents_collection.clone();
         let embeddings = req.embeddings_collection.clone();
@@ -178,7 +194,7 @@ pub(super) async fn hybrid_search(
         let vector = query_vector.clone();
         crate::offload::off_runtime(move || async move {
             let bm25 = backend
-                .text_search(&documents, &query, &fields, fetch_limit)
+                .text_search_with_coverage(&documents, &query, &fields, fetch_limit)
                 .await?;
             let vectors = backend
                 .vector_search(&embeddings, &vector, &vec_opts)
@@ -216,6 +232,15 @@ pub(super) async fn hybrid_search(
     let mut fused: HashMap<String, (f64, Option<Candidate>)> = HashMap::new();
     let keep_vector = req.include_embedding;
 
+    // The BM25 leg counts by the evidence of its own result. A leg that
+    // weighs nothing adds no rows, not rows scored 0.
+    let bm25_weight =
+        applied_bm25_weight(req.bm25_weight, req.bm25_weight_mode, bm25.term_coverage);
+    let bm25_hits = if bm25_weight > 0.0 {
+        bm25.hits
+    } else {
+        Vec::new()
+    };
     let mut bm25_ranks = LegRanks::new(req.parent_hits);
     for (position, hit) in bm25_hits.into_iter().enumerate() {
         let id = hit
@@ -228,7 +253,7 @@ pub(super) async fn hybrid_search(
             continue;
         }
         if let Some(rank) = bm25_ranks.rank(&id, position) {
-            let rrf = req.bm25_weight / (req.rrf_k + rank as f64 + 1.0);
+            let rrf = bm25_weight / (req.rrf_k + rank as f64 + 1.0);
             let entry = fused.entry(id).or_insert((0.0, None));
             entry.0 += rrf;
             entry.1 = Some(Candidate::new(hit.document, keep_vector));
@@ -316,6 +341,12 @@ pub(super) async fn hybrid_search(
             });
     }
 
+    let mut weighting = serde_json::Map::new();
+    weighting.insert(APPLIED_FIELD.into(), bm25_weight.into());
+    if let Some(coverage) = bm25.term_coverage {
+        weighting.insert(COVERAGE_FIELD.into(), coverage.into());
+    }
+
     // Store in cache
     if let (Some(c), Some(generation)) = (cache, result_generation) {
         let cache_hits: Vec<cognigraph_core::SearchHit> = results
@@ -326,12 +357,21 @@ pub(super) async fn hybrid_search(
                 source: Some("hybrid".into()),
             })
             .collect();
-        c.put_results_if_generation(generation, &cache_key, Some(query_vector), cache_hits, None)
-            .await;
+        c.put_results_if_generation(
+            generation,
+            &cache_key,
+            Some(query_vector),
+            cache_hits,
+            Some(serde_json::Value::Object(weighting.clone())),
+        )
+        .await;
     }
 
     let mut response = serde_json::json!({ "count": results.len() });
     response["results"] = serde_json::Value::Array(results);
+    for (field, value) in weighting {
+        response[field] = value;
+    }
     if let Some(reason) = side_views_skipped {
         response["side_views"] = serde_json::json!(reason);
     }
@@ -342,6 +382,11 @@ pub(super) async fn hybrid_search(
     }
     Ok(Json(response))
 }
+
+/// The response field with the weight the BM25 leg was fused with.
+const APPLIED_FIELD: &str = "bm25_weight_applied";
+/// The response field with the BM25 result's term coverage, when measured.
+const COVERAGE_FIELD: &str = "bm25_term_coverage";
 
 /// A document a leg returned, on its way to becoming a row. It is moved,
 /// never cloned, so fusing the legs copies nothing.
@@ -396,6 +441,10 @@ mod parent_hits_tests;
 mod assist_tests;
 
 #[cfg(test)]
+#[path = "hybrid_bm25_evidence_tests.rs"]
+mod bm25_evidence_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::AppState;
@@ -444,6 +493,7 @@ mod tests {
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
                 parent_hits: ParentHits::Sum,
+                bm25_weight_mode: Bm25WeightMode::Evidence,
                 include_embedding: false,
             }),
         )
@@ -498,6 +548,7 @@ mod tests {
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
             parent_hits: ParentHits::Sum,
+            bm25_weight_mode: Bm25WeightMode::Evidence,
             include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
@@ -568,6 +619,7 @@ mod tests {
                 side_views_collection: default_side_views_collection(),
                 side_view_weight: 0.5,
                 parent_hits: ParentHits::Sum,
+                bm25_weight_mode: Bm25WeightMode::Evidence,
                 include_embedding: false,
             }),
         )
@@ -612,6 +664,7 @@ mod tests {
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
             parent_hits: ParentHits::Sum,
+            bm25_weight_mode: Bm25WeightMode::Evidence,
             include_embedding: false,
         };
         let mut old_key = request.cache_key().unwrap();
@@ -712,6 +765,7 @@ mod tests {
             side_views_collection: default_side_views_collection(),
             side_view_weight: 0.5,
             parent_hits: ParentHits::Sum,
+            bm25_weight_mode: Bm25WeightMode::Evidence,
             include_embedding: false,
         };
 

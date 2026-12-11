@@ -41,10 +41,11 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/text -H "content-type: application/js
   `["content", "title"]`); scores are BM25, not cosine — there is no
   `threshold`.
 - Needs no embedding provider, so it works on an offline deployment
-  where the semantic routes answer 400.
-- First query on a collection builds the tantivy index (persisted next
-  to the store when the backend is durable); subsequent queries are
-  milliseconds. The console's document browser uses this route for its
+  where the semantic routes answer 503 `provider_not_configured`.
+- First query on a collection, and the first after a write to it,
+  builds the tantivy index in memory; subsequent queries are
+  milliseconds. On a durable backend a copy is saved next to the store in
+  the background, so a restart opens it instead of rebuilding. The console's document browser uses this route for its
   search box.
 
 Text search returns each matching document itself under its own `_id`; a
@@ -77,6 +78,14 @@ names, codes. The two result lists fuse by reciprocal rank (tunable
 including one that carries its own embedding, fuses into one row. An error
 in either leg fails the request; an empty collection is not an error.
 
+BM25 only helps when the query's words occur in the collection. By default
+the BM25 leg counts by that evidence: when most of the query's term weight
+is unknown to the collection (a query in another language than the
+documents, say) the leg weighs less, down to nothing, and the response's
+`bm25_weight_applied` and `bm25_term_coverage` say so. Send
+`"bm25_weight_mode": "fixed"` to apply `bm25_weight` as given; the
+[HTTP reference](../reference/http-api.md) has the rule.
+
 ## Graph-augmented
 
 ```sh
@@ -106,10 +115,10 @@ sorted by `score`.
 
 ### The answer prompt (use this one)
 
-Prompt wording around `graph_facts` is worth real recall: on the blind
-evaluation kits, moving from a "list the facts that answer" phrasing to
-the exhaustive one below took answer-level recall from 47% to 78% with
-zero restraint cost. Hand your answering model this shape:
+Prompt wording around `graph_facts` matters for recall: the exhaustive
+phrasing below recovers more of the expected facts than a "list the facts
+that answer" phrasing, without loosening restraint. Hand your answering
+model this shape:
 
 ```text
 System:
@@ -147,8 +156,10 @@ With `COGNIGRAPH_QUERY_CACHE_ENABLED=true`, the embedding-based text routes (sem
 
 Two operational facts to internalize:
 
-1. **Writes invalidate.** Any document write in a collection drops that
-   collection's cached results — you never serve stale hits after a load.
+1. **Writes invalidate.** Any document write drops every cached search
+   result of its tenant, whatever the collection — search answers can depend
+   on documents, vectors, edges and neurons together, so you never serve
+   stale hits after a load. Cached query embeddings stay.
    (This also means bulk loads followed by heavy search see cold caches;
    that's correct, not broken.)
 2. `COGNIGRAPH_QUERY_CACHE_BACKEND=persistent` +
@@ -160,13 +171,13 @@ Two operational facts to internalize:
 Observe and reset:
 
 ```sh
-cognigraph cache stats     # GET  /cache/stats — direct/assisted hits, evictions
+cognigraph cache stats     # GET  /api/cache/stats — direct/assisted hits, evictions
 cognigraph cache clear     # POST /api/cache/clear
 ```
 
 ## Retrieval checklist when results look wrong
 
-1. `FOR c IN chunks_raw FILTER c.embedding == null RETURN c._key` — any
+1. `FOR c IN chunks_raw FILTER c._vector == null RETURN c._key` — any
    unembedded chunks? (guide 02)
 2. Lower `threshold` to 0.3 once; if results appear, it's a similarity
    calibration issue, not missing data.

@@ -14,6 +14,8 @@ import {
   formatUnixSeconds,
   KIND_META,
   type NeuronDoc,
+  type NeuronKind,
+  neuronInfluence,
   STATUS_META,
   triggersOf,
   verdictsFor,
@@ -32,23 +34,28 @@ interface NeuronInspectorProps {
 
 const VERDICT_META: Record<
   NeuronVerdict,
-  { label: string; confirm: string; icon: typeof CheckCircle; danger: boolean }
+  {
+    label: string;
+    confirm: (kind: NeuronKind) => string;
+    icon: typeof CheckCircle;
+    danger: boolean;
+  }
 > = {
   accept: {
     label: "Accept",
-    confirm: "Accept this neuron? It will start influencing construction.",
+    confirm: (kind) => `Accept this neuron? It will start influencing ${neuronInfluence(kind)}.`,
     icon: CheckCircle,
     danger: false,
   },
   reject: {
     label: "Reject",
-    confirm: "Reject this proposal? It stays stored with your attribution.",
+    confirm: () => "Reject this proposal? It stays stored with your attribution.",
     icon: XCircle,
     danger: true,
   },
   retire: {
     label: "Retire",
-    confirm: "Retire this neuron? It stops influencing construction.",
+    confirm: (kind) => `Retire this neuron? It stops influencing ${neuronInfluence(kind)}.`,
     icon: Prohibit,
     danger: true,
   },
@@ -194,7 +201,7 @@ export function NeuronInspector({ neuron, busy, onVerdict, onClose }: NeuronInsp
                   okText={meta.label}
                   onConfirm={() => onVerdict(verdict, note.trim())}
                   placement="topLeft"
-                  title={meta.confirm}
+                  title={meta.confirm(neuron.type)}
                 >
                   {/* icon swap instead of the antd `loading` prop:
                       `icon` + `loading` together route the custom icon

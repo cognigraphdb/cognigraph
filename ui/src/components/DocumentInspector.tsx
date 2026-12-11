@@ -218,7 +218,7 @@ export function DocumentInspector({
         <Tooltip
           title={
             embeddable
-              ? "Embeds the document's title, summary, and text server-side"
+              ? "Embeds the document's title (or name, or its key without either), summary or description and its other text fields; the text is kept in embedding_text"
               : "This document has no embeddable text"
           }
         >

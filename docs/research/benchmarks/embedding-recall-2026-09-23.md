@@ -4,11 +4,21 @@
 Amends the July recall evaluation.
 **Updated:** 2026-12-08 with more models, `parent_hits` modes, Qwen3 query
 hints and smaller OpenAI vectors; see [December 2026 additions](#december-2026-additions).
-**Verdict up front:** Gemini `gemini-embedding-2` retrieved best in every
-language and every configuration. OpenAI `text-embedding-3-large` was second
-and `text-embedding-3-small` a distant fourth. Gemini lost little when queries
-were not in English. Side views helped much less than the July evaluation
-reported.
+2026-12-09 with the BM25 evidence weight that hybrid search uses by default
+since v2.9.26, and Gemini query hints; see
+[Evidence-weighted hybrid search and Gemini hints](#evidence-weighted-hybrid-search-and-gemini-hints).
+**Verdict up front (September runs, chunks counted with `parent_hits: sum`):**
+Gemini `gemini-embedding-2` retrieved best in every language and every
+configuration. OpenAI `text-embedding-3-large` was second and
+`text-embedding-3-small` a distant fourth of five. Gemini lost little when
+queries were not in English. Side views helped much less than the July
+evaluation reported.
+
+**December runs, under the default `best`:** Gemini still retrieved best in
+every language. Qwen3-Embedding 8B with query hints was second in vector-only
+search in every language, ahead of `text-embedding-3-large`, and level with it
+in hybrid search with side views. `text-embedding-3-small` ranked fourth to
+eighth of ten in vector-only search and fifth to seventh in hybrid search.
 
 ## Setup
 
@@ -204,7 +214,9 @@ The server does not meter provider cost.
   September models were rerun to get them.
 - **Gemini through Vertex AI:** the Gemini rerun used `gemini-embedding-2`
   on Vertex AI's `global` endpoint, through a loopback OpenAI-compatible
-  bridge, because the `gemini` provider calls the Gemini Developer API only.
+  bridge, because the `gemini` provider then (2.9.17) called the Gemini
+  Developer API only; since 2.9.25 it runs on Vertex AI itself (see
+  Consequences below).
 - **Smaller OpenAI vectors:** `text-embedding-3-large` at 1536, 1024, 512 and
   256 dimensions with `COGNIGRAPH_EMBEDDING_DIMENSIONS` (default 3072). Every
   stored chunk and side-view vector was read back at the requested size.
@@ -298,9 +310,12 @@ side views:
    0.895 to 0.917 in every language. In hybrid search with side views under
    `best` it is level with OpenAI `text-embedding-3-large`: no paired
    interval excludes zero.
-5. **DashScope `text-embedding-v4` sits between OpenAI small and large.**
-   It is 0.08 to 0.14 below `text-embedding-3-large` in hybrid search with
-   side views under `best`. `text-embedding-v3` is weaker than v4 in
+5. **DashScope `text-embedding-v4` is level with OpenAI small, well below
+   large.** It is 0.08 to 0.14 below `text-embedding-3-large` in hybrid
+   search with side views under `best`. Against `text-embedding-3-small` in
+   the same search it is lower in English, Portuguese and Spanish (by 0.005
+   to 0.008) and higher in German and French; in vector-only search under
+   `best` it is level or higher, except in Spanish. `text-embedding-v3` is weaker than v4 in
    hybrid search in every language.
 6. **Granite R2 and BGE-M3 trail.** Under `best` they do reasonably in English
    vector search (0.78 to 0.81 for Granite 311M and BGE-M3), but lose much more
@@ -312,17 +327,20 @@ side views:
 
 ### Consequences
 
-- **Cross-lingual deployments:** query the vector routes, or pass
-  `parent_hits: sum` to hybrid search, until hybrid fusion weighs BM25 by
-  how much it actually matched. The default hybrid search is not suited to
-  queries in another language than the documents.
+- **Cross-lingual deployments:** on 2.9.26 and later the default hybrid
+  search weighs BM25 by how much of the query the documents know, and matches
+  vector-only search within 0.005 for queries in another language (see
+  [Evidence-weighted hybrid search and Gemini hints](#evidence-weighted-hybrid-search-and-gemini-hints)).
+  On earlier versions, query the vector routes or pass `parent_hits: sum`.
 - **Self-hosted:** use Qwen3-Embedding 8B with
   `COGNIGRAPH_EMBEDDING_INPUT_HINTS` on. It is the only self-hosted model
   here that comes close to the hosted ones.
 - **OpenAI:** `COGNIGRAPH_EMBEDDING_DIMENSIONS=1536` halves vector memory for
   `text-embedding-3-large` without a measurable recall loss here.
-- **Gemini on Vertex AI:** CogniGraph cannot call Vertex AI or use Google
-  Application Default Credentials yet; the run here needed a bridge.
+- **Gemini on Vertex AI:** since 2.9.25 the `gemini` provider can run on
+  Vertex AI with Google Application Default Credentials
+  (`COGNIGRAPH_GEMINI_VERTEX_PROJECT`); the December run predates that and
+  used a bridge.
 
 ### Runtime and limitations
 
@@ -336,3 +354,69 @@ side views:
 - **Mixed servers:** the runs used three server patch versions; the `sum`
   reruns reproduced September within 0.018.
 - **One quantization:** Qwen3 ran as Q4_K_M only.
+
+## Evidence-weighted hybrid search and Gemini hints
+
+**Date:** 2026-12-09. The same frozen inputs again: 200 labels, 500 queries,
+2,000 side views.
+
+### What changed in the setup
+
+- **BM25 evidence weight:** since v2.9.26 hybrid search scales its BM25 leg
+  by how much of the query the collection's vocabulary knows
+  (`bm25_weight_mode: "evidence"`, the default) and leaves the leg out below
+  half coverage. `"fixed"` keeps the earlier full weight. Each run reports
+  both, on the same queries.
+- **Gemini on Vertex AI, natively:** `gemini-embedding-2` through the
+  `gemini` provider on Vertex AI with Application Default Credentials, no
+  bridge, so the provider's own query and document prefixes apply.
+- **Gemini query hints:** one run with `COGNIGRAPH_EMBEDDING_INPUT_HINTS`
+  off and one with it on.
+- **Server:** an Enterprise release build of 2.9.28.
+
+The hints-off run reproduces both earlier Gemini runs: under `sum`, MRR@10
+within 0.017 in every language for vector-only and for hybrid with side views.
+
+### Results
+
+Gemini `gemini-embedding-2`, MRR@10 under `parent_hits: best`:
+
+| Search | EN | PT | ES | DE | FR |
+|---|---:|---:|---:|---:|---:|
+| Vector only | 0.949 | 0.947 | 0.948 | 0.948 | 0.943 |
+| Hybrid, fixed BM25 weight | 0.862 | 0.547 | 0.693 | 0.797 | 0.609 |
+| Hybrid, evidence weight (default) | 0.886 | 0.947 | 0.943 | 0.948 | 0.948 |
+| Hybrid with side views, fixed BM25 weight | 0.905 | 0.683 | 0.775 | 0.875 | 0.780 |
+| Hybrid with side views, evidence weight (default) | 0.907 | 0.928 | 0.920 | 0.940 | 0.941 |
+
+Gemini vector-only MRR@10 under `best`, query hints off and on:
+
+| Hints | EN | PT | ES | DE | FR |
+|---|---:|---:|---:|---:|---:|
+| Off | 0.949 | 0.947 | 0.948 | 0.948 | 0.943 |
+| On | 0.948 | 0.938 | 0.939 | 0.947 | 0.958 |
+
+### Findings
+
+1. **The evidence weight removes the cross-lingual loss.** Paired against the
+   fixed weight on the same queries, hybrid search rises by 0.15 (German) to
+   0.40 (Portuguese), and hybrid with side views by 0.06 to 0.25; every
+   interval excludes zero. In those four languages hybrid search now matches
+   vector-only within 0.005: most of their queries share too few words with
+   the English labels for the BM25 leg to count.
+2. **English does not lose.** Hybrid rises by 0.024 (interval 0.005 to 0.049)
+   and hybrid with side views by 0.002 (0.000 to 0.005). English hybrid
+   search is still below vector-only on this corpus (0.886 against 0.949).
+3. **Query hints make no measurable difference for Gemini.** Across 100
+   paired configuration and language comparisons, hints on minus off averages
+   -0.003 MRR@10 (-0.039 to +0.046); 6 intervals exclude zero, about what
+   chance gives at 95%. For Qwen3-Embedding 8B the hints added up to 0.20
+   (see above), so the setting matters for instruction-tuned models, not for
+   Gemini.
+
+### Limitations
+
+- Gemini only. The evidence weight was also checked with BGE-M3 during its
+  development; other models were not rerun.
+- The same single-corpus, single-author limits as above. Each run took about
+  11 minutes.

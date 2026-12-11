@@ -24,7 +24,12 @@ export function useCollectionSearch(
     if (!query || !connected) return;
     let active = true;
     const timer = setTimeout(() => {
-      void loadCollectionSearch(api, collection, query)
+      // The exact-key document shows (and a ?doc= link opens it) while the
+      // text search is still running; the full result replaces it.
+      const early = (result: CollectionSearchResult) => {
+        if (active) setSettled({ owner, api, result });
+      };
+      void loadCollectionSearch(api, collection, query, early)
         .then((result) => {
           if (active) setSettled({ owner, api, result });
         })
@@ -54,7 +59,7 @@ export function useCollectionSearch(
       : undefined;
   return {
     result,
-    searching: Boolean(query && connected && !result),
+    searching: Boolean(query && connected && (!result || result.pending)),
     retry: () => setRevision((current) => current + 1),
     updateDocuments: (update: (documents: GraphDocument[]) => GraphDocument[]) =>
       setSettled((current) =>

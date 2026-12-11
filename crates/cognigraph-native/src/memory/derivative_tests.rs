@@ -16,14 +16,14 @@ use super::paged_tests::{Pause, PausePoint};
 
 const DIM: usize = 8;
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 impl TempDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cg-derivatives-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
-    fn backend(&self, persistent: bool) -> NativeBackend {
+    pub(super) fn backend(&self, persistent: bool) -> NativeBackend {
         if persistent {
             NativeBackend::open(self.0.join("db.redb")).unwrap()
         } else {
@@ -37,7 +37,7 @@ impl Drop for TempDir {
     }
 }
 
-fn block<F: std::future::Future>(future: F) -> F::Output {
+pub(super) fn block<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
@@ -50,7 +50,7 @@ fn embedding(i: usize) -> Vec<f64> {
         .collect()
 }
 
-fn write_a(backend: &NativeBackend, key: &str, i: usize) {
+pub(super) fn write_a(backend: &NativeBackend, key: &str, i: usize) {
     block(backend.create_document(
         "a",
         json!({"_key": key, "text": format!("alpha document {i}"), "embedding": embedding(i)}),
@@ -72,7 +72,7 @@ fn link_a(backend: &NativeBackend, from: &str, to: &str) {
 
 /// Collection `a` with `docs` documents (text and embedding), a chain of
 /// edges between them in `a_edges`, and an empty unrelated collection `b`.
-fn seed(backend: &NativeBackend, docs: usize) {
+pub(super) fn seed(backend: &NativeBackend, docs: usize) {
     block(async {
         backend
             .ensure_collection("a", CollectionType::Document)
@@ -105,11 +105,12 @@ fn vector_a(backend: &NativeBackend) -> Vec<String> {
     )
 }
 
-fn text_a(backend: &NativeBackend) -> Vec<String> {
+pub(super) fn text_a(backend: &NativeBackend) -> Vec<String> {
     keys(
         backend
             .text_search_impl("a", "alpha", &["text".to_string()], 1000)
-            .unwrap(),
+            .unwrap()
+            .hits,
     )
 }
 

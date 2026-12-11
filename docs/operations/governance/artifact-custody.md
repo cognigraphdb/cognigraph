@@ -1,5 +1,7 @@
 # Artifact Custody
 
+**Edition:** Enterprise
+
 ### M24 artifact custody and verified restoration
 
 M24 preserves every M18-M23 authority generation. It derives a deterministic

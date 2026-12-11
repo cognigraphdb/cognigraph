@@ -144,19 +144,29 @@ describe("CI workflow", async () => {
     expect(required.if).toBe("always()");
     expect(new Set(required.needs)).toEqual(new Set(["gates", "docker", "platforms"]));
     const script = required.steps[0]?.run ?? "";
-    for (const [gates, docker, platforms, expected] of [
-      ["success", "success", "success", 0],
-      ["failure", "success", "success", 1],
-      ["success", "failure", "success", 1],
-      ["cancelled", "success", "success", 1],
-      ["success", "skipped", "success", 1],
-      ["success", "success", "failure", 1],
-      ["success", "success", "skipped", 1],
-      ["success", "success", "cancelled", 1],
-    ] as const) {
-      const env = { GATES_RESULT: gates, DOCKER_RESULT: docker, PLATFORMS_RESULT: platforms };
-      expect(shell(script, env), JSON.stringify(env)).toBe(expected);
+    for (const event of ["pull_request", "push", "workflow_dispatch"]) {
+      for (const [gates, docker, platforms, expected] of [
+        ["success", "success", "success", 0],
+        ["failure", "success", "success", 1],
+        ["success", "failure", "success", 1],
+        ["cancelled", "success", "success", 1],
+        ["success", "skipped", "success", 1],
+        ["success", "success", "failure", 1],
+        ["success", "success", "cancelled", 1],
+        // Skipped Apple Silicon passes only on a push, which does not run it.
+        ["success", "success", "skipped", event === "push" ? 0 : 1],
+        ["failure", "success", "skipped", 1],
+      ] as const) {
+        const env = {
+          EVENT_NAME: event,
+          GATES_RESULT: gates,
+          DOCKER_RESULT: docker,
+          PLATFORMS_RESULT: platforms,
+        };
+        expect(shell(script, env), JSON.stringify(env)).toBe(expected);
+      }
     }
+    expect(required.steps[0]?.env?.EVENT_NAME).toBe("${{ github.event_name }}");
   });
 
   test("the docker job runs natively on both published platforms", () => {
@@ -206,6 +216,14 @@ describe("CI workflow", async () => {
     expect(runs(job(flow, "docker"))).not.toContain("task images:publish");
   });
 
+  // The image builds use nothing the gates job produces; waiting for it added
+  // its whole run time (26 to 37 minutes) to every pull request. Publication
+  // still needs both, and so does the required check.
+  test("the docker job builds beside the gates; publication still needs both", () => {
+    expect(job(flow, "docker").needs).toBeUndefined();
+    expect(new Set([job(flow, "publish").needs].flat())).toEqual(new Set(["gates", "docker"]));
+  });
+
   test("the Apple Silicon job builds and smokes both editions beside the gates", () => {
     const platforms = job(flow, "platforms");
     expect(platforms["runs-on"]).toBe("macos-15");
@@ -214,6 +232,9 @@ describe("CI workflow", async () => {
     );
     expect(runs(platforms)).toContain("task platform-smoke");
     expect(platforms.needs).toBeUndefined();
+    // A push to develop or main is a merged pull request (both rulesets
+    // require one, up to date, with no bypass), whose run built this tree.
+    expect(platforms.if).toBe("github.event_name != 'push'");
   });
 
   test("a job installs Bun before it runs a Taskfile task that calls Bun", async () => {

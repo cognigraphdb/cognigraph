@@ -107,6 +107,11 @@ jobs:
 
   platforms:
     name: Apple Silicon source build and smoke
+    # Not on a push: develop and main take changes only through pull requests
+    # that are up to date with their base, so the pull request's run already
+    # built this tree here. Two runs asking for a macOS runner at once left
+    # the push run without one until GitHub cancelled it.
+    if: github.event_name != 'push'
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -142,7 +147,9 @@ jobs:
 
   docker:
     name: Packaged editions and live Helm checks (${{ matrix.arch }})
-    needs: gates
+    # Starts beside the gates: the image builds use nothing the gates job
+    # produces, and waiting added its whole run time to every pull request.
+    # Publication and the required check still need both.
     strategy:
       fail-fast: false
       matrix:
@@ -264,7 +271,10 @@ jobs:
           GATES_RESULT: ${{ needs.gates.result }}
           DOCKER_RESULT: ${{ needs.docker.result }}
           PLATFORMS_RESULT: ${{ needs.platforms.result }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           test "$GATES_RESULT" = success
           test "$DOCKER_RESULT" = success
-          test "$PLATFORMS_RESULT" = success
+          # Apple Silicon is skipped only on a push (see the platforms job).
+          test "$PLATFORMS_RESULT" = success ||
+            { test "$PLATFORMS_RESULT" = skipped && test "$EVENT_NAME" = push; }

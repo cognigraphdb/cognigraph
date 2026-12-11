@@ -2,15 +2,13 @@
 #
 # This chart deploys one CogniGraph server as a StatefulSet with one persistent
 # volume. Running more than one replica is refused: the Native backend is a
-# single-writer redb file. Read replicas are a separate design
-# (docs/architecture/design-notes/read-replicas.md); sharded clustering is an
-# Enterprise capability.
+# single-writer redb file. Read replicas and sharding are not implemented.
 
 edition: community         # community | enterprise; must match the image build
 
 image:
   repository: ""     # "" = the published image for the edition: cognigraph/cognigraph or cognigraph/cognigraph-enterprise
-  tag: ""            # "" = the chart's appVersion; both repositories use plain x.y.z tags
+  tag: ""            # "" = the chart's appVersion, published only for releases on main; on develop set a published x.y.z tag
   digest: ""         # sha256:<64 hex> pins the image (repository@digest); the tag then only names the version label
   pullPolicy: IfNotPresent
 imagePullSecrets: []

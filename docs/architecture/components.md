@@ -5,6 +5,8 @@ contract supports storage modes, guarded access, tenant routing and test doubles
 
 ## Workspace Structure
 
+Entries marked (Enterprise) are compiled only into the Enterprise build.
+
 ```
 cognigraph/
 ├── Cargo.toml                    # Workspace root
@@ -51,14 +53,16 @@ cognigraph/
 │   │       ├── openai.rs
 │   │       ├── ollama.rs
 │   │       ├── gemini.rs
+│   │       ├── vertex.rs         # Gemini on Vertex AI: settings, endpoints, authorised sends
+│   │       ├── google_auth.rs    # Application Default Credentials and cached access tokens
 │   │       ├── http.rs           # Provider HTTP client and send-failure reporting
 │   │       ├── input_hints.rs    # Query and document markers for asymmetric embedding models
 │   │       ├── retry.rs          # Bounded retry for provider calls
 │   │       ├── vectors.rs        # Checks on returned vectors before use
 │   │       ├── provider_error.rs # Upstream text to the log, never to a client
 │   │       └── completion.rs     # Structured OpenAI/Gemini completion providers
-│   ├── cognigraph-construct/     # Semantic Neurons construction plus deterministic UTF-8 preparation
-│   ├── cognigraph-governance/    # Canonical Ed25519 statements/signing/verification primitives
+│   ├── cognigraph-construct/     # Semantic Neurons construction plus deterministic UTF-8 preparation (Enterprise)
+│   ├── cognigraph-governance/    # Canonical Ed25519 statements/signing/verification primitives (Enterprise)
 │   ├── cognigraph-cli/           # HTTP administration CLI
 │   ├── cognigraph-lua/           # Lua scripting engine
 │   │   └── src/
@@ -66,24 +70,24 @@ cognigraph/
 │   │       ├── runtime.rs        # LuaEngine: sandboxed VM, instruction limits
 │   │       ├── control.rs        # Shared deadline, instruction count, cancellation
 │   │       └── bindings.rs       # Graph primitives exposed to Lua
-│   ├── cognigraph-artifacts/     # Shared M21-M24 CAS verification and offline custody bundles
+│   ├── cognigraph-artifacts/     # Shared M21-M24 CAS verification and offline custody bundles (Enterprise)
 │   │   └── src/
 │   │       ├── cas.rs            # Read-only tenant-scoped content-address verification
-│   │       └── recovery.rs       # Canonical plans, closed bundles, receipts, and absent-scope restore
+│   │       └── recovery.rs       # Canonical plans, closed bundles, receipts, and verified restore
 │   └── cognigraph-server/        # HTTP API (Axum)
 │       └── src/
 │           ├── main.rs           # Entry point: backend/auth/cache init, layers
 │           ├── config.rs         # Environment variable configuration
 │           ├── state.rs          # AppState (backend + providers + cache + auth)
-│           ├── jobs/             # Durable tenant-scoped queue, recovery, checkpoints
-│           ├── promotions/       # Evaluation evidence, decisions, and derived heads
-│           ├── governance/       # Signed trust registry, policy, approval, and intent
-│           ├── artifact_attestations.rs # M20 signed exact-byte manifests and context bindings
-│           ├── artifact_cas.rs   # Compatibility re-exports for shared CAS verification
-│           ├── artifact_consumption/ # M21 consumption, M22 derivation, and M23 preparation
-│           ├── materialized_repairs/ # M26 generation, deployment, snapshot recovery
-│           ├── artifact_custody.rs # M24 read-only evidence recovery-plan derivation
-│           ├── tenancy.rs        # Per-tenant backend/cache routing facade
+│           ├── jobs/             # Durable tenant-scoped queue, recovery, checkpoints (Enterprise)
+│           ├── promotions/       # Evaluation evidence, decisions, and derived heads (Enterprise)
+│           ├── governance/       # Signed trust registry, policy, approval, and intent (Enterprise)
+│           ├── artifact_attestations.rs # M20 signed exact-byte manifests and context bindings (Enterprise)
+│           ├── artifact_cas.rs   # Compatibility re-exports for shared CAS verification (Enterprise)
+│           ├── artifact_consumption/ # M21 consumption, M22 derivation, and M23 preparation (Enterprise)
+│           ├── materialized_repairs/ # M26 generation, deployment, snapshot recovery (Enterprise)
+│           ├── artifact_custody.rs # M24 read-only evidence recovery-plan derivation (Enterprise)
+│           ├── tenancy.rs        # Per-tenant backend/cache routing facade (Enterprise)
 │           ├── error.rs          # CogniGraphError → HTTP status mapping
 │           ├── auth_middleware.rs# Bearer token + ScopePolicy checks
 │           ├── edge.rs           # Request edge: panic boundary, trace, CORS, timeout, rate limit, metrics
@@ -96,25 +100,25 @@ cognigraph/
 │               ├── documents.rs  # Document CRUD
 │               ├── graph.rs      # Relationship upsert, edges, traversal
 │               ├── search/       # Vector, semantic, hybrid, graph-augmented search
-│               ├── construct/    # Ground/evaluate/propose/review/draft routes
-│               ├── neuron_transitions.rs # Neuron review transition table and history
-│               ├── neurons.rs    # Neuron lifecycle and graduation routes
-│               ├── stored_reads.rs # Stored neuron and chunk reads
-│               ├── sideviews.rs  # Side-view generation batches
+│               ├── construct/    # Ground/evaluate/propose/review/draft routes (Enterprise)
+│               ├── neuron_transitions.rs # Neuron review transition table and history (Enterprise)
+│               ├── neurons.rs    # Neuron lifecycle and graduation routes (Enterprise)
+│               ├── stored_reads.rs # Stored neuron and chunk reads (Enterprise)
+│               ├── sideviews.rs  # Side-view generation batches (Enterprise)
 │               ├── query.rs      # Read-write CGQL (mutations)
 │               ├── batch.rs      # Atomic backend batches
-│               ├── tenants.rs    # Host-admin tenant lifecycle
+│               ├── tenants.rs    # Host-admin tenant lifecycle (Enterprise)
 │               ├── tenants_community.rs # Tenant routes refused in Community
 │               ├── admin.rs      # Snapshot export/import
 │               ├── users.rs      # User + API token management
 │               ├── cache.rs      # Cache stats and clear endpoints
 │               ├── health.rs     # Health check, database connectivity
 │               ├── metrics.rs    # Prometheus counters
-│               ├── jobs.rs       # Submit/list/status/cancel/retry API
-│               ├── governance.rs # Signed key/policy/artifact authority API
-│               ├── promotions.rs # Evidence, decision, head, and rollback API
-│               ├── semantic_repairs.rs # M25 signed repair authority API
-│               ├── materialized_repairs.rs # M26 generation and deployment API
+│               ├── jobs.rs       # Submit/list/status/cancel/retry API (Enterprise)
+│               ├── governance.rs # Signed key/policy/artifact authority API (Enterprise)
+│               ├── promotions.rs # Evidence, decision, head, and rollback API (Enterprise)
+│               ├── semantic_repairs.rs # M25 signed repair authority API (Enterprise)
+│               ├── materialized_repairs.rs # M26 generation and deployment API (Enterprise)
 │               ├── lua.rs        # Lua script execution
 │               └── lua_errors.rs # HTTP meaning of a failed script
 ```

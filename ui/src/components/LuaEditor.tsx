@@ -4,7 +4,6 @@ import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
-import { dropSpuriousTrailingBreak } from "../lib/editor-input-fix.ts";
 
 interface LuaEditorProps {
   value: string;
@@ -45,7 +44,6 @@ export function LuaEditor({ value, onChange, onRun }: LuaEditorProps) {
             ]),
           ),
           EditorView.lineWrapping,
-          dropSpuriousTrailingBreak,
           EditorView.contentAttributes.of({
             "aria-label": "Lua script",
             autocapitalize: "off",

@@ -1,5 +1,7 @@
 # Governance
 
+**Edition:** Enterprise
+
 ## Signed evaluation, Semantic Repair authority, and deployment (M18-M26)
 
 M18 turns deterministic `construct.evaluate` results into governed selection

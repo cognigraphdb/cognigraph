@@ -126,6 +126,8 @@ const variants: object[] = [
   { auth: { enabled: false } },
   { auth: { existingSecret: "qa-existing" } },
   { storage: { mode: "paged", vectorMode: "sidecar" } },
+  // A null value unsets the key, like "": the server default applies.
+  { storage: { mode: "paged", vectorMode: "sidecar", cacheBytes: null } },
   { persistence: { enabled: false } },
   { persistence: { existingClaim: "qa-data" } },
   {
@@ -155,6 +157,9 @@ const rejected: object[] = [
   { storage: { mode: "paged", vectorMode: "sidecar", cacheBytes: "256MiB" } },
   // Settings the server refuses because they cannot take effect.
   { storage: { cacheBytes: 268435456 } },
+  // Zero is a value, not an absent one: it reaches the same refusal.
+  { storage: { cacheBytes: 0 } },
+  { storage: { cacheBytes: "0" } },
   {
     edition: "enterprise",
     enterprise: { multiTenant: true },
@@ -170,8 +175,8 @@ for (const extra of rejected) {
   );
 }
 
-// The chart is released with the workspace version and, by default, runs the
-// image published for that version and edition.
+// The chart carries the workspace version and, by default, names the image of
+// that version and edition, which is published when the version is released.
 const workspaceVersion: string = (
   Bun.TOML.parse(await Bun.file(join(root, "Cargo.toml")).text()) as {
     workspace: { package: { version: string } };
@@ -332,6 +337,12 @@ const large = {
 };
 for (const [extra, expected] of [
   [{}, { COGNIGRAPH_CGQL_MAX_SOURCE_ROWS: "1000000" }],
+  // Zero disables the paged document cache; it must reach the server, not
+  // fall back to the server default.
+  [
+    { storage: { mode: "paged", vectorMode: "sidecar", cacheBytes: 0 } },
+    { COGNIGRAPH_CACHE_BYTES: "0" },
+  ],
   [
     large,
     {

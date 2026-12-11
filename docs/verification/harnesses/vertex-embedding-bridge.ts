@@ -1,9 +1,10 @@
 // Vertex AI embedding bridge for the recall benchmark.
 //
-// The server's `gemini` embedding provider calls the Gemini Developer API with
-// an API key and cannot be pointed elsewhere. A deployment whose Google access
-// is Application Default Credentials on Vertex AI can still be measured: this
-// bridge listens on 127.0.0.1, accepts the OpenAI-format `POST /v1/embeddings`
+// Written for the December 2026 rerun on 2.9.17, when the server's `gemini`
+// embedding provider called the Gemini Developer API with an API key only.
+// Since 2.9.25 the provider runs on Vertex AI itself
+// (COGNIGRAPH_GEMINI_VERTEX_PROJECT); the bridge stays to replay that run. It
+// listens on 127.0.0.1, accepts the OpenAI-format `POST /v1/embeddings`
 // the server's `openai` provider sends to COGNIGRAPH_EMBEDDING_BASE_URL, and
 // calls Vertex AI `embedContent` once per input with a token from
 // `gcloud auth application-default print-access-token`. No task type, title or

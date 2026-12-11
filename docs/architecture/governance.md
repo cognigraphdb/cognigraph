@@ -1,5 +1,7 @@
 # Governance architecture
 
+**Edition:** Enterprise
+
 ## Governance Model
 
 This section is the short version. The operator's manual is the
@@ -44,7 +46,7 @@ This section is the short version. The operator's manual is the
 | M21 | What bytes were consumed | Operator-staged tenant-incarnation local CAS; hash-read of every manifest blob; verified `graph.json`/`oracle.json` replace the live graph as evaluation input; receipt bound into signed intent |
 | M22 | Prepared corpus → evaluation facts | Pinned grounder replay; attested `graph.json` must equal the reconstruction byte for byte |
 | M23 | Raw UTF-8 text → prepared corpus | Pinned mechanical preparer (Unicode 17.0.0 NFC, fixed whitespace/paragraph/chunk rules, content-addressed chunk ids); reproduced `corpus.json` must match the signed one |
-| M24 | CAS byte recovery | Admin-derived canonical recovery plan; offline closed bundle; absent-scope verified restore; unkeyed receipts, no custody claim |
+| M24 | CAS byte recovery | Admin-derived canonical recovery plan; offline closed bundle; verified restore into an absent scope, or additively into an existing one; unkeyed receipts, no custody claim |
 | M25 | Repair candidate authority | PolicyAuthor-signed immutable revision of the exact M22 candidate; independent PolicyApprover review; resolves only when the existing promotion head selects that digest |
 | M26 | Selected candidate → served graph | Synchronous Native-only generation build with exact impact receipt; separate Promoter-signed deployment intent; one atomic target-space switch; one generation served per space |
 
@@ -69,7 +71,7 @@ all-or-nothing construction boundary.
 ### Multi-tenancy
 
 One backend store per tenant, routed at a single choke point
-(`server/src/tenancy.rs`): the auth middleware wraps each handler future in a
+(`crates/cognigraph-server/src/tenancy.rs`): the auth middleware wraps each handler future in a
 task-local tenant scope and the `RoutedBackend`/`RoutedCache` facades resolve
 every call through it. Handlers are untouched, CGQL needs no rewriter, and no
 cross-tenant read path exists for any role. Host-admin manages tenant records

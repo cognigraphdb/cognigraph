@@ -89,10 +89,9 @@ pub struct GateAdvice {
     /// Groundings whose licensing sentence does not appear to ASSERT this
     /// relation — a second, independent detector from the gate analysis above.
     /// The gate checks whether the endpoints are PRESENT; this checks whether
-    /// the sentence says what the relation claims. Measured on the 100-label
-    /// pilot: leaving the flagged groundings out lifts precision 85.0% → 93.9%
-    /// while catching 77% of all errors (the endpoint-presence signal alone
-    /// separated nothing). Advisory only — nothing is dropped.
+    /// the sentence says what the relation claims; in calibration it caught
+    /// most errors that the endpoint-presence signal alone could not separate.
+    /// Advisory only — nothing is dropped.
     pub semantics_suspect: usize,
     /// Capped review material for `semantics_suspect`.
     pub semantics_samples: Vec<SemanticsSample>,

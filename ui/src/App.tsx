@@ -1,6 +1,5 @@
-import { CheckCircle, Info, WarningCircle, XCircle } from "@phosphor-icons/react";
 import { App as AntApp } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { ApiError, CogniGraphApi } from "./api/client.ts";
 import { AccessBoundary, AccessContext } from "./components/AccessBoundary.tsx";
@@ -10,6 +9,7 @@ import { lazyScreen, OnDemand } from "./components/LazyScreen.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { useHealthPoll } from "./hooks/useHealthPoll.ts";
+import { useNotify } from "./hooks/useNotify.tsx";
 import { consoleAccess, landingRoute, type SessionContext } from "./lib/access.ts";
 import { defaultApiOrigin } from "./lib/api-origin.ts";
 import { settledSession } from "./lib/poll-state.ts";
@@ -23,7 +23,7 @@ import { ReviewScreen } from "./screens/ReviewScreen.tsx";
 import { TenantsScreen } from "./screens/TenantsScreen.tsx";
 import { UserDetailScreen } from "./screens/UserDetailScreen.tsx";
 import { UsersScreen } from "./screens/UsersScreen.tsx";
-import type { ApiConfig, AuthSession, Notify } from "./types.ts";
+import type { ApiConfig, AuthSession } from "./types.ts";
 
 // The screens that carry the graph library or the code editor are fetched
 // when first opened, so the login page and the other screens do not load them.
@@ -41,13 +41,6 @@ const initialConfig = (): ApiConfig => ({
   baseUrl: sessionStorage.getItem("cognigraph-api-url") ?? defaultApiOrigin(),
   token: sessionStorage.getItem("cognigraph-api-token") ?? "",
 });
-
-const noticeIcons = {
-  error: <XCircle weight="fill" />,
-  info: <Info weight="fill" />,
-  success: <CheckCircle weight="fill" />,
-  warning: <WarningCircle weight="fill" />,
-};
 
 export function App() {
   const [config, setConfig] = useState(initialConfig);
@@ -71,18 +64,7 @@ export function App() {
     document.title = `CogniGraph — ${segment.charAt(0).toUpperCase()}${segment.slice(1)}`;
   }, [location.pathname]);
 
-  const notify: Notify = useCallback(
-    (content, type = "success") => {
-      void messageApi.open({
-        content,
-        duration: 2.6,
-        icon: noticeIcons[type],
-        key: "cognigraph-notice",
-        type,
-      });
-    },
-    [messageApi],
-  );
+  const notify = useNotify(messageApi);
 
   // An expired/revoked session surfaces as a 401 on a token-bearing request.
   // Clear the dead token so the auth gate re-probes and lands on login.

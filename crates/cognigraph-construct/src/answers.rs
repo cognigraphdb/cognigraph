@@ -157,9 +157,8 @@ pub async fn answer_eval_with(
 
     // The answerer's trace is its ENTIRE world — unlike the compact
     // graph-augmented route trace, stinginess here directly caps answer
-    // recall (measured: at the route default of 12, 13/68 expected facts
-    // never reached the model across the blind kits; at 24+ all did —
-    // answer_trace_diag reproduces this).
+    // recall: at the route default of 12 some expected facts never reach
+    // the model, so the answer trace takes more (answer_trace_diag shows it).
     let edge_opts = EdgeSelectOpts {
         limit: 48,
         ..EdgeSelectOpts::default()

@@ -36,10 +36,12 @@ fails when this page and `openapi.yaml` list different routes.
 
 The public backend facade treats `space_types`, `neurons`,
 `review_policies`, `eval_specs`, `entities`, `chunks`, `mentions`, and `facts`
-as M25-managed collections. Generic reads and catalog visibility remain
-compatible, but collection creation/drop/indexing, document CRUD, embedding,
-batch, graph, Lua, and CGQL mutation paths reject writes to those names before
-backend mutation. Underscore-prefixed authority collections remain hidden from
+as M25-managed collections, and `side_views`, `fact_semantics` and
+`construction_refusals` as machine-generated ones that only their generating
+job writes. Generic reads and catalog visibility remain compatible, but
+collection creation/drop/indexing, document CRUD, embedding, batch, graph,
+Lua, and CGQL mutation paths reject writes to those eleven names with 403
+before backend mutation. Underscore-prefixed authority collections remain hidden from
 both reads and writes.
 
 ### Search
@@ -51,7 +53,7 @@ both reads and writes.
 | POST | `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
 | POST | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
 | POST | `/api/search/semantic` | Text → embed → vector search → fetch docs |
-| POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"` |
+| POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"`. Defaults: `bm25_weight` and `vector_weight` 0.5, `rrf_k` 60, `threshold` 0.7, `limit` 10 (at most 1,000); `limit: 0` answers `{"results": [], "count": 0}` without the `bm25_*` fields |
 | POST | `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
 
 No read returns a document's stored vector (its top-level `embedding`
@@ -158,8 +160,46 @@ every leg gives a document at most one contribution, as the text leg does;
 collects several contributions; `collapsed` first reduces each leg to its
 distinct parents and ranks them 1, 2, 3 and so on. Any other value is
 refused. `best` ranks better when queries and documents share a language;
-when they do not, the text leg matches poorly, and `sum` or a lower
-`bm25_weight` can rank better. Before 2.9.15 the default was `sum`.
+when they do not, the text leg matches poorly, and evidence weighting
+(below) lowers it or leaves it out. Before 2.9.15 the default was `sum`.
+
+The text leg of hybrid search counts by the evidence of its own result.
+Its term coverage is the share of the query's term weight whose terms occur
+in the searched fields of `documents_collection`: each query term weighs
+its BM25 inverse document frequency, and a term no document holds weighs the
+most a term can. It is read from the text index's term dictionary along
+with the hits, without reading any document. Under `bm25_weight_mode:
+"evidence"` (the default) `bm25_weight` is the most the leg can weigh,
+and the weight applied is `bm25_weight × min(1, max(0, 2 × coverage − 1))`:
+
+| Term coverage | Weight applied |
+|---|---|
+| every term known (1.0) | `bm25_weight` |
+| 0.75 | half of `bm25_weight` |
+| one half or less | 0: the leg adds no rows and the vector legs rank alone |
+
+A query in another language than the documents, or one whose distinctive
+words the collection does not use, has a low coverage, so its noisy text
+matches no longer outvote the vector legs. The rule cannot tell an exact
+name inside a sentence in another language from noise: such a query also
+counts as weak evidence. `bm25_weight_mode: "fixed"` applies
+`bm25_weight` as given, as every version before this mode did; any other
+value is refused. A `bm25_weight` of 0 removes the leg in either mode.
+
+The response reports the weight in `bm25_weight_applied` and the coverage
+in `bm25_term_coverage`; an answer served from the result cache reports
+the values it was fused with. The mode is part of the cache key, and every
+write flushes the result cache, so an answer fused against an older
+vocabulary is not served.
+
+```json
+{
+  "count": 2,
+  "results": [ ... ],
+  "bm25_weight_applied": 0.0,
+  "bm25_term_coverage": 0.18
+}
+```
 
 Search routes cap the counts a caller may ask for and answer 400 above the
 cap: `limit` (and `seed_limit` on the graph-augmented route) at 1,000, and
@@ -215,7 +255,7 @@ backend.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/construct/governed-ingest` | Resolve the current M25 approved revision through the existing promotion head, then explicitly ground at most 1,000 supplied chunks from its embedded typed candidate; native atomic-batch capability required. The transition lock covers one batch, not a multi-request corpus generation or head-triggered switch. |
-| POST | `/api/construct/directed` | Synchronous taxonomy-directed extraction over 1–32 chunks; one main-provider completion, deterministic evidence gates, and atomic replacement of the directed facts of the requested relations for supplied chunks; rule-grounded facts and other relations' directed facts stay while the chunk text is unchanged, and changed text removes every earlier occurrence of the chunk. Empty valid output replaces with zero; malformed output preserves occurrences. Missing space is auto-created rule-less once the model has answered; active deployments fence this legacy writer, checked before the model call and again before writing, and the model call does not block other governed writes. No directed job kind. [Limits and examples](../examples/construction/README.md).. Gate rejections are returned as `skips` strings and, since v2.7.22, as structured `refusals` rows recorded in the generated `construction_refusals` ledger |
+| POST | `/api/construct/directed` | Synchronous taxonomy-directed extraction over 1–32 chunks; one main-provider completion, deterministic evidence gates, and atomic replacement of the directed facts of the requested relations for supplied chunks; rule-grounded facts and other relations' directed facts stay while the chunk text is unchanged, and changed text removes every earlier occurrence of the chunk. Empty valid output replaces with zero; malformed output preserves occurrences. Missing space is auto-created rule-less once the model has answered; active deployments fence this legacy writer, checked before the model call and again before writing, and the model call does not block other governed writes. No directed job kind. [Limits and examples](../examples/construction/README.md). Gate rejections are returned as `skips` strings and, since v2.7.22, as structured `refusals` rows recorded in the generated `construction_refusals` ledger |
 | POST | `/api/construct/ingest` | Ground chunks and atomically reconcile text, mentions, and independently keyed fact occurrences (accepted neurons applied; native atomic-batch capability required; write scope). Sanitized-key collisions fail closed; legacy chunks without raw `chunk_id` require a derived-collection rebuild. |
 | POST | `/api/construct/evaluate` | Recall + restraint vs an eval spec (read scope despite POST). 400 when any expected or forbidden line is not `A --REL--> B` with non-empty parts and a single `--` before `-->`, naming the question and the line; answer-eval and propose refuse the same specs |
 | POST | `/api/construct/answer-eval` | Answer-level recall/restraint through the graph-augmented trace (write scope, because each question costs one completion call, two with `two_pass`; at most 100 questions per request, more is 400 before any call; needs the completion provider; optional `two_pass`, `evidence_sentences`) |
@@ -380,8 +420,6 @@ canonical evaluation-fact projection. It does not replay raw-document
 preprocessing or reconstruct persistent chunks, entities, mentions, indexes,
 trigger spans, or storage keys. It does not publish or deploy a graph, execute
 staged code, switch a consumer, remotely attest a host, or add quorum or HA.
-Dated release-binary verification is recorded in the
-M22 decision.
 
 M23 preserves that M22 meaning and adds a fresh context-v6 authority
 generation upstream of it. Loader plan v3 requires the corpus attestation to
@@ -543,7 +581,7 @@ signing, separation of duties and rollback procedure are in the
 | Status | When |
 |---|---|
 | 400 | The query does not parse or validate, a bind variable is missing or unexpected, a value the query computed has the wrong type (`FOR x IN 1`, `1 + "a"`, a non-boolean `FILTER`, an `UPSERT` search that is not an object), a `COLLATE` locale is unknown, or a mutation key is not a key of its collection |
-| 403 | The query reads protected data, or a mutation was sent to the read-only route |
+| 403 | The query reads protected data, a mutation was sent to the read-only route, or `/api/search/query` got a `language` other than `cgql` |
 | 404 | A collection the query names does not exist, or `UPDATE`/`REPLACE` names a document that does not exist |
 | 408 | The request timed out, while the query waited for an [execution slot](cgql.md#concurrency-and-cancellation) or while it ran. The query is stopped. No JSON body |
 | 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`) |
@@ -608,19 +646,20 @@ With authentication on, a caller whose role lacks the scope reads
 }
 ```
 
-Parsed CGQL reads may inspect the eight M25-managed ordinary collections, but
-all five mutation forms targeting one are rejected. Opaque backend-native query
+Parsed CGQL reads may inspect the eight M25-managed ordinary collections and
+the three machine-generated ones, but all five mutation forms targeting one are
+rejected. Opaque backend-native query
 text cannot safely prove read-only behavior, so the guarded raw-query boundary
 rejects any reference to a managed collection, including collection bind
 values. Direct operator database-file access is outside the HTTP/Lua product
 trust boundary.
 
-### Sessions (unauthenticated; requires `COGNIGRAPH_AUTH_ENABLED` + `COGNIGRAPH_JWT_SECRET`)
+### Sessions (login needs `COGNIGRAPH_AUTH_ENABLED` and `COGNIGRAPH_JWT_SECRET`)
 **Edition:** Community and Enterprise
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access. When the password opens accounts of that name in more than one tenant and no `tenant` is sent, 401 with code `tenant_required` |
+| POST | `/api/auth/login` | Exchange username/password (and optionally `tenant`, since usernames are unique per tenant) for a short-lived HS256 JWT; use API tokens for long-lived access. When the password opens accounts of that name in more than one tenant and no `tenant` is sent, 401 with code `tenant_required`. Too many failed sign-ins of one username from one address (`COGNIGRAPH_LOGIN_FAILURE_LIMIT`, 5 in 15 minutes by default) answer 429 with `Retry-After` before any password check |
 | POST | `/api/auth/password` | Change the caller's own password (`current_password`, `new_password` of at least 8 characters); ends the caller's sessions, keeps API tokens |
 | GET | `/api/auth/session` | The verified caller, granted scopes and server edition; any valid identity, no data or tenant-admin scope needed; `Cache-Control: no-store`. With authentication disabled `user` is `null` and `scopes` empty |
 | DELETE | `/api/auth/sessions` | End every session issued to the caller so far; API tokens are not affected |
@@ -661,6 +700,8 @@ trust boundary.
 ### Cache
 **Edition:** Community and Enterprise
 
+Both routes need the Admin scope.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/cache/stats` | Cache statistics (hits, misses, breakdown) |
@@ -679,5 +720,7 @@ trust boundary.
 | GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does). Host-level rows are left out: host-admin users, their tokens, tenant records and tenant work markers. Other users and their tokens are kept with their hashes |
 | GET | `/api/admin/logs` | Recent non-2xx responses (ring buffer): method, path, status, latency, message, tenant. Scoped to the caller's tenant: a rejected request belongs to the tenant of the caller who made it. Requests with no identifiable caller are listed too; on a multi-tenant server their path is reduced to the route (`/api/documents/…`) |
 | POST | `/api/admin/import` | Import an additive JSON snapshot of at most 1 GiB per request (413 above it; `cognigraph import` sends a larger snapshot in parts). Each request is checked whole and stored in one commit: a document that is not an object or states another identity, an edge without `_from`/`_to`, a collection of the other type, a conflicting index definition or a taken unique value refuses the request with nothing written. Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true`. A snapshot that holds a host-level row (a host-admin user or its token, a tenant record or work marker), a user row with an existing host-admin's key, or a default-tenant user named `host-admin` is refused (400, naming the row) before anything else |
+
+`/api/lua/execute` needs the `lua:execute` scope; the `/api/admin/*` routes need the Admin scope.
 
 ---

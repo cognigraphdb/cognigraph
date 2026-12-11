@@ -1,5 +1,7 @@
 # Prepared Corpus
 
+**Edition:** Enterprise
+
 ### M22 prepared-corpus derivation
 
 M22 keeps the M21 local-CAS path and custody rules but changes the required

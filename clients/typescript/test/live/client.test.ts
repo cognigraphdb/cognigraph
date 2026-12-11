@@ -7,6 +7,8 @@ import {
   CogniGraph,
   ConflictError,
   ForbiddenError,
+  NotFoundError,
+  ProviderNotConfiguredError,
   UniqueViolationError,
 } from "../../src/index.js";
 import { rejects } from "../rejects.js";
@@ -133,6 +135,33 @@ test("mutations return rows and a failing batch applies nothing", async () => {
   ]);
   expect(applied).toHaveLength(2);
   expect((await db.documents.get("client_batch", "kept"))?.touched).toBe(true);
+});
+
+test("an empty collection name outside the URL path reaches the server", async () => {
+  // Validated as a name: 400.
+  const invalid = [
+    () => db.documents.create("", { n: 1 }),
+    () => db.batch([{ op: "insert", collection: "", doc: { n: 1 } }]),
+    () => db.query("FOR d IN @@c RETURN d", { "@c": "" }),
+  ];
+  for (const call of invalid) {
+    (await rejects(call())).toBeInstanceOf(BadRequestError);
+  }
+  // Looked up as a collection: none has that name.
+  (await rejects(db.documents.list(""))).toBeInstanceOf(NotFoundError);
+});
+
+test("a server without an embedding provider answers 503 that is not retryable", async () => {
+  const retrying = new CogniGraph({
+    baseUrl: server.baseUrl,
+    retry: { attempts: 3, baseMs: 1, maxMs: 5 },
+  }).withToken((await db.login("admin", PASSWORD)).token);
+  const error = await retrying
+    .request("POST", "/api/search/semantic", { query: "anything" }, { idempotent: true })
+    .catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ProviderNotConfiguredError);
+  expect((error as ProviderNotConfiguredError).status).toBe(503);
+  expect((error as ProviderNotConfiguredError).retryable).toBe(false);
 });
 
 test("CGQL errors are typed: syntax is 400, a viewer's mutation is 403", async () => {

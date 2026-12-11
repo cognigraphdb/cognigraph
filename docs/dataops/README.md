@@ -54,8 +54,8 @@ chunks ──► grounding ──► facts (graph edges) ──► graph-augment
 | [01 — Data preparation](01-data-preparation.md) | Model collections, chunk source material, load documents, batch-embed server-side, verify with CGQL |
 | [02 — CGQL for DataOps](02-cgql-for-dataops.md) | Audit and reshape your data: filters, grouping, joins, EXPLAIN |
 | [03 — Retrieval](03-retrieval.md) | Vector, semantic, hybrid, and graph-augmented search; the query cache |
-| [04 — Semantic Neurons](04-semantic-neurons.md) | Author and measure a candidate, review neurons, sign and independently approve exact Semantic Repair authority, invoke governed ingest, or build and sign-deploy a verified M26 generation |
-| [05 — Recurring routines](05-recurring-routines.md) | What to re-run when documents change; honest degradation triage, promotion, explicit governed ingest or M26 deployment, pruning, and snapshots |
+| [04 — Semantic Neurons](04-semantic-neurons.md) (Enterprise) | Author and measure a candidate, review neurons, sign and independently approve exact Semantic Repair authority, invoke governed ingest, or build and sign-deploy a verified M26 generation |
+| [05 — Recurring routines](05-recurring-routines.md) | What to re-run when documents change (Enterprise); honest degradation triage, promotion, explicit governed ingest or M26 deployment, pruning, and snapshots |
 
 ## Prerequisites
 
@@ -79,12 +79,15 @@ export COGNIGRAPH_TOKEN=$TOKEN     # the CLI reads both
 `/metrics` stay at the root.
 
 Semantic search and the embedding pipeline need an embedding provider
-(`COGNIGRAPH_EMBEDDING_PROVIDER=openai|ollama|gemini` plus the provider's key),
+(`COGNIGRAPH_EMBEDDING_PROVIDER=openai|ollama|gemini` plus the provider's key,
+or [Gemini on Vertex AI](../operations/gemini-vertex.md) with Google credentials),
 and **proposing, judging, and answer evaluation need a completion provider**.
 Documents, CGQL, grounding, and neuron *storage* run fully offline.
 
 So "runs offline" is a property of a **deliberately local deployment** (e.g.
-Ollama for both providers), not an intrinsic property of every configuration. If
+Ollama for embeddings, and for completions the `openai` provider with
+`OPENAI_BASE_URL` pointing at a local OpenAI-compatible server; the completion
+provider is `openai` or `gemini`), not an intrinsic property of every configuration. If
 you point it at OpenAI or Gemini, text leaves your perimeter. Choose the
 providers accordingly and state which you chose.
 

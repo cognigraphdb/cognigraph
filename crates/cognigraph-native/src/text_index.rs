@@ -1,16 +1,22 @@
 //! Tantivy-backed BM25 text index: a lazily built, in-RAM, rebuildable
 //! derivative of the collection (same pattern as the quantized vector
-//! index — any write invalidates via the backend's write version).
+//! index — any write invalidates via the backend's write version). A
+//! persistent store keeps a copy beside it for warm starts, written off the
+//! search path (see `memory::text_index_save`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
+use tantivy::Directory as _;
 use tantivy::collector::TopDocs;
+use tantivy::directory::{META_LOCK, MmapDirectory, RamDirectory};
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value as _};
-use tantivy::{Index, IndexReader, ReloadPolicy, Score, SegmentReader, TantivyDocument, Term};
+use tantivy::{
+    Index, IndexReader, IndexSettings, ReloadPolicy, Score, SegmentReader, TantivyDocument, Term,
+};
 
 /// The index's own field holding each document's position in key order at
 /// build. The index is built whole and never written again, so the position
@@ -53,9 +59,23 @@ pub(crate) fn index_identity(
 
 pub(crate) struct TextIndex {
     pub(crate) version: String,
+    /// The files of an index built in this process, which `save` copies;
+    /// none for an index opened from a saved copy.
+    ram: Option<RamDirectory>,
     reader: IndexReader,
     key_field: Field,
     text_fields: Vec<Field>,
+}
+
+/// The query's terms: lower-cased runs of letters and digits, every
+/// occurrence kept.
+fn query_tokens(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
@@ -111,23 +131,22 @@ impl TextIndex {
         let reader = frozen_reader(&index).ok()?;
         Some(Self {
             version: version.to_string(),
+            ram: None,
             reader,
             key_field,
             text_fields,
         })
     }
 
-    /// Build an index over the given fields of a collection: in RAM, or in
-    /// a persistent directory (recreated from scratch — it is a
-    /// rebuildable derivative, generation-stamped for warm starts).
+    /// Build an index over the given fields of a collection, in RAM. Nothing
+    /// is written to disk: a persistent store saves a copy afterwards with
+    /// [`TextIndex::save`], off the search path.
     pub(crate) fn build(
         docs: &BTreeMap<String, Value>,
         fields: &[String],
         version: &str,
-        dir: Option<&Path>,
-        identity: &str,
     ) -> Result<Self> {
-        Self::build_from_rows(fields, dir, identity, |add| {
+        Self::build_from_rows(fields, |add| {
             for (key, doc) in docs {
                 add(key, doc)?;
             }
@@ -140,21 +159,14 @@ impl TextIndex {
     /// the version the rows were read at, which stamps the index.
     pub(crate) fn build_from_rows(
         fields: &[String],
-        dir: Option<&Path>,
-        identity: &str,
         feed: impl FnOnce(&mut dyn FnMut(&str, &Value) -> Result<()>) -> Result<String>,
     ) -> Result<Self> {
         validate_text_search_fields(fields)?;
         let (schema, key_field, text_fields) = build_schema(fields);
         let rank_field = schema.get_field(KEY_RANK).map_err(index_err)?;
-        let index = match dir {
-            Some(dir) => {
-                let _ = std::fs::remove_dir_all(dir);
-                std::fs::create_dir_all(dir).map_err(index_err)?;
-                Index::create_in_dir(dir, schema).map_err(index_err)?
-            }
-            None => Index::create_in_ram(schema),
-        };
+        let ram = RamDirectory::create();
+        let index =
+            Index::create(ram.clone(), schema, IndexSettings::default()).map_err(index_err)?;
         let mut writer = index.writer(30_000_000).map_err(index_err)?;
         // The writer spreads documents over segments in no fixed order; the
         // rank keeps the key order the rows arrive in.
@@ -177,17 +189,68 @@ impl TextIndex {
             Ok(())
         })?;
         writer.commit().map_err(index_err)?;
-        if let Some(dir) = dir {
-            std::fs::write(dir.join("IDENTITY"), identity).map_err(index_err)?;
-            std::fs::write(dir.join("REVISION"), &version).map_err(index_err)?;
-        }
+        drop(writer);
         let reader = frozen_reader(&index).map_err(index_err)?;
         Ok(Self {
             version,
+            ram: Some(ram),
             reader,
             key_field,
             text_fields,
         })
+    }
+
+    /// Write a complete copy of this index into the empty directory `dir`,
+    /// stamped with `identity` and the index's revision, so that
+    /// [`TextIndex::open_if_current`] can open it. The stamps are written
+    /// last. Returns false, writing nothing, for an index that was itself
+    /// opened from a saved copy.
+    pub(crate) fn save(&self, dir: &Path, identity: &str) -> Result<bool> {
+        let Some(ram) = &self.ram else {
+            return Ok(false);
+        };
+        std::fs::create_dir_all(dir).map_err(index_err)?;
+        let target = MmapDirectory::open(dir).map_err(index_err)?;
+        ram.persist(&target).map_err(index_err)?;
+        // Readers take this lock to load the index. Creating its file here
+        // leaves the copy as a build in the directory would, so opening it
+        // later writes nothing.
+        drop(target.acquire_lock(&META_LOCK).map_err(index_err)?);
+        std::fs::write(dir.join("IDENTITY"), identity).map_err(index_err)?;
+        std::fs::write(dir.join("REVISION"), &self.version).map_err(index_err)?;
+        Ok(true)
+    }
+
+    /// The share of the query's term weight known to the index; see
+    /// [`cognigraph_core::TextSearchResult::term_coverage`].
+    ///
+    /// It reads only the term dictionary: one document-frequency lookup per
+    /// query term and field, never the documents.
+    pub(crate) fn term_coverage(&self, query: &str) -> f64 {
+        let searcher = self.reader.searcher();
+        let indexed = searcher.num_docs() as f64;
+        // BM25's inverse document frequency, as the scorer computes it.
+        let idf = |df: f64| (1.0 + (indexed - df + 0.5) / (df + 0.5)).ln();
+        let (mut known, mut total) = (0.0, 0.0);
+        for token in query_tokens(query) {
+            // Most common in any searched field: a known term's lowest weight.
+            let df = self
+                .text_fields
+                .iter()
+                .map(|field| {
+                    searcher
+                        .doc_freq(&Term::from_field_text(*field, &token))
+                        .unwrap_or(0)
+                })
+                .max()
+                .unwrap_or(0);
+            let weight = idf(df as f64);
+            total += weight;
+            if df > 0 {
+                known += weight;
+            }
+        }
+        if total > 0.0 { known / total } else { 0.0 }
     }
 
     /// BM25 search: OR of every (field, token) term. Returns
@@ -195,12 +258,7 @@ impl TextIndex {
     /// fall across the limit: the collector itself breaks ties by key rank,
     /// not by where the documents landed among the segments.
     pub(crate) fn search(&self, query: &str, limit: usize) -> Result<Vec<(f64, String)>> {
-        let tokens: Vec<String> = query
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .collect();
+        let tokens = query_tokens(query);
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
@@ -262,3 +320,7 @@ impl TextIndex {
 #[cfg(test)]
 #[path = "text_index_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "text_coverage_tests.rs"]
+mod coverage_tests;

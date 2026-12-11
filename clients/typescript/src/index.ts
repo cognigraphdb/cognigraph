@@ -11,11 +11,14 @@ export {
   NetworkError,
   NotFoundError,
   ProtocolError,
+  ProviderNotConfiguredError,
+  QueryBudgetError,
   RateLimitError,
   ServerError,
   TimeoutError,
   UnavailableError,
   UniqueViolationError,
+  UnprocessableError,
 } from "./errors.js";
 export type { RetryOptions } from "./retry.js";
 export type {
