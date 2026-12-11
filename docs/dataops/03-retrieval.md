@@ -42,9 +42,10 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/text -H "content-type: application/js
   `threshold`.
 - Needs no embedding provider, so it works on an offline deployment
   where the semantic routes answer 503 `provider_not_configured`.
-- First query on a collection builds the tantivy index (persisted next
-  to the store when the backend is durable); subsequent queries are
-  milliseconds. The console's document browser uses this route for its
+- First query on a collection, and the first after a write to it,
+  builds the tantivy index in memory; subsequent queries are
+  milliseconds. On a durable backend a copy is saved next to the store in
+  the background, so a restart opens it instead of rebuilding. The console's document browser uses this route for its
   search box.
 
 Text search returns each matching document itself under its own `_id`; a

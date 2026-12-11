@@ -122,7 +122,7 @@ impl NativeBackend {
             Some(&dir),
             || Ok(store.collection_revision(collection_name)?.to_string()),
             || {
-                TextIndex::build_from_rows(fields, Some(&dir), &cache_key, |add| {
+                TextIndex::build_from_rows(fields, |add| {
                     let revision =
                         store.for_each_document(collection_name, |key, doc| add(&key, &doc))?;
                     Ok(revision.to_string())

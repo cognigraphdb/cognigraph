@@ -281,9 +281,9 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    documents and edges alike, feeds the rows it wrote to the delta of the
    cached sidecar of their collection. A build reads the collection one row
    at a time and keeps only quantized vectors, never the parsed collection.
-4. **Full-text (tantivy)** — delivered: persistent index directories
-   stamped with their collection's revision, beside the redb file,
-   warm-started on reopen.
+4. **Full-text (tantivy)** — delivered: indexes built in memory, with a
+   copy saved in the background beside the redb file, stamped with its
+   collection's revision and opened on reopen (warm start).
 
 Derivative filenames use SHA-256 identities under the database directory;
 collection names are opaque data and never become path components. Text-index
@@ -311,18 +311,30 @@ and on disk, and evicts the least recently used one with its directory.
 A text index is built by the first search that finds it stale. Searches that
 find it stale together wait for one of them: opening the saved index and
 building it both happen inside a gate keyed by the index identity, and each
-search checks the cache again once it is inside. In paged mode that second
+search checks the cache again once it is inside. The build is in memory in
+every storage mode; the search answers from it without writing to disk. In paged mode that second
 check uses the collection's revision read again inside the gate, so a search
 that started before a write uses the index another search built after it, and
 a build is stamped with the revision of the store snapshot it scanned: a saved
 index never names an older revision than the data it holds. One write therefore costs one
 build per index of a collection it changed that is searched afterwards; the
 indexes of other collections stay current. Indexes of different collections or
-field sets build side by side. A built index is never written
-again and its reader does not follow the directory, so a search that still
-holds the previous revision's index keeps reading that revision while the next
-one replaces the directory. `NativeBackend::text_index_build_count` counts
-builds; a warm open is not one.
+field sets build side by side.
+
+In a persistent store a background thread then saves a copy of the new index
+for warm starts: it writes the whole index into `<directory>.tantivy.tmp`
+beside the store, stamps it last, and, inside the index's gate, renames it
+over the index directory only if the cache still holds that same index. A
+copy overtaken by a later build of the same index, by an eviction or by a
+dropped collection is discarded, as is one that fails to save; a failed save
+is logged and never fails a search. A later save for the same index replaces
+one still waiting. Dropping the backend waits for the saves in progress;
+`NativeBackend::flush_text_index_saves` waits for them without dropping it.
+Opening a store removes any `.tantivy.tmp` copy a crash left behind. An index
+is never written again once built and its reader does not follow the
+directory, so a search that holds an index opened from the previous copy keeps
+reading it while the next copy replaces the directory.
+`NativeBackend::text_index_build_count` counts builds; a warm open is not one.
 
 ### Derived index stamps and builds
 

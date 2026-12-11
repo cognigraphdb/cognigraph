@@ -19,6 +19,9 @@ pub(super) enum PausePoint {
     QuantizedBuild,
     AdjacencyBuild,
     TextBuild,
+    /// In a background text index save, after its copy is written and
+    /// before it is put in place.
+    TextSave,
     /// In a paged text search, after it reads the collection's revision
     /// and before it looks up the index.
     TextRevision,

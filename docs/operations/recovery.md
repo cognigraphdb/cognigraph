@@ -78,10 +78,13 @@ Two complementary mechanisms:
    runs (writes are transactional but the file may be mid-commit).
 
 Derivative files next to the redb file are rebuildable caches: `.vectors`
-sidecars (int8 vectors), unfinished `.vectors.tmp` builds and `.tantivy`
-directories (text indexes), each named `<database file>.<hash>.<kind>`, for
+sidecars (int8 vectors), unfinished `.vectors.tmp` builds, `.tantivy`
+directories (saved copies of the text indexes, for warm starts) and unfinished
+`.tantivy.tmp` copies, each named `<database file>.<hash>.<kind>`, for
 example `cognigraph.redb.3f…a9.vectors`. They are safe to exclude from backups
 and safe to delete; they regenerate on demand (first query pays the rebuild).
+A clean shutdown waits for text index copies still being saved; a `.tantivy.tmp`
+left by a crash is removed when the store next opens.
 
 Neither Native mechanism includes the M21-M24 external artifact CAS; pair it
 with the matching M24 bundle and separately retained configuration, trust

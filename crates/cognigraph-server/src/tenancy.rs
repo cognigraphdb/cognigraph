@@ -1116,6 +1116,7 @@ mod tests {
             "acme.legacy.tantivy",
             "acme.redb.hash.vectors",
             "acme.redb.hash.vectors.tmp",
+            "acme.redb.hash.tantivy.tmp",
         ];
         let retained = [
             "acme2.redb",

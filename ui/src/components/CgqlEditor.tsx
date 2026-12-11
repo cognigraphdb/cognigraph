@@ -4,7 +4,6 @@ import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 import { cgqlLanguage } from "../lib/cgql-language.ts";
-import { dropSpuriousTrailingBreak } from "../lib/editor-input-fix.ts";
 
 interface CgqlEditorProps {
   value: string;
@@ -69,7 +68,6 @@ export function CgqlEditor({
             ]),
           ),
           EditorView.lineWrapping,
-          dropSpuriousTrailingBreak,
           EditorView.contentAttributes.of({
             "aria-label": "CGQL query",
             autocapitalize: "off",

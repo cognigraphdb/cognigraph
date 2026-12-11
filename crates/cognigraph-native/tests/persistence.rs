@@ -325,5 +325,7 @@ async fn tantivy_index_persists_across_reopen() {
         .await
         .unwrap();
     assert_eq!(hits[0].document["_key"], json!("c"));
+    // The new revision's copy is saved in the background.
+    backend.flush_text_index_saves();
     assert_ne!(std::fs::read_to_string(revision_path).unwrap(), revision);
 }

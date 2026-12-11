@@ -36,8 +36,8 @@ impl TenantRegistry {
     }
 
     /// The tenant's live entries in the data directory: text-index
-    /// directories, vector sidecars and unfinished vector builds in name
-    /// order, then `{tenant}.redb` last. Quarantined entries never match
+    /// directories and their unfinished copies, vector sidecars and
+    /// unfinished vector builds in name order, then `{tenant}.redb` last. Quarantined entries never match
     /// (tenant names cannot contain `.`). Empty without a data directory.
     pub fn live_store_files(&self, tenant: &str) -> Result<Vec<String>> {
         let database = safe_tenant_file(tenant)?;
@@ -58,7 +58,8 @@ impl TenantRegistry {
             } else if name.starts_with(&derivative_prefix)
                 && (name.ends_with(".vectors")
                     || name.ends_with(".vectors.tmp")
-                    || name.ends_with(".tantivy"))
+                    || name.ends_with(".tantivy")
+                    || name.ends_with(".tantivy.tmp"))
             {
                 files.push(name);
             }

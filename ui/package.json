@@ -18,7 +18,7 @@
     "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.3",
     "@lezer/highlight": "^1.2.5",
     "@phosphor-icons/react": "^2.1.10",
     "antd": "^6.7.3",
@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@types/bun": "^1.4.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

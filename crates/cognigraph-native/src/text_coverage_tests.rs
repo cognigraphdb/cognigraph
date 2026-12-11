@@ -14,7 +14,7 @@ fn index(rows: &[(&str, Value)], fields: &[&str]) -> TextIndex {
         .map(|(key, doc)| ((*key).to_string(), doc.clone()))
         .collect();
     let fields: Vec<String> = fields.iter().map(|f| (*f).to_string()).collect();
-    TextIndex::build(&docs, &fields, "v1", None, "coverage").unwrap()
+    TextIndex::build(&docs, &fields, "v1").unwrap()
 }
 
 fn plain(texts: &[&str]) -> TextIndex {

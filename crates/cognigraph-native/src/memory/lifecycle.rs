@@ -6,7 +6,9 @@
 //! state write lock; opening a store removes the files of collections it no
 //! longer has (left by an earlier version, a crash, or a build that raced a
 //! drop) and keeps at most [`NativeBackend::TEXT_INDEX_LIMIT`] text index
-//! directories. The text index cache holds at most that many indexes; the
+//! directories. Text index directories are written by background saves
+//! (`text_index_save`); a copy a save left half-written is removed when the
+//! store opens. The text index cache holds at most that many indexes; the
 //! least recently used one is evicted with its directory.
 
 use std::path::Path;
@@ -23,6 +25,8 @@ static TEXT_INDEX_CLOCK: AtomicU64 = AtomicU64::new(0);
 
 const VECTORS: &str = "vectors";
 const TANTIVY: &str = "tantivy";
+/// A text index copy a background save was writing.
+const TANTIVY_COPY: &str = "tantivy.tmp";
 
 /// A cached text index and when it was last used.
 pub(super) struct CachedText {
@@ -186,6 +190,7 @@ pub(super) fn sweep_derivatives<'a>(
     for (path, kind) in derivative_entries(db_path) {
         match kind {
             VECTORS if !wanted_vectors.contains(&path) => remove(&path),
+            TANTIVY_COPY => remove(&path),
             TANTIVY => match dir_identity(&path) {
                 Some((database, name))
                     if database.as_deref() == Some(database_id)
@@ -225,7 +230,8 @@ fn dir_identity(dir: &Path) -> Option<(Option<String>, String)> {
 }
 
 /// Entries beside the store named `<store file>.<64 hex>.<kind>`, with
-/// their kind: `vectors` (also a half-written `vectors.tmp`) or `tantivy`.
+/// their kind: `vectors` (also a half-written `vectors.tmp`), `tantivy` or a
+/// text index copy being saved, `tantivy.tmp`.
 fn derivative_entries(db_path: &Path) -> Vec<(std::path::PathBuf, &'static str)> {
     let (Some(parent), Some(stem)) = (db_path.parent(), db_path.file_name()) else {
         return Vec::new();
@@ -251,6 +257,7 @@ fn derivative_entries(db_path: &Path) -> Vec<(std::path::PathBuf, &'static str)>
             let kind = match kind {
                 ".vectors" | ".vectors.tmp" => VECTORS,
                 ".tantivy" => TANTIVY,
+                ".tantivy.tmp" => TANTIVY_COPY,
                 _ => return None,
             };
             Some((entry.path(), kind))
@@ -258,7 +265,7 @@ fn derivative_entries(db_path: &Path) -> Vec<(std::path::PathBuf, &'static str)>
         .collect()
 }
 
-fn remove(path: &Path) {
+pub(super) fn remove(path: &Path) {
     let result = if path.is_dir() {
         std::fs::remove_dir_all(path)
     } else {

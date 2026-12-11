@@ -3,6 +3,30 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.37 - 2026-12-11
+
+- Dependencies: `cc` 1.14.0 and `find-msvc-tools` 0.1.18 (build time only).
+
+## v2.9.36 - 2026-12-11
+
+- Console: the CGQL and Lua editors no longer strip a line break that ends
+  text typed over a selection running to the end of the query. CodeMirror
+  6.44.3 no longer adds a line break to the first edit, so the editor filter
+  that removed it is gone.
+- Dependencies: `@playwright/test` 1.66.0.
+
+## v2.9.35 - 2026-12-10
+
+- Performance: a text search no longer writes its index to disk before it
+  answers. The index is built in memory and a copy is saved in the
+  background for the next start, so search after a write in the resident
+  and paged persistent modes is as fast as in an in-memory store, also
+  under heavy disk load. A clean shutdown waits for the last save; a copy
+  left half-written by a crash is removed when the store opens.
+- Helm chart 0.5.2: the README lists the `.tantivy.tmp` copies kept on the
+  volume.
+- Dependencies: `@codemirror/view` 6.44.3.
+
 ## v2.9.34 - 2026-12-10
 
 - Fixes: paged storage with any vector mode other than sidecar vectors, and
