@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.43 - 2026-12-12
+
+- Data-integrity fix (Enterprise): a space type's `id` must equal its key.
+  Draft acceptance refuses an edited draft that names another space, and
+  ingestion, durable jobs and the other space-loading paths refuse a stored
+  space type or a queued job whose space differs from the one requested, so
+  ingestion can no longer replace another space's chunks or remove its facts.
+
 ## v2.9.42 - 2026-12-12
 
 - Tooling: two generic agent skills, `fresh-code-review` (a full review of

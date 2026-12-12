@@ -138,6 +138,11 @@ cognigraph draft accept acme_supply
 The drafter never writes gates or templates (author-only, D4), and
 refuses ids that already exist — it creates NEW spaces only.
 
+An edit must keep the draft's `id` equal to its key: acceptance refuses a
+draft that names another space, and ingestion, durable jobs and every other
+space-loading path refuse a stored space type whose `id` differs from its key,
+so no construction step can write under a space other than the one requested.
+
 M25 makes `space_types` read-only through generic document, batch, Lua, graph,
 embedding, and CGQL mutation surfaces. `draft accept` remains a dedicated typed
 legacy-authoring path, but direct `POST /api/documents` writes to `space_types`

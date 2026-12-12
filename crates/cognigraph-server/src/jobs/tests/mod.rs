@@ -45,6 +45,8 @@ mod panic_cleanup;
 
 mod stranded;
 
+mod space_identity;
+
 mod provider_failure;
 
 mod final_batch_cancel;
