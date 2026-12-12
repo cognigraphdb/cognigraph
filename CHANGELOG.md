@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.57 - 2026-12-12
+
+- Declaring an index over HTTP reports the definition the request stored,
+  under its own name, even when another index covers the same fields.
+  Dropping an index by the reported name no longer removes an earlier one.
+
 ## v2.9.56 - 2026-12-12
 
 - An equality filter on many numeric fields no longer lists every

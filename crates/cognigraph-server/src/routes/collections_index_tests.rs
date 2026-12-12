@@ -216,3 +216,132 @@ async fn listing_reports_which_indexes_serve_reads() {
         ]
     );
 }
+
+/// The definition one POST reports, from a request body.
+async fn ensure(state: &AppState, body: serde_json::Value) -> serde_json::Value {
+    let Json(made) = ensure_index(
+        State(state.clone()),
+        Path("users".into()),
+        Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+    .unwrap();
+    made["index"].clone()
+}
+
+async fn listed_names(state: &AppState) -> Vec<String> {
+    let Json(listed) = list_indexes(State(state.clone()), Path("users".into()))
+        .await
+        .unwrap();
+    let mut names: Vec<String> = listed["indexes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|index| index["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn each_declaration_reports_the_definition_it_ensured() {
+    let state = AppState::new(NativeBackend::new());
+    state
+        .backend
+        .ensure_collection("users", CollectionType::Document)
+        .await
+        .unwrap();
+    let declarations = [
+        // (request, the definition it reports)
+        (
+            json!({"fields": ["x"], "name": "by_x"}),
+            json!({"index_type": "persistent", "fields": ["x"], "unique": true, "sparse": false, "name": "by_x"}),
+        ),
+        // The same field, uniqueness and sparsity under another name.
+        (
+            json!({"fields": ["x"], "name": "second_x"}),
+            json!({"index_type": "persistent", "fields": ["x"], "unique": true, "sparse": false, "name": "second_x"}),
+        ),
+        // No name: the default one, though named definitions share the field.
+        (
+            json!({"fields": ["x"]}),
+            json!({"index_type": "persistent", "fields": ["x"], "unique": true, "sparse": false, "name": "x_unique"}),
+        ),
+        (
+            json!({"fields": ["x"], "unique": false, "name": "x_persistent"}),
+            json!({"index_type": "persistent", "fields": ["x"], "unique": false, "sparse": false, "name": "x_persistent"}),
+        ),
+        // The same definition but its type.
+        (
+            json!({"fields": ["x"], "unique": false, "index_type": "hash", "name": "x_hash"}),
+            json!({"index_type": "hash", "fields": ["x"], "unique": false, "sparse": false, "name": "x_hash"}),
+        ),
+        (
+            json!({"fields": ["x"], "unique": false}),
+            json!({"index_type": "persistent", "fields": ["x"], "unique": false, "sparse": false, "name": "x_idx"}),
+        ),
+        (
+            json!({"fields": ["x"], "sparse": true, "name": "x_sparse"}),
+            json!({"index_type": "persistent", "fields": ["x"], "unique": true, "sparse": true, "name": "x_sparse"}),
+        ),
+    ];
+    let mut failures = Vec::new();
+    // Twice: a repeated ensure reports the same definition.
+    for pass in ["first", "repeated"] {
+        for (request, expected) in &declarations {
+            let reported = ensure(&state, request.clone()).await;
+            if reported != *expected {
+                failures.push(format!(
+                    "{pass} {request}: reported {reported}, expected {expected}"
+                ));
+            }
+        }
+    }
+    let names = listed_names(&state).await;
+    assert_eq!(
+        names,
+        [
+            "by_x",
+            "second_x",
+            "x_hash",
+            "x_idx",
+            "x_persistent",
+            "x_sparse",
+            "x_unique"
+        ],
+        "every declaration is listed once"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn dropping_the_reported_name_leaves_the_earlier_constraint() {
+    let state = AppState::new(NativeBackend::new());
+    state
+        .backend
+        .ensure_collection("users", CollectionType::Document)
+        .await
+        .unwrap();
+    ensure(&state, json!({"fields": ["x"], "name": "by_x"})).await;
+    let second = ensure(&state, json!({"fields": ["x"], "name": "second_x"})).await;
+    let name = second["name"].as_str().unwrap().to_string();
+    let Json(dropped) = drop_index(State(state.clone()), Path(("users".into(), name)))
+        .await
+        .unwrap();
+    assert_eq!(dropped["dropped"], true);
+    assert_eq!(listed_names(&state).await, ["by_x"]);
+    state
+        .backend
+        .create_document("users", json!({ "_key": "a", "x": 1 }))
+        .await
+        .unwrap();
+    let err = state
+        .backend
+        .create_document("users", json!({ "_key": "b", "x": 1 }))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, CogniGraphError::UniqueViolation { .. }),
+        "the first constraint still holds: {err:?}"
+    );
+}
