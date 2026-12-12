@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.58 - 2026-12-12
+
+- CGQL integer arithmetic stays exact across the whole signed and unsigned
+  64-bit range: `9223372036854775809 - 9223372036854775808` is `1`, and a
+  result up to 2^64 - 1 stays an integer instead of becoming a double.
+
 ## v2.9.57 - 2026-12-12
 
 - Declaring an index over HTTP reports the definition the request stored,

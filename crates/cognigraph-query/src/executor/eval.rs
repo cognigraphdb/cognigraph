@@ -323,8 +323,8 @@ fn eval_unary(
     let value = eval_node(expr, env, ctx)?;
     match op {
         UnaryOp::Not => Ok(Value::Bool(!bool_from(&value)?)),
-        UnaryOp::Neg => match value.as_i64().and_then(i64::checked_neg) {
-            Some(negated) => Ok(Value::from(negated)),
+        UnaryOp::Neg => match exact_integer(&value).and_then(|n| integer_value(-n)) {
+            Some(negated) => Ok(negated),
             None => Ok(json!(-number_from_value(&value)?)),
         },
     }
@@ -376,13 +376,14 @@ fn eval_binary(
     }
 }
 
-/// Integer operands give an integer result while it is exact: no overflow,
-/// and a division only when it leaves no remainder. Anything else is
-/// computed as doubles, where a division by zero yields null.
+/// Integer operands give an integer result while it is exact: a result
+/// between -2^63 and 2^64 - 1, whichever 64-bit kind each operand is, and a
+/// division only when it leaves no remainder. Anything else is computed as
+/// doubles, where a division by zero yields null.
 fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, ExecutionError> {
     let l = number_from_value(left)?;
     let r = number_from_value(right)?;
-    if let (Some(a), Some(b)) = (left.as_i64(), right.as_i64()) {
+    if let (Some(a), Some(b)) = (exact_integer(left), exact_integer(right)) {
         let exact = match op {
             BinaryOp::Add => a.checked_add(b),
             BinaryOp::Sub => a.checked_sub(b),
@@ -390,8 +391,8 @@ fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, Execut
             _ if a.checked_rem(b) == Some(0) => a.checked_div(b),
             _ => None,
         };
-        if let Some(value) = exact {
-            return Ok(Value::from(value));
+        if let Some(value) = exact.and_then(integer_value) {
+            return Ok(value);
         }
     }
     Ok(json!(match op {
@@ -482,4 +483,21 @@ fn eval_function(
 
 pub(super) fn number_from_value(value: &Value) -> Result<f64, ExecutionError> {
     value.as_f64().ok_or(ExecutionError::ExpectedNumber)
+}
+
+/// An integer operand, signed or unsigned, widened so that any two of them
+/// combine without overflow (a product of two 64-bit values is checked).
+fn exact_integer(value: &Value) -> Option<i128> {
+    value
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| value.as_u64().map(i128::from))
+}
+
+/// An exact result as a JSON integer, when one of the 64-bit kinds holds it.
+fn integer_value(value: i128) -> Option<Value> {
+    i64::try_from(value)
+        .map(Value::from)
+        .or_else(|_| u64::try_from(value).map(Value::from))
+        .ok()
 }
