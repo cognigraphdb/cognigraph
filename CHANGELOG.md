@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.70 - 2026-12-12
+
+- A hybrid search answer whose side-view leg was skipped is no longer
+  stored in the query cache, so a repeat runs the side-view leg again and
+  still reports `side_views: "skipped: …"`, and an outage that has cleared
+  is not replayed.
+
 ## v2.9.69 - 2026-12-12
 
 - Cached query vectors are keyed on the model and on how input hints mark a

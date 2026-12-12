@@ -347,8 +347,10 @@ pub(super) async fn hybrid_search(
         weighting.insert(COVERAGE_FIELD.into(), coverage.into());
     }
 
-    // Store in cache
-    if let (Some(c), Some(generation)) = (cache, result_generation) {
+    // Store in cache. An answer whose side-view leg was skipped is partial:
+    // a hit could not repeat its `side_views` warning, and the failure may
+    // be temporary, so it is not stored and the next request runs afresh.
+    if let (Some(c), Some(generation), None) = (cache, result_generation, &side_views_skipped) {
         let cache_hits: Vec<cognigraph_core::SearchHit> = results
             .iter()
             .map(|r| cognigraph_core::SearchHit {
@@ -443,6 +445,10 @@ mod assist_tests;
 #[cfg(test)]
 #[path = "hybrid_bm25_evidence_tests.rs"]
 mod bm25_evidence_tests;
+
+#[cfg(test)]
+#[path = "hybrid_side_view_cache_tests.rs"]
+mod side_view_cache_tests;
 
 #[cfg(test)]
 mod tests {
