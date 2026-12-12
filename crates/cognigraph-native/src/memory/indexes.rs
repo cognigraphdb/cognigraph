@@ -43,11 +43,7 @@ pub(super) type Lookups = HashMap<String, HashMap<String, HashMap<String, BTreeS
 pub(super) static NONE: Entries = Vec::new();
 
 pub(super) fn index_name(def: &IndexDef) -> String {
-    match &def.name {
-        Some(name) => name.clone(),
-        None if def.unique => format!("{}_unique", def.fields.join("_")),
-        None => format!("{}_idx", def.fields.join("_")),
-    }
+    def.resolved_name()
 }
 
 /// Resolve a dotted path; `None` when any segment is absent or crosses a

@@ -52,6 +52,19 @@ pub struct IndexDef {
     pub name: Option<String>,
 }
 
+impl IndexDef {
+    /// The name a backend stores the definition under and drops it by: its
+    /// own name, else its fields joined by `_` and suffixed `_unique` for a
+    /// unique definition or `_idx` for any other.
+    pub fn resolved_name(&self) -> String {
+        match &self.name {
+            Some(name) => name.clone(),
+            None if self.unique => format!("{}_unique", self.fields.join("_")),
+            None => format!("{}_idx", self.fields.join("_")),
+        }
+    }
+}
+
 /// Supported index types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

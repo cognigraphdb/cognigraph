@@ -123,13 +123,19 @@ pub(super) async fn ensure_index(
         name: req.name,
     };
     state.backend.ensure_index(&name, &def).await?;
+    // The backend stores and drops a definition by its resolved name; other
+    // definitions may share its fields, uniqueness and sparsity.
+    let resolved = def.resolved_name();
     let stored = state
         .backend
         .list_indexes(&name)
         .await?
         .into_iter()
-        .find(|d| d.fields == def.fields && d.unique == def.unique && d.sparse == def.sparse)
-        .unwrap_or(def);
+        .find(|d| d.name.as_deref() == Some(resolved.as_str()))
+        .unwrap_or(IndexDef {
+            name: Some(resolved),
+            ..def
+        });
     Ok(Json(json!({ "collection": name, "index": stored })))
 }
 
