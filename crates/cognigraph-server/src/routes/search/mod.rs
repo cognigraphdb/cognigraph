@@ -350,3 +350,7 @@ mod embedding_cache_tests;
 #[cfg(test)]
 #[path = "input_kind_tests.rs"]
 mod input_kind_tests;
+
+#[cfg(test)]
+#[path = "result_identity_tests.rs"]
+mod result_identity_tests;

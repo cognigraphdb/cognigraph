@@ -21,6 +21,11 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
    blocking thread pool, not on the request workers.
 2. **Result cache**: Maps (collection, search_mode, parameters, normalized query)
    → search results. Similarity lookup requires exact parameter identity.
+   The normalized query alone does not make two searches the same: an entry
+   is served for its own key only when the new query vector is as similar to
+   the one it was stored with as the thresholds below require. "IT" and
+   "it" share a key, but when the provider embeds them apart, each gets the
+   answer its own vector finds; an exact repeat is a hit with similarity 1.
    Hybrid, semantic, and graph-augmented search use versioned JSON parameters,
    preserving collection/view names, ordered field arrays, and optional values.
    An omitted/null semantic model filter accepts every model;

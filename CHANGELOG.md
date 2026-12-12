@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.68 - 2026-12-12
+
+- A cached search answer is reused for its own query text only when the new
+  query vector is as similar to the cached one as the cache thresholds
+  require: two queries that normalize alike but embed differently (such as
+  "IT" and "it") each get the answer their own vector finds.
+
 ## v2.9.67 - 2026-12-12
 
 - `MIN` and `MAX`, as functions and as `COLLECT` aggregates, return one of
