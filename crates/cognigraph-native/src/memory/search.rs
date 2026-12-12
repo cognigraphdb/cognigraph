@@ -191,7 +191,12 @@ impl NativeBackend {
 
     /// Queue a copy of a freshly built index to be saved beside a
     /// persistent store, for warm starts. The search does not wait for it.
-    fn save_text_index(&self, cache_key: &str, index: &Arc<TextIndex>, dir: Option<&Path>) {
+    pub(super) fn save_text_index(
+        &self,
+        cache_key: &str,
+        index: &Arc<TextIndex>,
+        dir: Option<&Path>,
+    ) {
         if let Some(dir) = dir {
             self.text_index_saves.queue(
                 cache_key,
@@ -203,7 +208,11 @@ impl NativeBackend {
         }
     }
 
-    fn cached_text_index(&self, cache_key: &str, version: &str) -> Result<Option<Arc<TextIndex>>> {
+    pub(super) fn cached_text_index(
+        &self,
+        cache_key: &str,
+        version: &str,
+    ) -> Result<Option<Arc<TextIndex>>> {
         Ok(self
             .text_indexes
             .read()

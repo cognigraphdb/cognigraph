@@ -8,6 +8,7 @@ mod sidecar;
 mod storage;
 mod storage_export;
 mod storage_indexes;
+mod storage_snapshot;
 mod text_index;
 mod topk;
 
