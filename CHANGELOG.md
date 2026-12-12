@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.48 - 2026-12-12
+
+- Fix: a retried job in a multi-tenant server is recovered at the next start
+  even when its tenant sends no request; a retry now records the tenant as
+  holding work before queuing the job, and is refused, changing nothing, when
+  that record cannot be written.
+
 ## v2.9.47 - 2026-12-12
 
 - Data-integrity fix: a job-recovery dry run (`POST /api/admin/jobs/recover`

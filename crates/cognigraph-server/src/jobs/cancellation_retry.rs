@@ -127,6 +127,13 @@ impl JobManager {
         }
         let tenant_limit = self.tenant_active_limit(&state, tenant).await?;
         self.reserve_active(tenant, incarnation, id, tenant_limit)?;
+        // Marked before the queued record is written, as on submission:
+        // recovery may have cleared the marker while the job was finished,
+        // and an unmarked tenant is not recovered at the next startup.
+        if let Err(error) = crate::tenancy::mark_pending_work(&state, tenant).await {
+            self.release_active(tenant, incarnation, id);
+            return Err(error);
+        }
         let from = job.status;
         job.retry_requests.push(RetryRequestRecord {
             key_hash: retry_hash,
