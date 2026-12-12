@@ -358,6 +358,22 @@ The [cognigraph-ui-qa](.agents/skills/cognigraph-ui-qa/SKILL.md) skill lives in
 procedure. Use it for UI implementation or an explicit UI/UX audit, with only
 the flow checks relevant to the request. Maintain one canonical procedure.
 
+Two review skills are generic and live in `.agents/skills/` so that any
+agent can run them and they can be copied to another repository unchanged;
+each has a Claude entry point beside the others:
+
+- [fresh-code-review](.agents/skills/fresh-code-review/SKILL.md) reviews the
+  whole repository from scratch, for a new model or a second independent
+  reviewer.
+- [changes-review](.agents/skills/changes-review/SKILL.md) reviews what
+  changed since the reviewer's last recorded review or a named commit. It
+  finds defects in a range of commits; `/review-changes` above explains what
+  incoming merged work means for current work.
+
+Here their records go to the private records repository: issues through
+`bun scripts/issue.ts new`, reports and the review ledger under
+`docs/private/reviews/`.
+
 When the user requests a matching workflow, read its linked `SKILL.md` and follow
 the applicable procedure, including its release gates. Agents without slash-command
 integration follow the procedure manually. User instructions and applicable
