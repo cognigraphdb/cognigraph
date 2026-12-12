@@ -7,6 +7,7 @@ use crate::functions::{Running, write_canonical};
 use crate::planner::LogicalPlan;
 
 use super::eval::eval_expr;
+use super::materialize::is_synthetic_var;
 use super::memory::weight;
 use super::run::RunCx;
 use super::{Deadline, Env, ExecutionError};
@@ -56,10 +57,13 @@ pub(super) fn apply_collect_sort_limit(
             let captured = match &collect.into {
                 Some(into) => Some(match &into.projection {
                     Some(projection) => eval_expr(projection, env, &eval_ctx)?,
-                    // Bare INTO captures all in-scope variables, sorted by
-                    // name for deterministic output.
+                    // Bare INTO captures the in-scope variables a query can
+                    // name, sorted for deterministic output. The names the
+                    // parser invented (an inline subquery's result, an
+                    // unnamed edge or path) are left out.
                     None => Value::Object(
                         env.iter()
+                            .filter(|(name, _)| !is_synthetic_var(name))
                             .collect::<std::collections::BTreeMap<_, _>>()
                             .into_iter()
                             .map(|(k, v)| (k.clone(), Value::clone(v)))
