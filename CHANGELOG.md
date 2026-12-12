@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.45 - 2026-12-12
+
+- Data-integrity fix: a unique constraint declared over the `embedding`
+  field of existing documents now holds in every storage mode; in-memory and
+  resident stores used to build it without those vectors and admit a
+  duplicate. Opening a store rebuilds such a constraint from the stored rows
+  and logs any rows that already share a value. An index over the read-only
+  `_vector` field is refused.
+
 ## v2.9.44 - 2026-12-12
 
 - Data-integrity fix: `cognigraph import --from-arangodump` refuses a

@@ -301,6 +301,18 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
             "an index needs at least one non-empty field".into(),
         ));
     }
+    // The read marker is derived on every read and never stored, so no
+    // write can hold an entry for it: an index over it cannot be enforced.
+    if def
+        .fields
+        .iter()
+        .any(|field| field.split('.').next() == Some(super::vectors::MARKER))
+    {
+        return Err(CogniGraphError::ValidationError(format!(
+            "`{}` is derived on reads and never stored; it cannot be indexed",
+            super::vectors::MARKER
+        )));
+    }
     if let Some(name) = &def.name
         && (name.is_empty() || name.contains('\u{0}') || name.contains('/'))
     {
@@ -542,25 +554,14 @@ impl NativeBackend {
     ) -> Result<HashMap<String, String>> {
         let name = index_name(def);
         let mut map: HashMap<String, String> = HashMap::new();
-        let mut check = |key: &str, doc: &Value| -> Result<()> {
+        self.for_each_stored_document(state, collection, |key, doc| {
             if let Some(vk) = value_key(def, doc)
                 && let Some(holder) = map.insert(vk, key.to_string())
             {
                 return Err(violation(collection, &name, &holder));
             }
             Ok(())
-        };
-        if self.paged() {
-            if let Some(store) = &self.store
-                && state.keys.contains_key(collection)
-            {
-                store.for_each_document(collection, |key, doc| check(&key, &doc))?;
-            }
-        } else if let Some(docs) = state.collections.get(collection) {
-            for (key, doc) in docs {
-                check(key, doc)?;
-            }
-        }
+        })?;
         Ok(map)
     }
 
@@ -687,27 +688,14 @@ impl NativeBackend {
             .iter()
             .map(|def| (index_name(def), HashMap::new()))
             .collect();
-        let mut add = |key: &str, doc: &Value| {
+        self.for_each_stored_document(&state, collection, |key, doc| {
             for (def, (_, map)) in unbuilt.iter().zip(built.iter_mut()) {
                 if let Some(vk) = value_key(def, doc) {
                     map.entry(vk).or_default().insert(key.to_string());
                 }
             }
-        };
-        if self.paged() {
-            if let Some(store) = &self.store
-                && state.keys.contains_key(collection)
-            {
-                store.for_each_document(collection, |key, doc| {
-                    add(&key, &doc);
-                    Ok(())
-                })?;
-            }
-        } else if let Some(docs) = state.collections.get(collection) {
-            for (key, doc) in docs {
-                add(key, doc);
-            }
-        }
+            Ok(())
+        })?;
         let per_collection = state.lookups.entry(collection.to_string()).or_default();
         for (name, map) in built {
             per_collection.insert(name, map);
