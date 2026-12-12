@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.62 - 2026-12-12
+
+- A subquery with a bare `COLLECT … INTO` captures the enclosing variables
+  of each row whether or not it also names one of them, so adding a filter
+  that reads an outer variable no longer changes the captured rows.
+
 ## v2.9.61 - 2026-12-12
 
 - A bare `COLLECT … INTO` no longer captures names the query never wrote:

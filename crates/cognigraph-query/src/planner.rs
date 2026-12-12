@@ -164,10 +164,13 @@ fn build_plan_scoped(query: &Query, outer_scope: &BTreeSet<String>, max_limit: u
             BodyClause::Let(let_clause) => match &let_clause.expr {
                 Expr::Subquery(subquery) => {
                     // Correlated iff the subquery reads any variable bound
-                    // in the enclosing scopes at this point.
+                    // in the enclosing scopes at this point: by name, or
+                    // through a bare `INTO` that captures them all.
                     let free = free_var_roots(subquery);
-                    let correlated = free.iter().any(|root| scope.contains(root));
                     let plan = build_plan_scoped(subquery, &scope, max_limit);
+                    let correlated = free.iter().any(|root| scope.contains(root))
+                        || (plan_captures_scope(&plan)
+                            && scope.iter().any(|name| !is_synthetic_var(name)));
                     scope.insert(let_clause.name.clone());
                     body.push(PlanOp::LetSubquery {
                         name: let_clause.name.clone(),
@@ -233,17 +236,28 @@ fn defer_return_only_lets(plan: &mut LogicalPlan) {
         }
     }
     let mut defer = vec![false; plan.body.len()];
+    // Set once an op that captures its whole scope stays put: every binding
+    // before it is one it reads.
+    let mut captured = false;
     for i in (0..plan.body.len()).rev() {
-        let deferrable = match &plan.body[i] {
-            PlanOp::Let(clause) => !blocked.contains(&clause.name),
-            PlanOp::LetSubquery { name, .. } => !blocked.contains(name),
-            // FOR changes cardinality and FILTER prunes; both stay put.
-            _ => false,
-        };
+        let deferrable = !captured
+            && match &plan.body[i] {
+                PlanOp::Let(clause) => !blocked.contains(&clause.name),
+                // A subquery that captures its scope stays in written order:
+                // moved, it would capture bindings made after it.
+                PlanOp::LetSubquery { name, plan, .. } => {
+                    !blocked.contains(name) && !plan_captures_scope(plan)
+                }
+                // FOR changes cardinality and FILTER prunes; both stay put.
+                _ => false,
+            };
         if deferrable {
             defer[i] = true;
         } else {
             op_reads_into(&plan.body[i], &mut blocked);
+            if let PlanOp::LetSubquery { plan, .. } = &plan.body[i] {
+                captured |= plan_captures_scope(plan);
+            }
         }
     }
     if !defer.iter().any(|d| *d) {
@@ -261,6 +275,21 @@ fn defer_return_only_lets(plan: &mut LogicalPlan) {
     plan.deferred_start = Some(main.len());
     main.extend(tail);
     plan.body = main;
+}
+
+/// Whether running `plan` reads every variable in scope without naming
+/// them: a bare `COLLECT … INTO` captures the whole row, the enclosing
+/// query's variables included, and so does one in a nested subquery, whose
+/// row holds this plan's.
+fn plan_captures_scope(plan: &LogicalPlan) -> bool {
+    plan.collect
+        .as_ref()
+        .and_then(|collect| collect.into.as_ref())
+        .is_some_and(|into| into.projection.is_none())
+        || plan.body.iter().any(|op| match op {
+            PlanOp::LetSubquery { plan, .. } => plan_captures_scope(plan),
+            _ => false,
+        })
 }
 
 /// Identifier roots an expression reads, over-approximated (no scope
