@@ -632,7 +632,10 @@ The time budget is checked per row in every stage: scans, joins, `LET`,
 `FILTER`, `COLLECT`, `SORT`, projection and mutation loops. A sort of more
 than 16,384 rows is done in runs and merges so that it can stop as well.
 A single built-in function call is not interrupted: the budget is checked
-between rows, not inside a call. Each built-in takes time about linear in the size of
+between rows, not inside a call. Nor is a source read in progress, but none
+starts after the budget is spent: it is checked before each scan and each
+traversal, in subqueries too, so a query that runs out of time during one
+read stops there instead of starting the next. Each built-in takes time about linear in the size of
 its arguments, except `SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
 `REGEX_TEST` and `REGEX_REPLACE` (pattern size times text length), so one
 call on arguments inside the memory budget ends in time set by their size.

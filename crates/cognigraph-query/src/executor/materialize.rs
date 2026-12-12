@@ -466,7 +466,7 @@ async fn materialize_backend_plan(
                             .transpose()?
                             .map(super::limit::ResolvedLimit::fetch_len);
                         // Never fetch more than the source-row cap can admit.
-                        let fetch_limit = match (fetch_limit, cx.fetch_allowance()) {
+                        let fetch_limit = match (fetch_limit, cx.begin_source_read()?) {
                             (Some(limit), Some(allowed)) => Some(limit.min(allowed)),
                             (limit, allowed) => limit.or(allowed),
                         };
@@ -581,6 +581,7 @@ async fn materialize_backend_plan(
                             continue;
                         }
                         let start_vertex = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
+                        cx.begin_source_read()?;
                         let paths = backend
                             .traverse(&start_vertex, &opts)
                             .await
