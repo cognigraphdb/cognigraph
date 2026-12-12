@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.49 - 2026-12-12
+
+- Data-integrity fix: an atomic batch (`POST /api/batch`, Lua and every
+  other batch caller) whose `update` merges anything but a JSON object is
+  refused with 400 and writes nothing; the update used to be ignored while
+  the rest of the batch committed.
+
 ## v2.9.48 - 2026-12-12
 
 - Fix: a retried job in a multi-tenant server is recovered at the next start
