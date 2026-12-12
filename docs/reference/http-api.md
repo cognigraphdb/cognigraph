@@ -299,7 +299,7 @@ with `include_side_views: true`.
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
 | POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |
 | GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, whether the tenant is paused and why (`pause_reason`), stranded job count, and catalog reconciliation health |
-| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record) |
+| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record). A dry run never retries it: for a fenced tenant it answers 409 and changes nothing |
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
