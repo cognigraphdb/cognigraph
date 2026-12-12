@@ -1180,7 +1180,10 @@ The executor delegates work to the backend when semantics allow:
   integer finds only itself); `null`, arrays and objects scan. A path
   segment that itself contains `.` names a literal key and never uses an
   index. Pushed `==` predicates on every field of a non-unique index read
-  the documents it names the same way. Compound unique constraints are not
+  the documents it names the same way, unless the equal spellings across
+  its fields come to more than 256 combinations (five zero-valued fields
+  give 243, six give 729); then a narrower index answers or the filter
+  scans, with the same rows. Compound unique constraints are not
   used for reads. EXPLAIN reports a single-field index, and the primary key
   for a `_key` list, as `lookup`; a lookup through a compound non-unique
   index is not shown there.
