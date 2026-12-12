@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.72 - 2026-12-12
+
+- A persistent query cache opened with a lower
+  `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` than it was written with drops its
+  oldest query vectors on open, instead of keeping every row until the next
+  write.
+
 ## v2.9.71 - 2026-12-12
 
 - In hybrid search a leg weighted 0 (`vector_weight` or `side_view_weight`,
