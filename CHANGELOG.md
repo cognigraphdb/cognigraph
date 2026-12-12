@@ -3,6 +3,16 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.42 - 2026-12-12
+
+- Tooling: two generic agent skills, `fresh-code-review` (a full review of
+  the repository by a reviewer that has not seen it) and `changes-review` (a
+  review of what changed since the last recorded review or a named commit).
+  Both record verified findings as issues and work for any language.
+- Documentation: the agent instructions describe release-tag pushes, the
+  registry of configuration names and Docker Hub as the only distribution
+  channel.
+
 ## v2.9.41 - 2026-12-11
 
 - Dependencies: `rustls` 0.23.49.
