@@ -291,6 +291,16 @@ impl<'a> RunCx<'a> {
         Ok(())
     }
 
+    /// Called before a scan or a traversal starts. A read in progress cannot
+    /// be interrupted, so a query that ran out of time or was cancelled
+    /// during one stops here instead of starting the next. (A vector search
+    /// is always the query's first source, so no read comes before it.)
+    /// Returns [`Self::fetch_allowance`], the rows the read may fetch.
+    pub fn begin_source_read(&self) -> Result<Option<usize>, ExecutionError> {
+        self.deadline.check()?;
+        Ok(self.fetch_allowance())
+    }
+
     /// How many rows a scan may fetch: what the source-row cap has left
     /// plus one, the row that shows the cap was exceeded. `None` uncapped.
     pub fn fetch_allowance(&self) -> Option<usize> {

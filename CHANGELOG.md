@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.63 - 2026-12-12
+
+- A query whose time budget runs out, or that is cancelled, while one source
+  is being read no longer starts the next scan or traversal before it stops.
+
 ## v2.9.62 - 2026-12-12
 
 - A subquery with a bare `COLLECT … INTO` captures the enclosing variables
