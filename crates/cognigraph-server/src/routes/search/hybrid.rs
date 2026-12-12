@@ -232,8 +232,9 @@ pub(super) async fn hybrid_search(
     let mut fused: HashMap<String, (f64, Option<Candidate>)> = HashMap::new();
     let keep_vector = req.include_embedding;
 
-    // The BM25 leg counts by the evidence of its own result. A leg that
-    // weighs nothing adds no rows, not rows scored 0.
+    // A leg that weighs nothing adds no rows, not rows scored 0: a document
+    // only it found stays out, and when every leg weighs nothing the answer
+    // is empty. The BM25 leg counts by the evidence of its own result.
     let bm25_weight =
         applied_bm25_weight(req.bm25_weight, req.bm25_weight_mode, bm25.term_coverage);
     let bm25_hits = if bm25_weight > 0.0 {
@@ -263,6 +264,11 @@ pub(super) async fn hybrid_search(
     // Keyed like the BM25 leg: an inline-embedded document resolves to its own
     // `_id`, so both legs of one document fuse into one row. A document the
     // text leg already returned keeps the text leg's document.
+    let vec_results = if req.vector_weight > 0.0 {
+        vec_results
+    } else {
+        Vec::new()
+    };
     let mut vector_ranks = LegRanks::new(req.parent_hits);
     for (position, hit) in vec_results.into_iter().enumerate() {
         if let (Some(doc_id), document) =
@@ -284,6 +290,11 @@ pub(super) async fn hybrid_search(
     // side-view row is written by the server and always points at its source,
     // so its RRF contribution lands on the parent document's entry and the
     // parent (never the synthetic Q&A row) is what surfaces.
+    let side_view_results = if req.side_view_weight > 0.0 {
+        side_view_results
+    } else {
+        Vec::new()
+    };
     let mut side_view_ranks = LegRanks::new(req.parent_hits);
     for (position, hit) in side_view_results.iter().enumerate() {
         if let Some(doc_id) = hit.document.get("document_id").and_then(|v| v.as_str()) {
@@ -449,6 +460,10 @@ mod bm25_evidence_tests;
 #[cfg(test)]
 #[path = "hybrid_side_view_cache_tests.rs"]
 mod side_view_cache_tests;
+
+#[cfg(test)]
+#[path = "hybrid_zero_weight_tests.rs"]
+mod zero_weight_tests;
 
 #[cfg(test)]
 mod tests {

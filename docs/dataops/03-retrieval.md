@@ -75,8 +75,9 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/hybrid -H "content-type: application/
 BM25 excels exactly where embeddings blur: exact terms, acronyms, product
 names, codes. The two result lists fuse by reciprocal rank (tunable
 `bm25_weight` / `vector_weight` / `rrf_k`). A document that both legs find,
-including one that carries its own embedding, fuses into one row. An error
-in either leg fails the request; an empty collection is not an error.
+including one that carries its own embedding, fuses into one row. A leg
+weighted 0 adds no rows. An error in either leg fails the request; an empty
+collection is not an error.
 
 BM25 only helps when the query's words occur in the collection. By default
 the BM25 leg counts by that evidence: when most of the query's term weight

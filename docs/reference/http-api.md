@@ -91,7 +91,9 @@ range is kept and readable but is never a vector hit, in every storage
 mode.
 Hybrid search also requires `rrf_k` greater than 0 and `bm25_weight`,
 `vector_weight` and `side_view_weight` of at least 0. These numbers are
-checked before the query is embedded.
+checked before the query is embedded. A leg whose weight is 0 adds no rows:
+a document only it found is left out, a document another leg also found
+keeps that leg's score, and when every leg weighs 0 the answer is empty.
 
 When the embedding provider fails or answers with something unusable (an
 error status, a missing, empty or repeated vector, vectors of different
