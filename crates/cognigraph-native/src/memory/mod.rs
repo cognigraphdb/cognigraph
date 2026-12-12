@@ -21,6 +21,8 @@ mod group_commit_tests;
 mod helpers;
 mod import;
 mod indexes;
+#[cfg(test)]
+mod key_portability_tests;
 mod lifecycle;
 #[cfg(test)]
 mod lookup_tests;
@@ -609,9 +611,11 @@ impl NativeBackend {
     /// caller's memory change. A failed commit leaves all of them untouched.
     fn persist<'a>(&'a self, session: &mut StateWriter<'a>, ops: &[StoreOp<'_>]) -> Result<()> {
         // Every write path ends here, with or without a store behind it, so
-        // this is where a document that could not be read back, or a new
-        // collection no document id could address, is refused. Nothing has
-        // been committed or counted yet.
+        // this is where a document that could not be read back, a key a
+        // persistent store could not hold, or a new collection no document id
+        // or persistent store could address, is refused. A store held in
+        // memory applies the same rules, so whatever it exports another mode
+        // can import. Nothing has been committed or counted yet.
         for op in ops {
             match op {
                 StoreOp::PutDocument {
@@ -623,6 +627,7 @@ impl NativeBackend {
                         doc.get(vectors::MARKER).is_none(),
                         "the read-only vector marker reached storage: {collection}/{key}"
                     );
+                    crate::storage::check_name(key)?;
                     crate::storage::check_document_depth(collection, key, doc)?
                 }
                 StoreOp::PutCollection { name, .. }

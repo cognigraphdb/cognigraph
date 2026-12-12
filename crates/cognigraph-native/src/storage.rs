@@ -192,7 +192,7 @@ pub(crate) fn parse_stored(composite: &str, json: &str) -> Result<Value> {
     })
 }
 
-fn check_name(name: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str) -> Result<()> {
     if name.contains(SEP) {
         return Err(CogniGraphError::ValidationError(
             "collection names and document keys must not contain NUL".into(),

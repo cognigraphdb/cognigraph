@@ -162,11 +162,7 @@ async fn create(
     Json(req): Json<CreateRequest>,
 ) -> Result<Json<Value>, AppError> {
     let name = req.name.trim();
-    if name.is_empty() || name.contains('/') {
-        return Err(AppError(CogniGraphError::ValidationError(
-            "collection names must be non-empty and must not contain `/`".into(),
-        )));
-    }
+    cognigraph_core::validate_collection_name(name)?;
     if name.starts_with('_') {
         return Err(AppError(CogniGraphError::ValidationError(
             "names starting with `_` are reserved for system collections".into(),

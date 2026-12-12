@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.51 - 2026-12-12
+
+- Data-integrity fix: a server that keeps its data in memory now refuses a
+  document key or collection name containing the NUL character, as the
+  persistent storage modes always have, so its export imports into a
+  persistent store.
+
 ## v2.9.50 - 2026-12-12
 
 - Data-integrity fix: a snapshot import refuses, with nothing written, a
