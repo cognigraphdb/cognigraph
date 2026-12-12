@@ -8,7 +8,7 @@
 //!
 //! Each stored vector carries its dimension, and a row whose bytes do not
 //! match it is a miss. The store keeps at most `max_entries` embeddings and
-//! removes the oldest written first. Store reads and writes are blocking redb
+//! removes the oldest written first, on every write and on open. Store reads and writes are blocking redb
 //! transactions (a write commits with an fsync), so they run on the blocking
 //! pool, never on an async worker.
 
@@ -79,6 +79,22 @@ fn store_get(store: &Database, model: &str, query: &str) -> Option<Vec<f64>> {
     decode(value.value()).map(|(_, vector)| vector)
 }
 
+/// Remove the oldest-written rows until at most `max_entries` remain.
+fn trim(
+    embeddings: &mut redb::Table<'_, (&str, &str), &[u8]>,
+    order: &mut redb::Table<'_, u64, (&str, &str)>,
+    max_entries: usize,
+) -> Result<(), redb::Error> {
+    while embeddings.len()? > max_entries as u64 {
+        let Some((_, oldest)) = order.pop_first()? else {
+            break;
+        };
+        let (old_model, old_query) = oldest.value();
+        embeddings.remove((old_model, old_query))?;
+    }
+    Ok(())
+}
+
 fn store_put(
     store: &Database,
     max_entries: usize,
@@ -103,13 +119,7 @@ fn store_put(
         };
         embeddings.insert((model, query), bytes.as_slice())?;
         order.insert(sequence, (model, query))?;
-        while embeddings.len()? > max_entries as u64 {
-            let Some((_, oldest)) = order.pop_first()? else {
-                break;
-            };
-            let (old_model, old_query) = oldest.value();
-            embeddings.remove((old_model, old_query))?;
-        }
+        trim(&mut embeddings, &mut order, max_entries)?;
     }
     txn.commit()?;
     Ok(())
@@ -130,7 +140,9 @@ impl PersistentCache {
     /// unopenable file — a configured-but-broken cache path should not
     /// silently degrade to memory-only. A store written in an earlier layout
     /// is emptied: it is a cache, and its rows could be neither verified nor
-    /// evicted in order.
+    /// evicted in order. A store holding more rows than `max_entries`, because
+    /// the limit was lowered since it was written, loses its oldest rows here,
+    /// before anything is read from it.
     pub fn open(config: CacheConfig, path: impl AsRef<Path>) -> Result<Self, String> {
         let store = Database::create(path.as_ref())
             .map_err(|e| format!("cannot open cache store {}: {e}", path.as_ref().display()))?;
@@ -148,10 +160,13 @@ impl PersistentCache {
                 meta.insert("format", FORMAT).map_err(|e| fail(e.into()))?;
             }
         }
-        txn.open_table(EMBEDDINGS).map_err(|e| fail(e.into()))?;
-        txn.open_table(ORDER).map_err(|e| fail(e.into()))?;
-        txn.commit().map_err(|e| fail(e.into()))?;
         let max_entries = config.max_entries.max(1);
+        {
+            let mut embeddings = txn.open_table(EMBEDDINGS).map_err(|e| fail(e.into()))?;
+            let mut order = txn.open_table(ORDER).map_err(|e| fail(e.into()))?;
+            trim(&mut embeddings, &mut order, max_entries).map_err(fail)?;
+        }
+        txn.commit().map_err(|e| fail(e.into()))?;
         Ok(Self {
             memory: InMemoryCache::new(config),
             store: Arc::new(store),

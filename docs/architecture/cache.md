@@ -20,7 +20,8 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
    the redb file: each stored vector carries its dimension and a row whose
    bytes disagree with it is a miss; the file keeps at most
    `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` embeddings and removes the oldest
-   written first; a file written by an earlier release is emptied when it is
+   written first, on every write and when it is opened with a lower limit; a
+   file written by an earlier release is emptied when it is
    opened. Its reads and writes (a write commits with an fsync) run on the
    blocking thread pool, not on the request workers.
 2. **Result cache**: Maps (collection, search_mode, parameters, normalized query)
