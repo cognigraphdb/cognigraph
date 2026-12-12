@@ -174,6 +174,17 @@ impl EmbeddingProvider for GeminiProvider {
         &self.model
     }
 
+    fn query_identity(&self) -> String {
+        let mark = self.input_hints.then(|| {
+            if crate::input_hints::is_gemini_2(&self.model) {
+                format!("prefix {}", crate::input_hints::GEMINI_2_QUERY)
+            } else {
+                format!("task {}", crate::input_hints::GEMINI_QUERY_TASK)
+            }
+        });
+        crate::input_hints::query_identity(&self.model, mark.as_deref())
+    }
+
     fn dimension(&self) -> Option<usize> {
         self.dimension.get()
     }

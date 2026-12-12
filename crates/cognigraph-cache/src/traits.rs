@@ -12,7 +12,10 @@ use crate::types::{CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapsh
 pub trait QueryCache: Send + Sync {
     // --- Embedding cache ---
 
-    /// Look up a cached embedding for the given (query, model) pair.
+    /// Look up a cached embedding for the given (query, model) pair. The
+    /// search routes pass the provider's query identity as `model`: the
+    /// model name plus how it marks a query, so vectors made under another
+    /// input-hint setting are never replayed.
     async fn get_embedding(&self, query: &str, model: &str) -> Option<Vec<f64>>;
 
     /// Store an embedding for the given (query, model) pair.

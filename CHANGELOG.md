@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.69 - 2026-12-12
+
+- Cached query vectors are keyed on the model and on how input hints mark a
+  query, so turning `COGNIGRAPH_EMBEDDING_INPUT_HINTS` on or off embeds each
+  query again instead of replaying a vector made the other way. A persistent
+  query-cache file written by an earlier release is emptied once when it is
+  opened.
+
 ## v2.9.68 - 2026-12-12
 
 - A cached search answer is reused for its own query text only when the new
