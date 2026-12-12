@@ -256,8 +256,10 @@ Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and
 unscheduled. In multi-tenant mode the control store records which tenants have
-durable work that is not finished; startup opens and recovers only those
-tenants, and any other tenant is checked when its first request arrives. The
+durable work that is not finished, a submission or a retry recording it
+before the job is queued (a retry whose record cannot be written is refused
+and changes nothing); startup opens and recovers only those tenants, and any
+other tenant is checked when its first request arrives. The
 first start after an upgrade, before that record exists, recovers every tenant
 once. Startup aborts before binding HTTP only if the tenant list cannot be
 read. A tenant whose job or promotion records cannot be recovered is fenced

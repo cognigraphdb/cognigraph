@@ -52,7 +52,7 @@ impl JobManager {
     }
 
     #[cfg(test)]
-    pub(super) fn panic_worker_once(&self) {
+    pub(crate) fn panic_worker_once(&self) {
         self.panic_next_worker.store(true, Ordering::Release);
     }
 

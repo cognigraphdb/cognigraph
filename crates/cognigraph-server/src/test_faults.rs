@@ -70,6 +70,12 @@ impl FaultyBackend {
         *self.before_next_batch.lock().unwrap() = Some((collection.into(), doc));
     }
 
+    // Only the Enterprise job-retry recovery tests lift an outage they set.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn restore_writes(&self, collection: &str) {
+        self.failing_writes.lock().unwrap().remove(collection);
+    }
+
     fn check_write(&self, collection: &str) -> Result<()> {
         if self.failing_writes.lock().unwrap().contains(collection) {
             return Err(CogniGraphError::ConnectionError(format!(

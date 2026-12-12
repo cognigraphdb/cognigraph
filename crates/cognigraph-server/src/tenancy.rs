@@ -40,6 +40,8 @@ mod pool;
 mod pool_tests;
 mod recovery;
 #[cfg(test)]
+mod recovery_retry_tests;
+#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 #[path = "tenancy/recovery_unreadable_tests.rs"]
