@@ -12,6 +12,9 @@ fixes are named as such.
 - Documentation: the agent instructions describe release-tag pushes, the
   registry of configuration names and Docker Hub as the only distribution
   channel.
+- Dependencies: `tokio` 1.54.2, `aws-lc-rs` 1.20.0 (`aws-lc-sys` 0.48.0),
+  `indexmap` 2.15.0 and `socket2` 0.6.7; the image builder moves to the
+  current `rust:1-alpine` digest.
 
 ## v2.9.41 - 2026-12-11
 
