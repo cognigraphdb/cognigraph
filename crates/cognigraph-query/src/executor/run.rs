@@ -167,6 +167,8 @@ pub(super) struct RunCx<'a> {
     pub lists: std::sync::Arc<super::eval::ListCache>,
     /// Present under EXPLAIN ANALYZE; None costs one branch per stage.
     pub analyze: Option<std::sync::Arc<std::sync::Mutex<AnalyzeState>>>,
+    /// Set once this round met a read it could not resolve yet.
+    pub provisional: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl<'a> RunCx<'a> {
@@ -183,7 +185,15 @@ impl<'a> RunCx<'a> {
             memory: MemoryMeter::new(budget.max_memory_bytes),
             lists: std::sync::Arc::default(),
             analyze: None,
+            provisional: None,
         }
+    }
+
+    /// Let this run's values stand on reads not fetched yet: the backend
+    /// read loop sets the flag when a read misses, and runs the round again.
+    pub fn with_provisional(mut self, flag: &'a std::sync::atomic::AtomicBool) -> Self {
+        self.provisional = Some(flag);
+        self
     }
 
     pub fn with_documents(mut self, source: &'a dyn super::eval::DocumentSource) -> Self {
@@ -203,6 +213,7 @@ impl<'a> RunCx<'a> {
             documents: self.documents,
             memory: self.memory.enabled().then_some(&self.memory),
             lists: Some(&self.lists),
+            provisional: self.provisional,
         }
     }
 
@@ -729,6 +740,9 @@ fn run_ops(
                             // Null is falsy in filters so missing attributes
                             // exclude the row instead of failing the query.
                             Ok(Value::Bool(false)) | Ok(Value::Null) => None,
+                            // The value may stand on a read not fetched yet;
+                            // the round runs again once it is.
+                            Ok(_) if super::eval::is_provisional(cx.provisional) => None,
                             Ok(_) => Some(Err(ExecutionError::ExpectedBool)),
                             Err(err) => Some(Err(err)),
                         }

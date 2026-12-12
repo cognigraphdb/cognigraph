@@ -536,6 +536,12 @@ Two behaviours follow from how it executes, and are worth knowing:
   reads in the query, so every query settles within that, however deeply it
   nests. Each round runs the query again; any wall-clock budget spans all
   rounds.
+- **Only the settled values decide an error.** Until its document is
+  fetched, a read stands as `null` for its round, so `DOCUMENT(id).n + 1` or
+  a non-boolean `FILTER` built on that placeholder does not fail the query;
+  the round is run again with the document. A type error that remains once
+  every read is fetched (a field that is not a number, a missing document's
+  `null` in arithmetic) still fails, as do the query's budgets.
 
 A traversal start that names no variable (a literal, a bind variable or an
 expression of those) is evaluated once before the query runs, so `DOCUMENT()` is

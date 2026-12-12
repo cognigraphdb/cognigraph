@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.59 - 2026-12-12
+
+- Arithmetic and other typed expressions on a `DOCUMENT()` field no longer
+  fail with "expected numeric value" before the document is fetched:
+  `RETURN DOCUMENT("c/a").n + 1` answers from the stored value, in queries
+  and under `EXPLAIN ANALYZE`.
+
 ## v2.9.58 - 2026-12-12
 
 - CGQL integer arithmetic stays exact across the whole signed and unsigned
