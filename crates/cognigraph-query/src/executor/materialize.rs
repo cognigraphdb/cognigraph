@@ -466,10 +466,7 @@ async fn materialize_backend_plan(
                             .transpose()?
                             .map(super::limit::ResolvedLimit::fetch_len);
                         // Never fetch more than the source-row cap can admit.
-                        let fetch_limit = match (fetch_limit, cx.begin_source_read()?) {
-                            (Some(limit), Some(allowed)) => Some(limit.min(allowed)),
-                            (limit, allowed) => limit.or(allowed),
-                        };
+                        let fetch_limit = cx.begin_source_read(fetch_limit)?;
                         let fetch_started = std::time::Instant::now();
                         let rows = if pushdown.predicates.is_empty() {
                             match &pushdown.fields {
@@ -581,7 +578,7 @@ async fn materialize_backend_plan(
                             continue;
                         }
                         let start_vertex = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
-                        cx.begin_source_read()?;
+                        cx.begin_source_read(None)?;
                         let paths = backend
                             .traverse(&start_vertex, &opts)
                             .await

@@ -707,7 +707,8 @@ field map is allocated a node at a time.
   `INTO` captures), and each result. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
-- Kept for the duration of the step: `SORT` keys, the rows a subquery
+- Kept for the duration of the step: `SORT` keys, the candidates an
+  `UPSERT` search with a `null` field reads, the rows a subquery
   builds, which are returned when the subquery finishes, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - While one expression is evaluated, every variable, attribute, bind
@@ -738,7 +739,9 @@ query-head and deferred-tail passes, and nested plans. Its units are:
   rows the cap has left plus one, so a scan over the cap fails after
   fetching that many, not the whole collection.
 - Each `UPSERT` search counts once, found or not, plus any further candidate
-  it reads (only when a search field is `null`).
+  it reads (only when a search field is `null`). Like a scan, such a search
+  asks for no more candidates than the cap has left plus one, and fails
+  before the statement writes anything.
 - Each distinct backend `DOCUMENT()` lookup counts once, including a missing
   document. Duplicate IDs share the lookup. Non-string values and strings
   without a collection/key separator cause no backend lookup and cost no
