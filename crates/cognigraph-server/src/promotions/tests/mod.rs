@@ -129,6 +129,7 @@ use cas_fixtures::*;
 
 mod executable_fixtures;
 use executable_fixtures::*;
+mod executable_fixtures_tests;
 
 mod consumption_fixtures;
 use consumption_fixtures::*;
