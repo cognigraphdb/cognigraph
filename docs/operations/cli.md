@@ -140,7 +140,10 @@ The import then builds a new store and publishes it only if every collection
 is accepted; it never writes into an existing store. The dump carries no
 CogniGraph users, so the server creates its administrator from
 `COGNIGRAPH_ADMIN_PASSWORD` on first start. Exit codes: 0 accepted or
-published, 2 usage (including an existing `--output`), 3 rejected by the
+published, 2 usage (including an existing `--output`, or an `--output` or
+`--report` inside the dump directory or naming the same file as each other,
+however the path is spelled: through a symlink, or in another case on a
+filesystem that folds case), 3 rejected by the
 contract, 4 I/O failure or a dump that changed during the run, 5 published
 but the report could not be written. `--max-record-bytes`, `--max-expanded-bytes`
 and `--max-files` raise or lower the import's limits. The
