@@ -704,7 +704,8 @@ field map is allocated a node at a time.
   with it, not copied, so a large document on either side is counted once,
   where it was fetched, however many rows it joins), what `COLLECT`
   keeps per group (its keys, one running value per aggregate, and the values
-  `INTO` captures), and each result. A `LET` whose subquery does not read the row,
+  `INTO` captures), and each result, a mutation's `RETURN` values included.
+  A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the candidates an
@@ -1003,7 +1004,9 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 - **CGQL bulk-mutation atomicity is per document**: a FOR-driven mutation that
   fails midway leaves earlier operations applied. Each row is written and
   committed on its own, so a row sees what the rows before it wrote (an
-  `UPSERT` finds a document an earlier row inserted). On a persistent
+  `UPSERT` finds a document an earlier row inserted). A row's `RETURN` value is
+  computed after the row is written, so a value that fails (over the memory
+  budget, or an error) stops the statement with that row written. On a persistent
   native store the rows of one statement do not each wait for the disk: they
   are made durable together, with one sync when the statement ends, also when
   it fails. If the server stops before that sync, the statement's rows are

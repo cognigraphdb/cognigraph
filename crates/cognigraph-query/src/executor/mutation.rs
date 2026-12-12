@@ -218,7 +218,12 @@ pub(super) async fn execute_mutation(
             if let Some(projection) = &plan.projection {
                 env.insert("OLD".to_string(), old.into());
                 env.insert("NEW".to_string(), new.into());
-                out.push(eval_expr(projection, &env, &cx.eval())?);
+                // Kept until the statement answers, like a read's results.
+                // The row is written by now: a value over the budget fails
+                // the statement and the row stays written.
+                let value = eval_expr(projection, &env, &cx.eval())?;
+                cx.memory.retain_value(&value)?;
+                out.push(value);
             }
         }
         Ok(out)

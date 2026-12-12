@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.65 - 2026-12-12
+
+- A mutation's `RETURN` values count against the query memory budget like a
+  read's results. Rows written before the budget is exceeded stay written.
+
 ## v2.9.64 - 2026-12-12
 
 - An `UPSERT` whose search has a `null` field reads no more candidates than
