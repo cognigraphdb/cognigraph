@@ -18,6 +18,8 @@ pub mod graph;
 pub mod health;
 #[cfg(feature = "enterprise")]
 pub mod jobs;
+#[cfg(test)]
+mod key_portability_tests;
 pub mod lua;
 mod lua_errors;
 #[cfg(feature = "enterprise")]

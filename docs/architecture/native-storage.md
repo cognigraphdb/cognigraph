@@ -83,7 +83,9 @@ Notes:
   `"{name}\u{1}"`) give per-collection iteration in key order, which matches
   the in-memory `BTreeMap` ordering exactly.
 - Consequently, collection names and document keys **must not contain
-  `\u{0}`**. Writes reject offending names with a validation error.
+  `\u{0}`**. Writes reject offending names with a validation error in
+  every storage mode, the in-memory one included, so an export of any store
+  imports into a persistent one.
 - A new collection, created explicitly or by the first write into it
   (document, batch, edge, embedding, snapshot import), also needs a name a
   document id can address: not empty and without `/`, which separates an
