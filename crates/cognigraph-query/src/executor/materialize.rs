@@ -770,13 +770,7 @@ fn materialize_memory_plan(
 // In-memory traversal + vector helpers (moved from the v1 source module)
 // ---------------------------------------------------------------------------
 
-/// A variable the parser invented: an inline subquery's result, or the edge
-/// or path of a traversal that did not name them. `$` is not a legal
-/// identifier character, so nothing can read it, and a bare `INTO` does not
-/// capture it.
-pub(super) fn is_synthetic_var(name: &str) -> bool {
-    name.starts_with('$')
-}
+pub(super) use crate::ast::is_synthetic_var;
 
 /// Does this traversal start expression read the enclosing row? See
 /// [`crate::validation::reads_variable`].

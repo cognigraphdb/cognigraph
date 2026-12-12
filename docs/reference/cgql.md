@@ -1069,6 +1069,10 @@ as a group binding, an aggregate or an `INTO` projection. A `COLLECT` name
 may reuse the name of an enclosing variable: the clauses before the
 `COLLECT` read the enclosing value, `SORT` and `RETURN` read the group
 binding, and the subquery is correlated when it reads the enclosing value.
+A bare `COLLECT … INTO` reads every enclosing variable it captures, so a
+subquery holding one, at any depth, is correlated whenever the enclosing
+query has a variable of its own, and it always captures the bindings written
+before it, the same values a reference to them would read.
 Expression-position subqueries are lowered to this LET form as described
 [above](#subqueries-in-expression-position); the remaining placement restrictions
 are listed there. Subqueries contain no mutations and nesting depth is at most
