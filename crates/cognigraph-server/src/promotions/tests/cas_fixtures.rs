@@ -30,14 +30,13 @@ pub(super) fn stage_bytes(root: &Path, bytes: &[u8]) -> (String, u64) {
     (digest, bytes.len() as u64)
 }
 pub(super) fn stage_current_executable(root: &Path, digest: &str) -> u64 {
-    let source = pinned_executable_path();
-    let length = fs::metadata(&source).unwrap().len();
+    let executable = pinned_executable();
     let destination = staged_blob_path(root, digest);
     fs::create_dir_all(destination.parent().unwrap()).unwrap();
     if !destination.exists() {
-        fs::copy(source, &destination).unwrap();
+        executable.copy_to(&destination);
     }
-    length
+    executable.length()
 }
 pub(super) fn staged_manifest(
     root: &Path,

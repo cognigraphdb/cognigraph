@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.52 - 2026-12-12
+
+- Maintenance: the Enterprise promotion tests read the executable they pin
+  once per test process, so a build that relinks the test binary while they
+  run no longer makes them fail. No change to the server.
+
 ## v2.9.51 - 2026-12-12
 
 - Data-integrity fix: a server that keeps its data in memory now refuses a
