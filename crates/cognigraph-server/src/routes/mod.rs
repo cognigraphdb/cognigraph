@@ -39,6 +39,8 @@ pub mod search;
 pub mod semantic_repairs;
 #[cfg(feature = "enterprise")]
 pub mod sideviews;
+#[cfg(test)]
+mod snapshot_container_tests;
 #[cfg(feature = "enterprise")]
 pub(crate) mod stored_reads;
 #[cfg(feature = "enterprise")]

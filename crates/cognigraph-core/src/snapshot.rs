@@ -247,16 +247,54 @@ impl Iterator for ValueChunks {
 // read a document's identity from the document; one that states either
 // differently, or is not an object, is refused.
 
-/// Check every document of every collection, so that an import refuses
-/// before it writes anything.
+/// Check every collection entry and every document of it, so that an import
+/// refuses before it writes anything.
 pub fn check_document_identity(collections: &Map<String, Value>) -> Result<()> {
     for (name, entry) in collections {
+        check_collection_entry(name, entry)?;
         let Some(docs) = entry.get("documents").and_then(Value::as_object) else {
             continue;
         };
         for (key, doc) in docs {
             identified_document(name, key, doc)?;
         }
+    }
+    Ok(())
+}
+
+/// A collection entry is an object. Each of its members an export writes
+/// may be left out (`type` then means "document", `indexes` none and
+/// `documents` an empty collection), but one that is given has the shape an
+/// export writes: `type` "document" or "edge", `indexes` an array and
+/// `documents` a key-to-document map. Anything else, null included, is
+/// refused rather than read as absent, so a restore cannot succeed while
+/// leaving out the records or constraints it was given.
+pub fn check_collection_entry(name: &str, entry: &Value) -> Result<()> {
+    let refuse = |what: &str| {
+        Err(CogniGraphError::ValidationError(format!(
+            "snapshot collection `{name}`: {what}"
+        )))
+    };
+    let Some(entry) = entry.as_object() else {
+        return refuse("the entry must be an object");
+    };
+    match entry.get("type") {
+        None => {}
+        Some(Value::String(kind)) if kind == "document" || kind == "edge" => {}
+        Some(other) => {
+            return refuse(&format!(
+                "`type` must be \"document\" or \"edge\", not {other}"
+            ));
+        }
+    }
+    if entry
+        .get("indexes")
+        .is_some_and(|indexes| !indexes.is_array())
+    {
+        return refuse("`indexes` must be an array of index definitions");
+    }
+    if entry.get("documents").is_some_and(|docs| !docs.is_object()) {
+        return refuse("`documents` must be an object mapping each key to its document");
     }
     Ok(())
 }
