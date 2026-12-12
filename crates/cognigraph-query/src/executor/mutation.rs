@@ -159,18 +159,28 @@ pub(super) async fn execute_mutation(
                                 })
                                 .collect();
                             let exact = predicates.len() == search_fields.len();
+                            // Like a scan, the listing asks for no more than
+                            // the source-row cap has left plus one, so a
+                            // search over the cap is refused having read that
+                            // many, before anything is written.
+                            let limit = cx.begin_source_read(exact.then_some(1))?;
                             let candidates = backend
-                                .list_documents_filtered(
-                                    collection,
-                                    &predicates,
-                                    None,
-                                    exact.then_some(1),
-                                    None,
-                                )
+                                .list_documents_filtered(collection, &predicates, None, limit, None)
                                 .await
                                 .map_err(backend_err)?;
                             cx.charge(candidates.len().max(1))?;
-                            candidates.into_iter().find(matches_search)
+                            // The candidates are held until the match is
+                            // chosen, and count against the memory budget
+                            // for that long.
+                            let held = if cx.memory.enabled() {
+                                super::run::docs_weight(&candidates)
+                            } else {
+                                0
+                            };
+                            cx.memory.retain(held)?;
+                            let found = candidates.into_iter().find(matches_search);
+                            cx.memory.release(held);
+                            found
                         }
                     };
                     match existing {

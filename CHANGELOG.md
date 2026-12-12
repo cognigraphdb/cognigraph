@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.64 - 2026-12-12
+
+- An `UPSERT` whose search has a `null` field reads no more candidates than
+  the source-row budget allows and counts them against the memory budget;
+  over either budget it fails before writing anything.
+
 ## v2.9.63 - 2026-12-12
 
 - A query whose time budget runs out, or that is cancelled, while one source
