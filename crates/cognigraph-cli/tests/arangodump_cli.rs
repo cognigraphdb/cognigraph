@@ -194,3 +194,79 @@ fn imported_doubles_keep_every_digit() {
     });
     assert_eq!(serde_json::to_string(&stored["values"]).unwrap(), doubles);
 }
+
+/// Each file of a directory with its bytes, to compare a dump before and after.
+fn contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn copy_dump(name: &str, into: &Path) -> PathBuf {
+    let target = into.join("dump");
+    std::fs::create_dir(&target).unwrap();
+    for entry in std::fs::read_dir(fixture(name)).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+    }
+    target
+}
+
+#[test]
+fn a_report_is_never_published_over_the_dump_or_the_store() {
+    let temp = tempfile::tempdir().unwrap();
+    let dump = copy_dump("3.12/shop-plain", temp.path());
+    let before = contents(&dump);
+    let report_in_dump = dump.join("dump.json");
+    let dry = import(
+        &dump,
+        &temp.path().join("store.redb"),
+        &["--dry-run", "--report", report_in_dump.to_str().unwrap()],
+    );
+    assert_eq!(
+        dry.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    assert_eq!(contents(&dump), before);
+
+    // On a filesystem that folds case these name one file.
+    let probe = temp.path().join("CaseProbe");
+    std::fs::write(&probe, b"").unwrap();
+    let folds = temp.path().join("caseprobe").exists();
+    std::fs::remove_file(probe).unwrap();
+    let store = temp.path().join("Store.redb");
+    let alias = temp.path().join("store.redb");
+    let published = import(&dump, &store, &["--report", alias.to_str().unwrap()]);
+    if folds {
+        assert_eq!(published.status.code(), Some(2));
+        assert!(!store.exists());
+    } else {
+        assert_eq!(published.status.code(), Some(0));
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&alias).unwrap()).unwrap();
+        assert_eq!(report["status"], "published");
+        assert!(cognigraph_native::NativeBackend::open(&store).is_ok());
+    }
+    assert_eq!(contents(&dump), before);
+
+    let ordinary = temp.path().join("report.json");
+    let output = temp.path().join("ordinary.redb");
+    let published = import(&dump, &output, &["--report", ordinary.to_str().unwrap()]);
+    assert_eq!(published.status.code(), Some(0));
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&ordinary).unwrap()).unwrap();
+    assert_eq!(report["status"], "published");
+    assert!(cognigraph_native::NativeBackend::open(&output).is_ok());
+    assert_eq!(contents(&dump), before);
+}

@@ -461,3 +461,7 @@ mod staging_tests;
 #[cfg(test)]
 #[path = "resolution_tests.rs"]
 mod resolution_tests;
+
+#[cfg(test)]
+#[path = "report_paths_tests.rs"]
+mod report_paths_tests;

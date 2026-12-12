@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.44 - 2026-12-12
+
+- Data-integrity fix: `cognigraph import --from-arangodump` refuses a
+  `--report` or `--output` inside the dump directory, and a `--report` that
+  names the store under another spelling (a symlink, or another case on a
+  filesystem that folds case), before anything is read or written. A dry run
+  or an import can no longer replace a dump file or the new store with its
+  report.
+
 ## v2.9.43 - 2026-12-12
 
 - Data-integrity fix (Enterprise): a space type's `id` must equal its key.

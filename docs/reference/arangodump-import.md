@@ -43,8 +43,13 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
   space and write access there, removes the staging when it ends and opens no
   network connection. `STORE` must still be an absent path in an existing
   directory.
-- `--report` must name another file than `STORE`; paths are compared after
-  resolving `..` and symbolic links in their directories.
+- Neither `STORE` nor `--report` may lie inside `DUMP_DIR`, and `--report`
+  must name another file than `STORE`. Directories are compared by identity
+  (device and inode), so a symbolic link or another spelling of the same
+  directory counts as that directory, and two names in one directory are
+  compared the way that directory's filesystem compares them, so `Store.redb`
+  and `store.redb` are one file where the filesystem folds case. A collision
+  is a usage error (exit 2) before anything is read or written.
 - The existing `cognigraph import SNAPSHOT.json` (HTTP snapshot restore) is
   unchanged; the two forms cannot be combined.
 

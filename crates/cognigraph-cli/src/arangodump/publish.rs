@@ -94,7 +94,14 @@ impl Drop for Staging {
     }
 }
 
-/// Refusals that are usage errors (exit 2): nothing is read or created.
+/// Refusals that are usage errors (exit 2): nothing is read, and nothing is
+/// left behind (a name probe in the output directory is removed at once).
+///
+/// The store and the report are kept apart from the dump directory and from
+/// each other however they are spelled: directories are compared by
+/// identity, so a symlink or another spelling of the dump on a filesystem
+/// that folds case still names the dump, and two names in one directory are
+/// compared the way that directory compares them.
 pub(crate) fn check_paths(dump: &Path, output: &Path, report: Option<&Path>) -> Result<(), String> {
     if !dump.is_dir() {
         return Err(format!("{} is not a directory", dump.display()));
@@ -109,38 +116,100 @@ pub(crate) fn check_paths(dump: &Path, output: &Path, report: Option<&Path>) -> 
         }
         Err(e) => return Err(format!("{}: {e}", output.display())),
     }
-    let parent = |path: &Path| match path.parent() {
-        Some(p) if p.as_os_str().is_empty() => PathBuf::from("."),
-        Some(p) => p.to_path_buf(),
-        None => PathBuf::from("."),
-    };
-    let output_dir = parent(output)
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", parent(output).display()))?;
-    let dump_dir = dump
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", dump.display()))?;
-    if output_dir.starts_with(&dump_dir) {
+    let output_dir = parent(output);
+    if within(&output_dir, dump).map_err(|e| format!("{}: {e}", output_dir.display()))? {
         return Err("--output must not be inside the dump directory".into());
     }
     if let Some(report) = report {
-        if !parent(report).is_dir() {
+        let report_dir = parent(report);
+        if !report_dir.is_dir() {
             return Err(format!(
                 "report directory {} does not exist",
-                parent(report).display()
+                report_dir.display()
             ));
         }
-        let place = |path: &Path| -> Result<PathBuf, String> {
-            let dir = parent(path)
-                .canonicalize()
-                .map_err(|e| format!("{}: {e}", parent(path).display()))?;
-            Ok(dir.join(path.file_name().unwrap_or_default()))
-        };
-        if report == output || place(report)? == place(output)? {
+        if within(&report_dir, dump).map_err(|e| format!("{}: {e}", report_dir.display()))? {
+            return Err("--report must not be inside the dump directory".into());
+        }
+        if fs::metadata(report).is_ok_and(|m| m.is_dir()) {
+            return Err(format!("--report {} is a directory", report.display()));
+        }
+        let same_dir = identity(&report_dir)
+            .and_then(|r| Ok(r == identity(&output_dir)?))
+            .map_err(|e| format!("{}: {e}", report_dir.display()))?;
+        if same_dir
+            && same_entry(
+                &output_dir,
+                report.file_name().unwrap_or_default(),
+                output.file_name().unwrap_or_default(),
+            )
+            .map_err(|e| format!("{}: {e}", output_dir.display()))?
+        {
             return Err("--report and --output must differ".into());
         }
     }
     Ok(())
+}
+
+fn parent(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// What makes two paths the same directory: device and inode where the
+/// platform has them, the canonical path elsewhere.
+#[cfg(unix)]
+fn identity(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs::metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity(path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize()
+}
+
+/// Whether the directory `dir` is `root` or lies beneath it.
+fn within(dir: &Path, root: &Path) -> io::Result<bool> {
+    let root = identity(root)?;
+    let mut current = Some(dir.canonicalize()?);
+    while let Some(path) = current {
+        if identity(&path)? == root {
+            return Ok(true);
+        }
+        current = path.parent().map(Path::to_path_buf);
+    }
+    Ok(false)
+}
+
+/// Whether two names in `dir` name the same entry there: equal, or equal
+/// under the directory's case or Unicode folding. A probe file named after
+/// the first is looked up under the second and removed again.
+fn same_entry(dir: &Path, first: &std::ffi::OsStr, second: &std::ffi::OsStr) -> io::Result<bool> {
+    if first == second {
+        return Ok(true);
+    }
+    let tag = format!(".cognigraph-name-probe-{}-", uuid::Uuid::new_v4());
+    let named = |name: &std::ffi::OsStr| {
+        let mut probe = std::ffi::OsString::from(&tag);
+        probe.push(name);
+        dir.join(probe)
+    };
+    let probe = named(first);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)?;
+    let aliased = match fs::symlink_metadata(named(second)) {
+        Ok(_) => Ok(identity(&probe)? == identity(&named(second))?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    let _ = fs::remove_file(&probe);
+    aliased
 }
 
 fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
