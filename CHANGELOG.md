@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.53 - 2026-12-12
+
+- Data-integrity fix: an index over the read-only `_vector` field, which a
+  store could record before v2.9.45, no longer hides documents from equality
+  filters on that field. It answers no lookup and enforces nothing, the
+  filter reads the rows themselves, and opening the store logs a warning
+  naming the index so it can be dropped.
+
 ## v2.9.52 - 2026-12-12
 
 - Maintenance: the Enterprise promotion tests read the executable they pin

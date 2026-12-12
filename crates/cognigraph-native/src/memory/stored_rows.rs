@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cognigraph_core::{IndexDef, Result};
 use serde_json::Value;
 
-use super::indexes::{index_name, value_key};
+use super::indexes::{index_name, reads_marker, value_key};
 use super::{NativeBackend, NativeState};
 
 impl NativeBackend {
@@ -41,21 +41,33 @@ impl NativeBackend {
     }
 
     /// Rebuild, from the stored rows, the entries of every unique index over
-    /// `embedding` or the read marker, and return the values more than one
-    /// row holds. Before index builds read the stored form, a resident store
-    /// could persist such a constraint without the entries of the rows it
-    /// was declared over, and then admit duplicates of them. Opening a store
-    /// runs this, so those entries are whole again and every later write is
-    /// checked; rows that already duplicate each other are logged, as the
-    /// constraint cannot repair them.
+    /// `embedding`, and return the values more than one row holds. Before
+    /// index builds read the stored form, a resident store could persist
+    /// such a constraint without the entries of the rows it was declared
+    /// over, and then admit duplicates of them. Opening a store runs this,
+    /// so those entries are whole again and every later write is checked;
+    /// rows that already duplicate each other are logged, as the constraint
+    /// cannot repair them. A definition over the read marker, which an
+    /// earlier version accepted, holds nothing and answers no lookup; it is
+    /// logged so it can be dropped.
     pub fn verify_vector_constraints(&self) -> Result<Vec<UniqueConflict>> {
         let mut state = self.write_state()?;
+        for (collection, defs) in &state.indexes {
+            for def in defs.iter().filter(|def| reads_marker(def)) {
+                tracing::warn!(
+                    collection,
+                    index = index_name(def),
+                    "index reads `_vector`, which is derived on reads and never stored; it \
+                     answers no lookup and holds no constraint, and can be dropped"
+                );
+            }
+        }
         let affected: Vec<(String, IndexDef)> = state
             .indexes
             .iter()
             .flat_map(|(collection, defs)| {
                 defs.iter()
-                    .filter(|def| def.unique && touches_vector_fields(def))
+                    .filter(|def| def.unique && touches_embedding(def) && !reads_marker(def))
                     .map(move |def| (collection.clone(), def.clone()))
             })
             .collect();
@@ -106,13 +118,12 @@ pub struct UniqueConflict {
     pub keys: Vec<String>,
 }
 
-/// Whether an index reads `embedding` or the read marker, the fields a
-/// resident tree holds differently from the stored row.
-fn touches_vector_fields(def: &IndexDef) -> bool {
-    def.fields.iter().any(|field| {
-        let root = field.split('.').next().unwrap_or_default();
-        root == super::vectors::EMBEDDING || root == super::vectors::MARKER
-    })
+/// Whether an index reads `embedding`, which a resident tree holds apart
+/// from the stored row.
+fn touches_embedding(def: &IndexDef) -> bool {
+    def.fields
+        .iter()
+        .any(|field| field.split('.').next() == Some(super::vectors::EMBEDDING))
 }
 
 #[cfg(test)]

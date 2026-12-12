@@ -145,12 +145,26 @@ pub(super) fn covering_secondary<'a>(
         .get(collection)
         .map(|defs| {
             defs.iter()
-                .filter(|def| !def.unique && covered_value_keys(def, predicates).is_some())
+                .filter(|def| {
+                    !def.unique
+                        && !reads_marker(def)
+                        && covered_value_keys(def, predicates).is_some()
+                })
                 .collect()
         })
         .unwrap_or_default();
     defs.sort_by_key(|def| std::cmp::Reverse(def.fields.len()));
     defs
+}
+
+/// Whether `def` reads the read marker, which an earlier version let a
+/// definition name. The marker is derived on every read and never stored,
+/// so no write or build holds an entry for it: such a definition answers no
+/// lookup and holds no constraint, and a filter on the marker scans.
+pub(super) fn reads_marker(def: &IndexDef) -> bool {
+    def.fields
+        .iter()
+        .any(|field| field.split('.').next() == Some(super::vectors::MARKER))
 }
 
 fn lookup_built(state: &NativeState, collection: &str, name: &str) -> bool {
@@ -168,7 +182,9 @@ fn single_field_index_on<'a>(
     path: &[String],
 ) -> Option<&'a IndexDef> {
     let defs = state.indexes.get(collection)?;
-    let on_path = |def: &&IndexDef| def.fields.len() == 1 && names_field(path, &def.fields[0]);
+    let on_path = |def: &&IndexDef| {
+        def.fields.len() == 1 && names_field(path, &def.fields[0]) && !reads_marker(def)
+    };
     defs.iter()
         .filter(on_path)
         .find(|def| def.unique)
@@ -198,11 +214,15 @@ pub(super) fn equality_index(
 }
 
 /// Whether the named index of `collection` answers equality filters: a
-/// single-field unique constraint and every non-unique index do.
+/// single-field unique constraint and every non-unique index do, except one
+/// over the read marker.
 pub(super) fn answers_equality(state: &NativeState, collection: &str, name: &str) -> bool {
     state.indexes.get(collection).is_some_and(|defs| {
-        defs.iter()
-            .any(|def| def.name.as_deref() == Some(name) && (!def.unique || def.fields.len() == 1))
+        defs.iter().any(|def| {
+            def.name.as_deref() == Some(name)
+                && !reads_marker(def)
+                && (!def.unique || def.fields.len() == 1)
+        })
     })
 }
 
@@ -303,11 +323,7 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
     }
     // The read marker is derived on every read and never stored, so no
     // write can hold an entry for it: an index over it cannot be enforced.
-    if def
-        .fields
-        .iter()
-        .any(|field| field.split('.').next() == Some(super::vectors::MARKER))
-    {
+    if reads_marker(def) {
         return Err(CogniGraphError::ValidationError(format!(
             "`{}` is derived on reads and never stored; it cannot be indexed",
             super::vectors::MARKER
@@ -332,12 +348,14 @@ fn violation(collection: &str, index: &str, existing: &str) -> CogniGraphError {
 }
 
 /// Entries a document contributes to every unique index of `collection`
-/// and to every non-unique one whose entries are built.
+/// and to every non-unique one whose entries are built; none to one over
+/// the read marker.
 pub(super) fn entries_of(state: &NativeState, collection: &str, doc: &Value) -> Entries {
     let Some(defs) = state.indexes.get(collection) else {
         return Vec::new();
     };
     defs.iter()
+        .filter(|def| !reads_marker(def))
         .filter_map(|def| {
             let index = index_name(def);
             if !def.unique && !lookup_built(state, collection, &index) {

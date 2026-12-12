@@ -46,6 +46,8 @@ mod text_index_save;
 mod text_index_save_tests;
 mod traversal;
 mod vector;
+#[cfg(test)]
+mod vector_marker_lookup_tests;
 mod vectors;
 
 use std::collections::{BTreeMap, HashMap};
