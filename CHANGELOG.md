@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.54 - 2026-12-12
+
+- Data-integrity fix: a traversal of a paged store that runs while an edge
+  is moved to other vertices no longer returns a step over that edge from a
+  vertex it no longer touches. Every returned step's edge connects its two
+  vertices in the requested direction.
+
 ## v2.9.53 - 2026-12-12
 
 - Data-integrity fix: an index over the read-only `_vector` field, which a

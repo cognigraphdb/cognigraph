@@ -31,6 +31,8 @@ mod paged;
 mod paged_tests;
 #[cfg(test)]
 mod paged_text_revision_tests;
+#[cfg(test)]
+mod paged_traversal_move_tests;
 mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;

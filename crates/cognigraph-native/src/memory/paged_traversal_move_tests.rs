@@ -1,0 +1,270 @@
+//! A paged traversal follows the adjacency index it took when it started and
+//! reads each edge afterwards. An edge moved in between is read with its new
+//! endpoints; a step is returned only when the edge it reads connects the
+//! step's vertices in the requested direction.
+
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use cognigraph_core::{CollectionType, Direction, GraphBackend, TraversalOpts, TraversalPath};
+use serde_json::{Value, json};
+
+use super::NativeBackend;
+use super::paged_tests::{Database, Pause, PausePoint};
+
+fn block<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+/// A paged store without a document cache, so every edge read goes to the
+/// store, as with the cache disabled.
+fn uncached(db: &Database) -> Arc<NativeBackend> {
+    Arc::new(db.open_with_cache(0))
+}
+
+fn edge(backend: &NativeBackend, key: &str, from: &str, to: &str) {
+    backend
+        .create_edge_impl("e", json!({"_key": key, "_from": from, "_to": to}))
+        .unwrap();
+}
+
+/// Give edge `key` new endpoints.
+fn move_edge(backend: &NativeBackend, key: &str, from: &str, to: &str) {
+    block(backend.replace_document("e", key, json!({"_from": from, "_to": to}))).unwrap();
+}
+
+fn opts(direction: Direction, max_depth: u32) -> TraversalOpts {
+    let direction = match direction {
+        Direction::Outbound => "outbound",
+        Direction::Inbound => "inbound",
+        Direction::Any => "any",
+    };
+    serde_json::from_value(
+        json!({"edge_collection": "e", "min_depth": 1, "max_depth": max_depth, "direction": direction}),
+    )
+    .unwrap()
+}
+
+fn id(doc: &Value) -> &str {
+    doc["_id"].as_str().unwrap()
+}
+
+/// Each path as `vertex -[edge key]-> vertex ...`, sorted.
+fn render(paths: &[TraversalPath]) -> Vec<String> {
+    let mut rendered: Vec<String> = paths
+        .iter()
+        .map(|path| {
+            let mut text = id(&path.vertices[0]).to_string();
+            for (edge, vertex) in path.edges.iter().zip(&path.vertices[1..]) {
+                text.push_str(&format!(
+                    " -{}- {}",
+                    edge["_key"].as_str().unwrap(),
+                    id(vertex)
+                ));
+            }
+            text
+        })
+        .collect();
+    rendered.sort();
+    rendered
+}
+
+/// A step whose edge does not connect its two vertices in `direction`.
+fn broken_step(paths: &[TraversalPath], direction: Direction, label: &str) -> Option<String> {
+    for path in paths {
+        for (step, edge) in path.edges.iter().enumerate() {
+            let (here, next) = (id(&path.vertices[step]), id(&path.vertices[step + 1]));
+            let (from, to) = (
+                edge["_from"].as_str().unwrap(),
+                edge["_to"].as_str().unwrap(),
+            );
+            let connects = match direction {
+                Direction::Outbound => from == here && to == next,
+                Direction::Inbound => to == here && from == next,
+                Direction::Any => (from == here && to == next) || (to == here && from == next),
+            };
+            if !connects {
+                return Some(format!(
+                    "{label}: step {here} -> {next} returned with edge {from} -> {to}: {:?}",
+                    render(paths)
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Runs a traversal on another thread, pauses it after it took the
+/// adjacency index and before it read an edge, runs `write`, then lets it
+/// finish.
+fn traverse_around(
+    backend: &Arc<NativeBackend>,
+    start: &str,
+    opts: TraversalOpts,
+    write: impl FnOnce(&NativeBackend),
+) -> Vec<TraversalPath> {
+    let (arrived_tx, arrived_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+    *backend.paged_pause.lock().unwrap() = Some(Pause {
+        point: PausePoint::TraversalEdges,
+        arrived: arrived_tx,
+        resume: resume_rx,
+    });
+    let walker = backend.clone();
+    let start = start.to_string();
+    let walk = std::thread::spawn(move || walker.traverse_impl(&start, &opts).unwrap());
+    arrived_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    write(backend);
+    resume_tx.send(()).unwrap();
+    walk.join().unwrap()
+}
+
+struct Case {
+    label: &'static str,
+    edges: &'static [(&'static str, &'static str, &'static str)],
+    start: &'static str,
+    direction: Direction,
+    max_depth: u32,
+    moved: (&'static str, &'static str, &'static str),
+    before: &'static [&'static str],
+    during: &'static [&'static str],
+    after: &'static [&'static str],
+}
+
+const CASES: &[Case] = &[
+    Case {
+        label: "outbound",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/b")],
+        start: "v/a",
+        direction: Direction::Outbound,
+        max_depth: 1,
+        moved: ("k1", "v/c", "v/d"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        during: &["v/a -k0- v/b"],
+        after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "inbound",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/b")],
+        start: "v/b",
+        direction: Direction::Inbound,
+        max_depth: 1,
+        moved: ("k1", "v/c", "v/d"),
+        before: &["v/b -k0- v/a", "v/b -k1- v/a"],
+        during: &["v/b -k0- v/a"],
+        after: &["v/b -k0- v/a"],
+    },
+    Case {
+        label: "any direction",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/b")],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("k1", "v/c", "v/d"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        during: &["v/a -k0- v/b"],
+        after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "reversed, outbound",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/b")],
+        start: "v/a",
+        direction: Direction::Outbound,
+        max_depth: 1,
+        moved: ("k1", "v/b", "v/a"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        during: &["v/a -k0- v/b"],
+        after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "reversed, any direction",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/b")],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("k1", "v/b", "v/a"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        during: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        after: &["v/a -k0- v/b", "v/a -k1- v/b"],
+    },
+    Case {
+        label: "self-loop, outbound",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/a")],
+        start: "v/a",
+        direction: Direction::Outbound,
+        max_depth: 1,
+        moved: ("k1", "v/c", "v/c"),
+        before: &["v/a -k0- v/b"],
+        during: &["v/a -k0- v/b"],
+        after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "into a self-loop, any direction",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/a", "v/e")],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("k1", "v/c", "v/c"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/e"],
+        during: &["v/a -k0- v/b"],
+        after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "second hop",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/b", "v/e")],
+        start: "v/a",
+        direction: Direction::Outbound,
+        max_depth: 2,
+        moved: ("k1", "v/c", "v/f"),
+        before: &["v/a -k0- v/b", "v/a -k0- v/b -k1- v/e"],
+        during: &["v/a -k0- v/b"],
+        after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "second hop, inbound",
+        edges: &[("k0", "v/a", "v/b"), ("k1", "v/b", "v/e")],
+        start: "v/e",
+        direction: Direction::Inbound,
+        max_depth: 2,
+        moved: ("k0", "v/c", "v/f"),
+        before: &["v/e -k1- v/b", "v/e -k1- v/b -k0- v/a"],
+        during: &["v/e -k1- v/b"],
+        after: &["v/e -k1- v/b"],
+    },
+];
+
+#[test]
+fn a_step_is_returned_only_over_an_edge_that_connects_its_vertices() {
+    let mut failures = Vec::new();
+    for case in CASES {
+        let db = Database::new();
+        let backend = uncached(&db);
+        block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+        for (key, from, to) in case.edges {
+            edge(&backend, key, from, to);
+        }
+        let opts = || opts(case.direction, case.max_depth);
+        // Warm: the adjacency index is built before the paused walk.
+        let before = backend.traverse_impl(case.start, &opts()).unwrap();
+        assert_eq!(render(&before), case.before, "{} before", case.label);
+        let (key, from, to) = case.moved;
+        let during = traverse_around(&backend, case.start, opts(), |backend| {
+            move_edge(backend, key, from, to)
+        });
+        failures.extend(broken_step(&during, case.direction, case.label));
+        if render(&during) != case.during {
+            failures.push(format!(
+                "{} during the move: {:?}",
+                case.label,
+                render(&during)
+            ));
+        }
+        let after = backend.traverse_impl(case.start, &opts()).unwrap();
+        failures.extend(broken_step(&after, case.direction, case.label));
+        assert_eq!(render(&after), case.after, "{} after the move", case.label);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
