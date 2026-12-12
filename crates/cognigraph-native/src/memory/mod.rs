@@ -29,6 +29,9 @@ mod lookup_tests;
 mod paged;
 #[cfg(test)]
 mod paged_tests;
+mod paged_text;
+#[cfg(test)]
+mod paged_text_hydration_tests;
 #[cfg(test)]
 mod paged_text_revision_tests;
 #[cfg(test)]

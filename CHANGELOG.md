@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.55 - 2026-12-12
+
+- Data-integrity fix: a full-text search of a paged store reads the
+  documents of its hits from the same store revision its index was built
+  for, so a hit never carries text written after it was scored. This also
+  applies to the text side of hybrid search.
+
 ## v2.9.54 - 2026-12-12
 
 - Data-integrity fix: a traversal of a paged store that runs while an edge

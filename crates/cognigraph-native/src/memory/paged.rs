@@ -2,10 +2,8 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use cognigraph_core::{Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath};
+use cognigraph_core::{Result, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
-
-use crate::text_index::TextIndex;
 
 use super::{NativeBackend, VectorMode};
 
@@ -96,60 +94,6 @@ impl DocCache {
 }
 
 impl NativeBackend {
-    pub(super) fn text_search_paged(
-        &self,
-        collection_name: &str,
-        query: &str,
-        fields: &[String],
-        limit: usize,
-    ) -> Result<TextSearchResult> {
-        let store = self.require_store()?;
-        let version = store.collection_revision(collection_name)?.to_string();
-        #[cfg(test)]
-        self.pause_paged_test(super::paged_tests::PausePoint::TextRevision);
-        let cache_key =
-            crate::text_index::index_identity(Some(store.database_id()), collection_name, fields);
-        let db_path = self.db_path.as_ref().expect("paged backend has a path");
-        let dir = crate::derivative::derivative_path(db_path, &cache_key, "tantivy");
-        // The revision read above may predate a write whose index another
-        // search has since built; inside the build gate the revision is read
-        // again, and a build stamps its index with the revision of the
-        // snapshot it scanned, so the stamp never names older data.
-        let index = self.current_text_index(
-            &cache_key,
-            &version,
-            fields,
-            Some(&dir),
-            || Ok(store.collection_revision(collection_name)?.to_string()),
-            || {
-                TextIndex::build_from_rows(fields, |add| {
-                    let revision =
-                        store.for_each_document(collection_name, |key, doc| add(&key, &doc))?;
-                    Ok(revision.to_string())
-                })
-            },
-        )?;
-        // A hit deleted since the index was built is skipped; one that
-        // exists and cannot be read fails the search.
-        let mut hits = Vec::new();
-        for (score, key) in index.search(query, limit)? {
-            if hits.len() == limit {
-                break;
-            }
-            if let Some(document) = self.fetch_paged(collection_name, &key)? {
-                hits.push(SearchHit {
-                    document,
-                    score,
-                    source: Some("text".into()),
-                });
-            }
-        }
-        Ok(TextSearchResult {
-            hits,
-            term_coverage: Some(index.term_coverage(query)),
-        })
-    }
-
     /// Paged traversal: adjacency built from a redb scan (stamped per edge
     /// collection), vertex/edge documents resolved through the LRU cache.
     pub(super) fn traverse_paged(

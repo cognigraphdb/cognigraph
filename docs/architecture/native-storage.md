@@ -324,6 +324,15 @@ build per index of a collection it changed that is searched afterwards; the
 indexes of other collections stay current. Indexes of different collections or
 field sets build side by side.
 
+A paged search reads the documents of its hits from one store snapshot, and
+only from a snapshot at the revision its index is stamped with, so every hit
+is the version its score was computed from. When a write has committed since
+the index was built, the search starts again from the index of the newer
+revision; after three such attempts it builds the index from one snapshot and
+reads the hits from that same snapshot, inside the gate. A hit therefore
+never carries text written after it was scored, and the next search sees the
+write.
+
 In a persistent store a background thread then saves a copy of the new index
 for warm starts: it writes the whole index into `<directory>.tantivy.tmp`
 beside the store, stamps it last, and, inside the index's gate, renames it
