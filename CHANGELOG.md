@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.71 - 2026-12-12
+
+- In hybrid search a leg weighted 0 (`vector_weight` or `side_view_weight`,
+  as `bm25_weight` already did) adds no rows: a document only that leg found
+  is no longer returned at score 0, and when every leg weighs 0 the answer
+  is empty.
+
 ## v2.9.70 - 2026-12-12
 
 - A hybrid search answer whose side-view leg was skipped is no longer
