@@ -71,6 +71,18 @@ impl JobManager {
                 chunks,
                 batch_size,
             } => {
+                // A payload frozen before submission checked the space's
+                // identity may name another space than the one requested.
+                // Refuse it before any write, on every run of the job.
+                let requested = body.input.get("space_type").and_then(Value::as_str);
+                if requested != Some(space_type.id.as_str()) {
+                    return Err(CogniGraphError::DocumentConflict(format!(
+                        "job `{}` was submitted for space `{}` but its frozen payload names space `{}`",
+                        job.id,
+                        requested.unwrap_or("<missing>"),
+                        space_type.id
+                    )));
+                }
                 let config = effective_config(space_type, accepted_neurons);
                 let vetoes = effective_vetoes(accepted_neurons);
                 if job.progress.completed < chunks.len() {
