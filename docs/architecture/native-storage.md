@@ -394,3 +394,16 @@ is preferred; `_key` and a single-field unique constraint come first.
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.
+
+Index entries, unique or not, are derived from each row in its stored form:
+with its `embedding` and without the read-only `_vector` marker, which is
+the document every write path holds. A resident tree keeps the vector beside
+the row, so building entries over existing rows (a new declaration, a
+snapshot that declares one, the first lookup) reads each row through the
+same stored-document path the writes use, in every mode. `_vector` is
+derived on reads and never stored, so a declaration over it is refused.
+Opening a store rebuilds, from the stored rows, the entries of any unique
+constraint over `embedding` or `_vector`; rows that already share a value
+under such a constraint (possible in a resident store written before
+v2.9.45) are logged as a warning naming the collection, the index and the
+keys, and only new writes are checked against it.

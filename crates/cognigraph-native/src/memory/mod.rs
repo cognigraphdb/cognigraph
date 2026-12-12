@@ -2,6 +2,7 @@ mod backend;
 mod batch;
 mod bulk;
 pub use bulk::BulkInsertRefusal;
+pub use stored_rows::UniqueConflict;
 #[cfg(test)]
 mod collection_tests;
 #[cfg(test)]
@@ -33,6 +34,7 @@ mod secondary_lookup_tests;
 mod shape_tests;
 #[cfg(test)]
 mod sidecar_validity_tests;
+mod stored_rows;
 mod text_index_save;
 #[cfg(test)]
 mod text_index_save_tests;
@@ -351,7 +353,7 @@ impl NativeBackend {
         let (collections, vectors) = (resident.collections, resident.vectors);
         let published = Published::load(&store, collection_types.keys().cloned())?;
         lifecycle::sweep_derivatives(path.as_ref(), store.database_id(), collection_types.keys());
-        Ok(Self {
+        let backend = Self {
             writer: Default::default(),
             state: RwLock::new(NativeState {
                 collections,
@@ -392,7 +394,9 @@ impl NativeBackend {
             quantized_builds: AtomicU64::new(0),
             adjacency_builds: AtomicU64::new(0),
             triples: RwLock::new(HashMap::new()),
-        })
+        };
+        backend.verify_vector_constraints()?;
+        Ok(backend)
     }
 
     /// Adjacency for an edge collection in EITHER storage mode.
