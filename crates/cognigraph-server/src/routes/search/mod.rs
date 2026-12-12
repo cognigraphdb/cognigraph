@@ -296,7 +296,9 @@ async fn embed_query(
 
 /// Embed a query with cache support. Checks the cache first; on miss,
 /// embeds via the provider and stores the result. The cache is keyed on the
-/// exact query text. A cached vector is used, and a fresh one stored, only
+/// exact query text and the provider's query identity (the model and how it
+/// marks a query), so turning input hints on or off never replays a vector
+/// made the other way. A cached vector is used, and a fresh one stored, only
 /// when it is non-empty and has the provider's dimension (when the provider
 /// states one); anything else is a miss and is never cached.
 async fn embed_query_cached(
@@ -304,7 +306,8 @@ async fn embed_query_cached(
     cache: Option<&dyn QueryCache>,
     query: &str,
 ) -> Result<Vec<f64>, AppError> {
-    let model = embedder.model_name();
+    let identity = embedder.query_identity();
+    let model = identity.as_str();
     let usable = |vector: &[f64]| {
         !vector.is_empty() && embedder.dimension().is_none_or(|d| vector.len() == d)
     };
@@ -350,6 +353,10 @@ mod embedding_cache_tests;
 #[cfg(test)]
 #[path = "input_kind_tests.rs"]
 mod input_kind_tests;
+
+#[cfg(test)]
+#[path = "query_identity_tests.rs"]
+mod query_identity_tests;
 
 #[cfg(test)]
 #[path = "result_identity_tests.rs"]

@@ -2,7 +2,7 @@
 //! embedding store underneath.
 //!
 //! Only EMBEDDINGS persist. They are deterministic per (exact query text,
-//! model), so surviving a restart saves real provider calls; search RESULTS
+//! query identity: the model and how the provider marks a query), so surviving a restart saves real provider calls; search RESULTS
 //! are TTL-bounded and go stale with the data, so they stay memory-only and
 //! die with the process.
 //!
@@ -24,14 +24,16 @@ use crate::memory::InMemoryCache;
 use crate::traits::QueryCache;
 use crate::types::{CacheConfig, CacheHit, CacheKey, CacheStats};
 
-/// (model, exact query) → `MAGIC`, dimension (u32 LE), write sequence
+/// (query identity, exact query) → `MAGIC`, dimension (u32 LE), write sequence
 /// (u64 LE), then the vector as little-endian f64s.
 const EMBEDDINGS: TableDefinition<'_, (&str, &str), &[u8]> = TableDefinition::new("embeddings");
-/// Write sequence → (model, exact query): the eviction order.
+/// Write sequence → (query identity, exact query): the eviction order.
 const ORDER: TableDefinition<'_, u64, (&str, &str)> = TableDefinition::new("embedding_order");
-/// "format" → the layout version of the two tables above.
+/// "format" → the layout version of the two tables above. Format 3 keys rows
+/// by the provider's query identity; format 2 keyed them by the bare model
+/// name, hinted or not, so a format-2 store is emptied like any older one.
 const META: TableDefinition<'_, &str, u64> = TableDefinition::new("embedding_meta");
-const FORMAT: u64 = 2;
+const FORMAT: u64 = 3;
 const MAGIC: &[u8; 4] = b"CGE2";
 const HEADER: usize = MAGIC.len() + 4 + 8;
 

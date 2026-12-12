@@ -6,10 +6,14 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
 
 ### How It Works
 
-1. **Embedding cache**: Maps (exact query text, model) → embedding vector,
-   avoiding redundant API calls. The key is the text the provider embedded:
-   "IT strategy" and "it strategy" are separate entries, because the
-   provider embeds them differently. A cached vector is used only when it is
+1. **Embedding cache**: Maps (exact query text, query identity) → embedding
+   vector, avoiding redundant API calls. The key is the text the provider
+   embedded: "IT strategy" and "it strategy" are separate entries, because
+   the provider embeds them differently. The query identity is the model
+   name plus, when `COGNIGRAPH_EMBEDDING_INPUT_HINTS` marks queries for that
+   model, the mark (a prefix or a task type); without a mark it is the model
+   name alone. Turning input hints on or off therefore embeds each query
+   afresh rather than replaying a vector made the other way. A cached vector is used only when it is
    non-empty and, when the provider states a dimension, has that length;
    otherwise it is a miss, and such a vector is never cached. With
    `COGNIGRAPH_QUERY_CACHE_BACKEND=persistent` the embeddings are also kept in

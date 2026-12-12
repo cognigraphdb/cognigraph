@@ -51,6 +51,15 @@ pub trait EmbeddingProvider: Send + Sync {
     fn model_name(&self) -> &str {
         "default"
     }
+
+    /// What a query vector from this provider depends on besides the query
+    /// text: the model, and how a query is marked for it when input hints
+    /// are on. A cache of query vectors keys on this, so a change of model
+    /// or of query marking computes new vectors. Without a query mark it is
+    /// the model name.
+    fn query_identity(&self) -> String {
+        self.model_name().to_string()
+    }
 }
 
 #[cfg(test)]
@@ -68,3 +77,7 @@ mod openai_auth_tests;
 #[cfg(test)]
 #[path = "dimensions_tests.rs"]
 mod dimensions_tests;
+
+#[cfg(test)]
+#[path = "query_identity_tests.rs"]
+mod query_identity_tests;
