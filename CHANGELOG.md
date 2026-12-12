@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.56 - 2026-12-12
+
+- An equality filter on many numeric fields no longer lists every
+  combination of equal number spellings before choosing an index. An index
+  whose lookup would read more than 256 value keys is skipped for a
+  narrower one or a scan, with the same rows, so such a filter stays fast
+  and small in memory.
+
 ## v2.9.55 - 2026-12-12
 
 - Data-integrity fix: a full-text search of a paged store reads the

@@ -25,6 +25,9 @@ mod indexes;
 mod key_portability_tests;
 mod lifecycle;
 #[cfg(test)]
+mod lookup_key_bound_tests;
+mod lookup_keys;
+#[cfg(test)]
 mod lookup_tests;
 mod paged;
 #[cfg(test)]

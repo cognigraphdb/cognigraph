@@ -20,6 +20,9 @@ use serde_json::Value;
 
 use crate::storage::StoreOp;
 
+use super::lookup_keys::{
+    MAX_LOOKUP_KEYS, covered_value_keys, equal_value_keys, lookup_key_count, names_field,
+};
 use super::{NativeBackend, NativeState};
 
 /// One `(index, value key)` pair a document contributes.
@@ -73,68 +76,9 @@ pub(super) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
 /// The name `equality_index` reports for a `_key` lookup.
 pub(super) const PRIMARY: &str = "primary";
 
-/// Every value key a single-field index can store for a value CGQL
-/// equality calls equal to `value`, or `None` when they cannot be listed:
-/// null (absent fields read null) and arrays and objects (compared element
-/// by element). A number lists each spelling of its exact value: `7` and
-/// `7.0`, and only the integer itself above 2^53.
-fn equal_value_keys(value: &Value) -> Option<Vec<String>> {
-    equal_values(value)?
-        .into_iter()
-        .map(|v| serde_json::to_string(&[v]).ok())
-        .collect()
-}
-
-/// The stored values CGQL equality calls equal to `value`, under the same
-/// rule as [`equal_value_keys`].
-fn equal_values(value: &Value) -> Option<Vec<Value>> {
-    match value {
-        Value::String(_) | Value::Bool(_) => Some(vec![value.clone()]),
-        Value::Number(number) => Some(
-            cognigraph_core::equal_numbers(number)
-                .into_iter()
-                .map(Value::Number)
-                .collect(),
-        ),
-        _ => None,
-    }
-}
-
-/// Whether a predicate path names an index field. A path segment
-/// containing `.` names a literal key, which an index field cannot.
-fn names_field(path: &[String], field: &str) -> bool {
-    !path.is_empty() && !path.iter().any(|segment| segment.contains('.')) && path.join(".") == field
-}
-
-/// Every value key of `def` a document matching `predicates` can store, or
-/// `None` when some field of `def` has no `==` predicate whose equal values
-/// can be listed.
-fn covered_value_keys(def: &IndexDef, predicates: &[FieldPredicate]) -> Option<Vec<String>> {
-    let mut combinations: Vec<Vec<Value>> = vec![Vec::new()];
-    for field in &def.fields {
-        let values = predicates
-            .iter()
-            .filter(|p| p.op == PredicateOp::Eq && names_field(&p.path, field))
-            .find_map(|p| equal_values(&p.value))?;
-        combinations = combinations
-            .into_iter()
-            .flat_map(|prefix| {
-                values.iter().map(move |value| {
-                    let mut combination = prefix.clone();
-                    combination.push(value.clone());
-                    combination
-                })
-            })
-            .collect();
-    }
-    combinations
-        .iter()
-        .map(|values| serde_json::to_string(values).ok())
-        .collect()
-}
-
-/// The non-unique indexes of `collection` that can answer `predicates`,
-/// most fields first (the narrowest candidate set).
+/// The non-unique indexes of `collection` that can answer `predicates` in at
+/// most [`MAX_LOOKUP_KEYS`] keys, most fields first (the narrowest candidate
+/// set).
 pub(super) fn covering_secondary<'a>(
     state: &'a NativeState,
     collection: &str,
@@ -148,7 +92,8 @@ pub(super) fn covering_secondary<'a>(
                 .filter(|def| {
                     !def.unique
                         && !reads_marker(def)
-                        && covered_value_keys(def, predicates).is_some()
+                        && lookup_key_count(def, predicates)
+                            .is_some_and(|count| count <= MAX_LOOKUP_KEYS)
                 })
                 .collect()
         })

@@ -402,7 +402,12 @@ use the index, and from then on every write path that keeps unique entries
 keeps them too, edge creation and edge upserts included. Dropping the index
 or the collection forgets them; a reopened store builds them again on first
 use. Among the indexes that can answer, a non-unique one with more fields
-is preferred; `_key` and a single-field unique constraint come first.
+is preferred; `_key` and a single-field unique constraint come first. The
+combinations multiply with every numeric field (eight zero-valued fields
+have 6,561), so they are counted before any is listed, and an index whose
+lookup would read more than 256 value keys (`MAX_LOOKUP_KEYS` in
+`lookup_keys.rs`) does not answer and is not built for that filter: a
+narrower index answers, or the listing scans.
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.
