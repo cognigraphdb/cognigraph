@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.67 - 2026-12-12
+
+- `MIN` and `MAX`, as functions and as `COLLECT` aggregates, return one of
+  their input numbers as given, compared by exact value: an integer above
+  2^53 is no longer rounded, and an integer result stays an integer.
+
 ## v2.9.66 - 2026-12-12
 
 - The documents `DOCUMENT()` fetches count against the query memory budget

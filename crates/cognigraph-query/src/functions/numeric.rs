@@ -1,4 +1,5 @@
-use serde_json::Value;
+use cognigraph_core::number_cmp;
+use serde_json::{Number, Value};
 
 pub(super) fn fn_cosine_similarity(args: &[Value]) -> Value {
     let (Some(a), Some(b)) = (
@@ -50,12 +51,17 @@ pub(super) fn fn_round(args: &[Value]) -> Value {
 /// `SUM`, `AVG`, `MIN` or `MAX` fed one value at a time. Values that are
 /// not numbers are skipped. The array functions are built on it, so a
 /// grouped aggregate and the function over the group's list cannot differ.
-#[derive(Debug, Clone, Copy)]
+///
+/// `MIN` and `MAX` keep the winning number as it was given and compare by
+/// exact value, the order `SORT` uses, so the answer is one of the inputs:
+/// an integer beyond 2^53 is not rounded, and an integer stays an integer.
+/// Of equal values the first is kept.
+#[derive(Debug, Clone)]
 pub(crate) enum Running {
     Sum { total: f64 },
     Avg { total: f64, count: usize },
-    Min(Option<f64>),
-    Max(Option<f64>),
+    Min(Option<Number>),
+    Max(Option<Number>),
 }
 
 impl Running {
@@ -77,7 +83,7 @@ impl Running {
     }
 
     pub(crate) fn push(&mut self, value: &Value) {
-        let Some(n) = value.as_f64() else {
+        let (Value::Number(number), Some(n)) = (value, value.as_f64()) else {
             return;
         };
         match self {
@@ -86,8 +92,16 @@ impl Running {
                 *total += n;
                 *count += 1;
             }
-            Running::Min(least) => *least = Some(least.map_or(n, |a| a.min(n))),
-            Running::Max(most) => *most = Some(most.map_or(n, |a| a.max(n))),
+            Running::Min(least) => {
+                if least.as_ref().is_none_or(|a| number_cmp(number, a).is_lt()) {
+                    *least = Some(number.clone());
+                }
+            }
+            Running::Max(most) => {
+                if most.as_ref().is_none_or(|a| number_cmp(number, a).is_gt()) {
+                    *most = Some(number.clone());
+                }
+            }
         }
     }
 
@@ -98,7 +112,7 @@ impl Running {
             // A tiny negative total divided by the count can round to -0.0;
             // adding 0.0 turns that into 0.0 and changes no other value.
             Running::Avg { total, count } => json_number(total / count as f64 + 0.0),
-            Running::Min(found) | Running::Max(found) => found.map_or(Value::Null, json_number),
+            Running::Min(found) | Running::Max(found) => found.map_or(Value::Null, Value::Number),
         }
     }
 }
