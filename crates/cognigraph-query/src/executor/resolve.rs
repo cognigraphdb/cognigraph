@@ -142,15 +142,17 @@ async fn run_with_documents(
                 .with_provisional(&missed);
             let head = run::run_plan_head(plan, &mut materialized, &cx, false)?;
             drop(cx);
-            if !fetch_unresolved(backend, &mut docs, &mut hops, &materialized, shared).await? {
+            let Some(wanted) = unresolved(&docs, &hops) else {
                 settled = Some(head);
                 break;
-            }
+            };
             shared.discard_speculative_stages(checkpoint);
             // The rows of a discarded round are dropped; so is their memory
-            // charge. Row budgets keep every pass, like source rows.
+            // charge. Row budgets keep every pass, like source rows. What is
+            // fetched next is charged after this, and stays charged.
             drop(head);
             shared.memory.release_to(memory);
+            fetch_unresolved(backend, &mut docs, &mut hops, wanted, &materialized, shared).await?;
         }
         let Some(settled) = settled else {
             return Err(non_convergence());
@@ -180,12 +182,13 @@ async fn run_with_documents(
             .with_provisional(&missed);
         let out = run::run_plan_deferred_tail(plan, head.clone(), &mut sites, &cx, false)?;
         drop(cx);
-        if !fetch_unresolved(backend, &mut docs, &mut hops, &sites, shared).await? {
+        let Some(wanted) = unresolved(&docs, &hops) else {
             return Ok(out);
-        }
+        };
         shared.discard_speculative_stages(checkpoint);
         drop(out);
         shared.memory.release_to(memory);
+        fetch_unresolved(backend, &mut docs, &mut hops, wanted, &sites, shared).await?;
     }
     Err(non_convergence())
 }
@@ -198,15 +201,15 @@ fn non_convergence() -> ExecutionError {
     )
 }
 
-/// Fetch everything the last run recorded as missing. Returns whether there
-/// was anything to fetch — false means the run is complete as it stands.
-async fn fetch_unresolved(
-    backend: &dyn GraphBackend,
-    docs: &mut PendingDocuments,
-    hops: &mut PendingTraversals,
-    sites: &run::Materialized,
-    cx: &RunCx<'_>,
-) -> Result<bool, ExecutionError> {
+/// The reads the last run recorded as missing and not fetched yet.
+struct Unresolved {
+    docs: Vec<String>,
+    hops: Vec<(usize, String)>,
+}
+
+/// What the last run could not resolve, or `None` when the run is complete
+/// as it stands.
+fn unresolved(docs: &PendingDocuments, hops: &PendingTraversals) -> Option<Unresolved> {
     let wanted_docs: Vec<String> = docs
         .missing
         .lock()
@@ -226,8 +229,32 @@ async fn fetch_unresolved(
         .filter(|key| !hops.resolved.contains_key(key))
         .collect();
     if unresolved_docs.is_empty() && unresolved_hops.is_empty() {
-        return Ok(false);
+        return None;
     }
+    Some(Unresolved {
+        docs: unresolved_docs,
+        hops: unresolved_hops,
+    })
+}
+
+/// Fetch what the last run could not resolve.
+///
+/// A fetched document is kept for every later round, so it is retained on
+/// the memory meter when it arrives, before it is kept: once per distinct
+/// id, since a repeated id is never fetched again. The caller releases the
+/// discarded round's rows first, so this charge outlives them.
+async fn fetch_unresolved(
+    backend: &dyn GraphBackend,
+    docs: &mut PendingDocuments,
+    hops: &mut PendingTraversals,
+    wanted: Unresolved,
+    sites: &run::Materialized,
+    cx: &RunCx<'_>,
+) -> Result<(), ExecutionError> {
+    let Unresolved {
+        docs: unresolved_docs,
+        hops: unresolved_hops,
+    } = wanted;
 
     // Ids without a collection/key separator answer null without a lookup;
     // recording them keeps the next round from asking again.
@@ -263,6 +290,7 @@ async fn fetch_unresolved(
         |(id, fetched, ms)| {
             cx.deadline.check()?;
             cx.record_document_fetch(ms);
+            cx.memory.retain_value(&fetched)?;
             resolved.insert(id, fetched);
             Ok(())
         },
@@ -315,7 +343,7 @@ async fn fetch_unresolved(
         },
     )
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 /// Shape one backend traversal path into the variables a `FOR` binds.

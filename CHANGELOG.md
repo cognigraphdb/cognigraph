@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.66 - 2026-12-12
+
+- The documents `DOCUMENT()` fetches count against the query memory budget
+  for as long as the query keeps them, each distinct document once.
+
 ## v2.9.65 - 2026-12-12
 
 - A mutation's `RETURN` values count against the query memory budget like a

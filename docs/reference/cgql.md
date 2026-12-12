@@ -529,7 +529,9 @@ Two behaviours follow from how it executes, and are worth knowing:
   round go to the backend concurrently, at most eight in flight; each is
   charged to the source-row budget before it is sent, and once the
   wall-clock budget has passed no further lookup starts. Reads are
-  side-effect free, so the repeat is safe.
+  side-effect free, so the repeat is safe. A fetched document is kept for
+  the rest of the query and counts against the memory budget once, when it
+  arrives.
 - **Nesting resolves level by level.** `DOCUMENT(DOCUMENT(x)._id)` resolves,
   because a later round sees the ids the earlier one produced. A query may
   take one round per `DOCUMENT()` call and correlated traversal it contains,
@@ -699,13 +701,14 @@ A small object costs about 700 bytes however few fields it has, because its
 field map is allocated a node at a time.
 
 - Kept until the query ends: what each scan, vector search and traversal
-  fetched, each `LET` value, each row a join produces (its variables: the
-  outer row's values and the document the inner `FOR` binds are shared
-  with it, not copied, so a large document on either side is counted once,
-  where it was fetched, however many rows it joins), what `COLLECT`
-  keeps per group (its keys, one running value per aggregate, and the values
-  `INTO` captures), and each result, a mutation's `RETURN` values included.
-  A `LET` whose subquery does not read the row,
+  fetched, each document `DOCUMENT()` fetched (each distinct id once, however
+  many rows or passes ask for it), each `LET` value, each row a join
+  produces (its variables: the outer row's values and the document the
+  inner `FOR` binds are shared with it, not copied, so a large document on
+  either side is counted once, where it was fetched, however many rows it
+  joins), what `COLLECT` keeps per group (its keys, one running value per
+  aggregate, and the values `INTO` captures), and each result, a mutation's
+  `RETURN` values included. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the candidates an
