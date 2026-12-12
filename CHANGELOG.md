@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.60 - 2026-12-12
+
+- `RETURN DISTINCT` after an INSERT, UPDATE, REPLACE, UPSERT or REMOVE
+  returns each distinct value once, as it does for a read; every row is
+  still written.
+
 ## v2.9.59 - 2026-12-12
 
 - Arithmetic and other typed expressions on a `DOCUMENT()` field no longer

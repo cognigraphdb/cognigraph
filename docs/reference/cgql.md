@@ -69,7 +69,8 @@ bindings, the aggregates, the `INTO` variable and the count variable) are in
 scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object of all in-scope variables per row (keys sorted). `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
-first-occurrence order, using numeric-aware equality.
+first-occurrence order, using numeric-aware equality. After a mutation it
+shapes only the returned results: every row is still written.
 
 `FILTER` after `SORT` or `LIMIT` is invalid. Repeated `SORT` or repeated
 `LIMIT` is invalid.
@@ -958,6 +959,8 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 - `OLD` and `NEW` are read only when the statement's `RETURN` uses them; a
   mutation without `RETURN` issues only its writes (and an `UPSERT` its
   search).
+- `RETURN DISTINCT` returns each distinct projected value once, in the order
+  it first occurred, as for a read; the statement still writes every row.
 - Keys accept a plain `_key` or a full `collection/key` id of the mutation's
   own collection. An id is split once from the left, as `PARSE_IDENTIFIER`
   does. An id that names another collection is an error (HTTP 400), so

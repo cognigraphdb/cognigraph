@@ -6,6 +6,7 @@ use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp};
 
 use super::eval::{eval_expr, values_equal};
 use super::materialize::materialize_backend;
+use super::pipeline::distinct_values;
 use super::run::{RunCx, mentions_var, run_body};
 use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
 
@@ -212,15 +213,23 @@ pub(super) async fn execute_mutation(
         }
         Ok(out)
     };
-    if !many {
-        return rows.await;
+    let out = if many {
+        let (out, durable) = cognigraph_core::durability::with_deferred_durability(rows).await;
+        // A failed row is the statement's error; making the rows before it
+        // durable is still attempted, and its own failure reported otherwise.
+        let out = out?;
+        durable.map_err(backend_err)?;
+        out
+    } else {
+        rows.await?
+    };
+    if !plan.distinct {
+        return Ok(out);
     }
-    let (out, durable) = cognigraph_core::durability::with_deferred_durability(rows).await;
-    // A failed row is the statement's error; making the rows before it
-    // durable is still attempted, and its own failure reported otherwise.
-    let out = out?;
-    durable.map_err(backend_err)?;
-    Ok(out)
+    // Every row is written by now; DISTINCT shapes only what is returned,
+    // exactly as for a read. No deadline: the writes have happened, and
+    // the result must report them.
+    distinct_values(out, || Ok(()))
 }
 
 /// The stored document, or null when there is none.
