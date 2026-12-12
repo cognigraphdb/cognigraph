@@ -205,7 +205,11 @@ bun scripts/check-public-distribution.ts
 Use `develop` for integration and dependency PRs; `main` is the production release
 branch. Follow `docs/private/operations/ci.md`. Promote to main only when the user authorizes
 that release. Keep only main/develop as permanent branches; remove included topic
-branches after verifying their work is preserved.
+branches, locally and on the remote, after verifying their work is preserved.
+The local checkout keeps `develop` alone: no local `main` (promotions go
+through pull requests and the hook fetches `main` when it needs it), no backup
+tags and no second remote; a topic branch lives only while it holds unmerged
+work.
 
 Every integration into develop follows the dependency and incoming-work gate
 (`docs/private/operations/develop-gate.md`). Review and
@@ -227,6 +231,16 @@ with Bun from `scripts/` (its own package, checked by `task scripts`); do not
 add Python (`bun scripts/check-no-python.ts`, part of `task ci`, refuses a
 Python file, interpreter line or call). Do not bypass a
 failing hook with `--no-verify` or disable it to publish an unchecked candidate.
+Every `COGNIGRAPH_*` name the programs, the Taskfile, the Dockerfile, the
+compose file or the deployment files use is registered in
+`crates/cognigraph-server/src/config_names.rs`; a server test refuses an
+unregistered one, and `task scripts` does not run it, so run
+`cargo test -p cognigraph-server config::names` after adding a name.
+
+Docker Hub is the only distribution channel. A GitHub release is an annotated
+tag and release notes that point at the image; do not add a workflow that
+builds release binaries, attach assets to a release, or document a binary
+download.
 
 1. Fetch the relevant remote and inspect incoming commits and all open PRs,
    including their target branches, review state and checks. Review and process
@@ -253,6 +267,10 @@ failing hook with `--no-verify` or disable it to publish an unchecked candidate.
    Compare with the latest published product version, not only the last local tag.
    Branch and release-tag refs publishing the same candidate share one version;
    a retry of that unchanged candidate does not require another increment.
+   A push of only a release tag names a commit already on `develop` or
+   `main`: it needs no bump, and its checks skip dependency freshness (the
+   commit passed that gate when it was integrated) while advisories still run.
+   A tag pushed together with its branch is a branch push.
 3. Inspect the current [CI workflows](.github/workflows/) and run every applicable
    check locally against the final integrated, versioned candidate. This gate
    applies to PR branches and even to docs-only pushes. The Taskfile is
@@ -339,6 +357,22 @@ The [cognigraph-ui-qa](.agents/skills/cognigraph-ui-qa/SKILL.md) skill lives in
 [Claude entry point](.claude/skills/cognigraph-ui-qa/SKILL.md) links the same
 procedure. Use it for UI implementation or an explicit UI/UX audit, with only
 the flow checks relevant to the request. Maintain one canonical procedure.
+
+Two review skills are generic and live in `.agents/skills/` so that any
+agent can run them and they can be copied to another repository unchanged;
+each has a Claude entry point beside the others:
+
+- [fresh-code-review](.agents/skills/fresh-code-review/SKILL.md) reviews the
+  whole repository from scratch, for a new model or a second independent
+  reviewer.
+- [changes-review](.agents/skills/changes-review/SKILL.md) reviews what
+  changed since the reviewer's last recorded review or a named commit. It
+  finds defects in a range of commits; `/review-changes` above explains what
+  incoming merged work means for current work.
+
+Here their records go to the private records repository: issues through
+`bun scripts/issue.ts new`, reports and the review ledger under
+`docs/private/reviews/`.
 
 When the user requests a matching workflow, read its linked `SKILL.md` and follow
 the applicable procedure, including its release gates. Agents without slash-command
