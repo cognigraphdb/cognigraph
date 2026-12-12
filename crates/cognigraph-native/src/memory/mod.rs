@@ -4,6 +4,8 @@ mod bulk;
 pub use bulk::BulkInsertRefusal;
 pub use stored_rows::UniqueConflict;
 #[cfg(test)]
+mod batch_merge_tests;
+#[cfg(test)]
 mod collection_tests;
 #[cfg(test)]
 mod commit_tests;

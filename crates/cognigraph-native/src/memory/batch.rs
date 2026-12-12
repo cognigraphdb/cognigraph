@@ -125,6 +125,9 @@ impl NativeBackend {
                     key,
                     merge,
                 } => {
+                    // Only an object merges; anything else refuses the batch
+                    // before an operation is planned, as a direct update does.
+                    super::documents::check_patch(merge)?;
                     let collection_type = collection_type(&state, collection);
                     if !key_exists(&state, &planned, &latest, collection, key) {
                         return Err(CogniGraphError::DocumentNotFound {

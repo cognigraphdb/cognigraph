@@ -695,7 +695,7 @@ trust boundary.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). At most 10,000 operations; a larger batch answers 400 and writes nothing |
+| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). An `update` merges a JSON object; any other `merge` value answers 400 and the whole batch writes nothing. At most 10,000 operations; a larger batch answers 400 and writes nothing |
 
 ### Cache
 **Edition:** Community and Enterprise

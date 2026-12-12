@@ -96,7 +96,8 @@ Notes:
   on every write path (create, update, replace, edge upsert, atomic batch,
   bulk insert and snapshot import): update and replace check the document
   they would store, so a rewrite cannot take an edge's endpoints away, an
-  update's merge must itself be an object, and edge upsert data must be an
+  update's merge must itself be an object (in an atomic batch too, where
+  any other value refuses the whole batch), and edge upsert data must be an
   object. A refused write changes nothing.
 - A read returns a document without its `embedding` in every mode (point
   reads, listings, update and replace results, batch results, search hits,
