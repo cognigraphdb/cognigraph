@@ -66,7 +66,7 @@ reference earlier bindings.
 by the evaluated key tuple (numeric-aware equality), preserving
 first-occurrence order. After `COLLECT`, only its own names (the group
 bindings, the aggregates, the `INTO` variable and the count variable) are in
-scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object of all in-scope variables per row (keys sorted). `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
+scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
 first-occurrence order, using numeric-aware equality. After a mutation it

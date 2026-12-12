@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.61 - 2026-12-12
+
+- A bare `COLLECT … INTO` no longer captures names the query never wrote:
+  the result of an inline subquery and the edge and path of a traversal
+  that did not name them are left out of each captured row.
+
 ## v2.9.60 - 2026-12-12
 
 - `RETURN DISTINCT` after an INSERT, UPDATE, REPLACE, UPSERT or REMOVE
