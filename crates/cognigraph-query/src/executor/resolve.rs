@@ -3,6 +3,8 @@
 //! from unresolved rounds are discarded.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cognigraph_core::GraphBackend;
 use serde_json::Value;
@@ -29,6 +31,8 @@ pub(super) async fn execute_read(
 struct PendingDocuments {
     resolved: HashMap<String, Value>,
     missing: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Set by a miss: the round's values may stand on this read's null.
+    missed: Arc<AtomicBool>,
 }
 
 impl eval::DocumentSource for PendingDocuments {
@@ -36,6 +40,7 @@ impl eval::DocumentSource for PendingDocuments {
         self.resolved.get(id).cloned()
     }
     fn miss(&self, id: &str) {
+        self.missed.store(true, Ordering::Relaxed);
         if let Ok(mut missing) = self.missing.lock() {
             missing.insert(id.to_string());
         }
@@ -52,6 +57,8 @@ impl eval::DocumentSource for PendingDocuments {
 struct PendingTraversals {
     resolved: HashMap<(usize, String), Vec<run::TraversalHit>>,
     missing: std::sync::Mutex<std::collections::BTreeSet<(usize, String)>>,
+    /// Set by a miss: the round's rows may lack this traversal's hits.
+    missed: Arc<AtomicBool>,
 }
 
 impl run::TraversalSource for PendingTraversals {
@@ -64,6 +71,7 @@ impl run::TraversalSource for PendingTraversals {
         self.resolved.get(&(site, start.to_string())).cloned()
     }
     fn miss(&self, site: usize, start: &str) {
+        self.missed.store(true, Ordering::Relaxed);
         if let Ok(mut missing) = self.missing.lock() {
             missing.insert((site, start.to_string()));
         }
@@ -99,8 +107,18 @@ async fn run_with_documents(
     shared: &RunCx<'_>,
     mut materialized: run::Materialized,
 ) -> Result<Vec<Value>, ExecutionError> {
-    let mut docs = PendingDocuments::default();
-    let mut hops = PendingTraversals::default();
+    // Whether the current round met a read it could not resolve. Such a
+    // round is always run again, so a type error in it may stand on a
+    // placeholder and does not end the query (see `eval::eval_expr`).
+    let missed = Arc::new(AtomicBool::new(false));
+    let mut docs = PendingDocuments {
+        missed: missed.clone(),
+        ..PendingDocuments::default()
+    };
+    let mut hops = PendingTraversals {
+        missed: missed.clone(),
+        ..PendingTraversals::default()
+    };
 
     // The plan splits at the deferral boundary: the head (main body, COLLECT,
     // SORT, LIMIT) decides which rows survive; the tail (deferred LETs and the
@@ -116,7 +134,12 @@ async fn run_with_documents(
             shared.deadline.check()?;
             let checkpoint = shared.stage_checkpoint();
             let memory = shared.memory.mark();
-            let cx = shared.clone().with_documents(&docs).with_traversals(&hops);
+            missed.store(false, Ordering::Relaxed);
+            let cx = shared
+                .clone()
+                .with_documents(&docs)
+                .with_traversals(&hops)
+                .with_provisional(&missed);
             let head = run::run_plan_head(plan, &mut materialized, &cx, false)?;
             drop(cx);
             if !fetch_unresolved(backend, &mut docs, &mut hops, &materialized, shared).await? {
@@ -149,7 +172,12 @@ async fn run_with_documents(
         shared.deadline.check()?;
         let checkpoint = shared.stage_checkpoint();
         let memory = shared.memory.mark();
-        let cx = shared.clone().with_documents(&docs).with_traversals(&hops);
+        missed.store(false, Ordering::Relaxed);
+        let cx = shared
+            .clone()
+            .with_documents(&docs)
+            .with_traversals(&hops)
+            .with_provisional(&missed);
         let out = run::run_plan_deferred_tail(plan, head.clone(), &mut sites, &cx, false)?;
         drop(cx);
         if !fetch_unresolved(backend, &mut docs, &mut hops, &sites, shared).await? {

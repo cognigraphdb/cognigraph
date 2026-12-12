@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use cognigraph_core::{Membership, number_cmp};
@@ -37,6 +38,9 @@ pub(super) struct EvalCtx<'a> {
     pub memory: Option<&'a MemoryMeter>,
     /// `IN` lists prepared for the query, when the caller keeps them.
     pub lists: Option<&'a ListCache>,
+    /// Set once this round of a backend read has met a read it could not
+    /// resolve yet; see [`eval_expr`].
+    pub provisional: Option<&'a AtomicBool>,
 }
 
 impl<'a> EvalCtx<'a> {
@@ -46,6 +50,7 @@ impl<'a> EvalCtx<'a> {
             documents: None,
             memory: None,
             lists: None,
+            provisional: None,
         }
     }
 }
@@ -202,6 +207,12 @@ fn eval_document(args: &[Value], ctx: &EvalCtx<'_>) -> Value {
 
 /// Evaluate one top-level expression. Under a memory budget this starts a
 /// fresh count of what the expression reads; see `memory.rs`.
+///
+/// A read that is not fetched yet answers null for its round, and the round
+/// is run again once the read is fetched. A type error in such a round may
+/// stand on that null, so the expression answers null instead and the round
+/// goes on, recording every read it needs. Only a round with nothing left
+/// to fetch is kept, and there the same error is final.
 pub(super) fn eval_expr(
     expr: &Expr,
     env: &Env,
@@ -210,7 +221,20 @@ pub(super) fn eval_expr(
     if let Some(memory) = ctx.memory {
         memory.begin();
     }
-    eval_node(expr, env, ctx)
+    match eval_node(expr, env, ctx) {
+        Err(ExecutionError::ExpectedNumber | ExecutionError::ExpectedBool)
+            if is_provisional(ctx.provisional) =>
+        {
+            Ok(Value::Null)
+        }
+        result => result,
+    }
+}
+
+/// Whether the round has met a read it could not resolve yet, so its values
+/// may be placeholders.
+pub(super) fn is_provisional(flag: Option<&AtomicBool>) -> bool {
+    flag.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
 }
 
 fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, ExecutionError> {
