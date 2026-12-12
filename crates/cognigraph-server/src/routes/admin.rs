@@ -132,7 +132,9 @@ struct RecoverJobsRequest {
 /// Finish this tenant's stranded jobs: records left `Running` or
 /// `CancelRequested` with no worker, typically because the failure
 /// transition could not be written. Works in single-tenant mode too. A
-/// tenant fenced by a failed recovery is recovered again first.
+/// tenant fenced by a failed recovery is recovered again first; a dry run
+/// of such a tenant is refused, because only that retry could show what
+/// recovery would do and the retry writes records and resumes work.
 #[cfg(feature = "enterprise")]
 async fn recover_jobs(
     State(state): State<AppState>,
@@ -140,7 +142,17 @@ async fn recover_jobs(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let tenant = current_tenant();
     let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
-    crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
+    // A dry run never retries the recovery: the retry writes records and
+    // resumes work.
+    if !request.dry_run {
+        crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
+    } else if let Some(error) = state.tenant_recovery.failure(&tenant) {
+        return Err(AppError(
+            cognigraph_core::CogniGraphError::DocumentConflict(format!(
+                "tenant `{tenant}` is fenced by a failed recovery ({error}); a dry_run cannot preview it, because only retrying the recovery shows what it would do. POST /api/admin/jobs/recover without dry_run to retry it"
+            )),
+        ));
+    }
     let result = state
         .jobs
         .recover_stranded(&state, &tenant, &incarnation, request.dry_run)

@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.47 - 2026-12-12
+
+- Data-integrity fix: a job-recovery dry run (`POST /api/admin/jobs/recover`
+  with `dry_run`) of a tenant fenced by a failed recovery is refused with 409
+  and changes nothing; it used to retry the recovery, which could lift the
+  fence and run queued work. Only the apply call retries it.
+
 ## v2.9.46 - 2026-12-12
 
 - Data-integrity fix: an integer beyond the exact range of a double that a

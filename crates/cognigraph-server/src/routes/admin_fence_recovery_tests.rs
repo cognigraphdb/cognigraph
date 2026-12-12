@@ -15,12 +15,16 @@ use crate::jobs::JOBS_COLLECTION;
 use crate::promotions::{DECISIONS_COLLECTION, scoped_key};
 
 async fn post(state: &AppState, path: &str) -> (StatusCode, serde_json::Value) {
+    post_body(state, path, "{}").await
+}
+
+async fn post_body(state: &AppState, path: &str, body: &str) -> (StatusCode, serde_json::Value) {
     let response = router()
         .with_state(state.clone())
         .oneshot(
             Request::post(path)
                 .header("content-type", "application/json")
-                .body(Body::from("{}"))
+                .body(Body::from(body.to_string()))
                 .unwrap(),
         )
         .await
@@ -132,5 +136,29 @@ async fn promotion_recovery_retries_the_fenced_tenant() {
     assert!(state.tenant_recovery.failed().is_empty());
     state.jobs.health().unwrap();
     state.promotions.health().unwrap();
+    state.jobs.shutdown().await;
+}
+
+/// A dry run never retries the recovery of a fenced tenant, before or after
+/// the repair: it is refused and the fences stay until the apply call.
+#[tokio::test]
+async fn a_dry_run_of_a_fenced_tenant_is_refused() {
+    let (state, store, decision) = fenced().await;
+    for repaired in [false, true] {
+        if repaired {
+            repair(&store, &decision).await;
+        }
+        let (status, body) = post_body(&state, "/jobs/recover", r#"{"dry_run": true}"#).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(state.tenant_recovery.failed(), ["default"]);
+        assert!(state.jobs.health().is_err());
+        assert!(state.promotions.health().is_err());
+    }
+    let (status, body) = post(&state, "/jobs/recover").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post_body(&state, "/jobs/recover", r#"{"dry_run": true}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["dry_run"], true, "{body}");
+    state.jobs.health().unwrap();
     state.jobs.shutdown().await;
 }

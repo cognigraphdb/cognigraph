@@ -53,6 +53,12 @@ impl RecoveryLedger {
         self.deferred.lock().recover().keys().cloned().collect()
     }
 
+    /// The error that fenced `tenant`, while its recovery has not succeeded.
+    #[cfg(feature = "enterprise")]
+    pub fn failure(&self, tenant: &str) -> Option<String> {
+        self.failed.lock().recover().get(tenant).cloned()
+    }
+
     /// Tenants whose recovery failed, fenced until it succeeds, sorted.
     pub fn failed(&self) -> Vec<String> {
         let mut tenants: Vec<String> = self.failed.lock().recover().keys().cloned().collect();
@@ -275,3 +281,7 @@ mod poison_tests;
 #[cfg(test)]
 #[path = "recovery_isolation_tests.rs"]
 mod isolation_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "recovery_preview_tests.rs"]
+mod preview_tests;

@@ -267,7 +267,10 @@ its other requests are served, and so are the other tenants. A deferred
 tenant whose recovery fails on its first request is fenced the same way and
 that request is served. `POST /api/admin/jobs/recover` or
 `POST /api/admin/promotions/recover` runs the tenant's whole recovery again
-and lifts the fences when it succeeds; so does a restart. A worker error or panic clears stale
+and lifts the fences when it succeeds; so does a restart. A dry run
+(`{"dry_run": true}`) of a fenced tenant is refused with 409 and changes
+nothing: only the retry could show what recovery would do, and the retry
+writes records and resumes queued work. A worker error or panic clears stale
 running/scheduler state and attempts a durable failed transition; its slot is
 released only when that terminal write succeeds.
 
@@ -295,7 +298,9 @@ them. A remembered failure is written as `Failed` (retryable as usual), a
 pending cancellation is finished as `Canceled`, and any other `Running` record
 is requeued and scheduled, as a restart would. Each recovered job reports its
 `id`, `from` and `to`. If the store still refuses the write, the request
-fails and the remaining jobs stay as they were. A restart requeues stranded
+fails and the remaining jobs stay as they were. A dry run never writes,
+schedules or lifts a fence; for a tenant fenced by a failed recovery it
+answers 409 instead of a list. A restart requeues stranded
 `Running` records as before; the remembered failure is held in memory only.
 
 ### Catalog reconciliation and archival
