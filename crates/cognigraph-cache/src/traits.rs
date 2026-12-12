@@ -30,7 +30,10 @@ pub trait QueryCache: Send + Sync {
     /// - no match at all → `None`, run pure fresh search
     ///
     /// When `query_embedding` is `None`, only exact normalized-query matching
-    /// is used (similarity = 1.0).
+    /// is used (similarity = 1.0). When it is given, the entry under the same
+    /// key is no exception: it is weighed by the similarity of the vector it
+    /// was stored with, so two texts that normalize alike but embed apart do
+    /// not share an answer, and an entry stored without a vector is not used.
     async fn get_results(
         &self,
         key: &CacheKey,
