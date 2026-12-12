@@ -1,6 +1,7 @@
 //! A store double for tests: the Native backend, except that reads of the
 //! collections it is told to fail return a connection error, text searches
-//! fail when told to, writes to the collections it is told to fail return a
+//! fail when told to, vector searches of the collections it is told to fail
+//! return a connection error, writes to the collections it is told to fail return a
 //! connection error, and a document can be slipped in just before the next
 //! batch, the way a concurrent request would land it.
 
@@ -27,6 +28,8 @@ pub(crate) struct FaultyBackend {
     failing_writes: Mutex<HashSet<String>>,
     /// Every text search fails.
     failing_searches: AtomicBool,
+    /// Collections whose vector searches fail.
+    failing_vector_searches: Mutex<HashSet<String>>,
     /// A document inserted into the store just before the next batch runs.
     before_next_batch: Mutex<Option<(String, Value)>>,
 }
@@ -68,6 +71,21 @@ impl FaultyBackend {
     #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
     pub(crate) fn insert_before_next_batch(&self, collection: &str, doc: Value) {
         *self.before_next_batch.lock().unwrap() = Some((collection.into(), doc));
+    }
+
+    /// Vector searches of `collection` fail until restored.
+    pub(crate) fn fail_vector_searches(&self, collection: &str) {
+        self.failing_vector_searches
+            .lock()
+            .unwrap()
+            .insert(collection.into());
+    }
+
+    pub(crate) fn restore_vector_searches(&self, collection: &str) {
+        self.failing_vector_searches
+            .lock()
+            .unwrap()
+            .remove(collection);
     }
 
     // Only the Enterprise job-retry recovery tests lift an outage they set.
@@ -179,6 +197,7 @@ impl GraphBackend for FaultyBackend {
         vector: &[f64],
         opts: &VectorSearchOpts,
     ) -> Result<Vec<SearchHit>> {
+        self.check(&self.failing_vector_searches, c)?;
         self.inner.vector_search(c, vector, opts).await
     }
     async fn text_search(
