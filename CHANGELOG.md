@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.46 - 2026-12-12
+
+- Data-integrity fix: an integer beyond the exact range of a double that a
+  Lua script assigns to a field which held a whole-valued float is written,
+  returned and bound as the same integer; it used to be rounded to a float.
+
 ## v2.9.45 - 2026-12-12
 
 - Data-integrity fix: a unique constraint declared over the `embedding`
