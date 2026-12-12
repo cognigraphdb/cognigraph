@@ -36,6 +36,8 @@ mod secondary_lookup_tests;
 mod shape_tests;
 #[cfg(test)]
 mod sidecar_validity_tests;
+#[cfg(test)]
+mod snapshot_container_tests;
 mod stored_rows;
 mod text_index_save;
 #[cfg(test)]

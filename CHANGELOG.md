@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.50 - 2026-12-12
+
+- Data-integrity fix: a snapshot import refuses, with nothing written, a
+  collection entry that is not an object or that gives `type` other than
+  "document" or "edge", `indexes` that is not an array or `documents` that is
+  not a key-to-document map; such an entry used to import as an empty
+  collection. `cognigraph import` checks this before it sends the first part.
+
 ## v2.9.49 - 2026-12-12
 
 - Data-integrity fix: an atomic batch (`POST /api/batch`, Lua and every

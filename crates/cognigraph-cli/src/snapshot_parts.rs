@@ -56,6 +56,7 @@ pub fn send_in_parts(
     let budget = budget.min(limit);
     let mut survey = Survey::default();
     walk(path, &mut survey)?;
+    survey.check_settings()?;
     let last = survey.last_body(limit)?;
     survey.check_documents(limit)?;
 
@@ -137,6 +138,20 @@ impl Survey {
             ));
         }
         Ok(Some(body))
+    }
+
+    /// Every entry's settings have the shape the server accepts, so a
+    /// malformed entry is refused before any part is sent. The documents
+    /// were already read as maps by the walk.
+    fn check_settings(&self) -> Result<(), String> {
+        for (name, settings) in &self.settings {
+            cognigraph_core::snapshot::check_collection_entry(
+                name,
+                &Value::Object(settings.clone()),
+            )
+            .map_err(|error| format!("{error}. Nothing was imported."))?;
+        }
+        Ok(())
     }
 
     /// Every document sent in parts fits one request on its own.
@@ -544,3 +559,7 @@ impl<'de, S: Sink> Visitor<'de> for Documents<'_, '_, S> {
 #[cfg(test)]
 #[path = "snapshot_parts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "snapshot_parts_entry_tests.rs"]
+mod entry_tests;
