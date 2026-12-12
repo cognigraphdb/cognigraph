@@ -158,6 +158,8 @@ impl NativeBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         let index = self.adjacency_index(&opts.edge_collection)?;
+        #[cfg(test)]
+        self.pause_paged_test(super::paged_tests::PausePoint::TraversalEdges);
         let source = PagedSource {
             backend: self,
             index: &index,

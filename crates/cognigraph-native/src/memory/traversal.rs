@@ -16,7 +16,7 @@ use cognigraph_core::{
 use serde_json::Value;
 
 use super::AdjacencyIndex;
-use super::helpers::{confidence, next_vertex};
+use super::helpers::{confidence, edge_matches, next_vertex};
 
 /// A shared document and the length of its JSON text.
 type Shared = (Arc<Value>, usize);
@@ -98,6 +98,12 @@ pub(super) fn walk(
             let Some((edge, edge_bytes)) = edge else {
                 continue;
             };
+            // The adjacency index can predate the edge read: an edge moved
+            // since then is read with its new endpoints, which may not
+            // touch this vertex. Such a step never existed.
+            if !edge_matches(&edge, &current, opts.direction) {
+                continue;
+            }
             if opts
                 .min_confidence
                 .is_some_and(|min_confidence| confidence(&edge) < min_confidence)
