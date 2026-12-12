@@ -404,9 +404,9 @@ stored integer `2` equals the literal `2` and `2.0`, an integer equals a
 double only when the double is exactly that integer, and integers above 2^53
 that round to the same double stay apart (`9007199254740993 !=
 9007199254740992`). `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `SORT`,
-`COLLECT`, `DISTINCT`, the match of `UPSERT`, `SORTED`, `UNIQUE`,
-`SORTED_UNIQUE`, `INTERSECTION` and `MINUS` all follow this rule, including
-inside nested arrays and objects.
+`COLLECT`, `DISTINCT`, the match of `UPSERT`, `MIN`, `MAX`, `SORTED`,
+`UNIQUE`, `SORTED_UNIQUE`, `INTERSECTION` and `MINUS` all follow this rule,
+including inside nested arrays and objects.
 
 Arithmetic on two integers gives an integer while the result is exact: `+`,
 `-` and `*` when the result lies between -2^63 and 2^64 - 1, whether each
@@ -456,7 +456,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | non-number → null; ROUND is half-away-from-zero |
-| `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements; none → null |
+| `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements, by exact value; returns that element as given (an integer stays an integer, `MAX([2, 2.5])` is 2.5, `MIN([2, 3])` is 2); of equal values the first; none → null |
 | `SUM(arr)` | 1 | sum of numeric elements; none → 0; never a negative zero (`SUM([-0.0])` is 0) |
 | `AVG(arr)` | 1 | mean of numeric elements; none → null; never a negative zero |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
