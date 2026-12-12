@@ -408,9 +408,13 @@ that round to the same double stay apart (`9007199254740993 !=
 inside nested arrays and objects.
 
 Arithmetic on two integers gives an integer while the result is exact: `+`,
-`-` and `*` when the 64-bit result does not overflow, `/` when it leaves no
-remainder (`6 / 2` is `3`, `7 / 2` is `3.5`). Otherwise the operation runs on
-doubles, where division by zero yields `null`. Unary `-` keeps an integer.
+`-` and `*` when the result lies between -2^63 and 2^64 - 1, whether each
+operand is signed or unsigned, and `/` when it also leaves no remainder
+(`6 / 2` is `3`, `7 / 2` is `3.5`). So `9223372036854775809 -
+9223372036854775808` is `1` and `9223372036854775807 + 1` is
+`9223372036854775808`. Otherwise the operation runs on doubles, where
+division by zero yields `null`. Unary `-` keeps an integer in the same
+range.
 
 A unique index keys a value by its JSON spelling, so it treats `7` and `7.0`
 as different values although `==` calls them equal; an equality filter

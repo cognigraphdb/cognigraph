@@ -112,9 +112,14 @@ fn integer_literals_and_exact_integer_arithmetic_stay_integers() {
     assert_eq!(one("RETURN 7 / 2"), json!(3.5));
     assert_eq!(one("RETURN 1.5 * 2"), json!(3.0));
     assert_eq!(one("RETURN 1.0"), json!(1.0));
+    // Past i64::MAX the result is still an integer, as u64.
     assert_eq!(
         one("RETURN 9223372036854775807 + 1"),
-        json!(9_223_372_036_854_775_808.0)
+        json!(9_223_372_036_854_775_808_u64)
+    );
+    assert_eq!(
+        one("RETURN 18446744073709551615 + 1"),
+        json!(1.8446744073709552e19)
     );
     assert_eq!(one("RETURN 1 / 0"), Value::Null);
     // Unary minus keeps an integer.
