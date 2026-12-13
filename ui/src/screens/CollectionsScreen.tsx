@@ -11,6 +11,7 @@ import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
 import { useViewOrigin } from "../hooks/useViewOrigin.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
+import { pageAfterRead } from "../lib/collection-paging.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
 import { keptSelection, selectedDocument } from "../lib/collection-selection.ts";
 import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
@@ -91,6 +92,8 @@ export function CollectionsScreen({
   const [listError, setListError] = useState("");
   const [listRevision, setListRevision] = useState(0);
   const listOwner = JSON.stringify([collection, page, pageSize, listRevision]);
+  // Bumped to read the collection count again (after a deletion).
+  const [countRevision, setCountRevision] = useState(0);
 
   if (pagedCollection !== collection) {
     setPagedCollection(collection);
@@ -138,6 +141,11 @@ export function CollectionsScreen({
       )
       .then(({ results }) => {
         if (!active) return;
+        const shown = pageAfterRead(page, results.length);
+        if (shown !== page) {
+          setPage(shown);
+          return;
+        }
         const next = results.map((item) => normalizeDocument(item, collection));
         setDocuments(next);
         setLoadedPage(listOwner);
@@ -154,6 +162,7 @@ export function CollectionsScreen({
     };
   }, [api, collection, connected, page, pageSize, serverQuery, listOwner]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new countRevision reads the count again.
   useEffect(() => {
     if (!connected) return;
     let active = true;
@@ -169,7 +178,7 @@ export function CollectionsScreen({
     return () => {
       active = false;
     };
-  }, [api, collection, connected]);
+  }, [api, collection, connected, countRevision]);
 
   const activeDocs = serverQuery
     ? (searchState.result?.documents ?? [])
@@ -315,8 +324,12 @@ export function CollectionsScreen({
         current.filter((document) => document._key !== selected._key);
       setDocuments(drop);
       searchState.updateDocuments(drop);
+      // Offsets after the deleted row shift: read the page again, so the row
+      // that moves up from the next page is shown, and the count again, which
+      // also stays right when the deletion found nothing to remove.
+      setListRevision((current) => current + 1);
+      setCountRevision((current) => current + 1);
       setCreated((current) => (current?._key === selected._key ? undefined : current));
-      setTotalCount((current) => (current === undefined ? undefined : Math.max(0, current - 1)));
       setSelectedKey(undefined);
       setInspectorOpen(false);
       setDialog(null);

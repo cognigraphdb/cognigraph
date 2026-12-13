@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.74 - 2026-12-13
+
+- After a document is deleted in the console the collection page and count
+  are read again from the server, so the row that moves up from the next
+  page is shown, an emptied last page steps back, and the count stays right
+  when the document was already gone.
+
 ## v2.9.73 - 2026-12-13
 
 - The console no longer applies a document save, creation, embedding or
