@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.87 - 2026-12-13
+
+- Maintenance: each Enterprise materialized-repair test gets a temporary
+  directory of its own, so tests that start in the same millisecond no longer
+  share one and fail at random. No change to the server.
+
 ## v2.9.86 - 2026-12-13
 
 - Fixes: the in-memory reference engine of the query crate refuses an empty
