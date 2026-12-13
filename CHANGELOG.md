@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.86 - 2026-12-13
+
+- Fixes: the in-memory reference engine of the query crate refuses an empty
+  `VECTOR_SEARCH` query vector, or one whose length no stored vector has,
+  with Native's validation error; it used to return no rows.
+
 ## v2.9.85 - 2026-12-13
 
 - Fixes: the in-memory reference engine of the query crate gives a

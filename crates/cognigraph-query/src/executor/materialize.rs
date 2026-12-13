@@ -21,7 +21,10 @@ use super::eval::{EvalCtx, eval_expr};
 use super::run::{Materialized, RunCx, SiteRows, TraversalHit};
 use super::{BindVars, Env, ExecutionError, InMemoryDataset};
 use crate::ast::LimitClause;
-use cognigraph_core::scoring::{check_query_vector_range, embedding_in_range, score_descending};
+use cognigraph_core::scoring::{
+    check_query_vector_length, check_query_vector_not_empty, check_query_vector_range,
+    embedding_in_range, score_descending,
+};
 
 // ---------------------------------------------------------------------------
 // Pushdown analysis (shared by materialization and EXPLAIN)
@@ -673,16 +676,25 @@ fn materialize_memory_plan(
                     PlanSource::VectorSearch { collection, vector } => {
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
+                        // Native's checks, in Native's order: an empty query,
+                        // then its range, then (once the collection is found)
+                        // a length no scored vector has.
+                        check_query_vector_not_empty(&query_vector)
+                            .map_err(backend_execution_error)?;
                         check_query_vector_range(&query_vector).map_err(backend_execution_error)?;
-                        let mut scored = dataset
-                            .collection(collection)?
+                        let rows = dataset.collection(collection)?;
+                        check_query_vector_length(
+                            collection,
+                            query_vector.len(),
+                            rows.iter()
+                                .filter_map(|row| scored_embedding(row).map(|e| e.len())),
+                        )
+                        .map_err(backend_execution_error)?;
+                        let mut scored = rows
                             .iter()
                             .cloned()
                             .filter_map(|row| {
-                                let embedding = row
-                                    .get("embedding")
-                                    .and_then(vector_from_value)
-                                    .filter(|embedding| embedding_in_range(embedding))?;
+                                let embedding = scored_embedding(&row)?;
                                 let score = cosine_similarity(&query_vector, &embedding)?;
                                 let mut scored_row = row;
                                 if let Value::Object(obj) = &mut scored_row {
@@ -990,6 +1002,13 @@ fn vertex_value(dataset: &InMemoryDataset, id: &str) -> Value {
 
 fn env_with(var: &str, value: Value) -> Env {
     HashMap::from([(var.to_string(), value.into())])
+}
+
+/// A row's embedding as vector search scores it: a numeric array in range.
+fn scored_embedding(row: &Value) -> Option<Vec<f64>> {
+    row.get("embedding")
+        .and_then(vector_from_value)
+        .filter(|embedding| embedding_in_range(embedding))
 }
 
 fn value_to_vector(value: &Value) -> Result<Vec<f64>, ExecutionError> {

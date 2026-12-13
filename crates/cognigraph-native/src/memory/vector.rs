@@ -240,39 +240,12 @@ fn searchable(doc: &Value) -> Option<(Vec<f64>, Option<&str>)> {
     embedding_in_range(&vector).then(|| (vector, doc.get("model_name").and_then(Value::as_str)))
 }
 
-/// Refuse an empty query vector.
-pub(super) fn check_query_not_empty(query_vector: &[f64]) -> Result<()> {
-    if query_vector.is_empty() {
-        return Err(CogniGraphError::ValidationError(
-            "the query vector is empty".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Refuse a query whose length differs from that of every stored vector,
-/// naming the stored lengths. A collection that holds no vector accepts any
-/// length (and finds nothing); an empty stored vector matches nothing and is
-/// not counted.
-pub(super) fn check_query_length(
-    collection_name: &str,
-    query_len: usize,
-    stored: impl IntoIterator<Item = usize>,
-) -> Result<()> {
-    let stored: BTreeSet<usize> = stored.into_iter().filter(|len| *len > 0).collect();
-    if stored.is_empty() || stored.contains(&query_len) {
-        return Ok(());
-    }
-    let lengths: Vec<String> = stored.iter().map(usize::to_string).collect();
-    let lengths = match lengths.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
-        _ => lengths.concat(),
-    };
-    Err(CogniGraphError::ValidationError(format!(
-        "the query vector's dimension is {query_len}; the vectors in `{collection_name}` \
-         have dimension {lengths}"
-    )))
-}
+// The query checks are shared with the CGQL reference engine, so both refuse
+// the same vectors with the same message.
+pub(super) use cognigraph_core::scoring::{
+    check_query_vector_length as check_query_length,
+    check_query_vector_not_empty as check_query_not_empty,
+};
 
 #[cfg(test)]
 #[path = "vector_rerank_tests.rs"]
