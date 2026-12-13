@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.91 - 2026-12-13
+
+- Maintenance: the TypeScript client's live-test launcher stops the server
+  and removes its temporary store when a start fails (a binary that cannot
+  run, a server that exits, or one that never becomes ready). No change to
+  the server or the client package.
+
 ## v2.9.90 - 2026-12-13
 
 - Accessibility: the query console's bind variables field is named by its
