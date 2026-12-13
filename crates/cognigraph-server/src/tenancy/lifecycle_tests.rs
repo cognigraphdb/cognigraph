@@ -21,18 +21,31 @@ use crate::state::AppState;
 use crate::tenancy::{TenantRegistry, safe_tenant_file};
 
 struct Fixture {
-    dir: PathBuf,
     state: AppState,
     registry: Arc<TenantRegistry>,
     /// When set, every rename of a tenant's database file fails.
     fail_database_moves: Arc<AtomicBool>,
     /// Every source file name the mover was asked to move, in order.
     moves: Arc<Mutex<Vec<String>>>,
+    /// Declared last: fields drop in order, so the registry and its open
+    /// stores close (and write their sidecars) before the directory goes.
+    dir: ScratchDir,
 }
 
-impl Drop for Fixture {
+/// The fixture's data directory, removed when it drops.
+struct ScratchDir(PathBuf);
+
+impl std::ops::Deref for ScratchDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -77,11 +90,11 @@ async fn fixture(label: &str) -> Fixture {
     state.auth = Some(Arc::new(auth));
     state.tenant_registry = Some(registry.clone());
     Fixture {
-        dir,
         state,
         registry,
         fail_database_moves,
         moves,
+        dir: ScratchDir(dir),
     }
 }
 
@@ -343,4 +356,26 @@ async fn deleting_a_name_without_a_record_reports_nothing_deleted() {
     let gone = fx.remove("ghost").await.unwrap();
     assert_eq!(gone["deleted"], false);
     assert_eq!(gone["quarantined"], json!([]));
+}
+
+/// The fixture's open stores close before its directory is removed, so a
+/// store saving its text index or vector sidecar as it closes cannot leave
+/// the directory behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_fixture_leaves_no_directory_behind() {
+    let mut runs = Vec::new();
+    for n in 0..12 {
+        runs.push(tokio::spawn(async move {
+            let fx = fixture(&format!("dropped-{n}")).await;
+            fx.populated("acme").await;
+            fx.populated("beta").await;
+            let dir = fx.dir.to_path_buf();
+            drop(fx);
+            dir
+        }));
+    }
+    for run in runs {
+        let dir = run.await.unwrap();
+        assert!(!dir.exists(), "{} was left behind", dir.display());
+    }
 }
