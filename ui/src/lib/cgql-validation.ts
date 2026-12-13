@@ -1,4 +1,5 @@
 import type { Diagnostic } from "@codemirror/lint";
+import { exactNumbersSupported, firstInexactNumber, parseExactJson } from "./exact-json.ts";
 
 export interface PreparedCgqlValidation {
   query: string;
@@ -67,18 +68,29 @@ export function unavailableDiagnostic(query: string, message: string): Diagnosti
   };
 }
 
+/** Bind variables keep each number's text as typed (an integer past 2^53,
+ * `1.0`), so the request sends the value CGQL will compare. A runtime that
+ * cannot keep that text refuses such a number instead of rounding it. */
 export function parseBindVariables(
   source: string,
+  exactNumbers = exactNumbersSupported(),
 ): { value: Record<string, unknown> } | { error: string } {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(source);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      return { error: "Bind variables must be a JSON object" };
-    }
-    return { value: value as Record<string, unknown> };
+    value = exactNumbers ? parseExactJson(source) : JSON.parse(source);
   } catch {
     return { error: "Bind variables must be valid JSON" };
   }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { error: "Bind variables must be a JSON object" };
+  }
+  if (!exactNumbers) {
+    const inexact = firstInexactNumber(source);
+    if (inexact !== undefined) {
+      return { error: `Bind variable ${inexact} cannot be sent exactly in this browser` };
+    }
+  }
+  return { value: value as Record<string, unknown> };
 }
 
 export function missingBindVariableDiagnostics(
