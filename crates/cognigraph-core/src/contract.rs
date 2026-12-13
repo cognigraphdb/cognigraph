@@ -31,6 +31,8 @@ pub use vector_range::vector_range_contract;
 
 mod equality_lookup;
 pub use equality_lookup::equality_lookup_contract;
+mod filtered_limit;
+pub use filtered_limit::filtered_limit_contract;
 
 mod batch_upsert;
 pub use batch_upsert::batch_upsert_contract;
@@ -860,6 +862,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;
     equality_lookup_contract(backend, prefix).await;
+    filtered_limit_contract(backend, prefix).await;
     batch_upsert_contract(backend, prefix).await;
     batch_visibility_contract(backend, prefix).await;
 }
