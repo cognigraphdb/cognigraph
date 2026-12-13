@@ -61,7 +61,8 @@ describe("requests", () => {
 
   test("document calls encode every key character ArangoDB allows", async () => {
     const key = "c_5(x)+,=;$!*'%:@.";
-    const { db, calls } = client(ok({ _key: key }));
+    // One body that every document helper accepts; the test is about the URLs.
+    const { db, calls } = client(ok({ _id: "x/k", _key: key, collection: "x", deleted: true }));
     await db.documents.get("customers", key);
     expect(calls[0]?.url).toBe(
       `http://db.test:3000/api/documents/customers/${encodeURIComponent(key)}`,
@@ -109,7 +110,7 @@ describe("requests", () => {
   });
 
   test("keys that only contain dots are ordinary segments", async () => {
-    const { db, calls } = client(ok({}), ok({}));
+    const { db, calls } = client(ok({ _id: "notes/k", _key: "k", deleted: true }));
     await db.documents.get("notes", "...");
     await db.documents.delete("notes", "a..");
     expect(calls.map((c) => c.url)).toEqual([
@@ -180,7 +181,21 @@ describe("requests", () => {
   });
 
   test("batch, indexes, health and the raw escape hatch", async () => {
-    const { db, calls } = client(ok({ results: [{ _key: "a" }, null], count: 2 }));
+    const index = {
+      index_type: "persistent",
+      fields: ["email"],
+      unique: true,
+      sparse: false,
+      name: null,
+    };
+    const { db, calls } = client(
+      ok({ results: [{ _key: "a" }, null], count: 2 }),
+      ok({ collection: "users", index }),
+      ok({ collection: "users", count: 1, indexes: [index] }),
+      ok({ collection: "users", index: "email/unique", dropped: true }),
+      ok({ status: "ok" }),
+      ok({ results: [] }),
+    );
     const results = await db.batch([
       { op: "insert", collection: "notes", doc: { _key: "a" } },
       { op: "delete", collection: "notes", key: "b" },

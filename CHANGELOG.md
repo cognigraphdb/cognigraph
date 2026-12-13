@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.79 - 2026-12-13
+
+- TypeScript client: `login`, the document and index helpers and `health`
+  raise a `ProtocolError` for a success reply that is empty or lacks the
+  fields they return, instead of returning `undefined` values; a document's
+  own fields are passed through unchecked.
+
 ## v2.9.78 - 2026-12-13
 
 - TypeScript client: `documents.iterate` and `documents.list` refuse a

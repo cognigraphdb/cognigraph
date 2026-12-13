@@ -6,6 +6,16 @@ import {
   TimeoutError,
 } from "./errors.js";
 import { backoff, parseRetryAfter, type RetryOptions, retryPolicy, sleep } from "./retry.js";
+import {
+  arrayOf,
+  boolean,
+  count,
+  indexDescription,
+  nonEmptyString,
+  optional,
+  shaped,
+  string,
+} from "./shape.js";
 import type {
   BatchOp,
   BindVars,
@@ -99,10 +109,11 @@ export class CogniGraph {
     const { tenant, ...call } = options ?? {};
     const credentials =
       tenant === undefined ? { username, password } : { username, password, tenant };
-    const body = (await this.call("POST", "/api/auth/login", credentials, call)) as {
-      token: string;
-      expires_in: number;
-    };
+    const reply = await this.send("POST", "/api/auth/login", credentials, call);
+    const body = shaped<{ token: string; expires_in: number }>("login", reply.status, reply.body, {
+      token: nonEmptyString,
+      expires_in: count,
+    });
     return { token: body.token, expiresIn: body.expires_in };
   }
 
@@ -138,7 +149,8 @@ export class CogniGraph {
         idempotent: true,
         accept: 404,
       });
-      return reply.status === 404 ? null : (reply.body as StoredDocument<T>);
+      if (reply.status === 404) return null;
+      return shaped<StoredDocument<T>>("documents.get", reply.status, reply.body, STORED);
     },
     /** One page; the server sends 100 documents when `limit` is omitted. */
     list: async <T extends object = Record<string, unknown>>(
@@ -197,12 +209,17 @@ export class CogniGraph {
           "documents.create: `collection` is reserved by the API; rename the field",
         );
       }
-      return (await this.call(
+      const reply = await this.send(
         "POST",
         "/api/documents",
         { collection, ...doc },
         noRetry(options),
-      )) as CreatedDocument;
+      );
+      return shaped<CreatedDocument>("documents.create", reply.status, reply.body, {
+        _id: string,
+        _key: string,
+        collection: string,
+      });
     },
     /** Partial update (merge). */
     update: async <T extends object = Record<string, unknown>>(
@@ -210,64 +227,71 @@ export class CogniGraph {
       key: string,
       patch: Record<string, unknown>,
       options?: CallOptions,
-    ) =>
-      (await this.call(
-        "PATCH",
-        docPath(collection, key),
-        patch,
-        noRetry(options),
-      )) as StoredDocument<T>,
+    ) => {
+      const reply = await this.send("PATCH", docPath(collection, key), patch, noRetry(options));
+      return shaped<StoredDocument<T>>("documents.update", reply.status, reply.body, STORED);
+    },
     /** Full replacement; fields not in `doc` are removed. */
     replace: async <T extends object = Record<string, unknown>>(
       collection: string,
       key: string,
       doc: Record<string, unknown>,
       options?: CallOptions,
-    ) =>
-      (await this.call(
-        "PUT",
-        docPath(collection, key),
-        doc,
-        noRetry(options),
-      )) as StoredDocument<T>,
-    delete: async (collection: string, key: string, options?: CallOptions) =>
-      (await this.call(
+    ) => {
+      const reply = await this.send("PUT", docPath(collection, key), doc, noRetry(options));
+      return shaped<StoredDocument<T>>("documents.replace", reply.status, reply.body, STORED);
+    },
+    delete: async (collection: string, key: string, options?: CallOptions) => {
+      const reply = await this.send(
         "DELETE",
         docPath(collection, key),
         undefined,
         noRetry(options),
-      )) as DeletedDocument,
+      );
+      return shaped<DeletedDocument>("documents.delete", reply.status, reply.body, {
+        _id: string,
+        deleted: boolean,
+        side_views_deleted: optional(count),
+      });
+    },
   };
 
   readonly indexes = {
     list: async (collection: string, options?: CallOptions): Promise<IndexDescription[]> => {
-      const body = (await this.call("GET", indexPath(collection), undefined, {
+      const reply = await this.send("GET", indexPath(collection), undefined, {
         ...options,
         idempotent: true,
-      })) as { indexes: IndexDescription[] };
-      return body.indexes;
+      });
+      return shaped<{ indexes: IndexDescription[] }>("indexes.list", reply.status, reply.body, {
+        indexes: arrayOf(indexDescription),
+      }).indexes;
     },
     /** Declare a unique constraint (unless `unique: false`); idempotent on the server. */
-    ensure: async (collection: string, definition: IndexDefinition, options?: CallOptions) =>
-      (await this.call("POST", indexPath(collection), definition, noRetry(options))) as {
-        collection: string;
-        index: IndexDescription;
-      },
-    drop: async (collection: string, name: string, options?: CallOptions) =>
-      (await this.call(
-        "DELETE",
-        `${indexPath(collection)}/${segment(name)}`,
-        undefined,
-        noRetry(options),
-      )) as { collection: string; index: string; dropped: boolean },
+    ensure: async (collection: string, definition: IndexDefinition, options?: CallOptions) => {
+      const reply = await this.send("POST", indexPath(collection), definition, noRetry(options));
+      return shaped<{ collection: string; index: IndexDescription }>(
+        "indexes.ensure",
+        reply.status,
+        reply.body,
+        { collection: string, index: indexDescription },
+      );
+    },
+    drop: async (collection: string, name: string, options?: CallOptions) => {
+      const path = `${indexPath(collection)}/${segment(name)}`;
+      const reply = await this.send("DELETE", path, undefined, noRetry(options));
+      return shaped<{ collection: string; index: string; dropped: boolean }>(
+        "indexes.drop",
+        reply.status,
+        reply.body,
+        { collection: string, index: string, dropped: boolean },
+      );
+    },
   };
 
   /** `GET /health`: liveness, version and edition. */
   async health(options?: CallOptions): Promise<Record<string, unknown>> {
-    return (await this.call("GET", "/health", undefined, {
-      ...options,
-      idempotent: true,
-    })) as Record<string, unknown>;
+    const reply = await this.send("GET", "/health", undefined, { ...options, idempotent: true });
+    return shaped<Record<string, unknown>>("health", reply.status, reply.body);
   }
 
   /** `GET /health/database`: a 503 is reported as `ok: false`, not thrown,
@@ -384,6 +408,9 @@ export class CogniGraph {
 /** The server's default and largest `GET /api/documents` page. */
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 1000;
+
+/** The identity fields of a stored document; its other fields are the caller's. */
+const STORED = { _id: string, _key: string };
 
 function noRetry(options?: CallOptions): Send {
   return { ...options, idempotent: false };

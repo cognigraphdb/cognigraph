@@ -87,7 +87,7 @@ with the signal's reason, at any point of the call, and is never retried.
 | `ProviderNotConfiguredError` | 503 with `code: "provider_not_configured"`: the server runs without the provider the call needs, so a retry cannot help until it is configured. An `UnavailableError` | no |
 | `GatewayTimeoutError` | 504, usually from a proxy; a `ServerError` | yes |
 | `NetworkError` | connection refused or DNS failure, or a reset before or during the body (status 0) | yes |
-| `ProtocolError` | a success status whose body is not the documented JSON | no |
+| `ProtocolError` | a success status whose body is not the documented JSON: not JSON, empty, or without a field the helper returns, such as a login `token` or a created document's `_key` (a document's own fields are not checked) | no |
 
 ## Retries
 
