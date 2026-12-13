@@ -592,6 +592,12 @@ async fn materialize_backend_plan(
                             paths.len(),
                             fetch_started.elapsed().as_secs_f64() * 1000.0,
                         );
+                        // Bind only what the query can read, as a correlated
+                        // traversal does: an edge or path it did not name is
+                        // neither built nor kept (serializing a path copies
+                        // every vertex and edge on it).
+                        let bind_edge = !is_synthetic_var(edge_var);
+                        let bind_path = !is_synthetic_var(path_var);
                         let envs = paths
                             .into_iter()
                             .map(|path| {
@@ -600,17 +606,21 @@ async fn materialize_backend_plan(
                                     .last()
                                     .map(|vertex| (**vertex).clone())
                                     .unwrap_or(Value::Null);
-                                let edge = path
-                                    .edges
-                                    .last()
-                                    .map(|edge| (**edge).clone())
-                                    .unwrap_or(Value::Null);
-                                let path_value = serde_json::to_value(path).unwrap_or(Value::Null);
-                                HashMap::from([
-                                    (var.clone(), vertex.into()),
-                                    (edge_var.clone(), edge.into()),
-                                    (path_var.clone(), path_value.into()),
-                                ])
+                                let mut env = HashMap::from([(var.clone(), vertex.into())]);
+                                if bind_edge {
+                                    let edge = path
+                                        .edges
+                                        .last()
+                                        .map(|edge| (**edge).clone())
+                                        .unwrap_or(Value::Null);
+                                    env.insert(edge_var.clone(), edge.into());
+                                }
+                                if bind_path {
+                                    let path_value =
+                                        serde_json::to_value(path).unwrap_or(Value::Null);
+                                    env.insert(path_var.clone(), path_value.into());
+                                }
+                                env
                             })
                             .collect();
                         keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
