@@ -134,11 +134,14 @@ export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notif
                   </div>
                   <Form.Item
                     className="bind-vars"
+                    colon={false}
                     help={"error" in parsedBindVars ? parsedBindVars.error : undefined}
+                    htmlFor="query-bind-vars"
                     label="Bind variables"
                     validateStatus={"error" in parsedBindVars ? "error" : undefined}
                   >
                     <Input.TextArea
+                      id="query-bind-vars"
                       onChange={(event) => setBindVars(event.target.value)}
                       spellCheck={false}
                       status={"error" in parsedBindVars ? "error" : undefined}
