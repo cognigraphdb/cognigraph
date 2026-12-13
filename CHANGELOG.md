@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.78 - 2026-12-13
+
+- TypeScript client: `documents.iterate` and `documents.list` refuse a
+  page whose next offset does not follow it with a `ProtocolError`, so a
+  stale or malformed reply can no longer repeat a page or loop without end.
+
 ## v2.9.77 - 2026-12-13
 
 - Query console: automatic validation never runs a query, even with a

@@ -158,6 +158,16 @@ export class CogniGraph {
       if (next !== null && !Number.isSafeInteger(next)) {
         throw new ProtocolError("list response has no `next_offset`", { status: 200, body });
       }
+      // The server sends a next offset only after a full page, as the
+      // requested offset plus its rows. Anything else would make a walk
+      // repeat, skip or go back, so it is refused before another request.
+      const start = page.offset ?? 0;
+      if (next !== null && (rows.length === 0 || next !== start + rows.length)) {
+        throw new ProtocolError(
+          `list response's \`next_offset\` ${next} does not follow offset ${start} and its ${rows.length} rows`,
+          { status: 200, body },
+        );
+      }
       return { results: rows, count: rows.length, nextOffset: next as number | null };
     },
     /** Every document from `offset` on, fetched one bounded page at a time. */
