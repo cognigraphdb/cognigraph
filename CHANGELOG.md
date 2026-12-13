@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.82 - 2026-12-13
+
+- Fixes: declaring a non-unique index on a collection that does not exist
+  now creates it as an empty document collection, as a unique constraint
+  does, so the catalog, reads and exports agree; such a declaration used to
+  answer indexed reads for a collection nothing else could see.
+
 ## v2.9.81 - 2026-12-13
 
 - Fixes: a Native filtered read with a limit of zero returns no rows on

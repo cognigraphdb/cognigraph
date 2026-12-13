@@ -80,6 +80,12 @@ pub(super) fn covering_secondary<'a>(
     collection: &str,
     predicates: &[FieldPredicate],
 ) -> Vec<&'a IndexDef> {
+    // A declaration answers reads only for a collection that exists: one
+    // left without it (stores written before a declaration created its
+    // collection) must not turn a missing collection into an empty answer.
+    if !state.collection_types.contains_key(collection) {
+        return Vec::new();
+    }
     let mut defs: Vec<&IndexDef> = state
         .indexes
         .get(collection)
@@ -538,11 +544,12 @@ impl NativeBackend {
         } else {
             HashMap::new()
         };
-        // A unique constraint on an unknown collection materializes it as a
-        // document collection; a plain declaration never creates one.
+        // A declaration on an unknown collection, unique or not, creates it
+        // as an empty document collection, so the catalog, the listing,
+        // every read, an export and a reopen agree that it exists.
         let known = state.collection_types.contains_key(collection);
         let mut ops = Vec::new();
-        if !known && stored.unique {
+        if !known {
             ops.push(StoreOp::PutCollection {
                 name: collection,
                 collection_type: CollectionType::Document,
@@ -563,7 +570,7 @@ impl NativeBackend {
             });
         }
         self.persist(&mut state, &ops)?;
-        if !known && stored.unique {
+        if !known {
             state
                 .collection_types
                 .insert(collection.to_string(), CollectionType::Document);
@@ -673,3 +680,7 @@ impl NativeBackend {
 #[cfg(test)]
 #[path = "indexes_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "indexes_pending_tests.rs"]
+mod pending_tests;
