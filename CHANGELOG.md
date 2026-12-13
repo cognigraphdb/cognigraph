@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.83 - 2026-12-13
+
+- Fixes: in the in-memory reference engine of the query crate, `DOCUMENT()`
+  now sees a collection that was replaced or added after an earlier lookup;
+  it used to keep answering from the rows it first read.
+
 ## v2.9.82 - 2026-12-13
 
 - Fixes: declaring a non-unique index on a collection that does not exist

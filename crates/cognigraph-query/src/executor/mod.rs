@@ -96,7 +96,8 @@ fn analyze_memory(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InMemoryDataset {
     collections: HashMap<String, Vec<Value>>,
-    /// `_id` -> document, built on the first `DOCUMENT()` call.
+    /// `_id` -> document, built on the first `DOCUMENT()` call and
+    /// dropped whenever a collection is replaced or added.
     document_index: std::sync::OnceLock<HashMap<String, Value>>,
 }
 
@@ -106,12 +107,15 @@ impl InMemoryDataset {
     }
 
     pub fn with_collection(mut self, name: impl Into<String>, rows: Vec<Value>) -> Self {
-        self.collections.insert(name.into(), rows);
+        self.insert_collection(name, rows);
         self
     }
 
+    /// Replaces or adds a collection. The `DOCUMENT()` id table is derived
+    /// from the collections, so it is dropped here and rebuilt on next use.
     pub fn insert_collection(&mut self, name: impl Into<String>, rows: Vec<Value>) {
         self.collections.insert(name.into(), rows);
+        self.document_index = std::sync::OnceLock::new();
     }
 
     fn collection(&self, name: &str) -> Result<&[Value], ExecutionError> {
