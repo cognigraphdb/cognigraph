@@ -2,6 +2,7 @@
 //! search scores.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use crate::error::{CogniGraphError, Result};
 
@@ -53,6 +54,41 @@ pub fn check_query_vector_range(vector: &[f64]) -> Result<()> {
          component and Euclidean norm must fit a 32-bit float"
             .into(),
     ))
+}
+
+/// Refuse an empty query vector: it has no direction to score against.
+pub fn check_query_vector_not_empty(vector: &[f64]) -> Result<()> {
+    if vector.is_empty() {
+        return Err(CogniGraphError::ValidationError(
+            "the query vector is empty".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a query whose length differs from that of every stored vector,
+/// naming the stored lengths. `stored` holds the lengths of the vectors the
+/// search scores (in range, see [`embedding_in_range`]). A collection that
+/// holds no vector accepts any length (and finds nothing); an empty stored
+/// vector matches nothing and is not counted.
+pub fn check_query_vector_length(
+    collection_name: &str,
+    query_len: usize,
+    stored: impl IntoIterator<Item = usize>,
+) -> Result<()> {
+    let stored: BTreeSet<usize> = stored.into_iter().filter(|len| *len > 0).collect();
+    if stored.is_empty() || stored.contains(&query_len) {
+        return Ok(());
+    }
+    let lengths: Vec<String> = stored.iter().map(usize::to_string).collect();
+    let lengths = match lengths.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => lengths.concat(),
+    };
+    Err(CogniGraphError::ValidationError(format!(
+        "the query vector's dimension is {query_len}; the vectors in `{collection_name}` \
+         have dimension {lengths}"
+    )))
 }
 
 #[cfg(test)]
