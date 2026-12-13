@@ -104,12 +104,16 @@ export class CogniGraph {
     return new CogniGraph({ ...this.options, token });
   }
 
-  /** Exchange credentials for a short-lived JWT. The client itself is unchanged. */
+  /**
+   * Exchange credentials for a short-lived JWT. The client itself is
+   * unchanged. One attempt, never retried, even when `options` carries
+   * `idempotent: true` (a flag for raw `request` calls only).
+   */
   async login(username: string, password: string, options?: LoginOptions): Promise<LoginResult> {
     const { tenant, ...call } = options ?? {};
     const credentials =
       tenant === undefined ? { username, password } : { username, password, tenant };
-    const reply = await this.send("POST", "/api/auth/login", credentials, call);
+    const reply = await this.send("POST", "/api/auth/login", credentials, noRetry(call));
     const body = shaped<{ token: string; expires_in: number }>("login", reply.status, reply.body, {
       token: nonEmptyString,
       expires_in: count,

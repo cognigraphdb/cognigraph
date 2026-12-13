@@ -97,7 +97,9 @@ retryable failures (408, 429, 502, 503 other than `provider_not_configured`, 504
 `idempotent: true`) with full-jitter exponential backoff.
 It never waits less than the server's `Retry-After` and never more than
 `maxMs`. Mutations, batches, document writes, index changes and login are
-never retried automatically: a timed-out write may still have committed. For
+never retried automatically, even with `idempotent: true` in their call
+options (that flag is for `request` only): a timed-out write may still have
+committed. For
 those, catch the typed error and decide, for example by re-reading the
 document or using an idempotent `UPSERT`. A caller's `AbortSignal` stops a
 call and its retries at once.
