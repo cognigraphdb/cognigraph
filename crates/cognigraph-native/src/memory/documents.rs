@@ -543,6 +543,11 @@ impl NativeBackend {
             let offset = offset.unwrap_or(0);
             let limit = limit.unwrap_or(usize::MAX);
             for key in candidates {
+                // The limit is checked before a row is read, as the scan's
+                // `take` does, so a limit of zero returns nothing.
+                if rows.len() >= limit {
+                    break;
+                }
                 let Some(doc) = self.get_document_impl(collection_name, &key)? else {
                     continue;
                 };
@@ -556,9 +561,6 @@ impl NativeBackend {
                     continue;
                 }
                 rows.push(select(&doc));
-                if rows.len() >= limit {
-                    break;
-                }
             }
             return Ok(rows);
         }

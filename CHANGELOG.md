@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.81 - 2026-12-13
+
+- Fixes: a Native filtered read with a limit of zero returns no rows on
+  every lookup path; one answered from the primary key or an index returned
+  one row. Queries and the HTTP API never ask for a zero limit.
+
 ## v2.9.80 - 2026-12-13
 
 - TypeScript client: `login` is never retried, even when its options carry
