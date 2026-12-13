@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.75 - 2026-12-13
+
+- A collection search in the console no longer undoes a save, embedding or
+  deletion made while its text search was still running: the late text
+  result is shown with those writes applied.
+
 ## v2.9.74 - 2026-12-13
 
 - After a document is deleted in the console the collection page and count
