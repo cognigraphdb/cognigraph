@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.92 - 2026-12-13
+
+- Maintenance: the repository's changelog tooling tests remove every
+  temporary checkout they create; before, a test that built two left one
+  behind on each run. No change to the server, console or client.
+
 ## v2.9.91 - 2026-12-13
 
 - Maintenance: the TypeScript client's live-test launcher stops the server
