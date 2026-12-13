@@ -18,8 +18,10 @@ describe("CGQL editor validation", () => {
     const prepared = prepareCgqlValidation(
       "// inspect\nEXPLAIN ANALYZE FOR d IN documents RETURN d",
     );
-    expect(prepared.lineOffset).toBe(0);
-    expect(prepared.query).toBe("// inspect\nEXPLAIN         FOR d IN documents RETURN d");
+    expect(prepared).toEqual({
+      query: "// inspect\nEXPLAIN         FOR d IN documents RETURN d",
+      lineOffset: 0,
+    });
   });
 
   test("maps server parse coordinates back into the original query", () => {
