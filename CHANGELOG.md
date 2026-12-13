@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.93 - 2026-12-13
+
+- Maintenance: the Enterprise tenant lifecycle tests close their stores
+  before removing their temporary directory, so a store finishing its
+  index save no longer leaves the directory behind. No change to the
+  server, console or client.
+
 ## v2.9.92 - 2026-12-13
 
 - Maintenance: the repository's changelog tooling tests remove every
