@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.90 - 2026-12-13
+
+- Accessibility: the query console's bind variables field is named by its
+  visible label, so screen readers announce it as "Bind variables" and a
+  click on the label puts the cursor in it.
+
 ## v2.9.89 - 2026-12-13
 
 - Performance: a graph traversal whose start is fixed no longer builds and

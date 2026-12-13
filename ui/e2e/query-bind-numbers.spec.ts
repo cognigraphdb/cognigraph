@@ -23,8 +23,7 @@ test("bind integers past 2^53 and at the 64-bit limits are sent and returned exa
       if (body.includes("@nested")) bodies.push(body);
     }
   });
-  // The bind editor has no accessible name of its own; it is the textarea of its form item.
-  await page.locator(".bind-vars textarea").fill(BINDS);
+  await page.getByRole("textbox", { name: "Bind variables", exact: true }).fill(BINDS);
   await page.getByRole("textbox", { name: "CGQL query", exact: true }).fill(QUERY);
   // The automatic validation request carries the same values.
   await expect.poll(() => bodies.length, { timeout: 5_000 }).toBeGreaterThan(0);
