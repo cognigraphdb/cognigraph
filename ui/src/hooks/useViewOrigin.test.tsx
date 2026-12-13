@@ -1,0 +1,76 @@
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { CogniGraphApi } from "../api/client.ts";
+import { reactEnvironment } from "../test/react-env.ts";
+
+let env: Awaited<ReturnType<typeof reactEnvironment>>;
+let useViewOrigin: typeof import("./useViewOrigin.ts").useViewOrigin;
+
+beforeAll(async () => {
+  env = await reactEnvironment();
+  ({ useViewOrigin } = await import("./useViewOrigin.ts"));
+});
+
+const unmounts: (() => void)[] = [];
+afterEach(() => {
+  for (const unmount of unmounts.splice(0)) unmount();
+});
+
+const first = new CogniGraphApi({ baseUrl: "http://synthetic.invalid", token: "one" });
+const second = new CogniGraphApi({ baseUrl: "http://synthetic.invalid", token: "two" });
+let begin: ReturnType<typeof useViewOrigin> | undefined;
+function Probe({ collection, api }: { collection: string; api: CogniGraphApi }) {
+  begin = useViewOrigin(collection, api);
+  return null;
+}
+
+describe("useViewOrigin", () => {
+  test("a write begun in one collection is stale once the view shows another", async () => {
+    const { rerender, current } = await stateful("alpha", first);
+    expect(current()).toBe(true);
+    await rerender("beta", first);
+    expect(current()).toBe(false);
+    // A write begun now belongs to the new view.
+    expect(begin?.()()).toBe(true);
+  });
+
+  test("returning to the same collection with the same client makes the view current again", async () => {
+    const { rerender, current } = await stateful("alpha", first);
+    await rerender("beta", first);
+    expect(current()).toBe(false);
+    await rerender("alpha", first);
+    expect(current()).toBe(true);
+  });
+
+  test("a new client (a new sign-in) makes an earlier write stale", async () => {
+    const { rerender, current } = await stateful("alpha", first);
+    await rerender("alpha", second);
+    expect(current()).toBe(false);
+  });
+
+  test("the guard is the same function across renders", async () => {
+    const { rerender } = await stateful("alpha", first);
+    const before = begin;
+    await rerender("beta", first);
+    expect(begin).toBe(before);
+  });
+});
+
+type ProbeProps = { collection: string; api: CogniGraphApi };
+let setProps: (value: ProbeProps) => void = () => {};
+/** One component instance whose props a test can change. */
+function Host({ initial }: { initial: ProbeProps }) {
+  const [props, set] = env.React.useState(initial);
+  setProps = set;
+  return env.React.createElement(Probe, props);
+}
+
+async function stateful(collection: string, api: CogniGraphApi) {
+  const root = await env.mount(env.React.createElement(Host, { initial: { collection, api } }));
+  unmounts.push(root.unmount);
+  const current = begin?.() ?? (() => false);
+  return {
+    current,
+    rerender: (nextCollection: string, nextApi: CogniGraphApi) =>
+      env.React.act(async () => setProps({ collection: nextCollection, api: nextApi })),
+  };
+}
