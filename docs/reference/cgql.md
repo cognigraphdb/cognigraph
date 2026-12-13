@@ -473,8 +473,8 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `REGEX_TEST(s, pattern[, ci])` | 2–3 | bool; non-string or uncompilable pattern → null |
 | `REGEX_REPLACE(s, pattern, repl[, ci])` | 3–4 | replaces every match; `$1` / `${name}` reference groups |
 | `COALESCE(...)` / `NOT_NULL(...)` | 1+ | first non-null argument; all null → null |
-| `IS_SAME_COLLECTION(collection, doc_or_id)` | 2 | does the id (or the document's `_id`) live in `collection`? non-identifier → null |
-| `PARSE_IDENTIFIER(doc_or_id)` | 1 | `{ collection, key }` from a `collection/key` id; non-identifier → null |
+| `IS_SAME_COLLECTION(collection, doc_or_id)` | 2 | does the id (or the document's `_id`) live in `collection`? non-identifier (no `/`, or an empty collection or key) → null |
+| `PARSE_IDENTIFIER(doc_or_id)` | 1 | `{ collection, key }` from a `collection/key` id, split at the first `/` (a key may contain `/`); non-identifier (no `/`, or an empty collection or key) → null |
 | `DOCUMENT(id_or_array)` | 1 | fetch by `collection/key`; array → array of results, positions preserved. Missing or non-identifier → null. See below |
 | `HAS(obj, key)` | 2 | attribute existence → bool |
 | `COSINE_SIMILARITY(a, b)` | 2 | cosine similarity of two numeric arrays; null on mismatch/zero norm |
