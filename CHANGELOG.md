@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.89 - 2026-12-13
+
+- Performance: a graph traversal whose start is fixed no longer builds and
+  keeps the path, or the edge, when the query does not name it, as a
+  traversal that starts from each row already did; such queries run faster
+  and use less of the query memory budget. Results are unchanged.
+
 ## v2.9.88 - 2026-12-13
 
 - Fixes: `cognigraph store check` also lists rows that share a value under a
