@@ -9,6 +9,7 @@ import { DocumentInspector } from "../components/DocumentInspector.tsx";
 import { DocumentTable } from "../components/DocumentTable.tsx";
 import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
+import { useViewOrigin } from "../hooks/useViewOrigin.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
 import { keptSelection, selectedDocument } from "../lib/collection-selection.ts";
@@ -76,6 +77,10 @@ export function CollectionsScreen({
   // result.
   const connected = connection !== "offline";
   const searchState = useCollectionSearch(api, collection, serverQuery, connection);
+  // A write that completes after the route moved to another collection keeps
+  // its server effect but leaves the new view alone.
+  const beginWrite = useViewOrigin(collection, api);
+  const elsewhere = ` in ${collection}`;
   // A new search result selects its first hit unless the selection is among
   // the hits or is the document just created.
   const hits = searchState.result?.documents;
@@ -197,11 +202,16 @@ export function CollectionsScreen({
   };
 
   const createDocument = async (draft: DocumentDraft) => {
+    const onScreen = beginWrite();
     try {
       const created = await api.post<JsonObject>(
         "/documents",
         documentCreateBody(collection, draft),
       );
+      if (!onScreen()) {
+        notify(`Document created through the API${elsewhere}`);
+        return;
+      }
       // POST returns an identity receipt, not the stored JSON. Read it back
       // before exposing the inspector; request metadata is not document data.
       setTotalCount((current) => (current === undefined ? undefined : current + 1));
@@ -217,6 +227,10 @@ export function CollectionsScreen({
           `Document ${key} was created, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
           "warning",
         );
+        return;
+      }
+      if (!onScreen()) {
+        notify(`Document created through the API${elsewhere}`);
         return;
       }
       const document = normalizeDocument(stored, collection);
@@ -235,10 +249,15 @@ export function CollectionsScreen({
 
   const updateDocument = async (updated: DocumentEdit) => {
     if (Object.keys(updated.patch).length === 0) return;
+    const onScreen = beginWrite();
     const saved = await api.patchExact<JsonObject>(
       `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(updated.key)}`,
       updated.patch,
     );
+    if (!onScreen()) {
+      notify(`Document saved through the API${elsewhere}`);
+      return;
+    }
     const normalized = normalizeDocument(saved, collection);
     const replace = (current: GraphDocument[]) =>
       current.map((document) => (document._key === normalized._key ? normalized : document));
@@ -250,22 +269,32 @@ export function CollectionsScreen({
 
   const embedDocument = async () => {
     if (!selected) return;
+    const onScreen = beginWrite();
     try {
       const response = await api.post<{ model?: string }>(
         "/documents/embed",
         embedDocumentRequest(collection, selected),
       );
+      const embedded = `Embedded through ${response.model ?? "the configured provider"}`;
+      if (!onScreen()) {
+        notify(`${embedded}${elsewhere}`);
+        return;
+      }
       // The server stored the vector; show the document as it now is.
       const saved = await api.getExact<JsonObject>(
         `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(selected._key)}`,
       );
+      if (!onScreen()) {
+        notify(`${embedded}${elsewhere}`);
+        return;
+      }
       const normalized = normalizeDocument(saved, collection);
-      const replace = (current: GraphDocument[]) =>
-        current.map((document) => (document._key === normalized._key ? normalized : document));
+      const replace = (rows: GraphDocument[]) =>
+        rows.map((document) => (document._key === normalized._key ? normalized : document));
       setDocuments(replace);
       searchState.updateDocuments(replace);
-      setCreated((current) => (current?._key === normalized._key ? normalized : current));
-      notify(`Embedded through ${response.model ?? "the configured provider"}`);
+      setCreated((shown) => (shown?._key === normalized._key ? normalized : shown));
+      notify(embedded);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
     }
@@ -273,10 +302,15 @@ export function CollectionsScreen({
 
   const deleteDocument = async () => {
     if (!selected) return;
+    const onScreen = beginWrite();
     try {
       await api.delete(
         `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(selected._key)}`,
       );
+      if (!onScreen()) {
+        notify(`Document deleted through the API${elsewhere}`);
+        return;
+      }
       const drop = (current: GraphDocument[]) =>
         current.filter((document) => document._key !== selected._key);
       setDocuments(drop);

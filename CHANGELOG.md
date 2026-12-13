@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.73 - 2026-12-13
+
+- The console no longer applies a document save, creation, embedding or
+  deletion to another collection when its response arrives after you have
+  moved to that collection; the write still completes in the collection it
+  was made in, and its notice names that collection.
+
 ## v2.9.72 - 2026-12-12
 
 - A persistent query cache opened with a lower
