@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.76 - 2026-12-13
+
+- Bind variables in the query console keep the numbers as typed: an integer
+  beyond 2^53 or at the 64-bit limits, or a float such as 1.0, is sent
+  exactly instead of being rounded; a browser that cannot keep a number
+  exactly now refuses it with a message.
+
 ## v2.9.75 - 2026-12-13
 
 - A collection search in the console no longer undoes a save, embedding or
