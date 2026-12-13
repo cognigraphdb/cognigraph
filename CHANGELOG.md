@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.84 - 2026-12-13
+
+- Fixes: `IS_SAME_COLLECTION` returns null for an id with an empty
+  collection or key (`c/`, `/a`), as `PARSE_IDENTIFIER` does; it used to
+  answer true or false for them.
+
 ## v2.9.83 - 2026-12-13
 
 - Fixes: in the in-memory reference engine of the query crate, `DOCUMENT()`

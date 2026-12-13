@@ -56,14 +56,19 @@ pub(super) fn fn_coalesce(args: &[Value]) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The `collection/key` string an argument denotes: the value itself when it is
-/// an id string, or its `_id` when it is a document.
-fn identifier_of(value: &Value) -> Option<&str> {
-    match value {
-        Value::String(id) => Some(id.as_str()),
-        Value::Object(_) => value.get("_id").and_then(Value::as_str),
-        _ => None,
-    }
+/// The `(collection, key)` an argument identifies: the value itself when it is
+/// an id string, or its `_id` when it is a document. An identifier is a
+/// non-empty collection, `/` and a non-empty key; the key may itself contain
+/// `/`, so the split is once from the left. Anything else is not an
+/// identifier, and the helpers that take one return null for it.
+fn identifier_of(value: &Value) -> Option<(&str, &str)> {
+    let id = match value {
+        Value::String(id) => id.as_str(),
+        Value::Object(_) => value.get("_id").and_then(Value::as_str)?,
+        _ => return None,
+    };
+    id.split_once('/')
+        .filter(|(collection, key)| !collection.is_empty() && !key.is_empty())
 }
 
 /// `IS_SAME_COLLECTION(collection, doc_or_id)` → bool.
@@ -75,10 +80,7 @@ pub(super) fn fn_is_same_collection(args: &[Value]) -> Value {
     let Some(expected) = args[0].as_str() else {
         return Value::Null;
     };
-    let Some(id) = identifier_of(&args[1]) else {
-        return Value::Null;
-    };
-    match id.split_once('/') {
+    match identifier_of(&args[1]) {
         Some((collection, _)) => Value::Bool(collection == expected),
         None => Value::Null,
     }
@@ -87,15 +89,9 @@ pub(super) fn fn_is_same_collection(args: &[Value]) -> Value {
 /// `PARSE_IDENTIFIER(doc_or_id)` → `{ collection, key }`, or null when the
 /// argument is not a `collection/key` identifier.
 pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
-    let Some(id) = identifier_of(&args[0]) else {
-        return Value::Null;
-    };
-    match id.split_once('/') {
-        // A key may itself contain '/', so split once from the left only.
-        Some((collection, key)) if !collection.is_empty() && !key.is_empty() => {
-            json!({ "collection": collection, "key": key })
-        }
-        _ => Value::Null,
+    match identifier_of(&args[0]) {
+        Some((collection, key)) => json!({ "collection": collection, "key": key }),
+        None => Value::Null,
     }
 }
 
