@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.88 - 2026-12-13
+
+- Fixes: `cognigraph store check` also lists rows that share a value under a
+  unique index, which an earlier version could write under a unique index
+  over `embedding`, with their collection, index and keys, and exits 4 when
+  every row can be read; the recovery guide says how to resolve them.
+
 ## v2.9.87 - 2026-12-13
 
 - Maintenance: each Enterprise materialized-repair test gets a temporary

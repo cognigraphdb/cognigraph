@@ -3,22 +3,31 @@
 //! version wrote before the depth limit existed. Such a store fails closed:
 //! a resident store does not open and a paged store fails every scan of the
 //! collection. These functions run without a server: they list the unreadable
-//! rows, hand out one row's stored text, and write a copy of the store without
-//! one unreadable row. No row of the source store is written. A clean store
+//! rows and the rows that share a value under a unique index, hand out one
+//! row's stored text, and write a copy of the store without one unreadable
+//! row. No row of the source store is written. A clean store
 //! is opened read-only and its file is not written at all; a store a killed
 //! server left open is first recovered in place, as the server's own next
 //! open would recover it.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
-use cognigraph_core::{CogniGraphError, Result};
+use cognigraph_core::{CogniGraphError, IndexDef, Result};
 use redb::{
     Database, DatabaseError, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable,
 };
 
-use crate::storage::{DOCUMENTS, RedbStore, SEP, StoreOp, composite_key, parse_stored, store_err};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::UniqueConflict;
+use crate::memory::{reads_marker, value_key};
+use crate::storage::{
+    DOCUMENTS, INDEXES, RedbStore, SEP, StoreOp, composite_key, parse_stored, store_err,
+};
 
 /// A stored row that cannot be parsed, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +117,83 @@ impl OfflineStore {
             }
         }
         Ok(rows)
+    }
+
+    /// Every set of rows that share a value under a unique index, by
+    /// collection, index and key. An earlier version could write such rows
+    /// (a unique index over `embedding` built without the existing vectors
+    /// admitted duplicates of them); the server opens such a store, logs the
+    /// rows and refuses another duplicate, but cannot choose which row keeps
+    /// the value. Every unique index is read, from the stored rows: a row
+    /// the parser cannot read is left to [`Self::unreadable_rows`], a sparse
+    /// index leaves out the rows it exempts, and an index over the `_vector`
+    /// read marker, which no stored row holds, is skipped.
+    pub fn shared_unique_values(&self) -> Result<Vec<UniqueConflict>> {
+        let txn = self.db.begin_read()?;
+        let indexes = match txn.open_table(INDEXES) {
+            Ok(table) => table,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(store_err(error)),
+        };
+        let mut unique: BTreeMap<String, Vec<IndexDef>> = BTreeMap::new();
+        for entry in indexes.iter().map_err(store_err)? {
+            let (composite, json) = entry.map_err(store_err)?;
+            let (collection, _) = split(composite.value());
+            let def: IndexDef = serde_json::from_str(json.value()).map_err(|error| {
+                store_err(format!(
+                    "index definition `{}` cannot be read: {error}",
+                    composite.value().replace(SEP, "/")
+                ))
+            })?;
+            if def.unique && !reads_marker(&def) {
+                unique.entry(collection).or_default().push(def);
+            }
+        }
+        let documents = match txn.open_table(DOCUMENTS) {
+            Ok(table) => table,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(store_err(error)),
+        };
+        let mut shared = Vec::new();
+        for (collection, defs) in unique {
+            // Per index: digest of the value -> keys holding it. A digest
+            // keeps a long value (a whole embedding) out of memory.
+            let mut holders: Vec<HashMap<[u8; 32], Vec<String>>> = vec![HashMap::new(); defs.len()];
+            let prefix = format!("{collection}{SEP}");
+            let end = format!("{collection}\u{1}");
+            for entry in documents
+                .range(prefix.as_str()..end.as_str())
+                .map_err(store_err)?
+            {
+                let (composite, json) = entry.map_err(store_err)?;
+                let Ok(doc) = serde_json::from_str::<Value>(json.value()) else {
+                    continue;
+                };
+                let (_, key) = split(composite.value());
+                for (def, held) in defs.iter().zip(holders.iter_mut()) {
+                    if let Some(value) = value_key(def, &doc) {
+                        let digest: [u8; 32] = Sha256::digest(value.as_bytes()).into();
+                        held.entry(digest).or_default().push(key.clone());
+                    }
+                }
+            }
+            for (def, held) in defs.iter().zip(holders) {
+                // Keys arrive in key order: the scan reads the collection in order.
+                for (_, keys) in held {
+                    if keys.len() > 1 {
+                        shared.push(UniqueConflict {
+                            collection: collection.clone(),
+                            index: def.resolved_name(),
+                            keys,
+                        });
+                    }
+                }
+            }
+        }
+        shared.sort_by(|a, b| {
+            (&a.collection, &a.index, &a.keys).cmp(&(&b.collection, &b.index, &b.keys))
+        });
+        Ok(shared)
     }
 
     /// The stored text of one row, readable or not; `None` when absent.

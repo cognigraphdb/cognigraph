@@ -1,20 +1,25 @@
 //! Offline `store` commands for a store that holds a document row the JSON
-//! parser cannot read: list such rows, write one row's stored text to a new
-//! file, or write a new store without one such row. No server is involved,
-//! no row of the source store is written, and a store another process holds open
-//! is refused. New files never replace a file: the exported row is created
+//! parser cannot read: list such rows and the rows that share a value under
+//! a unique index, write one row's stored text to a new file, or write a new
+//! store without one unreadable row. No server is involved, no row of the
+//! source store is written, and a store another process holds open is
+//! refused. New files never replace a file: the exported row is created
 //! owner-only, and the new store gets the source store's mode.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+use cognigraph_native::UniqueConflict;
 use cognigraph_native::repair::{OfflineStore, UnreadableRow};
 
 use crate::arangodump::publish::{Staging, link_new};
 
 /// Exit status of `store check` when it found unreadable rows.
 const EXIT_UNREADABLE: i32 = 3;
+/// Exit status of `store check` when every row can be read but some rows
+/// share a value under a unique index.
+const EXIT_SHARED: i32 = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoreCommand {
@@ -95,22 +100,48 @@ fn open(store: &Path) -> Result<OfflineStore, Stop> {
 }
 
 fn check(store: &Path) -> Result<i32, Stop> {
-    let rows = open(store)?.unreadable_rows().map_err(failed)?;
-    if rows.is_empty() {
-        eprintln!("every document row of {} can be read", store.display());
-        return Ok(0);
-    }
+    let opened = open(store)?;
+    let rows = opened.unreadable_rows().map_err(failed)?;
+    let shared = opened.shared_unique_values().map_err(failed)?;
     let mut out = io::stdout().lock();
     for row in &rows {
         writeln!(out, "{}", line(row)).map_err(failed)?;
     }
-    eprintln!(
-        "{} unreadable row{} in {}",
-        rows.len(),
-        if rows.len() == 1 { "" } else { "s" },
-        store.display()
-    );
-    Ok(EXIT_UNREADABLE)
+    for set in &shared {
+        writeln!(out, "{}", shared_line(set)).map_err(failed)?;
+    }
+    drop(out);
+    if rows.is_empty() {
+        eprintln!("every document row of {} can be read", store.display());
+    } else {
+        eprintln!(
+            "{} unreadable row{} in {}",
+            rows.len(),
+            if rows.len() == 1 { "" } else { "s" },
+            store.display()
+        );
+    }
+    if shared.is_empty() {
+        eprintln!(
+            "no two rows of {} share a value under a unique index",
+            store.display()
+        );
+    } else {
+        eprintln!(
+            "{} {} of rows share a value under a unique index in {}; keep one row of each \
+             and change or remove the others",
+            shared.len(),
+            if shared.len() == 1 { "set" } else { "sets" },
+            store.display()
+        );
+    }
+    Ok(if !rows.is_empty() {
+        EXIT_UNREADABLE
+    } else if !shared.is_empty() {
+        EXIT_SHARED
+    } else {
+        0
+    })
 }
 
 /// `collection/key<TAB>N bytes<TAB>error`, one row per line.
@@ -118,6 +149,17 @@ fn line(row: &UnreadableRow) -> String {
     format!(
         "{}/{}\t{} bytes\t{}",
         row.collection, row.key, row.bytes, row.error
+    )
+}
+
+/// `shared<TAB>collection<TAB>index<TAB>key<TAB>key…`, one set of rows that
+/// hold the same value per line, keys in order.
+fn shared_line(set: &UniqueConflict) -> String {
+    format!(
+        "shared\t{}\t{}\t{}",
+        set.collection,
+        set.index,
+        set.keys.join("\t")
     )
 }
 

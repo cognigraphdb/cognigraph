@@ -57,7 +57,7 @@ fn field_value<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
 /// index exempts it (any field absent or null). Non-sparse indexes store
 /// absent fields as null. JSON objects serialize with sorted keys, so the
 /// encoding is canonical; numbers keep their integer/float identity.
-pub(super) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
+pub(crate) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
     let mut values = Vec::with_capacity(def.fields.len());
     for field in &def.fields {
         let value = field_value(doc, field).cloned().unwrap_or(Value::Null);
@@ -108,7 +108,7 @@ pub(super) fn covering_secondary<'a>(
 /// definition name. The marker is derived on every read and never stored,
 /// so no write or build holds an entry for it: such a definition answers no
 /// lookup and holds no constraint, and a filter on the marker scans.
-pub(super) fn reads_marker(def: &IndexDef) -> bool {
+pub(crate) fn reads_marker(def: &IndexDef) -> bool {
     def.fields
         .iter()
         .any(|field| field.split('.').next() == Some(super::vectors::MARKER))

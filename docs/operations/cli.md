@@ -96,6 +96,7 @@ Exit codes:
 | 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
 | 3, 4, 5 | `import --from-arangodump` only; see [below](#arangodb-dump-import) |
 | 3 | `store check` found rows that cannot be read; see [Recovery](recovery.md#unreadable-document-row) |
+| 4 | `store check` found no unreadable row but rows that share a value under a unique index; see [Recovery](recovery.md#rows-that-share-a-unique-value) |
 
 Collection names, keys, index names, user and token keys, tenant names,
 job IDs, space types and other identifiers are sent percent-encoded, so a
