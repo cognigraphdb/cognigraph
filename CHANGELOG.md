@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.94 - 2026-12-13
+
+- Maintenance: removed an empty editor leftover from the cache crate, and
+  the public distribution check now refuses editor, patch and macOS
+  leftover files (such as `.new`, `.orig`, `.rej`, `.bak`, swap files and
+  `.DS_Store`). No change to the server, console or client.
+
 ## v2.9.93 - 2026-12-13
 
 - Maintenance: the Enterprise tenant lifecycle tests close their stores
