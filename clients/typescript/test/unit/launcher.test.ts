@@ -9,6 +9,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../live/server.js";
+import { rejects } from "../rejects.js";
 
 let parent: string;
 let bin: string;
@@ -40,20 +41,20 @@ function alive(pid: number): boolean {
 }
 
 test("a binary that cannot be started leaves no directory", async () => {
-  await expect(startServer({ binary: join(bin, "absent"), parent })).rejects.toThrow();
+  (await rejects(startServer({ binary: join(bin, "absent"), parent }))).toThrow();
   expect(readdirSync(parent)).toEqual([]);
 });
 
 test("a server that exits during start-up leaves no directory or store", async () => {
   const binary = script("exits", 'echo data > store.redb\necho "refused to start" >&2\nexit 3');
-  await expect(startServer({ binary, parent })).rejects.toThrow(/server exited: refused to start/);
+  (await rejects(startServer({ binary, parent }))).toThrow(/server exited: refused to start/);
   expect(readdirSync(parent)).toEqual([]);
 });
 
 test("a server that never becomes ready is stopped and leaves no directory", async () => {
   const pidFile = join(bin, "pid");
   const binary = script("hangs", `echo $$ > "${pidFile}"\nexec sleep 60`);
-  await expect(startServer({ binary, parent, readyTimeoutMs: 500 })).rejects.toThrow(
+  (await rejects(startServer({ binary, parent, readyTimeoutMs: 500 }))).toThrow(
     /server did not become ready/,
   );
   const pid = Number(readFileSync(pidFile, "utf8").trim());
