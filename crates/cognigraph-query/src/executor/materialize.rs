@@ -562,7 +562,7 @@ async fn materialize_backend_plan(
                             direction: to_core_direction(*direction),
                             edge_collection: edge_collection.clone(),
                             min_confidence,
-                            path_decay: 0.8,
+                            path_decay: TRAVERSAL_PATH_DECAY,
                         };
                         // A start that reads the enclosing row has no value yet
                         // — it is resolved per row during the run (D2).
@@ -726,7 +726,7 @@ fn materialize_memory_plan(
                                         direction: to_core_direction(*direction),
                                         edge_collection: edge_collection.clone(),
                                         min_confidence: None,
-                                        path_decay: 0.8,
+                                        path_decay: TRAVERSAL_PATH_DECAY,
                                     },
                                     bind_edge: !is_synthetic_var(edge_var),
                                     bind_path: !is_synthetic_var(path_var),
@@ -769,6 +769,24 @@ fn materialize_memory_plan(
 // ---------------------------------------------------------------------------
 
 pub(super) use crate::ast::is_synthetic_var;
+
+/// The per-edge decay of a traversal's path score, the same in the backend
+/// and in-memory engines: a CGQL traversal has no option to change it.
+pub(super) const TRAVERSAL_PATH_DECAY: f64 = 0.8;
+
+/// An edge's confidence in a path score: its numeric `confidence`, or 1.0
+/// when that is missing, null or not a number, as Native scores it.
+fn edge_confidence(edge: &Value) -> f64 {
+    edge.get("confidence")
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0)
+}
+
+/// A path's score as Native's `TraversalPath::score`: the product of its
+/// edge confidences times the decay once per edge, 1.0 at depth zero.
+fn path_score(edges: &[Value], path_decay: f64) -> f64 {
+    edges.iter().map(edge_confidence).product::<f64>() * path_decay.powi(edges.len() as i32)
+}
 
 /// Does this traversal start expression read the enclosing row? See
 /// [`crate::validation::reads_variable`].
@@ -822,6 +840,7 @@ fn traversal_rows(
         plan.direction,
         plan.min_depth,
         plan.max_depth,
+        TRAVERSAL_PATH_DECAY,
     )?;
     Ok(hits
         .into_iter()
@@ -840,6 +859,8 @@ fn traversal_rows(
 /// Shared by the materialized (uncorrelated) path and the per-row resolution a
 /// correlated traversal needs, so both agree on depth, cycle and path
 /// semantics by construction rather than by two implementations matching.
+/// Each path carries `vertices`, `edges`, `depth` and `score`, the fields
+/// of the backend's `TraversalPath`.
 pub(super) fn traversal_hits(
     dataset: &InMemoryDataset,
     start_id: &str,
@@ -847,6 +868,7 @@ pub(super) fn traversal_hits(
     direction: Direction,
     min_depth: u32,
     max_depth: u32,
+    path_decay: f64,
 ) -> Result<Vec<TraversalHit>, ExecutionError> {
     let plan = TraversalPlanRef {
         vertex_var: "",
@@ -879,7 +901,8 @@ pub(super) fn traversal_hits(
             let path = json!({
                 "vertices": state.vertices,
                 "edges": state.edges,
-                "depth": depth
+                "depth": depth,
+                "score": path_score(&state.edges, path_decay)
             });
             output.push(TraversalHit { vertex, edge, path });
         }

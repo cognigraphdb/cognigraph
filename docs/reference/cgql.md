@@ -101,6 +101,11 @@ Nothing is bound for a variable that is not named, and the engine skips building
 it, which matters most for the path: it carries every vertex and edge along the
 way (see the [native backend benchmarks](../research/benchmarks/native-backend.md)).
 
+The path is an object with `vertices` and `edges` (in order from the start),
+`depth` (the number of edges) and `score`: the product of the edges'
+`confidence` values, a missing, null or non-numeric one counting as `1.0`,
+times `0.8` per edge.
+
 Traversal directions:
 
 - `OUTBOUND`

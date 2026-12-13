@@ -635,6 +635,7 @@ impl run::TraversalSource for InMemoryDataset {
             from_core_direction(opts.direction),
             opts.min_depth,
             opts.max_depth,
+            opts.path_decay,
         )
         .ok()
     }

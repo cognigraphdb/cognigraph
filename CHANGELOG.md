@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.85 - 2026-12-13
+
+- Fixes: the in-memory reference engine of the query crate gives a
+  traversal's path the same `score` as Native (edge confidences times 0.8
+  per edge, 1.0 at depth zero); it used to leave it out. The CGQL reference
+  now describes the path's fields.
+
 ## v2.9.84 - 2026-12-13
 
 - Fixes: `IS_SAME_COLLECTION` returns null for an id with an empty
