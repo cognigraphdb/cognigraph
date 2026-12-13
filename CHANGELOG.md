@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.77 - 2026-12-13
+
+- Query console: automatic validation never runs a query, even with a
+  comment between EXPLAIN and ANALYZE or a query that starts with ANALYZE,
+  which is now marked in the editor.
+
 ## v2.9.76 - 2026-12-13
 
 - Bind variables in the query console keep the numbers as typed: an integer

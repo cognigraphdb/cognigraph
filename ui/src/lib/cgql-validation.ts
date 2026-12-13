@@ -1,28 +1,63 @@
 import type { Diagnostic } from "@codemirror/lint";
 import { exactNumbersSupported, firstInexactNumber, parseExactJson } from "./exact-json.ts";
 
-export interface PreparedCgqlValidation {
-  query: string;
-  lineOffset: number;
+/**
+ * The request the editor sends to validate a query. It asks the server for
+ * the plan and never executes it: an ANALYZE after EXPLAIN is blanked, and a
+ * query that starts with ANALYZE gets a local diagnostic instead of a request.
+ */
+export type PreparedCgqlValidation =
+  | { query: string; lineOffset: number }
+  | { diagnostic: Diagnostic };
+
+/** Skips what the CGQL grammar ignores between tokens: spaces, tabs, line ends and `//` comments. */
+function skipTrivia(query: string, from: number) {
+  let at = from;
+  while (at < query.length) {
+    const char = query[at];
+    if (char === " " || char === "\t" || char === "\n" || char === "\r") {
+      at += 1;
+    } else if (query.startsWith("//", at)) {
+      at += 2;
+      while (at < query.length && query[at] !== "\n" && query[at] !== "\r") at += 1;
+    } else {
+      break;
+    }
+  }
+  return at;
+}
+
+// The grammar's keywords: ASCII letters in any case, not followed by an
+// identifier character. Without the `u` flag, `i` folds ASCII letters only.
+const EXPLAIN = /EXPLAIN(?![A-Za-z0-9_])/iy;
+const ANALYZE = /ANALYZE(?![A-Za-z0-9_])/iy;
+
+function keywordAt(query: string, at: number, keyword: RegExp) {
+  keyword.lastIndex = at;
+  return keyword.test(query);
 }
 
 export function prepareCgqlValidation(query: string): PreparedCgqlValidation {
-  const leadingTrivia = query.match(/^(?:(?:\s+)|(?:\/\/[^\n]*(?:\n|$)))*/)?.[0] ?? "";
-  const body = query.slice(leadingTrivia.length);
-  const analyze = /^EXPLAIN(\s+)(ANALYZE)\b/i.exec(body);
-  if (analyze) {
-    const whitespace = analyze[1] ?? "";
-    const analyzeKeyword = analyze[2] ?? "ANALYZE";
-    const analyzeStart = leadingTrivia.length + "EXPLAIN".length + whitespace.length;
+  const first = skipTrivia(query, 0);
+  if (keywordAt(query, first, ANALYZE)) {
     return {
-      query: `${query.slice(0, analyzeStart)}${" ".repeat(analyzeKeyword.length)}${query.slice(
-        analyzeStart + analyzeKeyword.length,
-      )}`,
-      lineOffset: 0,
+      diagnostic: {
+        from: first,
+        to: first + "ANALYZE".length,
+        severity: "error",
+        source: "CGQL",
+        message: "ANALYZE must follow EXPLAIN",
+      },
     };
   }
-  if (/^EXPLAIN\b/i.test(body)) return { query, lineOffset: 0 };
-  return { query: `EXPLAIN\n${query}`, lineOffset: 1 };
+  if (!keywordAt(query, first, EXPLAIN)) return { query: `EXPLAIN\n${query}`, lineOffset: 1 };
+  const second = skipTrivia(query, first + "EXPLAIN".length);
+  if (!keywordAt(query, second, ANALYZE)) return { query, lineOffset: 0 };
+  const end = second + "ANALYZE".length;
+  return {
+    query: `${query.slice(0, second)}${" ".repeat(end - second)}${query.slice(end)}`,
+    lineOffset: 0,
+  };
 }
 
 export function diagnosticFromCgqlError(

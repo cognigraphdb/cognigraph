@@ -46,6 +46,7 @@ export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notif
       if (missingBinds.length > 0) return missingBinds;
       const prepared = prepareCgqlValidation(candidate);
       lint.current?.abort();
+      if ("diagnostic" in prepared) return [prepared.diagnostic];
       const controller = new AbortController();
       lint.current = controller;
       try {
