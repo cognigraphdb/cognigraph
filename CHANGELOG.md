@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.80 - 2026-12-13
+
+- TypeScript client: `login` is never retried, even when its options carry
+  `idempotent: true`, so a shared options object cannot repeat a sign-in.
+
 ## v2.9.79 - 2026-12-13
 
 - TypeScript client: `login`, the document and index helpers and `health`

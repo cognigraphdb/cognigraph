@@ -83,7 +83,10 @@ export interface CallOptions {
   signal?: AbortSignal;
   /** Overrides the client's `timeoutMs` for this call. */
   timeoutMs?: number;
-  /** Mark a raw `request()` as safe to retry under the client's retry policy. */
+  /**
+   * Mark a raw `request()` as safe to retry under the client's retry policy.
+   * Typed helpers ignore it: reads are retried and writes and login are not.
+   */
   idempotent?: boolean;
 }
 
