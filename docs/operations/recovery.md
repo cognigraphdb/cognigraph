@@ -154,7 +154,8 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
 
 - `store check` prints one line per unreadable row (`collection/key`, its
   size and the parser's error) and exits 3 when it finds any, 0 when every
-  row can be read.
+  row can be read. It also lists rows that share a value under a unique
+  index; see [below](#rows-that-share-a-unique-value).
 - `store export-row` writes the row's stored text, as it is, to a new
   owner-only file, so it can be kept or rewritten by hand.
 - `store remove-row` writes a new store without that row and without the
@@ -172,3 +173,32 @@ only reads it. A store that a running server holds open is refused, and while
 a command runs no server can open the store. Neither command replaces an existing file. Point
 `COGNIGRAPH_NATIVE_PATH` at the new store once `store check` reports it
 clean, and keep the old one until the server has started on the new one.
+
+## Rows that share a unique value
+
+A store written by a version that built a unique index over `embedding`
+without the vectors already stored could take rows that hold the same value
+under that index. A server opens such a store, keeps the value for the row
+with the smallest key, refuses every write that would add another row with
+it, and logs a warning that names the collection, the index and the keys. It
+cannot choose which row should keep the value, so the rows stay until they
+are resolved. `store check` lists them offline, for every unique index of
+the store:
+
+```sh
+cognigraph store check ./data.redb
+```
+
+- Each set of rows that hold one value is a line
+  `shared<TAB>collection<TAB>index<TAB>key<TAB>key…`, keys in order. The
+  value itself is not printed (it can be a whole embedding).
+- A row the parser cannot read is listed as an unreadable row and left out
+  of these sets; a sparse index leaves out the rows it exempts.
+- The exit status is 4 when every row can be read but some share a value,
+  3 when any row cannot be read (whether or not others share a value), and
+  0 when neither is found.
+
+To resolve a set, start the server, decide which row keeps the value, and
+change that value in the others or remove them through the API. The server
+keeps refusing a new duplicate throughout. Run `store check` again, with the
+server stopped, until it exits 0.

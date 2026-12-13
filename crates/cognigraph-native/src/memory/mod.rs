@@ -2,6 +2,7 @@ mod backend;
 mod batch;
 mod bulk;
 pub use bulk::BulkInsertRefusal;
+pub(crate) use indexes::{reads_marker, value_key};
 pub use stored_rows::UniqueConflict;
 #[cfg(test)]
 mod batch_merge_tests;
