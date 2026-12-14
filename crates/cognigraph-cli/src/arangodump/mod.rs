@@ -465,3 +465,7 @@ mod resolution_tests;
 #[cfg(test)]
 #[path = "report_paths_tests.rs"]
 mod report_paths_tests;
+
+#[cfg(test)]
+#[path = "report_name_tests.rs"]
+mod report_name_tests;

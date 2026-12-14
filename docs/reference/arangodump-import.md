@@ -49,7 +49,9 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
   directory counts as that directory, and two names in one directory are
   compared the way that directory's filesystem compares them, so `Store.redb`
   and `store.redb` are one file where the filesystem folds case. A collision
-  is a usage error (exit 2) before anything is read or written.
+  is a usage error (exit 2) before anything is read or written. Any other
+  name the directory can hold is accepted for the report, however long: the
+  comparison and the report's temporary file use names of their own length.
 - The existing `cognigraph import SNAPSHOT.json` (HTTP snapshot restore) is
   unchanged; the two forms cannot be combined.
 

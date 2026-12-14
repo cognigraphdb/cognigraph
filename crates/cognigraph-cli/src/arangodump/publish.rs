@@ -186,29 +186,30 @@ fn within(dir: &Path, root: &Path) -> io::Result<bool> {
 }
 
 /// Whether two names in `dir` name the same entry there: equal, or equal
-/// under the directory's case or Unicode folding. A probe file named after
-/// the first is looked up under the second and removed again.
+/// under the directory's case or Unicode folding. A probe file with exactly
+/// the first name is created in a new private directory inside `dir`, which
+/// takes its folding from `dir`, looked up under the second name, and
+/// removed with that directory. The names keep their own length, so any
+/// two names `dir` can hold can be compared.
 fn same_entry(dir: &Path, first: &std::ffi::OsStr, second: &std::ffi::OsStr) -> io::Result<bool> {
     if first == second {
         return Ok(true);
     }
-    let tag = format!(".cognigraph-name-probe-{}-", uuid::Uuid::new_v4());
-    let named = |name: &std::ffi::OsStr| {
-        let mut probe = std::ffi::OsString::from(&tag);
-        probe.push(name);
-        dir.join(probe)
-    };
-    let probe = named(first);
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)?;
-    let aliased = match fs::symlink_metadata(named(second)) {
-        Ok(_) => Ok(identity(&probe)? == identity(&named(second))?),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    };
-    let _ = fs::remove_file(&probe);
+    let probes = dir.join(format!(".cognigraph-name-probe-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&probes)?;
+    let aliased = (|| {
+        let probe = probes.join(first);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)?;
+        match fs::symlink_metadata(probes.join(second)) {
+            Ok(_) => Ok(identity(&probe)? == identity(&probes.join(second))?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    })();
+    let _ = fs::remove_dir_all(&probes);
     aliased
 }
 
@@ -277,12 +278,10 @@ pub(crate) fn link_new(store: &Path, output: &Path) -> io::Result<()> {
 }
 
 /// Write the report under a temporary name in its directory, then rename.
+/// The temporary name has a fixed length, so a report may have any name its
+/// directory can hold.
 pub(crate) fn write_report(path: &Path, body: &[u8]) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temporary = path.with_file_name(format!(".{name}.tmp-{}", uuid::Uuid::new_v4()));
+    let temporary = path.with_file_name(format!(".cognigraph-report-{}.tmp", uuid::Uuid::new_v4()));
     let written = (|| {
         let mut file = File::create(&temporary)?;
         file.write_all(body)?;
