@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.98 - 2026-12-14
+
+- Fix: declaring an index again on a collection that a store written before
+  v2.9.82 lists only through that declaration now creates the collection, as
+  a first declaration does. Until then the index listing reports that the
+  declaration serves no reads.
+
 ## v2.9.97 - 2026-12-14
 
 - Fix: an index declared without a name on a field containing `/` or NUL is

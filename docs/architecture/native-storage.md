@@ -404,6 +404,11 @@ a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
 serves reads, for the index listing. Compound unique constraints are
 enforced only, never read.
 
+A declaration whose collection does not exist, which a store written before
+v2.9.82 can hold, answers no read and reports that it serves none; opening
+the store leaves it as it is, and declaring the same index again creates the
+collection, as a first declaration does.
+
 A non-unique index answers a filtered listing when every one of its fields
 has such an equality; the candidates are the union over every combination
 of equal values, in key order, and every predicate is applied to them. Its
