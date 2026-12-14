@@ -392,33 +392,45 @@ fn walk_reader<S: Sink>(
 }
 
 /// Read a whole snapshot from `reader`, one document at a time, and check
-/// that it is complete, with the same rules as an import. Returns the
-/// number of collections.
+/// that it is complete, with the same rules as an import: names given once
+/// and each collection entry's settings in a shape the import accepts.
+/// Returns the number of collections.
 pub fn check_snapshot(reader: impl std::io::Read) -> Result<usize, String> {
     let mut names = Names::default();
     walk_reader(reader, &mut names, |error| {
         format!("the server response is not a complete snapshot ({error})")
     })?;
-    Ok(names.0.len())
+    Ok(names.seen.len())
 }
 
-/// A sink that only checks collection names.
+/// A sink that checks collection names and each entry's settings, holding
+/// only the settings of the entry being read.
 #[derive(Default)]
-struct Names(BTreeSet<String>);
+struct Names {
+    seen: BTreeSet<String>,
+    settings: Map<String, Value>,
+}
 
 impl Sink for Names {
     fn begin(&mut self, name: &str) -> Result<(), String> {
-        if !self.0.insert(name.to_string()) {
+        if !self.seen.insert(name.to_string()) {
             return Err(format!("collection `{name}` appears twice in the snapshot"));
         }
         Ok(())
     }
-    fn setting(&mut self, _: &str, _: String, _: Value) {}
+    fn setting(&mut self, _: &str, field: String, value: Value) {
+        self.settings.insert(field, value);
+    }
     fn document(&mut self, _: &str, _: String, _: Value) -> Result<(), String> {
         Ok(())
     }
-    fn end(&mut self, _: &str) -> Result<(), String> {
-        Ok(())
+    /// The settings may follow the documents, so the entry is checked once
+    /// it is closed, with the import's own rule.
+    fn end(&mut self, name: &str) -> Result<(), String> {
+        let settings = Value::Object(std::mem::take(&mut self.settings));
+        cognigraph_core::snapshot::check_collection_entry(name, &settings).map_err(|error| {
+            format!("the server response is not a snapshot the import accepts: {error}")
+        })
     }
 }
 
