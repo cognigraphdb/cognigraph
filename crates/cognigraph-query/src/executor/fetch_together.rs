@@ -17,10 +17,13 @@ enum Slot<F, T> {
 
 /// Start `start(item)` for each item, at most `limit` started and not yet
 /// handed back at a time, and hand back each answer in item order through
-/// `finish`. `start` runs just before an item's read is sent, so a check it
-/// makes (deadline, budget) stops further reads; the first error from
-/// `start`, a read or `finish` ends the run, and the reads still in flight
-/// are dropped.
+/// `finish`. `start` runs when an item joins the batch in flight, before
+/// any read of that batch is polled, so a check it makes (deadline, budget)
+/// holds for the batch as it was queued. A read is sent on its first poll,
+/// after the reads ahead of it have been polled; a check that must hold when
+/// the read is sent belongs at the start of the future `start` returns. The
+/// first error from `start`, a read or `finish` ends the run, and the reads
+/// still in flight, sent or not, are dropped.
 pub(super) async fn in_order<I, F, T, E>(
     items: Vec<I>,
     limit: usize,
