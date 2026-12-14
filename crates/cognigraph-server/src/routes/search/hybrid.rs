@@ -315,6 +315,15 @@ pub(super) async fn hybrid_search(
     });
     // The rows past `limit` are dropped here with their documents, uncopied.
     ranked.truncate(req.limit);
+    // Each term is finite, but their sum can pass the largest double. Such a
+    // score cannot be written as a number, so the request is refused before
+    // anything is returned or cached. It sorts first, so the kept rows hold it.
+    if let Some((doc_id, _)) = ranked.iter().find(|(_, (score, _))| !score.is_finite()) {
+        return Err(super::invalid(format!(
+            "the fused score of `{doc_id}` is not a finite number: lower \
+             `bm25_weight`, `vector_weight` or `side_view_weight`, or raise `rrf_k`"
+        )));
+    }
     let mut results = Vec::with_capacity(ranked.len());
     for (doc_id, (score, candidate)) in ranked {
         // A document only the side-view leg found is read now.
@@ -464,6 +473,10 @@ mod side_view_cache_tests;
 #[cfg(test)]
 #[path = "hybrid_zero_weight_tests.rs"]
 mod zero_weight_tests;
+
+#[cfg(test)]
+#[path = "hybrid_score_overflow_tests.rs"]
+mod score_overflow_tests;
 
 #[cfg(test)]
 mod tests {
