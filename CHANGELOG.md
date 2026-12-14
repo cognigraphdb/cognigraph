@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.96 - 2026-12-14
+
+- Fix: a backup of a store written before v2.9.45 that still holds an index
+  over the `_vector` read marker restores again. Exports leave that index
+  out, and imports skip it with a warning, including exports taken by
+  earlier releases.
+
 ## v2.9.95 - 2026-12-14
 
 - Data-integrity fix: in a store whose rows already shared a value under a

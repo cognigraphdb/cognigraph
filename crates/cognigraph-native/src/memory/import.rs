@@ -271,6 +271,17 @@ fn plan_collection<'a>(
         let def: IndexDef = serde_json::from_value(def.clone()).map_err(|e| {
             CogniGraphError::ValidationError(format!("snapshot index on `{name}` is invalid: {e}"))
         })?;
+        // A definition over the read marker, which an export taken by an
+        // earlier release copied from a store written before v2.9.45, holds
+        // nothing and answers nothing: it is skipped, not declared.
+        if indexes::reads_marker(&def) {
+            tracing::warn!(
+                collection = name,
+                index = indexes::index_name(&def),
+                "snapshot index reads `_vector`, which is derived on reads and never stored;                  it is skipped"
+            );
+            continue;
+        }
         let Some(stored) = NativeBackend::new_definition(state, name, Some(collection_type), &def)?
         else {
             continue;
