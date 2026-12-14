@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.114 - 2026-12-14
+
+- Fix: `SLICE` truncates a negative fractional start or length toward zero
+  before counting from the end, as documented: `SLICE([1,2,3], -1.5)` is
+  `[3]`, not `[2,3]`.
+
 ## v2.9.113 - 2026-12-14
 
 - Fix: when the first `DOCUMENT()` lookup or correlated traversal of a batch

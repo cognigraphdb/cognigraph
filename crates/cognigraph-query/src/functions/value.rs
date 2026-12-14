@@ -183,12 +183,13 @@ fn clamp_index(raw: f64, len: usize) -> usize {
 }
 
 /// `SLICE(array, start [, length])`. Negative `start` counts from the end; a
-/// negative `length` drops that many elements from the end instead.
+/// negative `length` drops that many elements from the end instead. Both
+/// truncate toward zero first, so `-1.5` is `-1` and `-0.5` is `0`.
 pub(super) fn fn_slice(args: &[Value]) -> Value {
     let Some(items) = args[0].as_array() else {
         return Value::Null;
     };
-    let Some(start_raw) = args[1].as_f64() else {
+    let Some(start_raw) = args[1].as_f64().map(f64::trunc) else {
         return Value::Null;
     };
     let len = items.len();
@@ -196,7 +197,7 @@ pub(super) fn fn_slice(args: &[Value]) -> Value {
     let end = match args.get(2) {
         None | Some(Value::Null) => len,
         Some(value) => {
-            let Some(count) = value.as_f64() else {
+            let Some(count) = value.as_f64().map(f64::trunc) else {
                 return Value::Null;
             };
             if count < 0.0 {
