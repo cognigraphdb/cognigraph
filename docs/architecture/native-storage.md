@@ -425,5 +425,10 @@ opening the store logs a warning naming it so it can be dropped. Opening a
 store rebuilds, from the stored rows, the entries of any unique constraint
 over `embedding`; rows that already share a value under such a constraint
 (possible in a resident store written before v2.9.45) are logged as a
-warning naming the collection, the index and the keys, and only new writes
-are checked against it.
+warning naming the collection, the index and the keys. Their value stays
+reserved until the last of them leaves: the resident state records every
+holder of such a value (`shared` in `NativeState`), a holder that changes
+or leaves, directly or inside a batch, hands the entry to one that remains,
+a holder may rewrite its own value, and no other row can take it. Because
+these entries are rebuilt at every open, the stored entry of a shared value
+may name any of its holders, or none once the recorded one has left.
