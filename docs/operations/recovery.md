@@ -178,11 +178,13 @@ clean, and keep the old one until the server has started on the new one.
 
 A store written by a version that built a unique index over `embedding`
 without the vectors already stored could take rows that hold the same value
-under that index. A server opens such a store, keeps the value for the row
-with the smallest key, refuses every write that would add another row with
-it, and logs a warning that names the collection, the index and the keys. It
-cannot choose which row should keep the value, so the rows stay until they
-are resolved. `store check` lists them offline, for every unique index of
+under that index. A server opens such a store, logs a warning that names
+the collection, the index and the keys, and keeps the value reserved for
+those rows until the last of them leaves: any of them can be changed,
+rewritten with the same value or removed, by a single write or inside a
+batch, and every write that would give the value to another row is refused.
+It cannot choose which row should keep the value, so the rows stay until
+they are resolved. `store check` lists them offline, for every unique index of
 the store:
 
 ```sh
@@ -199,6 +201,7 @@ cognigraph store check ./data.redb
   0 when neither is found.
 
 To resolve a set, start the server, decide which row keeps the value, and
-change that value in the others or remove them through the API. The server
-keeps refusing a new duplicate throughout. Run `store check` again, with the
+change that value in the others or remove them through the API, in any
+order. The server keeps refusing a new duplicate throughout, and takes one
+again once no row holds the value. Run `store check` again, with the
 server stopped, until it exits 0.

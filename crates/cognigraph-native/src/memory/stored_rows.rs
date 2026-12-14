@@ -1,7 +1,7 @@
 //! Rows in their stored form for index builds, and the check that makes
 //! unique entries over the vector fields whole when a store opens.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cognigraph_core::{IndexDef, Result};
 use serde_json::Value;
@@ -47,9 +47,10 @@ impl NativeBackend {
     /// over, and then admit duplicates of them. Opening a store runs this,
     /// so those entries are whole again and every later write is checked;
     /// rows that already duplicate each other are logged, as the constraint
-    /// cannot repair them. A definition over the read marker, which an
-    /// earlier version accepted, holds nothing and answers no lookup; it is
-    /// logged so it can be dropped.
+    /// cannot repair them, and their value stays reserved until the last of
+    /// them leaves (`shared_holders.rs`). A definition over the read
+    /// marker, which an earlier version accepted, holds nothing and answers
+    /// no lookup; it is logged so it can be dropped.
     pub fn verify_vector_constraints(&self) -> Result<Vec<UniqueConflict>> {
         let mut state = self.write_state()?;
         for (collection, defs) in &state.indexes {
@@ -82,10 +83,12 @@ impl NativeBackend {
                 Ok(())
             })?;
             let mut entries = HashMap::new();
+            let mut shared = HashMap::new();
             for (vk, mut keys) in holders {
                 keys.sort();
-                entries.insert(vk, keys[0].clone());
+                entries.insert(vk.clone(), keys[0].clone());
                 if keys.len() > 1 {
+                    shared.insert(vk, keys.iter().cloned().collect::<BTreeSet<_>>());
                     tracing::warn!(
                         collection,
                         index = name,
@@ -102,9 +105,14 @@ impl NativeBackend {
             }
             state
                 .unique
+                .entry(collection.clone())
+                .or_default()
+                .insert(name.clone(), entries);
+            state
+                .shared
                 .entry(collection)
                 .or_default()
-                .insert(name, entries);
+                .insert(name, shared);
         }
         Ok(conflicts)
     }

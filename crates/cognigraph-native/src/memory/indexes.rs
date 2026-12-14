@@ -20,6 +20,8 @@ use serde_json::Value;
 
 use crate::storage::StoreOp;
 
+use super::shared_holders::{holders, is_shared, release};
+
 use super::lookup_keys::{
     MAX_LOOKUP_KEYS, covered_value_keys, equal_value_keys, lookup_key_count, names_field,
 };
@@ -317,9 +319,10 @@ pub(super) fn entries_of(state: &NativeState, collection: &str, doc: &Value) -> 
         .collect()
 }
 
-/// In-flight overrides for one batch: `Some(key)` = pending holder,
-/// `None` = freed within the batch.
-pub(super) type Shadow = HashMap<(String, String, String), Option<String>>;
+/// In-flight holders for one batch: every row that holds a value after the
+/// batch's earlier operations, for each value they touched. An empty set is
+/// a value freed within the batch.
+pub(super) type Shadow = HashMap<(String, String, String), BTreeSet<String>>;
 
 /// Check `doc` (to be stored as `key`) against the stored entries plus the
 /// batch shadow; returns the entries it will contribute.
@@ -337,53 +340,55 @@ pub(super) fn check(
         ..
     } in entries.iter().filter(|entry| entry.unique)
     {
-        let shadowed = shadow.get(&(collection.to_string(), index.clone(), vk.clone()));
-        let holder = match shadowed {
+        // A row that already holds the value may keep it, beside any other
+        // holder of a value shared before the constraint covered it; any
+        // other row holding it refuses the write.
+        let current = match shadow.get(&(collection.to_string(), index.clone(), vk.clone())) {
             Some(pending) => pending.clone(),
-            None => state
-                .unique
-                .get(collection)
-                .and_then(|per_index| per_index.get(index))
-                .and_then(|map| map.get(vk))
-                .cloned(),
+            None => holders(state, collection, index, vk),
         };
-        if let Some(holder) = holder
-            && holder != key
-        {
+        let other = (!current.contains(key))
+            .then(|| current.first().cloned())
+            .flatten();
+        if let Some(holder) = other {
             return Err(violation(collection, index, &holder));
         }
     }
     Ok(entries)
 }
 
-/// Record a write in the batch shadow: old entries freed, new ones held.
+/// Record a write in the batch shadow: `key` stops holding its old values
+/// and holds its new ones. Another row that holds an old value keeps it.
 pub(super) fn shadow_write(
     shadow: &mut Shadow,
+    state: &NativeState,
     collection: &str,
     key: &str,
     removed: &Entries,
     added: &Entries,
 ) {
     for entry in removed.iter().filter(|entry| entry.unique) {
-        shadow.insert(
-            (
-                collection.into(),
-                entry.index.clone(),
-                entry.value_key.clone(),
-            ),
-            None,
-        );
+        pending(shadow, state, collection, entry).remove(key);
     }
     for entry in added.iter().filter(|entry| entry.unique) {
-        shadow.insert(
-            (
-                collection.into(),
-                entry.index.clone(),
-                entry.value_key.clone(),
-            ),
-            Some(key.to_string()),
-        );
+        pending(shadow, state, collection, entry).insert(key.to_string());
     }
+}
+
+/// The batch's holders of `entry`'s value, starting from the stored ones.
+fn pending<'a>(
+    shadow: &'a mut Shadow,
+    state: &NativeState,
+    collection: &str,
+    entry: &Entry,
+) -> &'a mut BTreeSet<String> {
+    shadow
+        .entry((
+            collection.into(),
+            entry.index.clone(),
+            entry.value_key.clone(),
+        ))
+        .or_insert_with(|| holders(state, collection, &entry.index, &entry.value_key))
 }
 
 /// Store operations for one document's unique entry delta: deletes before
@@ -422,18 +427,18 @@ pub(super) fn apply(
     removed: &Entries,
     added: &Entries,
 ) {
-    let per_collection = state.unique.entry(collection.to_string()).or_default();
-    for Entry {
-        index,
-        value_key: vk,
-        ..
-    } in removed.iter().filter(|entry| entry.unique)
-    {
-        if let Some(map) = per_collection.get_mut(index)
-            && map.get(vk).is_some_and(|holder| holder == key)
-        {
-            map.remove(vk);
+    let keeps = |entry: &Entry| {
+        added.iter().any(|kept| {
+            kept.unique && kept.index == entry.index && kept.value_key == entry.value_key
+        })
+    };
+    for entry in removed.iter().filter(|entry| entry.unique) {
+        // A row that keeps a shared value goes on holding it beside the
+        // others; releasing it first would end the sharing record.
+        if keeps(entry) && is_shared(state, collection, &entry.index, &entry.value_key) {
+            continue;
         }
+        release(state, collection, &entry.index, &entry.value_key, key);
     }
     for Entry {
         index,
@@ -441,7 +446,12 @@ pub(super) fn apply(
         ..
     } in added.iter().filter(|entry| entry.unique)
     {
-        per_collection
+        // A shared value keeps its record; the row that writes it already
+        // holds it, so it may stand as the recorded holder.
+        state
+            .unique
+            .entry(collection.to_string())
+            .or_default()
             .entry(index.clone())
             .or_default()
             .insert(vk.clone(), key.to_string());
@@ -615,6 +625,9 @@ impl NativeBackend {
         if let Some(per_collection) = state.unique.get_mut(collection) {
             per_collection.remove(name);
         }
+        if let Some(per_collection) = state.shared.get_mut(collection) {
+            per_collection.remove(name);
+        }
         if let Some(per_collection) = state.lookups.get_mut(collection) {
             per_collection.remove(name);
         }
@@ -673,6 +686,7 @@ impl NativeBackend {
     pub(super) fn indexes_forget_collection(&self, state: &mut NativeState, collection: &str) {
         state.indexes.remove(collection);
         state.unique.remove(collection);
+        state.shared.remove(collection);
         state.lookups.remove(collection);
     }
 }

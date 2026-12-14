@@ -230,7 +230,7 @@ impl NativeBackend {
                     .map(|old| indexes::entries_of(state, planned.name, old))
                     .unwrap_or_default();
                 let added = indexes::check(state, &shadow, planned.name, key, doc)?;
-                indexes::shadow_write(&mut shadow, planned.name, key, &removed, &added);
+                indexes::shadow_write(&mut shadow, state, planned.name, key, &removed, &added);
                 deltas.push((removed, added));
             }
         }

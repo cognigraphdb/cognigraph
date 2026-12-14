@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.95 - 2026-12-14
+
+- Data-integrity fix: in a store whose rows already shared a value under a
+  unique index over `embedding` (possible in resident stores written before
+  v2.9.45), changing or removing one of those rows, directly or in a batch,
+  no longer lets a new row take the value while another still holds it.
+
 ## v2.9.94 - 2026-12-13
 
 - Maintenance: removed an empty editor leftover from the cache crate, and

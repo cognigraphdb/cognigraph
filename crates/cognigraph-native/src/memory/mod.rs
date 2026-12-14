@@ -45,6 +45,7 @@ mod search;
 mod secondary_lookup_tests;
 #[cfg(test)]
 mod shape_tests;
+mod shared_holders;
 #[cfg(test)]
 mod sidecar_validity_tests;
 #[cfg(test)]
@@ -210,6 +211,9 @@ struct NativeState {
     indexes: crate::storage_indexes::IndexDefs,
     /// Unique index entries mirrored from redb: collection -> index -> value key -> doc key.
     unique: crate::storage_indexes::UniqueEntries,
+    /// Every holder of a value more than one stored row holds under a
+    /// unique index; see `shared_holders.rs`.
+    shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
     /// The store identity of the last published commit. Readers compare
@@ -379,6 +383,7 @@ impl NativeBackend {
                 collection_types,
                 indexes,
                 unique,
+                shared: Default::default(),
                 lookups: Default::default(),
                 published,
             }),
