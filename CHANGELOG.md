@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.99 - 2026-12-14
+
+- Documentation: the storage guide now says that each unique index over
+  `embedding` costs one pass over its collection's rows every time a store
+  opens. Other unique indexes still open from their stored entries.
+
 ## v2.9.98 - 2026-12-14
 
 - Fix: declaring an index again on a collection that a store written before
