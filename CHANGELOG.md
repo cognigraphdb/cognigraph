@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.107 - 2026-12-14
+
+- Fix: accepted rank hints no longer reorder graph facts traced over
+  application edges, where the response already reports them as inert; they
+  reweight only facts in the `facts` collection.
+
 ## v2.9.106 - 2026-12-14
 
 - Fix: a vector search on resident storage with sidecar vectors no longer

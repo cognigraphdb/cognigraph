@@ -93,18 +93,22 @@ documents, say) the leg weighs less, down to nothing, and the response's
 curl -s -X POST $COGNIGRAPH_URL/api/search/graph-augmented -H "content-type: application/json" -d '{
   "query": "who supplies the data platform?",
   "collection": "chunks_raw",
-  "edge_collection": "document_relations",
+  "edge_collection": "facts",
   "threshold": 0.5, "seed_limit": 5, "max_depth": 2
 }'
 ```
 
 Semantic seeds → graph expansion along `edge_collection` → plus a ranked
-**`graph_facts`** array drawn from the `facts` collection (guide 04):
-compact `A --REL--> B` lines, reweighted by any accepted
-`relation_rank_hint` neurons. Only those neurons are read for the
-reweighting, so its cost follows the number of accepted hints, not the size
-of the `neurons` collection. `graph_facts` is what you feed an LLM as a
-grounded, ontology-governed context block — that is the GraphRAG payload.
+**`graph_facts`** array drawn from the edges that expansion traversed:
+compact `A --REL--> B` lines. The example traverses `facts`, the edges
+construction grounds (guide 04), and only there do accepted
+`relation_rank_hint` neurons reweight the ranking. `edge_collection`
+defaults to the application-written `document_relations`; over it, or any
+other collection, accepted hints weigh nothing and Enterprise adds an
+`inert_rank_hints` warning saying so. Only accepted hints are read, so the
+cost follows their number, not the size of the `neurons` collection.
+`graph_facts` is what you feed an LLM as a grounded, ontology-governed
+context block — that is the GraphRAG payload.
 
 Each result row says how it was found. A seed has `source: "semantic"` and
 its cosine `score`, even when another seed also links to it. A document
