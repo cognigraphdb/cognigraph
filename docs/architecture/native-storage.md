@@ -406,6 +406,15 @@ left out as it is from `get_document`. `get_edges_page` walks the same keys
 from its cursor in key order and reads, re-checks and clones only the page's
 edges plus one, to learn whether more remain.
 
+A traversal expands each vertex from the same index: it takes the keys
+listed for the vertex on the asked side (both sides for `any`), follows
+each key once per expansion, so a self-loop listed on both sides is one
+step, and keeps a step only when the edge's stored `_from` and `_to`
+still connect the vertex in the asked direction. In paged mode an edge
+written after the walk took the index is read with its new endpoints;
+moved away from the vertex it is skipped, and a self-loop moved to another
+vertex is that one step.
+
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the
 constraint's entries (`unique` in `NativeState`, mirrored from

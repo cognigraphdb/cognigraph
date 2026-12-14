@@ -1,7 +1,9 @@
 //! A paged traversal follows the adjacency index it took when it started and
 //! reads each edge afterwards. An edge moved in between is read with its new
 //! endpoints; a step is returned only when the edge it reads connects the
-//! step's vertices in the requested direction.
+//! step's vertices in the requested direction. In any direction a self-loop
+//! is listed as both outbound and inbound at its vertex; moved away, it is
+//! still one edge and gives one step.
 
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -211,6 +213,91 @@ const CASES: &[Case] = &[
         before: &["v/a -k0- v/b", "v/a -k1- v/e"],
         during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
+    },
+    Case {
+        label: "self-loop moved outbound, any direction",
+        edges: &[("k0", "v/a", "v/b"), ("z", "v/a", "v/a")],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("z", "v/a", "v/d"),
+        before: &["v/a -k0- v/b"],
+        during: &["v/a -k0- v/b", "v/a -z- v/d"],
+        after: &["v/a -k0- v/b", "v/a -z- v/d"],
+    },
+    Case {
+        label: "self-loop moved inbound, any direction",
+        edges: &[("k0", "v/a", "v/b"), ("z", "v/a", "v/a")],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("z", "v/d", "v/a"),
+        before: &["v/a -k0- v/b"],
+        during: &["v/a -k0- v/b", "v/a -z- v/d"],
+        after: &["v/a -k0- v/b", "v/a -z- v/d"],
+    },
+    Case {
+        label: "self-loop at the second hop moved, any direction",
+        edges: &[("k0", "v/a", "v/b"), ("z", "v/b", "v/b")],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 2,
+        moved: ("z", "v/b", "v/d"),
+        before: &["v/a -k0- v/b"],
+        during: &["v/a -k0- v/b", "v/a -k0- v/b -z- v/d"],
+        after: &["v/a -k0- v/b", "v/a -k0- v/b -z- v/d"],
+    },
+    Case {
+        label: "self-loop moved beside parallel edges, any direction",
+        edges: &[
+            ("k0", "v/a", "v/b"),
+            ("k1", "v/a", "v/b"),
+            ("k2", "v/b", "v/a"),
+            ("z", "v/a", "v/a"),
+        ],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("z", "v/a", "v/b"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/b", "v/a -k2- v/b"],
+        during: &[
+            "v/a -k0- v/b",
+            "v/a -k1- v/b",
+            "v/a -k2- v/b",
+            "v/a -z- v/b",
+        ],
+        after: &[
+            "v/a -k0- v/b",
+            "v/a -k1- v/b",
+            "v/a -k2- v/b",
+            "v/a -z- v/b",
+        ],
+    },
+    Case {
+        label: "self-loop moved, outbound",
+        edges: &[("k0", "v/a", "v/b"), ("z", "v/a", "v/a")],
+        start: "v/a",
+        direction: Direction::Outbound,
+        max_depth: 1,
+        moved: ("z", "v/a", "v/d"),
+        before: &["v/a -k0- v/b"],
+        during: &["v/a -k0- v/b", "v/a -z- v/d"],
+        after: &["v/a -k0- v/b", "v/a -z- v/d"],
+    },
+    Case {
+        label: "self-loop kept, parallel edge moved, any direction",
+        edges: &[
+            ("k0", "v/a", "v/b"),
+            ("k1", "v/a", "v/b"),
+            ("z", "v/a", "v/a"),
+        ],
+        start: "v/a",
+        direction: Direction::Any,
+        max_depth: 1,
+        moved: ("k1", "v/b", "v/a"),
+        before: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        during: &["v/a -k0- v/b", "v/a -k1- v/b"],
+        after: &["v/a -k0- v/b", "v/a -k1- v/b"],
     },
     Case {
         label: "second hop",

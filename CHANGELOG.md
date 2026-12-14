@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.112 - 2026-12-14
+
+- Fix: on paged storage a traversal in any direction no longer returns one
+  path twice when a self-loop is moved to another vertex while it runs.
+
 ## v2.9.111 - 2026-12-14
 
 - Fix: a `VECTOR_SEARCH` query whose time budget is already spent when the
