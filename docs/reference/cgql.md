@@ -469,7 +469,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `UNIQUE(arr)` | 1 | dedupe under `==`, first occurrence kept, input order |
 | `SORTED(arr)` | 1 | ascending, in the SORT clause's order (without collation); non-array → null |
 | `SORTED_UNIQUE(arr)` | 1 | `SORTED` then deduped under `==` (`1` and `1.0` are one value, also inside arrays and objects), first of each tie kept |
-| `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; fractions truncate toward zero; out-of-range arguments, however large, clamp |
+| `SLICE(arr, start[, length])` | 2–3 | negative `start` counts from the end; negative `length` drops that many from the end; fractions truncate toward zero first (`-1.5` is `-1`, `-0.5` is `0`); out-of-range arguments, however large, clamp |
 | `FLATTEN(arr[, depth])` | 1–2 | depth defaults to 1 |
 | `INTERSECTION(a, b, ...)` | 2+ | values in EVERY argument, deduped, first-argument order; non-array → null |
 | `MINUS(a, b, ...)` | 2+ | values in the first and in none of the others, deduped |
