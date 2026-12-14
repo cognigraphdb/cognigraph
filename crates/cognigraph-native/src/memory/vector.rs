@@ -143,39 +143,46 @@ impl NativeBackend {
                 })
                 .collect());
         }
+        // Resident: the stored row holds the exact vector, and the model
+        // filter, the score and the returned document all come from that one
+        // row, as a whole-document read does. The published document can be
+        // a revision older than the row (a write is durable before it is
+        // published), so taking the model or the document from it could
+        // pair one revision with another's vector. A key the published state
+        // does not hold is skipped; a row that cannot be read fails the
+        // search rather than dropping the candidate.
         let state = self.read_state()?;
         let docs = collection(&state, collection_name)?;
-        let mut scored: Vec<(f64, &Value)> = Vec::new();
+        let mut scored: Vec<(f64, Value)> = Vec::new();
         for (_, key) in candidates {
-            let Some(doc) = docs.get(&key) else {
+            if !docs.contains_key(&key) {
+                continue;
+            }
+            let Some(row) = store.get_document_raw(collection_name, &key)? else {
                 continue;
             };
             if !opts.model_name.as_ref().is_none_or(|model| {
-                doc.get("model_name").and_then(Value::as_str) == Some(model.as_str())
+                row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
             }) {
                 continue;
             }
-            // The stored row holds the exact vector; a row that cannot be
-            // read fails the search rather than dropping the candidate.
-            let Some(truth) = store.get_document_raw(collection_name, &key)? else {
-                continue;
-            };
-            let score = truth
+            let score = row
                 .get("embedding")
                 .and_then(Value::as_array)
                 .and_then(|embedding| cosine_from_values(query_vector, embedding));
             if let Some(score) = score
                 && opts.threshold.is_none_or(|t| score >= t)
             {
-                scored.push((score, doc));
+                scored.push((score, row));
             }
         }
+        drop(state);
         scored.sort_by(|a, b| score_descending(a.0, b.0));
         scored.truncate(opts.limit);
         Ok(scored
             .into_iter()
-            .map(|(score, doc)| SearchHit {
-                document: doc.clone(),
+            .map(|(score, row)| SearchHit {
+                document: self.without_vector(row),
                 score,
                 source: Some("native".into()),
             })
@@ -250,3 +257,7 @@ pub(super) use cognigraph_core::scoring::{
 #[cfg(test)]
 #[path = "vector_rerank_tests.rs"]
 mod rerank_tests;
+
+#[cfg(test)]
+#[path = "vector_revision_tests.rs"]
+mod revision_tests;

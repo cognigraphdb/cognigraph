@@ -45,7 +45,11 @@ unreadable value) fails the search, traversal or edge upsert that needs it;
 only a row that no longer exists is skipped: a text hit or vector candidate
 deleted since its index was built, or the vertex at the end of a dangling
 edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
-revision check to their publication. Derived structures (text indexes,
+revision check to their publication. A sidecar vector search re-ranks each candidate
+from its stored row and takes the model filter and the returned document
+from that same row, so a hit never pairs one revision of a document with
+another revision's vector; a candidate the published state does not hold
+yet is left out, as a document read leaves it out. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.
 

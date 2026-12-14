@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.106 - 2026-12-14
+
+- Fix: a vector search on resident storage with sidecar vectors no longer
+  returns a document whose model or content belongs to one revision with the
+  score of another revision's vector while a write to it is being applied.
+
 ## v2.9.105 - 2026-12-14
 
 - Fix: a semantic or hybrid search no longer receives another query's cached
