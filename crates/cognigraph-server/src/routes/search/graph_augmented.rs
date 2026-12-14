@@ -524,5 +524,9 @@ mod tie_tests;
 mod assist_tests;
 
 #[cfg(test)]
+#[path = "graph_assist_order_tests.rs"]
+mod assist_order_tests;
+
+#[cfg(test)]
 #[path = "graph_read_failure_tests.rs"]
 mod read_failure_tests;

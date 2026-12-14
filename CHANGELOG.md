@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.109 - 2026-12-14
+
+- Documentation: the retrieval guide now says that a cache-assisted
+  graph-augmented answer is sorted by `fused_score`, so a row with a lower
+  `score` can come first, and that `score` keeps its fresh value.
+
 ## v2.9.108 - 2026-12-14
 
 - Fix: a hybrid search whose weights make a fused score overflow is now refused

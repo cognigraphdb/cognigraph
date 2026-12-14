@@ -115,8 +115,17 @@ its cosine `score`, even when another seed also links to it. A document
 reached only through the graph has `source: "graph"`, a `score` equal to
 the highest seed score × path score over every seed and path that reach
 it (a path scores the product of its edge confidences times `path_decay`
-per hop), and a `depth` equal to the fewest hops from any seed. Rows are
-sorted by `score`.
+per hop), and a `depth` equal to the fewest hops from any seed. A fresh
+answer's rows are sorted by `score`. When a weak cache hit assists
+(`"cached": "assisted"`), each row also gets `fused_score`, its fresh rank
+term plus weight for a document the cached list also holds, and the rows are
+sorted by `fused_score` instead: a row with a lower `score` can come first,
+and `score` keeps its fresh value. Those rows are what the cache stores,
+so a later exact or strong hit (`"cached": true`) serves them in the same
+order, `fused_score` included. Sorting such an answer by `score` discards
+the order the cache contributed; the
+[cache guide](../architecture/cache.md#cache-assisted-retrieval-semantic-hybrid-and-graph-augmented-search)
+gives the formula.
 
 ### The answer prompt (use this one)
 
