@@ -147,8 +147,19 @@ const BULK: usize = 2_000;
 
 /// The seeded graph plus one accepted MENTIONS rank hint among many other
 /// neurons, and a large collection of non-neuron documents.
-async fn counting_state() -> (AppState, Arc<CountingBackend>) {
+/// The seeded store with many neurons, of which one accepted rank hint.
+/// With `facts`, the seed's SUPPLIES and MENTIONS edges are also in the
+/// `facts` collection, the one accepted hints reweight.
+async fn counting_state_with(facts: bool) -> (AppState, Arc<CountingBackend>) {
     let inner = seeded_backend().await;
+    if facts {
+        for (to, relation) in [("entities/b", "SUPPLIES"), ("entities/c", "MENTIONS")] {
+            inner
+                .upsert_edge("facts", "entities/a", to, relation, json!({}))
+                .await
+                .unwrap();
+        }
+    }
     for index in 0..BULK {
         inner
             .create_document("bulk", json!({"_key": format!("b{index}"), "text": "x"}))
@@ -195,6 +206,10 @@ async fn counting_state() -> (AppState, Arc<CountingBackend>) {
     (state, backend)
 }
 
+async fn counting_state() -> (AppState, Arc<CountingBackend>) {
+    counting_state_with(false).await
+}
+
 async fn search(state: &AppState, overrides: Value) -> std::result::Result<Value, AppError> {
     let mut wire =
         json!({"query": "who supplies what", "collection": "embeddings", "threshold": 0.0});
@@ -221,8 +236,10 @@ fn rows_read(backend: &CountingBackend, collection: &str) -> usize {
 
 #[tokio::test]
 async fn boosts_read_only_the_accepted_rank_hints() {
-    let (state, backend) = counting_state().await;
-    let response = search(&state, json!({})).await.unwrap();
+    let (state, backend) = counting_state_with(true).await;
+    let response = search(&state, json!({"edge_collection": "facts"}))
+        .await
+        .unwrap();
     // The accepted hint still reweights the trace: MENTIONS outranks SUPPLIES.
     assert_eq!(
         response["graph_facts"][0]["relation"], "MENTIONS",
@@ -234,7 +251,7 @@ async fn boosts_read_only_the_accepted_rank_hints() {
 
 #[tokio::test]
 async fn a_request_cannot_name_another_collection_for_the_boost_read() {
-    let (state, backend) = counting_state().await;
+    let (state, backend) = counting_state_with(true).await;
     for collection in ["bulk", "facts", "Neurons", ""] {
         let error = search(&state, json!({"neurons_collection": collection}))
             .await
@@ -247,9 +264,12 @@ async fn a_request_cannot_name_another_collection_for_the_boost_read() {
     }
     assert_eq!(rows_read(&backend, "bulk"), 0);
     // The one collection neurons live in is still accepted by name.
-    let response = search(&state, json!({"neurons_collection": "neurons"}))
-        .await
-        .unwrap();
+    let response = search(
+        &state,
+        json!({"neurons_collection": "neurons", "edge_collection": "facts"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(response["graph_facts"][0]["relation"], "MENTIONS");
 }
 

@@ -400,10 +400,13 @@ async fn ranked_graph_facts(
         let _ = state;
         (HashMap::new(), Vec::new())
     };
+    // Hints reweight only the collection construct-built facts live in.
+    // Anywhere else they weigh nothing, and the inert warning says so: the
+    // ranking and the warning must never disagree.
     #[cfg(feature = "enterprise")]
-    let (boosts, warnings) = if fact_edges.is_empty()
-        && !super::graph_warnings::rank_hints_inert_on(&req.edge_collection)
-    {
+    let inert = super::graph_warnings::rank_hints_inert_on(&req.edge_collection);
+    #[cfg(feature = "enterprise")]
+    let (boosts, warnings) = if fact_edges.is_empty() && !inert {
         (HashMap::new(), Vec::new())
     } else {
         let backend = state.backend.clone();
@@ -416,7 +419,12 @@ async fn ranked_graph_facts(
             super::graph_warnings::inert_rank_hint_warning(&neurons, &req.edge_collection)
                 .into_iter()
                 .collect();
-        (rank_boosts(&neurons), warnings)
+        let boosts = if inert {
+            HashMap::new()
+        } else {
+            rank_boosts(&neurons)
+        };
+        (boosts, warnings)
     };
     let opts = EdgeSelectOpts {
         limit: req.graph_facts_limit,
@@ -486,6 +494,10 @@ mod cache_tests;
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "graph_neuron_read_tests.rs"]
 mod neuron_read_tests;
+
+#[cfg(test)]
+#[path = "graph_rank_hint_scope_tests.rs"]
+mod rank_hint_scope_tests;
 
 #[cfg(test)]
 #[path = "graph_augmented_tests.rs"]
