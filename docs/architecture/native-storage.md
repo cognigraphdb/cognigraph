@@ -124,8 +124,18 @@ Notes:
   so a read-modify-write keeps it.
 - Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
-  describe, so the constraint is exact after reopen in every mode without
-  scanning bodies, and paged mode enforces it from the resident entry mirror.
+  describe, so the constraint is exact after reopen in every mode from its
+  stored entries, and paged mode enforces it from the resident entry mirror.
+  One kind is verified instead: a unique constraint with a field on
+  `embedding` (the field itself or a path under it). On every open, each
+  such constraint costs one pass over its collection's stored rows (paged
+  mode reads each row from redb), which rebuilds its entries and records
+  rows that share a value. A resident store written before v2.9.45 could
+  persist such a constraint without the entries of the vectors it was
+  declared over (see the index entries section below). A store without such
+  a constraint reads no bodies for its constraints when it opens; with
+  several, each one adds its own pass, even when they cover the same
+  collection.
   The value key is the canonical JSON array of the indexed values. Dropping a
   collection removes its definitions and entries in the same transaction.
   Version 2 files upgrade additively; the metadata-only upgrade path
@@ -440,11 +450,13 @@ definition over `_vector` that an earlier version recorded holds no entries,
 answers no lookup and enforces nothing: filters on the marker scan, and
 opening the store logs a warning naming it so it can be dropped. An export
 leaves it out and an import skips it with a warning (an export taken before
-v2.9.96 still carries it), so a backup of such a store restores without it. Opening a
-store rebuilds, from the stored rows, the entries of any unique constraint
-over `embedding`; rows that already share a value under such a constraint
-(possible in a resident store written before v2.9.45) are logged as a
-warning naming the collection, the index and the keys. Their value stays
+v2.9.96 still carries it), so a backup of such a store restores without it.
+Opening a store rebuilds, from the stored rows, the entries of any unique
+constraint over `embedding`: one pass over the collection per such
+constraint on every open (the startup cost noted under the storage model
+above). Rows that already share a value under such a constraint (possible
+in a resident store written before v2.9.45) are logged as a warning naming
+the collection, the index and the keys. Their value stays
 reserved until the last of them leaves: the resident state records every
 holder of such a value (`shared` in `NativeState`), a holder that changes
 or leaves, directly or inside a batch, hands the entry to one that remains,
