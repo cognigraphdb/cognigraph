@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.111 - 2026-12-14
+
+- Fix: a `VECTOR_SEARCH` query whose time budget is already spent when the
+  search would start, or that has been cancelled, now stops without starting
+  the search.
+
 ## v2.9.110 - 2026-12-14
 
 - Fix: a `FOR` loop whose source is chosen by a field that `DOCUMENT()` reads
