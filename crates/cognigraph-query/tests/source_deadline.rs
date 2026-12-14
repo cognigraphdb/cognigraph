@@ -1,7 +1,9 @@
 //! A query whose time runs out, or that is cancelled, while one source is
 //! being read starts no further source read: not a second scan, not a scan
-//! inside a subquery, not a traversal or a vector search. A query with time
-//! left reads every source as before.
+//! inside a subquery, not a traversal or a vector search. A query whose
+//! time is already gone when its first source would be read (planning used
+//! it up) reads no source at all, a vector search included. A query with
+//! time left reads every source as before.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -277,4 +279,49 @@ async fn a_query_with_time_left_reads_every_source() {
         backend.reads(),
         [("a".to_string(), 8), ("b".to_string(), 8)]
     );
+}
+
+/// Statements with one read.
+const SINGLE: [(&str, &str); 4] = [
+    (
+        "FOR v IN VECTOR_SEARCH(a, [1.0, 0.0]) RETURN v.n",
+        "vector a",
+    ),
+    (
+        "EXPLAIN ANALYZE FOR v IN VECTOR_SEARCH(a, [1.0, 0.0]) RETURN v.n",
+        "vector a",
+    ),
+    (
+        "FOR v IN VECTOR_SEARCH(a, [1.0, 0.0]) LIMIT 1 RETURN v.n",
+        "vector a",
+    ),
+    ("FOR x IN a RETURN x.n", "a"),
+];
+
+#[tokio::test]
+async fn a_query_whose_time_is_gone_before_its_first_read_reads_nothing() {
+    // A zero budget has passed by the time planning ends, whatever the
+    // clock: no timing assumption.
+    for (query, _) in SINGLE {
+        let backend = SlowBackend::new(Duration::ZERO, None);
+        let result = run(&backend, query, time_budget(0), &Cancellation::new()).await;
+        assert_eq!(result, Err(ExecutionError::TimeBudgetExceeded), "{query}");
+        assert_eq!(sources(&backend), Vec::<String>::new(), "{query}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_query_reads_nothing_and_a_healthy_one_reads_once() {
+    for (query, only) in SINGLE {
+        let cancellation = Cancellation::new();
+        cancellation.cancel();
+        let backend = SlowBackend::new(Duration::ZERO, None);
+        let result = run(&backend, query, ExecutionBudget::unlimited(), &cancellation).await;
+        assert_eq!(result, Err(ExecutionError::Cancelled), "{query}");
+        assert_eq!(sources(&backend), Vec::<String>::new(), "{query}");
+        let backend = SlowBackend::new(Duration::ZERO, None);
+        let result = run(&backend, query, time_budget(10_000), &Cancellation::new()).await;
+        assert!(result.is_ok(), "{query}: {result:?}");
+        assert_eq!(sources(&backend), [only], "{query}");
+    }
 }

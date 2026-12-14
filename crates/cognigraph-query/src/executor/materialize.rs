@@ -519,6 +519,10 @@ async fn materialize_backend_plan(
                             limit: search_limit,
                             model_name: None,
                         };
+                        // Planning and the query vector may have used up the
+                        // time budget, or the caller may have cancelled: a
+                        // search that cannot be kept is not started.
+                        cx.begin_source_read(None)?;
                         let hits = backend
                             .vector_search(collection, &query_vector, &opts)
                             .await
@@ -1057,3 +1061,7 @@ fn keep_site(
     sites.insert(site, rows);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "materialize_deadline_tests.rs"]
+mod deadline_tests;
