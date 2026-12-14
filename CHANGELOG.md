@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.97 - 2026-12-14
+
+- Fix: an index declared without a name on a field containing `/` or NUL is
+  refused (400, asking for a name) instead of being stored under a generated
+  name that made its collection's export fail to import. A store that already
+  has such an index logs a warning when it opens, and an import of its export
+  names the index to rename.
+
 ## v2.9.96 - 2026-12-14
 
 - Fix: a backup of a store written before v2.9.45 that still holds an index

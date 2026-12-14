@@ -278,14 +278,26 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
             super::vectors::MARKER
         )));
     }
-    if let Some(name) = &def.name
-        && (name.is_empty() || name.contains('\u{0}') || name.contains('/'))
-    {
-        return Err(CogniGraphError::ValidationError(
-            "index names must be non-empty and must not contain `/` or NUL".into(),
-        ));
+    // The name the definition is stored under, generated from its fields
+    // when none is given, is checked as a given one is: an import, a drop
+    // over HTTP and the store's keys need it.
+    let name = index_name(def);
+    if !portable_name(&name) {
+        return Err(CogniGraphError::ValidationError(match def.name {
+            Some(_) => "index names must be non-empty and must not contain `/` or NUL".into(),
+            None => format!(
+                "the generated index name `{}` contains `/` or NUL; give the index a name",
+                name.escape_debug()
+            ),
+        }));
     }
     Ok(())
+}
+
+/// Whether an index name can be declared, imported and dropped over HTTP:
+/// non-empty, without `/` or NUL.
+pub(super) fn portable_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('\u{0}') && !name.contains('/')
 }
 
 fn violation(collection: &str, index: &str, existing: &str) -> CogniGraphError {
