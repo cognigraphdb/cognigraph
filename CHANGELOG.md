@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.113 - 2026-12-14
+
+- Fix: when the first `DOCUMENT()` lookup or correlated traversal of a batch
+  uses up the query's time budget or the query is cancelled, the other reads
+  of that batch are no longer sent.
+
 ## v2.9.112 - 2026-12-14
 
 - Fix: on paged storage a traversal in any direction no longer returns one

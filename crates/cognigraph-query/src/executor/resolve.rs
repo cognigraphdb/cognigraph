@@ -277,6 +277,9 @@ async fn fetch_unresolved(
             // requests as well as hits.
             cx.charge(1)?;
             Ok(async move {
+                // Queued with the batch, sent only now: an earlier read of
+                // the batch may have spent the time or seen a cancellation.
+                cx.deadline.check()?;
                 let started = std::time::Instant::now();
                 let (collection, key) = id.split_once('/').unwrap_or_default();
                 let fetched = backend
@@ -316,6 +319,8 @@ async fn fetch_unresolved(
         |(site_id, start, opts, bind_path)| {
             cx.deadline.check()?;
             Ok(async move {
+                // Checked again when the traversal is sent, as for lookups.
+                cx.deadline.check()?;
                 // A start vertex that does not exist traverses to nothing,
                 // which is the same answer the backend gives for a real
                 // vertex with no edges.

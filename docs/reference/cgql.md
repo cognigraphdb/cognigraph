@@ -532,9 +532,12 @@ Two behaviours follow from how it executes, and are worth knowing:
   query runs, records the ids it could not resolve, fetches those together,
   and runs again with them available. Each distinct id costs one lookup for
   the whole query regardless of how many rows ask for it. The lookups of one
-  round go to the backend concurrently, at most eight in flight; each is
-  charged to the source-row budget before it is sent, and once the
-  wall-clock budget has passed no further lookup starts. Reads are
+  round go to the backend concurrently, at most eight in flight, and so do
+  its correlated traversals; each lookup is charged to the source-row budget
+  before it is sent. Each lookup and traversal checks the wall-clock budget
+  and the query's cancellation as it is sent, so once the budget has passed
+  or the query is cancelled, also by a read of the same round, no further
+  one starts. Reads are
   side-effect free, so the repeat is safe. A fetched document is kept for
   the rest of the query and counts against the memory budget once, when it
   arrives.
