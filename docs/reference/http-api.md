@@ -94,6 +94,10 @@ Hybrid search also requires `rrf_k` greater than 0 and `bm25_weight`,
 checked before the query is embedded. A leg whose weight is 0 adds no rows:
 a document only it found is left out, a document another leg also found
 keeps that leg's score, and when every leg weighs 0 the answer is empty.
+Each fused term is finite, but weights near the largest double, or a very
+small `rrf_k`, can make a document's summed score overflow; such a request
+is refused with 400 and nothing is cached, while any finite score, however
+large, is answered.
 
 When the embedding provider fails or answers with something unusable (an
 error status, a missing, empty or repeated vector, vectors of different

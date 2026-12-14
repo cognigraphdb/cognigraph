@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.108 - 2026-12-14
+
+- Fix: a hybrid search whose weights make a fused score overflow is now refused
+  with 400 instead of answering, and caching, a `null` score.
+
 ## v2.9.107 - 2026-12-14
 
 - Fix: accepted rank hints no longer reorder graph facts traced over
