@@ -42,8 +42,10 @@ cognigraph neuron pending                    # review queue; `neuron show KEY` =
 
 `export --out FILE` writes the server's bytes as they arrive into a private
 staging file next to `FILE`, checking in the same pass that they form a
-complete snapshot (one document at a time, never the whole snapshot in
-memory), and publishes the file only when they do. Without `--out` the bytes
+complete snapshot that `import` accepts (one document at a time, never the
+whole snapshot in memory): each collection given once, and each entry's
+`type`, `indexes` and `documents`, when given, of the shape an export
+writes. It publishes the file only when they do. Without `--out` the bytes
 are staged in a private temporary file and printed only after the check. The
 output is the server's compact JSON, not re-indented. The file is
 created with mode 0600, because a snapshot contains password hashes and every

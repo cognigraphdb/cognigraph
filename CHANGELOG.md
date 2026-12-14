@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.101 - 2026-12-14
+
+- Fix: `cognigraph export` now refuses a server reply whose collection
+  `type` or `indexes` has a shape `cognigraph import` would refuse, so it
+  never publishes a backup that cannot be restored.
+
 ## v2.9.100 - 2026-12-14
 
 - Fix: `store check` escapes the names it prints, so a collection, index or
