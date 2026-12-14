@@ -7,7 +7,7 @@
 //! per path and position. The path budget counts expansions as before; the
 //! byte budget counts the JSON text of each returned path's documents.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use cognigraph_core::{
@@ -86,12 +86,22 @@ pub(super) fn walk(
             continue;
         }
         let current = nodes[index].vertex_id.clone();
-        for key in source.edge_keys(&current) {
-            let edge = match edges.get(&key) {
+        let keys = source.edge_keys(&current);
+        // In any direction a self-loop is listed among both the outbound and
+        // the inbound edges of its vertex. Unmoved it leads back onto the
+        // path and is skipped; moved since the index was taken, it is read
+        // with its new endpoints, so each listing would give the same step.
+        // One edge is one step: each key is followed once per expansion.
+        let mut followed: HashSet<&str> = HashSet::new();
+        for key in &keys {
+            if matches!(opts.direction, Direction::Any) && !followed.insert(key) {
+                continue;
+            }
+            let edge = match edges.get(key) {
                 Some(edge) => edge.clone(),
                 None => {
-                    let edge = source.edge(&key)?.map(shared);
-                    edges.insert(key, edge.clone());
+                    let edge = source.edge(key)?.map(shared);
+                    edges.insert(key.clone(), edge.clone());
                     edge
                 }
             };
