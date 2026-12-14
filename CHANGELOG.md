@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.105 - 2026-12-14
+
+- Fix: a semantic or hybrid search no longer receives another query's cached
+  answer as a perfect match when that cache entry is replaced while the
+  search is looking it up.
+
 ## v2.9.104 - 2026-12-14
 
 - Documentation: the HTTP reference now separates whether an index can
