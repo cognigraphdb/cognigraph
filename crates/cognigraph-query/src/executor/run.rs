@@ -1187,7 +1187,10 @@ fn expand_for(
 
 /// Iterate an array value into per-element environments. Null iterates as
 /// empty (missing fields are common in documents); any other non-array is
-/// an error rather than a silent skip.
+/// an error rather than a silent skip, except in a round that met a read not
+/// fetched yet: there the value may stand on that read's placeholder, so the
+/// source iterates as empty and the round runs again once the read is
+/// fetched. In the settled round the same scalar is final.
 fn expand_array(
     var: &str,
     value: Value,
@@ -1214,6 +1217,7 @@ fn expand_array(
             Ok(())
         }
         Value::Null => Ok(()),
+        _ if super::eval::is_provisional(cx.provisional) => Ok(()),
         _ => Err(ExecutionError::ExpectedArraySource),
     }
 }

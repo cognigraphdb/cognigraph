@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.110 - 2026-12-14
+
+- Fix: a `FOR` loop whose source is chosen by a field that `DOCUMENT()` reads
+  (`FOR y IN (DOCUMENT(id).n == 7 ? [1] : 42)`) no longer fails as if the
+  scalar branch had been taken before the document was fetched.
+
 ## v2.9.109 - 2026-12-14
 
 - Documentation: the retrieval guide now says that a cache-assisted
