@@ -153,10 +153,12 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
 ```
 
 - `store check` prints one line per unreadable row (`collection/key`, its
-  size and the parser's error, separated by tabs) and exits 3 when it finds
-  any, 0 when every row can be read. It also lists rows that share a value
-  under a unique index; see [below](#rows-that-share-a-unique-value). Names
-  in these lines are [escaped](#names-in-store-check-output).
+  size and the parser's error, separated by tabs). It also lists rows that
+  share a value under a unique index; see
+  [below](#rows-that-share-a-unique-value). Names in these lines are
+  [escaped](#names-in-store-check-output). It exits 3 when any row cannot be
+  read (whether or not others share a value), 4 when every row can be read
+  but some share a value, and 0 when it finds neither.
 - `store export-row` writes the row's stored text, as it is, to a new
   owner-only file, so it can be kept or rewritten by hand.
 - `store remove-row` writes a new store without that row and without the
