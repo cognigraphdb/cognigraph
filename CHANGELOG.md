@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.104 - 2026-12-14
+
+- Documentation: the HTTP reference now separates whether an index can
+  answer equality filters (`used_for_reads`) from whether a given filter
+  uses it, and names the cases that scan: a legacy index over `_vector`,
+  `null`, arrays and objects, and lookups over 256 value combinations.
+
 ## v2.9.103 - 2026-12-14
 
 - Documentation: the CLI and recovery guides now give the same three
