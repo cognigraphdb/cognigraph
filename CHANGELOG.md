@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.102 - 2026-12-14
+
+- Fix: `import --from-arangodump` accepts a long `--report` name beside the
+  store, up to the longest name the directory allows, where it refused one
+  over about 195 bytes; a name that only differs from the store's by case or
+  Unicode form is still refused where the filesystem folds names.
+
 ## v2.9.101 - 2026-12-14
 
 - Fix: `cognigraph export` now refuses a server reply whose collection
