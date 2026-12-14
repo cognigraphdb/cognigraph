@@ -224,6 +224,10 @@ back with the same digits.
   transaction when there is a file).
 - `import_json(value)` creates the collections and inserts the documents
   (write-through when persistent), overwriting existing keys.
+- An index definition over the `_vector` read marker, which only a store
+  written before v2.9.45 can hold, is not exported, and an import skips it
+  with a warning; every other definition is exported and imported as
+  declared.
 
 JSON remains the portable migration path. Export omits physical database and
 revision identity; import writes into the destination's own identity and
@@ -421,7 +425,9 @@ same stored-document path the writes use, in every mode. `_vector` is
 derived on reads and never stored, so a declaration over it is refused. A
 definition over `_vector` that an earlier version recorded holds no entries,
 answers no lookup and enforces nothing: filters on the marker scan, and
-opening the store logs a warning naming it so it can be dropped. Opening a
+opening the store logs a warning naming it so it can be dropped. An export
+leaves it out and an import skips it with a warning (an export taken before
+v2.9.96 still carries it), so a backup of such a store restores without it. Opening a
 store rebuilds, from the stored rows, the entries of any unique constraint
 over `embedding`; rows that already share a value under such a constraint
 (possible in a resident store written before v2.9.45) are logged as a
