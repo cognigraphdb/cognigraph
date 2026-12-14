@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.100 - 2026-12-14
+
+- Fix: `store check` escapes the names it prints, so a collection, index or
+  key that holds a tab, a line break or a backslash keeps its record on one
+  line and can be read back exactly. Ordinary names print as before.
+
 ## v2.9.99 - 2026-12-14
 
 - Documentation: the storage guide now says that each unique index over
