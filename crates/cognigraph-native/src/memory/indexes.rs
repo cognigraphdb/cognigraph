@@ -166,6 +166,10 @@ pub(super) fn equality_index(
 /// single-field unique constraint and every non-unique index do, except one
 /// over the read marker.
 pub(super) fn answers_equality(state: &NativeState, collection: &str, name: &str) -> bool {
+    // A declaration whose collection does not exist answers no read.
+    if !state.collection_types.contains_key(collection) {
+        return false;
+    }
     state.indexes.get(collection).is_some_and(|defs| {
         defs.iter().any(|def| {
             def.name.as_deref() == Some(name)
@@ -556,6 +560,19 @@ impl NativeBackend {
         let mut state = self.write_state()?;
         let collection_type = state.collection_types.get(collection).copied();
         let Some(stored) = Self::new_definition(&state, collection, collection_type, def)? else {
+            // The same definition is declared. One a store written before a
+            // declaration created its collection left without it gets its
+            // collection now, as a first declaration would.
+            if collection_type.is_none() {
+                self.persist(
+                    &mut state,
+                    &[StoreOp::PutCollection {
+                        name: collection,
+                        collection_type: CollectionType::Document,
+                    }],
+                )?;
+                self.record_declared_collection(&mut state, collection);
+            }
             return Ok(());
         };
         let name = index_name(&stored);
@@ -593,14 +610,7 @@ impl NativeBackend {
         }
         self.persist(&mut state, &ops)?;
         if !known {
-            state
-                .collection_types
-                .insert(collection.to_string(), CollectionType::Document);
-            if self.paged() {
-                state.keys.entry(collection.to_string()).or_default();
-            } else {
-                state.collections.entry(collection.to_string()).or_default();
-            }
+            self.record_declared_collection(&mut state, collection);
         }
         state
             .indexes
@@ -615,6 +625,18 @@ impl NativeBackend {
                 .insert(name, map);
         }
         Ok(())
+    }
+
+    /// Record in memory the empty document collection a declaration created.
+    fn record_declared_collection(&self, state: &mut NativeState, collection: &str) {
+        state
+            .collection_types
+            .insert(collection.to_string(), CollectionType::Document);
+        if self.paged() {
+            state.keys.entry(collection.to_string()).or_default();
+        } else {
+            state.collections.entry(collection.to_string()).or_default();
+        }
     }
 
     pub(super) fn list_indexes_impl(&self, collection: &str) -> Result<Vec<IndexDef>> {
