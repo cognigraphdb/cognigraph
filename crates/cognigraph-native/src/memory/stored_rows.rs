@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cognigraph_core::{IndexDef, Result};
 use serde_json::Value;
 
-use super::indexes::{index_name, reads_marker, value_key};
+use super::indexes::{index_name, portable_name, reads_marker, value_key};
 use super::{NativeBackend, NativeState};
 
 impl NativeBackend {
@@ -54,6 +54,13 @@ impl NativeBackend {
     pub fn verify_vector_constraints(&self) -> Result<Vec<UniqueConflict>> {
         let mut state = self.write_state()?;
         for (collection, defs) in &state.indexes {
+            for def in defs.iter().filter(|def| !portable_name(&index_name(def))) {
+                tracing::warn!(
+                    collection,
+                    index = index_name(def).escape_debug().to_string(),
+                    "index name contains `/` or NUL, which an earlier release generated from                      its fields; an export of this collection will not import until it is                      dropped and declared again with a name"
+                );
+            }
             for def in defs.iter().filter(|def| reads_marker(def)) {
                 tracing::warn!(
                     collection,

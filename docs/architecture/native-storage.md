@@ -224,6 +224,14 @@ back with the same digits.
   transaction when there is a file).
 - `import_json(value)` creates the collections and inserts the documents
   (write-through when persistent), overwriting existing keys.
+- An index name is non-empty and has no `/` or NUL, and that includes the
+  name generated for a declaration without one (its fields joined by `_`).
+  A declaration whose generated name would break that rule is refused
+  before anything changes, and needs a name. A store that an earlier release
+  left with such a name logs a warning when it opens, and an import of its
+  export names the index to rename. To recover, either rename the
+  definition in the export, or drop the index by its stored name (encoded
+  in the URL over HTTP) and declare it again with a name before exporting.
 - An index definition over the `_vector` read marker, which only a store
   written before v2.9.45 can hold, is not exported, and an import skips it
   with a warning; every other definition is exported and imported as

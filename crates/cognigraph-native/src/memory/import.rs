@@ -282,6 +282,17 @@ fn plan_collection<'a>(
             );
             continue;
         }
+        // A definition an earlier release stored under a generated name that
+        // a declaration refuses is named, so it can be renamed in the
+        // snapshot.
+        let resolved = indexes::index_name(&def);
+        if !indexes::portable_name(&resolved) {
+            return Err(CogniGraphError::ValidationError(format!(
+                "snapshot index `{}` on `{name}` has a name that contains `/` or NUL; \
+                 rename it in the snapshot",
+                resolved.escape_debug()
+            )));
+        }
         let Some(stored) = NativeBackend::new_definition(state, name, Some(collection_type), &def)?
         else {
             continue;
