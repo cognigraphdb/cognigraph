@@ -96,9 +96,15 @@ Exit codes:
 | 0 | Success |
 | 1 | The command failed: a server error, no connection, a local file that cannot be read or written, or a reply that is not JSON |
 | 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
-| 3, 4, 5 | `import --from-arangodump` only; see [below](#arangodb-dump-import) |
-| 3 | `store check` found rows that cannot be read; see [Recovery](recovery.md#unreadable-document-row) |
-| 4 | `store check` found no unreadable row but rows that share a value under a unique index; see [Recovery](recovery.md#rows-that-share-a-unique-value) |
+| 3, 4, 5 | `import --from-arangodump`: its own outcomes; see [below](#arangodb-dump-import) |
+| 3, 4 | `store check`: its own outcomes; see below the table |
+
+`store check` has three outcomes, decided in this order: 3 when any row
+cannot be read, whether or not other rows share a value (see
+[Recovery](recovery.md#unreadable-document-row)); 4 when every row can be
+read but some rows share a value under a unique index (see
+[Recovery](recovery.md#rows-that-share-a-unique-value)); 0 when it finds
+neither. Its 1 and 2 mean what they mean for every command.
 
 Collection names, keys, index names, user and token keys, tenant names,
 job IDs, space types and other identifiers are sent percent-encoded, so a

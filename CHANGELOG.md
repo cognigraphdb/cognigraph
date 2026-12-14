@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.103 - 2026-12-14
+
+- Documentation: the CLI and recovery guides now give the same three
+  `store check` outcomes in the same order: 3 when any row cannot be read,
+  4 when every row can be read but some share a unique value, 0 otherwise.
+
 ## v2.9.102 - 2026-12-14
 
 - Fix: `import --from-arangodump` accepts a long `--report` name beside the
