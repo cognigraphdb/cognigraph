@@ -81,6 +81,17 @@ pub struct InMemoryCache {
     /// Similarity index: (collection, search_mode, params) → unit vectors.
     /// Used for scanning cached embeddings to find similar queries.
     sim_index: RwLock<SimilarityIndex>,
+    /// Test hook: a similarity scan stops here after scoring its candidates
+    /// and before fetching them, so a test can change the cache in between.
+    #[cfg(test)]
+    scan_pause: std::sync::Mutex<Option<ScanPause>>,
+}
+
+/// Signals that a scan has scored its candidates, then waits to resume.
+#[cfg(test)]
+struct ScanPause {
+    scored: tokio::sync::oneshot::Sender<()>,
+    resume: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl InMemoryCache {
@@ -94,7 +105,37 @@ impl InMemoryCache {
                 bytes: 0,
             }),
             sim_index: RwLock::new(HashMap::new()),
+            #[cfg(test)]
+            scan_pause: std::sync::Mutex::new(None),
             config,
+        }
+    }
+
+    /// Stop the next similarity scan between scoring and fetching. The
+    /// first receiver completes once it has scored; sending on the returned
+    /// sender lets it go on.
+    #[cfg(test)]
+    fn pause_next_scan(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (scored_tx, scored_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        *self.scan_pause.lock().expect("scan pause lock") = Some(ScanPause {
+            scored: scored_tx,
+            resume: resume_rx,
+        });
+        (scored_rx, resume_tx)
+    }
+
+    #[cfg(test)]
+    async fn scan_scored(&self) {
+        let pause = self.scan_pause.lock().expect("scan pause lock").take();
+        if let Some(pause) = pause {
+            let _ = pause.scored.send(());
+            let _ = pause.resume.await;
         }
     }
 
@@ -324,8 +365,10 @@ impl QueryCache for InMemoryCache {
             );
             // Snapshot candidates, then release the index lock before touching
             // results. `put_results` uses sim-index -> results, so nesting the
-            // reverse order here would deadlock at capacity.
-            let mut candidates: Vec<(f64, CacheKey)> = {
+            // reverse order here would deadlock at capacity. Each candidate
+            // keeps the vector it was scored against: the entry may be
+            // replaced before it is fetched.
+            let mut candidates: Vec<(f64, Arc<[f64]>, CacheKey)> = {
                 let sim_index = self.sim_index.read().await;
                 sim_index
                     .get(&bucket_key)
@@ -333,16 +376,28 @@ impl QueryCache for InMemoryCache {
                     .flatten()
                     .filter_map(|(cached, cached_key)| {
                         let similarity = unit_similarity(&query, cached)?;
-                        usable(similarity).then(|| (similarity, cached_key.clone()))
+                        usable(similarity).then(|| (similarity, cached.clone(), cached_key.clone()))
                     })
                     .collect()
             };
             candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+            #[cfg(test)]
+            self.scan_scored().await;
 
             let mut stale_keys = Vec::new();
-            for (similarity, similar_key) in candidates {
+            for (similarity, scored, similar_key) in candidates {
                 let found = {
                     let mut cache = self.results.write().await;
+                    // A same-key replacement since scoring holds another
+                    // list, computed for another vector: the score does not
+                    // describe it. Skip it; it is live, not stale.
+                    if cache
+                        .lru
+                        .peek(&similar_key)
+                        .is_some_and(|stored| stored.unit.as_deref() != Some(&*scored))
+                    {
+                        continue;
+                    }
                     Self::use_entry(&mut cache, &similar_key)
                 };
                 let Some((results, meta)) = found else {
@@ -487,6 +542,10 @@ mod bounds_tests;
 #[cfg(test)]
 #[path = "memory_identity_tests.rs"]
 mod identity_tests;
+
+#[cfg(test)]
+#[path = "memory_scan_race_tests.rs"]
+mod scan_race_tests;
 
 #[cfg(test)]
 mod tests {
