@@ -144,23 +144,53 @@ fn check(store: &Path) -> Result<i32, Stop> {
     })
 }
 
-/// `collection/key<TAB>N bytes<TAB>error`, one row per line.
+/// `collection/key<TAB>N bytes<TAB>error`, one row per line, each name
+/// [`escaped`] and the collection's own `/` too, so the first bare `/` ends
+/// the collection.
 fn line(row: &UnreadableRow) -> String {
     format!(
         "{}/{}\t{} bytes\t{}",
-        row.collection, row.key, row.bytes, row.error
+        escaped(&row.collection, true),
+        escaped(&row.key, false),
+        row.bytes,
+        escaped(&row.error, false)
     )
 }
 
 /// `shared<TAB>collection<TAB>index<TAB>key<TAB>key…`, one set of rows that
-/// hold the same value per line, keys in order.
+/// hold the same value per line, keys in order, each name [`escaped`].
 fn shared_line(set: &UniqueConflict) -> String {
+    let keys: Vec<String> = set.keys.iter().map(|key| escaped(key, false)).collect();
     format!(
         "shared\t{}\t{}\t{}",
-        set.collection,
-        set.index,
-        set.keys.join("\t")
+        escaped(&set.collection, false),
+        escaped(&set.index, false),
+        keys.join("\t")
     )
+}
+
+/// A name as `store check` prints it: a backslash, tab, line feed and
+/// carriage return as `\\`, `\t`, `\n` and `\r`, any other control character
+/// and the line and paragraph separators as `\u{hex}`, a `/` as `\/` when
+/// `slash` is set, and every other character as it is. A record then holds
+/// no separator it did not put there, an ordinary name reads as it is, and
+/// decoding gives back the stored name exactly.
+fn escaped(text: &str, slash: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '/' if slash => out.push_str("\\/"),
+            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn export_row(store: &Path, collection: &str, key: &str, out: &Path) -> Result<(), Stop> {
@@ -222,3 +252,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()
 }
+
+#[cfg(test)]
+#[path = "store_repair_tests.rs"]
+mod tests;

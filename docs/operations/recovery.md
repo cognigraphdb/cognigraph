@@ -153,9 +153,10 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
 ```
 
 - `store check` prints one line per unreadable row (`collection/key`, its
-  size and the parser's error) and exits 3 when it finds any, 0 when every
-  row can be read. It also lists rows that share a value under a unique
-  index; see [below](#rows-that-share-a-unique-value).
+  size and the parser's error, separated by tabs) and exits 3 when it finds
+  any, 0 when every row can be read. It also lists rows that share a value
+  under a unique index; see [below](#rows-that-share-a-unique-value). Names
+  in these lines are [escaped](#names-in-store-check-output).
 - `store export-row` writes the row's stored text, as it is, to a new
   owner-only file, so it can be kept or rewritten by hand.
 - `store remove-row` writes a new store without that row and without the
@@ -192,8 +193,9 @@ cognigraph store check ./data.redb
 ```
 
 - Each set of rows that hold one value is a line
-  `shared<TAB>collection<TAB>index<TAB>key<TAB>key…`, keys in order. The
-  value itself is not printed (it can be a whole embedding).
+  `shared<TAB>collection<TAB>index<TAB>key<TAB>key…`, keys in order, each
+  name [escaped](#names-in-store-check-output). The value itself is not
+  printed (it can be a whole embedding).
 - A row the parser cannot read is listed as an unreadable row and left out
   of these sets; a sparse index leaves out the rows it exempts.
 - The exit status is 4 when every row can be read but some share a value,
@@ -205,3 +207,21 @@ change that value in the others or remove them through the API, in any
 order. The server keeps refusing a new duplicate throughout, and takes one
 again once no row holds the value. Run `store check` again, with the
 server stopped, until it exits 0.
+
+### Names in store check output
+
+A collection, index or key may hold a tab, a line break or a backslash, so
+`store check` escapes every name it prints (and the parser's error), and
+each record stays one line with its fields separated by single tabs:
+
+| Stored character | Printed as |
+|---|---|
+| backslash | `\\` |
+| tab, line feed, carriage return | `\t`, `\n`, `\r` |
+| any other control character, U+2028, U+2029 | `\u{hex}`, for example `\u{1}` |
+| `/` in the collection of an unreadable row | `\/`, so the first bare `/` ends the collection |
+| anything else | itself |
+
+An ordinary name is printed as it is. To use a printed name, for example as
+the key of `store export-row` or `store remove-row`, decode it first: split
+the line at tabs, then replace each escape with its character.
