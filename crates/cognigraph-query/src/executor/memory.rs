@@ -159,18 +159,33 @@ pub(super) fn weight(value: &Value) -> u64 {
         Value::Array(items) => items.iter().fold(VALUE + ALLOCATION, |total, item| {
             total.saturating_add(weight(item))
         }),
-        Value::Object(fields) if fields.is_empty() => VALUE,
-        Value::Object(fields) => {
-            let nodes = (fields.len() as u64).div_ceil(FIELDS_PER_NODE);
-            fields
-                .iter()
-                .fold(VALUE + nodes * OBJECT_NODE, |total, (name, item)| {
-                    total
-                        .saturating_add(ALLOCATION + name.len() as u64)
-                        // The value's own 32 bytes are part of the node.
-                        .saturating_add(weight(item) - VALUE)
-                })
-        }
+        Value::Object(fields) => fields_weight(fields.iter()),
+    }
+}
+
+/// The weight of an object that holds `fields`.
+fn fields_weight<'a>(fields: impl Iterator<Item = (&'a String, &'a Value)>) -> u64 {
+    let (count, held) = fields.fold((0u64, VALUE), |(count, total), (name, item)| {
+        let held = total
+            .saturating_add(ALLOCATION + name.len() as u64)
+            // The value's own 32 bytes are part of the node.
+            .saturating_add(weight(item) - VALUE);
+        (count + 1, held)
+    });
+    held.saturating_add(count.div_ceil(FIELDS_PER_NODE) * OBJECT_NODE)
+}
+
+/// The weight of `base` once an update has set the fields of `patch` on it,
+/// without building that document. A `base` or `patch` that is no object
+/// merges nothing.
+pub(super) fn merged_weight(base: &Value, patch: &Value) -> u64 {
+    match (base, patch) {
+        (Value::Object(base), Value::Object(patch)) => fields_weight(
+            base.iter()
+                .filter(|(name, _)| !patch.contains_key(*name))
+                .chain(patch),
+        ),
+        _ => weight(base),
     }
 }
 

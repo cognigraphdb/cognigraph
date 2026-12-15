@@ -727,12 +727,19 @@ field map is allocated a node at a time.
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the documents an
-  `UPSERT` search reads, by `_key` or by a scan (when `RETURN` uses `OLD`,
-  the match is kept until that row is done; a search over the budget fails
-  before its own row is written, and earlier rows stay written), the rows a
-  subquery
+  `UPSERT` search reads, by `_key` or by a scan (a search over the budget
+  fails before its own row is written, and earlier rows stay written), the
+  rows a subquery
   builds, which are returned when the subquery finishes, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
+- Kept for one row of a mutation, whichever kind it is, and only when
+  `RETURN` uses them: `OLD`, the stored document, until the row is done, and
+  `NEW`, until the row is written. `NEW` is weighed before the write: for an
+  update, the stored document with the fields the update sets; for an insert
+  or a replacement, the document given, without the fields the store adds. A
+  row whose documents do not fit fails before it is written, and earlier rows
+  stay written. What `RETURN` then copies from them counts as for any
+  expression, after the write.
 - While one expression is evaluated, every variable, attribute, bind
   parameter and string literal it reads and every function result counts
   towards the same limit, before the value is copied. That is what stops
@@ -1008,7 +1015,8 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   conflict (409) instead.
 - `OLD` and `NEW` are read only when the statement's `RETURN` uses them; a
   mutation without `RETURN` issues only its writes (and an `UPSERT` its
-  search).
+  search). Under a [memory budget](#memory), an `UPDATE` whose `RETURN` uses
+  `NEW` reads the stored document first, to know how large `NEW` will be.
 - `RETURN DISTINCT` returns each distinct projected value once, in the order
   it first occurred, as for a read; the statement still writes every row.
 - Keys accept a plain `_key` or a full `collection/key` id of the mutation's
