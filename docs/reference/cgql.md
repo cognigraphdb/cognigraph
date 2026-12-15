@@ -918,7 +918,24 @@ file-driven dual-engine corpus, including:
 - vector search over document `embedding` arrays using cosine similarity
 - traversal over edge collections with `_from` and `_to` fields
 - LET bindings and subqueries, multiple FOR sources, COLLECT/AGGREGATE/INTO,
-  DISTINCT, EXPLAIN/EXPLAIN ANALYZE, and mutations under `ReadWrite` mode
+  DISTINCT, and EXPLAIN/EXPLAIN ANALYZE of reads
+
+It is read-only. `parse_and_execute` and `execute_plan` take an
+`InMemoryDataset` and no query mode; a mutation fails with
+`ExecutionError::MutationUnsupported` and the dataset is unchanged. Plain
+`EXPLAIN` of a mutation returns its plan, since it runs nothing, and
+`EXPLAIN ANALYZE` of one is refused by validation. Mutations run only against
+a `GraphBackend`, through `parse_and_execute_backend_with_mode` (or its
+`_with_options` and `_cancellable` forms) with `QueryMode::ReadWrite`; to
+check one in a test, use a `NativeBackend::new()`, which keeps its data in
+memory. `parse_and_execute_backend` is read-only and refuses a mutation with
+`ExecutionError::MutationNotAllowed`.
+
+| Query | In-memory dataset | Backend, `ReadOnly` | Backend, `ReadWrite` |
+|---|---|---|---|
+| `FOR d IN c RETURN d._key` | rows | rows | rows |
+| `INSERT {_key: "a"} INTO c RETURN NEW._key` | `MutationUnsupported` | `MutationNotAllowed` | writes, returns `"a"` |
+| `EXPLAIN INSERT {_key: "a"} INTO c` | plan | plan | plan |
 
 The executor is the correctness reference used to keep native backend
 execution byte-identical for the shared corpus; it is not a storage engine.
