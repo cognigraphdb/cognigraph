@@ -30,6 +30,8 @@ function client(...replies: Parameters<typeof fakeFetch>) {
 }
 
 const ok = (json: unknown) => ({ status: 200, json });
+/** A stored document as a listing returns it. */
+const stored = (key: string) => ({ _id: `notes/${key}`, _key: key });
 
 /** The error a promise rejects with; fails the test if it resolves. */
 async function rejection<E>(promise: Promise<unknown>): Promise<E> {
@@ -122,10 +124,10 @@ describe("requests", () => {
   test("a missing document is null, not an error; list pages with query parameters", async () => {
     const { db, calls } = client({ status: 404, json: { error: "not found" } });
     expect(await db.documents.get("notes", "gone")).toBeNull();
-    const listing = client(ok({ results: [{ _key: "a" }], count: 1, next_offset: 21 }));
+    const listing = client(ok({ results: [stored("a")], count: 1, next_offset: 21 }));
     expect(
       (await listing.db.documents.list("my notes", { limit: 10, offset: 20 })) as unknown,
-    ).toEqual({ results: [{ _key: "a" }], count: 1, nextOffset: 21 });
+    ).toEqual({ results: [stored("a")], count: 1, nextOffset: 21 });
     expect(listing.calls[0]?.url).toBe(
       "http://db.test:3000/api/documents?collection=my+notes&limit=10&offset=20",
     );
@@ -149,8 +151,8 @@ describe("requests", () => {
 
   test("iterate walks every page by next_offset with a bounded page size", async () => {
     const { db, calls } = client(
-      ok({ results: [{ _key: "a" }, { _key: "b" }], count: 2, next_offset: 2 }),
-      ok({ results: [{ _key: "c" }], count: 1, next_offset: null }),
+      ok({ results: [stored("a"), stored("b")], count: 2, next_offset: 2 }),
+      ok({ results: [stored("c")], count: 1, next_offset: null }),
     );
     const keys: string[] = [];
     for await (const doc of db.documents.iterate("notes", { pageSize: 2 })) keys.push(doc._key);

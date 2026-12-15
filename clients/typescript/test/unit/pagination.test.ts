@@ -22,7 +22,11 @@ function bounded(...replies: Reply[]) {
 
 const page = (keys: string[], next: unknown) => ({
   status: 200,
-  json: { results: keys.map((_key) => ({ _key })), count: keys.length, next_offset: next },
+  json: {
+    results: keys.map((_key) => ({ _id: `notes/${_key}`, _key })),
+    count: keys.length,
+    next_offset: next,
+  },
 });
 
 /** Walks `iterate` to its end or first error, keeping what it yielded. */

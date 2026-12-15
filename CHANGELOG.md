@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.130 - 2026-12-15
+
+- TypeScript client fix: `documents.list` and `documents.iterate` check that
+  every row of a page is a document with a string `_id` and `_key`. A page
+  with a null or incomplete row is refused whole with a `ProtocolError`
+  instead of being returned or partly yielded.
+
 ## v2.9.129 - 2026-12-15
 
 - Documentation: the CGQL reference no longer lists mutations among what the
