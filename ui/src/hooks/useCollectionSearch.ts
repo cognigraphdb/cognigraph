@@ -28,16 +28,16 @@ export function useCollectionSearch(
   // arrives later may have been read before them, so they are applied to it:
   // a late text result never restores a version older than a save, or a
   // document that was deleted. Nothing is kept once no result is awaited.
-  const awaiting = useRef<{ owner: string; writes: Map<string, GraphDocument | null> }>(undefined);
+  const awaiting = useRef<AwaitedSearch>(undefined);
   useEffect(() => {
     settle(undefined);
     if (!query || !connected) return;
     let active = true;
-    const own = { owner, writes: new Map<string, GraphDocument | null>() };
+    const own: AwaitedSearch = { api, collection, writes: new Map() };
     const show = (result: CollectionSearchResult) => {
       if (!active) return;
       const documents = withWrites(result.documents, own.writes);
-      settle({ owner, api, result: { ...result, documents } });
+      settle({ owner, api, collection, result: { ...result, documents } });
     };
     // Every end of the search: its last result, its failure, its cancellation.
     const release = () => {
@@ -74,19 +74,31 @@ export function useCollectionSearch(
     searching: Boolean(query && connected && (!result || result.pending)),
     retry: () => setRevision((current) => current + 1),
     /** Shows an acknowledged write: the stored document, or null once it is
-     * deleted. A result still to come shows it too. */
+     * deleted. A result still to come shows it too. The search on screen may
+     * have started while the write was under way: what counts is that it
+     * reads the same collection through the same client. */
     applyWrite: (key: string, document: GraphDocument | null) => {
-      if (awaiting.current?.owner === owner) awaiting.current.writes.set(key, document);
+      const reads = (search: SearchSource | undefined) =>
+        search?.collection === collection && search.api === api;
+      if (reads(awaiting.current)) awaiting.current?.writes.set(key, document);
       const current = shown.current;
-      if (current?.owner !== owner || current.api !== api) return;
+      if (!current || !reads(current)) return;
       const documents = withWrites(current.result.documents, new Map([[key, document]]));
       settle({ ...current, result: { ...current.result, documents } });
     },
   };
 }
 
-interface SettledSearch {
-  owner: string;
+interface SearchSource {
   api: CogniGraphApi;
+  collection: string;
+}
+
+interface AwaitedSearch extends SearchSource {
+  writes: Map<string, GraphDocument | null>;
+}
+
+interface SettledSearch extends SearchSource {
+  owner: string;
   result: CollectionSearchResult;
 }

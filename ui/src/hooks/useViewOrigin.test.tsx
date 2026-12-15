@@ -30,7 +30,7 @@ describe("useViewOrigin", () => {
     await rerender("beta", first);
     expect(current()).toBe(false);
     // A write begun now belongs to the new view.
-    expect(begin?.()()).toBe(true);
+    expect(begin?.("k").onScreen()).toBe(true);
   });
 
   test("returning to the same collection with the same client makes the view current again", async () => {
@@ -45,6 +45,19 @@ describe("useViewOrigin", () => {
     const { rerender, current } = await stateful("alpha", first);
     await rerender("alpha", second);
     expect(current()).toBe(false);
+  });
+
+  test("a write is overtaken once another write of its document is acknowledged", async () => {
+    await stateful("alpha", first);
+    const older = begin?.("k");
+    const newer = begin?.("k");
+    const another = begin?.("other");
+    expect(older?.overtaken()).toBe(false);
+    newer?.acknowledge();
+    expect(older?.overtaken()).toBe(true);
+    expect(another?.overtaken()).toBe(false);
+    // A write begun after that acknowledgment is the newest again.
+    expect(begin?.("k").overtaken()).toBe(false);
   });
 
   test("the guard is the same function across renders", async () => {
@@ -67,7 +80,7 @@ function Host({ initial }: { initial: ProbeProps }) {
 async function stateful(collection: string, api: CogniGraphApi) {
   const root = await env.mount(env.React.createElement(Host, { initial: { collection, api } }));
   unmounts.push(root.unmount);
-  const current = begin?.() ?? (() => false);
+  const current = begin?.("k").onScreen ?? (() => false);
   return {
     current,
     rerender: (nextCollection: string, nextApi: CogniGraphApi) =>

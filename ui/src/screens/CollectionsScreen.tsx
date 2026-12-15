@@ -1,7 +1,7 @@
 import { Button, Spin } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
-import type { CogniGraphApi } from "../api/client.ts";
+import { ApiError, type CogniGraphApi } from "../api/client.ts";
 import { useAccess } from "../components/AccessBoundary.tsx";
 import { CollectionToolbar } from "../components/CollectionToolbar.tsx";
 import { DocumentDialog } from "../components/DocumentDialog.tsx";
@@ -9,7 +9,7 @@ import { DocumentInspector } from "../components/DocumentInspector.tsx";
 import { DocumentTable } from "../components/DocumentTable.tsx";
 import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
-import { useViewOrigin } from "../hooks/useViewOrigin.ts";
+import { type DocumentRequest, useViewOrigin } from "../hooks/useViewOrigin.ts";
 import { withWrites } from "../lib/acknowledged-writes.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { pageAfterRead } from "../lib/collection-paging.ts";
@@ -81,7 +81,7 @@ export function CollectionsScreen({
   const searchState = useCollectionSearch(api, collection, serverQuery, connection);
   // A write that completes after the route moved to another collection keeps
   // its server effect but leaves the new view alone.
-  const beginWrite = useViewOrigin(collection, api);
+  const beginRequest = useViewOrigin(collection, api);
   const elsewhere = ` in ${collection}`;
   // A new search result selects its first hit unless the selection is among
   // the hits or is the document just created.
@@ -218,8 +218,47 @@ export function CollectionsScreen({
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
   };
 
+  const documentPath = (key: string) =>
+    `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
+
+  /** Reads a document back and shows it as it is stored now, or drops it when
+   * it is gone; again if another write was acknowledged during the read. */
+  const showStored = async (key: string): Promise<void> => {
+    const read = beginRequest(key);
+    let stored: GraphDocument | null;
+    try {
+      stored = normalizeDocument(await api.getExact<JsonObject>(documentPath(key)), collection);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        notify(
+          `Document ${key} was changed, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
+          "warning",
+        );
+        return;
+      }
+      stored = null;
+    }
+    if (!read.onScreen()) return;
+    if (read.overtaken()) return showStored(key);
+    applyWrite(key, stored);
+  };
+
+  /** Shows what a write's answer says it left, unless another write of the
+   * document was acknowledged meanwhile: then only the server knows which
+   * version is stored. */
+  const showWritten = async (
+    write: DocumentRequest,
+    key: string,
+    document: GraphDocument | null,
+  ) => {
+    const overtaken = write.overtaken();
+    write.acknowledge();
+    if (overtaken) await showStored(key);
+    else applyWrite(key, document);
+  };
+
   const createDocument = async (draft: DocumentDraft) => {
-    const onScreen = beginWrite();
+    const { onScreen } = beginRequest();
     try {
       const created = await api.post<JsonObject>(
         "/documents",
@@ -236,9 +275,7 @@ export function CollectionsScreen({
       const key = String(created._key);
       let stored: JsonObject;
       try {
-        stored = await api.getExact<JsonObject>(
-          `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`,
-        );
+        stored = await api.getExact<JsonObject>(documentPath(key));
       } catch (error) {
         notify(
           `Document ${key} was created, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
@@ -257,7 +294,7 @@ export function CollectionsScreen({
       setCreated(document);
       setSelectedKey(document._key);
       setInspectorOpen(true);
-      if (!serverQuery) setListRevision((current) => current + 1);
+      setListRevision((current) => current + 1);
       notify("Document created through the API");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Document creation failed", "error");
@@ -266,43 +303,36 @@ export function CollectionsScreen({
 
   const updateDocument = async (updated: DocumentEdit) => {
     if (Object.keys(updated.patch).length === 0) return;
-    const onScreen = beginWrite();
-    const saved = await api.patchExact<JsonObject>(
-      `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(updated.key)}`,
-      updated.patch,
-    );
-    if (!onScreen()) {
+    const write = beginRequest(updated.key);
+    const saved = await api.patchExact<JsonObject>(documentPath(updated.key), updated.patch);
+    if (!write.onScreen()) {
       notify(`Document saved through the API${elsewhere}`);
       return;
     }
-    const normalized = normalizeDocument(saved, collection);
-    applyWrite(normalized._key, normalized);
+    await showWritten(write, updated.key, normalizeDocument(saved, collection));
     notify("Document saved through the API");
   };
 
   const embedDocument = async () => {
     if (!selected) return;
-    const onScreen = beginWrite();
+    const write = beginRequest(selected._key);
     try {
       const response = await api.post<{ model?: string }>(
         "/documents/embed",
         embedDocumentRequest(collection, selected),
       );
       const embedded = `Embedded through ${response.model ?? "the configured provider"}`;
-      if (!onScreen()) {
+      if (!write.onScreen()) {
         notify(`${embedded}${elsewhere}`);
         return;
       }
       // The server stored the vector; show the document as it now is.
-      const saved = await api.getExact<JsonObject>(
-        `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(selected._key)}`,
-      );
-      if (!onScreen()) {
+      const saved = await api.getExact<JsonObject>(documentPath(selected._key));
+      if (!write.onScreen()) {
         notify(`${embedded}${elsewhere}`);
         return;
       }
-      const normalized = normalizeDocument(saved, collection);
-      applyWrite(normalized._key, normalized);
+      await showWritten(write, selected._key, normalizeDocument(saved, collection));
       notify(embedded);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
@@ -311,16 +341,13 @@ export function CollectionsScreen({
 
   const deleteDocument = async () => {
     if (!selected) return;
-    const onScreen = beginWrite();
+    const write = beginRequest(selected._key);
     try {
-      await api.delete(
-        `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(selected._key)}`,
-      );
-      if (!onScreen()) {
+      await api.delete(documentPath(selected._key));
+      if (!write.onScreen()) {
         notify(`Document deleted through the API${elsewhere}`);
         return;
       }
-      applyWrite(selected._key, null);
       // Offsets after the deleted row shift: read the page again, so the row
       // that moves up from the next page is shown, and the count again, which
       // also stays right when the deletion found nothing to remove.
@@ -329,6 +356,7 @@ export function CollectionsScreen({
       setSelectedKey(undefined);
       setInspectorOpen(false);
       setDialog(null);
+      await showWritten(write, selected._key, null);
       notify("Document deleted through the API");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Document deletion failed", "error");
