@@ -560,6 +560,7 @@ EXIT CODES
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
+    crate::option_values::check(args)?;
     let mut url = None;
     let mut token = None;
     let mut token_file = None;
@@ -2900,3 +2901,7 @@ mod connection_tests;
 #[cfg(test)]
 #[path = "args_usage_tests.rs"]
 mod usage_tests;
+
+#[cfg(test)]
+#[path = "args_option_value_tests.rs"]
+mod option_value_tests;
