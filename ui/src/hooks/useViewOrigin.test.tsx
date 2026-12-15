@@ -33,12 +33,39 @@ describe("useViewOrigin", () => {
     expect(begin?.("k").onScreen()).toBe(true);
   });
 
-  test("returning to the same collection with the same client makes the view current again", async () => {
+  test("returning to the same collection is another visit", async () => {
+    // The view that returned has loaded its rows and count again, before or
+    // after the write was stored: its answer cannot be applied on top.
     const { rerender, current } = await stateful("alpha", first);
     await rerender("beta", first);
     expect(current()).toBe(false);
     await rerender("alpha", first);
+    expect(current()).toBe(false);
+    expect(begin?.("k").onScreen()).toBe(true);
+  });
+
+  test("rendering the same view again keeps its writes current", async () => {
+    const { rerender, current } = await stateful("alpha", first);
+    await rerender("alpha", first);
     expect(current()).toBe(true);
+  });
+
+  test("a write begun before the screen was closed is stale", async () => {
+    const { current, unmount } = await stateful("alpha", first);
+    await unmount();
+    expect(current()).toBe(false);
+  });
+
+  test("acknowledged writes are counted per visit", async () => {
+    const { rerender } = await stateful("alpha", first);
+    const left = begin?.("k");
+    await rerender("beta", first);
+    await rerender("alpha", first);
+    const now = begin?.("k");
+    left?.acknowledge();
+    expect(now?.overtaken()).toBe(false);
+    begin?.("k").acknowledge();
+    expect(now?.overtaken()).toBe(true);
   });
 
   test("a new client (a new sign-in) makes an earlier write stale", async () => {
@@ -83,6 +110,7 @@ async function stateful(collection: string, api: CogniGraphApi) {
   const current = begin?.("k").onScreen ?? (() => false);
   return {
     current,
+    unmount: root.unmount,
     rerender: (nextCollection: string, nextApi: CogniGraphApi) =>
       env.React.act(async () => setProps({ collection: nextCollection, api: nextApi })),
   };
