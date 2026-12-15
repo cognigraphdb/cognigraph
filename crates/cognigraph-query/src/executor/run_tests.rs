@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{ExpandOpts, Materialized, RunCx, SiteRows, binding_weight, expand_for};
+use super::{
+    ExpandOpts, Materialized, RunCx, SiteRows, TraversalHit, TraversalSource, binding_weight,
+    expand_for, hits_weight, weight,
+};
 use crate::ast::Expr;
 use crate::executor::{Binding, Deadline, Env, ExecutionBudget};
 use crate::planner::PlanSource;
@@ -243,4 +246,106 @@ fn a_joined_row_is_charged_its_variables_not_the_document_again() {
         expected,
         "non-string fallback"
     );
+}
+
+/// Two hits that end at one vertex, for every start. `counted` says whether
+/// the source has charged what it keeps.
+struct Hits {
+    kept: Arc<Vec<TraversalHit>>,
+    counted: bool,
+}
+
+impl TraversalSource for Hits {
+    fn get(
+        &self,
+        _site: usize,
+        _start: &str,
+        _opts: &cognigraph_core::TraversalOpts,
+    ) -> Option<Arc<Vec<TraversalHit>>> {
+        Some(Arc::clone(&self.kept))
+    }
+    fn counts_hits(&self) -> bool {
+        self.counted
+    }
+}
+
+/// Expand `FOR b, e IN … OUTBOUND a.k edges` over two outer rows. Returns the
+/// rows and what the memory meter retained for them.
+fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
+    let bind_vars = HashMap::new();
+    let cx = RunCx::new(&bind_vars, Deadline::none(), &ExecutionBudget::default())
+        .with_traversals(source);
+    let opts = cognigraph_core::TraversalOpts {
+        max_depth: 1,
+        min_depth: 1,
+        direction: cognigraph_core::Direction::Outbound,
+        edge_collection: "edges".into(),
+        min_confidence: None,
+        path_decay: 1.0,
+    };
+    let mut materialized: Materialized = HashMap::from([(
+        0,
+        SiteRows::CorrelatedTraversal {
+            opts,
+            bind_edge: true,
+            bind_path: false,
+        },
+    )]);
+    let rows = expand_for(
+        "b",
+        &PlanSource::Traversal {
+            edge_var: "e".into(),
+            path_var: "p".into(),
+            min_depth: 1,
+            max_depth: 1,
+            direction: crate::ast::Direction::Outbound,
+            start: Expr::Identifier(vec!["a".into(), "k".into()]),
+            edge_collection: "edges".into(),
+        },
+        0,
+        outer_rows(&[json!("v/1"), json!("v/2")]),
+        &mut materialized,
+        &cx,
+        ExpandOpts {
+            single_pass: false,
+            correlated_eq: None,
+        },
+    )
+    .unwrap();
+    (rows, cx.memory.mark())
+}
+
+#[test]
+fn a_correlated_traversal_binds_its_hits_by_pointer_and_counts_them_once() {
+    let vertex = Arc::new(json!({"_key": "far", "pad": "p".repeat(64)}));
+    let edges = [json!({"_key": "e0"}), json!({"_key": "e1"})];
+    let kept = Arc::new(
+        edges
+            .iter()
+            .map(|edge| TraversalHit {
+                vertex: Arc::clone(&vertex),
+                edge: Some(Arc::new(edge.clone())),
+                path: None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let values = weight(&vertex) + edges.iter().map(weight).sum::<u64>();
+    assert_eq!(hits_weight(&kept, true, false), values);
+    assert_eq!(hits_weight(&kept, false, false), weight(&vertex));
+
+    let source = |counted| Hits {
+        kept: Arc::clone(&kept),
+        counted,
+    };
+    let (rows, counted) = expand_traversal(&source(true));
+    assert_shared(&rows, 2);
+    assert!(Arc::ptr_eq(&pointers(&rows)[0], &vertex));
+    assert_eq!(*rows[1]["e"], edges[1]);
+    assert!(rows.iter().all(|row| !row.contains_key("p")));
+    // A row costs its bindings: the outer `a`, then `b` and `e`.
+    assert_eq!(counted, 4 * 3 * binding_weight("b"));
+    // A source that computes its hits for each row has not counted them, so
+    // the rows that hold them do: once per outer row.
+    let (_, fresh) = expand_traversal(&source(false));
+    assert_eq!(fresh, counted + 2 * values);
 }
