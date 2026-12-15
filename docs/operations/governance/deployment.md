@@ -441,7 +441,10 @@ M25 semantic revision/review signatures and candidate/head bindings, and signed
 intents, plus M26 immutable generations, impact, signed deployment chains,
 derived deployment heads, and currently materialized target projections; it
 removes malformed or orphan head projections, reconciles every target, and clears the
-mutation fence only after the entire pass succeeds.
+mutation fence only after the entire pass succeeds. It applies at once and has
+no dry run: a `dry_run` in a request body is ignored. To see the head recovery
+would write for one target, send `"dry_run": true` to
+`POST /api/admin/promotions/reconcile`.
 
 Native snapshot export/import is an authenticated-Admin restore boundary.
 Import validates the existing-plus-incoming union of public key registrations,

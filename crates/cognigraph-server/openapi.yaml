@@ -6144,9 +6144,11 @@ paths:
         failure as Failed, finishes a pending cancellation as Canceled, and
         requeues any other Running record no worker holds, as a restart
         would. Jobs a worker holds or has scheduled are never touched. With
-        dry_run the jobs are reported and nothing is written.
+        dry_run the jobs are reported and nothing is written. A tenant
+        fenced by a failed recovery is recovered again first, jobs and
+        promotion records; with dry_run that is refused with 409.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -6156,6 +6158,7 @@ paths:
                 dry_run: { type: boolean, default: false }
       responses:
         '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
+        '409': { description: dry_run of a tenant fenced by a failed recovery; nothing is changed }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
   /api/admin/jobs/reconcile:
@@ -6279,8 +6282,10 @@ paths:
         Runs full tenant-incarnation recovery from immutable evidence and
         decisions. The health latch is cleared only after every authority
         record and decision chain validates and all repairable head projections
-        are reconciled. Authentication remains mandatory and fails closed when
-        server-wide auth is disabled.
+        are reconciled. A tenant fenced by a failed recovery has its durable
+        jobs recovered again too. The operation always applies: it reads no
+        request body and has no dry run. Authentication remains mandatory and
+        fails closed when server-wide auth is disabled.
       responses:
         '200':
           description: Promotion authority validated, projections repaired, and tenant mutations re-enabled
