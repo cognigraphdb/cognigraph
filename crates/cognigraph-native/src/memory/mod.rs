@@ -163,10 +163,25 @@ type TripleIndex = HashMap<(String, String, String), String>;
 /// Vertex → edge-key lists for one edge collection; a generation-stamped
 /// rebuildable derivative like every other index. Traversals become
 /// O(degree) instead of O(E) per call.
+#[derive(Default)]
 struct AdjacencyIndex {
     version: u64,
-    from: HashMap<String, Vec<String>>,
-    to: HashMap<String, Vec<String>>,
+    ids: HashMap<std::sync::Arc<str>, usize>,
+    vertices: Vec<AdjacentVertex>,
+    edges: Vec<IndexedEdge>,
+}
+
+struct AdjacentVertex {
+    name: std::sync::Arc<str>,
+    outbound: Vec<usize>,
+    inbound: Vec<usize>,
+}
+
+struct IndexedEdge {
+    key: String,
+    from: Option<usize>,
+    to: Option<usize>,
+    confidence: f64,
 }
 
 /// Int8-quantized embeddings for one collection: a two-stage search scans

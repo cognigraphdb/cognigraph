@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::scoring::score_descending;
 use cognigraph_core::{
-    CogniGraphError, Direction, Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath,
+    CogniGraphError, Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath,
     VectorSearchOpts,
 };
 use rayon::prelude::*;
@@ -43,7 +43,6 @@ impl NativeBackend {
             state: &state,
             index: &index,
             edges,
-            direction: opts.direction,
         };
         super::traversal::walk(&source, start_vertex, opts)
     }
@@ -97,11 +96,7 @@ impl NativeBackend {
                         && entry.norm > 0.0
                 })
                 .map(|(position, entry)| {
-                    let dot: i64 = q_values
-                        .iter()
-                        .zip(&entry.values)
-                        .map(|(a, b)| i64::from(*a) * i64::from(*b))
-                        .sum();
+                    let dot = crate::dot::dot(&q_values, &entry.values, |v| v);
                     let approx = dot as f64 * q_scale * entry.scale / (query_norm * entry.norm);
                     (approx, position)
                 }),
@@ -405,19 +400,21 @@ struct ResidentSource<'a> {
     state: &'a NativeState,
     index: &'a super::AdjacencyIndex,
     edges: &'a std::collections::BTreeMap<String, Value>,
-    direction: Direction,
 }
 
 impl super::traversal::TraversalSource for ResidentSource<'_> {
-    fn vertex(&self, vertex_id: &str) -> Result<Value> {
-        Ok(full_vertex_doc(self.state, vertex_id))
+    fn vertex(&self, vertex_id: &str) -> Result<Arc<Value>> {
+        Ok(Arc::new(full_vertex_doc(self.state, vertex_id)))
     }
 
-    fn edge_keys(&self, vertex_id: &str) -> Vec<String> {
-        super::traversal::adjacent_keys(self.index, vertex_id, self.direction)
+    fn index(&self) -> &super::AdjacencyIndex {
+        self.index
+    }
+    fn current(&self) -> bool {
+        true
     }
 
-    fn edge(&self, key: &str) -> Result<Option<Value>> {
-        Ok(self.edges.get(key).cloned())
+    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>> {
+        Ok(self.edges.get(key).cloned().map(Arc::new))
     }
 }

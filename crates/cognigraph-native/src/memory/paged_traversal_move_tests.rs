@@ -355,3 +355,70 @@ fn a_step_is_returned_only_over_an_edge_that_connects_its_vertices() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn traversal_filters_before_reading_edges() {
+    let db = Database::new();
+    let backend = uncached(&db);
+    block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+    edge(&backend, "self", "v/a", "v/a");
+    edge(&backend, "good", "v/a", "v/b");
+    backend
+        .create_edge_impl(
+            "e",
+            json!({"_key":"low","_from":"v/a","_to":"v/c","confidence":0.1}),
+        )
+        .unwrap();
+    let mut options = opts(Direction::Any, 1);
+    options.min_confidence = Some(0.5);
+    let reads = || {
+        backend
+            .require_store()
+            .unwrap()
+            .row_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = reads();
+    let paths = backend.traverse_impl("v/a", &options).unwrap();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].edges[0]["_key"], "good");
+    assert_eq!(reads() - before, 1);
+}
+
+#[test]
+fn paged_hits_share_the_fill_but_owned_reads_are_isolated() {
+    let db = Database::new();
+    {
+        let backend = db.open();
+        block(backend.ensure_collection("v", CollectionType::Document)).unwrap();
+        backend
+            .create_document_impl("v", json!({"_key":"a","nested":{"x":1}}))
+            .unwrap();
+    }
+    let backend = db.open_with_cache(4096);
+    let read = || backend.fetch_paged("v", "a").unwrap().unwrap();
+    let first = read();
+    assert!(Arc::ptr_eq(&first, &read()));
+    let mut owned = backend.get_document_impl("v", "a").unwrap().unwrap();
+    owned["nested"]["x"] = json!(2);
+    assert_eq!(read()["nested"]["x"], 1);
+}
+#[test]
+fn no_evidence_reads_for_dead_ends_below_minimum_depth() {
+    let db = Database::new();
+    let backend = uncached(&db);
+    block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+    edge(&backend, "one", "v/a", "v/b");
+    let mut options = opts(Direction::Outbound, 2);
+    options.min_depth = 2;
+    let reads = || {
+        backend
+            .require_store()
+            .unwrap()
+            .row_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = reads();
+    assert!(backend.traverse_impl("v/a", &options).unwrap().is_empty());
+    assert_eq!(reads(), before);
+}

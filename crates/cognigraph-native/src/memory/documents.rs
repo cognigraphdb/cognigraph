@@ -105,7 +105,9 @@ impl NativeBackend {
         key: &str,
     ) -> Result<Option<Value>> {
         if self.paged() {
-            return self.fetch_paged(collection_name, key);
+            return Ok(self
+                .fetch_paged(collection_name, key)?
+                .map(std::sync::Arc::unwrap_or_clone));
         }
         let state = self.read_state()?;
         Ok(state
@@ -492,8 +494,12 @@ impl NativeBackend {
             }
         }
         let index = self.edge_adjacency(collection_name)?;
-        let side = if outbound { &index.from } else { &index.to };
-        Ok(Some(side.get(&vertex).cloned().unwrap_or_default()))
+        Ok(Some(
+            index
+                .adjacent(&vertex, outbound)
+                .map(|edge| edge.key.clone())
+                .collect(),
+        ))
     }
 
     pub(super) fn list_documents_filtered_impl(

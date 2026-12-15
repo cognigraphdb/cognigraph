@@ -2,6 +2,7 @@
 
 mod build_gate;
 mod derivative;
+mod dot;
 mod memory;
 pub mod repair;
 mod sidecar;

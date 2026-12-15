@@ -286,7 +286,7 @@ impl NativeBackend {
                 if let Some(edge) = self.fetch_paged(collection_name, key)?
                     && matching(&edge)
                 {
-                    edges.push(edge);
+                    edges.push(std::sync::Arc::unwrap_or_clone(edge));
                 }
             }
             return Ok(edges);
@@ -315,21 +315,15 @@ fn adjacency_keys<'i>(
     if matches!(direction, Direction::Outbound | Direction::Any) {
         keys.extend(
             index
-                .from
-                .get(vertex_id)
-                .into_iter()
-                .flatten()
-                .map(String::as_str),
+                .adjacent(vertex_id, true)
+                .map(|edge| edge.key.as_str()),
         );
     }
     if matches!(direction, Direction::Inbound | Direction::Any) {
         keys.extend(
             index
-                .to
-                .get(vertex_id)
-                .into_iter()
-                .flatten()
-                .map(String::as_str),
+                .adjacent(vertex_id, false)
+                .map(|edge| edge.key.as_str()),
         );
     }
     keys

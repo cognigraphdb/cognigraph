@@ -13,9 +13,13 @@ redb-durable**:
   key → JSON document), exactly as in the pure in-memory backend. A
   document's stored vector (its top-level `embedding`) is not part of that
   tree: embedded vector mode holds it packed beside it, one 64-bit float per
-  component, and sidecar mode leaves it to the store and the sidecar. All reads —
-  document lookups, listing, traversal, vector search, CGQL execution — are
-  served from memory and never touch disk.
+  component, and sidecar mode leaves it to the store and the sidecar. Resident
+  document lookups, listings and traversals use the in-memory tree.
+  Embedded search uses resident vectors. Persistent sidecar search scans
+  quantized candidates from the mapped index and in-memory changes. It
+  reads each candidate's full redb row for exact reranking, even in
+  resident mode. Using the vector and returned document from that one
+  row keeps their revisions together. CGQL uses the same search path.
 - When a storage path is configured, every write operation is **written
   through** to a [redb](https://github.com/cberner/redb) database and
   committed *before* the in-memory state is mutated. If the commit fails, the
@@ -165,8 +169,10 @@ Notes:
   the next open then sets every collection's revision to the current
   `data_revision`, so no saved derivative survives such a write.
 - Persistent derivative filenames include the database identity in their
-  hashed input. Warm text loading additionally validates the collection's
-  committed revision, warm vector loading the database's. Reopening an unchanged database preserves both IDs.
+  hashed input. Warm text and vector loads also validate the indexed
+  collection's committed revision. A write to another collection leaves
+  that revision intact. On stores without current collection revisions
+  the compatibility step above establishes them before warm loading.
 
 ### Collection ensure idempotency
 
@@ -485,3 +491,24 @@ or leaves, directly or inside a batch, hands the entry to one that remains,
 a holder may rewrite its own value, and no other row can take it. Because
 these entries are rebuilt at every open, the stored entry of a shared value
 may name any of its holders, or none once the recorded one has left.
+
+## Offline scale measurements
+
+Build with `cargo build --locked --release -p cognigraph-native --example native_scale`.
+On macOS or Linux with GNU time, run
+`sh crates/cognigraph-native/examples/native_scale.sh target/release/examples/native_scale /tmp 100000`.
+Replace `target` if you set `CARGO_TARGET_DIR`. The second argument is a
+writable scratch directory. The third accepts 100000 or 1000000. A fourth
+argument caps the resident dimension at 0, 384, 768 or 1536 (default).
+Choose a cap that fits available memory. For one million rows the packed
+1,536-dimensional resident vectors alone require over 12 GB. Use a
+dedicated machine with substantial additional memory for that case.
+
+The harness seeds a disposable store per case. A separate process reports
+open time and the first operation, then warm latency percentiles and
+throughput. The OS page cache is left intact. The first traversal builds
+the index for all five depths. System time output includes peak RSS and
+page faults. Search checks recall at ten for five deterministic queries
+against exhaustive cosine order on equal-norm sign vectors. The graph
+has four outgoing edges per vertex, two above the confidence cutoff.
+Point reads cycle through 64 keys on a paged store.

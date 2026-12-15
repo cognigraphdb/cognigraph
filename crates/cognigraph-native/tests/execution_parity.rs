@@ -108,3 +108,40 @@ async fn document_now_converges_on_replay() {
         }
     }
 }
+
+#[tokio::test]
+async fn aggregate_signed_boundary() {
+    let db = NativeBackend::new();
+    let data = InMemoryDataset::new();
+    let vars = HashMap::new();
+    // 512 * (2^64 - 1) + 513 = 2^73 + 1, just above the halfway
+    // point for doubles immediately above -2^127.
+    let low = i128::MIN as f64;
+    let delta = (1_i128 << 73) as f64;
+    for (number, sum) in [
+        (low, low.next_up()),
+        (low.next_up(), low.next_up().next_up()),
+        (low.next_down(), low.next_down() + delta),
+        (-low, -low + delta),
+        (-low.next_up(), -low.next_up() + delta),
+        (-low.next_down(), -low.next_down() + delta),
+    ] {
+        let arr = format!("[{}513,{number:.1}]", "18446744073709551615,".repeat(512));
+        let expected = [json!([sum, sum / 514.0])];
+        for q in [
+            format!("RETURN [SUM({arr}),AVG({arr})]"),
+            format!("FOR n IN {arr} COLLECT k = 1 AGGREGATE s = SUM(n), a = AVG(n) RETURN [s,a]"),
+        ] {
+            assert_eq!(
+                parse_and_execute(&q, &data, &vars).unwrap(),
+                expected,
+                "{number}"
+            );
+            assert_eq!(
+                parse_and_execute_backend(&q, &db, &vars).await.unwrap(),
+                expected,
+                "{number}"
+            );
+        }
+    }
+}

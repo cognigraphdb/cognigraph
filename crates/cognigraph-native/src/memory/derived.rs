@@ -129,8 +129,7 @@ impl NativeBackend {
     pub(super) fn build_adjacency(&self, edge_collection: &str) -> Result<AdjacencyIndex> {
         let mut index = AdjacencyIndex {
             version: 0,
-            from: HashMap::new(),
-            to: HashMap::new(),
+            ..Default::default()
         };
         if self.paged() {
             {
@@ -221,8 +220,7 @@ impl NativeBackend {
     ) -> Result<Arc<AdjacencyIndex>> {
         let mut index = AdjacencyIndex {
             version: self.collection_version(edge_collection),
-            from: HashMap::new(),
-            to: HashMap::new(),
+            ..Default::default()
         };
         for (key, edge) in edges {
             index.add(key, edge);
@@ -254,19 +252,55 @@ fn store_derived<T: Stamped>(
 }
 
 impl AdjacencyIndex {
+    fn intern(&mut self, vertex: &str) -> usize {
+        if let Some(id) = self.ids.get(vertex) {
+            return *id;
+        }
+        let name: Arc<str> = vertex.into();
+        let id = self.vertices.len();
+        self.ids.insert(name.clone(), id);
+        self.vertices.push(super::AdjacentVertex {
+            name,
+            outbound: Vec::new(),
+            inbound: Vec::new(),
+        });
+        id
+    }
+
     fn add(&mut self, key: &str, edge: &Value) {
-        if let Some(v) = edge.get("_from").and_then(Value::as_str) {
-            self.from
-                .entry(v.to_string())
-                .or_default()
-                .push(key.to_string());
+        let id = self.edges.len();
+        let from = edge
+            .get("_from")
+            .and_then(Value::as_str)
+            .map(|v| self.intern(v));
+        let to = edge
+            .get("_to")
+            .and_then(Value::as_str)
+            .map(|v| self.intern(v));
+        if let Some(v) = from {
+            self.vertices[v].outbound.push(id);
         }
-        if let Some(v) = edge.get("_to").and_then(Value::as_str) {
-            self.to
-                .entry(v.to_string())
-                .or_default()
-                .push(key.to_string());
+        if let Some(v) = to {
+            self.vertices[v].inbound.push(id);
         }
+        self.edges.push(super::IndexedEdge {
+            key: key.to_owned(),
+            from,
+            to,
+            confidence: super::helpers::confidence(edge),
+        });
+    }
+
+    pub(super) fn adjacent(
+        &self,
+        vertex: &str,
+        outbound: bool,
+    ) -> impl Iterator<Item = &super::IndexedEdge> {
+        let ids = self.ids.get(vertex).map(|&id| {
+            let v = &self.vertices[id];
+            if outbound { &v.outbound } else { &v.inbound }
+        });
+        ids.into_iter().flatten().map(|&id| &self.edges[id])
     }
 }
 
