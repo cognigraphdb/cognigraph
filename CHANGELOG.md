@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.116 - 2026-12-15
+
+- Fix: the paths a traversal fetches for each outer row
+  (`FOR s IN … LET t = (FOR v, e IN 1..1 OUTBOUND s links …)`) now count
+  against the query's memory budget for as long as they are kept, once per
+  distinct start. An edge the query does not name is no longer kept, and rows
+  share the vertices and edges instead of copying them.
+
 ## v2.9.115 - 2026-12-15
 
 - Fix: an `UPSERT` that finds its document by `_key` now counts that document

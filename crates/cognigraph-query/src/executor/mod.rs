@@ -625,7 +625,7 @@ impl run::TraversalSource for InMemoryDataset {
         _site: usize,
         start: &str,
         opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Vec<run::TraversalHit>> {
+    ) -> Option<std::sync::Arc<Vec<run::TraversalHit>>> {
         // The whole dataset is in hand, so a correlated traversal is answered
         // on the spot — no miss, and no second round.
         materialize::traversal_hits(
@@ -638,6 +638,7 @@ impl run::TraversalSource for InMemoryDataset {
             opts.path_decay,
         )
         .ok()
+        .map(std::sync::Arc::new)
     }
 }
 

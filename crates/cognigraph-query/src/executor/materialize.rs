@@ -872,9 +872,14 @@ fn traversal_rows(
         .into_iter()
         .map(|hit| {
             let mut env = Env::new();
-            env.insert(plan.vertex_var.to_string(), hit.vertex.into());
-            env.insert(plan.edge_var.to_string(), hit.edge.into());
-            env.insert(plan.path_var.to_string(), hit.path.into());
+            for (name, value) in [
+                (plan.vertex_var, Some(hit.vertex)),
+                (plan.edge_var, hit.edge),
+                (plan.path_var, hit.path),
+            ] {
+                let value = value.map_or(Value::Null, std::sync::Arc::unwrap_or_clone);
+                env.insert(name.to_string(), value.into());
+            }
             env
         })
         .collect())
@@ -930,7 +935,11 @@ pub(super) fn traversal_hits(
                 "depth": depth,
                 "score": path_score(&state.edges, path_decay)
             });
-            output.push(TraversalHit { vertex, edge, path });
+            output.push(TraversalHit {
+                vertex: vertex.into(),
+                edge: Some(edge.into()),
+                path: Some(path.into()),
+            });
         }
 
         if depth == plan.max_depth {

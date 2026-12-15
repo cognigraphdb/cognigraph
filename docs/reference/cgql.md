@@ -713,10 +713,13 @@ A small object costs about 700 bytes however few fields it has, because its
 field map is allocated a node at a time.
 
 - Kept until the query ends: what each scan, vector search and traversal
-  fetched, each document `DOCUMENT()` fetched (each distinct id once, however
-  many rows or passes ask for it), each `LET` value, each row a join
+  fetched (a correlated traversal once per distinct start, however many rows
+  or passes ask for it, and only the variables the query names), each document
+  `DOCUMENT()` fetched (each distinct id once, in the same way), each `LET`
+  value, each row a join
   produces (its variables: the outer row's values and the document the
-  inner `FOR` binds are shared with it, not copied, so a large document on
+  inner `FOR` binds, or the vertex, edge and path of a traversal, are shared
+  with it, not copied, so a large document on
   either side is counted once, where it was fetched, however many rows it
   joins), what `COLLECT` keeps per group (its keys, one running value per
   aggregate, and the values `INTO` captures), and each result, a mutation's

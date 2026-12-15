@@ -63,13 +63,31 @@ pub(super) enum SiteRows {
     },
 }
 
-/// One traversal result, already shaped into the three variables a traversal
-/// binds. Kept separate from `Env` so a source can be shared by both engines.
-#[derive(Clone)]
+/// One traversal result, already shaped into the variables a traversal binds,
+/// held by pointer so the rows that bind it share it. The edge and the path
+/// are absent when the query does not name them. Kept separate from `Env` so
+/// a source can be shared by both engines.
 pub(super) struct TraversalHit {
-    pub vertex: Value,
-    pub edge: Value,
-    pub path: Value,
+    pub vertex: Arc<Value>,
+    pub edge: Option<Arc<Value>>,
+    pub path: Option<Arc<Value>>,
+}
+
+/// Approximate memory of what `hits` hold for the variables the query names.
+/// A value several of them point at is held, and counted, once.
+pub(super) fn hits_weight(hits: &[TraversalHit], bind_edge: bool, bind_path: bool) -> u64 {
+    let mut counted = std::collections::HashSet::new();
+    hits.iter()
+        .flat_map(|hit| {
+            [
+                Some(&hit.vertex),
+                hit.edge.as_ref().filter(|_| bind_edge),
+                hit.path.as_ref().filter(|_| bind_path),
+            ]
+        })
+        .flatten()
+        .filter(|value| counted.insert(Arc::as_ptr(value)))
+        .fold(0u64, |total, value| total.saturating_add(weight(value)))
 }
 
 /// Resolves a correlated traversal for one start vertex.
@@ -84,8 +102,13 @@ pub(super) trait TraversalSource: Send + Sync {
         site: usize,
         start: &str,
         opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Vec<TraversalHit>>;
+    ) -> Option<Arc<Vec<TraversalHit>>>;
     fn miss(&self, _site: usize, _start: &str) {}
+    /// Whether the source keeps what it returns and has counted it against
+    /// the memory budget. Rows are then charged for their bindings only.
+    fn counts_hits(&self) -> bool {
+        false
+    }
 }
 
 /// Hold each document by pointer. Moves the documents; copies none.
@@ -1073,6 +1096,18 @@ fn expand_for(
                     "a correlated traversal needs a traversal source".into(),
                 ));
             };
+            // Each row binds pointers to the hits.
+            let per_row = binding_weight(var)
+                .saturating_add(if *bind_edge {
+                    binding_weight(edge_var)
+                } else {
+                    0
+                })
+                .saturating_add(if *bind_path {
+                    binding_weight(path_var)
+                } else {
+                    0
+                });
             let mut out = Vec::new();
             for env in &rows {
                 cx.deadline.check()?;
@@ -1091,25 +1126,26 @@ fn expand_for(
                     continue;
                 };
                 cx.charge(hits.len())?;
-                let bytes = if cx.memory.enabled() {
-                    hits.iter().fold(0u64, |total, hit| {
-                        total
-                            .saturating_add(weight(&hit.vertex))
-                            .saturating_add(if *bind_edge { weight(&hit.edge) } else { 0 })
-                            .saturating_add(if *bind_path { weight(&hit.path) } else { 0 })
-                    })
+                let values = if cx.memory.enabled() && !source.counts_hits() {
+                    hits_weight(&hits, *bind_edge, *bind_path)
                 } else {
                     0
                 };
-                cx.charge_joined(env, hits.len(), bytes)?;
-                for hit in hits {
+                cx.charge_joined(
+                    env,
+                    hits.len(),
+                    per_row
+                        .saturating_mul(hits.len() as u64)
+                        .saturating_add(values),
+                )?;
+                for hit in hits.iter() {
                     let mut next = env.clone();
-                    next.insert(var.to_string(), hit.vertex.into());
-                    if *bind_edge {
-                        next.insert(edge_var.to_string(), hit.edge.into());
+                    next.insert(var.to_string(), Binding::Row(Arc::clone(&hit.vertex)));
+                    if *bind_edge && let Some(edge) = &hit.edge {
+                        next.insert(edge_var.to_string(), Binding::Row(Arc::clone(edge)));
                     }
-                    if *bind_path {
-                        next.insert(path_var.to_string(), hit.path.into());
+                    if *bind_path && let Some(path) = &hit.path {
+                        next.insert(path_var.to_string(), Binding::Row(Arc::clone(path)));
                     }
                     out.push(next);
                 }

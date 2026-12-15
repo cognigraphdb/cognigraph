@@ -55,7 +55,7 @@ impl eval::DocumentSource for PendingDocuments {
 /// per outer row.
 #[derive(Default)]
 struct PendingTraversals {
-    resolved: HashMap<(usize, String), Vec<run::TraversalHit>>,
+    resolved: HashMap<(usize, String), Arc<Vec<run::TraversalHit>>>,
     missing: std::sync::Mutex<std::collections::BTreeSet<(usize, String)>>,
     /// Set by a miss: the round's rows may lack this traversal's hits.
     missed: Arc<AtomicBool>,
@@ -67,7 +67,7 @@ impl run::TraversalSource for PendingTraversals {
         site: usize,
         start: &str,
         _opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Vec<run::TraversalHit>> {
+    ) -> Option<Arc<Vec<run::TraversalHit>>> {
         self.resolved.get(&(site, start.to_string())).cloned()
     }
     fn miss(&self, site: usize, start: &str) {
@@ -75,6 +75,10 @@ impl run::TraversalSource for PendingTraversals {
         if let Ok(mut missing) = self.missing.lock() {
             missing.insert((site, start.to_string()));
         }
+    }
+    // See `fetch_unresolved`.
+    fn counts_hits(&self) -> bool {
+        true
     }
 }
 
@@ -239,10 +243,11 @@ fn unresolved(docs: &PendingDocuments, hops: &PendingTraversals) -> Option<Unres
 
 /// Fetch what the last run could not resolve.
 ///
-/// A fetched document is kept for every later round, so it is retained on
-/// the memory meter when it arrives, before it is kept: once per distinct
-/// id, since a repeated id is never fetched again. The caller releases the
-/// discarded round's rows first, so this charge outlives them.
+/// A fetched document or traversal is kept for every later round, so it is
+/// retained on the memory meter when it arrives, before it is kept: once per
+/// distinct id, or site and start, since a repeated one is never fetched
+/// again. The caller releases the discarded round's rows first, so this
+/// charge outlives them.
 async fn fetch_unresolved(
     backend: &dyn GraphBackend,
     docs: &mut PendingDocuments,
@@ -303,20 +308,22 @@ async fn fetch_unresolved(
     let mut traversals = Vec::with_capacity(unresolved_hops.len());
     for (site_id, start) in unresolved_hops {
         let Some(run::SiteRows::CorrelatedTraversal {
-            opts, bind_path, ..
+            opts,
+            bind_edge,
+            bind_path,
         }) = sites.get(&site_id)
         else {
             return Err(ExecutionError::Backend(
                 "correlated traversal site lost its parameters".into(),
             ));
         };
-        traversals.push((site_id, start, opts, *bind_path));
+        traversals.push((site_id, start, opts, (*bind_edge, *bind_path)));
     }
     let resolved = &mut hops.resolved;
     fetch_together::in_order(
         traversals,
         fetch_together::IN_FLIGHT,
-        |(site_id, start, opts, bind_path)| {
+        |(site_id, start, opts, named)| {
             cx.deadline.check()?;
             Ok(async move {
                 // Checked again when the traversal is sent, as for lookups.
@@ -330,20 +337,22 @@ async fn fetch_unresolved(
                     .await
                     .map_err(backend_execution_error)?;
                 let ms = started.elapsed().as_secs_f64() * 1000.0;
-                Ok::<_, ExecutionError>((site_id, start, bind_path, paths, ms))
+                Ok::<_, ExecutionError>((site_id, start, named, paths, ms))
             })
         },
-        |(site_id, start, bind_path, paths, ms)| {
+        |(site_id, start, (bind_edge, bind_path), paths, ms)| {
             cx.deadline.check()?;
             cx.charge(paths.len())?;
             cx.record_site(site_id, paths.len(), ms);
-            resolved.insert(
-                (site_id, start),
-                paths
-                    .into_iter()
-                    .map(|path| hit_of_path(path, bind_path))
-                    .collect(),
-            );
+            let hits: Vec<_> = paths
+                .into_iter()
+                .map(|path| hit_of_path(path, bind_edge, bind_path))
+                .collect();
+            if cx.memory.enabled() {
+                cx.memory
+                    .retain(run::hits_weight(&hits, bind_edge, bind_path))?;
+            }
+            resolved.insert((site_id, start), Arc::new(hits));
             Ok(())
         },
     )
@@ -355,27 +364,18 @@ async fn fetch_unresolved(
 ///
 /// Serializing the path is the most expensive part — it copies every vertex and
 /// edge along the way — so it is skipped entirely when the query named no path
-/// variable, which is the majority of traversals.
-fn hit_of_path(path: cognigraph_core::TraversalPath, bind_path: bool) -> run::TraversalHit {
-    let vertex = path
-        .vertices
-        .last()
-        .map(|vertex| (**vertex).clone())
-        .unwrap_or(Value::Null);
-    let edge = path
-        .edges
-        .last()
-        .map(|edge| (**edge).clone())
-        .unwrap_or(Value::Null);
-    let path_value = if bind_path {
-        serde_json::to_value(path).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
+/// variable, which is the majority of traversals. The vertex and the edge are
+/// the backend's own values, shared by the paths that meet there; an edge the
+/// query does not name is dropped with the path.
+fn hit_of_path(
+    path: cognigraph_core::TraversalPath,
+    bind_edge: bool,
+    bind_path: bool,
+) -> run::TraversalHit {
     run::TraversalHit {
-        vertex,
-        edge,
-        path: path_value,
+        vertex: path.vertices.last().cloned().unwrap_or_default(),
+        edge: bind_edge.then(|| path.edges.last().cloned().unwrap_or_default()),
+        path: bind_path.then(|| Arc::new(serde_json::to_value(path).unwrap_or(Value::Null))),
     }
 }
 
