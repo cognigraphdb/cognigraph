@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.134 - 2026-12-15
+
+- Documentation: the jobs guide said that the public health routes name a
+  tenant whose recovery failed. They name no tenant and give no cause, by
+  design. The guide now shows where the tenant and the error are (the server
+  log and the tenant's Admin status routes) and which requests stop when job
+  or promotion records fail.
+
 ## v2.9.133 - 2026-12-15
 
 - Maintenance: the TypeScript client's launcher tests no longer fail on a

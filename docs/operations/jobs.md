@@ -262,12 +262,13 @@ and changes nothing); startup opens and recovers only those tenants, and any
 other tenant is checked when its first request arrives. The
 first start after an upgrade, before that record exists, recovers every tenant
 once. Startup aborts before binding HTTP only if the tenant list cannot be
-read. A tenant whose job or promotion records cannot be recovered is fenced
-instead: its durable jobs are neither admitted nor run, `GET /health/jobs`
-(and `GET /health/promotions` for promotion records) names it with the error,
-its other requests are served, and so are the other tenants. A deferred
-tenant whose recovery fails on its first request is fenced the same way and
-that request is served.
+read. A tenant whose records cannot be recovered is fenced instead. When its
+job records fail, its durable jobs are neither admitted nor run; when its
+promotion records are refused, its promotion and governance changes are. Its
+other requests are served, and so are the other tenants. A deferred tenant
+whose recovery fails on its first request is fenced the same way and that
+request is served. The health routes show that a tenant is fenced, not which
+one: see [finding the fenced tenant](#finding-the-fenced-tenant).
 
 Two Admin routes run the whole recovery of a tenant fenced this way again,
 jobs and promotion records, and lift the fences when it succeeds; so does a
@@ -283,12 +284,33 @@ route has a preview:
 The preview of a fenced tenant is refused because only the retry could show
 what recovery would do. `POST /api/admin/promotions/recover` always applies
 and reads no body: a `dry_run` sent to it is ignored, not refused. To look at
-a fenced tenant without changing it, read `GET /health/jobs`,
-`GET /health/promotions` and `GET /api/admin/jobs/status`.
+a fenced tenant without changing it, read its two Admin status routes below.
 
 A worker error or panic clears stale running/scheduler state and attempts a
 durable failed transition; its slot is released only when that terminal write
 succeeds.
+
+#### Finding the fenced tenant
+
+`GET /health/jobs` and `GET /health/promotions` need no credential, so they
+name no tenant and give no cause. The tenant and the error are in the server
+log and, for that tenant's own Admin, in the two status routes:
+
+| Where | Job records failed | Promotion records refused |
+|---|---|---|
+| `GET /health/jobs` | 503, `"jobs": "unavailable"` | 200 |
+| `GET /health/promotions` | 200 | 503, `"promotions": "unavailable"` and the fixed text `promotion repository unavailable` |
+| server log, when the recovery fails | `tenant recovery failed` with `tenant` and `error` | the same |
+| server log, at each failing probe | `jobs readiness probe failed` with every affected tenant and its error | no tenant |
+| `GET /api/admin/jobs/status`, `cognigraph job queue-status` | `paused: true`, the error in `pause_reason` | not reported |
+| `GET /api/admin/promotions/status`, `cognigraph promotion status` | not reported | 503 naming the record that does not parse, or `healthy: false` with the cause in `health_error` |
+
+Start with the log: search it for `tenant recovery failed`. When both parts of
+a tenant's recovery failed, that line has the job error only; the promotion
+status has the other. A store file that cannot be opened or read is logged the
+same way, and both status routes answer 500 with the storage error.
+`GET /health/promotions` stays at 200 then, because it reports refused records
+and not a store that failed to answer; `GET /health/jobs` answers 503.
 
 #### The first request after a start
 
@@ -392,9 +414,10 @@ snapshots and cold backups. A snapshot import validates each job with its
 body, and refuses a body for a job whose stored body differs unless the
 snapshot also carries that job's record. In-memory mode executes the API but cannot provide restart recovery.
 
-`GET /health/jobs` reports collection, data, catalog and tenant-recovery
-errors latched by startup recovery or queue/list/archive/reconciliation
-operations; it is not a
+`GET /health/jobs` answers 503 while a collection, data, catalog or
+tenant-recovery error is latched by startup recovery or
+queue/list/archive/reconciliation operations. The errors go to the server log,
+not into the answer. It is not a
 full catalog scan on every health request. `GET /metrics`
 exposes fixed-label lifecycle, backpressure, scheduler, archive, and
 reconciliation counters and gauges. Tenant, user, job, idempotency-key, space,
