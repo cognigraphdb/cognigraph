@@ -34,13 +34,63 @@ export interface StartOptions {
   binary?: string;
   /** Where the server's directory is created; defaults to the system temporary directory. */
   parent?: string;
-  /** How long to wait for `/health/database`, in milliseconds; defaults to ten seconds. */
+  /**
+   * How long the server has to answer `/health/database` with a success, in
+   * milliseconds; defaults to ten seconds. A success after that is refused.
+   */
   readyTimeoutMs?: number;
+  /** Called with the server's process ID as soon as it is spawned. */
+  onSpawn?: (pid: number) => void;
 }
+
+/** How long a server that exited has to close its error output before it is reported without it. */
+const STDERR_GRACE_MS = 1_000;
 
 async function stopChild(child: Subprocess): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   await child.exited;
+}
+
+/**
+ * Waits until `url` answers with a success. Throws when the child exits or
+ * `timeoutMs` has passed, even if a health request never settles, ignores
+ * its signal or succeeds late.
+ */
+async function untilReady(
+  child: Subprocess<"ignore", "ignore", "pipe">,
+  url: string,
+  timeoutMs: number,
+): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  const expiry = new AbortController();
+  const expired = new Promise<false>((resolve) => {
+    expiry.signal.addEventListener("abort", () => resolve(false));
+  });
+  const timer = setTimeout(() => expiry.abort(), timeoutMs);
+  try {
+    for (;;) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        const output = await Promise.race([
+          new Response(child.stderr).text(),
+          Bun.sleep(STDERR_GRACE_MS).then(() => "(its error output stayed open)"),
+        ]);
+        throw new Error(`server exited: ${output}`);
+      }
+      const answered = fetch(url, { signal: expiry.signal }).then(
+        (response) => response.ok,
+        () => false, // not listening yet
+      );
+      const ok = await Promise.race([answered, expired]);
+      // The clock is read as well: a busy process can run the timer late.
+      if (expiry.signal.aborted || performance.now() >= deadline) {
+        throw new Error("server did not become ready");
+      }
+      if (ok) return;
+      await Promise.race([Bun.sleep(50), expired]);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function startServer(options: StartOptions = {}): Promise<LiveServer> {
@@ -70,20 +120,9 @@ export async function startServer(options: StartOptions = {}): Promise<LiveServe
       stdout: "ignore",
       stderr: "pipe",
     });
+    options.onSpawn?.(child.pid);
     const baseUrl = `http://127.0.0.1:${port}`;
-    const deadline = Date.now() + (options.readyTimeoutMs ?? 10_000);
-    for (;;) {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error(`server exited: ${await new Response(child.stderr).text()}`);
-      }
-      try {
-        if ((await fetch(`${baseUrl}/health/database`)).ok) break;
-      } catch {
-        // not listening yet
-      }
-      if (Date.now() > deadline) throw new Error("server did not become ready");
-      await Bun.sleep(50);
-    }
+    await untilReady(child, `${baseUrl}/health/database`, options.readyTimeoutMs ?? 10_000);
     const running = child;
     return {
       baseUrl,
