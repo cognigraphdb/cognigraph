@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.135 - 2026-12-15
+
+- Fix: a mutation whose `RETURN` uses `OLD` or `NEW` now counts those
+  documents against the memory budget before it writes the row. `UPDATE`,
+  `REPLACE` and `REMOVE` used to hold a document larger than the budget and
+  commit. With the default budget of 1 GiB nothing changes for ordinary
+  documents.
+
 ## v2.9.134 - 2026-12-15
 
 - Documentation: the jobs guide said that the public health routes name a

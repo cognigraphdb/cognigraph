@@ -6,7 +6,7 @@ use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp};
 
 use super::eval::{eval_expr, values_equal};
 use super::materialize::materialize_backend;
-use super::memory::weight;
+use super::memory::{MemoryMeter, merged_weight};
 use super::pipeline::distinct_values;
 use super::run::{RunCx, docs_weight, mentions_var, run_body};
 use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
@@ -14,7 +14,8 @@ use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
 /// Execute a mutation plan: the positional body produces the row set (or
 /// one synthetic row for standalone mutations), then one backend operation
 /// runs per row. Atomicity is per document. `OLD` and `NEW` are read from
-/// the backend only when `RETURN` may use them.
+/// the backend only when `RETURN` may use them, and then count against the
+/// memory budget before the row is written: see [`Held`].
 ///
 /// A statement of more than one row still commits each row on its own, so a
 /// row reads what the rows before it wrote and a failing row keeps them, but
@@ -48,12 +49,11 @@ pub(super) async fn execute_mutation(
         let mut out = Vec::new();
         for mut env in kept {
             deadline.check()?;
-            // What the memory budget counts for an `UPSERT` match that
-            // `RETURN` reads as `OLD`, until the row is done.
-            let mut held_old = 0;
+            let mut held = Held::new(&cx.memory, wants_old, wants_new);
             let (old, new) = match mutation {
                 MutationClause::Insert { doc, collection } => {
                     let doc_value = eval_expr(doc, &env, &cx.eval())?;
+                    held.new_document(&doc_value)?;
                     let id = backend
                         .create_document(collection, doc_value)
                         .await
@@ -71,13 +71,17 @@ pub(super) async fn execute_mutation(
                     collection,
                 } => {
                     let key = document_key_of(&eval_expr(key, &env, &cx.eval())?, collection)?;
-                    let old = if wants_old {
+                    // Weighing `NEW` takes the document the update starts from.
+                    let old = if wants_old || held.weighs_new() {
                         read(backend, collection, &key).await?
                     } else {
                         Value::Null
                     };
+                    held.old(&old)?;
+                    let patch = eval_expr(with, &env, &cx.eval())?;
+                    let old = held.updated(old, &patch)?;
                     let new = backend
-                        .update_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
+                        .update_document(collection, &key, patch)
                         .await
                         .map_err(backend_err)?;
                     (old, new)
@@ -93,8 +97,11 @@ pub(super) async fn execute_mutation(
                     } else {
                         Value::Null
                     };
+                    held.old(&old)?;
+                    let doc = eval_expr(with, &env, &cx.eval())?;
+                    held.new_document(&doc)?;
                     let new = backend
-                        .replace_document(collection, &key, eval_expr(with, &env, &cx.eval())?)
+                        .replace_document(collection, &key, doc)
                         .await
                         .map_err(backend_err)?;
                     (old, new)
@@ -106,6 +113,7 @@ pub(super) async fn execute_mutation(
                     } else {
                         Value::Null
                     };
+                    held.old(&old)?;
                     backend
                         .delete_document(collection, &key)
                         .await
@@ -180,21 +188,18 @@ pub(super) async fn execute_mutation(
                     // However they were found, the candidates count against
                     // the memory budget while they are held: all of them
                     // until the match is chosen, then the match alone, and
-                    // only if `RETURN` reads it.
-                    let held = if cx.memory.enabled() {
+                    // only if `RETURN` reads it or what becomes of it.
+                    let searched = if cx.memory.enabled() {
                         docs_weight(&candidates)
                     } else {
                         0
                     };
-                    cx.memory.retain(held)?;
+                    cx.memory.retain(searched)?;
                     let existing = candidates.into_iter().find(matches_search);
-                    if wants_old
-                        && cx.memory.enabled()
-                        && let Some(old) = &existing
-                    {
-                        held_old = weight(old);
+                    cx.memory.release(searched);
+                    if let Some(old) = &existing {
+                        held.old(old)?;
                     }
-                    cx.memory.release(held - held_old);
                     match existing {
                         Some(old) => {
                             let key = old
@@ -202,20 +207,19 @@ pub(super) async fn execute_mutation(
                                 .and_then(Value::as_str)
                                 .ok_or(ExecutionError::InvalidDocumentKey)?
                                 .to_string();
-                            let old = if wants_old { old } else { Value::Null };
+                            let patch = eval_expr(update, &env, &cx.eval())?;
+                            let old = held.updated(old, &patch)?;
                             let new = backend
-                                .update_document(
-                                    collection,
-                                    &key,
-                                    eval_expr(update, &env, &cx.eval())?,
-                                )
+                                .update_document(collection, &key, patch)
                                 .await
                                 .map_err(backend_err)?;
                             (old, new)
                         }
                         None => {
+                            let doc = eval_expr(insert, &env, &cx.eval())?;
+                            held.new_document(&doc)?;
                             let id = backend
-                                .create_document(collection, eval_expr(insert, &env, &cx.eval())?)
+                                .create_document(collection, doc)
                                 .await
                                 .map_err(backend_err)?;
                             let new = if wants_new {
@@ -228,6 +232,7 @@ pub(super) async fn execute_mutation(
                     }
                 }
             };
+            held.written();
             if let Some(projection) = &plan.projection {
                 env.insert("OLD".to_string(), old.into());
                 env.insert("NEW".to_string(), new.into());
@@ -236,7 +241,7 @@ pub(super) async fn execute_mutation(
                 // the statement and the row stays written.
                 let value = eval_expr(projection, &env, &cx.eval())?;
                 drop(env);
-                cx.memory.release(held_old);
+                held.done();
                 cx.memory.retain_value(&value)?;
                 out.push(value);
             }
@@ -260,6 +265,79 @@ pub(super) async fn execute_mutation(
     // exactly as for a read. No deadline: the writes have happened, and
     // the result must report them.
     distinct_values(out, || Ok(()))
+}
+
+/// What the memory budget counts for the documents one row holds so that
+/// `RETURN` can read `OLD` and `NEW`. A row whose documents do not fit is
+/// refused before it is written. Nothing is weighed for a document `RETURN`
+/// does not read, or without a budget.
+struct Held<'a> {
+    memory: &'a MemoryMeter,
+    wants_old: bool,
+    wants_new: bool,
+    old: u64,
+    new: u64,
+}
+
+impl<'a> Held<'a> {
+    fn new(memory: &'a MemoryMeter, wants_old: bool, wants_new: bool) -> Self {
+        Self {
+            memory,
+            wants_old,
+            wants_new,
+            old: 0,
+            new: 0,
+        }
+    }
+
+    /// Whether `NEW` is to be weighed before the write.
+    fn weighs_new(&self) -> bool {
+        self.wants_new && self.memory.enabled()
+    }
+
+    /// Count the stored document the row starts from; null is none.
+    fn old(&mut self, old: &Value) -> Result<(), ExecutionError> {
+        if (self.wants_old || self.wants_new) && !old.is_null() {
+            self.old = self.memory.retain_value(old)?;
+        }
+        Ok(())
+    }
+
+    /// Count `doc`, which the row is about to store whole, as `NEW`.
+    fn new_document(&mut self, doc: &Value) -> Result<(), ExecutionError> {
+        if self.wants_new {
+            self.new = self.memory.retain_value(doc)?;
+        }
+        Ok(())
+    }
+
+    /// Count what `old` becomes once `patch` is merged into it as `NEW`.
+    /// Returns `OLD` as `RETURN` sees it, dropped if it is not read.
+    fn updated(&mut self, old: Value, patch: &Value) -> Result<Value, ExecutionError> {
+        if self.weighs_new() {
+            self.new = merged_weight(&old, patch);
+        }
+        let old = if self.wants_old {
+            old
+        } else {
+            self.done();
+            Value::Null
+        };
+        self.memory.retain(self.new)?;
+        Ok(old)
+    }
+
+    /// The row is written: give `NEW` back, so that the room checked for it
+    /// is there for what `RETURN` copies from it, and holding it cannot fail
+    /// a row that is stored already.
+    fn written(&mut self) {
+        self.memory.release(std::mem::take(&mut self.new));
+    }
+
+    /// The row no longer holds `OLD`.
+    fn done(&mut self) {
+        self.memory.release(std::mem::take(&mut self.old));
+    }
 }
 
 /// The stored document, or null when there is none.
