@@ -305,7 +305,7 @@ with `include_side_views: true`.
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
 | POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |
 | GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, whether the tenant is paused and why (`pause_reason`), stranded job count, and catalog reconciliation health |
-| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record). A dry run never retries it: for a fenced tenant it answers 409 and changes nothing |
+| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record). `{"dry_run": true}` never retries it: for a fenced tenant it answers 409 and changes nothing. The JSON body is required, `{}` to apply |
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
@@ -359,7 +359,7 @@ health.
 | POST | `/api/promotions/current/{space_type}/{channel}/rollback` | `promoter` submits an exact signed rollback intent |
 | GET | `/api/admin/promotions/status` | Admin authority/recovery status. A stored promotion, evidence, key or attestation record that does not parse answers 503 naming its collection and key, here and on every promotion route that reads it, and fences the tenant's promotion mutations |
 | POST | `/api/admin/promotions/reconcile` | Admin dry-run/apply derived-head reconciliation |
-| POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery; a tenant fenced by a failed recovery has its jobs recovered again too |
+| POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery; a tenant fenced by a failed recovery has its jobs recovered again too. Always applies: it reads no body and has no dry run |
 | GET | `/api/admin/artifact-custody/evidence/{id}` | Live Admin-only deterministic M24 recovery plan for one immutable M21-M23 evidence record; metadata only, no CAS mutation |
 | GET | `/api/semantic-repairs/revisions` | Cursor-list compact immutable revision summaries (default/max 8); candidate and signature stay on detail |
 | POST | `/api/semantic-repairs/revisions` | `policy-author` submits one pre-signed revision embedding the exact unchanged M22 typed candidate |

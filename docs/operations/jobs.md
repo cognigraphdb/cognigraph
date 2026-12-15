@@ -267,14 +267,28 @@ instead: its durable jobs are neither admitted nor run, `GET /health/jobs`
 (and `GET /health/promotions` for promotion records) names it with the error,
 its other requests are served, and so are the other tenants. A deferred
 tenant whose recovery fails on its first request is fenced the same way and
-that request is served. `POST /api/admin/jobs/recover` or
-`POST /api/admin/promotions/recover` runs the tenant's whole recovery again
-and lifts the fences when it succeeds; so does a restart. A dry run
-(`{"dry_run": true}`) of a fenced tenant is refused with 409 and changes
-nothing: only the retry could show what recovery would do, and the retry
-writes records and resumes queued work. A worker error or panic clears stale
-running/scheduler state and attempts a durable failed transition; its slot is
-released only when that terminal write succeeds.
+that request is served.
+
+Two Admin routes run the whole recovery of a tenant fenced this way again,
+jobs and promotion records, and lift the fences when it succeeds; so does a
+restart. Either one writes records and resumes queued work. Only the jobs
+route has a preview:
+
+| Request | CLI | Tenant fenced by a failed recovery | Any other tenant |
+|---|---|---|---|
+| `POST /api/admin/jobs/recover` with `{}` | `cognigraph job recover` | recovers it again | finishes stranded jobs |
+| the same with `{"dry_run": true}` | `cognigraph job recover --dry-run` | refused with 409, nothing changes | lists stranded jobs, writes nothing |
+| `POST /api/admin/promotions/recover`, no body | `cognigraph promotion recover` | recovers it again | validates the promotion records and repairs their heads |
+
+The preview of a fenced tenant is refused because only the retry could show
+what recovery would do. `POST /api/admin/promotions/recover` always applies
+and reads no body: a `dry_run` sent to it is ignored, not refused. To look at
+a fenced tenant without changing it, read `GET /health/jobs`,
+`GET /health/promotions` and `GET /api/admin/jobs/status`.
+
+A worker error or panic clears stale running/scheduler state and attempts a
+durable failed transition; its slot is released only when that terminal write
+succeeds.
 
 ### Stranded jobs
 

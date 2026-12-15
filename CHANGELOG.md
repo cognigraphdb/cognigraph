@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.123 - 2026-12-15
+
+- Documentation: the jobs guide, the promotion guide and the API reference now
+  say which recovery request has a preview. Only `POST /api/admin/jobs/recover`
+  takes `dry_run`; `POST /api/admin/promotions/recover` always applies and
+  ignores a request body. The OpenAPI document lists the 409 of a refused
+  preview and marks the jobs route's body as required.
+
 ## v2.9.122 - 2026-12-15
 
 - CLI fix: an option whose value is missing no longer takes the next option as
