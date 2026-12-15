@@ -345,7 +345,9 @@ pub(super) fn fn_minus(args: &[Value]) -> Value {
     distinct_where(first, |key| !others.iter().any(|other| other.contains(key)))
 }
 
-/// `TO_NUMBER(v)` — number as-is, numeric string parsed, bool as 1/0.
+/// `TO_NUMBER(v)` — number as-is, numeric string parsed, bool as 1/0. A
+/// string of digits that fits 64 bits is an integer, as the literal is; any
+/// other numeric string is a double.
 ///
 /// Anything else is null rather than 0. AQL returns 0 for unconvertible input;
 /// CGQL's own convention throughout this registry is "wrong type → null", and a
@@ -354,10 +356,19 @@ pub(super) fn fn_to_number(args: &[Value]) -> Value {
     match &args[0] {
         Value::Number(_) => args[0].clone(),
         Value::Bool(b) => json!(if *b { 1 } else { 0 }),
-        Value::String(s) => match s.trim().parse::<f64>() {
-            Ok(n) if n.is_finite() => json!(n),
-            _ => Value::Null,
-        },
+        Value::String(s) => {
+            let text = s.trim();
+            if let Ok(integer) = text.parse::<i64>() {
+                return json!(integer);
+            }
+            if let Ok(integer) = text.parse::<u64>() {
+                return json!(integer);
+            }
+            match text.parse::<f64>() {
+                Ok(n) if n.is_finite() => json!(n),
+                _ => Value::Null,
+            }
+        }
         _ => Value::Null,
     }
 }

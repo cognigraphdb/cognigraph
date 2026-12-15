@@ -7,7 +7,7 @@ use cognigraph_core::{Membership, number_cmp};
 use serde_json::{Map, Value, json};
 
 use crate::ast::{BinaryOp, Expr, UnaryOp};
-use crate::functions::{self, exact_integer};
+use crate::functions::{self, exact_integer, integer_value};
 
 use super::depth::check_depth;
 use super::memory::MemoryMeter;
@@ -507,12 +507,4 @@ fn eval_function(
 
 pub(super) fn number_from_value(value: &Value) -> Result<f64, ExecutionError> {
     value.as_f64().ok_or(ExecutionError::ExpectedNumber)
-}
-
-/// An exact result as a JSON integer, when one of the 64-bit kinds holds it.
-fn integer_value(value: i128) -> Option<Value> {
-    i64::try_from(value)
-        .map(Value::from)
-        .or_else(|_| u64::try_from(value).map(Value::from))
-        .ok()
 }

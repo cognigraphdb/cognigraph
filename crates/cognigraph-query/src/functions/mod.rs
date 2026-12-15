@@ -10,7 +10,7 @@ mod regex;
 mod string;
 mod value;
 
-pub(crate) use numeric::{Running, exact_integer};
+pub(crate) use numeric::{Running, exact_integer, integer_value};
 pub(crate) use value::{total_order, write_canonical};
 
 use serde_json::Value;

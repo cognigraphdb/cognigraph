@@ -37,24 +37,46 @@ pub(crate) fn exact_integer(value: &Value) -> Option<i128> {
         .or_else(|| value.as_u64().map(i128::from))
 }
 
+/// An exact result as a JSON integer, when one of the 64-bit kinds holds it.
+pub(crate) fn integer_value(value: i128) -> Option<Value> {
+    i64::try_from(value)
+        .map(Value::from)
+        .or_else(|_| u64::try_from(value).map(Value::from))
+        .ok()
+}
+
 pub(super) fn json_number(value: f64) -> Value {
     serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
 
+/// Every magnitude of a 64-bit integer is a 64-bit integer, `i64::MIN`'s
+/// included, so an integer stays exact.
 pub(super) fn fn_abs(args: &[Value]) -> Value {
+    if let Some(integer) = exact_integer(&args[0]) {
+        return integer_value(integer.abs()).unwrap_or(Value::Null);
+    }
     number(&args[0]).map_or(Value::Null, |n| json_number(n.abs()))
 }
 
+/// An integer is already rounded and comes back as itself; a double goes
+/// through `round` and stays a double.
+fn rounded(value: &Value, round: fn(f64) -> f64) -> Value {
+    if exact_integer(value).is_some() {
+        return value.clone();
+    }
+    number(value).map_or(Value::Null, |n| json_number(round(n)))
+}
+
 pub(super) fn fn_floor(args: &[Value]) -> Value {
-    number(&args[0]).map_or(Value::Null, |n| json_number(n.floor()))
+    rounded(&args[0], f64::floor)
 }
 
 pub(super) fn fn_ceil(args: &[Value]) -> Value {
-    number(&args[0]).map_or(Value::Null, |n| json_number(n.ceil()))
+    rounded(&args[0], f64::ceil)
 }
 
 pub(super) fn fn_round(args: &[Value]) -> Value {
-    number(&args[0]).map_or(Value::Null, |n| json_number(n.round()))
+    rounded(&args[0], f64::round)
 }
 
 /// `SUM`, `AVG`, `MIN` or `MAX` fed one value at a time. Values that are

@@ -461,7 +461,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
-| `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | non-number → null; ROUND is half-away-from-zero |
+| `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | an integer gives an integer, exact over the whole 64-bit range (`ABS(-5)` is `5`, `FLOOR(9007199254740993)` is itself); a double gives a double (`FLOOR(2.5)` is `2.0`); non-number → null; ROUND is half-away-from-zero |
 | `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements, by exact value; returns that element as given (an integer stays an integer, `MAX([2, 2.5])` is 2.5, `MIN([2, 3])` is 2); of equal values the first; none → null |
 | `SUM(arr)` | 1 | sum of numeric elements, as a double; integers are added exactly and the total is rounded once, so `SUM([9007199254740993, -9007199254740992])` is 1, and a total above 2^53 is the nearest double; none → 0; never a negative zero (`SUM([-0.0])` is 0) |
 | `AVG(arr)` | 1 | mean of numeric elements, as a double, from the same total as `SUM`; none → null; never a negative zero |
@@ -473,7 +473,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `FLATTEN(arr[, depth])` | 1–2 | depth defaults to 1 |
 | `INTERSECTION(a, b, ...)` | 2+ | values in EVERY argument, deduped, first-argument order; non-array → null |
 | `MINUS(a, b, ...)` | 2+ | values in the first and in none of the others, deduped |
-| `TO_NUMBER(v)` | 1 | number as-is, numeric string parsed, bool → 1/0; otherwise **null** (not 0) |
+| `TO_NUMBER(v)` | 1 | number as-is; a string of digits that fits 64 bits → that integer, as the literal (`"42"` → `42`), so `TO_NUMBER(TO_STRING(n))` gives an integer back exactly; any other numeric string → the nearest double (`"42.0"`, `"1e3"`); bool → 1/0; otherwise **null** (not 0) |
 | `TO_STRING(v)` | 1 | scalars rendered: an integer as itself, a double without a fraction below 2^53 in magnitude without `.0` (`4096.0` → `"4096"`), any other double as JSON writes it; containers → null |
 | `TO_BOOL(v)` | 1 | bool as-is; number ≠ 0; non-empty string; otherwise null |
 | `REGEX_TEST(s, pattern[, ci])` | 2–3 | bool; non-string or uncompilable pattern → null |
