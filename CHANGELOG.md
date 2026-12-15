@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.132 - 2026-12-15
+
+- Maintenance: the TypeScript client's live-test launcher keeps to its ready
+  timeout when a health request hangs or succeeds late, and removes the server
+  and its store as after any other failed start. The client itself is
+  unchanged.
+
 ## v2.9.131 - 2026-12-15
 
 - TypeScript client fix: the `ProtocolError` for a successful reply without a
