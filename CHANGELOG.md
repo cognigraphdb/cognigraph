@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.118 - 2026-12-15
+
+- Changed results: `SUM` and `AVG`, as functions and in `COLLECT … AGGREGATE`,
+  add integers exactly and round the total once. Integers above 2^53 that
+  cancel now leave the right rest: `SUM([9007199254740993,
+  -9007199254740992])` is 1, not 0. A sum that passes 2^53 on the way, or that
+  mixes integers and doubles, can differ in its last digits from before. The
+  result is still a double, and sums of doubles alone are unchanged.
+
 ## v2.9.117 - 2026-12-15
 
 - Documentation: the CGQL reference now says that an `UPSERT` search over the
