@@ -3,7 +3,8 @@ import { expect, headers, login, test } from "./fixtures.ts";
 
 // The editor validates a query by asking the server for its plan. That
 // request never executes the query, whatever separates EXPLAIN from ANALYZE,
-// and a query that starts with ANALYZE is marked locally without a request.
+// and a query that starts with ANALYZE or repeats it is marked locally without
+// a request.
 // Run still executes EXPLAIN ANALYZE.
 
 async function seeded(request: APIRequestContext) {
@@ -82,6 +83,31 @@ test("a query that starts with ANALYZE is marked in the editor and never sent", 
   expect(seen).toEqual([]);
 });
 
+test("a repeated ANALYZE is marked in the editor and never sent as a plan that runs", async ({
+  page,
+  request,
+}) => {
+  const collection = await seeded(request);
+  const editor = await queryScreen(page);
+  const seen = queryResponses(page, collection);
+  const mark = page.locator(".cm-lintRange-error");
+  for (const prefix of [
+    "EXPLAIN //note\nANALYZE ANALYZE",
+    "EXPLAIN ANALYZE ANALYZE",
+    "explain\n  AnAlYzE\t// again\n\tanalyze",
+  ]) {
+    // A query without a diagnostic first, so the mark below is this one's.
+    await editor.fill("RETURN 1");
+    await expect(mark).toHaveCount(0);
+    await editor.fill(`${prefix} FOR d IN ${collection} RETURN d`);
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveText(/^analyze$/i);
+    await mark.hover();
+    await expect(page.locator(".cm-tooltip-lint")).toContainText("ANALYZE may be given only once");
+  }
+  expect(seen).toEqual([]);
+});
+
 test("Run sends EXPLAIN ANALYZE as typed and the server executes it", async ({ page, request }) => {
   const collection = await seeded(request);
   const editor = await queryScreen(page);
@@ -95,6 +121,7 @@ test("Run sends EXPLAIN ANALYZE as typed and the server executes it", async ({ p
   await page.getByRole("button", { name: "Run query", exact: true }).click();
   const answer = await (await run).text();
   expect(answer).toContain('"analyze":true');
+  expect(answer).toContain('"source_rows":1');
   expect(answer).toContain('"result_rows":1');
   await expect(page.locator(".result-body")).toContainText("result_rows");
 });

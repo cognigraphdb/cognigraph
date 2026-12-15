@@ -3,8 +3,10 @@ import { exactNumbersSupported, firstInexactNumber, parseExactJson } from "./exa
 
 /**
  * The request the editor sends to validate a query. It asks the server for
- * the plan and never executes it: an ANALYZE after EXPLAIN is blanked, and a
- * query that starts with ANALYZE gets a local diagnostic instead of a request.
+ * the plan and never executes it: an ANALYZE after EXPLAIN is blanked. A query
+ * that starts with ANALYZE or repeats it, which the server refuses as typed,
+ * gets a local diagnostic instead of a request: prefixing or blanking would
+ * turn it into a query that runs.
  */
 export type PreparedCgqlValidation =
   | { query: string; lineOffset: number }
@@ -37,23 +39,24 @@ function keywordAt(query: string, at: number, keyword: RegExp) {
   return keyword.test(query);
 }
 
+function misplacedAnalyze(from: number, message: string): { diagnostic: Diagnostic } {
+  const to = from + "ANALYZE".length;
+  return { diagnostic: { from, to, severity: "error", source: "CGQL", message } };
+}
+
 export function prepareCgqlValidation(query: string): PreparedCgqlValidation {
   const first = skipTrivia(query, 0);
   if (keywordAt(query, first, ANALYZE)) {
-    return {
-      diagnostic: {
-        from: first,
-        to: first + "ANALYZE".length,
-        severity: "error",
-        source: "CGQL",
-        message: "ANALYZE must follow EXPLAIN",
-      },
-    };
+    return misplacedAnalyze(first, "ANALYZE must follow EXPLAIN");
   }
   if (!keywordAt(query, first, EXPLAIN)) return { query: `EXPLAIN\n${query}`, lineOffset: 1 };
   const second = skipTrivia(query, first + "EXPLAIN".length);
   if (!keywordAt(query, second, ANALYZE)) return { query, lineOffset: 0 };
   const end = second + "ANALYZE".length;
+  const third = skipTrivia(query, end);
+  if (keywordAt(query, third, ANALYZE)) {
+    return misplacedAnalyze(third, "ANALYZE may be given only once");
+  }
   return {
     query: `${query.slice(0, second)}${" ".repeat(end - second)}${query.slice(end)}`,
     lineOffset: 0,
