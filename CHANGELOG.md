@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.131 - 2026-12-15
+
+- TypeScript client fix: the `ProtocolError` for a successful reply without a
+  `results` array or with an invalid `next_offset` reports the HTTP status
+  that was received. `query`, `mutate`, `batch`, `documents.list` and
+  `documents.iterate` always reported 200.
+
 ## v2.9.130 - 2026-12-15
 
 - TypeScript client fix: `documents.list` and `documents.iterate` check that
