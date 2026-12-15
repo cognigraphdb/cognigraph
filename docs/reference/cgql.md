@@ -728,7 +728,9 @@ field map is allocated a node at a time.
   shared by every row, so it is counted once however many rows follow it.
 - Kept for the duration of the step: `SORT` keys, the documents an
   `UPSERT` search reads, by `_key` or by a scan (when `RETURN` uses `OLD`,
-  the match is kept until that row is done), the rows a subquery
+  the match is kept until that row is done; a search over the budget fails
+  before its own row is written, and earlier rows stay written), the rows a
+  subquery
   builds, which are returned when the subquery finishes, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - While one expression is evaluated, every variable, attribute, bind
@@ -760,8 +762,13 @@ query-head and deferred-tail passes, and nested plans. Its units are:
   fetching that many, not the whole collection.
 - Each `UPSERT` search counts once, found or not, plus any further candidate
   it reads (only when a search field is `null`). Like a scan, such a search
-  asks for no more candidates than the cap has left plus one, and fails
-  before the statement writes anything.
+  asks for no more candidates than the cap has left plus one. A search over
+  the cap fails before its own row is written. Rows the statement wrote
+  before it stay written, because each row
+  [commits on its own](#mutations): with a cap of 3 and two candidates to
+  read (the two array elements count as well), `FOR k IN ["a", "b"] UPSERT {f: null} …` fails at its first row and
+  changes nothing, and with a cap of 5 it fails at its second with the first
+  written.
 - Each distinct backend `DOCUMENT()` lookup counts once, including a missing
   document. Duplicate IDs share the lookup. Non-string values and strings
   without a collection/key separator cause no backend lookup and cost no

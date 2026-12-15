@@ -167,7 +167,7 @@ pub(super) async fn execute_mutation(
                             // Like a scan, the listing asks for no more than
                             // the source-row cap has left plus one, so a
                             // search over the cap is refused having read that
-                            // many, before anything is written.
+                            // many, before its row is written.
                             let limit = cx.begin_source_read(exact.then_some(1))?;
                             let candidates = backend
                                 .list_documents_filtered(collection, &predicates, None, limit, None)
