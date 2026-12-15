@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.119 - 2026-12-15
+
+- Changed results: `ABS`, `FLOOR`, `CEIL` and `ROUND` of an integer, and
+  `TO_NUMBER` of a string of digits, now give an integer, exact over the
+  whole 64-bit range. `ABS(-5)` is `5`, not `5.0`, and
+  `TO_NUMBER("9007199254740993")` is that number, not `9007199254740992.0`.
+  Doubles still give doubles.
+
 ## v2.9.118 - 2026-12-15
 
 - Changed results: `SUM` and `AVG`, as functions and in `COLLECT … AGGREGATE`,
