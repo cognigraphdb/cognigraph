@@ -65,7 +65,7 @@ impl PromotionManager {
             let Some(value) = self.backend.get_document(collection, key).await? else {
                 continue;
             };
-            let record: T = deserialize_stored(value)
+            let record: T = parse_stored(collection, key, value)
                 .inspect_err(|error| self.record_integrity_error(tenant, error))?;
             records.push(record);
         }

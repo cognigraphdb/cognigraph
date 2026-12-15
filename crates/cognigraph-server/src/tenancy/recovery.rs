@@ -129,8 +129,8 @@ pub async fn clear_pending_work(state: &AppState, tenant: &str) -> Result<()> {
 
 /// Recover one tenant's durable jobs and promotion heads now, fence what
 /// fails, and bring its marker in line with what is left. Returns the
-/// recovered job count, or the tenant's first recovery error once it is
-/// fenced; only a control-store failure is not fenced.
+/// recovered job count, or what failed, the jobs' error before the
+/// promotions', once the tenant is fenced; only a control-store failure is not fenced.
 async fn recover_tenant(
     state: &AppState,
     tenant: &str,
@@ -157,8 +157,9 @@ async fn recover_tenant(
         )
         .await
         .map_err(|error| {
-            // Most failures latch already; a failed read before validation
-            // does not, so the latch is set here for every one.
+            // A refused record latches, here also when it was refused before
+            // validation. A store that could not be read or written does
+            // not: nothing was found wrong with the records.
             state.promotions.record_integrity_error(tenant, &error);
             tenant_failure("promotion", tenant, error)
         });
@@ -175,11 +176,13 @@ async fn recover_tenant(
         mark_pending_work(state, tenant).await?;
     }
     let outcome = match (jobs, promotions) {
-        (Ok(count), Ok(_)) => {
-            state.tenant_recovery.recovered(tenant, incarnation);
-            Ok(count)
-        }
-        (Err(error), _) | (Ok(_), Err(error)) => {
+        (Ok(count), Ok(_)) => Ok(count),
+        (Err(jobs), Err(promotions)) => Err(both(jobs, promotions)),
+        (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error),
+    };
+    match &outcome {
+        Ok(_) => state.tenant_recovery.recovered(tenant, incarnation),
+        Err(error) => {
             tracing::error!(
                 tenant,
                 error = %error,
@@ -187,10 +190,9 @@ async fn recover_tenant(
             );
             state
                 .tenant_recovery
-                .record_failure(tenant, incarnation, &error);
-            Err(error)
+                .record_failure(tenant, incarnation, error);
         }
-    };
+    }
     Ok(outcome)
 }
 
@@ -205,6 +207,24 @@ fn tenant_failure(part: &str, tenant: &str, error: CogniGraphError) -> CogniGrap
         }
         CogniGraphError::ConnectionError(_) => CogniGraphError::ConnectionError(message),
         _ => CogniGraphError::BackendError(message),
+    }
+}
+
+/// The error of a tenant whose jobs and promotions both failed: the jobs'
+/// kind, and both messages, the jobs' first.
+fn both(jobs: CogniGraphError, promotions: CogniGraphError) -> CogniGraphError {
+    match jobs {
+        CogniGraphError::UnreadableRecord(message) => {
+            CogniGraphError::UnreadableRecord(format!("{message}; {promotions}"))
+        }
+        CogniGraphError::ConnectionError(message) => {
+            CogniGraphError::ConnectionError(format!("{message}; {promotions}"))
+        }
+        CogniGraphError::BackendError(message) => {
+            CogniGraphError::BackendError(format!("{message}; {promotions}"))
+        }
+        // `tenant_failure` makes no other kind.
+        other => CogniGraphError::BackendError(format!("{other}; {promotions}")),
     }
 }
 
@@ -324,6 +344,10 @@ mod poison_tests;
 #[cfg(test)]
 #[path = "recovery_isolation_tests.rs"]
 mod isolation_tests;
+
+#[cfg(test)]
+#[path = "recovery_diagnostics_tests.rs"]
+mod diagnostics_tests;
 
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "recovery_incarnation_tests.rs"]

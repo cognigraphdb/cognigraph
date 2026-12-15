@@ -3,6 +3,17 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.136 - 2026-12-15
+
+- Fix: when a tenant's recovery fails on a stored job record that does not
+  parse, the server log and `pause_reason` name the record by collection and
+  key. When its jobs and its promotion records both fail, the log line has
+  both errors. Job routes answer 503 for such a record, as the promotion
+  routes do, instead of 500.
+- Security: the error about a stored job or promotion record that does not
+  parse no longer quotes the value found in the record, so record content
+  does not reach the server log.
+
 ## v2.9.135 - 2026-12-15
 
 - Fix: a mutation whose `RETURN` uses `OLD` or `NEW` now counts those

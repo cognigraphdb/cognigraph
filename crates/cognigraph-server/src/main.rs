@@ -52,6 +52,8 @@ mod side_views;
 mod snapshot_host_rows;
 mod spa;
 mod state;
+#[cfg(feature = "enterprise")]
+mod stored_record;
 mod system_collections;
 #[cfg(feature = "enterprise")]
 mod tenancy;

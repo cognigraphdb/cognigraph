@@ -65,18 +65,24 @@ impl JobManager {
             .ok_or_else(|| {
                 CogniGraphError::BackendError(format!("job `{id}` has no stored body"))
             })?;
-        Ok(Arc::new(serde_json::from_value(document)?))
+        let body = serde_json::from_value(document)
+            .map_err(|error| unparseable(JOB_BODIES_COLLECTION, id, error))?;
+        Ok(Arc::new(body))
     }
 
+    /// The whole record of a document read from `collection` under `id`.
     pub(super) async fn record_from_document(
         &self,
         tenant: &str,
+        collection: &str,
+        id: &str,
         document: Value,
     ) -> Result<JobRecord, CogniGraphError> {
+        let named = |error| unparseable(collection, id, error);
         if inline_body(&document) {
-            return Ok(serde_json::from_value(document)?);
+            return serde_json::from_value(document).map_err(named);
         }
-        let header: JobHeader = serde_json::from_value(document)?;
+        let header: JobHeader = serde_json::from_value(document).map_err(named)?;
         let body = self.read_body(tenant, &header.id).await?;
         Ok(JobRecord {
             header,
@@ -95,12 +101,13 @@ impl JobManager {
         let Some(document) = self.stored_document(tenant, JOBS_COLLECTION, id).await? else {
             return Ok(None);
         };
+        let named = |error| unparseable(JOBS_COLLECTION, id, error);
         if inline_body(&document) {
-            let job = serde_json::from_value(document).map_err(CogniGraphError::from);
+            let job = serde_json::from_value(document).map_err(named);
             self.record_data_error(tenant, &job);
             return job.map(Some);
         }
-        let header = serde_json::from_value::<JobHeader>(document).map_err(CogniGraphError::from);
+        let header = serde_json::from_value::<JobHeader>(document).map_err(named);
         self.record_data_error(tenant, &header);
         let header = header?;
         let body = match self.cached_body(tenant, id) {
@@ -159,14 +166,15 @@ impl JobManager {
         let Some(document) = self.stored_document(tenant, JOBS_COLLECTION, id).await? else {
             return Ok(None);
         };
+        let named = |error| unparseable(JOBS_COLLECTION, id, error);
         if inline_body(&document) {
-            let job: JobRecord = serde_json::from_value(document)?;
+            let job: JobRecord = serde_json::from_value(document).map_err(named)?;
             let stored = self.put_body(tenant, id, &job.body).await;
             self.record_data_error(tenant, &stored);
             stored?;
             return Ok(Some(job.header));
         }
-        let header = serde_json::from_value(document).map_err(CogniGraphError::from);
+        let header = serde_json::from_value(document).map_err(named);
         self.record_data_error(tenant, &header);
         header.map(Some)
     }

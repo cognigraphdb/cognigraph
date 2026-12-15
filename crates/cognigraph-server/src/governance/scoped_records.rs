@@ -32,7 +32,9 @@ impl PromotionManager {
             })
             .take(limit)
             .map(|value| {
-                deserialize_stored(value)
+                let key = value.get("_key").and_then(Value::as_str);
+                let key = key.unwrap_or_default().to_string();
+                parse_stored(collection, &key, value)
                     .inspect_err(|error| self.record_integrity_error(tenant, error))
             })
             .collect()
@@ -119,6 +121,7 @@ impl PromotionManager {
                 ));
             }
         }
-        deserialize_stored(value).inspect_err(|error| self.record_integrity_error(tenant, error))
+        parse_stored(collection, key, value)
+            .inspect_err(|error| self.record_integrity_error(tenant, error))
     }
 }

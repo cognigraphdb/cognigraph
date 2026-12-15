@@ -184,3 +184,19 @@ fn listing_names_an_unparseable_record() {
         assert!(latched(&state));
     });
 }
+
+#[test]
+fn listing_governance_keys_names_an_unparseable_record() {
+    lifecycle(|| async {
+        let state = seeded("unreadable-governance-list").await;
+        let collection = crate::governance::GOVERNANCE_KEYS_COLLECTION;
+        let key = plant(&state, collection, "gk", PLANTED).await;
+        let error = state
+            .promotions
+            .list_governance_keys(TENANT, INCARNATION, 10, None)
+            .await
+            .unwrap_err();
+        assert_unreadable(error, collection, &key);
+        assert!(latched(&state));
+    });
+}

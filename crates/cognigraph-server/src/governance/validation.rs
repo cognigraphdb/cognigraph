@@ -155,16 +155,26 @@ pub(super) fn snapshot_documents<'a>(
             ))
         })
 }
-pub(super) fn deserialize_stored<T: DeserializeOwned>(
-    mut value: Value,
+/// A record read from `collection` under `key`.
+pub(super) fn parse_stored<T: DeserializeOwned>(
+    collection: &str,
+    key: &str,
+    value: Value,
 ) -> Result<T, CogniGraphError> {
+    parse_without_metadata(value).map_err(|error| unparseable(collection, key, error))
+}
+/// A record of a snapshot that is being imported.
+pub(super) fn deserialize_stored<T: DeserializeOwned>(value: Value) -> Result<T, CogniGraphError> {
+    parse_without_metadata(value).map_err(CogniGraphError::from)
+}
+fn parse_without_metadata<T: DeserializeOwned>(mut value: Value) -> serde_json::Result<T> {
     if let Some(fields) = value.as_object_mut() {
         fields.remove("_id");
         fields.remove("_rev");
         fields.remove("created_at");
         fields.remove("updated_at");
     }
-    serde_json::from_value(value).map_err(CogniGraphError::from)
+    serde_json::from_value(value)
 }
 pub(super) fn public_value<T: Serialize>(record: &T) -> Result<Value, CogniGraphError> {
     let mut value = serde_json::to_value(record)?;
