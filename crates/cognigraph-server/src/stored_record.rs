@@ -1,6 +1,11 @@
-//! Errors about a stored record that does not parse.
+//! Errors about a record that does not parse: one that is stored, or one that
+//! a snapshot being imported brings.
 
 use cognigraph_core::CogniGraphError;
+
+/// Makes the error about the record `collection/key`: `unparseable` for a
+/// stored one, `unparseable_import` for one of a snapshot.
+pub(crate) type Unparseable = fn(&str, &str, serde_json::Error) -> CogniGraphError;
 
 /// A stored record that does not parse is unreadable (503), naming its
 /// collection and key.
@@ -11,6 +16,19 @@ pub(crate) fn unparseable(
 ) -> CogniGraphError {
     CogniGraphError::UnreadableRecord(format!(
         "stored record `{collection}/{key}` does not parse: {}",
+        shape_problem(&error)
+    ))
+}
+
+/// A document of a snapshot that does not parse is the caller's to correct
+/// (400), naming its collection and key.
+pub(crate) fn unparseable_import(
+    collection: &str,
+    key: &str,
+    error: serde_json::Error,
+) -> CogniGraphError {
+    CogniGraphError::ValidationError(format!(
+        "snapshot document `{collection}/{key}` does not parse: {}",
         shape_problem(&error)
     ))
 }

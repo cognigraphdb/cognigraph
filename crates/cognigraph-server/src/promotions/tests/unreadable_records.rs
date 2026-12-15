@@ -200,3 +200,39 @@ fn listing_governance_keys_names_an_unparseable_record() {
         assert!(latched(&state));
     });
 }
+
+/// Evidence names its source jobs, and import validation reads the stored
+/// ones. A damaged one is the store's problem, whatever the snapshot holds.
+#[test]
+fn import_validation_names_an_unparseable_stored_source_job() {
+    lifecycle(|| async {
+        for collection in [JOBS_COLLECTION, crate::jobs::JOB_BODIES_COLLECTION] {
+            let state = seeded("unreadable-source").await;
+            let evidence = register(&state, "unreadable-source").await.unwrap();
+            let id = evidence.record.runs[0].source.job_id.clone();
+            let backend = &state.promotions.backend;
+            let mut document = backend
+                .get_document(collection, &id)
+                .await
+                .unwrap()
+                .unwrap();
+            let field = if collection == JOBS_COLLECTION {
+                "attempt"
+            } else {
+                "_execution"
+            };
+            document[field] = json!("Meridian pays 41 million");
+            backend
+                .replace_document(collection, &id, document)
+                .await
+                .unwrap();
+            let error = state
+                .promotions
+                .preflight_snapshot_locked(TENANT, INCARNATION, &json!({"collections": {}}))
+                .await
+                .unwrap_err();
+            assert!(!error.to_string().contains("Meridian"), "{error}");
+            assert_unreadable(error, collection, &id);
+        }
+    });
+}

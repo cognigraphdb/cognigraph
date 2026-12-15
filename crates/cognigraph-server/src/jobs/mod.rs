@@ -145,7 +145,7 @@ mod capacity;
 mod storage;
 
 mod bodies;
-pub(crate) use bodies::{inline_body, join_body};
+pub(crate) use bodies::{JobDocumentError, inline_body, join_body};
 
 mod catalog_listing;
 

@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{shape_problem, unparseable};
+use super::{shape_problem, unparseable, unparseable_import};
 
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
@@ -117,6 +117,16 @@ fn the_error_names_the_record() {
     assert_eq!(
         unparseable("_things", "k/1", error).to_string(),
         "Stored record cannot be read: stored record `_things/k/1` does not parse: \
+         invalid type: string, expected u32"
+    );
+}
+
+#[test]
+fn the_error_names_the_document_of_a_snapshot() {
+    let error = serde_json::from_value::<Record>(json!({"count": "secret"})).unwrap_err();
+    assert_eq!(
+        unparseable_import("_things", "k/1", error).to_string(),
+        "Validation error: snapshot document `_things/k/1` does not parse: \
          invalid type: string, expected u32"
     );
 }

@@ -32,9 +32,9 @@ use crate::semantic_repairs::{
     MAX_SEMANTIC_REPAIR_CANDIDATE_BYTES_PER_TENANT, MAX_SEMANTIC_REPAIR_REVIEWS_PER_TENANT,
     MAX_SEMANTIC_REPAIR_REVISIONS_PER_TENANT, SEMANTIC_REPAIR_REVIEWS_COLLECTION,
     SEMANTIC_REPAIR_REVISIONS_COLLECTION, SemanticRepairReviewRecord, SemanticRepairRevisionRecord,
-    deserialize_semantic_repair_stored, ensure_semantic_repair_candidate_capacity,
+    ensure_semantic_repair_candidate_capacity,
 };
-use crate::stored_record::unparseable;
+use crate::stored_record::{unparseable, unparseable_import};
 
 pub const GOVERNANCE_KEYS_COLLECTION: &str = "_cognigraph_governance_keys";
 pub const GOVERNANCE_KEY_REVOCATIONS_COLLECTION: &str = "_cognigraph_governance_key_revocations";

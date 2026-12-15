@@ -164,8 +164,13 @@ pub(super) fn parse_stored<T: DeserializeOwned>(
     parse_without_metadata(value).map_err(|error| unparseable(collection, key, error))
 }
 /// A record of a snapshot that is being imported.
-pub(super) fn deserialize_stored<T: DeserializeOwned>(value: Value) -> Result<T, CogniGraphError> {
-    parse_without_metadata(value).map_err(CogniGraphError::from)
+pub(super) fn parse_imported<T: DeserializeOwned>(
+    collection: &str,
+    key: &str,
+    value: &Value,
+) -> Result<T, CogniGraphError> {
+    parse_without_metadata(value.clone())
+        .map_err(|error| unparseable_import(collection, key, error))
 }
 fn parse_without_metadata<T: DeserializeOwned>(mut value: Value) -> serde_json::Result<T> {
     if let Some(fields) = value.as_object_mut() {

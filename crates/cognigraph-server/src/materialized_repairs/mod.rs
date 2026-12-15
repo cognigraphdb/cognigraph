@@ -43,6 +43,7 @@ use crate::semantic_repairs::{
     SEMANTIC_REPAIR_REVISIONS_COLLECTION, SemanticRepairReviewDecision, SemanticRepairReviewRecord,
     SemanticRepairRevisionRecord, semantic_repair_review_id, semantic_repair_revision_id,
 };
+use crate::stored_record::{unparseable, unparseable_import};
 
 pub const SEMANTIC_REPAIR_GENERATIONS_COLLECTION: &str = "_cognigraph_semantic_repair_generations";
 pub const SEMANTIC_REPAIR_DEPLOYMENT_DECISIONS_COLLECTION: &str =

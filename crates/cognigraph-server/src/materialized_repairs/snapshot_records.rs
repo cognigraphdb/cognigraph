@@ -81,7 +81,9 @@ pub(super) async fn snapshot_or_stored<T: DeserializeOwned>(
     if let Some(value) = snapshot_documents(snapshot, collection)?.and_then(|docs| docs.get(key)) {
         let mut value = value.clone();
         strip_backend_metadata(&mut value);
-        return serde_json::from_value(value).map(Some).map_err(Into::into);
+        return serde_json::from_value(value)
+            .map(Some)
+            .map_err(|error| unparseable_import(collection, key, error));
     }
     let value = manager.backend.get_document(collection, key).await?;
     value
@@ -90,7 +92,7 @@ pub(super) async fn snapshot_or_stored<T: DeserializeOwned>(
             serde_json::from_value(value)
         })
         .transpose()
-        .map_err(Into::into)
+        .map_err(|error| unparseable(collection, key, error))
 }
 pub(super) fn snapshot_promotion_principal(
     decision: &PromotionDecision,
@@ -126,3 +128,7 @@ pub(super) fn validate_snapshot_resolution_separation(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "snapshot_records_tests.rs"]
+mod tests;

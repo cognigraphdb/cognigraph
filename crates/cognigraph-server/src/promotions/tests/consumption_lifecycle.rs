@@ -228,9 +228,9 @@ async fn flow() {
     // The durable receipt authenticates the score projection it was
     // finalized with. A stored-result rewrite cannot be promoted while
     // retaining the original verified-consumption receipt.
-    let mut tampered_snapshot = serde_json::to_value(&candidate_job).unwrap();
-    tampered_snapshot["result"]["recall"]["found"] = json!(0);
-    let tampered_source = state.jobs.promotion_evaluation_source_from_snapshot_value(
+    let mut tampered_snapshot = candidate_job.clone();
+    tampered_snapshot.result.as_mut().unwrap()["recall"]["found"] = json!(0);
+    let tampered_source = state.jobs.promotion_evaluation_source_from_snapshot_job(
         TENANT,
         INCARNATION,
         tampered_snapshot,

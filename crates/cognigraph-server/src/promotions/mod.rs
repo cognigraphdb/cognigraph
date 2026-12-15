@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::jobs::{EvaluationSourceError, JOB_ARCHIVE_COLLECTION, JOBS_COLLECTION, JobManager};
-use crate::stored_record::unparseable;
+use crate::stored_record::{unparseable, unparseable_import};
 
 pub const EVIDENCE_COLLECTION: &str = "_cognigraph_evaluation_evidence";
 pub const DECISIONS_COLLECTION: &str = "_cognigraph_promotion_decisions";
