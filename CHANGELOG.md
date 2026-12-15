@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.121 - 2026-12-15
+
+- Enterprise: a tenant created again under the name of a deleted one no
+  longer inherits its recovery failure, which made
+  `POST /api/admin/jobs/recover` with `dry_run` answer 409. Activating a
+  suspended tenant, which recovers it, now ends that failure too.
+
 ## v2.9.120 - 2026-12-15
 
 - Data-integrity fix (Enterprise, multi-tenant): a job submitted or retried

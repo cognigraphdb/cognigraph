@@ -32,6 +32,12 @@ impl Disk {
             .clone()
     }
 
+    /// Lose the tenant's store, as a retired file would be.
+    #[cfg(feature = "enterprise")]
+    pub(super) fn erase(&self, tenant: &str) {
+        self.0.lock().unwrap().remove(tenant);
+    }
+
     fn registry(&self) -> Arc<TenantRegistry> {
         let disk = self.clone();
         Arc::new(TenantRegistry::new(
@@ -66,7 +72,7 @@ pub(super) async fn two_tenants(control: &Arc<NativeBackend>, disk: &Disk) -> (S
     (bad, good)
 }
 
-async fn plant(disk: &Disk, tenant: &str, collection: &str, doc: Value) {
+pub(super) async fn plant(disk: &Disk, tenant: &str, collection: &str, doc: Value) {
     let store = disk.store(tenant);
     store
         .ensure_collection(collection, CollectionType::Document)

@@ -27,8 +27,9 @@ use crate::state::AppState;
 #[derive(Default)]
 pub struct RecoveryLedger {
     deferred: Mutex<HashMap<String, String>>,
-    /// Tenants whose recovery failed, with the error, until a retry succeeds.
-    failed: Mutex<HashMap<String, String>>,
+    /// Recovery errors by tenant and incarnation, until that incarnation is
+    /// recovered or retired. A new tenant of the same name never meets them.
+    failed: Mutex<HashMap<(String, String), String>>,
     /// Holds a recovery that counted no work just before it clears the marker.
     #[cfg(test)]
     before_clear: marker_race_tests::Hold,
@@ -56,16 +57,46 @@ impl RecoveryLedger {
         self.deferred.lock().recover().keys().cloned().collect()
     }
 
-    /// The error that fenced `tenant`, while its recovery has not succeeded.
-    #[cfg(feature = "enterprise")]
-    pub fn failure(&self, tenant: &str) -> Option<String> {
-        self.failed.lock().recover().get(tenant).cloned()
+    /// The tenant was deleted: nothing recorded about it outlives it.
+    pub fn retire(&self, tenant: &str) {
+        self.forget(tenant);
+        self.failed
+            .lock()
+            .recover()
+            .retain(|(failed, _), _| failed != tenant);
+    }
+
+    fn record_failure(&self, tenant: &str, incarnation: &str, error: &CogniGraphError) {
+        self.failed.lock().recover().insert(
+            (tenant.to_string(), incarnation.to_string()),
+            error.to_string(),
+        );
+    }
+
+    /// This incarnation's jobs and promotions were both recovered.
+    pub fn recovered(&self, tenant: &str, incarnation: &str) {
+        self.failed
+            .lock()
+            .recover()
+            .remove(&(tenant.to_string(), incarnation.to_string()));
+    }
+
+    /// The error that fenced this incarnation, while its recovery has not
+    /// succeeded.
+    pub fn failure(&self, tenant: &str, incarnation: &str) -> Option<String> {
+        self.failed
+            .lock()
+            .recover()
+            .get(&(tenant.to_string(), incarnation.to_string()))
+            .cloned()
     }
 
     /// Tenants whose recovery failed, fenced until it succeeds, sorted.
     pub fn failed(&self) -> Vec<String> {
-        let mut tenants: Vec<String> = self.failed.lock().recover().keys().cloned().collect();
+        let failed = self.failed.lock().recover();
+        let mut tenants: Vec<String> = failed.keys().map(|(tenant, _)| tenant.clone()).collect();
         tenants.sort();
+        tenants.dedup();
         tenants
     }
 }
@@ -145,7 +176,7 @@ async fn recover_tenant(
     }
     let outcome = match (jobs, promotions) {
         (Ok(count), Ok(_)) => {
-            state.tenant_recovery.failed.lock().recover().remove(tenant);
+            state.tenant_recovery.recovered(tenant, incarnation);
             Ok(count)
         }
         (Err(error), _) | (Ok(_), Err(error)) => {
@@ -156,10 +187,7 @@ async fn recover_tenant(
             );
             state
                 .tenant_recovery
-                .failed
-                .lock()
-                .recover()
-                .insert(tenant.to_string(), error.to_string());
+                .record_failure(tenant, incarnation, &error);
             Err(error)
         }
     };
@@ -277,13 +305,7 @@ pub async fn retry_failed_recovery(
     tenant: &str,
     incarnation: &str,
 ) -> Result<()> {
-    if !state
-        .tenant_recovery
-        .failed
-        .lock()
-        .recover()
-        .contains_key(tenant)
-    {
+    if state.tenant_recovery.failure(tenant, incarnation).is_none() {
         return Ok(());
     }
     recover_tenant(state, tenant, incarnation)
@@ -302,6 +324,10 @@ mod poison_tests;
 #[cfg(test)]
 #[path = "recovery_isolation_tests.rs"]
 mod isolation_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "recovery_incarnation_tests.rs"]
+mod incarnation_tests;
 
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "recovery_preview_tests.rs"]

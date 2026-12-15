@@ -215,6 +215,9 @@ async fn update(
                 return Err(AppError(error));
             }
             state.promotions.resume_tenant(&name);
+            // Both parts recovered: a failure recorded before the
+            // suspension is over.
+            state.tenant_recovery.recovered(&name, &incarnation);
         }
         TenantStatus::Active => {}
     }
