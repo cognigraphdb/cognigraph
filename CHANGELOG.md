@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.129 - 2026-12-15
+
+- Documentation: the CGQL reference no longer lists mutations among what the
+  in-memory test executor runs. It refuses them; only a backend in
+  `ReadWrite` mode writes. A table shows what each entry point does with a
+  read, a write and an `EXPLAIN` of a write.
+
 ## v2.9.128 - 2026-12-15
 
 - Console fix: typing `EXPLAIN ANALYZE ANALYZE …`, also with comments, line
