@@ -31,6 +31,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::state::AppState;
+use crate::stored_record::{shape_problem, unparseable};
 use crate::system_collections::{
     is_generated_collection, is_managed_collection, is_system_collection,
 };

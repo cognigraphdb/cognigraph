@@ -51,8 +51,9 @@ impl JobManager {
                         self.mark_catalog_error(
                             tenant,
                             format!(
-                                "malformed canonical catalog row `{}`: {error}",
-                                expected.key
+                                "malformed canonical catalog row `{}`: {}",
+                                expected.key,
+                                shape_problem(&error)
                             ),
                         );
                     }

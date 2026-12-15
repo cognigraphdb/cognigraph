@@ -34,6 +34,7 @@ use crate::semantic_repairs::{
     SEMANTIC_REPAIR_REVISIONS_COLLECTION, SemanticRepairReviewRecord, SemanticRepairRevisionRecord,
     deserialize_semantic_repair_stored, ensure_semantic_repair_candidate_capacity,
 };
+use crate::stored_record::unparseable;
 
 pub const GOVERNANCE_KEYS_COLLECTION: &str = "_cognigraph_governance_keys";
 pub const GOVERNANCE_KEY_REVOCATIONS_COLLECTION: &str = "_cognigraph_governance_key_revocations";

@@ -145,7 +145,9 @@ impl JobManager {
         let Some(document) = self.stored_document(tenant, collection, id).await? else {
             return Ok(None);
         };
-        let result = self.record_from_document(tenant, document).await;
+        let result = self
+            .record_from_document(tenant, collection, id, document)
+            .await;
         self.record_data_error(tenant, &result);
         result.map(Some)
     }
@@ -160,7 +162,8 @@ impl JobManager {
         let Some(document) = self.stored_document(tenant, collection, id).await? else {
             return Ok(None);
         };
-        let result = serde_json::from_value(document).map_err(CogniGraphError::from);
+        let result =
+            serde_json::from_value(document).map_err(|error| unparseable(collection, id, error));
         self.record_data_error(tenant, &result);
         result.map(Some)
     }
@@ -179,7 +182,8 @@ impl JobManager {
             return Ok(false);
         };
         let inline = document.get("_execution").is_some();
-        let header = serde_json::from_value(document).map_err(CogniGraphError::from);
+        let header = serde_json::from_value(document)
+            .map_err(|error| unparseable(JOBS_COLLECTION, &job.id, error));
         self.record_data_error(tenant, &header);
         job.header = header?;
         if !inline {
@@ -330,7 +334,9 @@ impl JobManager {
                     .get("_key")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                headers.push(serde_json::from_value(document)?);
+                headers.push(serde_json::from_value(document).map_err(|error| {
+                    unparseable(JOBS_COLLECTION, after.as_deref().unwrap_or_default(), error)
+                })?);
             }
             if !full || after.is_none() {
                 return Ok(headers);

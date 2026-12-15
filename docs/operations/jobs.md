@@ -302,15 +302,27 @@ log and, for that tenant's own Admin, in the two status routes:
 | `GET /health/promotions` | 200 | 503, `"promotions": "unavailable"` and the fixed text `promotion repository unavailable` |
 | server log, when the recovery fails | `tenant recovery failed` with `tenant` and `error` | the same |
 | server log, at each failing probe | `jobs readiness probe failed` with every affected tenant and its error | no tenant |
-| `GET /api/admin/jobs/status`, `cognigraph job queue-status` | `paused: true`, the error in `pause_reason` | not reported |
+| `GET /api/admin/jobs/status`, `cognigraph job queue-status` | `paused: true`, the error in `pause_reason`, naming a record that does not parse | not reported |
 | `GET /api/admin/promotions/status`, `cognigraph promotion status` | not reported | 503 naming the record that does not parse, or `healthy: false` with the cause in `health_error` |
 
 Start with the log: search it for `tenant recovery failed`. When both parts of
-a tenant's recovery failed, that line has the job error only; the promotion
-status has the other. A store file that cannot be opened or read is logged the
-same way, and both status routes answer 500 with the storage error.
-`GET /health/promotions` stays at 200 then, because it reports refused records
-and not a store that failed to answer; `GET /health/jobs` answers 503.
+a tenant's recovery failed, that line has both errors, the one of the jobs
+first. `pause_reason` has the job error only, and the promotion status the
+other. A record that does not parse, whichever part it belongs to, is named by
+collection and key:
+
+```text
+durable job recovery failed for tenant `acme`: Stored record cannot be read: stored record `_cognigraph_jobs/4f1c…` does not parse: invalid type: string, expected u32
+```
+
+The part after "does not parse" says what is wrong with the record's shape and
+does not quote the value found there. Recovery stops at the first such record
+of each part, so after a repair the next attempt may name another one.
+
+A store file that cannot be opened or read is logged the same way, and both
+status routes answer 500 with the storage error. `GET /health/promotions` stays
+at 200 then, because it reports refused records and not a store that failed to
+answer; `GET /health/jobs` answers 503.
 
 #### The first request after a start
 

@@ -78,8 +78,11 @@ impl JobManager {
             let Some(value) = read.map_err(Store)? else {
                 continue;
             };
-            let value = if inline_body(&value) {
-                value
+            // Header and body parse on their own, so that the error names the
+            // record it is about.
+            let named = |error| unparseable(collection, id, error);
+            let parsed = if inline_body(&value) {
+                serde_json::from_value::<JobRecord>(value).map_err(named)
             } else {
                 let body = CURRENT_TENANT
                     .scope(
@@ -93,9 +96,18 @@ impl JobManager {
                         "job `{id}` has no stored body"
                     )))
                 })?;
-                join_body(value, &body).map_err(Refused)?
+                serde_json::from_value(value)
+                    .map_err(named)
+                    .and_then(|header| {
+                        let body = serde_json::from_value(body)
+                            .map_err(|error| unparseable(JOB_BODIES_COLLECTION, id, error))?;
+                        Ok(JobRecord {
+                            header,
+                            body: Arc::new(body),
+                            body_stored: true,
+                        })
+                    })
             };
-            let parsed = serde_json::from_value::<JobRecord>(value).map_err(CogniGraphError::from);
             self.record_data_error(tenant, &parsed);
             let job = parsed.map_err(Refused)?;
             if archived {
@@ -197,7 +209,8 @@ impl JobManager {
             .transpose()
             .map_err(|error| {
                 CogniGraphError::DocumentConflict(format!(
-                    "evaluation job `{id}` has malformed artifact consumption receipt: {error}"
+                    "evaluation job `{id}` has malformed artifact consumption receipt: {}",
+                    shape_problem(&error)
                 ))
             })?;
         if artifact_consumption.as_deref().is_some_and(|receipt| {

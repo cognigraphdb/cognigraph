@@ -152,7 +152,7 @@ impl PromotionManager {
                 after.clone_from(&key);
                 let summary: GenerationSummaryFields =
                     serde_json::from_value(value).map_err(|error| {
-                        let error = crate::promotions::unparseable(
+                        let error = crate::stored_record::unparseable(
                             SEMANTIC_REPAIR_GENERATIONS_COLLECTION,
                             &key,
                             error,

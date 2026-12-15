@@ -79,9 +79,10 @@ impl JobManager {
                             ))
                         })?
                         .to_string();
-                    last_key = Some(key);
                     result.scanned += 1;
-                    let job: JobHeader = serde_json::from_value(document)?;
+                    let job: JobHeader = serde_json::from_value(document)
+                        .map_err(|error| unparseable(collection, &key, error))?;
+                    last_key = Some(key);
                     if job.tenant != tenant || job.tenant_incarnation != incarnation {
                         continue;
                     }
@@ -198,7 +199,7 @@ impl JobManager {
                         Err(error) => {
                             self.mark_catalog_error(
                                 tenant,
-                                format!("malformed catalog row `{key}`: {error}"),
+                                format!("malformed catalog row `{key}`: {}", shape_problem(&error)),
                             );
                             result.catalog_deleted += 1;
                             if !dry_run {
