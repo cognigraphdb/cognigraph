@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.122 - 2026-12-15
+
+- CLI fix: an option whose value is missing no longer takes the next option as
+  its value. `cognigraph job archive --reason --dry-run`, which a shell makes
+  of an empty unquoted variable, archived jobs instead of previewing; it is
+  now a usage error (exit 2) and sends nothing. The same holds for every
+  option of every command. Any other text is still a value, also one that
+  starts with dashes.
+
 ## v2.9.121 - 2026-12-15
 
 - Enterprise: a tenant created again under the name of a deleted one no

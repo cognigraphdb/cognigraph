@@ -10,6 +10,7 @@ mod embed;
 mod neuron_evidence;
 #[cfg(feature = "enterprise")]
 mod neuron_pages;
+mod option_values;
 mod references;
 mod snapshot_export;
 mod snapshot_parts;

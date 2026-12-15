@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// (number of leading command words, arguments using every flag).
-fn samples() -> Vec<(usize, Vec<String>)> {
+pub(super) fn samples() -> Vec<(usize, Vec<String>)> {
     let rows: &[(usize, &str)] = &[
         (0, "help"),
         (1, "health"),
@@ -217,7 +217,7 @@ fn enterprise_only() -> BTreeSet<String> {
 }
 
 /// Every `"--flag"` literal in the parser sources, outside their tests.
-fn source_flags() -> BTreeSet<String> {
+pub(super) fn source_flags() -> BTreeSet<String> {
     let args = include_str!("args.rs");
     let args = match args.split_once("#[cfg(test)]\nmod tests {") {
         Some((before, after)) => {
