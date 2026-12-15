@@ -28,6 +28,15 @@ pub(super) fn number(value: &Value) -> Option<f64> {
     value.as_f64()
 }
 
+/// An integer, signed or unsigned, widened so that any two of them combine
+/// without overflow (a product of two 64-bit values is checked).
+pub(crate) fn exact_integer(value: &Value) -> Option<i128> {
+    value
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| value.as_u64().map(i128::from))
+}
+
 pub(super) fn json_number(value: f64) -> Value {
     serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
 }
@@ -55,25 +64,50 @@ pub(super) fn fn_round(args: &[Value]) -> Value {
 /// `MIN` and `MAX` keep the winning number as it was given and compare by
 /// exact value, the order `SORT` uses, so the answer is one of the inputs:
 /// an integer beyond 2^53 is not rounded, and an integer stays an integer.
-/// Of equal values the first is kept.
+/// Of equal values the first is kept. `SUM` and `AVG` return a double: see
+/// [`Total`].
 #[derive(Debug, Clone)]
 pub(crate) enum Running {
-    Sum { total: f64 },
-    Avg { total: f64, count: usize },
+    Sum(Total),
+    Avg { total: Total, count: usize },
     Min(Option<Number>),
     Max(Option<Number>),
+}
+
+/// A running sum. Integers are added exactly and apart from the doubles, so
+/// large ones that cancel leave the right rest whatever their order; the
+/// integer total becomes a double once, at the end. (Overflowing it would
+/// take 2^63 values.)
+///
+/// The doubles start at a positive zero: a sum with nothing to add is 0, and
+/// since 0.0 + -0.0 is 0.0 under IEEE 754, no sum is ever a negative zero.
+/// (`Iterator::sum` starts from -0.0.)
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Total {
+    integers: i128,
+    doubles: f64,
+}
+
+impl Total {
+    fn add(&mut self, value: &Value, double: f64) {
+        match exact_integer(value) {
+            Some(integer) => self.integers += integer,
+            None => self.doubles += double,
+        }
+    }
+
+    fn value(self) -> f64 {
+        self.integers as f64 + self.doubles
+    }
 }
 
 impl Running {
     /// The accumulator for an aggregate function name, any case.
     pub(crate) fn new(function: &str) -> Option<Self> {
-        // A positive zero: a sum with nothing to add is 0, and since
-        // 0.0 + -0.0 is 0.0 under IEEE 754, no sum or average is ever a
-        // negative zero. (`Iterator::sum` starts from -0.0.)
         Some(match function.to_ascii_uppercase().as_str() {
-            "SUM" => Running::Sum { total: 0.0 },
+            "SUM" => Running::Sum(Total::default()),
             "AVG" => Running::Avg {
-                total: 0.0,
+                total: Total::default(),
                 count: 0,
             },
             "MIN" => Running::Min(None),
@@ -87,9 +121,9 @@ impl Running {
             return;
         };
         match self {
-            Running::Sum { total } => *total += n,
+            Running::Sum(total) => total.add(value, n),
             Running::Avg { total, count } => {
-                *total += n;
+                total.add(value, n);
                 *count += 1;
             }
             Running::Min(least) => {
@@ -107,11 +141,11 @@ impl Running {
 
     pub(crate) fn finish(self) -> Value {
         match self {
-            Running::Sum { total } => json_number(total),
+            Running::Sum(total) => json_number(total.value()),
             Running::Avg { count: 0, .. } => Value::Null,
             // A tiny negative total divided by the count can round to -0.0;
             // adding 0.0 turns that into 0.0 and changes no other value.
-            Running::Avg { total, count } => json_number(total / count as f64 + 0.0),
+            Running::Avg { total, count } => json_number(total.value() / count as f64 + 0.0),
             Running::Min(found) | Running::Max(found) => found.map_or(Value::Null, Value::Number),
         }
     }
