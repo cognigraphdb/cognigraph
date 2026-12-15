@@ -6,8 +6,9 @@ use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp};
 
 use super::eval::{eval_expr, values_equal};
 use super::materialize::materialize_backend;
+use super::memory::weight;
 use super::pipeline::distinct_values;
-use super::run::{RunCx, mentions_var, run_body};
+use super::run::{RunCx, docs_weight, mentions_var, run_body};
 use super::{BindVars, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Execute a mutation plan: the positional body produces the row set (or
@@ -47,6 +48,9 @@ pub(super) async fn execute_mutation(
         let mut out = Vec::new();
         for mut env in kept {
             deadline.check()?;
+            // What the memory budget counts for an `UPSERT` match that
+            // `RETURN` reads as `OLD`, until the row is done.
+            let mut held_old = 0;
             let (old, new) = match mutation {
                 MutationClause::Insert { doc, collection } => {
                     let doc_value = eval_expr(doc, &env, &cx.eval())?;
@@ -135,14 +139,15 @@ pub(super) async fn execute_mutation(
                     // still applies, using the same equality as the scan.
                     // Each search counts as one source row, plus any further
                     // candidate it reads.
-                    let existing = match search_fields.get("_key").and_then(Value::as_str) {
+                    let candidates = match search_fields.get("_key").and_then(Value::as_str) {
                         Some(key) => {
                             cx.charge(1)?;
                             backend
                                 .get_document(collection, key)
                                 .await
                                 .map_err(backend_err)?
-                                .filter(matches_search)
+                                .into_iter()
+                                .collect()
                         }
                         None => {
                             // A pushed `== null` also matches a missing field,
@@ -169,20 +174,27 @@ pub(super) async fn execute_mutation(
                                 .await
                                 .map_err(backend_err)?;
                             cx.charge(candidates.len().max(1))?;
-                            // The candidates are held until the match is
-                            // chosen, and count against the memory budget
-                            // for that long.
-                            let held = if cx.memory.enabled() {
-                                super::run::docs_weight(&candidates)
-                            } else {
-                                0
-                            };
-                            cx.memory.retain(held)?;
-                            let found = candidates.into_iter().find(matches_search);
-                            cx.memory.release(held);
-                            found
+                            candidates
                         }
                     };
+                    // However they were found, the candidates count against
+                    // the memory budget while they are held: all of them
+                    // until the match is chosen, then the match alone, and
+                    // only if `RETURN` reads it.
+                    let held = if cx.memory.enabled() {
+                        docs_weight(&candidates)
+                    } else {
+                        0
+                    };
+                    cx.memory.retain(held)?;
+                    let existing = candidates.into_iter().find(matches_search);
+                    if wants_old
+                        && cx.memory.enabled()
+                        && let Some(old) = &existing
+                    {
+                        held_old = weight(old);
+                    }
+                    cx.memory.release(held - held_old);
                     match existing {
                         Some(old) => {
                             let key = old
@@ -190,6 +202,7 @@ pub(super) async fn execute_mutation(
                                 .and_then(Value::as_str)
                                 .ok_or(ExecutionError::InvalidDocumentKey)?
                                 .to_string();
+                            let old = if wants_old { old } else { Value::Null };
                             let new = backend
                                 .update_document(
                                     collection,
@@ -222,6 +235,8 @@ pub(super) async fn execute_mutation(
                 // The row is written by now: a value over the budget fails
                 // the statement and the row stays written.
                 let value = eval_expr(projection, &env, &cx.eval())?;
+                drop(env);
+                cx.memory.release(held_old);
                 cx.memory.retain_value(&value)?;
                 out.push(value);
             }

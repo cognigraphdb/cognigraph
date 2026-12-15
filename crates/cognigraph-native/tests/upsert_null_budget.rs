@@ -2,7 +2,7 @@
 //! candidates within the query's budgets: candidates past the memory budget
 //! or the source-row cap refuse the statement before it writes anything,
 //! and a search within them still tells an explicit `null` from an absent
-//! field.
+//! field. A candidate found by `_key` is held to the memory budget too.
 
 use std::collections::HashMap;
 
@@ -148,5 +148,50 @@ async fn a_null_search_within_the_cap_updates_the_explicit_null() {
             "{mode}"
         );
         assert_eq!(keys(&backend).await, ["1", "2", "3", "4", "e"], "{mode}");
+    }
+}
+
+/// A stored document found by `_key` counts like one found by a scan: over
+/// the budget nothing is written, whether or not the rest of the search
+/// matches it.
+#[tokio::test]
+async fn a_keyed_candidate_past_the_memory_budget_writes_nothing() {
+    for mode in MODES {
+        let dir = TempDir::new();
+        let backend = open(&dir, mode).await;
+        let memory = |bytes| ExecutionBudget {
+            max_memory_bytes: Some(bytes),
+            ..ExecutionBudget::unlimited()
+        };
+        let stored = "FOR d IN m SORT d._key RETURN [d._key, d.n]";
+        for (search, answer, changed) in [
+            (r#"{_key: "1"}"#, json!(3), json!(["1", 3])),
+            (r#"{_key: "2", n: 1}"#, json!(3), json!(["2", 3])),
+            (r#"{_key: "3", f: null}"#, Value::Null, json!(["z", null])),
+        ] {
+            let query =
+                format!("UPSERT {search} INSERT {{_key: \"z\"}} UPDATE {{n: 3}} IN m RETURN NEW.n");
+            let unchanged = run(&backend, stored, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert_eq!(
+                run(&backend, &query, memory(2048)).await,
+                Err(ExecutionError::MemoryBudgetExceeded(2048)),
+                "{mode}: {search}"
+            );
+            let after = run(&backend, stored, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert_eq!(after, unchanged, "{mode}: {search}");
+            assert_eq!(
+                run(&backend, &query, memory(8192)).await,
+                Ok(vec![answer]),
+                "{mode}: {search}"
+            );
+            let after = run(&backend, stored, ExecutionBudget::unlimited())
+                .await
+                .unwrap();
+            assert!(after.contains(&changed), "{mode}: {search}: {after:?}");
+        }
     }
 }
