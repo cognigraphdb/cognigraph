@@ -10,12 +10,15 @@ The server refuses to start with a session secret shorter than 32 bytes, or
 with any of these three set to a value `.env.example` once shipped as a
 placeholder; the refusal names the setting, never its value.
 Issue API tokens (the secret is shown once; only its hash is stored) or use JWT
-sessions:
+sessions. For this example export `COGNIGRAPH_ADMIN_PASSWORD` in the shell
+and use a server with a `docs` collection.
 
 ```sh
-TOKEN=$(curl -s -X POST :3000/api/auth/login \
-  -d '{"username":"admin","password":"..."}' -H 'content-type: application/json' | jq -r .token)
-curl -H "Authorization: Bearer $TOKEN" ':3000/api/documents?collection=docs'
+BASE_URL=http://127.0.0.1:3000
+TOKEN=$(jq -n -e '{username:"admin", password:env.COGNIGRAPH_ADMIN_PASSWORD}' |
+  curl -fsS "$BASE_URL/api/auth/login" -H 'content-type: application/json' --data-binary @- |
+  jq -er '.token | select(type == "string" and length > 0)') &&
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/documents?collection=docs"
 ```
 
 ### Usernames and tenants

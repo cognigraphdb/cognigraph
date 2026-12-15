@@ -79,9 +79,10 @@ const MAX_M26_DEPLOYMENT_DECISIONS_PER_TENANT: usize =
     MAX_M26_DEPLOYMENT_SPACES_PER_TENANT * MAX_M26_DEPLOYMENT_DECISIONS_PER_SPACE;
 const MAX_CLOCK_SKEW_MS: u64 = 5 * 60 * 1_000;
 const MATERIALIZER_ID: &str = "cognigraph.semantic-repair-materializer";
-const MATERIALIZER_VERSION: &str = "1";
+const MATERIALIZER_VERSION: &str = "2";
 const MATERIALIZATION_ABI: &str = "cognigraph.complete-target-occurrence-projection.v1";
-const MATERIALIZER_SEMANTICS: &str = "verified-canonical-prepared-corpus/exact-m22-m23-semantic-facts/deterministic-entity-chunk-mention-fact-occurrences/trigger-byte-spans/provenance-attribution/sorted-unique-keys/candidate-baseline-set-impact/atomic-target-replacement/v1";
+const MATERIALIZER_SEMANTICS_V1: &str = "verified-canonical-prepared-corpus/exact-m22-m23-semantic-facts/deterministic-entity-chunk-mention-fact-occurrences/trigger-byte-spans/provenance-attribution/sorted-unique-keys/candidate-baseline-set-impact/atomic-target-replacement/v1";
+const MATERIALIZER_SEMANTICS: &str = "verified-canonical-prepared-corpus/exact-m22-m23-semantic-facts/deterministic-entity-chunk-mention-fact-occurrences/trigger-byte-spans/provenance-attribution/sorted-unique-keys/candidate-baseline-set-impact/atomic-target-replacement/word-bounded-mentions/v2";
 
 #[cfg(test)]
 mod tests;
@@ -123,6 +124,8 @@ mod generation_queries;
 mod generation_capacity;
 
 mod generation_validation;
+#[cfg(test)]
+pub(crate) use generation_validation::legacy_fixture;
 use generation_validation::validate_generation_against;
 
 mod generation_size;

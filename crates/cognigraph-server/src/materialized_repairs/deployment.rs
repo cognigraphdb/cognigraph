@@ -331,7 +331,7 @@ impl PromotionManager {
     })?;
 
         let mut ops = self
-            .target_replacement_ops(&generation.target.space_type, &generation.projection)
+            .target_replacement_ops(&generation.target.space_type, &generation)
             .await?;
         ops.push(BatchOp::Insert {
             collection: SEMANTIC_REPAIR_DEPLOYMENT_DECISIONS_COLLECTION.into(),

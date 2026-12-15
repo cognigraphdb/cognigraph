@@ -4132,7 +4132,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
-        '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), a vector out of range (a non-finite component, or a largest component or norm that does not fit a 32-bit float), threshold outside [-1, 1], or limit above 1000' }
+        '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), a vector out of range (a non-finite component, or a nonzero vector whose largest absolute component divided by 127 or Euclidean norm is outside the normal 32-bit float range), threshold outside [-1, 1], or limit above 1000' }
         '404': { description: 'The collection does not exist (in every storage mode; nothing is built for it)' }
   /api/search/text:
     post:
@@ -6219,7 +6219,7 @@ paths:
                 dry_run: { type: boolean, default: false }
       responses:
         '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
-        '409': { description: dry_run of a tenant fenced by a failed recovery; nothing is changed }
+        '409': { description: A fenced preview makes no changes. On apply a busy worker can delay recovery of a fenced tenant. Wait for the worker to finish and retry. }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
         '503': { description: Recovery failed on an unreadable stored record identified by collection and key }
@@ -6356,7 +6356,7 @@ paths:
               schema: { $ref: '#/components/schemas/PromotionRecoveryResult' }
         '401': { description: Authenticated Admin identity is required }
         '403': { description: "Authentication is disabled, no authenticated user was resolved, or the caller is not an Admin in this tenant" }
-        '409': { description: Immutable promotion authority or a decision chain is divergent or malformed; the health latch remains set }
+        '409': { description: A busy worker can delay recovery. Wait for the worker to finish and retry. Divergent or malformed immutable authority or decision chains keep the health latch set. }
         '503': { description: Promotion repository is unavailable; the health latch remains set }
   /api/admin/export:
     get:
@@ -6387,6 +6387,7 @@ paths:
         '200': { description: '{status: imported, collections: n}' }
         '400': { description: 'Invalid snapshot shape, conflicting `_key` or `_id`, or malformed incoming job or governance record. The error names the incoming record by collection and key when available. This request wrote nothing.' }
         '413': { description: The body is larger than 1 GiB; nothing was written }
+        '409': { description: Preflight refused conflicting frozen job bodies or an evaluation digest mismatch. For these conflicts this request wrote nothing. Previously acknowledged requests remain committed. }
         '503': { description: Preflight could not read a stored record. The error identifies its collection and key. }
   /api/admin/logs:
     get:

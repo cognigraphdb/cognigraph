@@ -196,8 +196,22 @@ async fn resumed_cancellation_releases_stranded_count() {
         .cancel("default", "default", &id, JobActor::request(None), None)
         .await
         .unwrap();
-    state.jobs.stop_failing_job_record_writes();
     state.jobs.pause_tenant("default").await;
+    state.jobs.remember_stranded("other", &id, None);
+    state
+        .jobs
+        .fail_job_record_writes(&[JobStatus::Canceled], ALL_WRITES);
+    assert!(
+        state
+            .jobs
+            .resume_and_recover(state.clone(), "default".into(), "default".into())
+            .await
+            .is_err()
+    );
+    assert_eq!(record(&state, &id).await.status, JobStatus::CancelRequested);
+    assert!(holds_slot(&state, &id));
+    assert_eq!(stranded_count(&state).await, 1);
+    state.jobs.stop_failing_job_record_writes();
     state
         .jobs
         .resume_and_recover(state.clone(), "default".into(), "default".into())
@@ -206,6 +220,13 @@ async fn resumed_cancellation_releases_stranded_count() {
     assert_eq!(record(&state, &id).await.status, JobStatus::Canceled);
     assert!(!holds_slot(&state, &id));
     assert_eq!(stranded_count(&state).await, 0);
+    let preview = state
+        .jobs
+        .recover_stranded(&state, "default", "default", true)
+        .await
+        .unwrap();
+    assert!(preview.jobs.is_empty());
+    assert_eq!(state.jobs.stranded_count("other"), 1);
     state.jobs.shutdown().await;
 }
 

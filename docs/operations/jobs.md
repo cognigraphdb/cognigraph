@@ -152,17 +152,24 @@ cognigraph job submit construct.ingest @chunks.json --idempotency-key import-202
 cognigraph job submit construct.evaluate @eval.json --idempotency-key eval-2026-07
 cognigraph job submit construct.draft @draft-input.json --idempotency-key draft-1
 cognigraph job submit sideviews.generate @sideviews-input.json --idempotency-key sideviews-1
-cognigraph job list --status running --archived exclude
-cognigraph job list --archived include --cursor NEXT_CURSOR
+cognigraph job list --status queued --archived exclude --limit 1
+cognigraph job list --status queued --archived exclude --limit 1 --cursor NEXT_CURSOR
 cognigraph job status JOB_ID
 cognigraph job cancel JOB_ID --reason 'superseded source snapshot'
 cognigraph job retry JOB_ID --mode resume --idempotency-key retry-1
 cognigraph job queue-status
-cognigraph job reconcile --dry-run --limit 100
-cognigraph job reconcile --limit 100 --cursor NEXT_CURSOR
+cognigraph job reconcile --dry-run --limit 1
+cognigraph job reconcile --dry-run --limit 1 --cursor NEXT_CURSOR
+# Start apply from the beginning. Continue only with a cursor from apply.
+cognigraph job reconcile --limit 1
+cognigraph job reconcile --limit 1 --cursor APPLY_CURSOR
 cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100
-cognigraph job archive --dry-run --limit 100 --cursor NEXT_CURSOR
+cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100 --cursor NEXT_CURSOR
 ```
+
+Use the previous reply's `next_cursor` only with the same filters and
+mode. Stop when there is no cursor. If a queued job changes state during
+a scan, start a new list when the cursor expires.
 
 The equivalent Admin requests expose the same bounded controls and return a
 `next_cursor` when another slice remains:
@@ -239,8 +246,14 @@ request's admission takes only to record the change and fence the tenant;
 they wait for its running step after releasing it, for at most
 `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` (30). A suspension returns after that
 wait either way (the step still stops at its next checkpoint); a deletion
-whose step has not ended answers 409 and stays marked and suspended, and the
-next DELETE or the next start finishes it. Activating a tenant while a step
+whose step is still running at the drain deadline answers 409. If the
+outer request deadline (`COGNIGRAPH_REQUEST_TIMEOUT_SECS`) expires first,
+the client may receive 408 even after the deletion intent was recorded.
+After either response, list tenants and compare the incarnation and
+`deleting_since` with the original operation. A missing record may mean
+deletion finished. Never retry against a replacement. For the same suspended
+incarnation with the same pending intent, let the step finish before retrying
+DELETE. Startup also resumes pending deletions. Activating a tenant while a step
 from before its suspension is still finishing is refused with 409.
 
 Ingest recovers **at least once**: a forced stop can replay the last uncertain
@@ -273,7 +286,10 @@ one: see [finding the fenced tenant](#finding-the-fenced-tenant).
 Two Admin routes run the whole recovery of a tenant fenced this way again,
 jobs and promotion records, and lift the fences when it succeeds; so does a
 restart. Either one writes records and resumes queued work. Only the jobs
-route has a preview:
+route has a preview. Both apply routes can answer 409 if a worker is still
+active when retrying recovery of a fenced tenant. Wait for that worker to
+finish and retry. A busy response alone does not establish a conflict in
+the stored authority.
 
 | Request | CLI | Tenant fenced by a failed recovery | Any other tenant |
 |---|---|---|---|

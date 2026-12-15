@@ -56,8 +56,8 @@ pub fn check_query_vector_range(vector: &[f64]) -> Result<()> {
         return Ok(());
     }
     Err(CogniGraphError::ValidationError(
-        "the query vector is out of range: its components must be finite, and its largest \
-         component and Euclidean norm must fit a 32-bit float"
+        "the query vector is out of range: components must be finite. For a nonzero vector, \
+         its Euclidean norm and its largest absolute component divided by 127 must both be normal 32-bit floats"
             .into(),
     ))
 }

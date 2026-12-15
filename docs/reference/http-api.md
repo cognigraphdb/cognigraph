@@ -76,17 +76,20 @@ drop it. A replace with neither removes the vector, and a partial update that
 does not name `embedding` keeps it. `_vector` is reserved: a document field
 of that name is not stored.
 
-The vector route refuses an empty `vector`, and one whose length matches no
-vector stored in the collection, with 400 naming the stored length (a
-collection that holds no vector answers with no results). The semantic,
+The vector route rejects an empty `vector` with 400. A nonempty index
+rejects an unknown length with 400 and lists its indexed dimensions. An
+empty index returns no hits for a valid query. In both resident and paged
+[sidecar modes](../architecture/native-storage.md#migration-path-beyond-v1),
+a replaced or deleted vector's base dimension can remain indexed until
+rebuild, even in an empty collection. The semantic,
 hybrid and graph-augmented routes refuse their embedded query the same way,
 which shows up as a 400 when the embedding model's dimension differs from
 the collection's. A query vector outside the range vector search scores
 (below) is refused with 400 on the same routes. `threshold` must lie between -1 and 1 on all four routes.
 
 Vector search scores an embedding only when every component is finite and,
-unless it is all zeros, its largest component divided by 127 and its
-Euclidean norm both fit a 32-bit float without overflow or underflow (about
+unless it is all zeros, its largest absolute component divided by 127 and its
+Euclidean norm are both normal 32-bit floats (about
 1.2e-38 to 3.4e38). A document whose stored embedding falls outside that
 range is kept and readable but is never a vector hit, in every storage
 mode.
@@ -449,9 +452,11 @@ BOM, rejects invalid UTF-8 and controls other than CR/LF/TAB, maps CRLF and
 bare CR to LF, normalizes to NFC, and enforces the per-document normalized-byte
 cap at that post-newline/NFC stage before whitespace collapse. It trims
 line-edge Unicode whitespace, collapses interior whitespace runs, treats blank
-lines as paragraph boundaries, rejects documents with no non-blank paragraph,
-joins other lines and packed paragraphs with one ASCII space, and enforces the
-aggregate normalized-byte cap after this full collapse. It greedily emits
+lines as paragraph boundaries, and rejects documents with no non-blank paragraph.
+Preparer version 1 joins lines and packed paragraphs with one ASCII space.
+Version 2 joins lines with one LF and packed paragraphs with two LFs.
+The separators count toward the chunk and aggregate normalized-byte limits.
+See the [split and rejoin rules](../operations/governance/raw-documents.md#line-aware-preparation). It greedily emits
 byte-bounded chunks without overlap, preferring a `.`, `!`, or `?` boundary
 only when followed by whitespace or paragraph end, then a whitespace boundary,
 then the largest fitting UTF-8 boundary. A chunk id is
@@ -698,7 +703,7 @@ trust boundary.
 | POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
 | POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin; the password needs at least 8 characters |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
-| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. If the running job step exceeds `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`, the request returns 409. A pending deletion can finish on retry or at startup. A concurrent delete that already removed the record leaves the delayed request with `deleted: false`. A changed tenant identity or deletion marker returns 409 without touching the replacement. Check the current tenant before retrying. The default tenant cannot be deleted |
+| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. If the running job step exceeds `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`, the request returns 409. The outer request deadline can return 408 first, even with a persisted deletion intent. After either response, check the original incarnation and `deleting_since` with GET before retrying. A pending deletion can finish on retry or at startup. A concurrent delete that already removed the record leaves the delayed request with `deleted: false`. A changed tenant identity or deletion marker returns 409 without touching the replacement. Check the current tenant before retrying. The default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
 **Edition:** Community and Enterprise

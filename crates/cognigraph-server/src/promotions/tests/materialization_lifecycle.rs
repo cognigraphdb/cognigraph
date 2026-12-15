@@ -1218,12 +1218,9 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     &generation_a,
                     &generation_b,
                 );
-                assert_eq!(generation_b.impact.added_count, 1);
-                assert_eq!(generation_b.impact.removed_count, 1);
-                assert_eq!(generation_b.impact.unchanged_count, 1);
-                assert_eq!(generation_b.impact.added_facts[0].relation, "MANUFACTURES");
-                assert_eq!(generation_b.impact.removed_facts[0].relation, "DISTRIBUTES");
-                assert_eq!(generation_b.projection.semantic_facts.len(), 2);
+                let generation_b = verify_and_store_legacy_generation(
+                    raw.as_ref(), &manager, &generation_a, generation_b,
+                ).await;
 
                 let deploy_b_key = "m26-deploy-generation-b";
                 let deployment_b = manager

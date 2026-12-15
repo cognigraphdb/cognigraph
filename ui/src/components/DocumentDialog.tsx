@@ -45,6 +45,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
     return (
       <Modal
         centered
+        cancelText={submitting ? "Dismiss" : "Cancel"}
         okButtonProps={{ danger: true, disabled: submitting }}
         okText={
           submitting ? (
@@ -69,7 +70,9 @@ export function DocumentDialog(props: DocumentDialogProps) {
             <code>
               {props.target.collection}/{props.target.key}
             </code>
-            This action cannot be undone.
+            {submitting
+              ? "Dismissing this dialog leaves the deletion in progress."
+              : "This action cannot be undone."}
           </p>
         </div>
       </Modal>

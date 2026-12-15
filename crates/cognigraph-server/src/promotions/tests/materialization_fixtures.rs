@@ -201,3 +201,46 @@ pub(super) async fn rejected_m26_build_preserves_state(
     );
     error
 }
+
+/// Check the new build before putting a version 1 record in its place
+/// for the signed deployment and recovery steps of the lifecycle.
+pub(super) async fn verify_and_store_legacy_generation(
+    raw: &dyn GraphBackend,
+    manager: &PromotionManager,
+    generation_a: &SemanticRepairGenerationRecord,
+    generation_b: SemanticRepairGenerationRecord,
+) -> SemanticRepairGenerationRecord {
+    assert_eq!(generation_b.impact.added_count, 1);
+    assert_eq!(generation_b.impact.removed_count, 1);
+    assert_eq!(generation_b.impact.unchanged_count, 1);
+    assert_eq!(generation_b.impact.added_facts[0].relation, "MANUFACTURES");
+    assert_eq!(generation_b.impact.removed_facts[0].relation, "DISTRIBUTES");
+    assert_eq!(generation_b.projection.semantic_facts.len(), 2);
+
+    assert_eq!(generation_a.materialization_plan.materializer_version, "2");
+    // Exercise the same signed switch, recovery, rollback and import
+    // checks with a version 1 generation already in the repository.
+    raw.delete_document(SEMANTIC_REPAIR_GENERATIONS_COLLECTION, &generation_b.key)
+        .await
+        .unwrap();
+    let generation_b = crate::materialized_repairs::legacy_fixture(generation_b);
+    raw.create_document(
+        SEMANTIC_REPAIR_GENERATIONS_COLLECTION,
+        serde_json::to_value(&generation_b).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        manager
+            .get_semantic_repair_generation(
+                TENANT,
+                INCARNATION,
+                &generation_b.semantic_repair_generation_id
+            )
+            .await
+            .unwrap(),
+        generation_b
+    );
+
+    generation_b
+}

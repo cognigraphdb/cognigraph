@@ -112,17 +112,50 @@ fn legacy_digest_refusal_preserves_readiness() {
             .values_mut()
             .next()
             .unwrap()["input_digest"] = json!("0".repeat(64));
-        let target = AppState::new_shared(Arc::new(NativeBackend::new()));
+        let store = Arc::new(NativeBackend::new());
+        let target = AppState::new_shared(store.clone());
         target.promotions.configure_legacy_promotion_import(true);
         let outcome = target
             .promotions
-            .import_snapshot(TENANT, INCARNATION, snapshot)
+            .import_snapshot(TENANT, INCARNATION, snapshot.clone())
             .await;
         assert!(
             matches!(outcome, Err(CogniGraphError::DocumentConflict(_))),
             "{outcome:?}"
         );
         target.jobs.health().unwrap();
+        // A separate stored-row error must survive an incoming refusal.
+        store
+            .ensure_collection(JOBS_COLLECTION, CollectionType::Document)
+            .await
+            .unwrap();
+        store
+            .create_document(JOBS_COLLECTION, json!({"_key":"broken"}))
+            .await
+            .unwrap();
+        assert!(
+            target
+                .jobs
+                .get(TENANT, INCARNATION, "broken")
+                .await
+                .is_err()
+        );
+        let diagnostic = target.jobs.health().unwrap_err();
+        store
+            .delete_document(JOBS_COLLECTION, "broken")
+            .await
+            .unwrap();
+        let before = store.export_snapshot().await.unwrap();
+        let result = target
+            .promotions
+            .import_snapshot(TENANT, INCARNATION, snapshot)
+            .await;
+        assert!(
+            matches!(result, Err(CogniGraphError::DocumentConflict(_))),
+            "{result:?}"
+        );
+        assert_eq!(target.jobs.health().unwrap_err(), diagnostic);
+        assert_eq!(store.export_snapshot().await.unwrap(), before);
         state.jobs.shutdown().await;
         target.jobs.shutdown().await;
     });

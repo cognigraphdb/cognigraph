@@ -1,5 +1,5 @@
 import { Button, Spin } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { ApiError, type CogniGraphApi } from "../api/client.ts";
 import { useAccess } from "../components/AccessBoundary.tsx";
@@ -155,6 +155,10 @@ export function CollectionsScreen({
   // A late list refresh or create read can change the selection under a
   // modal. Discard the confirmation even if the old key later reappears.
   const deletion = dialog === "create" ? null : dialog;
+  const currentDeletion = useRef(deletion);
+  useLayoutEffect(() => {
+    currentDeletion.current = deletion;
+  }, [deletion]);
   if (
     deletion &&
     (!dataWrite || !inspectorOpen || !matchesDeleteTarget(deletion, collection, selected))
@@ -324,11 +328,13 @@ export function CollectionsScreen({
       // Offsets after the deleted row shift: read the page again, so the row
       // that moves up from the next page is shown, and the count again, which
       // also stays right when the deletion found nothing to remove.
-      browsed.reload();
-      browsed.recount();
-      setSelectedKey(undefined);
-      setInspectorOpen(false);
-      setDialog(null);
+      browsed.refresh();
+      // A dismissed confirmation can be followed by another selection or draft.
+      if (currentDeletion.current === target) {
+        setSelectedKey(undefined);
+        setInspectorOpen(false);
+        setDialog(null);
+      }
       await showWritten(write, target.key, null);
       notify("Document deleted through the API");
     } catch (error) {

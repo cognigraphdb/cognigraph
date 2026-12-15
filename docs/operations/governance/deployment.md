@@ -4,6 +4,17 @@
 
 ### M26 verified Semantic Repair generation and deployment
 
+New generations use materializer version 2. A name or alias must occur at
+Unicode word boundaries to produce a mention. For example, “Art” no longer
+matches “heart”. This changes navigation edges. Semantic facts still use
+the grounding revision pinned by the evaluation receipts.
+
+Stored version 1 generations keep their substring matches, plan and digests.
+Verification, deployment, recovery and rollback use the recorded version.
+An upgrade leaves the deployed graph in place. Reusing the original build
+key replays its record. To adopt version 2, build with a fresh idempotency
+key and explicitly deploy the new generation.
+
 M26 leaves every M18-M25 promotion, evidence, job, artifact, preparation,
 derivation, revision, review, and head generation unchanged. It adds one
 separate explicit graph generation and deployment chain:

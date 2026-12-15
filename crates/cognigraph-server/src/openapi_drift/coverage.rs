@@ -18,6 +18,27 @@ fn import_and_job_responses_distinguish_incoming_and_stored_records() {
     assert!(bad_input.contains("_key") && bad_input.contains("_id"));
     let enterprise = cfg!(feature = "enterprise");
     assert_eq!(bad_input.contains("job"), enterprise);
+    if enterprise {
+        let conflict = import["409"]["description"].as_str().unwrap();
+        for phrase in ["frozen", "digest", "this request"] {
+            assert!(conflict.contains(phrase), "{conflict}");
+        }
+    } else {
+        assert!(import.get("409").is_none());
+    }
+    for path in ["/api/admin/jobs/recover", "/api/admin/promotions/recover"] {
+        if enterprise {
+            let conflict = paths[path]["post"]["responses"]["409"]["description"]
+                .as_str()
+                .unwrap();
+            assert!(
+                conflict.contains("worker") && conflict.contains("retry"),
+                "{path}"
+            );
+        } else {
+            assert!(paths.get(path).is_none());
+        }
+    }
     for (path, method) in [
         ("/api/jobs/{id}", "get"),
         ("/api/admin/jobs/recover", "post"),

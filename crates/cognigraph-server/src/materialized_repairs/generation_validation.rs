@@ -67,7 +67,9 @@ pub(super) fn validate_generation_against(
     authority: &PinnedMaterializationAuthority,
 ) -> Result<(), CogniGraphError> {
     record.materialization_plan.validate()?;
-    record.projection.validate()?;
+    record
+        .projection
+        .validate(&record.materialization_plan.materializer_version)?;
     let candidate_original =
         source_by_role(&authority.evidence, EvidenceRunRole::CandidateOriginal)?;
     let candidate_replay = source_by_role(&authority.evidence, EvidenceRunRole::CandidateReplay)?;
@@ -90,21 +92,7 @@ pub(super) fn validate_generation_against(
         &baseline_derivation.facts,
         &record.projection.projection_digest,
     )?;
-    let identity = json!({
-        "tenant": tenant,
-        "tenant_incarnation": incarnation,
-        "target": record.target,
-        "source_evidence_id": record.source_evidence_id,
-        "source_evidence_digest": record.source_evidence_digest,
-        "candidate_digest": record.candidate_digest,
-        "semantic_repair_revision_digest": record.semantic_repair_revision_digest,
-        "semantic_repair_review_digest": record.semantic_repair_review_digest,
-        "prepared_corpus_digest": record.prepared_corpus_digest,
-        "derivation_material_digest": record.derivation_material_digest,
-        "materialization_plan_digest": record.materialization_plan.plan_digest,
-        "projection_digest": record.projection.projection_digest,
-        "impact_digest": record.impact.impact_digest,
-    });
+
     if record.schema_version != MATERIALIZATION_RECORD_SCHEMA_VERSION
         || record.digest_algorithm != DIGEST_ALGORITHM
         || record.tenant != tenant
@@ -116,7 +104,7 @@ pub(super) fn validate_generation_against(
                 "m26g",
                 &record.semantic_repair_generation_id,
             )
-        || record.semantic_repair_generation_id != generation_id(&identity)?
+        || record.semantic_repair_generation_id != expected_id(record, tenant, incarnation)?
         || record.target != authority.evidence.target
         || record.projection.space_id != record.target.space_type
         || record.source_evidence_id != authority.evidence.id
@@ -173,4 +161,47 @@ pub(super) fn validate_generation_against(
         ));
     }
     Ok(())
+}
+
+fn expected_id(
+    record: &SemanticRepairGenerationRecord,
+    tenant: &str,
+    incarnation: &str,
+) -> Result<String, CogniGraphError> {
+    let identity = json!({
+        "tenant": tenant,
+        "tenant_incarnation": incarnation,
+        "target": record.target,
+        "source_evidence_id": record.source_evidence_id,
+        "source_evidence_digest": record.source_evidence_digest,
+        "candidate_digest": record.candidate_digest,
+        "semantic_repair_revision_digest": record.semantic_repair_revision_digest,
+        "semantic_repair_review_digest": record.semantic_repair_review_digest,
+        "prepared_corpus_digest": record.prepared_corpus_digest,
+        "derivation_material_digest": record.derivation_material_digest,
+        "materialization_plan_digest": record.materialization_plan.plan_digest,
+        "projection_digest": record.projection.projection_digest,
+        "impact_digest": record.impact.impact_digest,
+    });
+    generation_id(&identity)
+}
+
+/// The lifecycle fixture's surfaces are whole words under both rules.
+/// Seal a copy using the original plan before storing and deploying it.
+#[cfg(test)]
+pub(crate) fn legacy_fixture(
+    mut record: SemanticRepairGenerationRecord,
+) -> SemanticRepairGenerationRecord {
+    record.materialization_plan = MaterializationPlan::for_version("1").unwrap();
+    record.projection.validate("1").unwrap();
+    record.semantic_repair_generation_id =
+        expected_id(&record, &record.tenant, &record.tenant_incarnation).unwrap();
+    record.key = scoped_key(
+        &record.tenant,
+        &record.tenant_incarnation,
+        "m26g",
+        &record.semantic_repair_generation_id,
+    );
+    stabilize_generation_record_size(&mut record).unwrap();
+    record
 }

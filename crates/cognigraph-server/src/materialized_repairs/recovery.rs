@@ -56,8 +56,7 @@ impl PromotionManager {
             let mut ops = if target_matches {
                 Vec::new()
             } else {
-                self.target_replacement_ops(space_type, &generation.projection)
-                    .await?
+                self.target_replacement_ops(space_type, generation).await?
             };
             ops.retain(|op| match op {
                 BatchOp::Insert { collection, doc } if collection == "entities" => row_key(doc)
