@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CogniGraphApi } from "../api/client.ts";
+import { withWrites } from "../lib/acknowledged-writes.ts";
 import { type CollectionSearchResult, loadCollectionSearch } from "../lib/collection-search.ts";
 import type { ConnectionStatus, GraphDocument } from "../types.ts";
 
@@ -14,56 +15,56 @@ export function useCollectionSearch(
   const connected = connection !== "offline";
   const [revision, setRevision] = useState(0);
   const owner = JSON.stringify([collection, query, revision]);
-  const [settled, setSettled] = useState<{
-    owner: string;
-    api: CogniGraphApi;
-    result: CollectionSearchResult;
-  }>();
-  // The writes acknowledged during this search, in order. A result that
-  // arrives later was read before them, so they are applied to it again:
+  const [settled, setSettled] = useState<SettledSearch>();
+  // What `settled` was last set to. A write that finds nothing shown sets no
+  // state: React would keep the update, and the document in it, until the next
+  // render.
+  const shown = useRef<SettledSearch>(undefined);
+  const settle = useCallback((next: SettledSearch | undefined) => {
+    shown.current = next;
+    setSettled(next);
+  }, []);
+  // The writes acknowledged while a search's requests are out. A result that
+  // arrives later may have been read before them, so they are applied to it:
   // a late text result never restores a version older than a save, or a
-  // document that was deleted.
-  const writes = useRef<{ owner: string; updates: DocumentsUpdate[] }>({ owner, updates: [] });
+  // document that was deleted. Nothing is kept once no result is awaited.
+  const awaiting = useRef<{ owner: string; writes: Map<string, GraphDocument | null> }>(undefined);
   useEffect(() => {
-    setSettled(undefined);
-    const own = { owner, updates: [] as DocumentsUpdate[] };
-    writes.current = own;
+    settle(undefined);
     if (!query || !connected) return;
     let active = true;
-    const withWrites = (result: CollectionSearchResult): CollectionSearchResult => ({
-      ...result,
-      documents: own.updates.reduce((documents, update) => update(documents), result.documents),
-    });
+    const own = { owner, writes: new Map<string, GraphDocument | null>() };
+    const show = (result: CollectionSearchResult) => {
+      if (!active) return;
+      const documents = withWrites(result.documents, own.writes);
+      settle({ owner, api, result: { ...result, documents } });
+    };
+    // Every end of the search: its last result, its failure, its cancellation.
+    const release = () => {
+      active = false;
+      own.writes.clear();
+      if (awaiting.current === own) awaiting.current = undefined;
+    };
     const timer = setTimeout(() => {
+      awaiting.current = own;
       // The exact-key document shows (and a ?doc= link opens it) while the
       // text search is still running; the full result replaces it.
-      const early = (result: CollectionSearchResult) => {
-        if (active) setSettled({ owner, api, result: withWrites(result) });
-      };
-      void loadCollectionSearch(api, collection, query, early)
-        .then((result) => {
-          if (active) setSettled({ owner, api, result: withWrites(result) });
-        })
-        .catch((error: unknown) => {
-          if (active)
-            setSettled({
-              owner,
-              api,
-              result: {
-                documents: [],
-                textLimitReached: false,
-                errors: [
-                  error instanceof Error ? error.message : "Search response could not be read",
-                ],
-              },
-            });
-        });
+      void loadCollectionSearch(api, collection, query, show)
+        .then(show)
+        .catch((error: unknown) =>
+          show({
+            documents: [],
+            textLimitReached: false,
+            errors: [error instanceof Error ? error.message : "Search response could not be read"],
+          }),
+        )
+        .finally(release);
     }, 300);
     return () => {
-      active = false;
       clearTimeout(timer);
+      release();
     };
-  }, [api, collection, query, connected, owner]);
+  }, [api, collection, query, connected, owner, settle]);
   const result =
     query && connected && settled?.owner === owner && settled.api === api
       ? settled.result
@@ -72,18 +73,20 @@ export function useCollectionSearch(
     result,
     searching: Boolean(query && connected && (!result || result.pending)),
     retry: () => setRevision((current) => current + 1),
-    updateDocuments: (update: DocumentsUpdate) => {
-      if (writes.current.owner === owner) writes.current.updates.push(update);
-      setSettled((current) =>
-        current?.owner === owner && current.api === api
-          ? {
-              ...current,
-              result: { ...current.result, documents: update(current.result.documents) },
-            }
-          : current,
-      );
+    /** Shows an acknowledged write: the stored document, or null once it is
+     * deleted. A result still to come shows it too. */
+    applyWrite: (key: string, document: GraphDocument | null) => {
+      if (awaiting.current?.owner === owner) awaiting.current.writes.set(key, document);
+      const current = shown.current;
+      if (current?.owner !== owner || current.api !== api) return;
+      const documents = withWrites(current.result.documents, new Map([[key, document]]));
+      settle({ ...current, result: { ...current.result, documents } });
     },
   };
 }
 
-type DocumentsUpdate = (documents: GraphDocument[]) => GraphDocument[];
+interface SettledSearch {
+  owner: string;
+  api: CogniGraphApi;
+  result: CollectionSearchResult;
+}

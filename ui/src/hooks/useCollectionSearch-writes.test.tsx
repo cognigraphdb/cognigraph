@@ -2,7 +2,6 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { CogniGraphApi } from "../api/client.ts";
 import { normalizeDocument } from "../lib/api-documents.ts";
 import { reactEnvironment } from "../test/react-env.ts";
-import type { GraphDocument } from "../types.ts";
 
 // A write acknowledged while the text search is still running must survive
 // the search's completion: the late result carries the versions read before
@@ -67,9 +66,7 @@ describe("useCollectionSearch with writes during the text search", () => {
   test("a save acknowledged before the text result is kept", async () => {
     const finish = await heldSearch();
     const saved = normalizeDocument({ ...nebula, title: "Nebula saved" }, "qa");
-    const replace = (rows: GraphDocument[]) =>
-      rows.map((doc) => (doc._key === saved._key ? saved : doc));
-    await env.React.act(async () => seen?.updateDocuments(replace));
+    await env.React.act(async () => seen?.applyWrite("nebula", saved));
     expect(titles()).toEqual(["nebula:Nebula saved"]);
 
     await finish();
@@ -78,9 +75,7 @@ describe("useCollectionSearch with writes during the text search", () => {
 
   test("a deletion acknowledged before the text result stays deleted", async () => {
     const finish = await heldSearch();
-    await env.React.act(async () =>
-      seen?.updateDocuments((rows) => rows.filter((doc) => doc._key !== "nebula")),
-    );
+    await env.React.act(async () => seen?.applyWrite("nebula", null));
     expect(titles()).toEqual([]);
 
     await finish();
@@ -92,12 +87,10 @@ describe("useCollectionSearch with writes during the text search", () => {
     const first = normalizeDocument({ ...nebula, title: "First save" }, "qa");
     const second = normalizeDocument({ ...nebula, title: "Second save" }, "qa");
     const otherSaved = normalizeDocument({ ...other, title: "Other saved" }, "qa");
-    const put = (doc: GraphDocument) => (rows: GraphDocument[]) =>
-      rows.map((row) => (row._key === doc._key ? doc : row));
     await env.React.act(async () => {
-      seen?.updateDocuments(put(first));
-      seen?.updateDocuments(put(second));
-      seen?.updateDocuments(put(otherSaved));
+      seen?.applyWrite(first._key, first);
+      seen?.applyWrite(second._key, second);
+      seen?.applyWrite(otherSaved._key, otherSaved);
     });
 
     await finish();
@@ -106,9 +99,7 @@ describe("useCollectionSearch with writes during the text search", () => {
 
   test("a new search does not inherit the writes of the previous one", async () => {
     const finish = await heldSearch();
-    await env.React.act(async () =>
-      seen?.updateDocuments((rows) => rows.filter((doc) => doc._key !== "nebula")),
-    );
+    await env.React.act(async () => seen?.applyWrite("nebula", null));
     await finish();
     expect(titles()).toEqual(["other:Mentions nebula"]);
 
@@ -116,6 +107,20 @@ describe("useCollectionSearch with writes during the text search", () => {
     await env.React.act(async () => seen?.retry());
     await env.React.act(() => Bun.sleep(400));
     expect(titles()).toEqual(["nebula:Nebula original", "other:Mentions nebula"]);
+  });
+
+  test("a write acknowledged before the requests are sent is not repeated over their answers", async () => {
+    globalThis.fetch = (async (url) =>
+      new URL(String(url)).pathname === "/api/search/text"
+        ? Response.json({ results: [{ document: other }] })
+        : Response.json({ ...nebula, title: "Newer still" })) as typeof fetch;
+    const { unmount } = await env.mount(env.React.createElement(Probe, { query: "nebula" }));
+    unmounts.push(unmount);
+    // Within the debounce: what the server returns is read after this save.
+    const saved = normalizeDocument({ ...nebula, title: "Nebula saved" }, "qa");
+    await env.React.act(async () => seen?.applyWrite("nebula", saved));
+    await env.React.act(() => Bun.sleep(400));
+    expect(titles()).toEqual(["nebula:Newer still", "other:Mentions nebula"]);
   });
 
   test("a write acknowledged before the exact-key answer applies to it too", async () => {
@@ -140,9 +145,7 @@ describe("useCollectionSearch with writes during the text search", () => {
     await env.React.act(() => Bun.sleep(400));
     // Deleted (from the inspector of a document just created) while both
     // requests of the search were still out.
-    await env.React.act(async () =>
-      seen?.updateDocuments((rows) => rows.filter((doc) => doc._key !== "nebula")),
-    );
+    await env.React.act(async () => seen?.applyWrite("nebula", null));
     releaseKey();
     await env.React.act(() => Bun.sleep(20));
     expect(titles() ?? []).toEqual([]);

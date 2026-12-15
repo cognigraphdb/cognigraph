@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.125 - 2026-12-15
+
+- Console fix: the collection screen no longer keeps every version of a
+  document you save, embed or delete while the search text stays the same.
+  A long editing session held a full copy per save; now only what a search
+  still in progress needs is kept, and only its newest version.
+
 ## v2.9.124 - 2026-12-15
 
 - Documentation (Enterprise, multi-tenant): the jobs guide explains the first

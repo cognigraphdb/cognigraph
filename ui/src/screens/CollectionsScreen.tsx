@@ -10,6 +10,7 @@ import { DocumentTable } from "../components/DocumentTable.tsx";
 import { ErrorAlert } from "../components/ErrorAlert.tsx";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
 import { useViewOrigin } from "../hooks/useViewOrigin.ts";
+import { withWrites } from "../lib/acknowledged-writes.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { pageAfterRead } from "../lib/collection-paging.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
@@ -210,6 +211,13 @@ export function CollectionsScreen({
     if (serverQuery) setPage(1);
   };
 
+  /** Shows an acknowledged write: the stored document, or null once deleted. */
+  const applyWrite = (key: string, document: GraphDocument | null) => {
+    setDocuments((rows) => withWrites(rows, new Map([[key, document]])));
+    searchState.applyWrite(key, document);
+    setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
+  };
+
   const createDocument = async (draft: DocumentDraft) => {
     const onScreen = beginWrite();
     try {
@@ -268,11 +276,7 @@ export function CollectionsScreen({
       return;
     }
     const normalized = normalizeDocument(saved, collection);
-    const replace = (current: GraphDocument[]) =>
-      current.map((document) => (document._key === normalized._key ? normalized : document));
-    setDocuments(replace);
-    searchState.updateDocuments(replace);
-    setCreated((current) => (current?._key === normalized._key ? normalized : current));
+    applyWrite(normalized._key, normalized);
     notify("Document saved through the API");
   };
 
@@ -298,11 +302,7 @@ export function CollectionsScreen({
         return;
       }
       const normalized = normalizeDocument(saved, collection);
-      const replace = (rows: GraphDocument[]) =>
-        rows.map((document) => (document._key === normalized._key ? normalized : document));
-      setDocuments(replace);
-      searchState.updateDocuments(replace);
-      setCreated((shown) => (shown?._key === normalized._key ? normalized : shown));
+      applyWrite(normalized._key, normalized);
       notify(embedded);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
@@ -320,16 +320,12 @@ export function CollectionsScreen({
         notify(`Document deleted through the API${elsewhere}`);
         return;
       }
-      const drop = (current: GraphDocument[]) =>
-        current.filter((document) => document._key !== selected._key);
-      setDocuments(drop);
-      searchState.updateDocuments(drop);
+      applyWrite(selected._key, null);
       // Offsets after the deleted row shift: read the page again, so the row
       // that moves up from the next page is shown, and the count again, which
       // also stays right when the deletion found nothing to remove.
       setListRevision((current) => current + 1);
       setCountRevision((current) => current + 1);
-      setCreated((current) => (current?._key === selected._key ? undefined : current));
       setSelectedKey(undefined);
       setInspectorOpen(false);
       setDialog(null);
