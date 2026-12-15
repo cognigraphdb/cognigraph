@@ -113,36 +113,31 @@ impl JobManager {
     }
 
     /// Validate one incoming Native snapshot job before any backend import.
-    /// `value` is the record in the inline form, header joined with body.
     ///
     /// M21-M23 job schemas are potential promotion authority even when no evidence
     /// references it yet, so hot and archived records must fail closed on
     /// malformed contexts, receipts, or result bindings at preflight time.
-    pub(crate) fn validate_snapshot_job_value(
+    pub(crate) fn validate_snapshot_job(
         &self,
         tenant: &str,
         incarnation: &str,
         key: &str,
-        value: &Value,
+        job: &JobRecord,
         archived: bool,
-    ) -> Result<JobRecord, CogniGraphError> {
-        let job: JobRecord = serde_json::from_value(value.clone()).map_err(|error| {
-            CogniGraphError::DocumentConflict(format!("snapshot job `{key}` is malformed: {error}"))
-        })?;
+    ) -> Result<(), CogniGraphError> {
         if job.id != key || job.tenant != tenant || job.tenant_incarnation != incarnation {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "snapshot job `{key}` has a foreign or mismatched identity"
             )));
         }
         if archived {
-            validate_archive_record(&job)?;
+            validate_archive_record(job)?;
         } else if job.archived_at_ms.is_some() {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "hot snapshot job `{key}` is marked archived"
             )));
         }
-        self.validate_recoverable_job(tenant, incarnation, &job)?;
-        Ok(job)
+        self.validate_recoverable_job(tenant, incarnation, job)
     }
 }
 

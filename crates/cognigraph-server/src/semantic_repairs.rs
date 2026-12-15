@@ -10,7 +10,6 @@
 use cognigraph_auth::Role;
 use cognigraph_core::{CogniGraphError, CollectionType};
 use cognigraph_governance::{GovernanceStatement, KeyPurpose, SignatureEnvelope};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use unicode_normalization::is_nfc;
@@ -1716,18 +1715,6 @@ fn public_value<T: Serialize>(record: &T) -> Result<Value, CogniGraphError> {
         fields.remove("idempotency_key_hash");
     }
     Ok(value)
-}
-
-pub(crate) fn deserialize_semantic_repair_stored<T: DeserializeOwned>(
-    mut value: Value,
-) -> Result<T, CogniGraphError> {
-    if let Some(fields) = value.as_object_mut() {
-        fields.remove("_id");
-        fields.remove("_rev");
-        fields.remove("created_at");
-        fields.remove("updated_at");
-    }
-    serde_json::from_value(value).map_err(CogniGraphError::from)
 }
 
 fn signature_error(error: cognigraph_governance::GovernanceError) -> CogniGraphError {

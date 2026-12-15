@@ -438,8 +438,9 @@ tenant-scoped event history for detailed diagnosis.
 
 Hot snapshot import atomically fences an idle target tenant; it rejects a
 target with nonterminal jobs without interrupting or stranding them, and also
-rejects malformed/nonterminal live or archive records. Complete or cancel
-active work first. When an import is refused or fails, the fence is lifted
+rejects nonterminal live or archive records (409). A job record or body that
+does not parse is refused with 400, which names its collection and key and does
+not quote its values. Complete or cancel active work first. When an import is refused or fails, the fence is lifted
 again unless the importing tenant's own promotion authority is degraded (the
 health of other tenants plays no part). Then the tenant keeps a job fence of
 its own: `GET /api/admin/jobs/status` reports `paused: true` with a

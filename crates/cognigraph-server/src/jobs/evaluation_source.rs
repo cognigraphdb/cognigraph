@@ -128,14 +128,13 @@ impl JobManager {
             .map_err(Refused)
     }
 
-    pub(crate) fn promotion_evaluation_source_from_snapshot_value(
+    pub(crate) fn promotion_evaluation_source_from_snapshot_job(
         &self,
         tenant: &str,
         incarnation: &str,
-        value: Value,
+        job: JobRecord,
         archived: bool,
     ) -> Result<crate::promotions::PromotionEvaluationSource, CogniGraphError> {
-        let job: JobRecord = serde_json::from_value(value)?;
         if job.tenant != tenant || job.tenant_incarnation != incarnation {
             return Err(CogniGraphError::DocumentConflict(
                 "snapshot promotion source job belongs to another tenant incarnation".into(),

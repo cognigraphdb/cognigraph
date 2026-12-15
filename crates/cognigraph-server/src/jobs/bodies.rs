@@ -24,6 +24,24 @@ pub(crate) fn join_body(mut header: Value, body: &Value) -> Result<Value, CogniG
     Ok(header)
 }
 
+/// Which of a job's two documents does not parse.
+pub(crate) enum JobDocumentError {
+    Header(serde_json::Error),
+    Body(serde_json::Error),
+}
+
+impl JobRecord {
+    /// The record of a header document and its body document. They parse on
+    /// their own, so that the error tells which one it is about.
+    pub(crate) fn from_documents(header: &Value, body: &Value) -> Result<Self, JobDocumentError> {
+        Ok(Self {
+            header: JobHeader::deserialize(header).map_err(JobDocumentError::Header)?,
+            body: Arc::new(JobBody::deserialize(body).map_err(JobDocumentError::Body)?),
+            body_stored: false,
+        })
+    }
+}
+
 impl JobManager {
     pub(super) async fn put_body(
         &self,

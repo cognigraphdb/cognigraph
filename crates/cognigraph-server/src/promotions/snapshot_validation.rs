@@ -27,7 +27,8 @@ impl PromotionManager {
             .and_then(Value::as_object)
         {
             for (key, value) in documents {
-                let record: PromotionEvidence = serde_json::from_value(value.clone())?;
+                let record: PromotionEvidence = serde_json::from_value(value.clone())
+                    .map_err(|error| unparseable_import(EVIDENCE_COLLECTION, key, error))?;
                 self.validate_evidence(&record, tenant, incarnation)?;
                 if record.key != *key {
                     return Err(conflict(
@@ -60,7 +61,8 @@ impl PromotionManager {
             .and_then(Value::as_object)
         {
             for (key, value) in documents {
-                let record: PromotionDecision = serde_json::from_value(value.clone())?;
+                let record: PromotionDecision = serde_json::from_value(value.clone())
+                    .map_err(|error| unparseable_import(DECISIONS_COLLECTION, key, error))?;
                 self.validate_decision(&record, tenant, incarnation)?;
                 if record.key != *key {
                     return Err(conflict(
@@ -133,11 +135,11 @@ impl PromotionManager {
                 let Some(value) = self.backend.get_document(collection, job_id).await? else {
                     continue;
                 };
-                let value = self.inline_job_value(None, job_id, value).await?;
-                let source = self.jobs.promotion_evaluation_source_from_snapshot_value(
+                let (_, job) = self.whole_job(None, collection, job_id, value).await?;
+                let source = self.jobs.promotion_evaluation_source_from_snapshot_job(
                     tenant,
                     incarnation,
-                    value,
+                    job,
                     archived,
                 )?;
                 if source.job_id != *job_id {
@@ -164,16 +166,11 @@ impl PromotionManager {
                 continue;
             };
             for (key, value) in documents {
-                let value = &self
-                    .inline_job_value(Some(snapshot), key, value.clone())
+                let (value, job) = self
+                    .whole_job(Some(snapshot), collection, key, value.clone())
                     .await?;
-                let job = self.jobs.validate_snapshot_job_value(
-                    tenant,
-                    incarnation,
-                    key,
-                    value,
-                    archived,
-                )?;
+                self.jobs
+                    .validate_snapshot_job(tenant, incarnation, key, &job, archived)?;
                 if let Some((existing, existing_archived)) =
                     incoming_jobs.insert(key.clone(), (job.clone(), archived))
                 {
@@ -192,20 +189,22 @@ impl PromotionManager {
                     continue;
                 }
                 let existing = match self.backend.get_document(collection, key).await? {
-                    Some(existing) => Some(self.inline_job_value(None, key, existing).await?),
+                    Some(existing) => {
+                        Some(self.whole_job(None, collection, key, existing).await?.0)
+                    }
                     None => None,
                 };
                 if let Some(existing) = existing
-                    && !same_stored_record(&existing, value)?
+                    && !same_stored_record(&existing, &value)?
                 {
                     return Err(conflict(format!(
                         "snapshot would overwrite immutable promotion source job `{key}`"
                     )));
                 }
-                let source = self.jobs.promotion_evaluation_source_from_snapshot_value(
+                let source = self.jobs.promotion_evaluation_source_from_snapshot_job(
                     tenant,
                     incarnation,
-                    value.clone(),
+                    job,
                     archived,
                 )?;
                 if source.job_id != *key {

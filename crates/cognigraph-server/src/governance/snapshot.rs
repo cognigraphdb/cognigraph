@@ -35,7 +35,8 @@ impl PromotionManager {
 
         if let Some(documents) = snapshot_documents(snapshot, GOVERNANCE_KEYS_COLLECTION)? {
             for (key, value) in documents {
-                let record: GovernanceKeyRecord = deserialize_stored(value.clone())?;
+                let record: GovernanceKeyRecord =
+                    parse_imported(GOVERNANCE_KEYS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot governance key map key and embedded key differ",
@@ -55,7 +56,8 @@ impl PromotionManager {
             snapshot_documents(snapshot, GOVERNANCE_KEY_REVOCATIONS_COLLECTION)?
         {
             for (key, value) in documents {
-                let record: GovernanceKeyRevocation = deserialize_stored(value.clone())?;
+                let record: GovernanceKeyRevocation =
+                    parse_imported(GOVERNANCE_KEY_REVOCATIONS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot key revocation map key and embedded key differ",
@@ -73,7 +75,8 @@ impl PromotionManager {
         }
         if let Some(documents) = snapshot_documents(snapshot, POLICY_REVISIONS_COLLECTION)? {
             for (key, value) in documents {
-                let record: PolicyRevisionRecord = deserialize_stored(value.clone())?;
+                let record: PolicyRevisionRecord =
+                    parse_imported(POLICY_REVISIONS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot policy revision map key and embedded key differ",
@@ -91,7 +94,8 @@ impl PromotionManager {
         }
         if let Some(documents) = snapshot_documents(snapshot, POLICY_APPROVALS_COLLECTION)? {
             for (key, value) in documents {
-                let record: PolicyApprovalRecord = deserialize_stored(value.clone())?;
+                let record: PolicyApprovalRecord =
+                    parse_imported(POLICY_APPROVALS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot policy approval map key and embedded key differ",
@@ -109,7 +113,8 @@ impl PromotionManager {
         }
         if let Some(documents) = snapshot_documents(snapshot, ARTIFACT_ATTESTATIONS_COLLECTION)? {
             for (key, value) in documents {
-                let record: ArtifactAttestationRecord = deserialize_stored(value.clone())?;
+                let record: ArtifactAttestationRecord =
+                    parse_imported(ARTIFACT_ATTESTATIONS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot artifact attestation map key and embedded key differ",
@@ -129,7 +134,7 @@ impl PromotionManager {
         {
             for (key, value) in documents {
                 let record: SemanticRepairRevisionRecord =
-                    deserialize_semantic_repair_stored(value.clone())?;
+                    parse_imported(SEMANTIC_REPAIR_REVISIONS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot semantic repair revision map key and embedded key differ",
@@ -148,7 +153,7 @@ impl PromotionManager {
         if let Some(documents) = snapshot_documents(snapshot, SEMANTIC_REPAIR_REVIEWS_COLLECTION)? {
             for (key, value) in documents {
                 let record: SemanticRepairReviewRecord =
-                    deserialize_semantic_repair_stored(value.clone())?;
+                    parse_imported(SEMANTIC_REPAIR_REVIEWS_COLLECTION, key, value)?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot semantic repair review map key and embedded key differ",

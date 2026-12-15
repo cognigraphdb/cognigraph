@@ -3,6 +3,17 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.139 - 2026-12-15
+
+- Fix: an Enterprise snapshot import that is refused because a job, promotion,
+  governance or Semantic Repair document does not parse now answers 400 and
+  names the document by collection and key. It answered 500 without a name, or
+  409 for a job. A job body that does not parse is refused as well when it
+  arrives without its job record. A stored record that does not parse answers
+  503 here too.
+- Security: neither that answer nor the server log quotes the values of the
+  document any more.
+
 ## v2.9.138 - 2026-12-15
 
 - Maintenance: a test of the CLI's request timeout no longer fails now and then

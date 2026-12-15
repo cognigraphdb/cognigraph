@@ -205,13 +205,13 @@ async fn flow() {
         1
     );
 
-    let mut tampered_job = serde_json::to_value(&candidate_job).unwrap();
-    tampered_job["result"]["artifact_consumption"]["derivation"]["derived_graph_blob_digest"] =
+    let mut tampered_job = candidate_job.clone();
+    tampered_job.result.as_mut().unwrap()["artifact_consumption"]["derivation"]["derived_graph_blob_digest"] =
         json!(digest("m22-tampered-derived-graph"));
     assert!(
         state
             .jobs
-            .promotion_evaluation_source_from_snapshot_value(
+            .promotion_evaluation_source_from_snapshot_job(
                 TENANT,
                 INCARNATION,
                 tampered_job,
