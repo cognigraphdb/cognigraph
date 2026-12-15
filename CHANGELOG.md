@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.126 - 2026-12-15
+
+- Console fix: a search started while a save or an embedding is under way now
+  shows the stored document once the server acknowledges the write; it kept
+  the version read before it. When two writes of one document are
+  acknowledged out of order, the console reads the document back instead of
+  showing the older answer.
+
 ## v2.9.125 - 2026-12-15
 
 - Console fix: the collection screen no longer keeps every version of a
