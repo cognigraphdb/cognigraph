@@ -10,8 +10,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
-/// Serve `body` to every GET and `{"imported":true}` to every POST, keeping
-/// the POST bodies.
+/// Serve the snapshot on GET and acknowledge the collections in each POST.
 fn serve(body: String) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -45,7 +44,8 @@ fn serve(body: String) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
                     }
                 }
                 kept.lock().unwrap().push(request[head_end..].to_vec());
-                r#"{"imported":true}"#.to_string()
+                let part: serde_json::Value = serde_json::from_slice(&request[head_end..]).unwrap();
+                serde_json::json!({"status":"imported","collections":part["collections"].as_object().unwrap().len()}).to_string()
             } else {
                 body.clone()
             };
@@ -92,7 +92,10 @@ fn files(directory: &Path) -> Vec<String> {
     names
 }
 
-const MALFORMED: [&str; 4] = [
+const MALFORMED: [&str; 7] = [
+    r#"{"documents":{"a":{"_key":"other"}}}"#,
+    r#"{"documents":{"a":{"_id":"good/a"}}}"#,
+    r#"{"documents":{"a":42}}"#,
     r#"{"type":"graph","indexes":{},"documents":{}}"#,
     r#"{"type":null,"documents":{"a":{}}}"#,
     r#"{"indexes":{"fields":["v"]},"documents":{"a":{}}}"#,
@@ -103,7 +106,8 @@ const MALFORMED: [&str; 4] = [
 fn an_entry_the_import_refuses_is_never_published_nor_sent() {
     for bad in MALFORMED {
         let body = format!(
-            r#"{{"collections":{{"good":{{"type":"document","documents":{{"k":{{"n":1}}}}}},"zbad":{bad}}}}}"#
+            r#"{{"collections":{{"good":{{"type":"document","documents":{{"k":{{"pad":"{}"}}}}}},"zbad":{bad}}}}}"#,
+            "x".repeat(995)
         );
         let (url, posts) = serve(body.clone());
         let temp = tempfile::tempdir().unwrap();
@@ -129,7 +133,11 @@ fn an_entry_the_import_refuses_is_never_published_nor_sent() {
         // The importer refuses the same bytes before sending anything.
         let file = temp.path().join("given.json");
         std::fs::write(&file, &body).unwrap();
-        let imported = cli(&url).arg("import").arg(&file).output().unwrap();
+        let imported = cli(&url)
+            .args(["import", "--part-bytes", "1024"])
+            .arg(&file)
+            .output()
+            .unwrap();
         assert_ne!(imported.status.code(), Some(0), "{bad}: imported");
         assert!(
             stderr(&imported).contains("zbad"),
@@ -158,7 +166,12 @@ fn sent_keys(posts: &[Vec<u8>]) -> Vec<(String, String)> {
 #[test]
 fn legacy_and_large_snapshots_go_from_export_to_import() {
     let large: Vec<String> = (0..400)
-        .map(|i| format!(r#""k{i:03}":{{"text":"{}"}}"#, "x".repeat(200)))
+        .map(|i| {
+            format!(
+                r#""k{i:03}":{{"_key":"k{i:03}","_id":"notes/k{i:03}","text":"{}"}}"#,
+                "x".repeat(200)
+            )
+        })
         .collect();
     for (body, parts) in [
         (

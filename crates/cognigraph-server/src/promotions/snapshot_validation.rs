@@ -157,7 +157,6 @@ impl PromotionManager {
             }
         }
         let mut incoming_sources = HashMap::<String, PromotionEvaluationSource>::new();
-        let mut incoming_jobs = HashMap::<String, (crate::jobs::JobRecord, bool)>::new();
         for (collection, archived) in [(JOBS_COLLECTION, false), (JOB_ARCHIVE_COLLECTION, true)] {
             let Some(documents) = snapshot
                 .pointer(&format!("/collections/{collection}/documents"))
@@ -171,29 +170,12 @@ impl PromotionManager {
                     .await?;
                 self.jobs
                     .validate_snapshot_job(tenant, incarnation, key, &job, archived)?;
-                if let Some((existing, existing_archived)) =
-                    incoming_jobs.insert(key.clone(), (job.clone(), archived))
-                {
-                    let same_lineage = match (existing_archived, archived) {
-                        (false, true) => crate::jobs::archive_matches_hot(&existing, &job)?,
-                        (true, false) => crate::jobs::archive_matches_hot(&job, &existing)?,
-                        _ => false,
-                    };
-                    if !same_lineage {
-                        return Err(conflict(format!(
-                            "snapshot hot and archived job `{key}` have divergent lineage"
-                        )));
-                    }
-                }
+                let existing = self
+                    .validate_job_lineage(snapshot, collection, key, &value, &job)
+                    .await?;
                 if !referenced_job_ids.contains(key.as_str()) {
                     continue;
                 }
-                let existing = match self.backend.get_document(collection, key).await? {
-                    Some(existing) => {
-                        Some(self.whole_job(None, collection, key, existing).await?.0)
-                    }
-                    None => None,
-                };
                 if let Some(existing) = existing
                     && !same_stored_record(&existing, &value)?
                 {

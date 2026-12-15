@@ -1939,10 +1939,11 @@ components:
     ArtifactConsumptionPlanV2:
       type: object
       description: >-
-        One of exactly three pinned plans, differing only in the nested deriver
-        (version 1; version 2, in which a blank line ends a negation clause; or
-        version 3, which also reads a contraction written with a typographic
-        apostrophe, `neither`, and a word-local `non` prefix as negation).
+        Four pinned plans differ by deriver version. Version 1 is the original.
+        Version 2 ends a negation clause at a blank line. Version 3 also treats
+        typographic contractions, `neither` and a word-local `non` prefix as
+        negation. Version 4 additionally requires word boundaries for entity
+        matches in the sentence gate and at template edges.
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [2] }
@@ -1966,10 +1967,10 @@ components:
     ArtifactConsumptionPlanV3:
       type: object
       description: >-
-        One of exactly three pinned plans: preparer version 1 with deriver
-        version 1, the line-aware preparer version 2 with deriver version 2, or
-        the same preparer with deriver version 3 (negation forms). Any other
-        pairing is rejected.
+        Four pinned plans are accepted. Preparer version 1 pairs only with
+        deriver version 1. The line-aware preparer version 2 pairs with deriver
+        version 2, version 3 (additional negation forms) or version 4
+        (word-bounded entity matching). Any other pairing is rejected.
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, preparation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [3] }
@@ -3705,7 +3706,7 @@ components:
         applied_decision_id: { type: string }
         selection: { $ref: '#/components/schemas/PromotionSelection' }
         updated_at_ms: { type: integer, format: int64 }
-        unsigned_legacy: { type: boolean, description: Present and true when the applied decision is an unsigned M18 decision, so no signed promoter intent selected this head. Absent on a signed head. }
+        unsigned_legacy: { type: boolean, description: 'Present and true when the applied decision is an unsigned M18 decision, so no signed promoter intent selected this head. Absent on a signed head.' }
         projection_digest: { $ref: '#/components/schemas/Sha256Digest' }
       additionalProperties: false
     PromotionCurrent:
@@ -4384,17 +4385,21 @@ paths:
       responses:
         '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name, used_for_reads}]}' }
     post:
-      summary: Declare a unique constraint (idempotent ensure; DocumentsWrite scope)
+      summary: Declare a unique or non-unique index (DocumentsWrite scope)
       description: >-
         Unique persistent/hash definitions on document collections are enforced
         constraints on every write path (documents, batch, CGQL INSERT/UPSERT,
         import), inside the same store transaction as the document. `unique`
-        defaults to true on this route; a non-unique definition is no constraint
-        but answers equality filters that cover all of its fields. `sparse: true` exempts documents where any
-        indexed field is absent or null; otherwise absent fields index as null.
-        Field paths may be dotted. Declaring over existing duplicates is refused
-        with 409 and stores nothing; the same definition again succeeds; a
-        different definition under an existing name is a 400.
+        defaults to true. A single-field unique or a non-unique index can
+        serve equality filters on all its fields for strings, booleans and
+        numbers. Null, array and object comparisons scan. Above 256 combinations
+        of equivalent numeric spellings the planner uses a narrower index or
+        scans. `used_for_reads` indicates eligibility for lookups.
+        With `sparse: true`, rows missing an indexed field or containing null
+        there are exempt. Otherwise absent fields index as null. Field paths
+        may be dotted. A unique declaration over duplicate values returns 409
+        and stores nothing. Repeating a definition succeeds. Reusing its name
+        for a different definition returns 400.
       requestBody:
         required: true
         content:
@@ -4406,13 +4411,35 @@ paths:
                 fields: { type: array, items: { type: string }, example: ['email'] }
                 unique: { type: boolean, default: true }
                 sparse: { type: boolean, default: false }
-                name: { type: string, nullable: true, description: 'Defaults to `<fields joined by _>_unique`' }
+                name:
+                  type: string
+                  nullable: true
+                  description: >-
+                    By default the server joins the fields with `_` and appends
+                    `_unique` for a unique index or `_idx` for a non-unique index.
+                    Names must be nonempty and cannot equal `.` or `..` or
+                    contain a slash or NUL. Dots within a name are allowed.
+                    Use the returned `index.name` when dropping the index.
                 index_type: { type: string, enum: [persistent, hash], default: persistent }
       responses:
         '200': { description: '{collection, index}' }
         '400': { description: 'Unique constraint on an edge collection, unsupported type, malformed fields or name, or a different definition under an existing name' }
         '403': { description: "Name is a protected M25 semantic-control, construction-derived, generated, or system collection" }
         '409': { description: 'Existing documents violate the constraint: {error, code: unique_violation}; nothing stored' }
+    delete:
+      summary: Drop a legacy dot-named index (DocumentsWrite scope)
+      description: >-
+        Only for existing names that URL clients remove from a path.
+        Use the normal index path for all other names.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string, enum: ['.', '..'] }
+      responses:
+        '200': { description: '{collection, index, dropped}' }
+        '400': { description: 'Missing, repeated or invalid legacy index name' }
+        '403': { description: 'Protected collection or insufficient scope' }
   /api/collections/{name}/indexes/{index}:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -4481,9 +4508,9 @@ paths:
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
-        '200': { description: '{deleted: bool, quarantined: [string]}' }
+        '200': { description: '{deleted: bool, quarantined: [string]}. If a concurrent request already removed the original tenant, deleted is false and quarantined is empty.' }
         '400': { description: The default tenant cannot be deleted; suspend it instead }
-        '409': { description: 'The tenant is marked for deletion and suspended, but its running job step did not end within COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS; a repeated DELETE finishes it' }
+        '409': { description: 'A running step exceeded COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS, or the tenant identity or deletion marker changed during the wait. A replacement tenant is left untouched. Verify the original tenant is still marked for deletion before retrying.' }
         '500': { description: A step failed; the tenant stays suspended and a repeated DELETE finishes it }
   /api/tenants/{name}/quotas:
     post:
@@ -4633,10 +4660,13 @@ paths:
         Chunk text is NFC before prompting, hashes, and byte spans. Quote matching
         tolerates ASCII case and whitespace runs after NFC, while endpoints and
         affirmative restraint must survive the evidence gates. Malformed model
-        envelopes fail without occurrence replacement; a valid empty facts array
-        (or all proposals rejected) DOES replace the supplied chunks' earlier
-        occurrences with zero. Reconciliation covers every supplied chunk and
-        preserves other chunks; it is not append-only or taxonomy-filtered.
+        envelopes fail before replacement. For each supplied chunk with
+        unchanged text, the run replaces only directed facts for the requested
+        taxonomy's relations. An empty valid result or rejection of every
+        proposal clears those facts. Rule facts and directed facts for other
+        relations survive. Changed text invalidates all prior occurrences for
+        that chunk because their evidence spans refer to the old text.
+        Chunks outside the request are unchanged.
         Replays are idempotent only for a fixed extraction result; model results
         can differ. A missing space is created as accepted and rule-less after
         the completion succeeds, so a failed completion creates none. Active
@@ -4772,7 +4802,7 @@ paths:
                       items: { type: string }
                       description: Document keys in collection; all of its side views when omitted (at most 10000 side views per request)
                     min_support: { type: integer, minimum: 1, default: 1, description: Distinct side views a candidate needs }
-                    max_candidates: { type: integer, minimum: 1, maximum: 100, default: 20, description: Candidates proposed, strongest support first; the rest are reported as over_max_candidates }
+                    max_candidates: { type: integer, minimum: 1, maximum: 100, default: 20, description: 'Candidates proposed, strongest support first. The rest are reported as over_max_candidates.' }
                     dry_run: { type: boolean, default: false, description: Report the candidates only; no provider needed and nothing is written }
       responses:
         '200': { description: '{source (gaps, evaluation or side_views), gaps, stored, proposed[], skipped[], proposed_by, side_views?, refusals[], refusals_stored, refusals_dropped, refusals_error?}. skipped keeps its {fact, reason} form; refusals are the same skips as structured rows with gate codes (proposal_rejected, forbidden_fact_not_grounded, blocker_rejected, blocker_round_failed, blocker_round_dry, validation_failed, duplicate_id) written to the construction_refusals ledger. side_views is the detection report {collection, scanned, min_support, candidates[{fact, support, side_views[]}], skipped[{reason, source, target, detail?, side_views[]}]} with reasons no_matching_rule, ambiguous_relation, endpoints_connected, below_min_support and over_max_candidates. A side_views dry run returns {space_type, source, dry_run, gaps, side_views}.' }
@@ -5115,6 +5145,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Job' }
         '404': { description: Job not found in the authenticated tenant }
+        '503': { description: An unreadable stored job header or body is identified by collection and key }
   /api/jobs/{id}/cancel:
     post:
       summary: Request cancellation of a queued or running job
@@ -6036,18 +6067,46 @@ paths:
           application/json:
             schema:
               type: object
-              required: [space_type, id, type, source, relation, target]
+              required: [space_type, id, type, evidence]
               properties:
                 space_type: { type: string }
-                id: { type: string, description: kebab-case }
+                id: { type: string, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' }
                 type: { type: string, enum: [alias, relation_hint, relation_rank_hint, relation_blocker] }
+                evidence:
+                  type: array
+                  description: At least one entry must contain non-whitespace text.
+                  minItems: 1
+                  items: { type: string }
+                  not: { items: { pattern: '^\s*$' } }
+                confidence: { type: number, minimum: 0, maximum: 1 }
+                rationale: { type: string }
+                entity: { type: string, description: Entity name in the space }
+                aliases: { type: array, items: { type: string } }
                 source: { type: string }
                 relation: { type: string }
                 target: { type: string }
                 triggers: { type: array, items: { type: string } }
-                evidence: { type: array, items: { type: string } }
-                confidence: { type: number }
-                boost: { type: number, description: rank hints only }
+                when_any: { type: array, items: { type: string }, description: Alternate spelling of triggers }
+                boost: { type: number, description: Additive rank hint for a known relation. Negative values demote it. }
+              not: { required: [triggers, when_any] }
+              oneOf:
+                - required: [entity, aliases]
+                  properties:
+                    type: { enum: [alias] }
+                    aliases: { type: array, minItems: 1, items: { type: string, pattern: '\S' } }
+                - required: [relation, boost]
+                  properties:
+                    type: { enum: [relation_rank_hint] }
+                    boost: { not: { enum: [0] } }
+                - required: [source, relation, target]
+                  description: Known endpoints and relation with grounding phrases for a hint or veto phrases for a blocker.
+                  properties:
+                    type: { enum: [relation_hint, relation_blocker] }
+                    triggers: { type: array, minItems: 1, items: { type: string, pattern: '\S' } }
+                    when_any: { type: array, minItems: 1, items: { type: string, pattern: '\S' } }
+                  oneOf:
+                    - required: [triggers]
+                    - required: [when_any]
       responses:
         '200': { description: '{_key, status: proposed, space_type}' }
         '400': { description: Ontology validation failure }
@@ -6163,6 +6222,7 @@ paths:
         '409': { description: dry_run of a tenant fenced by a failed recovery; nothing is changed }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
+        '503': { description: Recovery failed on an unreadable stored record identified by collection and key }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)
@@ -6325,8 +6385,9 @@ paths:
             schema: { type: object }
       responses:
         '200': { description: '{status: imported, collections: n}' }
-        '400': { description: 'A document states a different `_key` or `_id`, or is not an object; nothing was written' }
+        '400': { description: 'Invalid snapshot shape, conflicting `_key` or `_id`, or malformed incoming job or governance record. The error names the incoming record by collection and key when available. This request wrote nothing.' }
         '413': { description: The body is larger than 1 GiB; nothing was written }
+        '503': { description: Preflight could not read a stored record. The error identifies its collection and key. }
   /api/admin/logs:
     get:
       summary: >-

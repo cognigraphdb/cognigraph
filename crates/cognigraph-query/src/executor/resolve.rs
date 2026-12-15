@@ -67,8 +67,8 @@ impl run::TraversalSource for PendingTraversals {
         site: usize,
         start: &str,
         _opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Arc<Vec<run::TraversalHit>>> {
-        self.resolved.get(&(site, start.to_string())).cloned()
+    ) -> Result<Option<Arc<Vec<run::TraversalHit>>>, ExecutionError> {
+        Ok(self.resolved.get(&(site, start.to_string())).cloned())
     }
     fn miss(&self, site: usize, start: &str) {
         self.missed.store(true, Ordering::Relaxed);

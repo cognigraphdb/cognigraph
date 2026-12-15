@@ -67,6 +67,7 @@ fn replace_paused(
     storage: StorageMode,
     from: &str,
     to: &str,
+    x: f64,
     while_committed: impl FnOnce(&NativeBackend),
 ) -> (Store, Arc<NativeBackend>) {
     let store = Store::new();
@@ -94,7 +95,7 @@ fn replace_paused(
             .replace_document_impl(
                 "c",
                 "a",
-                json!({"model_name": to_model, "embedding": [1, 0]}),
+                json!({"model_name": to_model, "embedding": [x, 0]}),
             )
             .unwrap();
     });
@@ -105,9 +106,32 @@ fn replace_paused(
     (store, backend)
 }
 
+#[test]
+fn rerank_requires_the_committed_embedding_to_be_searchable() {
+    for mode in [StorageMode::Resident, StorageMode::Paged] {
+        for (x, expected) in [(1e60, 0), (1e-60, 0), (1.0, 1)] {
+            let (_store, backend) = replace_paused(mode, "same", "same", x, |backend| {
+                for model in [None, Some("same")] {
+                    assert_eq!(
+                        search(backend, &[1.0, 0.0], model).len(),
+                        expected,
+                        "during {mode:?} {x}"
+                    );
+                }
+                assert!(search(backend, &[1.0, 0.0], Some("other")).is_empty());
+            });
+            assert_eq!(
+                search(&backend, &[1.0, 0.0], Some("same")).len(),
+                expected,
+                "after {mode:?} {x}"
+            );
+        }
+    }
+}
+
 fn check_window(storage: StorageMode, from: &'static str, to: &'static str) {
     // The backend is dropped before its store directory.
-    let (_store, backend) = replace_paused(storage, from, to, |backend| {
+    let (_store, backend) = replace_paused(storage, from, to, 1.0, |backend| {
         // The published revision has `from` with [0, 1]; the committed one
         // has `to` with [1, 0]. Neither is `from` with [1, 0].
         let hits = search(backend, &[1.0, 0.0], Some(from));

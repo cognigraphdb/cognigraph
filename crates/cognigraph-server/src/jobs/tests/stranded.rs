@@ -6,6 +6,43 @@ use super::*;
 
 const ALL_WRITES: usize = usize::MAX;
 
+#[tokio::test]
+async fn retirement_forgets_only_the_retired_tenants_stranded_jobs() {
+    let state = seeded().await;
+    let jobs = &state.jobs;
+    jobs.fail_job_record_writes(&[JobStatus::Succeeded, JobStatus::Failed], ALL_WRITES);
+    for tenant in ["first", "second"] {
+        jobs.submit(
+            state.clone(),
+            tenant.into(),
+            "old".into(),
+            JobActor::request(None),
+            tenant,
+            JobKind::ConstructEvaluate,
+            eval_input("pharma"),
+        )
+        .await
+        .unwrap();
+        wait_unscheduled(&state).await;
+        jobs.pause_tenant(tenant).await;
+        assert_eq!(jobs.stranded_count(tenant), 1);
+    }
+    jobs.stop_failing_job_record_writes();
+    jobs.retire_tenant("first");
+    jobs.resume_tenant("first");
+    let preview = jobs
+        .recover_stranded(&state, "first", "new", true)
+        .await
+        .unwrap();
+    assert!(preview.jobs.is_empty());
+    assert_eq!(
+        jobs.operator_status(&state, "first", "new").await.unwrap()["stranded_jobs"],
+        0
+    );
+    assert_eq!(jobs.stranded_count("second"), 1);
+    jobs.shutdown().await;
+}
+
 /// Submit an evaluation while claims are paused, arm the write fault, then
 /// let the worker run it.
 async fn run_with_faults(

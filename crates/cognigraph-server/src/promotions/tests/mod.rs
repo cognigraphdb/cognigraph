@@ -184,6 +184,7 @@ mod repair_lifecycle;
 mod governed_lifecycle;
 
 mod durable_lifecycle;
+mod recovery_checks;
 
 mod mutation_latch;
 

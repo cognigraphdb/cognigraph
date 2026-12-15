@@ -169,13 +169,13 @@ The equivalent Admin requests expose the same bounded controls and return a
 
 ```sh
 curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  :3000/api/admin/jobs/status
+  http://127.0.0.1:3000/api/admin/jobs/status
 curl -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/admin/jobs/reconcile -d '{"dry_run":true,"limit":100}'
+  http://127.0.0.1:3000/api/admin/jobs/reconcile -d '{"dry_run":true,"limit":100}'
 curl -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/admin/jobs/archive \
+  http://127.0.0.1:3000/api/admin/jobs/archive \
   -d '{"before_ms":1780000000000,"dry_run":true,"limit":100,"reason":"retention review"}'
 ```
 
@@ -186,11 +186,11 @@ admission policy through the separate TenantAdmin endpoint. For example:
 ```sh
 curl -H "Authorization: Bearer $HOST_ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/tenants/acme/admin \
+  http://127.0.0.1:3000/api/tenants/acme/admin \
   -d '{"username":"acme-admin","password":"use-a-separate-secret"}'
 curl -H "Authorization: Bearer $HOST_ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/tenants/acme/quotas -d '{"max_active_jobs":25}'
+  http://127.0.0.1:3000/api/tenants/acme/quotas -d '{"max_active_jobs":25}'
 ```
 
 `POST /api/tenants/{name}/admin` is a narrow bootstrap/recovery operation: it

@@ -261,8 +261,8 @@ impl TraversalSource for Hits {
         _site: usize,
         _start: &str,
         _opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Arc<Vec<TraversalHit>>> {
-        Some(Arc::clone(&self.kept))
+    ) -> Result<Option<Arc<Vec<TraversalHit>>>, crate::ExecutionError> {
+        Ok(Some(Arc::clone(&self.kept)))
     }
     fn counts_hits(&self) -> bool {
         self.counted

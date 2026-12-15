@@ -1,17 +1,19 @@
 import { CircleNotch, Trash } from "@phosphor-icons/react";
 import { Form, Input, Modal, Select } from "antd";
 import { useEffect, useState } from "react";
+import type { DeleteTarget } from "../lib/collection-selection.ts";
 import type { DocumentDraft } from "../types.ts";
 
-interface DocumentDialogProps {
-  mode: "create" | "delete";
-  /// The collection the action applies to (named in the dialog copy).
-  collection: string;
-  title?: string;
+type DocumentDialogProps = {
   onCancel: () => void;
-  onCreate?: (draft: DocumentDraft) => Promise<void> | void;
-  onDelete?: () => Promise<void> | void;
-}
+} & (
+  | { mode: "create"; collection: string; onCreate: (draft: DocumentDraft) => Promise<void> | void }
+  | {
+      mode: "delete";
+      target: DeleteTarget;
+      onDelete: (target: DeleteTarget) => Promise<void> | void;
+    }
+);
 
 const emptyDraft: DocumentDraft = { title: "", category: "documentation", summary: "" };
 
@@ -30,8 +32,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
     [opener],
   );
 
-  const run = async (action: (() => Promise<void> | void) | undefined) => {
-    if (!action) return;
+  const run = async (action: () => Promise<void> | void) => {
     setSubmitting(true);
     try {
       await action();
@@ -55,7 +56,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
           )
         }
         onCancel={props.onCancel}
-        onOk={() => void run(props.onDelete)}
+        onOk={() => void run(() => props.onDelete(props.target))}
         open
         title="Delete document?"
       >
@@ -64,8 +65,11 @@ export function DocumentDialog(props: DocumentDialogProps) {
             <Trash aria-hidden="true" size={22} />
           </span>
           <p>
-            <strong>{props.title}</strong> will be removed from the{" "}
-            <strong>{props.collection}</strong> collection. This action cannot be undone.
+            Delete <strong>{props.target.title}</strong>?
+            <code>
+              {props.target.collection}/{props.target.key}
+            </code>
+            This action cannot be undone.
           </p>
         </div>
       </Modal>
@@ -75,7 +79,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
   const submit = () => {
     void form
       .validateFields()
-      .then((draft) => run(() => props.onCreate?.(draft)))
+      .then((draft) => run(() => props.onCreate(draft)))
       .catch(() => undefined);
   };
 

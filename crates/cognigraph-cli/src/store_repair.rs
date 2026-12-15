@@ -13,7 +13,7 @@ use std::path::Path;
 use cognigraph_native::UniqueConflict;
 use cognigraph_native::repair::{OfflineStore, UnreadableRow};
 
-use crate::arangodump::publish::{Staging, link_new};
+use crate::arangodump::publish::{self, Publication, Staging, link_new};
 
 /// Exit status of `store check` when it found unreadable rows.
 const EXIT_UNREADABLE: i32 = 3;
@@ -40,8 +40,8 @@ pub enum StoreCommand {
     },
 }
 
-/// Why a command stopped: a refused path is a usage error (exit 2), and
-/// anything else a failure (exit 1).
+/// A refused path is a usage error (exit 2). Other failures before
+/// publication exit 1. A published store has its own outcome.
 enum Stop {
     Usage(String),
     Failed(String),
@@ -66,7 +66,7 @@ pub(crate) fn run(command: &StoreCommand) -> i32 {
             collection,
             key,
             output,
-        } => remove_row(Path::new(store), collection, key, Path::new(output)).map(|()| 0),
+        } => remove_row(Path::new(store), collection, key, Path::new(output)),
     };
     match result {
         Ok(code) => code,
@@ -209,7 +209,7 @@ fn export_row(store: &Path, collection: &str, key: &str, out: &Path) -> Result<(
     Ok(())
 }
 
-fn remove_row(store: &Path, collection: &str, key: &str, output: &Path) -> Result<(), Stop> {
+fn remove_row(store: &Path, collection: &str, key: &str, output: &Path) -> Result<i32, Stop> {
     refuse_existing(output)?;
     let source = open(store)?;
     let at = |e: io::Error| Stop::Failed(format!("{}: {e}", output.display()));
@@ -220,13 +220,16 @@ fn remove_row(store: &Path, collection: &str, key: &str, output: &Path) -> Resul
     drop(source);
     let mode = fs::metadata(store).map_err(failed)?.permissions();
     fs::set_permissions(staging.store(), mode).map_err(at)?;
-    link_new(&staging.store(), output).map_err(at)?;
+    if let Publication::Unconfirmed(error) = link_new(&staging.store(), output).map_err(at)? {
+        eprintln!("{}", publish::sync_warning(output, &error));
+        return Ok(publish::EXIT_DURABILITY_UNCONFIRMED);
+    }
     eprintln!(
         "wrote {} without `{collection}/{key}`; {} is unchanged",
         output.display(),
         store.display()
     );
-    Ok(())
+    Ok(0)
 }
 
 fn refuse_existing(path: &Path) -> Result<(), Stop> {

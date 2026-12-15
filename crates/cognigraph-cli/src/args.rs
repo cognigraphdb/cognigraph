@@ -442,7 +442,8 @@ COMMANDS
   doc delete COLLECTION KEY
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
-                                  declare a unique constraint
+                                  unique unless --non-unique is given
+                                  -- before a positional word takes it literally
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
@@ -501,6 +502,7 @@ COMMANDS
   promotion status
   promotion recover
   promotion reconcile SPACE_TYPE CHANNEL [--dry-run]
+                                  -- before a positional word takes it literally
   governance status
   governance key list [--limit N] [--cursor C]
   governance key register JSON|@FILE --idempotency-key KEY
@@ -555,19 +557,35 @@ themselves (import without FILE, password prompts) refuse --token-file -.
 EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
-  import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
+  import --from-arangodump: 3 rejected, 4 failed before publication, 5 published without its report.
+  import --from-arangodump and store remove-row: 6 published with durability unconfirmed.
   store check: 3 unreadable rows found, 4 rows share a unique value.
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
-    crate::option_values::check(args)?;
+    use crate::option_values;
     let mut url = None;
     let mut token = None;
     let mut token_file = None;
     let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
-    let mut iter = args.iter().map(String::as_str);
+    let mut iter = args.iter().map(String::as_str).peekable();
     while let Some(arg) = iter.next() {
+        let next = iter.peek().copied();
+        if option_values::is_row_key(&rest, next) {
+            rest.push(arg);
+            continue;
+        }
+        if arg == "--"
+            && let Some(label) = option_values::action_argument(&rest)
+        {
+            rest.push(
+                iter.next()
+                    .ok_or_else(|| format!("expected {label} after `--`"))?,
+            );
+            continue;
+        }
+        option_values::check(&rest, arg, next)?;
         match arg {
             "--url" => url = Some(required_value(&mut iter, "--url")?),
             "--token" => token = Some(required_value(&mut iter, "--token")?),

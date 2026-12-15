@@ -96,7 +96,10 @@ impl JobManager {
                             .get_header_from(tenant, JOB_ARCHIVE_COLLECTION, &job.id)
                             .await?
                         {
-                            Some(archived) if archive_matches_hot(&job, &archived)? => {
+                            Some(archived)
+                                if archive_matches_hot(&job, &archived)?
+                                    && self.duplicate_bodies_match(tenant, &job.id).await? =>
+                            {
                                 result.duplicates_resolved += 1;
                                 if !dry_run {
                                     CURRENT_TENANT
@@ -238,7 +241,10 @@ impl JobManager {
                         validate_archive_record(archived)?;
                     }
                     let expected = match (live, archived) {
-                        (Some(live), Some(archived)) if archive_matches_hot(&live, &archived)? => {
+                        (Some(live), Some(archived))
+                            if archive_matches_hot(&live, &archived)?
+                                && self.duplicate_bodies_match(tenant, &live.id).await? =>
+                        {
                             result.duplicates_resolved += 1;
                             if !dry_run {
                                 CURRENT_TENANT

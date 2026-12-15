@@ -165,7 +165,17 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 &path,
                 part_bytes.unwrap_or(snapshot_parts::DEFAULT_PART_BYTES),
                 cognigraph_core::snapshot::IMPORT_BODY_LIMIT,
-                |body| api.post_bytes("/admin/import", body).map(|_| ()),
+                |body, collections| {
+                    let reply = api.post_bytes("/admin/import", body)?;
+                    if reply["status"] != "imported"
+                        || reply["collections"].as_u64() != Some(collections as u64)
+                    {
+                        return Err(format!(
+                            "invalid import acknowledgement, expected status imported and {collections} collection(s)"
+                        ));
+                    }
+                    Ok(())
+                },
             )?;
             Ok(Some(json!({
                 "status": "imported",
@@ -233,6 +243,9 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         } => {
             let mut body = json!({ "fields": fields, "unique": unique, "sparse": sparse });
             if let Some(name) = name {
+                if matches!(name.as_str(), "." | "..") {
+                    return Err("index names cannot be `.` or `..`".into());
+                }
                 body["name"] = json!(name);
             }
             Ok(Some(api.post(
@@ -240,10 +253,15 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 &body,
             )?))
         }
-        Command::IndexDrop { collection, name } => Ok(Some(api.delete(&api_path(
-            &["collections", &collection, "indexes", &name],
-            &[],
-        )?)?)),
+        Command::IndexDrop { collection, name } => {
+            // URL clients normalize dot segments even when percent-encoded.
+            let path = if matches!(name.as_str(), "." | "..") {
+                api_path(&["collections", &collection, "indexes"], &[("name", name)])?
+            } else {
+                api_path(&["collections", &collection, "indexes", &name], &[])?
+            };
+            Ok(Some(api.delete(&path)?))
+        }
         Command::UserCreate {
             username,
             role,
@@ -941,21 +959,12 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             if let Some(space) = &space {
                 query.push(("space_type", space.clone()));
             }
-            // Without a limit the whole queue is read, page by page.
-            let pending = match limit {
-                Some(limit) => {
-                    query.push(("limit", limit.to_string()));
-                    api.get(&api_path(&["neurons"], &query)?)?["neurons"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default()
-                }
-                None => neuron_pages::all_neurons(&api_path(&["neurons"], &query)?, |path| {
+            let pending =
+                neuron_pages::pending_neurons(&api_path(&["neurons"], &query)?, limit, |path| {
                     api.get(path)
-                })?,
-            };
+                })?;
             // Digest: what a reviewer needs at a glance, oldest first.
-            let mut queue: Vec<Value> = pending
+            let queue: Vec<Value> = pending
                 .into_iter()
                 .map(|n| {
                     json!({
@@ -975,7 +984,6 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                     })
                 })
                 .collect();
-            queue.sort_by_key(|n| n["proposed_at"].as_u64().unwrap_or(0));
             Ok(Some(json!({ "pending": queue.len(), "queue": queue })))
         }
         #[cfg(feature = "enterprise")]

@@ -340,7 +340,8 @@ pub(crate) async fn recover(
     // A tenant fenced by a failed recovery has its jobs recovered again too.
     let recovery = match crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await
     {
-        Ok(()) => state.promotions.recover_tenant(&tenant, &incarnation).await,
+        Ok(Some(repaired)) => Ok(repaired),
+        Ok(None) => state.promotions.recover_tenant(&tenant, &incarnation).await,
         Err(error) => Err(error),
     };
     // Recovery can commit an earlier repair before a later validation or

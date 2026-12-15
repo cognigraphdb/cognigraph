@@ -14,7 +14,12 @@ import { reportLateWrite, useLateWrites } from "../hooks/useLateWrites.ts";
 import { type DocumentRequest, useViewOrigin } from "../hooks/useViewOrigin.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
-import { keptSelection, selectedDocument } from "../lib/collection-selection.ts";
+import {
+  type DeleteTarget,
+  keptSelection,
+  matchesDeleteTarget,
+  selectedDocument,
+} from "../lib/collection-selection.ts";
 import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
 import { documentCreateBody } from "../lib/document-create.ts";
 import type { DocumentEdit } from "../lib/document-edit.ts";
@@ -67,7 +72,7 @@ export function CollectionsScreen({
     setPageSize(size);
     setPage(1);
   };
-  const [dialog, setDialog] = useState<"create" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"create" | DeleteTarget | null>(null);
   const serverQuery = search.trim();
   // While the last health check found the server unreachable, no list or
   // search request is sent; the screen says so instead of showing an empty
@@ -147,6 +152,15 @@ export function CollectionsScreen({
     summary: view.summary,
   });
   const selected = selectedDocument(view.visible, selectedKey, created);
+  // A late list refresh or create read can change the selection under a
+  // modal. Discard the confirmation even if the old key later reappears.
+  const deletion = dialog === "create" ? null : dialog;
+  if (
+    deletion &&
+    (!dataWrite || !inspectorOpen || !matchesDeleteTarget(deletion, collection, selected))
+  ) {
+    setDialog(null);
+  }
   const filterChanged = (set: (value: string) => void) => (value: string) => {
     set(value);
     if (serverQuery) setPage(1);
@@ -159,8 +173,8 @@ export function CollectionsScreen({
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
   };
 
-  const documentPath = (key: string) =>
-    `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
+  const documentPath = (key: string, name = collection) =>
+    `/documents/${encodeURIComponent(name)}/${encodeURIComponent(key)}`;
 
   /** Reads a document back and shows it as it is stored now, or drops it when
    * it is gone; again if another write was acknowledged during the read. */
@@ -224,10 +238,12 @@ export function CollectionsScreen({
       browsed.recount();
       setDialog(null);
       const key = String(created._key);
+      const read = beginRequest(key);
       let stored: JsonObject;
       try {
         stored = await api.getExact<JsonObject>(documentPath(key));
       } catch (error) {
+        if (read.overtaken()) return;
         notify(
           `Document ${key} was created, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
           "warning",
@@ -238,6 +254,9 @@ export function CollectionsScreen({
         notify(`Document created through the API${elsewhere}`);
         return;
       }
+      // An exact-key search can expose the row before its first read
+      // returns. Keep any later acknowledged edit or deletion in force.
+      if (read.overtaken()) return;
       const document = normalizeDocument(stored, collection);
       // Shown from its read-back; the page is read again rather than having
       // the document spliced in, so it keeps `pageSize` rows in server order.
@@ -292,13 +311,13 @@ export function CollectionsScreen({
     }
   };
 
-  const deleteDocument = async () => {
-    if (!selected) return;
-    const write = beginRequest(selected._key);
+  const deleteDocument = async (target: DeleteTarget) => {
+    if (target !== deletion || !matchesDeleteTarget(target, collection, selected)) return;
+    const write = beginRequest(target.key);
     try {
-      await api.delete(documentPath(selected._key));
+      await api.delete(documentPath(target.key, target.collection));
       if (!write.onScreen()) {
-        reportLateWrite(api, collection, selected._key);
+        reportLateWrite(api, target.collection, target.key);
         notify(`Document deleted through the API${elsewhere}`);
         return;
       }
@@ -310,7 +329,7 @@ export function CollectionsScreen({
       setSelectedKey(undefined);
       setInspectorOpen(false);
       setDialog(null);
-      await showWritten(write, selected._key, null);
+      await showWritten(write, target.key, null);
       notify("Document deleted through the API");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Document deletion failed", "error");
@@ -396,7 +415,7 @@ export function CollectionsScreen({
           key={selected._id}
           document={selected}
           onClose={() => setInspectorOpen(false)}
-          onDelete={() => setDialog("delete")}
+          onDelete={() => setDialog({ collection, key: selected._key, title: selected.title })}
           onEmbed={embedDocument}
           onUpdate={updateDocument}
         />
@@ -409,13 +428,12 @@ export function CollectionsScreen({
           onCreate={createDocument}
         />
       ) : null}
-      {dialog === "delete" && selected && dataWrite ? (
+      {deletion ? (
         <DocumentDialog
-          collection={collection}
           mode="delete"
           onCancel={() => setDialog(null)}
           onDelete={deleteDocument}
-          title={selected.title}
+          target={deletion}
         />
       ) : null}
     </main>

@@ -239,7 +239,7 @@ async fn new_is_weighed_as_the_document_the_update_leaves() {
 }
 
 #[tokio::test]
-async fn returning_the_whole_new_document_never_fails_a_written_row() {
+async fn returning_the_whole_unstamped_new_document_fits_its_reservation() {
     // `NEW` is given back once written, so the copy `RETURN` makes of it has
     // the room that was checked before the write.
     for mutation in [
@@ -359,4 +359,35 @@ async fn a_missing_document_is_still_reported_as_missing() {
         run(&store(), r#"REMOVE "nope" IN m RETURN OLD"#, 4096).await,
         Ok(vec![Value::Null])
     );
+}
+
+#[tokio::test]
+async fn unstamped_projection_fits_both_forms() {
+    for statement in [
+        r#"INSERT {_key:"a"} INTO m"#,
+        r#"REPLACE "b" WITH {_key:"b"} IN m"#,
+        r#"UPSERT {_key:"a"} INSERT {_key:"a"} UPDATE {} IN m"#,
+    ] {
+        let key = if statement.starts_with("REPLACE") {
+            "b"
+        } else {
+            "a"
+        };
+        for projection in ["NEW._key", "NEW"] {
+            let db = store();
+            let row = json!({"_key":key});
+            let expected = if projection == "NEW" {
+                row.clone()
+            } else {
+                json!(key)
+            };
+            assert_eq!(
+                run(&db, &format!("{statement} RETURN {projection}"), 750)
+                    .await
+                    .unwrap(),
+                [expected]
+            );
+            assert_eq!(db.docs()[key], row);
+        }
+    }
 }

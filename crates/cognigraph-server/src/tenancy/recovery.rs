@@ -129,19 +129,22 @@ pub async fn clear_pending_work(state: &AppState, tenant: &str) -> Result<()> {
 
 /// Recover one tenant's durable jobs and promotion heads now, fence what
 /// fails, and bring its marker in line with what is left. Returns the
-/// recovered job count, or what failed, the jobs' error before the
-/// promotions', once the tenant is fenced; only a control-store failure is not fenced.
+/// recovered job and repaired head counts, or the jobs' error before the
+/// promotions', once the tenant is fenced; a busy worker or control-store error is not fenced.
 async fn recover_tenant(
     state: &AppState,
     tenant: &str,
     incarnation: &str,
-) -> Result<std::result::Result<usize, CogniGraphError>> {
+) -> Result<std::result::Result<(usize, usize), CogniGraphError>> {
     let (jobs, marker) = match state
         .jobs
         .recover_tenant_and_marker(state.clone(), tenant.to_string(), incarnation.to_string())
         .await
     {
-        Ok((count, marker)) => (Ok(count), marker),
+        Ok(crate::jobs::JobRecovery::Busy) => {
+            return Err(crate::jobs::JobManager::worker_busy(tenant));
+        }
+        Ok(crate::jobs::JobRecovery::Complete { count, marker }) => (Ok(count), marker),
         Err(error) => (Err(tenant_failure("durable job", tenant, error)), Ok(())),
     };
     match &jobs {
@@ -176,7 +179,7 @@ async fn recover_tenant(
         mark_pending_work(state, tenant).await?;
     }
     let outcome = match (jobs, promotions) {
-        (Ok(count), Ok(_)) => Ok(count),
+        (Ok(count), Ok(repaired)) => Ok((count, repaired)),
         (Err(jobs), Err(promotions)) => Err(both(jobs, promotions)),
         (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error),
     };
@@ -284,7 +287,7 @@ pub async fn recover_at_startup(state: &AppState) -> Result<Vec<(String, usize)>
             .is_none_or(|marked| marked.contains(&tenant));
         if now {
             // A tenant that fails is fenced and left out of the result.
-            if let Ok(count) = recover_tenant(state, &tenant, &incarnation).await? {
+            if let Ok((count, _)) = recover_tenant(state, &tenant, &incarnation).await? {
                 recovered.push((tenant, count));
             }
         } else {
@@ -319,18 +322,18 @@ pub async fn ensure_recovered(state: &AppState, tenant: &str, incarnation: &str)
 
 /// Run again the recovery of a tenant fenced by a failed one, and lift the
 /// fences when it succeeds.
-/// Does nothing for a tenant that is not fenced.
+/// Returns the repaired head count, or None when no retry was needed.
 pub async fn retry_failed_recovery(
     state: &AppState,
     tenant: &str,
     incarnation: &str,
-) -> Result<()> {
+) -> Result<Option<usize>> {
     if state.tenant_recovery.failure(tenant, incarnation).is_none() {
-        return Ok(());
+        return Ok(None);
     }
     recover_tenant(state, tenant, incarnation)
         .await?
-        .map(|_| ())
+        .map(|(_, repaired)| Some(repaired))
 }
 
 #[cfg(test)]

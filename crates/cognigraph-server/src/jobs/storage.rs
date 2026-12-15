@@ -289,7 +289,13 @@ impl JobManager {
                     ))
                 })?;
                 validate_archive_record(&existing)?;
-                if !same_archived_lineage(job, &existing)? {
+                if !same_archived_lineage(job, &existing)?
+                    || (self
+                        .stored_document(tenant, JOBS_COLLECTION, &job.id)
+                        .await?
+                        .is_some()
+                        && !self.duplicate_bodies_match(tenant, &job.id).await?)
+                {
                     return Err(CogniGraphError::BackendError(format!(
                         "archive conflict for job `{}` does not match the authoritative job",
                         job.id

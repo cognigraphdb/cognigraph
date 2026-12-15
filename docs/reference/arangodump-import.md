@@ -60,8 +60,9 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
 | 0 | Accepted (dry run) or published |
 | 2 | Usage error, including an existing `STORE` |
 | 3 | Rejected by this contract; nothing published |
-| 4 | I/O, staging or publication failure, or the dump changed during the run (`source_changed`); nothing published |
-| 5 | Published, but the report could not be written; the store is complete |
+| 4 | Failed before publication, including a changed dump (`source_changed`) or an I/O failure. This run published no store. |
+| 5 | The store is complete and published. Writing the requested report failed. |
+| 6 | Published with durability unconfirmed. The destination directory could not be synced. |
 
 ## Limits
 
@@ -150,18 +151,29 @@ structure with the documents themselves in place of counts.
 
 ## Publication
 
-The importer builds a paged staging store in `.STORE.cg-import-<uuid>/`
+The importer builds a paged staging store in `.cg-import-<uuid>/`
 beside `STORE`, a directory only its owner can open (0700, with the store
 file 0600 from the moment it is created), declares each collection's carried
 constraints, streams its documents in bounded transactions, resolves every
 edge against the staged store, re-hashes every source file and re-lists the
 directory against the first read, closes the store, gives it the mode any new
 file gets under the process umask, syncs it and hard-links it to `STORE`,
-which fails rather than replacing a store that appeared meanwhile. A
-rejection, a changed source or any I/O error removes this invocation's
-staging directory and leaves `STORE` absent. A process killed mid-run leaves
-its staging directory behind but never a `STORE`; delete the leftover by
-hand, the importer never removes another run's staging.
+without replacing an existing file. Before that link succeeds, rejection,
+source changes and I/O errors leave the destination untouched. The importer
+cleans up its own staging directory on return.
+
+After the link succeeds, the store is visible. If syncing the parent
+directory fails, the importer preserves the store and exits 6. The report
+has `status: "published"`, the destination and a `durability_unconfirmed`
+warning. If writing the report also fails, stderr describes both failures,
+stdout still carries the report and exit 6 takes precedence. The directory
+entry may be lost after a crash. Keep the dump, inspect the destination with
+`cognigraph store check STORE` and resolve the filesystem error. A clean
+check confirms readability but cannot confirm crash durability. To repeat
+the import use a fresh path. An existing output is always refused.
+
+A process killed mid-run can leave staging behind. Check whether the final
+store was already linked before cleaning up that run's staging directory.
 
 ## Qualification
 

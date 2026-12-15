@@ -1,7 +1,7 @@
 //! An option without its value must not take the next option as the value:
 //! `job archive --reason --dry-run`, which a shell makes of an unquoted empty
 //! variable, would archive with the reason "--dry-run" instead of previewing.
-//! One check over the whole command line covers every command.
+//! Check actual options while parsing so a positional key can have the same spelling.
 
 /// Options that are followed by a value, in any command.
 const VALUED: &[&str] = &[
@@ -59,21 +59,53 @@ const SWITCHES: &[&str] = &[
     "-h",
 ];
 
-/// Refuse an option whose value is missing because another option follows.
-/// Any other text is a value, whatever it starts with.
-pub fn check(args: &[String]) -> Result<(), String> {
-    let mut words = args.iter().map(String::as_str);
-    while let Some(word) = words.next() {
-        if !VALUED.contains(&word) {
-            continue;
-        }
-        if let Some(next) = words.next()
-            && (VALUED.contains(&next) || SWITCHES.contains(&next))
+fn is_option(word: &str) -> bool {
+    VALUED.contains(&word) || SWITCHES.contains(&word)
+}
+
+/// The output delimiter identifies even a key with a global flag's spelling.
+pub fn is_row_key(prefix: &[&str], next: Option<&str>) -> bool {
+    matches!(
+        (prefix, next),
+        (["store", "export-row", _, _], Some("--out"))
+            | (["store", "remove-row", _, _], Some("--output"))
+    )
+}
+
+/// These commands have switches that change the action after two required
+/// arguments. A single `--` quotes the next positional word only.
+pub fn action_argument(prefix: &[&str]) -> Option<&'static str> {
+    match prefix {
+        ["index", "ensure"] => Some("collection"),
+        ["index", "ensure", _] => Some("field"),
+        ["promotion", "reconcile"] => Some("space type"),
+        ["promotion", "reconcile", _] => Some("channel"),
+        _ => None,
+    }
+}
+
+pub fn check(prefix: &[&str], word: &str, next: Option<&str>) -> Result<(), String> {
+    let connection = matches!(word, "--url" | "--timeout" | "--token" | "--token-file");
+    if !connection {
+        if let Some(label) = action_argument(prefix)
+            && is_option(word)
         {
             return Err(format!(
-                "{word} requires a value, but the option `{next}` follows it"
+                "expected {label} before `{word}`. Use `-- {word}` for a literal {label}"
             ));
         }
+        // Fixed operands of the two offline commands precede their output flag.
+        if matches!(prefix, ["store", "export-row" | "remove-row", ..]) && prefix.len() < 5 {
+            return Ok(());
+        }
+    }
+    if VALUED.contains(&word)
+        && let Some(next) = next
+        && is_option(next)
+    {
+        return Err(format!(
+            "{word} requires a value, but the option `{next}` follows it"
+        ));
     }
     Ok(())
 }

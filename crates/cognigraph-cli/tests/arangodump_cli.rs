@@ -32,6 +32,38 @@ fn import(dump: &Path, output: &Path, extra: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn staging_leaves_room_for_a_full_length_store_name() {
+    let dump = fixture("3.11/shop-gzip");
+    for name in [
+        "short.redb".to_string(),
+        format!("{}.redb", "s".repeat(250)),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join(name);
+        let dry = import(&dump, &output, &["--dry-run"]);
+        assert_eq!(
+            dry.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&dry.stderr)
+        );
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+        let published = import(&dump, &output, &[]);
+        assert_eq!(
+            published.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&published.stderr)
+        );
+        let bytes = std::fs::read(&output).unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(import(&dump, &output, &[]).status.code(), Some(2));
+        assert!(std::fs::read(&output).unwrap() == bytes);
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
 fn exit_codes_and_the_stdout_report() {
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("store.redb");
@@ -123,7 +155,7 @@ fn a_process_killed_mid_import_never_exposes_a_store() {
         let found = std::fs::read_dir(temp.path()).unwrap().find_map(|e| {
             let path = e.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            name.starts_with(".store.redb.cg-import-").then_some(path)
+            name.starts_with(".cg-import-").then_some(path)
         });
         if let Some(dir) = found
             && std::fs::metadata(dir.join("store.redb")).is_ok_and(|m| m.len() > 4 << 20)

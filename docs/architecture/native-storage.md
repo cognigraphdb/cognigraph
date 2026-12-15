@@ -299,10 +299,19 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    Query vectors outside the same range are refused. A collection may hold
    embeddings of several lengths (a model change, for instance): the file
    holds the most common length, and the rows of other lengths are
-   quantized the same way and held in memory until the next rebuild. A
-   query finds the rows of its own length in every vector mode; a length
-   that no row has is refused naming the stored lengths. An empty
-   embedding is never searchable.
+   quantized the same way and held in memory until the next rebuild.
+   Queries search only vectors of the requested length. A nonempty index
+   refuses an unknown length and lists the dimensions it holds. An empty
+   index accepts any valid query vector and returns no hits.
+
+   In both resident and paged sidecar modes, the base file still contributes
+   its dimensions after its rows are replaced or deleted, until the next
+   rebuild. For example, after replacing the only 2D vector with a 3D
+   vector, a 2D query can succeed with no hits. Even after deleting the 3D
+   vector, the empty collection can still report dimension 2. Once rebuilt
+   with no vectors, the sidecar behaves like an empty index. Empty
+   embeddings are never searchable.
+
    The file is stamped with its collection's revision and carries each
    slot's key and model name and the rows of other lengths, so a store
    reopened on the same data maps the file without reading the collection,

@@ -186,6 +186,16 @@ impl JobManager {
         };
         let named = |error| unparseable(JOBS_COLLECTION, id, error);
         if inline_body(&document) {
+            if self
+                .stored_document(tenant, JOB_ARCHIVE_COLLECTION, id)
+                .await?
+                .is_some()
+                && !self.duplicate_bodies_match(tenant, id).await?
+            {
+                return Err(CogniGraphError::BackendError(format!(
+                    "job `{id}` has an unsafe archive duplicate"
+                )));
+            }
             let job: JobRecord = serde_json::from_value(document).map_err(named)?;
             let stored = self.put_body(tenant, id, &job.body).await;
             self.record_data_error(tenant, &stored);

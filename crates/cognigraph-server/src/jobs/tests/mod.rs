@@ -38,6 +38,7 @@ mod capacity;
 mod fairness;
 
 mod archival;
+mod snapshot_frozen;
 
 mod archive_paging;
 

@@ -186,6 +186,15 @@ fn finish(
             report: Some(report),
             message,
         },
+        Err(e) if code == publish::EXIT_DURABILITY_UNCONFIRMED => Outcome {
+            code,
+            report: Some(report),
+            message: Some(format!(
+                "{} The report {} could not be written: {e}",
+                message.unwrap_or_default(),
+                path.display()
+            )),
+        },
         Err(e) if report.status == "published" => Outcome {
             code: EXIT_REPORT_FAILED,
             report: Some(report),
@@ -419,17 +428,34 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
     }
     let store = staging.store();
     drop(loader);
-    if let Err(e) = publish::publish(&store, &options.output) {
-        return failed(
-            options,
-            report,
-            fail,
-            format!("publish {}: {e}", options.output.display()),
-        );
-    }
+    let publication = publish::publish(&store, &options.output);
     drop(staging);
+    let publication = match publication {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            return failed(
+                options,
+                report,
+                fail,
+                format!("publish {}: {e}", options.output.display()),
+            );
+        }
+    };
     report.status = "published";
-    finish(options, report, EXIT_OK, fail, None)
+    match publication {
+        publish::Publication::Durable => finish(options, report, EXIT_OK, fail, None),
+        publish::Publication::Unconfirmed(error) => {
+            report.destination = Some(options.output.display().to_string());
+            report.warnings.push("durability_unconfirmed");
+            finish(
+                options,
+                report,
+                publish::EXIT_DURABILITY_UNCONFIRMED,
+                fail,
+                Some(publish::sync_warning(&options.output, &error)),
+            )
+        }
+    }
 }
 
 fn layout_unchanged(dump: &Path, files: &[String], ignored: &[String]) -> bool {

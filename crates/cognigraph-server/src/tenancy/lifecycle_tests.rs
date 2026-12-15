@@ -20,8 +20,12 @@ use crate::routes::tenants::{CreateRequest, create, remove};
 use crate::state::AppState;
 use crate::tenancy::{TenantRegistry, safe_tenant_file};
 
+#[path = "deletion_race_tests.rs"]
+mod deletion_race_tests;
+
 struct Fixture {
     state: AppState,
+    control: Arc<NativeBackend>,
     registry: Arc<TenantRegistry>,
     /// When set, every rename of a tenant's database file fails.
     fail_database_moves: Arc<AtomicBool>,
@@ -86,11 +90,12 @@ async fn fixture(label: &str) -> Fixture {
     );
     let control = Arc::new(NativeBackend::new());
     let auth = AuthProvider::new(control.clone()).await.unwrap();
-    let mut state = AppState::new_shared(control);
+    let mut state = AppState::new_shared(control.clone());
     state.auth = Some(Arc::new(auth));
     state.tenant_registry = Some(registry.clone());
     Fixture {
         state,
+        control,
         registry,
         fail_database_moves,
         moves,

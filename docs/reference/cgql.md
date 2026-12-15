@@ -7,10 +7,12 @@ CogniGraph Query Language (CGQL) is the native query language for CogniGraph:
 an executable, read-write language covering iteration, filtering, LET
 bindings, graph traversal, vector search, grouping (COLLECT with AGGREGATE,
 INTO, and WITH COUNT), sorting, projection, 30+ built-in functions, and
-permission-gated mutations. It runs identically on the in-memory test
-executor and on any `GraphBackend`; a file-driven corpus
-(`crates/cognigraph-query/tests/corpus/`) holds both engines to the same
-results.
+permission-gated mutations. The [in-memory test executor](#in-memory-test-execution)
+is read-only. It can show a mutation's plan with plain `EXPLAIN`.
+The shared corpus in `crates/cognigraph-query/tests/corpus/` checks both
+executors on supported reads. To test a write, use a
+[backend](#graphbackend-execution) such as `NativeBackend::new()` with
+`QueryMode::ReadWrite`.
 
 CGQL is inspired by AQL/XQuery-style iteration:
 
@@ -485,7 +487,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `HAS(obj, key)` | 2 | attribute existence → bool |
 | `COSINE_SIMILARITY(a, b)` | 2 | cosine similarity of two numeric arrays; null on mismatch/zero norm |
 | `TYPENAME(v)` | 1 | "null", "bool", "number", "string", "array", "object" |
-| `NOW()` | 0 | current UTC time as an RFC 3339 string |
+| `NOW()` | 0 | UTC time as an RFC 3339 string, sampled once on first use and shared by all rows and lookup passes in that execution |
 | `DATE_YEAR/MONTH/DAY/HOUR/MINUTE/SECOND(s)` | 1 | integer component; accepts RFC 3339 or `YYYY-MM-DD` (four-digit year, two-digit month and day, years 0000–9999); bad input → null |
 | `DATE_TIMESTAMP(s)` | 1 | unix epoch milliseconds |
 | `DATE_DIFF(from, to, unit)` | 3 | signed, fractional; unit: "days", "hours", "minutes", "seconds" |
@@ -493,6 +495,16 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 
 Arithmetic producing non-finite numbers (for example division by zero)
 yields `null`.
+
+### Mixed numeric totals
+
+`SUM` and `AVG` use the same accumulator for arrays and grouped aggregates.
+Integer inputs add exactly. Double inputs add in order using double precision.
+When the double subtotal is a whole number and both it and the combined sum
+fit a signed 128-bit integer, the two subtotals combine before rounding.
+For example, `SUM([9007199254740992, -9007199254740992.0, 1])` is `1.0`
+and the average is one third. Other mixed totals use double addition.
+Rounding within the double subtotal can still discard small terms.
 
 ### DOCUMENT()
 
@@ -734,12 +746,19 @@ field map is allocated a node at a time.
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - Kept for one row of a mutation, whichever kind it is, and only when
   `RETURN` uses them: `OLD`, the stored document, until the row is done, and
-  `NEW`, until the row is written. `NEW` is weighed before the write: for an
-  update, the stored document with the fields the update sets; for an insert
-  or a replacement, the document given, without the fields the store adds. A
-  row whose documents do not fit fails before it is written, and earlier rows
-  stay written. What `RETURN` then copies from them counts as for any
-  expression, after the write.
+  `NEW`, until the row is written. The reservation for an update covers the
+  stored document with its patch applied. For each of `_key` and `_id` it
+  uses the larger of the stored and proposed values because Native retains
+  the stored identity. Inserts and replacements reserve the supplied object.
+  The same rules apply to the corresponding branches of `UPSERT`.
+  If the reservation fails, the current row has yet to be written. Earlier
+  rows stay committed.
+- After the write, `RETURN` pays for the value it copies. Even a direct
+  `RETURN NEW` can exceed the budget here. For example, with 750 bytes,
+  `INSERT {_key:"a"} INTO m RETURN NEW._key` fits, while returning the whole
+  `NEW` from the same insert on a fresh Native store includes `_id`,
+  `created_at` and `updated_at` and can fail after storing `m/a`. Check the
+  row before retrying a mutation that reports a projection error.
 - While one expression is evaluated, every variable, attribute, bind
   parameter and string literal it reads and every function result counts
   towards the same limit, before the value is copied. That is what stops

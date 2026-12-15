@@ -286,6 +286,11 @@ fn plan_collection<'a>(
         // a declaration refuses is named, so it can be renamed in the
         // snapshot.
         let resolved = indexes::index_name(&def);
+        if matches!(resolved.as_str(), "." | "..") {
+            return Err(CogniGraphError::ValidationError(format!(
+                "snapshot index `{resolved}` on `{name}` uses a reserved name; rename it in the snapshot"
+            )));
+        }
         if !indexes::portable_name(&resolved) {
             return Err(CogniGraphError::ValidationError(format!(
                 "snapshot index `{}` on `{name}` has a name that contains `/` or NUL; \

@@ -127,6 +127,17 @@ fn index_commands_send_collection_and_name_as_segments() {
     );
 }
 
+#[cfg(feature = "enterprise")]
+#[test]
+fn pending_limit_still_requires_the_list_envelope() {
+    for limit in [None, Some(1)] {
+        let (url, _) = recording_server();
+        let api = Api::new(url, None, Some(std::time::Duration::from_secs(10)));
+        let result = run(&api, Command::NeuronPending { space: None, limit });
+        assert!(result.unwrap_err().contains("neurons"));
+    }
+}
+
 #[test]
 fn user_commands_send_the_user_key_as_one_segment() {
     sent(
@@ -237,7 +248,7 @@ mod enterprise {
         );
         sent(
             &["neuron", "pending", KEY, "--limit", "3"],
-            &format!("GET /api/neurons?status=proposed&space_type={ENCODED}&limit=3"),
+            &format!("GET /api/neurons?status=proposed&space_type={ENCODED}&limit=1000&offset=0"),
         );
         sent(
             &["neuron", "audit", KEY],
@@ -265,4 +276,19 @@ mod enterprise {
             &format!("GET /api/jobs?kind={ENCODED}&status=a%26b"),
         );
     }
+}
+
+#[test]
+fn dot_index_names_are_removed_by_query_only() {
+    for name in [".", ".."] {
+        sent(
+            &["index", "drop", "users", name],
+            &format!("DELETE /api/collections/users/indexes?name={name}"),
+        );
+        assert!(requests(&["index", "ensure", "users", "email", "--name", name]).is_empty());
+    }
+    sent(
+        &["index", "drop", "users", "email.v1"],
+        "DELETE /api/collections/users/indexes/email.v1",
+    );
 }

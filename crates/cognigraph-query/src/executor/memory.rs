@@ -177,13 +177,24 @@ fn fields_weight<'a>(fields: impl Iterator<Item = (&'a String, &'a Value)>) -> u
 
 /// The weight of `base` once an update has set the fields of `patch` on it,
 /// without building that document. A `base` or `patch` that is no object
-/// merges nothing.
+/// merges nothing. An update may retain its stored identity fields. For a
+/// proposed identity change, reserve the larger value since the backend can
+/// retain the old identity or accept the patch value.
 pub(super) fn merged_weight(base: &Value, patch: &Value) -> u64 {
     match (base, patch) {
         (Value::Object(base), Value::Object(patch)) => fields_weight(
             base.iter()
                 .filter(|(name, _)| !patch.contains_key(*name))
-                .chain(patch),
+                .chain(patch.iter().map(|(name, value)| {
+                    let effective = match name.as_str() {
+                        "_id" | "_key" => base
+                            .get(name)
+                            .filter(|stored| weight(stored) > weight(value))
+                            .unwrap_or(value),
+                        _ => value,
+                    };
+                    (name, effective)
+                })),
         ),
         _ => weight(base),
     }

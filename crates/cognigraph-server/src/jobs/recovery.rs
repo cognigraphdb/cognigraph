@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// A busy worker is transient. A failed validation, including a document
+/// conflict, is a real recovery failure and must still fence the tenant.
+pub(crate) enum JobRecovery {
+    Busy,
+    Complete {
+        count: usize,
+        marker: Result<(), CogniGraphError>,
+    },
+}
+
 impl JobManager {
     /// Recover the tenant's jobs and, when none is left to run, clear its
     /// pending-work marker. A submission and a retry mark the tenant and
@@ -14,10 +24,13 @@ impl JobManager {
         state: AppState,
         tenant: String,
         incarnation: String,
-    ) -> Result<(usize, Result<(), CogniGraphError>), CogniGraphError> {
+    ) -> Result<JobRecovery, CogniGraphError> {
         self.reconcile_fully(&tenant, &incarnation).await?;
         self.ensure_repository(&tenant).await?;
         let _guard = self.transition_lock.lock().await;
+        if self.tenant_worker_active(&tenant) {
+            return Ok(JobRecovery::Busy);
+        }
         let recovered = self
             .recover_tenant_locked(&state, &tenant, &incarnation, false)
             .await?;
@@ -25,7 +38,10 @@ impl JobManager {
             0 => crate::tenancy::clear_pending_work(&state, &tenant).await,
             _ => Ok(()),
         };
-        Ok((recovered, marker))
+        Ok(JobRecovery::Complete {
+            count: recovered,
+            marker,
+        })
     }
 
     /// Rebuild the tenant's derived queue state while it remains fenced, then
@@ -39,11 +55,20 @@ impl JobManager {
         self.reconcile_fully(&tenant, &incarnation).await?;
         self.ensure_repository(&tenant).await?;
         let _guard = self.transition_lock.lock().await;
+        if self.tenant_worker_active(&tenant) {
+            return Err(Self::worker_busy(&tenant));
+        }
         self.recover_tenant_locked(&state, &tenant, &incarnation, true)
             .await
     }
 
-    /// The caller holds the transition lock.
+    pub(crate) fn worker_busy(tenant: &str) -> CogniGraphError {
+        CogniGraphError::DocumentConflict(format!(
+            "tenant `{tenant}` cannot be recovered while its worker is active"
+        ))
+    }
+
+    /// The caller holds the transition lock and checked for active work.
     async fn recover_tenant_locked(
         self: &Arc<Self>,
         state: &AppState,
@@ -52,18 +77,6 @@ impl JobManager {
         resume: bool,
     ) -> Result<usize, CogniGraphError> {
         self.forget_bodies(tenant);
-        let worker_active = self.running_tenant.lock().recover().as_deref() == Some(tenant)
-            || self
-                .scheduled
-                .lock()
-                .recover()
-                .iter()
-                .any(|(scheduled_tenant, _)| scheduled_tenant == tenant);
-        if worker_active {
-            return Err(CogniGraphError::DocumentConflict(format!(
-                "tenant `{tenant}` cannot be recovered while its worker is active"
-            )));
-        }
         let mut recovered = 0;
         let mut ready = Vec::new();
         let mut active = HashSet::new();
@@ -80,7 +93,12 @@ impl JobManager {
             let Some(mut job) = self.get_raw(tenant, &header.id).await? else {
                 continue;
             };
-            self.validate_recoverable_job(tenant, incarnation, &job)?;
+            self.validate_recoverable_job(
+                tenant,
+                incarnation,
+                &job,
+                super::evaluation_source::JobOrigin::Stored,
+            )?;
             match job.status {
                 JobStatus::Running => {
                     let from = job.status;

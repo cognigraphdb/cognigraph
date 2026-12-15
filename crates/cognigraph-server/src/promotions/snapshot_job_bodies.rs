@@ -18,6 +18,18 @@ fn snapshot_documents<'a>(
         .as_object()
 }
 
+fn matching_pair(
+    collection: &str,
+    incoming: &JobRecord,
+    other: &JobRecord,
+) -> Result<bool, CogniGraphError> {
+    if collection == JOBS_COLLECTION {
+        crate::jobs::archive_matches_hot(incoming, other)
+    } else {
+        crate::jobs::archive_matches_hot(other, incoming)
+    }
+}
+
 impl PromotionManager {
     /// The job document `value` of `collection`, from the snapshot or, without
     /// one, from the store: in the inline form, the header joined with its
@@ -62,6 +74,52 @@ impl PromotionManager {
         Ok((join_body(value, &body)?, job))
     }
 
+    /// Compare against the pre-import state. In particular, never join an
+    /// existing split header with the very body proposed as its replacement.
+    pub(super) async fn validate_job_lineage(
+        &self,
+        snapshot: &Value,
+        collection: &str,
+        key: &str,
+        value: &Value,
+        job: &JobRecord,
+    ) -> Result<Option<Value>, CogniGraphError> {
+        let mut previous = None;
+        for candidate in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+            if let Some(stored) = self.backend.get_document(candidate, key).await? {
+                let (existing, record) = self.whole_job(None, candidate, key, stored).await?;
+                if !crate::jobs::same_frozen_body(&existing, value) {
+                    return Err(conflict(format!(
+                        "snapshot would replace the frozen body of job `{key}`"
+                    )));
+                }
+                if candidate == collection {
+                    previous = Some(existing);
+                } else if !matching_pair(collection, job, &record)? {
+                    return Err(conflict(format!(
+                        "snapshot job `{key}` diverges from its stored counterpart"
+                    )));
+                }
+            }
+        }
+        if collection == JOB_ARCHIVE_COLLECTION
+            && let Some(hot) =
+                snapshot_documents(snapshot, JOBS_COLLECTION).and_then(|docs| docs.get(key))
+        {
+            let (inline, record) = self
+                .whole_job(Some(snapshot), JOBS_COLLECTION, key, hot.clone())
+                .await?;
+            if !crate::jobs::same_frozen_body(&inline, value)
+                || !matching_pair(collection, job, &record)?
+            {
+                return Err(conflict(format!(
+                    "snapshot hot and archived job `{key}` have divergent lineage"
+                )));
+            }
+        }
+        Ok(previous)
+    }
+
     /// A body is stored under its job id and shared by that job's headers.
     /// One the snapshot carries without a header for the same job would end
     /// up under the stored header, so it must equal the stored body. A body
@@ -83,8 +141,16 @@ impl PromotionManager {
                 JobBody::deserialize(body)
                     .map_err(|error| unparseable_import(JOB_BODIES_COLLECTION, key, error))?;
             }
-            if header.is_some() {
-                continue;
+            for inline in headers
+                .iter()
+                .filter_map(|docs| docs.get(key))
+                .filter(|doc| inline_body(doc))
+            {
+                if !crate::jobs::same_frozen_body(inline, body) {
+                    return Err(conflict(format!(
+                        "detached and inline frozen body of job `{key}` differ"
+                    )));
+                }
             }
             let Some(stored) = self
                 .backend
@@ -93,11 +159,9 @@ impl PromotionManager {
             else {
                 continue;
             };
-            if body.get("input") != stored.get("input")
-                || body.get("_execution") != stored.get("_execution")
-            {
+            if !crate::jobs::same_frozen_body(body, &stored) {
                 return Err(conflict(format!(
-                    "snapshot would replace the frozen body of job `{key}` without its record"
+                    "snapshot would replace the frozen body of job `{key}` in storage"
                 )));
             }
         }

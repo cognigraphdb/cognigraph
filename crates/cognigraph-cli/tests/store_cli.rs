@@ -108,6 +108,43 @@ fn check_lists_the_unreadable_row_and_exits_three() {
 }
 
 #[test]
+fn an_option_shaped_key_can_be_exported_and_removed_from_a_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = store(temp.path(), false);
+    let exported = temp.path().join("row.json");
+    let repaired = temp.path().join("repaired.redb");
+    let text = too_deep_text().replace("\"bad\"", "\"--reason\"");
+    {
+        let db = Database::create(&source).unwrap();
+        let txn = db.begin_write().unwrap();
+        txn.open_table(DOCUMENTS)
+            .unwrap()
+            .insert("docs\u{0}--reason", text.as_str())
+            .unwrap();
+        txn.commit().unwrap();
+    }
+    for (action, flag, destination) in [
+        ("export-row", "--out", &exported),
+        ("remove-row", "--output", &repaired),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_cognigraph"))
+            .args(["store", action])
+            .arg(&source)
+            .args(["docs", "--reason", flag])
+            .arg(destination)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
+    }
+    assert_eq!(std::fs::read_to_string(exported).unwrap(), text);
+    assert_eq!(cli(&["store", "check"], &[&source]).status.code(), Some(3));
+    assert_eq!(
+        cli(&["store", "check"], &[&repaired]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
 fn export_row_writes_the_stored_text_owner_only_and_never_replaces() {
     let temp = tempfile::tempdir().unwrap();
     let path = store(temp.path(), true);
@@ -175,10 +212,19 @@ fn leftovers(dir: &Path) -> Vec<String> {
 
 #[test]
 fn remove_row_publishes_a_store_that_opens_and_leaves_the_source_alone() {
+    for name in [
+        "repaired.redb".to_string(),
+        format!("{}.redb", "r".repeat(250)),
+    ] {
+        check_repair(&name);
+    }
+}
+
+fn check_repair(name: &str) {
     let temp = tempfile::tempdir().unwrap();
     let path = store(temp.path(), true);
     let before = std::fs::read(&path).unwrap();
-    let output = temp.path().join("repaired.redb");
+    let output = temp.path().join(name);
 
     let readable = remove_row(&path, "ok", &output);
     assert_eq!(readable.status.code(), Some(1), "{}", stderr(&readable));
@@ -218,7 +264,11 @@ fn remove_row_publishes_a_store_that_opens_and_leaves_the_source_alone() {
     let check = cli(&["store", "check"], &[&output]);
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
 
+    let copy = std::fs::read(&output).unwrap();
     let again = remove_row(&path, "bad", &output);
+    assert!(std::fs::read(&output).unwrap() == copy);
+    assert!(std::fs::read(&path).unwrap() == before);
+    assert_eq!(leftovers(temp.path()), Vec::<String>::new());
     assert_eq!(again.status.code(), Some(2), "{}", stderr(&again));
     assert!(stderr(&again).contains("already exists"));
 }

@@ -2,7 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, login, test } from "./fixtures.ts";
 import {
   expectRows,
-  type HeldRequest,
+  HeldRequest,
   holdNext,
   inspector,
   row,
@@ -247,17 +247,26 @@ test("an embedding stored after the return shows its read-back", async ({
   await expect(inspector(page)).toContainText("Embedded late");
 });
 
-test("a delete stored after the return takes its row and count away", async ({
+function deletePaths(page: Page) {
+  const paths: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "DELETE") paths.push(new URL(request.url()).pathname);
+  });
+  return paths;
+}
+
+test("a delete stored after the return removes its row and invalidates a second confirmation", async ({
   page,
   request,
   admin,
   collection,
   diagnostics,
 }) => {
+  const deletes = deletePaths(page);
   diagnostics.allow("GET", `/api/documents/${collection}/0`, 404);
   const kept = await request.post("/api/documents", {
     headers: admin,
-    data: { collection, _key: "z", title: "Kept" },
+    data: { collection, _key: "z", title: "Same title" },
   });
   expect(kept.status()).toBe(200);
   const second = `${collection}_b`;
@@ -270,7 +279,7 @@ test("a delete stored after the return takes its row and count away", async ({
   }
   await request.post("/api/documents", {
     headers: admin,
-    data: { collection, _key: "0", title: "Original" },
+    data: { collection, _key: "0", title: "Same title" },
   });
   await page.goto(`/collections/${second}`);
   await login(page);
@@ -284,13 +293,57 @@ test("a delete stored after the return takes its row and count away", async ({
     .click();
   await remove.arrived;
   await leave(page, second);
-  await page.evaluate(() => history.go(2));
-  await expect(page.getByRole("heading", { name: collection, exact: true })).toBeVisible();
+  await comeBack(page, collection);
   await expect(page.getByText("1–2 of 2 documents")).toBeVisible();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Same title");
 
   await answerLate(page, remove, "DELETE");
   await expectRows(page, ["z"]);
   await expect(page.getByText("1–1 of 1 documents")).toBeVisible();
+  await expect(inspector(page)).toContainText(`"${collection}/z"`);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(deletes).toEqual([`/api/documents/${collection}/0`]);
+  expect((await request.get(`/api/documents/${collection}/z`, { headers: admin })).status()).toBe(
+    200,
+  );
+  await page.reload();
+  await expectRows(page, ["z"]);
+});
+
+test("a delayed create read invalidates an open delete confirmation", async ({
+  page,
+  request,
+  admin,
+  collection,
+}) => {
+  const deletes = deletePaths(page);
+  await open(page, request, admin, collection);
+  const read = new HeldRequest();
+  const prefix = `/api/documents/${collection}/`;
+  await page.route(
+    (url) => url.pathname.startsWith(prefix),
+    (route) => read.run(route),
+    { times: 1 },
+  );
+  const posted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/documents") && response.request().method() === "POST",
+  );
+  await startCreate(page, "Original");
+  const { _key: key } = await (await posted).json();
+  await read.arrived;
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Original");
+  await read.answer();
+  await expect(inspector(page)).toContainText(`"${collection}/${key}"`);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(deletes).toEqual([]);
+  for (const id of ["0", key]) {
+    expect((await request.get(prefix + id, { headers: admin })).status()).toBe(200);
+  }
+  await page.reload();
+  await expectRows(page, ["0", key]);
 });
 
 test("a save stored after a search of the returned view shows in its hits", async ({

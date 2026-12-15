@@ -274,9 +274,9 @@ fixes are named as such.
 
 ## v2.9.101 - 2026-12-14
 
-- Fix: `cognigraph export` now refuses a server reply whose collection
-  `type` or `indexes` has a shape `cognigraph import` would refuse, so it
-  never publishes a backup that cannot be restored.
+- `cognigraph export` now checks collection types and the shape of the
+  `indexes` array before publishing a backup. Import still validates each
+  index definition. See v2.9.97 for recovery of legacy index names.
 
 ## v2.9.100 - 2026-12-14
 

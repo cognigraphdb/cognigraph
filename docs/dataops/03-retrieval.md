@@ -89,26 +89,69 @@ documents, say) the leg weighs less, down to nothing, and the response's
 
 ## Graph-augmented
 
+Constructed `facts` connect **entities**. A hit on a chunk without a
+`document_id` starts the walk at the chunk itself. Even a perfect match on
+`chunks_raw/report-p3-c2` returns no constructed facts when the chunk has
+no incident fact edges. The evidence link alone does not move the start.
+
+For a reproducible example, use a **fresh disposable Enterprise instance**
+with an embedding provider configured. Set `COGNIGRAPH_URL` to that instance
+and `COGNIGRAPH_TOKEN` to its administrator token. The first call imports
+a minimal legacy workspace for the [construction guide](04-semantic-neurons.md).
+Keep this fixture separate from any existing data.
+
 ```sh
-curl -s -X POST $COGNIGRAPH_URL/api/search/graph-augmented -H "content-type: application/json" -d '{
-  "query": "who supplies the data platform?",
-  "collection": "chunks_raw",
-  "edge_collection": "facts",
-  "threshold": 0.5, "seed_limit": 5, "max_depth": 2
+post_graph_example() {
+  curl -fsS "$COGNIGRAPH_URL/api/$1" \
+    -H "Authorization: Bearer $COGNIGRAPH_TOKEN" \
+    -H "Content-Type: application/json" -d "$2"
+}
+
+post_graph_example admin/import '{
+  "collections":{"space_types":{"type":"document","documents":{"acme_supply":{
+    "_key":"acme_supply","id":"acme_supply","name":"Acme supply relationships",
+    "version":1,"entities":[
+      {"name":"Nimbus","type":"vendor","aliases":[]},
+      {"name":"DataCloud","type":"platform","aliases":[]}
+    ],
+    "relation_rules":[{"source":"Nimbus","relation":"SUPPLIES","target":"DataCloud",
+      "when_any":["datacloud is built on nimbus"]}]
+  }}}}
+}'
+post_graph_example construct/ingest '{
+  "space_type":"acme_supply","chunks":[{"id":"report-p3-c2",
+  "text":"Everyone knows DataCloud is built on Nimbus these days."}]
 }'
 ```
 
-Semantic seeds → graph expansion along `edge_collection` → plus a ranked
-**`graph_facts`** array drawn from the edges that expansion traversed:
-compact `A --REL--> B` lines. The example traverses `facts`, the edges
-construction grounds (guide 04), and only there do accepted
-`relation_rank_hint` neurons reweight the ranking. `edge_collection`
-defaults to the application-written `document_relations`; over it, or any
-other collection, accepted hints weigh nothing and Enterprise adds an
-`inert_rank_hints` warning saying so. Only accepted hints are read, so the
-cost follows their number, not the size of the `neurons` collection.
-`graph_facts` is what you feed an LLM as a grounded, ontology-governed
-context block — that is the GraphRAG payload.
+Check for `facts_grounded: 1`. Point the embedding at the source entity
+`entities/nimbus`, then search the collection holding that embedding.
+
+```sh
+post_graph_example documents/embed '{
+  "collection":"entity_seeds","items":[{"_key":"report-p3-c2",
+  "text":"Everyone knows DataCloud is built on Nimbus these days.",
+  "document_id":"entities/nimbus"}]
+}'
+post_graph_example search/graph-augmented '{
+  "query":"who supplies the data platform?",
+  "collection":"entity_seeds","edge_collection":"facts",
+  "threshold":0.5,"seed_limit":5,"max_depth":2
+}'
+```
+
+When the seed meets the similarity threshold, `graph_facts` includes
+`entities/nimbus --SUPPLIES--> entities/datacloud`. The query and text
+both embedded as `[1, 0]` in the deterministic example check. With a real
+provider, try the exact chunk text as the query if the seed scores too low.
+
+Accepted `relation_rank_hint` neurons reweight facts only on `facts`.
+For application-written links, omit `edge_collection` to traverse
+`document_relations` from your own document ids. On that collection or
+any other collection besides `facts`, accepted hints have no effect and
+Enterprise adds an `inert_rank_hints` warning when applicable. Only
+accepted hints are read. The `graph_facts` array supplies the grounded
+context for an answering model.
 
 Each result row says how it was found. A seed has `source: "semantic"` and
 its cosine `score`, even when another seed also links to it. A document

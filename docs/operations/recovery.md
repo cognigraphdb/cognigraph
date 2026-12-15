@@ -10,18 +10,20 @@ Two complementary mechanisms:
 1. **Hot JSON snapshot (authenticated Admin; auth must be enabled), works on a
    live server:**
 
+   Set `COGNIGRAPH_TOKEN` to an Admin token as described in the
+   [CLI guide](cli.md#administration-cli). Choose an unused filename for
+   each backup. The CLI refuses to replace an existing file.
+
    ```sh
-   curl -H "Authorization: Bearer $TOKEN" :3000/api/admin/export > snapshot.json
-   curl -H "Authorization: Bearer $TOKEN" -X POST :3000/api/admin/import \
-        -H 'content-type: application/json' --data-binary @snapshot.json
+   export COGNIGRAPH_URL=http://127.0.0.1:3000
+   cognigraph export --out snapshot.json
    ```
 
    The export is streamed from one store read transaction: it is the store
    as of the moment the export starts, writers do not wait for it, and the
-   server holds about one 64 KiB chunk of it at a time. A failure part-way
-   ends the response early, so check the snapshot is complete before keeping
-   it; `cognigraph export --out FILE` does this and never publishes an
-   incomplete file.
+   server holds about one 64 KiB chunk of it at a time. The CLI checks
+   the staged snapshot before publishing it. A failed transfer leaves
+   earlier backups intact. Test the restore on a disposable instance.
 
    This is the Native application snapshot surface. Import is additive: it creates collections and overwrites matching keys,
    and clears the query cache. It does not delete documents absent from the
@@ -36,33 +38,39 @@ Two complementary mechanisms:
    authenticate/sign the backup in the surrounding storage workflow.
 
    One import request carries at most 1 GiB (1,073,741,824 bytes); a larger
-   body is refused with 413 and nothing is written. `cognigraph import FILE`
-   restores a snapshot of any size by sending it in parts:
+   body is refused with 413 and nothing is written. For a restore, point
+   the CLI at the intended destination and choose one of these commands.
+   The CLI divides large snapshots into parts.
 
    ```sh
-   cognigraph export --out snapshot.json
    cognigraph import snapshot.json                       # parts of 64 MiB
    cognigraph import snapshot.json --part-bytes 8388608  # parts of 8 MiB
    ```
 
    The CLI reads the file twice and never holds it whole (standard input is
-   first copied to a private temporary file). The first pass checks that the
-   file is a complete snapshot and that every part can be sent; a malformed
-   file, a document that cannot fit one request, or control collections that
-   together exceed the limit are refused before the first request. The
-   second pass sends every collection except the control (`_`) ones in
+   first copied to a private temporary file). Before sending anything it
+   checks the snapshot structure, document identities and request sizes.
+   An empty collection counts toward `--part-bytes`. If its name and settings
+   alone exceed that size, increase the target up to the server limit.
+   The CLI refuses a document or a group of control collections that cannot
+   fit one server request. The second pass sends ordinary collections in
    requests of at most `--part-bytes` (a single larger document goes alone),
-   repeating each collection's type and index definitions; this includes
+   repeating each collection's type and index definitions. This includes
    managed and generated records such as `chunks`, `mentions` and `facts`,
-   which may be any size. The control collections follow in one last
+   which may be any size. The control (`_`) collections follow in one last
    request, because Enterprise validates the governance records they hold
    from that request, against each other and against everything the earlier
    requests imported. Restore into an empty tenant or into the store the
    snapshot came from: each earlier request is also validated against the
-   governance records already in the target. The output reports
-   `collections` and `requests`. If a request fails, the CLI stops and says
-   how many were applied; since import is additive, running the same command
-   again is safe.
+   governance records already in the target.
+
+   The CLI checks each reply for `status: imported` and the number of
+   collections in that request. Success reports the total `collections` and
+   `requests`. A timeout, error or invalid reply stops the import. The CLI
+   reports how many earlier requests the server acknowledged. The last
+   request might still be running or might already have committed. Before
+   retrying, wait for any active import to finish and check the target
+   collections. On Enterprise, also check `cognigraph job queue-status`.
 
    Enterprise: signed promotion and governance records in a snapshot are
    verified before anything is written. Unsigned M18 promotion evidence and
@@ -167,6 +175,13 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
   the API) and a row that does not exist. The new store gets the source
   store's file mode; its text indexes and vector sidecars rebuild when the
   server first opens it.
+
+If `store remove-row` exits 6, the repaired copy was published but syncing
+its parent directory failed. Its name might not survive a crash. Keep the
+source, run `cognigraph store check` on the new copy and resolve the sync
+failure before relying on it. A clean check confirms readability only.
+To repeat the repair use a new output path. A failure before publication
+leaves the destination untouched.
 
 No row of the source store is written. A store that was closed cleanly is
 opened read-only and its file is not written at all. A store whose server was

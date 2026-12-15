@@ -8,6 +8,8 @@ use tower::ServiceExt;
 
 use crate::{jobs, routes, state::AppState};
 
+mod proposals;
+
 fn spec() -> &'static Value {
     static SPEC: OnceLock<Value> = OnceLock::new();
     // The build script parses openapi.yaml and embeds the edition's

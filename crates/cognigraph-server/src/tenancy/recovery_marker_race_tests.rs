@@ -85,7 +85,11 @@ async fn repair_held_before_the_clear(
     hold.armed.store(true, Ordering::Release);
     let repair = tokio::spawn({
         let (state, incarnation) = (state.clone(), incarnation.to_string());
-        async move { retry_failed_recovery(&state, TENANT, &incarnation).await }
+        async move {
+            retry_failed_recovery(&state, TENANT, &incarnation)
+                .await
+                .map(|_| ())
+        }
     });
     tokio::time::timeout(Duration::from_secs(5), hold.reached.notified())
         .await

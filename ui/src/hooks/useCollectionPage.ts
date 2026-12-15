@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CogniGraphApi } from "../api/client.ts";
 import { withWrites } from "../lib/acknowledged-writes.ts";
 import { normalizeDocument } from "../lib/api-documents.ts";
-import { pageAfterRead } from "../lib/collection-paging.ts";
+import { readCollectionPage } from "../lib/collection-paging.ts";
 import type { GraphDocument, JsonObject } from "../types.ts";
 
 interface PageRequest {
@@ -22,6 +22,10 @@ interface PageSource {
   collection: string;
 }
 
+function pageOwner(collection: string, page: number, size: number, revision: number) {
+  return JSON.stringify([collection, page, size, revision]);
+}
+
 /** One page of a collection in server order, and the collection's size. */
 export function useCollectionPage(api: CogniGraphApi, collection: string, request: PageRequest) {
   const { page, pageSize, connected, searching } = request;
@@ -30,7 +34,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
 
   const [revision, setRevision] = useState(0);
   const [refreshes, setRefreshes] = useState(0);
-  const owner = JSON.stringify([collection, page, pageSize, revision]);
+  const owner = pageOwner(collection, page, pageSize, revision);
   const [loaded, setLoaded] = useState<LoadedPage>();
   // What `loaded` was last set to. A write that finds no rows shown sets no
   // state, which would keep its document until the next render.
@@ -45,8 +49,21 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
   // the rows may have been read before them.
   const awaiting = useRef<PageSource & { writes: Map<string, GraphDocument | null> }>(undefined);
   const refreshed = useRef(refreshes);
+  const corrected = useRef<string>(undefined);
 
   useEffect(() => {
+    // The correction already read the destination page. Consume this once,
+    // so a later visit or a concurrent refresh still gets a fresh read.
+    const correction = corrected.current;
+    corrected.current = undefined;
+    if (
+      correction === owner &&
+      shown.current?.api === api &&
+      refreshed.current === refreshes &&
+      connected &&
+      !searching
+    )
+      return;
     // A refresh reads the rows on screen again without taking them away: a
     // document open in the editor stays open.
     const quiet = refreshed.current !== refreshes && shown.current?.owner === owner;
@@ -68,22 +85,29 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       setLoading(true);
       settle(undefined);
     }
-    api
-      .getExact<{ results: JsonObject[] }>(
-        `/documents?collection=${encodeURIComponent(collection)}&limit=${pageSize}&offset=${
-          (page - 1) * pageSize
-        }`,
-      )
-      .then(({ results }) => {
-        if (!active) return;
-        const next = pageAfterRead(page, results.length);
-        if (next !== page) {
-          latest.current.onPage(next);
-          return;
-        }
-        const rows = results.map((item) => normalizeDocument(item, collection));
+    void readCollectionPage(
+      page,
+      async (at) => {
+        const offset = (at - 1) * pageSize;
+        const { results } = await api.getExact<{ results: JsonObject[] }>(
+          `/documents?collection=${encodeURIComponent(collection)}&limit=${pageSize}&offset=${offset}`,
+        );
+        return results;
+      },
+      () => active,
+    )
+      .then((result) => {
+        if (!active || !result) return;
+        const rows = result.rows.map((item) => normalizeDocument(item, collection));
         const documents = withWrites(rows, own.writes);
-        settle({ owner, api, collection, documents });
+        const destination = pageOwner(collection, result.page, pageSize, revision);
+        // Change the offset and its rows in one render. An intermediate
+        // empty page would unmount the inspector and lose a surviving draft.
+        if (result.page !== page) {
+          corrected.current = destination;
+          latest.current.onPage(result.page);
+        }
+        settle({ owner: destination, api, collection, documents });
         latest.current.onLoaded(documents);
       })
       .catch((cause: Error) => {
@@ -94,7 +118,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
         release();
       });
     return release;
-  }, [api, collection, connected, page, pageSize, searching, owner, refreshes, settle]);
+  }, [api, collection, connected, page, pageSize, searching, owner, refreshes, revision, settle]);
 
   // The collection's true size comes from the catalog — the page shows at
   // most `pageSize` documents, and the heading must not conflate the two.

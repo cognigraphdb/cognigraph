@@ -119,6 +119,17 @@ impl Total {
     }
 
     fn value(self) -> f64 {
+        // Combine an integral double subtotal before rounding the integers.
+        // In particular, (2^53 + 1) + -2^53.0 must keep the one. Outside
+        // i128, or with a fractional subtotal, use ordinary double addition.
+        if self.integers != 0
+            && self.doubles != 0.0
+            && self.doubles.abs() < (1_u128 << 127) as f64
+            && self.doubles.fract() == 0.0
+            && let Some(combined) = self.integers.checked_add(self.doubles as i128)
+        {
+            return combined as f64;
+        }
         self.integers as f64 + self.doubles
     }
 }

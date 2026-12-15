@@ -41,6 +41,12 @@ pub fn embedding_in_range(vector: &[f64]) -> bool {
         return true;
     }
     let norm = vector.iter().map(|value| value * value).sum::<f64>().sqrt();
+    searchable_magnitudes(largest, norm)
+}
+
+/// Check a nonzero embedding from the same magnitudes used by the sidecar.
+/// Reranking can collect both while reading the JSON row for the dot product.
+pub fn searchable_magnitudes(largest: f64, norm: f64) -> bool {
     normal_f32(largest / 127.0) && normal_f32(norm)
 }
 

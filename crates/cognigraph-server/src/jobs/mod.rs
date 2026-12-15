@@ -118,6 +118,7 @@ mod catalog_repair;
 mod cancellation_retry;
 
 mod recovery;
+pub(crate) use recovery::JobRecovery;
 
 mod recovery_validation;
 
@@ -162,6 +163,7 @@ mod record_fields;
 use record_fields::*;
 
 mod tenant_identity;
+pub(crate) use tenant_identity::effective_incarnation;
 use tenant_identity::*;
 
 mod prepare;

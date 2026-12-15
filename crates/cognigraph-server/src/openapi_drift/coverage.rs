@@ -9,6 +9,33 @@ use super::{
     spec_method_map, unlisted_merges,
 };
 
+#[test]
+fn import_and_job_responses_distinguish_incoming_and_stored_records() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let paths = &spec["paths"];
+    let import = &paths["/api/admin/import"]["post"]["responses"];
+    let bad_input = import["400"]["description"].as_str().unwrap();
+    assert!(bad_input.contains("_key") && bad_input.contains("_id"));
+    let enterprise = cfg!(feature = "enterprise");
+    assert_eq!(bad_input.contains("job"), enterprise);
+    for (path, method) in [
+        ("/api/jobs/{id}", "get"),
+        ("/api/admin/jobs/recover", "post"),
+        ("/api/admin/import", "post"),
+    ] {
+        let responses = &paths[path][method]["responses"];
+        if enterprise {
+            let reason = responses["503"]["description"].as_str().unwrap_or_default();
+            assert!(
+                reason.contains("stored") && reason.contains("key"),
+                "{path}: {reason}"
+            );
+        } else {
+            assert!(responses.get("503").is_none(), "{path}");
+        }
+    }
+}
+
 fn rust_files(directory: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).expect("routes directory is readable") {
         let path = entry.expect("routes entry").path();

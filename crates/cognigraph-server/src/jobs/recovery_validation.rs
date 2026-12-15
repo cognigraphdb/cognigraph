@@ -1,5 +1,6 @@
 //! Recovery validation.
 
+use super::evaluation_source::JobOrigin;
 use super::*;
 
 impl JobManager {
@@ -24,7 +25,7 @@ impl JobManager {
                 collection: collection.into(),
                 key: header.id.clone(),
             })?;
-        self.validate_recoverable_job(tenant, incarnation, &job)
+        self.validate_recoverable_job(tenant, incarnation, &job, JobOrigin::Stored)
     }
 
     pub(super) fn validate_recoverable_job(
@@ -32,6 +33,7 @@ impl JobManager {
         tenant: &str,
         incarnation: &str,
         job: &JobRecord,
+        origin: JobOrigin,
     ) -> Result<(), CogniGraphError> {
         match (&job.body.payload, job.schema_version) {
             (
@@ -59,7 +61,12 @@ impl JobManager {
                 context.validate(&eval.space_id, &eval_digest, expected, forbidden)?;
                 context.validate_runtime_backend(self.raw_backend.backend_name())?;
                 if job.status == JobStatus::Succeeded {
-                    self.promotion_evaluation_source_from_job(tenant, incarnation, job.clone())?;
+                    self.promotion_evaluation_source_from_job(
+                        tenant,
+                        incarnation,
+                        job.clone(),
+                        origin,
+                    )?;
                 } else if job
                     .result
                     .as_ref()
@@ -137,7 +144,7 @@ impl JobManager {
                 "hot snapshot job `{key}` is marked archived"
             )));
         }
-        self.validate_recoverable_job(tenant, incarnation, job)
+        self.validate_recoverable_job(tenant, incarnation, job, JobOrigin::Incoming)
     }
 }
 

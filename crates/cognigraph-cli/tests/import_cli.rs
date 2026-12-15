@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 type Received = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
-/// Answer every request with 200 and record its request line and body.
-fn server() -> (String, Received) {
+/// Record the submitted body before optionally withholding or changing its reply.
+fn server(fail_at: usize, reply: &'static str) -> (String, Received) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let received: Received = Arc::default();
@@ -44,13 +44,29 @@ fn server() -> (String, Received) {
             }
             let line = head.lines().next().unwrap_or_default().to_string();
             assert!(head.contains("content-type: application/json"), "{head}");
-            log.lock()
-                .unwrap()
-                .push((line, request[header_end..header_end + length].to_vec()));
-            let body = r#"{"status":"imported"}"#;
+            let bytes = request[header_end..header_end + length].to_vec();
+            let part: Value = serde_json::from_slice(&bytes).unwrap();
+            let attempt = {
+                let mut log = log.lock().unwrap();
+                log.push((line, bytes));
+                log.len()
+            };
+            let (status, body) = if attempt == fail_at {
+                match reply {
+                    "disconnect" => continue,
+                    "server error" => (
+                        "500 Internal Server Error",
+                        "failed after commit".to_string(),
+                    ),
+                    "" => ("204 No Content", String::new()),
+                    text => ("200 OK", text.to_string()),
+                }
+            } else {
+                ("200 OK",json!({"status":"imported","collections":part["collections"].as_object().unwrap().len()}).to_string())
+            };
             let _ = stream.write_all(
                 format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 )
                 .as_bytes(),
@@ -115,7 +131,7 @@ fn a_file_and_standard_input_are_sent_in_parts_within_the_size() {
     std::fs::write(&file, &text).unwrap();
 
     for from_stdin in [false, true] {
-        let (url, received) = server();
+        let (url, received) = server(0, "");
         let output = if from_stdin {
             import(&url, &["--part-bytes", "1024"], Some(&text))
         } else {
@@ -145,8 +161,50 @@ fn a_file_and_standard_input_are_sent_in_parts_within_the_size() {
 }
 
 #[test]
+fn import_stops_at_the_first_unacknowledged_request() {
+    let bytes = serde_json::to_vec(&snapshot()).unwrap();
+    for reply in [
+        "disconnect",
+        "server error",
+        "",
+        "{",
+        r#"{"status":"failed","collections":1}"#,
+        r#"{"status":"imported"}"#,
+        r#"{"status":"imported","collections":2}"#,
+    ] {
+        for attempt in [1, 2] {
+            let (url, received) = server(attempt, reply);
+            let output = import(&url, &["--part-bytes", "1024"], Some(&bytes));
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{reply} at {attempt}: {message}"
+            );
+            assert!(output.stdout.is_empty());
+            let requests = received.lock().unwrap();
+            assert_eq!(requests.len(), attempt, "{reply} at {attempt}");
+            assert!(merged(&requests)["collections"]["notes"]["documents"]["n00"].is_object());
+            assert!(message.contains(&format!("request {attempt}")), "{message}");
+            assert!(
+                message.contains(&format!("acknowledged: {}", attempt - 1)),
+                "{message}"
+            );
+            assert!(
+                message.contains("outcome is unknown") && message.contains("before retrying"),
+                "{message}"
+            );
+            assert!(
+                !message.contains("nothing was imported") && !message.contains("again is safe"),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_file_that_is_not_a_snapshot_sends_nothing() {
-    let (url, received) = server();
+    let (url, received) = server(0, "");
     let output = import(&url, &[], Some(br#"{"collections": {"notes": "#));
     assert_ne!(output.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&output.stderr).contains("not a complete snapshot"));

@@ -282,11 +282,17 @@ fn validate_quotas(state: &AppState, quotas: Option<&Value>) -> Result<(), AppEr
     Ok(())
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    // Stop only the request under test between its two lifecycle lock acquisitions.
+    pub(crate) static AFTER_DRAIN: std::sync::Arc<tokio::sync::Barrier>;
+}
+
 pub(crate) async fn remove(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    {
+    let original = {
         let _guard = state.tenant_lifecycle_lock.lock().await;
         require_isolated_tenant_storage(&state, &name)?;
         if name == DEFAULT_TENANT {
@@ -294,18 +300,24 @@ pub(crate) async fn remove(
                 "the default tenant cannot be deleted — suspend it instead".into(),
             )));
         }
-        crate::tenancy::begin_tenant_deletion(&state, provider(&state)?, &name).await?;
-    }
+        crate::tenancy::begin_tenant_deletion(&state, provider(&state)?, &name).await?
+    };
     // Marked and fenced; the store may be quarantined only once the worker
     // has left it. The wait is outside the admission lock and bounded.
     if !state.jobs.drain_tenant(&name).await {
         return Err(AppError(CogniGraphError::DocumentConflict(format!(
-            "tenant `{name}` is marked for deletion and suspended, but its running job step did not end within the drain timeout; retry the deletion to finish it"
+            "a job step of tenant `{name}` did not end within the drain timeout. Check that the original tenant is still marked for deletion before retrying"
         ))));
+    }
+    #[cfg(test)]
+    if let Ok(barrier) = AFTER_DRAIN.try_with(Clone::clone) {
+        barrier.wait().await;
+        barrier.wait().await;
     }
     let _guard = state.tenant_lifecycle_lock.lock().await;
     let (deleted, quarantined) =
-        crate::tenancy::delete_tenant_durably(&state, provider(&state)?, &name).await?;
+        crate::tenancy::delete_tenant_durably(&state, provider(&state)?, &name, original.as_ref())
+            .await?;
     Ok(Json(
         json!({ "deleted": deleted, "quarantined": quarantined }),
     ))

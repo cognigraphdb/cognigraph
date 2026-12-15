@@ -39,6 +39,14 @@ fn main() {
             .as_object_mut()
             .expect("OpenAPI paths")
             .retain(|path, _| !edition_paths::enterprise_path(path));
+        // Only Enterprise preflights governed records and stored job bodies.
+        let import = spec["paths"]["/api/admin/import"]["post"]["responses"]
+            .as_object_mut()
+            .unwrap();
+        import.remove("503");
+        import.get_mut("400").unwrap()["description"] =
+            "Invalid snapshot shape or conflicting `_key` or `_id`. This request wrote nothing."
+                .into();
         let graph = &mut spec["paths"]["/api/search/graph-augmented"]["post"];
         graph["description"] = "Semantic seeds and multi-hop traversal with base edge ranking. Strong cache hits reuse graph facts; weak hits rerun live retrieval and traversal. Cache reuse requires identical result parameters.".into();
         graph["requestBody"]["content"]["application/json"]["schema"]["properties"]

@@ -256,7 +256,7 @@ pub fn check_document_identity(collections: &Map<String, Value>) -> Result<()> {
             continue;
         };
         for (key, doc) in docs {
-            identified_document(name, key, doc)?;
+            check_document(name, key, doc)?;
         }
     }
     Ok(())
@@ -299,13 +299,13 @@ pub fn check_collection_entry(name: &str, entry: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The document with its `_key` and `_id`: as given when it states both,
-/// otherwise a copy with the missing ones added.
-pub fn identified_document<'a>(
+/// Check a single snapshot document without cloning it or filling in omitted
+/// identities. Streaming readers can apply the same rule as the store.
+pub fn check_document<'a>(
     collection: &str,
     key: &str,
     doc: &'a Value,
-) -> Result<Cow<'a, Value>> {
+) -> Result<&'a Map<String, Value>> {
     let refuse = |what: String| {
         CogniGraphError::ValidationError(format!(
             "snapshot document `{key}` in `{collection}`: {what}"
@@ -314,23 +314,36 @@ pub fn identified_document<'a>(
     let Some(object) = doc.as_object() else {
         return Err(refuse("must be a JSON object".into()));
     };
-    let id = format!("{collection}/{key}");
     match object.get("_key") {
         None => {}
         Some(Value::String(given)) if given == key => {}
         Some(given) => return Err(refuse(format!("`_key` is {given}, not \"{key}\""))),
     }
-    match object.get("_id") {
-        None => {}
-        Some(Value::String(given)) if *given == id => {}
-        Some(given) => return Err(refuse(format!("`_id` is {given}, not \"{id}\""))),
+    if let Some(given) = object.get("_id") {
+        let id = format!("{collection}/{key}");
+        if given != &id {
+            return Err(refuse(format!("`_id` is {given}, not \"{id}\"")));
+        }
     }
+    Ok(object)
+}
+
+/// The document with its `_key` and `_id`: as given when it states both,
+/// otherwise a copy with the missing ones added.
+pub fn identified_document<'a>(
+    collection: &str,
+    key: &str,
+    doc: &'a Value,
+) -> Result<Cow<'a, Value>> {
+    let object = check_document(collection, key, doc)?;
     if object.contains_key("_key") && object.contains_key("_id") {
         return Ok(Cow::Borrowed(doc));
     }
     let mut owned = object.clone();
     owned.entry("_key").or_insert_with(|| json!(key));
-    owned.entry("_id").or_insert_with(|| json!(id));
+    owned
+        .entry("_id")
+        .or_insert_with(|| json!(format!("{collection}/{key}")));
     Ok(Cow::Owned(Value::Object(owned)))
 }
 

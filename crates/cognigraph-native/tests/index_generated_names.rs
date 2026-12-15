@@ -158,9 +158,9 @@ async fn a_declaration_whose_generated_name_would_not_import_is_refused_whole() 
 }
 
 #[tokio::test]
-async fn an_explicit_name_with_a_slash_or_nul_is_refused() {
+async fn an_invalid_explicit_name_is_refused_before_collection_creation() {
     for mode in MODES {
-        for name in ["a/b", "a\u{0}b", ""] {
+        for name in ["a/b", "a\u{0}b", "", ".", ".."] {
             let dir = TempDir::new();
             let backend = open(&dir.store(), mode);
             let message = validation_message(
@@ -227,9 +227,8 @@ async fn a_named_index_on_such_a_field_round_trips_in_every_mode() {
     }
 }
 
-/// A persistent store in `mode` holding a definition named `a/b_idx`, as a
-/// release before v2.9.97 stored an unnamed declaration on field `a/b`.
-async fn affected_store(dir: &TempDir, mode: &str) -> NativeBackend {
+/// A persistent store holding a legacy name no longer accepted at creation.
+async fn affected_store(dir: &TempDir, mode: &str, name: &str) -> NativeBackend {
     let path = dir.store();
     {
         let backend = open(&path, mode);
@@ -243,10 +242,10 @@ async fn affected_store(dir: &TempDir, mode: &str) -> NativeBackend {
         let txn = db.begin_write().unwrap();
         {
             let mut table = txn.open_table(INDEXES).unwrap();
-            let stored = def("a/b", false, Some("a/b_idx"));
+            let stored = def("a/b", false, Some(name));
             table
                 .insert(
-                    "c\u{0}a/b_idx",
+                    format!("c\0{name}").as_str(),
                     serde_json::to_string(&stored).unwrap().as_str(),
                 )
                 .unwrap();
@@ -261,7 +260,7 @@ async fn an_affected_store_or_export_has_a_recovery_path() {
     for mode in ["resident-embedded", "resident-sidecar", "paged-sidecar"] {
         // The export says which index to rename, and imports once renamed.
         let dir = TempDir::new();
-        let backend = affected_store(&dir, mode).await;
+        let backend = affected_store(&dir, mode, "a/b_idx").await;
         assert_eq!(index_names(&backend, "c").await, ["a/b_idx"], "{mode}");
         let mut snapshot = backend.export_json().await.unwrap();
         let fresh = NativeBackend::new();
@@ -292,5 +291,30 @@ async fn an_affected_store_or_export_has_a_recovery_path() {
             .import_json(&snapshot)
             .await
             .unwrap_or_else(|e| panic!("{mode}: redeclared: {e}"));
+    }
+}
+
+#[tokio::test]
+async fn dot_index_names_can_be_removed_from_legacy_stores_and_renamed_in_exports() {
+    for mode in ["resident-embedded", "resident-sidecar", "paged-sidecar"] {
+        for name in [".", ".."] {
+            let dir = TempDir::new();
+            let backend = affected_store(&dir, mode, name).await;
+            assert_eq!(index_names(&backend, "c").await, [name]);
+            let mut snapshot = backend.export_json().await.unwrap();
+            let fresh = NativeBackend::new();
+            let message = validation_message(fresh.import_json(&snapshot).await);
+            assert!(
+                message.contains(&format!("`{name}`")) && message.contains("rename"),
+                "{message}"
+            );
+            assert!(collection_names(&fresh).await.is_empty());
+            snapshot["collections"]["c"]["indexes"][0]["name"] = Value::from("email.v1");
+            fresh.import_json(&snapshot).await.unwrap();
+            assert_eq!(index_names(&fresh, "c").await, ["email.v1"]);
+            assert!(backend.drop_index("c", name).await.unwrap());
+            drop(backend);
+            assert!(index_names(&open(&dir.store(), mode), "c").await.is_empty());
+        }
     }
 }

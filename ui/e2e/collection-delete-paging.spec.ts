@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, login, test } from "./fixtures.ts";
+import { holdNext, inspector, row } from "./held-requests.ts";
 
 // After a confirmed deletion the page is read again from the server, so the
 // row that moves up from the next page is shown and every remaining key can
@@ -43,6 +44,69 @@ async function serverKeys(
 }
 
 const keysOnPage = (page: Page) => page.locator(".key-button").allTextContents();
+
+for (const removed of ["row-000", "row-025"]) {
+  test(`a late delete of ${removed} corrects the last page without moving a draft to another key`, async ({
+    page,
+    request,
+    collection,
+    admin,
+    diagnostics,
+  }) => {
+    await seed(request, admin, collection, 26);
+    const path = `/api/documents/${collection}/`;
+    const edited = "row-025";
+    const draft = "Still editing the last row";
+    diagnostics.allow("GET", path + removed, 404);
+    await page.goto("/collections");
+    await login(page);
+    const open = page.getByRole("link", { name: `Open collection ${collection}`, exact: true });
+    await open.click();
+    if (removed === edited) await goToPage(page, 2);
+    await row(page, removed).click();
+    const deletion = await holdNext(page, "DELETE", path + removed);
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete document" }).click();
+    await deletion.arrived;
+
+    await page.goBack();
+    await open.click();
+    await goToPage(page, 2);
+    await row(page, edited).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "Document JSON" });
+    const text = JSON.stringify({ ...JSON.parse(await editor.inputValue()), title: draft });
+    await editor.fill(text);
+    const offsets: string[] = [];
+    page.on("request", (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === "/api/documents" && url.searchParams.get("collection") === collection) {
+        offsets.push(url.searchParams.get("offset") ?? "");
+      }
+    });
+    await deletion.answer();
+    await expect(page.locator(".pagination-summary")).toHaveText("1–25 of 25 documents");
+    expect(offsets).toEqual(["25", "0"]);
+    expect((await request.get(path + removed, { headers: admin })).status()).toBe(404);
+    if (removed === edited) {
+      await expect(editor).toHaveCount(0);
+      await expect(inspector(page)).toContainText("row-000");
+      await expect(inspector(page)).not.toContainText(draft);
+      await page.reload();
+      await expect(row(page, "row-000")).toBeVisible();
+      await expect(row(page, edited)).toHaveCount(0);
+      return;
+    }
+    await expect(editor).toHaveValue(text);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(inspector(page)).toContainText(draft);
+    const saved = await request.get(path + edited, { headers: admin });
+    expect(await saved.json()).toMatchObject({ _key: edited, title: draft });
+    await page.reload();
+    await row(page, edited).click();
+    await expect(inspector(page)).toContainText(draft);
+  });
+}
 
 async function goToPage(page: Page, target: number) {
   for (let current = 1; current < target; current++) {

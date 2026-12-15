@@ -110,6 +110,14 @@ fn release_and_marks_never_underflow_or_wrap() {
 }
 
 #[test]
+fn an_update_reserves_the_larger_of_the_stored_and_proposed_identity() {
+    let stored = json!({"_id": "m/long-key", "_key": "long-key"});
+    let short = json!({"_id": "m/a", "_key": "a"});
+    assert_eq!(merged_weight(&stored, &short), weight(&stored));
+    assert_eq!(merged_weight(&short, &stored), weight(&stored));
+}
+
+#[test]
 fn a_merged_weight_is_the_weight_of_the_merged_document() {
     let wide = |from: usize, to: usize| {
         serde_json::Value::Object((from..to).map(|n| (format!("f{n}"), json!("v"))).collect())

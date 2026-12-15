@@ -286,6 +286,11 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
     // when none is given, is checked as a given one is: an import, a drop
     // over HTTP and the store's keys need it.
     let name = index_name(def);
+    if matches!(name.as_str(), "." | "..") {
+        return Err(CogniGraphError::ValidationError(
+            "index names cannot be `.` or `..`".into(),
+        ));
+    }
     if !portable_name(&name) {
         return Err(CogniGraphError::ValidationError(match def.name {
             Some(_) => "index names must be non-empty and must not contain `/` or NUL".into(),
@@ -298,8 +303,8 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
     Ok(())
 }
 
-/// Whether an index name can be declared, imported and dropped over HTTP:
-/// non-empty, without `/` or NUL.
+/// The on-disk naming rules also accept legacy dot names. Loading those
+/// definitions must still allow an operator to list and drop them.
 pub(super) fn portable_name(name: &str) -> bool {
     !name.is_empty() && !name.contains('\u{0}') && !name.contains('/')
 }

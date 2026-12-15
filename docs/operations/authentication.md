@@ -248,7 +248,14 @@ version that wrote it or by restoring the control store.
     default tenant cannot be deleted (suspend it instead).
     The steps run in a fixed order: the record is suspended and marked with
     `deleting_since`, the files move (the database last), and only then do
-    the record, users and tokens go. If a step fails (the data directory is
+    the record, users and tokens go. While waiting for running work to
+    finish, DELETE keeps the original tenant identity and deletion marker.
+    If another request finishes first, the delayed request reports
+    `deleted: false` and moves no files. If the name now belongs to another
+    tenant or the marker has changed, it returns 409 and leaves the current
+    tenant untouched. Check the tenant identity and `deleting_since` before
+    retrying. A new DELETE targets the current owner of the name.
+    If a step fails (the data directory is
     not writable, an I/O error) DELETE answers 500 and the tenant stays
     suspended and marked: it cannot be reactivated or recreated, and
     repeating DELETE finishes it. A deletion interrupted by a stop is

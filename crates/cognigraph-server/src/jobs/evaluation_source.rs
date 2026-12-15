@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum JobOrigin {
+    Stored,
+    Incoming,
+}
+
 /// Why no promotion evaluation source could be produced.
 #[derive(Debug)]
 pub(crate) enum EvaluationSourceError {
@@ -124,7 +130,7 @@ impl JobManager {
                     key: id.into(),
                 })
             })?;
-        self.promotion_evaluation_source_from_job(tenant, incarnation, job)
+        self.promotion_evaluation_source_from_job(tenant, incarnation, job, JobOrigin::Stored)
             .map_err(Refused)
     }
 
@@ -143,7 +149,7 @@ impl JobManager {
         if archived {
             validate_archive_record(&job)?;
         }
-        self.promotion_evaluation_source_from_job(tenant, incarnation, job)
+        self.promotion_evaluation_source_from_job(tenant, incarnation, job, JobOrigin::Stored)
     }
 
     pub(super) fn promotion_evaluation_source_from_job(
@@ -151,6 +157,7 @@ impl JobManager {
         tenant: &str,
         incarnation: &str,
         job: JobRecord,
+        origin: JobOrigin,
     ) -> Result<crate::promotions::PromotionEvaluationSource, CogniGraphError> {
         let id = job.id.clone();
         if job.tenant != tenant || job.tenant_incarnation != incarnation {
@@ -278,6 +285,11 @@ impl JobManager {
             .strip_prefix("sha256:")
             .unwrap_or(&job.input_digest);
         if stored_input_digest != recomputed_input_digest {
+            if matches!(origin, JobOrigin::Incoming) {
+                return Err(CogniGraphError::DocumentConflict(format!(
+                    "snapshot evaluation job `{id}` input digest mismatch"
+                )));
+            }
             let error = CogniGraphError::BackendError(format!(
                 "authoritative evaluation job `{id}` input digest mismatch"
             ));

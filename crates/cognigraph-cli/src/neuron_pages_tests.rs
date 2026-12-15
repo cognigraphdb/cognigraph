@@ -21,6 +21,33 @@ fn server(total: usize, paths: &mut Vec<String>) -> impl FnMut(&str) -> Result<V
 }
 
 #[test]
+fn every_limit_selects_the_oldest_across_pages_and_breaks_ties_by_key() {
+    let rows: Vec<_> = (0..PAGE + 3)
+        .map(|i| json!({"_key":format!("n{i:04}"), "proposed_at":(PAGE+2-i)/2}))
+        .collect();
+    let pending = |limit| {
+        let mut pages = rows.chunks(PAGE).peekable();
+        pending_neurons("/neurons?status=proposed", limit, |path| {
+            let page = pages.next().unwrap();
+            assert!(path.ends_with(if page.len() == PAGE {
+                "offset=0"
+            } else {
+                "offset=1000"
+            }));
+            Ok(json!({"neurons":page,"has_more":pages.peek().is_some()}))
+        })
+        .unwrap()
+    };
+    let full = pending(None);
+    assert_eq!(full.len(), rows.len());
+    assert_eq!(full[0]["_key"], "n1001");
+    assert_eq!(full[1]["_key"], "n1002");
+    for limit in [0, 1, 2, 3, 999, 1000, 1001, 1003, 2000] {
+        assert_eq!(pending(Some(limit as u64)), full[..limit.min(full.len())]);
+    }
+}
+
+#[test]
 fn every_page_is_read_until_the_server_has_no_more() {
     let mut paths = Vec::new();
     let neurons =

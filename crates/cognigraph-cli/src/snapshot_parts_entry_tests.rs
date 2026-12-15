@@ -19,6 +19,9 @@ fn a_malformed_entry_after_valid_ones_sends_nothing() {
         r#"{"indexes": {"fields": ["v"]}, "documents": {"a": {}}}"#,
         r#"{"indexes": null, "documents": {}}"#,
         r#"{"type": "document", "documents": null}"#,
+        r#"{"documents": {"a": {"_key": "other"}}}"#,
+        r#"{"documents": {"a": {"_id": "wrong/a"}}}"#,
+        r#"{"documents": {"a": false}}"#,
     ] {
         let text = format!(
             r#"{{"collections": {{"good": {{"type": "document", "documents": {{{good}}}}}, "zbad": {bad}}}}}"#
@@ -26,7 +29,7 @@ fn a_malformed_entry_after_valid_ones_sends_nothing() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(text.as_bytes()).unwrap();
         let mut sent = 0;
-        let result = send_in_parts(file.path(), 1_024, 1 << 20, |_| {
+        let result = send_in_parts(file.path(), 1_024, 1 << 20, |_, _| {
             sent += 1;
             Ok(())
         });
@@ -42,7 +45,7 @@ fn entries_that_leave_settings_out_are_sent() {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(text.as_bytes()).unwrap();
     let mut sent = 0;
-    send_in_parts(file.path(), 1_024, 1 << 20, |_| {
+    send_in_parts(file.path(), 1_024, 1 << 20, |_, _| {
         sent += 1;
         Ok(())
     })

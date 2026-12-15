@@ -4,10 +4,127 @@
 
 use super::usage_tests::{samples, source_flags};
 use super::{Command, parse};
+use crate::store_repair::StoreCommand;
 
 fn parse_args(args: &[&str]) -> Result<Command, String> {
     parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
         .map(|invocation| invocation.command)
+}
+
+#[test]
+fn offline_row_keys_are_data_even_when_spelled_like_options() {
+    for key in [
+        "--reason",
+        "--name",
+        "--url",
+        "--timeout",
+        "--out",
+        "--output",
+        "--",
+        "-h",
+    ] {
+        let export =
+            parse_args(&["store", "export-row", "db", "docs", key, "--out", "out"]).unwrap();
+        let remove =
+            parse_args(&["store", "remove-row", "db", "docs", key, "--output", "new"]).unwrap();
+        assert!(
+            matches!(export, Command::Store(StoreCommand::ExportRow {key: k, out, ..}) if k == key && out == "out")
+        );
+        assert!(
+            matches!(remove, Command::Store(StoreCommand::RemoveRow {key: k, output, ..}) if k == key && output == "new")
+        );
+    }
+    assert!(
+        parse_args(&[
+            "store",
+            "export-row",
+            "db",
+            "docs",
+            "--reason",
+            "--out",
+            "--dry-run"
+        ])
+        .is_err()
+    );
+    assert!(
+        parse_args(&[
+            "--timeout",
+            "1",
+            "store",
+            "remove-row",
+            "db",
+            "docs",
+            "--reason",
+            "--output",
+            "--name"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn a_missing_field_or_channel_cannot_turn_a_switch_into_data() {
+    for args in [
+        &["index", "ensure", "users", "--non-unique"][..],
+        &["index", "ensure", "users", "--sparse"],
+        &["index", "ensure", "users", "--name", "i"],
+        &["index", "ensure", "--non-unique", "email"],
+        &["promotion", "reconcile", "notes", "--dry-run"],
+        &["promotion", "reconcile", "--dry-run", "default"],
+        &["promotion", "reconcile", "notes", "--"],
+        &[
+            "--timeout",
+            "2",
+            "promotion",
+            "reconcile",
+            "notes",
+            "--dry-run",
+        ],
+    ] {
+        assert!(parse_args(args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_literal_positional_does_not_consume_the_switch_after_it() {
+    for literal in ["--non-unique", "--dry-run", "--name", "--url", "--"] {
+        let command =
+            parse_args(&["index", "ensure", "users", "--", literal, "--non-unique"]).unwrap();
+        assert!(
+            matches!(command, Command::IndexEnsure {fields, unique: false, ..} if fields == [literal])
+        );
+        let command = parse_args(&[
+            "promotion",
+            "reconcile",
+            "notes",
+            "--",
+            literal,
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(
+            matches!(command, Command::PromotionReconcile {channel, dry_run: true, ..} if channel == literal)
+        );
+    }
+    assert!(
+        parse_args(&[
+            "index", "ensure", "users", "--", "--name", "--name", "--sparse"
+        ])
+        .is_err()
+    );
+    assert!(
+        parse_args(&[
+            "index",
+            "ensure",
+            "users",
+            "a",
+            "--name",
+            "--url",
+            "http://localhost"
+        ])
+        .is_err()
+    );
+    assert!(parse_args(&["doc", "get", "users", "--dry-run"]).is_ok());
 }
 
 fn archive(args: &[&str]) -> (bool, Option<String>) {

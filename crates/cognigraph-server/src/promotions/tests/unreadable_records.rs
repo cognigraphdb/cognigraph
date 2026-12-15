@@ -48,6 +48,47 @@ fn assert_unreadable(error: CogniGraphError, collection: &str, key: &str) {
     );
 }
 
+#[test]
+fn a_stored_revision_without_a_candidate_is_named_before_accounting() {
+    lifecycle(|| async {
+        let collection = crate::semantic_repairs::SEMANTIC_REPAIR_REVISIONS_COLLECTION;
+        for candidate in [None, Some(json!({}))] {
+            let state = AppState::new(NativeBackend::new());
+            let manager = &state.promotions;
+            manager
+                .ensure_semantic_repair_repository(TENANT)
+                .await
+                .unwrap();
+            let key = scoped_key(TENANT, INCARNATION, "srr", PLANTED);
+            let mut item = json!({"_key":key,"schema_version":1});
+            if let Some(candidate) = candidate {
+                item["candidate"] = candidate;
+            }
+            manager
+                .backend
+                .create_document(collection, item)
+                .await
+                .unwrap();
+            let error = manager
+                .recover_tenant(TENANT, INCARNATION)
+                .await
+                .unwrap_err();
+            assert_unreadable(error, collection, &key);
+            let error = manager
+                .list_semantic_repair_revisions(TENANT, INCARNATION, 1, None)
+                .await
+                .unwrap_err();
+            assert_unreadable(error, collection, &key);
+            let error = manager
+                .import_snapshot(TENANT, INCARNATION, json!({"collections":{}}))
+                .await
+                .unwrap_err();
+            assert_unreadable(error, collection, &key);
+            state.jobs.shutdown().await;
+        }
+    });
+}
+
 fn latched(state: &AppState) -> bool {
     state.promotions.ensure_mutations_healthy(TENANT).is_err()
 }

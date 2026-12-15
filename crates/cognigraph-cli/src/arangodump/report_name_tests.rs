@@ -40,10 +40,12 @@ fn name(fill: char, bytes: usize) -> String {
 
 /// Whether `dir` treats `first` and `second` as one name.
 fn folds(dir: &Path, first: &str, second: &str) -> bool {
+    assert!(entries(dir).is_empty());
     let probe = dir.join(first);
-    std::fs::write(&probe, b"").unwrap();
-    let folded = dir.join(second).exists();
+    std::fs::File::create_new(&probe).unwrap();
+    let folded = dir.join(second).try_exists().unwrap();
     std::fs::remove_file(probe).unwrap();
+    assert!(entries(dir).is_empty());
     folded
 }
 
@@ -98,8 +100,9 @@ fn long_names_that_differ_only_by_case_name_the_store_where_case_folds() {
     let stem = "x".repeat(190);
     let output = format!("{stem}.redb");
     let report = format!("{}.REDB", stem.to_uppercase());
+    let folded = folds(temp.path(), &output, &report);
     let outcome = run(&temp.path().join(&output), &temp.path().join(&report), true);
-    if folds(temp.path(), &output, &report) {
+    if folded {
         assert_eq!(outcome.code, EXIT_USAGE);
         assert!(
             outcome
@@ -120,8 +123,9 @@ fn names_in_another_unicode_form_name_the_store_where_the_form_folds() {
     // The same text composed (NFC) and decomposed (NFD).
     let output = "caf\u{e9}.redb";
     let report = "cafe\u{301}.redb";
+    let folded = folds(temp.path(), output, report);
     let outcome = run(&temp.path().join(output), &temp.path().join(report), true);
-    if folds(temp.path(), output, report) {
+    if folded {
         assert_eq!(outcome.code, EXIT_USAGE, "{:?}", outcome.message);
         assert!(entries(temp.path()).is_empty());
     } else {

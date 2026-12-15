@@ -345,3 +345,53 @@ async fn dropping_the_reported_name_leaves_the_earlier_constraint() {
         "the first constraint still holds: {err:?}"
     );
 }
+
+#[tokio::test]
+async fn dot_index_names_are_refused_before_declaration() {
+    let state = AppState::new(NativeBackend::new());
+    state
+        .backend
+        .ensure_collection("users", CollectionType::Document)
+        .await
+        .unwrap();
+    for name in [".", ".."] {
+        let mut req = request(&["email"]);
+        req.name = Some(name.into());
+        let err = ensure_index(State(state.clone()), Path("users".into()), Json(req))
+            .await
+            .unwrap_err();
+        assert!(matches!(err.0, CogniGraphError::ValidationError(_)));
+    }
+    assert!(
+        state
+            .backend
+            .list_indexes("users")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn dot_index_names_are_the_only_query_drop_targets() {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let state = AppState::new(NativeBackend::new());
+    ensure(&state, json!({"fields":["email"],"name":"email.v1"})).await;
+    let app = super::router().with_state(state.clone());
+    for (query, expected) in [
+        ("?name=.", 200),
+        ("?name=..", 200),
+        ("", 400),
+        ("?name=email.v1", 400),
+        ("?name=.&name=..", 400),
+        ("?name=.&other=x", 400),
+    ] {
+        let request = Request::delete(format!("/users/indexes{query}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), expected, "{query}");
+    }
+    assert_eq!(listed_names(&state).await, ["email.v1"]);
+}

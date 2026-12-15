@@ -101,6 +101,11 @@ impl JobManager {
             .lock()
             .recover()
             .retain(|(active_tenant, _, _)| active_tenant != tenant);
+        self.stranded
+            .lock()
+            .recover()
+            .retain(|(owner, _), _| owner != tenant);
+        self.forget_bodies(tenant);
         self.collection_errors.lock().recover().remove(tenant);
         self.data_errors.lock().recover().remove(tenant);
         self.unrecovered_tenants.lock().recover().remove(tenant);

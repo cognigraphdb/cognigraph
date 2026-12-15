@@ -122,3 +122,73 @@ async fn a_document_past_the_memory_budget_is_not_written() {
         }
     }
 }
+
+#[tokio::test]
+async fn effective_identity_cannot_shrink_a_reservation() {
+    let key = "k".repeat(2050);
+    let pad = vec!["1"; 64].join(",");
+    for mode in ["memory", "resident", "paged"] {
+        let dir = TempDir::new();
+        let db = open(&dir, mode).await;
+        db.create_document("m", json!({"_key":key,"n":0}))
+            .await
+            .unwrap();
+        let prior = db.get_document("m", &key).await.unwrap();
+        for start in [
+            format!(r#"UPDATE "{key}" WITH"#),
+            format!(r#"UPSERT {{_key:"{key}"}} INSERT {{n:1}} UPDATE"#),
+        ] {
+            for identity in ["", r#",_key:"x",_id:"m/x""#] {
+                for projection in ["NEW.n", "NEW"] {
+                    let query =
+                        format!("{start} {{n:3,pad:[{pad}]{identity}}} IN m RETURN {projection}");
+                    assert_eq!(
+                        run(&db, &query, Some(6000)).await,
+                        Err(ExecutionError::MemoryBudgetExceeded(6000)),
+                        "{mode} {identity} {projection}"
+                    );
+                    assert_eq!(db.get_document("m", &key).await.unwrap(), prior);
+                }
+            }
+        }
+        let fits = format!(
+            r#"UPDATE "{key}" WITH {{n:3,pad:[{pad}],_key:"x",_id:"m/x"}} IN m RETURN NEW.n"#
+        );
+        assert_eq!(run(&db, &fits, Some(16000)).await.unwrap(), [json!(3)]);
+    }
+}
+
+#[tokio::test]
+async fn direct_new_projection_charges_stamps_after_the_write() {
+    for statement in [
+        r#"INSERT {_key:"a"} INTO m"#,
+        r#"REPLACE "a" WITH {_key:"a"} IN m"#,
+        r#"UPSERT {_key:"a"} INSERT {_key:"a"} UPDATE {} IN m"#,
+    ] {
+        for projection in ["NEW._key", "NEW"] {
+            let db = NativeBackend::new();
+            db.ensure_collection("m", CollectionType::Document)
+                .await
+                .unwrap();
+            if statement.starts_with("REPLACE") {
+                db.create_document("m", json!({"_key":"a","before":true}))
+                    .await
+                    .unwrap();
+            }
+            let result = run(&db, &format!("{statement} RETURN {projection}"), Some(750)).await;
+            if projection == "NEW" {
+                assert_eq!(
+                    result,
+                    Err(ExecutionError::MemoryBudgetExceeded(750)),
+                    "{statement}"
+                );
+            } else {
+                assert_eq!(result.unwrap(), [json!("a")]);
+            }
+            let row = db.get_document("m", "a").await.unwrap().unwrap();
+            assert!(row.get("before").is_none());
+            assert_eq!(row["_id"], "m/a");
+            assert!(row["updated_at"].is_string());
+        }
+    }
+}

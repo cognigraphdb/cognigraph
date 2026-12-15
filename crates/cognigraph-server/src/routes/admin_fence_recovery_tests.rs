@@ -117,6 +117,48 @@ async fn recover_promotions(state: &AppState, admin: &User) -> Result<serde_json
 }
 
 #[tokio::test]
+async fn busy_promotion_retry_keeps_both_routes_transient() {
+    let store = Arc::new(NativeBackend::new());
+    let decision = scoped_key("default", "default", "d", "corrupt");
+    store
+        .ensure_collection(DECISIONS_COLLECTION, CollectionType::Document)
+        .await
+        .unwrap();
+    store
+        .create_document(
+            DECISIONS_COLLECTION,
+            json!({"_key":decision,"garbage":true}),
+        )
+        .await
+        .unwrap();
+    let mut state = AppState::new_shared(store.clone());
+    crate::tenancy::recover_at_startup(&state).await.unwrap();
+    let admin = admin(&mut state).await;
+    let failure = state.tenant_recovery.failure("default", "default").unwrap();
+    state.jobs.health().unwrap();
+    state.jobs.pretend_running(Some("default"));
+    assert_eq!(post(&state, "/jobs/recover").await.0, StatusCode::CONFLICT);
+    assert!(matches!(
+        recover_promotions(&state, &admin).await.unwrap_err().0,
+        cognigraph_core::CogniGraphError::DocumentConflict(_)
+    ));
+    assert_eq!(
+        state.tenant_recovery.failure("default", "default").unwrap(),
+        failure
+    );
+    state.jobs.health().unwrap();
+    assert_eq!(state.jobs.pause_reason("default"), None);
+    state.jobs.pretend_running(None);
+    store
+        .delete_document(DECISIONS_COLLECTION, &decision)
+        .await
+        .unwrap();
+    recover_promotions(&state, &admin).await.unwrap();
+    assert!(state.tenant_recovery.failed().is_empty());
+    state.jobs.shutdown().await;
+}
+
+#[tokio::test]
 async fn promotion_recovery_retries_the_fenced_tenant() {
     let (mut state, store, decision) = fenced().await;
     let admin = admin(&mut state).await;

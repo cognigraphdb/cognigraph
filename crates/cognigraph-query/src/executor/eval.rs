@@ -33,6 +33,7 @@ pub(super) trait DocumentSource: Send + Sync {
 #[derive(Clone, Copy)]
 pub(super) struct EvalCtx<'a> {
     pub bind_vars: &'a BindVars,
+    pub now: &'a std::sync::OnceLock<Value>,
     pub documents: Option<&'a dyn DocumentSource>,
     /// The query's memory budget, when one applies.
     pub memory: Option<&'a MemoryMeter>,
@@ -41,18 +42,6 @@ pub(super) struct EvalCtx<'a> {
     /// Set once this round of a backend read has met a read it could not
     /// resolve yet; see [`eval_expr`].
     pub provisional: Option<&'a AtomicBool>,
-}
-
-impl<'a> EvalCtx<'a> {
-    pub fn new(bind_vars: &'a BindVars) -> Self {
-        Self {
-            bind_vars,
-            documents: None,
-            memory: None,
-            lists: None,
-            provisional: None,
-        }
-    }
 }
 
 /// `IN` lists that are the same for every row of a query, hashed once:
@@ -471,6 +460,13 @@ fn eval_function(
     let Some(def) = functions::lookup(name) else {
         return Err(ExecutionError::UnsupportedFunction(name.to_string()));
     };
+    if name.eq_ignore_ascii_case("NOW") {
+        let value = ctx.now.get_or_init(|| def.call(&[]));
+        if let Some(memory) = ctx.memory {
+            memory.read_value(value)?;
+        }
+        return Ok(value.clone());
+    }
     if name.eq_ignore_ascii_case("DOCUMENT") {
         // Registered in the function table so name and arity validate like any
         // other, but resolved here because it reads documents, not just values.

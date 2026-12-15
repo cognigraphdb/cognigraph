@@ -24,8 +24,9 @@ fails when this page and `openapi.yaml` list different routes.
 | POST | `/api/collections` | Idempotently create an empty document or edge collection; one that exists with the other type is 409, naming the stored type (a collection keeps its type until dropped). A name must not be empty or contain `/`, and must not start with `_`; the routes that create a collection by writing into it refuse an empty name or one containing `/` with 400 as well |
 | DELETE | `/api/collections/{name}` | Drop a non-system collection and all of its contents |
 | GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing). Each carries `used_for_reads`, whether the index can answer equality filters at all: `true` for a single-field unique constraint and for a non-unique declaration; `false` for a compound unique constraint (enforced, never read), for a definition over the read-only `_vector` field that a store written before v2.9.45 can hold (it holds no entries, and filters on the field scan), and for a declaration that a store written before v2.9.82 holds without its collection (it answers no read until a declaration creates the collection). Whether one filter uses an index that can answer is decided per query, with the same rows either way: it needs `==` on every field of the index with a string, boolean or number (`null`, arrays and objects scan), and each number is looked up under every stored spelling that equals it (`0`, `0.0` and `-0.0` for zero), so the combinations multiply across numeric fields; a lookup that would read more than 256 of them (six zero-valued fields give 729) leaves the filter to a narrower index or a scan. See [index lookups](cgql.md#pushdown-collection-scans) |
-| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; returns `{collection, index}`, the definition stored under the request's `name` or, without one, the fields joined by `_` with `_unique` (`_idx` when not unique), the name `DELETE` takes; a `name` that is empty or contains `/` or NUL is 400, and so is a declaration without one whose generated name would (a field containing `/` or NUL), which then needs a `name`; unique constraints on edge collections, unsupported types and the read-only `_vector` field are 400; `unique: false` declares a non-unique index, which is not a constraint but can answer a filter with `==` on every one of its fields (see the `GET` row above for when a filter uses it). Declaring an index of either kind on a collection that does not exist creates it as an empty document collection, which the catalog, reads and exports then show. That includes repeating a declaration that a store written before v2.9.82 holds without its collection. |
-| DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
+| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; returns `{collection, index}`, the definition stored under the request's `name` or, without one, the fields joined by `_` with `_unique` (`_idx` when not unique), the name `DELETE` takes; an empty `name`, `.`, `..` or a name containing `/` or NUL returns 400, as does a declaration whose generated name would contain `/` or NUL, which then needs a `name`; unique constraints on edge collections, unsupported types and the read-only `_vector` field are 400; `unique: false` declares a non-unique index, which is not a constraint but can answer a filter with `==` on every one of its fields (see the `GET` row above for when a filter uses it). Declaring an index of either kind on a collection that does not exist creates it as an empty document collection, which the catalog, reads and exports then show. That includes repeating a declaration that a store written before v2.9.82 holds without its collection. |
+| DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name, including names such as `email.v1`. Returns `dropped: false` when absent. |
+| DELETE | `/api/collections/{name}/indexes` | Remove an existing index named `.` or `..` using `?name=.` or `?name=..`. Only these two names are accepted here because clients normalize them out of URL paths. Requires the same write scope and returns the same result as a drop by path. |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
 | POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction |
@@ -149,13 +150,16 @@ never reach the caller. The server log keeps them as a `provider failed`
 warning naming the provider and the step, cut to 1 KiB; the server reads at
 most 8 KiB of a provider's error body.
 
-Results are ordered best score first, and equal scores by document id
-(semantic and vector search: by the embedding row's key), so identical
-requests against unchanged data return the same documents in the same
-order, including when a tie falls on the `limit` boundary. Equal fused
-scores are ordinary in hybrid search: with equal weights, a document found
-only by the text leg and one found only by the vector leg at the same rank
-score exactly the same.
+Fresh results are ordered by descending `score`. Ties use the document id
+(the embedding row's key for semantic and vector search), including at the
+`limit` boundary. In hybrid search, two documents found by different legs
+at the same rank can tie when the legs have equal weight.
+
+For semantic, hybrid and graph-augmented search, a weak cache hit can
+change that order even when the documents are unchanged. An assisted
+answer keeps each fresh `score` and sorts by descending `fused_score`.
+Ties keep the fresh order. A strong hit replays the stored order, including
+any `fused_score`. See the [graph retrieval example](../dataops/03-retrieval.md).
 
 In hybrid search a chunk row or side view counts for the parent document its
 `document_id` names, so the vector and side-view legs can return one parent
@@ -694,7 +698,7 @@ trust boundary.
 | POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
 | POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin; the password needs at least 8 characters |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
-| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion whose running job step does not end within `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` answers 409, and one that fails stays suspended; either is finished by the next DELETE or the next start. The default tenant cannot be deleted |
+| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. If the running job step exceeds `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`, the request returns 409. A pending deletion can finish on retry or at startup. A concurrent delete that already removed the record leaves the delayed request with `deleted: false`. A changed tenant identity or deletion marker returns 409 without touching the replacement. Check the current tenant before retrying. The default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
 **Edition:** Community and Enterprise

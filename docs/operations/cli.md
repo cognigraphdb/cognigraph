@@ -37,15 +37,26 @@ cognigraph user password alice              # reset; ends her sessions, keeps to
 cognigraph user revoke-sessions alice       # sign her out everywhere
 cognigraph token issue alice --ttl-secs 7776000   # secret printed once
 cognigraph token rotate alice TOKENKEY       # same key, fresh secret
-cognigraph neuron pending                    # review queue; `neuron show KEY` = evidence inline
+cognigraph neuron pending acme_supply --limit 10  # oldest ten proposals
 ```
 
+`neuron pending` reads every matching page and orders proposals by
+`proposed_at`, earliest first, breaking ties by ascending neuron key.
+`--limit N` returns the first N entries in that order. A missing or
+malformed neuron list on any page fails the command. Use `neuron show KEY`
+to inspect a proposal's evidence.
+
 `export --out FILE` writes the server's bytes as they arrive into a private
-staging file next to `FILE`, checking in the same pass that they form a
-complete snapshot that `import` accepts (one document at a time, never the
-whole snapshot in memory): each collection given once, and each entry's
-`type`, `indexes` and `documents`, when given, of the shape an export
-writes. It publishes the file only when they do. Without `--out` the bytes
+staging file next to `FILE`. It checks one document at a time. Each
+collection must appear once, and any `type`, `indexes` and `documents`
+fields must have the expected shape. Each document must be an object. If
+present, `_key` and `_id` must match the key and collection in the snapshot.
+Older snapshots can omit either field. The CLI publishes the file only
+after these checks pass. The destination still checks individual index
+definitions and its own import rules. Test the restore on a disposable
+instance as described in [Recovery](recovery.md#backend-backup-and-restore).
+
+Without `--out` the bytes
 are staged in a private temporary file and printed only after the check. The
 output is the server's compact JSON, not re-indented. The file is
 created with mode 0600, because a snapshot contains password hashes and every
@@ -97,6 +108,7 @@ Exit codes:
 | 1 | The command failed: a server error, no connection, a local file that cannot be read or written, or a reply that is not JSON |
 | 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
 | 3, 4, 5 | `import --from-arangodump`: its own outcomes; see [below](#arangodb-dump-import) |
+| 6 | `import --from-arangodump` or `store remove-row` published the output but could not confirm directory durability. Keep the source and verify the output before retrying. |
 | 3, 4 | `store check`: its own outcomes; see below the table |
 
 `store check` has three outcomes, decided in this order: 3 when any row
@@ -111,7 +123,15 @@ job IDs, space types and other identifiers are sent percent-encoded, so a
 key such as `report?v=2` or `a/b` reaches that document and no other. A
 key of `.` or `..`, or an empty one, cannot be sent in a URL path at all
 (URLs drop or merge such segments), so those commands refuse it before
-sending anything; use CGQL to read or remove such a document.
+sending anything. Use CGQL to read or remove such a document.
+
+`index ensure` rejects the exact names `.` and `..`. Dotted names such as
+`email.v1` work as usual. On a server with legacy index support, use
+`cognigraph index drop users .` or `cognigraph index drop users ..` for
+a definition created by an earlier release. The CLI sends these two names
+as query values. To keep the constraint, record its fields and options
+before dropping it, then declare it under a new name. In a snapshot, rename
+the index before import.
 
 Opening a connection to the server is limited to 10 seconds. Once connected,
 a request may take as long as the server needs by default, so a large import,
@@ -133,6 +153,29 @@ one store transaction and is either applied or not. An embedding request
 stops starting provider calls and stores nothing, because its documents are
 written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md). The offline `store check`, `store export-row` and `store remove-row` commands repair a store that holds a document row the parser cannot read; see [Recovery](recovery.md#unreadable-document-row).
 
+### Positional arguments that look like options
+
+`index ensure` requires a collection and fields. `promotion reconcile`
+requires a space type and channel. If a switch such as `--dry-run` or
+`--non-unique` appears in place of a required argument, the CLI exits
+with code 2 before sending a request. Quote shell variables to preserve
+argument boundaries.
+
+On these two commands, put `--` immediately before a positional word to
+pass it literally. The marker applies to that one word. Options after it
+still control the action.
+
+```sh
+# Preview reconciliation of the channel named --dry-run.
+cognigraph promotion reconcile notes -- --dry-run --dry-run
+# Build a non-unique index on the field named --non-unique.
+cognigraph index ensure users -- --non-unique --non-unique
+```
+
+In `store export-row` and `store remove-row`, the key immediately before
+`--out` or `--output` is already literal. For example, use
+`cognigraph store export-row ./data.redb docs --reason --out recovered.json`.
+
 ## ArangoDB dump import
 
 Offline, in both editions, with no server, URL or token:
@@ -153,8 +196,10 @@ published, 2 usage (including an existing `--output`, or an `--output` or
 `--report` inside the dump directory or naming the same file as each other,
 however the path is spelled: through a symlink, or in another case on a
 filesystem that folds case), 3 rejected by the
-contract, 4 I/O failure or a dump that changed during the run, 5 published
-but the report could not be written. `--max-record-bytes`, `--max-expanded-bytes`
+contract, 4 failed before publication, 5 published but the report could
+not be written, 6 published with durability unconfirmed. For exit 6, check
+the existing store and resolve the directory sync failure. Use a fresh path
+if you repeat the import. `--max-record-bytes`, `--max-expanded-bytes`
 and `--max-files` raise or lower the import's limits. The
 [contract](../reference/arangodump-import.md) lists supported dumps, error codes,
 limits and what is carried over.

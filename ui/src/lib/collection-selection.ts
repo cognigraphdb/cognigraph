@@ -1,5 +1,24 @@
 import type { GraphDocument } from "../types.ts";
 
+/** Snapshot of what the operator chose when opening the confirmation. */
+export interface DeleteTarget {
+  readonly collection: string;
+  readonly key: string;
+  readonly title: string;
+}
+
+export function matchesDeleteTarget(
+  target: DeleteTarget,
+  collection: string,
+  selected: GraphDocument | undefined,
+): boolean {
+  return (
+    target.collection === collection &&
+    target.key === selected?._key &&
+    target.title === selected.title
+  );
+}
+
 /** The document the inspector shows, and that edit, embed and delete act
  * on: the selected row if it is visible, else the document just created
  * (its read-back, which a search or another page may not contain), else

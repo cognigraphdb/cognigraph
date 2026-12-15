@@ -1013,18 +1013,20 @@ impl PromotionManager {
         key: &str,
         row: &Value,
     ) -> Result<usize, CogniGraphError> {
+        let candidate = row.get("candidate").ok_or_else(|| {
+            crate::stored_record::unparseable(
+                SEMANTIC_REPAIR_REVISIONS_COLLECTION,
+                key,
+                serde::de::Error::missing_field("candidate"),
+            )
+        })?;
         let verified = row
             .get("candidate_digest")
             .and_then(Value::as_str)
             .and_then(|digest| self.candidate_sizes().size(key, digest));
         match verified {
             Some(size_bytes) => Ok(size_bytes),
-            None => {
-                let candidate = row
-                    .get("candidate")
-                    .ok_or_else(|| conflict("semantic repair revision is missing its candidate"))?;
-                Ok(canonical_json_bytes(candidate)?.len())
-            }
+            None => Ok(canonical_json_bytes(candidate)?.len()),
         }
     }
 

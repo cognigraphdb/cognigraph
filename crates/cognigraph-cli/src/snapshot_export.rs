@@ -1,6 +1,6 @@
 //! `cognigraph export` writes the server's snapshot bytes as they arrive,
-//! checking in the same pass that they form a complete snapshot the import
-//! accepts, so the snapshot is never held in memory or re-encoded.
+//! checking snapshot structure and document identities in the same pass.
+//! The snapshot is never held in memory or re-encoded.
 
 use std::io::{BufReader, Read, Write};
 

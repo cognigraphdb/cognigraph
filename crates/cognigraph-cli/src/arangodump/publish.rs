@@ -25,13 +25,10 @@ impl Staging {
     }
 
     /// As [`Self::create`], with `purpose` in the directory name
-    /// (`.{name}.cg-{purpose}-{uuid}`).
+    /// (`.cg-{purpose}-{uuid}`). A destination may already use every byte
+    /// allowed for a single filename.
     pub fn create_for(output: &Path, purpose: &str) -> io::Result<Self> {
-        let name = output
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let dir = output.with_file_name(format!(".{name}.cg-{purpose}-{}", uuid::Uuid::new_v4()));
+        let dir = output.with_file_name(format!(".cg-{purpose}-{}", uuid::Uuid::new_v4()));
         private_dir(&dir)?;
         let staging = Self { dir };
         private_file(&staging.store())?;
@@ -248,33 +245,53 @@ pub(crate) fn fingerprint(dump: &Path, files: &[String]) -> io::Result<Vec<Sourc
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static FAIL_DIRECTORY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    // Directory fsync makes the new name durable; not every platform allows it.
-    match File::open(dir).and_then(|d| d.sync_all()) {
-        Err(e) if e.kind() != io::ErrorKind::PermissionDenied => Err(e),
-        _ => Ok(()),
+    #[cfg(test)]
+    if FAIL_DIRECTORY_SYNC.replace(false) {
+        return Err(io::Error::other("injected directory sync failure"));
     }
+    File::open(dir)?.sync_all()
+}
+
+/// An I/O error is returned only while the final name is still unpublished.
+/// Once linked, the file belongs to the operator even if directory sync fails.
+pub(crate) enum Publication {
+    Durable,
+    Unconfirmed(io::Error),
+}
+
+pub(crate) const EXIT_DURABILITY_UNCONFIRMED: i32 = 6;
+
+pub(crate) fn sync_warning(output: &Path, error: &io::Error) -> String {
+    format!(
+        "published {} with durability unconfirmed: directory sync failed: {error}. \
+         Verify the existing store before retrying with a new output path.",
+        output.display()
+    )
 }
 
 /// Make the closed staging store durable and give it the final name. A hard
 /// link fails if `output` exists, so a store that appeared meanwhile is never
 /// replaced.
-pub(crate) fn publish(store: &Path, output: &Path) -> io::Result<()> {
+pub(crate) fn publish(store: &Path, output: &Path) -> io::Result<Publication> {
     release_mode(store)?;
     link_new(store, output)
 }
 
 /// Make the closed staging store durable and link it at `output`, which
 /// must not exist, keeping the store's mode.
-pub(crate) fn link_new(store: &Path, output: &Path) -> io::Result<()> {
+pub(crate) fn link_new(store: &Path, output: &Path) -> io::Result<Publication> {
     File::open(store)?.sync_all()?;
     fs::hard_link(store, output)?;
-    sync_dir(
-        output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    )
+    Ok(match sync_dir(&parent(output)) {
+        Ok(()) => Publication::Durable,
+        Err(error) => Publication::Unconfirmed(error),
+    })
 }
 
 /// Write the report under a temporary name in its directory, then rename.

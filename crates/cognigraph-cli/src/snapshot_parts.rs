@@ -1,6 +1,6 @@
 //! `cognigraph import` sends a snapshot file in parts, so a snapshot larger
-//! than the server's request limit can still be restored and no request
-//! carries more than the chosen part size.
+//! than the server's request limit can still be restored. Only individual
+//! documents and the final control group can exceed the chosen part size.
 //!
 //! The file is read twice and never held whole. The first pass checks that
 //! the file is a complete snapshot, records each collection's settings
@@ -16,8 +16,8 @@
 //! against everything the earlier requests imported.
 //!
 //! Import is additive and overwrites documents with the same key, so the
-//! parts rebuild what the whole snapshot builds, and running an
-//! interrupted import again is safe.
+//! parts rebuild what the whole snapshot builds. A missing reply does
+//! not tell us whether the server applied that request.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -45,20 +45,21 @@ pub struct Summary {
 }
 
 /// Send the snapshot at `path` as import request bodies of at most `budget`
-/// bytes (a single document larger than the budget goes alone), none over
-/// `limit`. Nothing is sent unless the whole file can be.
+/// bytes except for a single larger document or the final control group.
+/// No body exceeds `limit`. Pass the collection count with each body so the
+/// caller can check the acknowledgement without parsing the body again.
 pub fn send_in_parts(
     path: &Path,
     budget: usize,
     limit: usize,
-    send: impl FnMut(Vec<u8>) -> Result<(), String>,
+    send: impl FnMut(Vec<u8>, usize) -> Result<(), String>,
 ) -> Result<Summary, String> {
     let budget = budget.min(limit);
     let mut survey = Survey::default();
     walk(path, &mut survey)?;
     survey.check_settings()?;
     let last = survey.last_body(limit)?;
-    survey.check_documents(limit)?;
+    survey.check_sections(budget, limit)?;
 
     let mut parts = Parts {
         survey: &survey,
@@ -68,7 +69,6 @@ pub fn send_in_parts(
         body: ROOT_OPEN.to_vec(),
         open: None,
         sections: 0,
-        docs_in_body: 0,
         docs_in_section: 0,
         had_documents: false,
         requests: 0,
@@ -79,15 +79,14 @@ pub fn send_in_parts(
         return Err(match parts.requests {
             _ if parts.send_failed => error,
             0 => error,
-            sent => format!(
-                "{error}; {sent} request(s) were already applied, and importing is additive, \
-                 so running the same import again is safe"
-            ),
+            sent => {
+                format!("{error}. Requests acknowledged: {sent}. Check the target before retrying.")
+            }
         });
     }
     parts.finish()?;
     if let Some(body) = last {
-        parts.send(body)?;
+        parts.send(body, survey.last.len())?;
     }
     Ok(Summary {
         collections: survey.seen.len(),
@@ -154,11 +153,28 @@ impl Survey {
         Ok(())
     }
 
-    /// Every document sent in parts fits one request on its own.
-    fn check_documents(&self, limit: usize) -> Result<(), String> {
-        for (name, (size, key)) in &self.largest {
-            let alone =
-                ROOT_OPEN.len() + header(name, self.settings.get(name)).len() + size + CLOSE_ALL;
+    /// A single large document may travel alone up to the hard limit.
+    /// An empty section has no such exception and cannot be split.
+    fn check_sections(&self, budget: usize, limit: usize) -> Result<(), String> {
+        for (name, settings) in &self.settings {
+            if imported_last(name) {
+                continue;
+            }
+            let overhead = ROOT_OPEN.len() + header(name, Some(settings)).len() + CLOSE_ALL;
+            let Some((size, key)) = self.largest.get(name) else {
+                if overhead > budget {
+                    let reason = if overhead > limit {
+                        format!("over the server's limit of {limit} bytes")
+                    } else {
+                        format!("increase --part-bytes to at least {overhead}")
+                    };
+                    return Err(format!(
+                        "empty collection `{name}` needs {overhead} bytes in one request: {reason}. Nothing was imported."
+                    ));
+                }
+                continue;
+            };
+            let alone = overhead + size;
             if alone > limit {
                 return Err(format!(
                     "document {name}/{key} takes {alone} bytes as an import request, over the \
@@ -191,6 +207,7 @@ impl Sink for Survey {
     }
 
     fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
+        cognigraph_core::snapshot::check_document(name, &key, &doc).map_err(|e| e.to_string())?;
         if let Some(documents) = self.last.get_mut(name) {
             documents.insert(key, doc);
             return Ok(());
@@ -219,15 +236,14 @@ struct Parts<'a, F> {
     /// The collection whose section is open at the end of `body`.
     open: Option<String>,
     sections: usize,
-    docs_in_body: usize,
     docs_in_section: usize,
     had_documents: bool,
     requests: usize,
-    /// A request was refused; its error says how many were applied.
+    /// A failed send already reports the number of earlier acknowledgements.
     send_failed: bool,
 }
 
-impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
+impl<F: FnMut(Vec<u8>, usize) -> Result<(), String>> Parts<'_, F> {
     /// Add `name`'s section if it is not open, then the document entry if
     /// any, starting a new request first when the body would pass the budget.
     fn add(&mut self, name: &str, entry: Option<&[u8]>) -> Result<(), String> {
@@ -244,7 +260,7 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
             });
             parts.body.len() + opening + entry + CLOSE_ALL
         };
-        if projected(self) > self.budget && self.docs_in_body > 0 {
+        if projected(self) > self.budget && self.sections > 0 {
             self.flush()?;
         }
         if self.open.as_deref() != Some(name) {
@@ -262,7 +278,6 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
             }
             self.body.extend_from_slice(entry);
             self.docs_in_section += 1;
-            self.docs_in_body += 1;
         }
         if self.body.len() + CLOSE_ALL > self.limit {
             return Err(format!(
@@ -279,10 +294,9 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
             body.extend_from_slice(b"}}");
         }
         body.extend_from_slice(b"}}");
-        self.sections = 0;
-        self.docs_in_body = 0;
+        let sections = std::mem::take(&mut self.sections);
         self.docs_in_section = 0;
-        self.send(body)
+        self.send(body, sections)
     }
 
     fn finish(&mut self) -> Result<(), String> {
@@ -292,26 +306,23 @@ impl<F: FnMut(Vec<u8>) -> Result<(), String>> Parts<'_, F> {
         Ok(())
     }
 
-    fn send(&mut self, body: Vec<u8>) -> Result<(), String> {
+    fn send(&mut self, body: Vec<u8>, collections: usize) -> Result<(), String> {
+        if let Err(error) = (self.send)(body, collections) {
+            self.send_failed = true;
+            return Err(format!(
+                "import stopped at request {}: {error}. Its outcome is unknown. \
+                 Requests acknowledged: {}. Check the target and wait for any active import \
+                 to finish before retrying.",
+                self.requests + 1,
+                self.requests
+            ));
+        }
         self.requests += 1;
-        let request = self.requests;
-        let sent = (self.send)(body);
-        self.send_failed = sent.is_err();
-        sent.map_err(|error| {
-            let applied = match request {
-                1 => "nothing was imported".to_string(),
-                2 => "request 1 was applied".to_string(),
-                n => format!("requests 1-{} were applied", n - 1),
-            };
-            format!(
-                "import stopped at request {request}: {error}. {applied}; importing is \
-                 additive, so running the same import again is safe"
-            )
-        })
+        Ok(())
     }
 }
 
-impl<F: FnMut(Vec<u8>) -> Result<(), String>> Sink for Parts<'_, F> {
+impl<F: FnMut(Vec<u8>, usize) -> Result<(), String>> Sink for Parts<'_, F> {
     fn begin(&mut self, _name: &str) -> Result<(), String> {
         self.had_documents = false;
         Ok(())
@@ -367,7 +378,7 @@ fn json_bytes(text: &str) -> Vec<u8> {
 fn walk<S: Sink>(path: &Path, sink: &mut S) -> Result<(), String> {
     let file = File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     walk_reader(BufReader::new(file), sink, |error| {
-        format!("the file is not a complete snapshot ({error}); nothing was imported")
+        format!("the file is not a complete snapshot ({error})")
     })
 }
 
@@ -393,7 +404,7 @@ fn walk_reader<S: Sink>(
 
 /// Read a whole snapshot from `reader`, one document at a time, and check
 /// that it is complete, with the same rules as an import: names given once
-/// and each collection entry's settings in a shape the import accepts.
+/// and valid collection settings and document identities.
 /// Returns the number of collections.
 pub fn check_snapshot(reader: impl std::io::Read) -> Result<usize, String> {
     let mut names = Names::default();
@@ -421,8 +432,10 @@ impl Sink for Names {
     fn setting(&mut self, _: &str, field: String, value: Value) {
         self.settings.insert(field, value);
     }
-    fn document(&mut self, _: &str, _: String, _: Value) -> Result<(), String> {
-        Ok(())
+    fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
+        cognigraph_core::snapshot::check_document(name, &key, &doc)
+            .map(|_| ())
+            .map_err(|e| format!("invalid snapshot in the server response: {e}"))
     }
     /// The settings may follow the documents, so the entry is checked once
     /// it is closed, with the import's own rule.

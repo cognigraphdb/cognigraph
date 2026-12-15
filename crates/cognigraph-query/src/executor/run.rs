@@ -102,7 +102,7 @@ pub(super) trait TraversalSource: Send + Sync {
         site: usize,
         start: &str,
         opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Arc<Vec<TraversalHit>>>;
+    ) -> Result<Option<Arc<Vec<TraversalHit>>>, ExecutionError>;
     fn miss(&self, _site: usize, _start: &str) {}
     /// Whether the source keeps what it returns and has counted it against
     /// the memory budget. Rows are then charged for their bindings only.
@@ -174,6 +174,8 @@ pub(super) struct AnalyzeState {
 #[derive(Clone)]
 pub(super) struct RunCx<'a> {
     pub bind_vars: &'a BindVars,
+    /// One clock sample for this execution, shared across resolution rounds.
+    now: Arc<std::sync::OnceLock<Value>>,
     /// Documents `DOCUMENT()` may read, when the caller supplies them.
     pub documents: Option<&'a dyn super::eval::DocumentSource>,
     /// Resolver for correlated traversals, when the caller supplies one.
@@ -198,6 +200,7 @@ impl<'a> RunCx<'a> {
     pub fn new(bind_vars: &'a BindVars, deadline: Deadline, budget: &ExecutionBudget) -> Self {
         Self {
             bind_vars,
+            now: Arc::default(),
             documents: None,
             traversals: None,
             deadline,
@@ -233,6 +236,7 @@ impl<'a> RunCx<'a> {
     pub fn eval(&self) -> super::eval::EvalCtx<'_> {
         super::eval::EvalCtx {
             bind_vars: self.bind_vars,
+            now: &self.now,
             documents: self.documents,
             memory: self.memory.enabled().then_some(&self.memory),
             lists: Some(&self.lists),
@@ -1121,7 +1125,7 @@ fn expand_for(
                 else {
                     continue;
                 };
-                let Some(hits) = source.get(this_site, &start_id, opts) else {
+                let Some(hits) = source.get(this_site, &start_id, opts)? else {
                     source.miss(this_site, &start_id);
                     continue;
                 };

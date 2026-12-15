@@ -772,7 +772,7 @@ fn materialize_memory_plan(
                                 edge_collection,
                             },
                             dataset,
-                            cx.bind_vars,
+                            &cx.eval(),
                         )?;
                         cx.charge(envs.len())?;
                         cx.record_site(this_site, envs.len(), 0.0);
@@ -852,13 +852,9 @@ struct TraversalPlanRef<'a> {
 fn traversal_rows(
     plan: TraversalPlanRef<'_>,
     dataset: &InMemoryDataset,
-    bind_vars: &BindVars,
+    ctx: &EvalCtx<'_>,
 ) -> Result<Vec<Env>, ExecutionError> {
-    let start_id = start_id(eval_expr(
-        plan.start,
-        &Env::new(),
-        &EvalCtx::new(bind_vars),
-    )?)?;
+    let start_id = start_id(eval_expr(plan.start, &Env::new(), ctx)?)?;
     let hits = traversal_hits(
         dataset,
         &start_id,

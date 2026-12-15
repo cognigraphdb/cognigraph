@@ -11,10 +11,13 @@ impl JobManager {
         tenant: String,
         incarnation: String,
     ) -> Result<usize, CogniGraphError> {
-        let (recovered, marker) = self
-            .recover_tenant_and_marker(state, tenant, incarnation)
-            .await?;
-        marker.map(|()| recovered)
+        match self
+            .recover_tenant_and_marker(state, tenant.clone(), incarnation)
+            .await?
+        {
+            JobRecovery::Complete { count, marker } => marker.map(|()| count),
+            JobRecovery::Busy => Err(Self::worker_busy(&tenant)),
+        }
     }
 
     /// Fail the next `count` job-record writes whose new status is one of

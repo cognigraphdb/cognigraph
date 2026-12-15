@@ -99,10 +99,12 @@ async fn a_recreated_tenant_does_not_inherit_a_recovery_failure() {
     let auth = state.auth.clone().unwrap();
 
     // Marked for deletion only: the fenced incarnation is still there.
-    begin_tenant_deletion(&state, &auth, "tbad").await.unwrap();
+    let original = begin_tenant_deletion(&state, &auth, "tbad").await.unwrap();
     assert_eq!(state.tenant_recovery.failed(), ["tbad", "tgood"]);
 
-    delete_tenant_durably(&state, &auth, "tbad").await.unwrap();
+    delete_tenant_durably(&state, &auth, "tbad", original.as_ref())
+        .await
+        .unwrap();
     disk.erase("tbad");
     assert_eq!(
         state.tenant_recovery.failed(),
