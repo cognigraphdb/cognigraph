@@ -109,6 +109,7 @@ pub(crate) async fn delete_tenant_durably(
     let removed = auth.delete_tenant(name).await?;
     state.jobs.retire_tenant(name);
     state.promotions.retire_tenant(name);
+    state.tenant_recovery.retire(name);
     Ok((existed || removed, quarantined))
 }
 

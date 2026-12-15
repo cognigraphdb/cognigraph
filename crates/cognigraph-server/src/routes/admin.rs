@@ -146,7 +146,7 @@ async fn recover_jobs(
     // resumes work.
     if !request.dry_run {
         crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
-    } else if let Some(error) = state.tenant_recovery.failure(&tenant) {
+    } else if let Some(error) = state.tenant_recovery.failure(&tenant, &incarnation) {
         return Err(AppError(
             cognigraph_core::CogniGraphError::DocumentConflict(format!(
                 "tenant `{tenant}` is fenced by a failed recovery ({error}); a dry_run cannot preview it, because only retrying the recovery shows what it would do. POST /api/admin/jobs/recover without dry_run to retry it"
