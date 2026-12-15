@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.137 - 2026-12-15
+
+- Maintenance: the Console's browser suite may take 600 seconds instead of
+  180. It had grown to 145 seconds on a development machine, so a slower one
+  could stop it before its last checks. The product is unchanged.
+
 ## v2.9.136 - 2026-12-15
 
 - Fix: when a tenant's recovery fails on a stored job record that does not
