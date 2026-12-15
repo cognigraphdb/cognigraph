@@ -332,3 +332,7 @@ mod incarnation_tests;
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "recovery_preview_tests.rs"]
 mod preview_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "recovery_first_request_tests.rs"]
+mod first_request_tests;
