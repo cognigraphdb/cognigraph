@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.138 - 2026-12-15
+
+- Maintenance: a test of the CLI's request timeout no longer fails now and then
+  because another test's process kept its output or connection open. The CLI
+  itself is unchanged.
+
 ## v2.9.137 - 2026-12-15
 
 - Maintenance: the Console's browser suite may take 600 seconds instead of

@@ -2,11 +2,18 @@
 //! to answer must not fail the command by default, and an explicit request
 //! timeout, from the flag or the environment, must still end a stalled
 //! request.
+//!
+//! The tests of this file start processes at the same time. On macOS a
+//! descriptor is made first and marked as not inheritable in a second step, so
+//! a process started in between keeps a copy of another test's pipe or
+//! connection until it ends. No wait here depends on the last copy being
+//! closed: a run's output goes to files and its end is the process's exit, and
+//! the server shuts a connection down instead of only dropping it.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Output, Stdio};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long the slow server waits for the rest of a request.
@@ -29,10 +36,18 @@ fn slow_server(first_delay: Duration) -> String {
     format!("http://{address}")
 }
 
+/// Serve one connection and end it, also for a process that holds a copy of it.
+/// Only the write side is shut down: that is what tells the client, and macOS
+/// refuses to shut down both when the client has already closed its own.
+fn answer(mut stream: TcpStream, delay: Duration) {
+    answer_request(&mut stream, delay);
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
 /// Read one request and answer it after `delay`. A request that has not ended
 /// within `SERVER_READ_TIMEOUT` is dropped unanswered, so a stalled connection
 /// ends this thread's wait instead of holding it forever.
-fn answer(mut stream: TcpStream, delay: Duration) {
+fn answer_request(stream: &mut TcpStream, delay: Duration) {
     if stream.set_read_timeout(Some(SERVER_READ_TIMEOUT)).is_err() {
         return;
     }
@@ -64,9 +79,7 @@ fn health(url: &str, flags: &[&str], timeout_env: Option<&str>) -> Output {
     health_within(url, flags, timeout_env, RUN_BOUND).unwrap_or_else(|stalled| panic!("{stalled}"))
 }
 
-/// Run `cognigraph health` and wait at most `bound` for it. A run that outlives
-/// the bound is killed and reported, so a stalled request fails the test
-/// instead of hanging the whole test run.
+/// Run `cognigraph health` and wait at most `bound` for it.
 fn health_within(
     url: &str,
     flags: &[&str],
@@ -81,31 +94,36 @@ fn health_within(
     if let Some(value) = timeout_env {
         command.env("COGNIGRAPH_CLI_TIMEOUT_SECS", value);
     }
+    command.args(["--url", url]).args(flags).arg("health");
+    run_within(&mut command, bound)
+}
+
+/// Run a command and wait at most `bound` for it. A run that outlives the bound
+/// is killed and reported, so a stalled request fails the test instead of
+/// hanging the whole test run.
+fn run_within(command: &mut Command, bound: Duration) -> Result<Output, String> {
+    let stdout = tempfile::tempfile().unwrap();
+    let stderr = tempfile::tempfile().unwrap();
     let mut child = command
-        .args(["--url", url])
-        .args(flags)
-        .arg("health")
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(stdout.try_clone().unwrap())
+        .stderr(stderr.try_clone().unwrap())
         .spawn()
         .map_err(|error| error.to_string())?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             return Ok(Output {
                 status,
-                stdout: stdout.join().unwrap(),
-                stderr: stderr.join().unwrap(),
+                stdout: written(stdout),
+                stderr: written(stderr),
             });
         }
         if started.elapsed() >= bound {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
-                "`cognigraph health` did not finish within {} s; it was killed",
+                "the command did not finish within {} s; it was killed",
                 bound.as_secs()
             ));
         }
@@ -113,16 +131,12 @@ fn health_within(
     }
 }
 
-/// Read a child's pipe to its end on another thread, so a full pipe cannot
-/// stall the child while the test waits on it.
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
-        }
-        bytes
-    })
+/// What a finished process wrote to its output file.
+fn written(mut file: File) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(0)).unwrap();
+    file.read_to_end(&mut bytes).unwrap();
+    bytes
 }
 
 #[test]
@@ -221,4 +235,47 @@ fn the_slow_server_drops_a_request_that_never_ends() {
     );
     assert!(answer.is_empty(), "an unfinished request gets no answer");
     assert!(started.elapsed() < SERVER_READ_TIMEOUT + Duration::from_secs(5));
+}
+
+/// A process started by another test can inherit the descriptors this one is
+/// about to hand to the CLI. Here a process left behind holds them on purpose.
+#[cfg(unix)]
+#[test]
+fn a_process_that_keeps_the_output_open_does_not_delay_the_result() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "sleep 30 & echo $!; echo problem >&2; exit 3"]);
+    let started = Instant::now();
+    let output = run_within(&mut command, RUN_BOUND).unwrap();
+    let waited = started.elapsed();
+    let left_behind = String::from_utf8(output.stdout).unwrap();
+    let ended = Command::new("/bin/kill").arg(left_behind.trim()).status();
+    assert!(waited < Duration::from_secs(20), "waited {waited:?}");
+    assert!(ended.unwrap().success(), "the process was still running");
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.stderr, b"problem\n");
+}
+
+/// The same for a connection: another holder of the server's end must not keep
+/// it open once the server is done with it, answered or not.
+#[test]
+fn a_connection_held_elsewhere_ends_when_the_server_is_done() {
+    for (request, answered) in [("GET / HTTP/1.1\r\n\r\n", true), ("", false)] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (server_end, _) = listener.accept().unwrap();
+        let held = server_end.try_clone().unwrap();
+        client.write_all(request.as_bytes()).unwrap();
+        if !answered {
+            client.shutdown(Shutdown::Write).unwrap();
+        }
+        answer(server_end, Duration::ZERO);
+        let mut received = Vec::new();
+        let read = client.read_to_end(&mut received);
+        assert!(read.is_ok(), "{request:?}: still open: {read:?}");
+        assert_eq!(!received.is_empty(), answered, "{request:?}");
+        drop(held);
+    }
 }
