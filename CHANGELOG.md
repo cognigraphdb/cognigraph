@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.117 - 2026-12-15
+
+- Documentation: the CGQL reference now says that an `UPSERT` search over the
+  source-row cap or the memory budget is refused before its own row is
+  written, and that rows the statement wrote before it stay written.
+
 ## v2.9.116 - 2026-12-15
 
 - Fix: the paths a traversal fetches for each outer row
@@ -340,7 +346,7 @@ fixes are named as such.
 
 - An `UPSERT` whose search has a `null` field reads no more candidates than
   the source-row budget allows and counts them against the memory budget;
-  over either budget it fails before writing anything.
+  over either budget it fails before its row is written.
 
 ## v2.9.63 - 2026-12-12
 

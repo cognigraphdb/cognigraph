@@ -1,6 +1,6 @@
 //! On Native, an `UPSERT` whose search has a `null` field reads its
 //! candidates within the query's budgets: candidates past the memory budget
-//! or the source-row cap refuse the statement before it writes anything,
+//! or the source-row cap refuse the statement before the row is written,
 //! and a search within them still tells an explicit `null` from an absent
 //! field. A candidate found by `_key` is held to the memory budget too.
 

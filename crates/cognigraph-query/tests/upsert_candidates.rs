@@ -2,7 +2,7 @@
 //! fields alone (a `null` matches only a field that is present and null, so
 //! it cannot be pushed to the backend). That read asks for no more rows than
 //! the source-row cap has left plus one, counts the candidates against the
-//! memory budget, and writes nothing when either refuses. A candidate found
+//! memory budget, and does not write its row when either refuses. A candidate found
 //! by `_key` counts against the memory budget in the same way.
 
 use std::collections::HashMap;
