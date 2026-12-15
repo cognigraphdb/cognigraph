@@ -8,11 +8,11 @@ import { DocumentDialog } from "../components/DocumentDialog.tsx";
 import { DocumentInspector } from "../components/DocumentInspector.tsx";
 import { DocumentTable } from "../components/DocumentTable.tsx";
 import { ErrorAlert } from "../components/ErrorAlert.tsx";
+import { useCollectionPage } from "../hooks/useCollectionPage.ts";
 import { useCollectionSearch } from "../hooks/useCollectionSearch.ts";
+import { reportLateWrite, useLateWrites } from "../hooks/useLateWrites.ts";
 import { type DocumentRequest, useViewOrigin } from "../hooks/useViewOrigin.ts";
-import { withWrites } from "../lib/acknowledged-writes.ts";
 import { embedDocumentRequest, normalizeDocument } from "../lib/api-documents.ts";
-import { pageAfterRead } from "../lib/collection-paging.ts";
 import { COLLECTION_TEXT_LIMIT, collectionView } from "../lib/collection-search.ts";
 import { keptSelection, selectedDocument } from "../lib/collection-selection.ts";
 import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
@@ -47,10 +47,6 @@ export function CollectionsScreen({
   const { collection = "documents" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const targetKey = searchParams.get("doc") ?? undefined;
-  const [documents, setDocuments] = useState<GraphDocument[]>([]);
-  // The collection's true size comes from the catalog — the page shows at
-  // most `pageSize` documents, and the heading must not conflate the two.
-  const [totalCount, setTotalCount] = useState<number>();
   const [selectedKey, setSelectedKey] = useState<string>();
   // The read-back of the document just created: shown in the inspector even
   // when the current search or page does not contain it. The ref lets the
@@ -72,7 +68,6 @@ export function CollectionsScreen({
     setPage(1);
   };
   const [dialog, setDialog] = useState<"create" | "delete" | null>(null);
-  const [loading, setLoading] = useState(false);
   const serverQuery = search.trim();
   // While the last health check found the server unreachable, no list or
   // search request is sent; the screen says so instead of showing an empty
@@ -80,7 +75,8 @@ export function CollectionsScreen({
   const connected = connection !== "offline";
   const searchState = useCollectionSearch(api, collection, serverQuery, connection);
   // A write that completes after the route moved to another collection keeps
-  // its server effect but leaves the new view alone.
+  // its server effect but leaves the new view alone. If the screen came back
+  // to the collection by then, it reads its rows and count again.
   const beginRequest = useViewOrigin(collection, api);
   const elsewhere = ` in ${collection}`;
   // A new search result selects its first hit unless the selection is among
@@ -89,12 +85,15 @@ export function CollectionsScreen({
   useEffect(() => {
     if (hits) setSelectedKey((current) => keptSelection(current, hits, createdKey.current));
   }, [hits]);
-  const [loadedPage, setLoadedPage] = useState("");
-  const [listError, setListError] = useState("");
-  const [listRevision, setListRevision] = useState(0);
-  const listOwner = JSON.stringify([collection, page, pageSize, listRevision]);
-  // Bumped to read the collection count again (after a deletion).
-  const [countRevision, setCountRevision] = useState(0);
+  const browsed = useCollectionPage(api, collection, {
+    page,
+    pageSize,
+    connected,
+    searching: Boolean(serverQuery),
+    onPage: setPage,
+    onLoaded: (rows) =>
+      setSelectedKey((current) => keptSelection(current, rows, createdKey.current)),
+  });
 
   if (pagedCollection !== collection) {
     setPagedCollection(collection);
@@ -102,8 +101,6 @@ export function CollectionsScreen({
     setSearch(targetKey ?? "");
     setCategory("all");
     setEmbedding("all");
-    setDocuments([]);
-    setTotalCount(undefined);
     setSelectedKey(undefined);
     setCreated(undefined);
     setInspectorOpen(true);
@@ -125,67 +122,7 @@ export function CollectionsScreen({
     );
   }, [targetKey, setSearchParams]);
 
-  useEffect(() => {
-    if (!connected || serverQuery) {
-      setLoading(false);
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    setListError("");
-    setLoadedPage("");
-    api
-      .getExact<{ results: JsonObject[] }>(
-        `/documents?collection=${encodeURIComponent(collection)}&limit=${pageSize}&offset=${
-          (page - 1) * pageSize
-        }`,
-      )
-      .then(({ results }) => {
-        if (!active) return;
-        const shown = pageAfterRead(page, results.length);
-        if (shown !== page) {
-          setPage(shown);
-          return;
-        }
-        const next = results.map((item) => normalizeDocument(item, collection));
-        setDocuments(next);
-        setLoadedPage(listOwner);
-        setSelectedKey((current) => keptSelection(current, next, createdKey.current));
-      })
-      .catch((error: Error) => {
-        if (active) setListError(`Documents: ${error.message}`);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, collection, connected, page, pageSize, serverQuery, listOwner]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new countRevision reads the count again.
-  useEffect(() => {
-    if (!connected) return;
-    let active = true;
-    api
-      .get<{ collections: Array<{ name: string; count: number }> }>("/collections")
-      .then(({ collections }) => {
-        if (!active) return;
-        setTotalCount(collections.find((info) => info.name === collection)?.count);
-      })
-      .catch(() => {
-        if (active) setTotalCount(undefined);
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, collection, connected, countRevision]);
-
-  const activeDocs = serverQuery
-    ? (searchState.result?.documents ?? [])
-    : loadedPage === listOwner
-      ? documents
-      : [];
+  const activeDocs = serverQuery ? (searchState.result?.documents ?? []) : browsed.documents;
   const view = collectionView(
     activeDocs,
     { category, embedding },
@@ -193,16 +130,20 @@ export function CollectionsScreen({
       page,
       pageSize,
       search: Boolean(serverQuery),
-      total: totalCount,
+      total: browsed.total,
     },
   );
-  const busy = serverQuery ? searchState.searching : loading;
-  const errors = serverQuery ? (searchState.result?.errors ?? []) : listError ? [listError] : [];
+  const busy = serverQuery ? searchState.searching : browsed.loading;
+  const errors = serverQuery
+    ? (searchState.result?.errors ?? [])
+    : browsed.error
+      ? [browsed.error]
+      : [];
   const status = collectionStatus({
     unreachable: !connected,
     busy,
     failed: errors.length > 0,
-    pageUnavailable: !serverQuery && Boolean(listError),
+    pageUnavailable: !serverQuery && Boolean(browsed.error),
     summary: view.summary,
   });
   const selected = selectedDocument(view.visible, selectedKey, created);
@@ -213,7 +154,7 @@ export function CollectionsScreen({
 
   /** Shows an acknowledged write: the stored document, or null once deleted. */
   const applyWrite = (key: string, document: GraphDocument | null) => {
-    setDocuments((rows) => withWrites(rows, new Map([[key, document]])));
+    browsed.applyWrite(key, document);
     searchState.applyWrite(key, document);
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
   };
@@ -257,6 +198,15 @@ export function CollectionsScreen({
     else applyWrite(key, document);
   };
 
+  // The rows and the count of this visit were read before or after the write
+  // was stored, and the document may have been saved again since.
+  useLateWrites(api, (written, key) => {
+    if (written !== collection) return;
+    beginRequest(key).acknowledge();
+    browsed.refresh();
+    void showStored(key);
+  });
+
   const createDocument = async (draft: DocumentDraft) => {
     const { onScreen } = beginRequest();
     try {
@@ -265,12 +215,13 @@ export function CollectionsScreen({
         documentCreateBody(collection, draft),
       );
       if (!onScreen()) {
+        reportLateWrite(api, collection, String(created._key));
         notify(`Document created through the API${elsewhere}`);
         return;
       }
       // POST returns an identity receipt, not the stored JSON. Read it back
       // before exposing the inspector; request metadata is not document data.
-      setTotalCount((current) => (current === undefined ? undefined : current + 1));
+      browsed.recount();
       setDialog(null);
       const key = String(created._key);
       let stored: JsonObject;
@@ -294,7 +245,7 @@ export function CollectionsScreen({
       setCreated(document);
       setSelectedKey(document._key);
       setInspectorOpen(true);
-      setListRevision((current) => current + 1);
+      browsed.reload();
       notify("Document created through the API");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Document creation failed", "error");
@@ -306,6 +257,7 @@ export function CollectionsScreen({
     const write = beginRequest(updated.key);
     const saved = await api.patchExact<JsonObject>(documentPath(updated.key), updated.patch);
     if (!write.onScreen()) {
+      reportLateWrite(api, collection, updated.key);
       notify(`Document saved through the API${elsewhere}`);
       return;
     }
@@ -323,6 +275,7 @@ export function CollectionsScreen({
       );
       const embedded = `Embedded through ${response.model ?? "the configured provider"}`;
       if (!write.onScreen()) {
+        reportLateWrite(api, collection, selected._key);
         notify(`${embedded}${elsewhere}`);
         return;
       }
@@ -345,14 +298,15 @@ export function CollectionsScreen({
     try {
       await api.delete(documentPath(selected._key));
       if (!write.onScreen()) {
+        reportLateWrite(api, collection, selected._key);
         notify(`Document deleted through the API${elsewhere}`);
         return;
       }
       // Offsets after the deleted row shift: read the page again, so the row
       // that moves up from the next page is shown, and the count again, which
       // also stays right when the deletion found nothing to remove.
-      setListRevision((current) => current + 1);
-      setCountRevision((current) => current + 1);
+      browsed.reload();
+      browsed.recount();
       setSelectedKey(undefined);
       setInspectorOpen(false);
       setDialog(null);
@@ -370,7 +324,7 @@ export function CollectionsScreen({
           categories={view.categories}
           category={category}
           collection={collection}
-          documentCount={totalCount}
+          documentCount={browsed.total}
           embedding={embedding}
           onCategory={filterChanged(setCategory)}
           onCreate={() => setDialog("create")}
@@ -417,12 +371,7 @@ export function CollectionsScreen({
             <ErrorAlert title={`Results may be incomplete. ${errors.join(" ")}`} />
           ) : null}
           {connected && errors.length ? (
-            <Button
-              onClick={
-                serverQuery ? searchState.retry : () => setListRevision((current) => current + 1)
-              }
-              size="small"
-            >
+            <Button onClick={serverQuery ? searchState.retry : browsed.reload} size="small">
               {serverQuery ? "Retry search" : "Retry collection"}
             </Button>
           ) : null}

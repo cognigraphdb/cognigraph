@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.127 - 2026-12-15
+
+- Console fix: when you leave a collection and come back while a create,
+  save, embedding or delete is still unanswered, the late answer no longer
+  counts a new document twice or puts an older version back over a newer
+  save. The collection reads its rows and count again instead, and a draft
+  open in the inspector stays open.
+
 ## v2.9.126 - 2026-12-15
 
 - Console fix: a search started while a save or an embedding is under way now
