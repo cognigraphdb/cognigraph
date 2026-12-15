@@ -216,6 +216,7 @@ async fn flow() {
                 INCARNATION,
                 tampered_job,
                 false,
+                crate::jobs::JobOrigin::Incoming,
             )
             .is_err()
     );

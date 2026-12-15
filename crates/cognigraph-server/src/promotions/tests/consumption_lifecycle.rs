@@ -178,6 +178,7 @@ async fn flow() {
         INCARNATION,
         tampered_snapshot,
         false,
+        crate::jobs::JobOrigin::Incoming,
     );
     assert!(
         tampered_source

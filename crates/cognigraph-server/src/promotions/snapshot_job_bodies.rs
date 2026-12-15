@@ -50,6 +50,18 @@ impl PromotionManager {
         if inline_body(&value) {
             let job = serde_json::from_value(value.clone())
                 .map_err(|error| unparseable_header(collection, key, error))?;
+            // An earlier part may have supplied only a detached body.
+            if snapshot.is_some()
+                && let Some(body) = self
+                    .backend
+                    .get_document(JOB_BODIES_COLLECTION, key)
+                    .await?
+                && !crate::jobs::same_frozen_body(&value, &body)
+            {
+                return Err(conflict(format!(
+                    "inline job `{key}` conflicts with its stored body"
+                )));
+            }
             return Ok((value, job));
         }
         let carried = snapshot
@@ -150,6 +162,19 @@ impl PromotionManager {
                     return Err(conflict(format!(
                         "detached and inline frozen body of job `{key}` differ"
                     )));
+                }
+            }
+            // Conversely the detached body may arrive after an inline row.
+            if header.is_none() {
+                for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+                    if let Some(row) = self.backend.get_document(collection, key).await?
+                        && inline_body(&row)
+                        && !crate::jobs::same_frozen_body(&row, body)
+                    {
+                        return Err(conflict(format!(
+                            "body of job `{key}` conflicts with its stored inline record"
+                        )));
+                    }
                 }
             }
             let Some(stored) = self

@@ -66,7 +66,7 @@ impl JobManager {
             .insert((tenant.to_string(), id.to_string()), failure);
     }
 
-    fn forget_stranded(&self, tenant: &str, id: &str) {
+    pub(super) fn forget_stranded(&self, tenant: &str, id: &str) {
         self.stranded
             .lock()
             .recover()

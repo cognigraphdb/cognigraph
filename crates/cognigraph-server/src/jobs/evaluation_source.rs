@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum JobOrigin {
+pub(crate) enum JobOrigin {
     Stored,
     Incoming,
 }
@@ -140,6 +140,7 @@ impl JobManager {
         incarnation: &str,
         job: JobRecord,
         archived: bool,
+        origin: JobOrigin,
     ) -> Result<crate::promotions::PromotionEvaluationSource, CogniGraphError> {
         if job.tenant != tenant || job.tenant_incarnation != incarnation {
             return Err(CogniGraphError::DocumentConflict(
@@ -149,7 +150,7 @@ impl JobManager {
         if archived {
             validate_archive_record(&job)?;
         }
-        self.promotion_evaluation_source_from_job(tenant, incarnation, job, JobOrigin::Stored)
+        self.promotion_evaluation_source_from_job(tenant, incarnation, job, origin)
     }
 
     pub(super) fn promotion_evaluation_source_from_job(

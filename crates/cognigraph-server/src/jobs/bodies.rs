@@ -49,7 +49,16 @@ impl JobManager {
         id: &str,
         body: &JobBody,
     ) -> Result<(), CogniGraphError> {
-        let mut document = serde_json::to_value(body)?;
+        self.put_body_document(tenant, id, serde_json::to_value(body)?)
+            .await
+    }
+
+    async fn put_body_document(
+        &self,
+        tenant: &str,
+        id: &str,
+        mut document: Value,
+    ) -> Result<(), CogniGraphError> {
         document["_key"] = json!(id);
         let created = CURRENT_TENANT
             .scope(
@@ -196,8 +205,11 @@ impl JobManager {
                     "job `{id}` has an unsafe archive duplicate"
                 )));
             }
-            let job: JobRecord = serde_json::from_value(document).map_err(named)?;
-            let stored = self.put_body(tenant, id, &job.body).await;
+            // Validate the typed payload but retain every frozen field, including
+            // extensions this binary does not interpret.
+            let job = JobRecord::deserialize(&document).map_err(named)?;
+            let body = json!({"input":document["input"],"_execution":document["_execution"]});
+            let stored = self.put_body_document(tenant, id, body).await;
             self.record_data_error(tenant, &stored);
             stored?;
             return Ok(Some(job.header));

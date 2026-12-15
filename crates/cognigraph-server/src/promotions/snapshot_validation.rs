@@ -141,6 +141,7 @@ impl PromotionManager {
                     incarnation,
                     job,
                     archived,
+                    crate::jobs::JobOrigin::Stored,
                 )?;
                 if source.job_id != *job_id {
                     return Err(conflict(
@@ -188,6 +189,7 @@ impl PromotionManager {
                     incarnation,
                     job,
                     archived,
+                    crate::jobs::JobOrigin::Incoming,
                 )?;
                 if source.job_id != *key {
                     return Err(conflict(

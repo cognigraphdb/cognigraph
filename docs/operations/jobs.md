@@ -423,8 +423,11 @@ separate operator decision.
 `_cognigraph_jobs` is the reserved collection for durable jobs. Persistent
 Native stores include the live records, bodies, catalog, and archive in
 snapshots and cold backups. A snapshot import validates each job with its
-body, and refuses a body for a job whose stored body differs unless the
-snapshot also carries that job's record. In-memory mode executes the API but cannot provide restart recovery.
+body. The input and execution data must agree across all inline and detached
+copies of a job, including records from earlier requests. Supplying a header
+does not permit replacing a frozen body. On a conflict, compare the export
+with the intended backup and restore a consistent history to a clean target.
+In-memory mode executes the API but cannot provide restart recovery.
 
 `GET /health/jobs` answers 503 while a collection, data, catalog or
 tenant-recovery error is latched by startup recovery or

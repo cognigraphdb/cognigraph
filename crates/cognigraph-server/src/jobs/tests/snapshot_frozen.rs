@@ -1,8 +1,7 @@
 //! Duplicate terminal records may differ only in archive metadata.
 use super::*;
 
-#[tokio::test]
-async fn snapshot_frozen_bodies_agree_before_import_and_cleanup() {
+async fn terminal() -> (Arc<NativeBackend>, AppState, String, Value, Value) {
     let store = Arc::new(NativeBackend::new());
     seed_raw(&*store).await;
     let state = AppState::new_shared(store.clone());
@@ -27,6 +26,83 @@ async fn snapshot_frozen_bodies_agree_before_import_and_cleanup() {
     let get = |collection| store.get_document(collection, &id);
     let body = get(JOB_BODIES_COLLECTION).await.unwrap().unwrap();
     let hot = join_body(get(JOBS_COLLECTION).await.unwrap().unwrap(), &body).unwrap();
+    (store, state, id, hot, body)
+}
+
+#[tokio::test]
+async fn split_request_body_conflicts_are_atomic() {
+    let (store, state, id, hot, mut body) = terminal().await;
+    body["_execution"]["extra"] = json!("different");
+    for inline_first in [true, false] {
+        let target = AppState::new_shared(Arc::new(NativeBackend::new()));
+        let mut pair = [(JOBS_COLLECTION, &hot), (JOB_BODIES_COLLECTION, &body)];
+        if !inline_first {
+            pair.reverse();
+        }
+        for (index, (name, row)) in pair.into_iter().enumerate() {
+            let result = target
+                .promotions
+                .import_snapshot(
+                    "default",
+                    "default",
+                    json!({"collections":{(name):{"type":"document","documents":{&id:row}}}}),
+                )
+                .await;
+            if index == 0 {
+                result.unwrap()
+            } else {
+                assert!(
+                    matches!(result, Err(CogniGraphError::DocumentConflict(_))),
+                    "{result:?}"
+                );
+            }
+        }
+        target.jobs.shutdown().await;
+    }
+    state.jobs.shutdown().await;
+    drop(store);
+}
+
+#[tokio::test]
+async fn archive_retains_raw_execution() {
+    let (store, state, id, mut hot, _) = terminal().await;
+    hot["_execution"]["extra"] = json!("kept");
+    store
+        .delete_document(JOB_BODIES_COLLECTION, &id)
+        .await
+        .unwrap();
+    store
+        .replace_document(JOBS_COLLECTION, &id, hot.clone())
+        .await
+        .unwrap();
+    state
+        .jobs
+        .archive_terminal(
+            "default",
+            "default",
+            JobActor::request(None),
+            Some(u64::MAX),
+            Some(10),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let body = store
+        .get_document(JOB_BODIES_COLLECTION, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(body["_execution"], hot["_execution"]);
+    state.jobs.shutdown().await;
+}
+
+#[tokio::test]
+async fn snapshot_frozen_bodies_agree_before_import_and_cleanup() {
+    let (store, state, id, hot, body) = terminal().await;
+    let jobs = &state.jobs;
+    let get = |collection| store.get_document(collection, &id);
     jobs.archive_terminal(
         "default",
         "default",

@@ -101,6 +101,33 @@ async fn legacy_store() -> (Arc<dyn GraphBackend>, AppState, PromotionTarget) {
     (raw, state, target)
 }
 
+#[test]
+fn legacy_digest_refusal_preserves_readiness() {
+    lifecycle(|| async {
+        let (source, state, _) = legacy_store().await;
+        let mut snapshot = source.export_snapshot().await.unwrap();
+        snapshot["collections"][JOBS_COLLECTION]["documents"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap()["input_digest"] = json!("0".repeat(64));
+        let target = AppState::new_shared(Arc::new(NativeBackend::new()));
+        target.promotions.configure_legacy_promotion_import(true);
+        let outcome = target
+            .promotions
+            .import_snapshot(TENANT, INCARNATION, snapshot)
+            .await;
+        assert!(
+            matches!(outcome, Err(CogniGraphError::DocumentConflict(_))),
+            "{outcome:?}"
+        );
+        target.jobs.health().unwrap();
+        state.jobs.shutdown().await;
+        target.jobs.shutdown().await;
+    });
+}
+
 async fn flow() {
     let (source_raw, source, target) = legacy_store().await;
     let mut snapshot = source_raw.export_snapshot().await.unwrap();

@@ -133,6 +133,7 @@ impl JobManager {
                         Some("cancellation was pending when the process stopped".into()),
                     );
                     self.save_raw(tenant, &job).await?;
+                    self.forget_stranded(tenant, &job.id);
                     self.metrics.canceled.fetch_add(1, Ordering::Relaxed);
                 }
                 JobStatus::Queued => {

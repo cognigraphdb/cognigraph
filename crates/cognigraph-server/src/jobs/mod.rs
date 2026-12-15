@@ -105,7 +105,7 @@ pub use manager::*;
 mod admission;
 
 mod evaluation_source;
-pub(crate) use evaluation_source::EvaluationSourceError;
+pub(crate) use evaluation_source::{EvaluationSourceError, JobOrigin};
 
 mod listing;
 

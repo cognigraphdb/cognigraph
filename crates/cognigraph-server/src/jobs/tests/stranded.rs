@@ -186,6 +186,30 @@ async fn an_unwritable_failure_strands_the_job_until_an_admin_recovers_it() {
 }
 
 #[tokio::test]
+async fn resumed_cancellation_releases_stranded_count() {
+    let state = seeded().await;
+    state.jobs.panic_worker_once();
+    let id = run_with_faults(&state, "resume-panic", &[JobStatus::Failed], ALL_WRITES).await;
+    wait_unscheduled(&state).await;
+    state
+        .jobs
+        .cancel("default", "default", &id, JobActor::request(None), None)
+        .await
+        .unwrap();
+    state.jobs.stop_failing_job_record_writes();
+    state.jobs.pause_tenant("default").await;
+    state
+        .jobs
+        .resume_and_recover(state.clone(), "default".into(), "default".into())
+        .await
+        .unwrap();
+    assert_eq!(record(&state, &id).await.status, JobStatus::Canceled);
+    assert!(!holds_slot(&state, &id));
+    assert_eq!(stranded_count(&state).await, 0);
+    state.jobs.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_panicked_worker_with_an_unwritable_failure_can_be_canceled_through_recovery() {
     let state = seeded().await;
     state.jobs.panic_worker_once();
