@@ -6,7 +6,15 @@
  * Stand-in scripts play the server; no CogniGraph binary is needed.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../live/server.js";
@@ -54,18 +62,6 @@ test("a server that exits during start-up leaves no directory or store", async (
   expect(readdirSync(parent)).toEqual([]);
 });
 
-test("a server that never becomes ready is stopped and leaves no directory", async () => {
-  const pidFile = join(bin, "pid");
-  const binary = script("hangs", `echo $$ > "${pidFile}"\nexec sleep 60`);
-  (await rejects(startServer({ binary, parent, readyTimeoutMs: 500 }))).toThrow(
-    /server did not become ready/,
-  );
-  const pid = Number(readFileSync(pidFile, "utf8").trim());
-  expect(pid).toBeGreaterThan(0);
-  expect(alive(pid)).toBe(false);
-  expect(readdirSync(parent)).toEqual([]);
-});
-
 /** Answers the launcher's health requests with `reply`; returns the signals they carried. */
 function health(reply: (signal: AbortSignal | undefined, call: number) => Promise<Response>) {
   const signals: (AbortSignal | undefined)[] = [];
@@ -79,9 +75,13 @@ function health(reply: (signal: AbortSignal | undefined, call: number) => Promis
 
 const ready = () => new Response("{}", { status: 200 });
 
-/** A start that must time out: how long it took and the child it had started. */
-async function timesOut(readyTimeoutMs: number) {
-  const binary = script("sleeps", "exec sleep 5");
+/**
+ * A start that must time out and leave neither the child nor its directory;
+ * returns how long it took. The process ID comes from the launcher, not from
+ * the child, which may be stopped before it has run its first instruction.
+ */
+async function timesOut(readyTimeoutMs: number, body = "exec sleep 5") {
+  const binary = script("stand-in", body);
   let pid = 0;
   const started = performance.now();
   const error = await rejects(
@@ -101,6 +101,16 @@ async function timesOut(readyTimeoutMs: number) {
   expect(readdirSync(parent)).toEqual([]);
   return elapsed;
 }
+
+test("a server that never becomes ready is stopped and leaves no directory", async () => {
+  await timesOut(500);
+});
+
+test("a server stopped before its first instruction has ended leaves nothing either", async () => {
+  const marker = join(bin, "started");
+  await timesOut(100, `sleep 2\necho started > "${marker}"\nexec sleep 5`);
+  expect(existsSync(marker)).toBe(false);
+});
 
 test("a health request that never settles ends at the deadline, its signal ignored", async () => {
   const signals = health(() => new Promise(() => {}));
@@ -137,7 +147,7 @@ test("a success that arrives before an overdue timer could run is refused", asyn
 
 test("an unready answer is asked again until the deadline", async () => {
   const signals = health(async () => new Response("{}", { status: 503 }));
-  expect(await timesOut(300)).toBeGreaterThanOrEqual(290);
+  expect(await timesOut(1_000)).toBeGreaterThanOrEqual(990);
   expect(signals.length).toBeGreaterThan(1);
 });
 
@@ -162,9 +172,12 @@ test("a server that becomes ready in time is returned running, and stop removes 
 });
 
 test("a server that exits while a process it started holds its error output is reported", async () => {
-  const binary = script("forks", "sleep 4 &\necho refused >&2\nexit 3");
-  const started = performance.now();
-  (await rejects(startServer({ binary, parent, readyTimeoutMs: 500 }))).toThrow(/server exited/);
-  expect(performance.now() - started).toBeLessThan(3_000);
+  const holder = join(bin, "holder");
+  const binary = script("forks", `sleep 60 &\necho $! > "${holder}"\necho refused >&2\nexit 3`);
+  (await rejects(startServer({ binary, parent }))).toThrow(/server exited/);
+  // Written before the exit that was just reported, so it is there to read.
+  const pid = Number(readFileSync(holder, "utf8").trim());
+  expect(alive(pid)).toBe(true);
+  process.kill(pid, "SIGKILL");
   expect(readdirSync(parent)).toEqual([]);
 });

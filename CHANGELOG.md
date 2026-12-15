@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.133 - 2026-12-15
+
+- Maintenance: the TypeScript client's launcher tests no longer fail on a
+  machine too busy to start the stand-in server before the timeout. The client
+  itself is unchanged.
+
 ## v2.9.132 - 2026-12-15
 
 - Maintenance: the TypeScript client's live-test launcher keeps to its ready
