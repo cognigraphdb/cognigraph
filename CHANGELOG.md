@@ -3,6 +3,13 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.128 - 2026-12-15
+
+- Console fix: typing `EXPLAIN ANALYZE ANALYZE …`, also with comments, line
+  breaks or mixed case between the words, no longer makes the editor's
+  automatic check run the query. The repeated word is marked in the editor
+  and nothing is sent. Run still executes a valid `EXPLAIN ANALYZE`.
+
 ## v2.9.127 - 2026-12-15
 
 - Console fix: when you leave a collection and come back while a create,
