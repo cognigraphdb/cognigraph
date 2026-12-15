@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.124 - 2026-12-15
+
+- Documentation (Enterprise, multi-tenant): the jobs guide explains the first
+  request to a tenant after a start. It runs the recovery that startup
+  deferred, which can repair the job catalog and promotion heads, also when
+  the request is a read or a recovery preview. The preview itself writes no
+  record.
+
 ## v2.9.123 - 2026-12-15
 
 - Documentation: the jobs guide, the promotion guide and the API reference now

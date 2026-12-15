@@ -277,7 +277,7 @@ route has a preview:
 | Request | CLI | Tenant fenced by a failed recovery | Any other tenant |
 |---|---|---|---|
 | `POST /api/admin/jobs/recover` with `{}` | `cognigraph job recover` | recovers it again | finishes stranded jobs |
-| the same with `{"dry_run": true}` | `cognigraph job recover --dry-run` | refused with 409, nothing changes | lists stranded jobs, writes nothing |
+| the same with `{"dry_run": true}` | `cognigraph job recover --dry-run` | refused with 409, nothing changes | lists stranded jobs, writes nothing ([first request](#the-first-request-after-a-start)) |
 | `POST /api/admin/promotions/recover`, no body | `cognigraph promotion recover` | recovers it again | validates the promotion records and repairs their heads |
 
 The preview of a fenced tenant is refused because only the retry could show
@@ -289,6 +289,27 @@ a fenced tenant without changing it, read `GET /health/jobs`,
 A worker error or panic clears stale running/scheduler state and attempts a
 durable failed transition; its slot is released only when that terminal write
 succeeds.
+
+#### The first request after a start
+
+A tenant that startup deferred is recovered when the first request of one of
+its users is admitted, before the route reads the request. So the first
+request can write to the tenant's store even when it is a read or has
+`dry_run` set: missing or stale catalog rows are written, duplicate and orphan
+ones removed, and promotion and deployment heads repaired. A recovery preview
+sent first reports the state after those repairs. Its promise covers the
+route's own work: it writes no record beyond that recovery, and a later
+preview writes none at all. When a record cannot be recovered at that moment,
+the tenant is fenced and that first preview is already refused with 409; a
+store that cannot be opened answers with its own error (500), and later
+previews with 409 until a recovery succeeds.
+
+To compare a store before and after a preview, send any other authenticated
+request for the tenant first, for example `GET /api/admin/jobs/status`, and
+take the first copy after it. To see what the recovery itself changes, copy
+the stopped store before the start. A store that is not split by tenant, and
+a tenant with unfinished durable work, are recovered at startup instead, with
+the same repairs.
 
 ### Stranded jobs
 
@@ -314,9 +335,11 @@ them. A remembered failure is written as `Failed` (retryable as usual), a
 pending cancellation is finished as `Canceled`, and any other `Running` record
 is requeued and scheduled, as a restart would. Each recovered job reports its
 `id`, `from` and `to`. If the store still refuses the write, the request
-fails and the remaining jobs stay as they were. A dry run never writes,
-schedules or lifts a fence; for a tenant fenced by a failed recovery it
-answers 409 instead of a list. A restart requeues stranded
+fails and the remaining jobs stay as they were. A dry run writes no
+record, schedules nothing and lifts no fence; for a tenant fenced by a failed
+recovery it answers 409 instead of a list. Recovery that the
+[first request after a start](#the-first-request-after-a-start) triggers is
+not part of the preview and does write. A restart requeues stranded
 `Running` records as before; the remembered failure is held in memory only.
 
 ### Catalog reconciliation and archival

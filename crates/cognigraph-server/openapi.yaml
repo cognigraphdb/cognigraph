@@ -6146,7 +6146,9 @@ paths:
         would. Jobs a worker holds or has scheduled are never touched. With
         dry_run the jobs are reported and nothing is written. A tenant
         fenced by a failed recovery is recovered again first, jobs and
-        promotion records; with dry_run that is refused with 409.
+        promotion records; with dry_run that is refused with 409. The first
+        request to a tenant after a start runs the recovery that startup
+        deferred before this operation, also when it is a dry run.
       requestBody:
         required: true
         content:
