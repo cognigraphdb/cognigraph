@@ -126,19 +126,19 @@ export class CogniGraph {
   async query<T = unknown>(query: string, bindVars: BindVars = {}, options?: CallOptions) {
     const body = { query, bind_vars: bindVars };
     return results<T>(
-      await this.call("POST", "/api/search/query", body, { ...options, idempotent: true }),
+      await this.send("POST", "/api/search/query", body, { ...options, idempotent: true }),
     );
   }
 
   /** CGQL mutations (`POST /api/query`); never retried automatically. */
   async mutate<T = unknown>(query: string, bindVars: BindVars = {}, options?: CallOptions) {
     const body = { query, bind_vars: bindVars };
-    return results<T>(await this.call("POST", "/api/query", body, noRetry(options)));
+    return results<T>(await this.send("POST", "/api/query", body, noRetry(options)));
   }
 
   /** Atomic multi-operation write: every op applies or none does. */
   async batch<T = unknown>(ops: BatchOp[], options?: CallOptions) {
-    return results<T>(await this.call("POST", "/api/batch", { ops }, noRetry(options)));
+    return results<T>(await this.send("POST", "/api/batch", { ops }, noRetry(options)));
   }
 
   readonly documents = {
@@ -166,23 +166,23 @@ export class CogniGraph {
       const query = new URLSearchParams({ collection });
       if (page.limit !== undefined) query.set("limit", String(page.limit));
       if (page.offset !== undefined) query.set("offset", String(page.offset));
-      const { status, body } = await this.send("GET", `/api/documents?${query}`, undefined, {
+      const reply = await this.send("GET", `/api/documents?${query}`, undefined, {
         ...options,
         idempotent: true,
       });
-      const rows = results<StoredDocument<T>>(body);
+      const rows = results<StoredDocument<T>>(reply);
       // The whole page is checked before any row is returned, so a walk never
       // yields part of a page it then refuses.
       const bad = rows.findIndex((row) => !isStored(row));
       if (bad !== -1) {
         throw new ProtocolError(
           `documents.list: row ${bad} is not a document with a string \`_id\` and \`_key\``,
-          { status, body },
+          reply,
         );
       }
-      const next = (body as { next_offset?: unknown }).next_offset;
+      const next = (reply.body as { next_offset?: unknown }).next_offset;
       if (next !== null && !Number.isSafeInteger(next)) {
-        throw new ProtocolError("list response has no `next_offset`", { status: 200, body });
+        throw new ProtocolError("list response has no `next_offset`", reply);
       }
       // The server sends a next offset only after a full page, as the
       // requested offset plus its rows. Anything else would make a walk
@@ -191,7 +191,7 @@ export class CogniGraph {
       if (next !== null && (rows.length === 0 || next !== start + rows.length)) {
         throw new ProtocolError(
           `list response's \`next_offset\` ${next} does not follow offset ${start} and its ${rows.length} rows`,
-          { status: 200, body },
+          reply,
         );
       }
       return { results: rows, count: rows.length, nextOffset: next as number | null };
@@ -431,10 +431,11 @@ function noRetry(options?: CallOptions): Send {
   return { ...options, idempotent: false };
 }
 
-function results<T>(body: unknown): T[] {
-  const rows = (body as { results?: unknown } | null)?.results;
+/** The rows of a reply; a refused one keeps the status and body it came with. */
+function results<T>(reply: Received): T[] {
+  const rows = (reply.body as { results?: unknown } | null)?.results;
   if (!Array.isArray(rows)) {
-    throw new ProtocolError("response has no `results` array", { status: 200, body });
+    throw new ProtocolError("response has no `results` array", reply);
   }
   return rows as T[];
 }
