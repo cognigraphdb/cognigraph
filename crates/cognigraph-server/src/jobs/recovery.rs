@@ -3,15 +3,29 @@
 use super::*;
 
 impl JobManager {
-    pub async fn recover_tenant(
+    /// Recover the tenant's jobs and, when none is left to run, clear its
+    /// pending-work marker. A submission and a retry mark the tenant and
+    /// write their record under the transition lock, so the count and the
+    /// clear share one hold of it: no job can be admitted between them and
+    /// lose its marker. Returns the recovered job count, and apart from it
+    /// whether the marker could be cleared.
+    pub async fn recover_tenant_and_marker(
         self: &Arc<Self>,
         state: AppState,
         tenant: String,
         incarnation: String,
-    ) -> Result<usize, CogniGraphError> {
+    ) -> Result<(usize, Result<(), CogniGraphError>), CogniGraphError> {
         self.reconcile_fully(&tenant, &incarnation).await?;
-        self.recover_tenant_prepared(state, tenant, incarnation, false)
-            .await
+        self.ensure_repository(&tenant).await?;
+        let _guard = self.transition_lock.lock().await;
+        let recovered = self
+            .recover_tenant_locked(&state, &tenant, &incarnation, false)
+            .await?;
+        let marker = match recovered {
+            0 => crate::tenancy::clear_pending_work(&state, &tenant).await,
+            _ => Ok(()),
+        };
+        Ok((recovered, marker))
     }
 
     /// Rebuild the tenant's derived queue state while it remains fenced, then
@@ -23,28 +37,28 @@ impl JobManager {
         incarnation: String,
     ) -> Result<usize, CogniGraphError> {
         self.reconcile_fully(&tenant, &incarnation).await?;
-        self.recover_tenant_prepared(state, tenant, incarnation, true)
+        self.ensure_repository(&tenant).await?;
+        let _guard = self.transition_lock.lock().await;
+        self.recover_tenant_locked(&state, &tenant, &incarnation, true)
             .await
     }
 
-    pub(super) async fn recover_tenant_prepared(
+    /// The caller holds the transition lock.
+    async fn recover_tenant_locked(
         self: &Arc<Self>,
-        state: AppState,
-        tenant: String,
-        incarnation: String,
+        state: &AppState,
+        tenant: &str,
+        incarnation: &str,
         resume: bool,
     ) -> Result<usize, CogniGraphError> {
-        self.ensure_repository(&tenant).await?;
-        let _guard = self.transition_lock.lock().await;
-        self.forget_bodies(&tenant);
-        let worker_active = self.running_tenant.lock().recover().as_deref()
-            == Some(tenant.as_str())
+        self.forget_bodies(tenant);
+        let worker_active = self.running_tenant.lock().recover().as_deref() == Some(tenant)
             || self
                 .scheduled
                 .lock()
                 .recover()
                 .iter()
-                .any(|(scheduled_tenant, _)| scheduled_tenant == &tenant);
+                .any(|(scheduled_tenant, _)| scheduled_tenant == tenant);
         if worker_active {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "tenant `{tenant}` cannot be recovered while its worker is active"
@@ -56,17 +70,17 @@ impl JobManager {
         // Headers only: a terminal job needs nothing here, so its frozen
         // body is never loaded. Reconciliation, which runs first, has
         // validated the stored records.
-        for header in self.list_headers(&tenant).await? {
+        for header in self.list_headers(tenant).await? {
             if header.tenant != tenant
                 || header.tenant_incarnation != incarnation
                 || header.status.terminal()
             {
                 continue;
             }
-            let Some(mut job) = self.get_raw(&tenant, &header.id).await? else {
+            let Some(mut job) = self.get_raw(tenant, &header.id).await? else {
                 continue;
             };
-            self.validate_recoverable_job(&tenant, &incarnation, &job)?;
+            self.validate_recoverable_job(tenant, incarnation, &job)?;
             match job.status {
                 JobStatus::Running => {
                     let from = job.status;
@@ -81,9 +95,9 @@ impl JobManager {
                         Some(JobStatus::Queued),
                         Some("process restarted before a terminal checkpoint".into()),
                     );
-                    self.save_raw(&tenant, &job).await?;
+                    self.save_raw(tenant, &job).await?;
                     self.metrics.recovered.fetch_add(1, Ordering::Relaxed);
-                    active.insert((tenant.clone(), incarnation.clone(), job.id.clone()));
+                    active.insert((tenant.to_string(), incarnation.to_string(), job.id.clone()));
                     ready.push((job.created_at_ms, job.id.clone()));
                     recovered += 1;
                 }
@@ -100,11 +114,11 @@ impl JobManager {
                         Some(JobStatus::Canceled),
                         Some("cancellation was pending when the process stopped".into()),
                     );
-                    self.save_raw(&tenant, &job).await?;
+                    self.save_raw(tenant, &job).await?;
                     self.metrics.canceled.fetch_add(1, Ordering::Relaxed);
                 }
                 JobStatus::Queued => {
-                    active.insert((tenant.clone(), incarnation.clone(), job.id.clone()));
+                    active.insert((tenant.to_string(), incarnation.to_string(), job.id.clone()));
                     ready.push((job.created_at_ms, job.id.clone()));
                     recovered += 1;
                 }
@@ -114,22 +128,22 @@ impl JobManager {
         {
             let mut active_jobs = self.active_jobs.lock().recover();
             active_jobs.retain(|(active_tenant, active_incarnation, _)| {
-                active_tenant != &tenant || active_incarnation != &incarnation
+                active_tenant != tenant || active_incarnation != incarnation
             });
             active_jobs.extend(active);
         }
         if resume {
-            self.paused_tenants.lock().recover().remove(&tenant);
-            self.import_fences.lock().recover().remove(&tenant);
+            self.paused_tenants.lock().recover().remove(tenant);
+            self.import_fences.lock().recover().remove(tenant);
         }
         // Recovered: a fence set by an earlier failed recovery is lifted
         // before the ready jobs are queued.
-        self.lift_recovery_fence(&tenant);
+        self.lift_recovery_fence(tenant);
         ready.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
         for (_, id) in ready {
-            self.enqueue(&state, tenant.clone(), id);
+            self.enqueue(state, tenant.to_string(), id);
         }
-        self.data_errors.lock().recover().remove(&tenant);
+        self.data_errors.lock().recover().remove(tenant);
         Ok(recovered)
     }
 }

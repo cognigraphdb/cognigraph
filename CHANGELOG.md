@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.120 - 2026-12-15
+
+- Data-integrity fix (Enterprise, multi-tenant): a job submitted or retried
+  while an Admin's recovery of a fenced tenant was finishing could be left out
+  of the next startup's recovery and wait, queued, for the tenant's next
+  request. Recovery now settles which tenants hold unfinished work under the
+  same lock as job admission.
+
 ## v2.9.119 - 2026-12-15
 
 - Changed results: `ABS`, `FLOOR`, `CEIL` and `ROUND` of an integer, and

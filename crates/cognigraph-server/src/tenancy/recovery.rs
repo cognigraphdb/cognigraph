@@ -29,6 +29,9 @@ pub struct RecoveryLedger {
     deferred: Mutex<HashMap<String, String>>,
     /// Tenants whose recovery failed, with the error, until a retry succeeds.
     failed: Mutex<HashMap<String, String>>,
+    /// Holds a recovery that counted no work just before it clears the marker.
+    #[cfg(test)]
+    before_clear: marker_race_tests::Hold,
 }
 
 impl RecoveryLedger {
@@ -82,6 +85,17 @@ pub async fn mark_pending_work(state: &AppState, tenant: &str) -> Result<()> {
     }
 }
 
+/// Clear `tenant`'s marker. The caller holds the jobs' transition lock and
+/// counted no work under it: every admission marks under the same lock.
+pub async fn clear_pending_work(state: &AppState, tenant: &str) -> Result<()> {
+    let Some(auth) = keeps_markers(state) else {
+        return Ok(());
+    };
+    #[cfg(test)]
+    state.tenant_recovery.before_clear.wait().await;
+    auth.clear_pending_work(tenant).await
+}
+
 /// Recover one tenant's durable jobs and promotion heads now, fence what
 /// fails, and bring its marker in line with what is left. Returns the
 /// recovered job count, or the tenant's first recovery error once it is
@@ -91,11 +105,14 @@ async fn recover_tenant(
     tenant: &str,
     incarnation: &str,
 ) -> Result<std::result::Result<usize, CogniGraphError>> {
-    let jobs = state
+    let (jobs, marker) = match state
         .jobs
-        .recover_tenant(state.clone(), tenant.to_string(), incarnation.to_string())
+        .recover_tenant_and_marker(state.clone(), tenant.to_string(), incarnation.to_string())
         .await
-        .map_err(|error| tenant_failure("durable job", tenant, error));
+    {
+        Ok((count, marker)) => (Ok(count), marker),
+        Err(error) => (Err(tenant_failure("durable job", tenant, error)), Ok(())),
+    };
     match &jobs {
         Ok(count) if *count > 0 => tracing::info!(tenant, count, "recovered durable jobs"),
         Ok(_) => {}
@@ -119,12 +136,12 @@ async fn recover_tenant(
     {
         tracing::info!(tenant, count = repaired, "repaired derived promotion heads");
     }
-    if let Some(auth) = keeps_markers(state) {
-        // Work that could not be recovered stays marked for the next start.
-        match &jobs {
-            Ok(0) => auth.clear_pending_work(tenant).await?,
-            _ => auth.mark_pending_work(tenant).await?,
-        }
+    // Job recovery cleared the marker if it counted no work; by now a new
+    // job may have set it again. Work that is left, or could not be
+    // recovered, is marked for the next start.
+    marker?;
+    if !matches!(&jobs, Ok(0)) {
+        mark_pending_work(state, tenant).await?;
     }
     let outcome = match (jobs, promotions) {
         (Ok(count), Ok(_)) => {
@@ -273,6 +290,10 @@ pub async fn retry_failed_recovery(
         .await?
         .map(|_| ())
 }
+
+#[cfg(test)]
+#[path = "recovery_marker_race_tests.rs"]
+mod marker_race_tests;
 
 #[cfg(test)]
 #[path = "recovery_poison_tests.rs"]

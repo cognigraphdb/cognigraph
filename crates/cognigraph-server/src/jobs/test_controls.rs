@@ -3,6 +3,20 @@
 use super::*;
 
 impl JobManager {
+    /// `recover_tenant_and_marker` as one result, for tests of the jobs alone.
+    #[cfg(test)]
+    pub(crate) async fn recover_tenant(
+        self: &Arc<Self>,
+        state: AppState,
+        tenant: String,
+        incarnation: String,
+    ) -> Result<usize, CogniGraphError> {
+        let (recovered, marker) = self
+            .recover_tenant_and_marker(state, tenant, incarnation)
+            .await?;
+        marker.map(|()| recovered)
+    }
+
     /// Fail the next `count` job-record writes whose new status is one of
     /// `statuses` (`usize::MAX`: until stopped).
     #[cfg(test)]

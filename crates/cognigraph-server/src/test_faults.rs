@@ -24,7 +24,7 @@ pub(crate) struct FaultyBackend {
     failing_lists: Mutex<HashSet<String>>,
     /// Collections whose single-document reads fail.
     failing_gets: Mutex<HashSet<String>>,
-    /// Collections whose document creates and batch writes fail.
+    /// Collections whose document creates, deletes and batch writes fail.
     failing_writes: Mutex<HashSet<String>>,
     /// Every text search fails.
     failing_searches: AtomicBool,
@@ -136,6 +136,7 @@ impl GraphBackend for FaultyBackend {
         self.inner.replace_document(c, key, doc).await
     }
     async fn delete_document(&self, c: &str, key: &str) -> Result<bool> {
+        self.check_write(c)?;
         self.inner.delete_document(c, key).await
     }
     async fn list_documents(
