@@ -12,6 +12,7 @@ import {
   count,
   indexDescription,
   nonEmptyString,
+  objectWith,
   optional,
   shaped,
   string,
@@ -165,11 +166,20 @@ export class CogniGraph {
       const query = new URLSearchParams({ collection });
       if (page.limit !== undefined) query.set("limit", String(page.limit));
       if (page.offset !== undefined) query.set("offset", String(page.offset));
-      const body = await this.call("GET", `/api/documents?${query}`, undefined, {
+      const { status, body } = await this.send("GET", `/api/documents?${query}`, undefined, {
         ...options,
         idempotent: true,
       });
       const rows = results<StoredDocument<T>>(body);
+      // The whole page is checked before any row is returned, so a walk never
+      // yields part of a page it then refuses.
+      const bad = rows.findIndex((row) => !isStored(row));
+      if (bad !== -1) {
+        throw new ProtocolError(
+          `documents.list: row ${bad} is not a document with a string \`_id\` and \`_key\``,
+          { status, body },
+        );
+      }
       const next = (body as { next_offset?: unknown }).next_offset;
       if (next !== null && !Number.isSafeInteger(next)) {
         throw new ProtocolError("list response has no `next_offset`", { status: 200, body });
@@ -415,6 +425,7 @@ const MAX_PAGE_SIZE = 1000;
 
 /** The identity fields of a stored document; its other fields are the caller's. */
 const STORED = { _id: string, _key: string };
+const isStored = objectWith(STORED);
 
 function noRetry(options?: CallOptions): Send {
   return { ...options, idempotent: false };
