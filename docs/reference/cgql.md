@@ -723,8 +723,9 @@ field map is allocated a node at a time.
   `RETURN` values included. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
-- Kept for the duration of the step: `SORT` keys, the candidates an
-  `UPSERT` search with a `null` field reads, the rows a subquery
+- Kept for the duration of the step: `SORT` keys, the documents an
+  `UPSERT` search reads, by `_key` or by a scan (when `RETURN` uses `OLD`,
+  the match is kept until that row is done), the rows a subquery
   builds, which are returned when the subquery finishes, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - While one expression is evaluated, every variable, attribute, bind

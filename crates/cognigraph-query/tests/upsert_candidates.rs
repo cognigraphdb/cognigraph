@@ -2,7 +2,8 @@
 //! fields alone (a `null` matches only a field that is present and null, so
 //! it cannot be pushed to the backend). That read asks for no more rows than
 //! the source-row cap has left plus one, counts the candidates against the
-//! memory budget, and writes nothing when either refuses.
+//! memory budget, and writes nothing when either refuses. A candidate found
+//! by `_key` counts against the memory budget in the same way.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -288,4 +289,103 @@ async fn null_search_candidates_count_against_the_memory_budget() {
         Ok(vec![])
     );
     assert_eq!(backend.writes(), ["insert 1", "insert 2", "insert 3"]);
+}
+
+/// What the budget counts for `b` below: 32, one field-map node, and per
+/// field 16, its name and what its value holds beyond 32.
+const MATCH_BYTES: u64 = 32 + 640 + (16 + 4 + 17) + (16 + 1) + (16 + 3 + 16 + 8192);
+
+/// `b`, whose `f` is an explicit null, with 8 KiB of text.
+fn large_match() -> CountingBackend {
+    CountingBackend::new(
+        0,
+        0,
+        &[json!({"_key": "b", "f": null, "pad": "x".repeat(8192)})],
+    )
+}
+
+/// The smallest memory budget `query` answers within: the most the meter
+/// held at once.
+async fn smallest_budget(query: &str) -> u64 {
+    let (mut refused, mut enough) = (0u64, 1 << 20);
+    while enough - refused > 1 {
+        let middle = refused + (enough - refused) / 2;
+        match run(&large_match(), query, memory(middle)).await {
+            Ok(_) => enough = middle,
+            Err(error) => {
+                assert_eq!(error, ExecutionError::MemoryBudgetExceeded(middle));
+                refused = middle;
+            }
+        }
+    }
+    enough
+}
+
+#[tokio::test]
+async fn a_candidate_found_by_key_costs_what_a_scanned_one_does() {
+    for (search, written) in [
+        // Matches by key, by key and the explicit null, and by a scan.
+        (r#"{_key: "b"}"#, "update b"),
+        (r#"{_key: "b", f: null}"#, "update b"),
+        ("{f: null}", "update b"),
+        // Read by key, then refused by the other field.
+        (r#"{_key: "b", f: 1}"#, "insert z"),
+        (r#"{_key: "b", absent: null}"#, "insert z"),
+    ] {
+        let query = format!("UPSERT {search} INSERT {{_key: \"z\"}} UPDATE {{n: 3}} IN m RETURN 1");
+        assert_eq!(smallest_budget(&query).await, MATCH_BYTES, "{search}");
+        // One byte short: refused before anything is written.
+        let backend = large_match();
+        assert_eq!(
+            run(&backend, &query, memory(MATCH_BYTES - 1)).await,
+            Err(ExecutionError::MemoryBudgetExceeded(MATCH_BYTES - 1)),
+            "{search}"
+        );
+        assert_eq!(backend.writes(), Vec::<String>::new(), "{search}");
+        assert_eq!(
+            run(&backend, &query, memory(MATCH_BYTES)).await,
+            Ok(vec![json!(1)]),
+            "{search}"
+        );
+        assert_eq!(backend.writes(), [written], "{search}");
+    }
+    // A key that holds nothing costs nothing to keep.
+    let backend = large_match();
+    let absent = r#"UPSERT {_key: "c"} INSERT {_key: "z"} UPDATE {n: 3} IN m RETURN 1"#;
+    assert_eq!(
+        run(&backend, absent, memory(2048)).await,
+        Ok(vec![json!(1)])
+    );
+    assert_eq!(backend.writes(), ["insert z"]);
+}
+
+#[tokio::test]
+async fn an_upsert_match_is_counted_for_as_long_as_it_is_held() {
+    for search in [r#"{_key: "b"}"#, "{f: null}"] {
+        // Not read by RETURN: given back once it is chosen, so neither the
+        // payload nor the next row's match is added to it.
+        let rows = format!(
+            "FOR i IN [1, 2, 3] UPSERT {search} INSERT {{_key: \"z\"}} \
+             UPDATE {{n: LENGTH(\"{}\")}} IN m RETURN i",
+            "y".repeat(8000)
+        );
+        let backend = large_match();
+        assert_eq!(
+            run(&backend, &rows, memory(MATCH_BYTES + 2048)).await,
+            Ok(vec![json!(1), json!(2), json!(3)]),
+            "{search}"
+        );
+        assert_eq!(backend.writes(), ["update b", "update b", "update b"]);
+        // Read by RETURN as OLD: still held when RETURN copies its text, and
+        // given back before the next row's match is read.
+        let old = format!(
+            "FOR i IN [1, 2, 3] UPSERT {search} INSERT {{_key: \"z\"}} \
+             UPDATE {{n: 3}} IN m RETURN LENGTH(OLD.pad)"
+        );
+        let smallest = smallest_budget(&old).await;
+        assert!(
+            (MATCH_BYTES + 8192..2 * MATCH_BYTES + 2048).contains(&smallest),
+            "{search}: {smallest}"
+        );
+    }
 }

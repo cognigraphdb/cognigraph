@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.9.115 - 2026-12-15
+
+- Fix: an `UPSERT` that finds its document by `_key` now counts that document
+  against the query's memory budget, as one found by a scan already did. Over
+  the budget, the row is refused before it is written.
+
 ## v2.9.114 - 2026-12-14
 
 - Fix: `SLICE` truncates a negative fractional start or length toward zero
