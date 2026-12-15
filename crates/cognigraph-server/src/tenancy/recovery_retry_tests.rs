@@ -18,11 +18,11 @@ use crate::jobs::{JobActor, JobKind, JobManager, JobRecord, JobStatus, RetryMode
 use crate::state::AppState;
 use crate::test_faults::FaultyBackend;
 
-const TENANT: &str = "t001";
+pub(super) const TENANT: &str = "t001";
 
 /// Tenant stores that outlive one "process", as files would.
 #[derive(Clone, Default)]
-struct Disk(Arc<Mutex<HashMap<String, Arc<NativeBackend>>>>);
+pub(super) struct Disk(Arc<Mutex<HashMap<String, Arc<NativeBackend>>>>);
 
 impl Disk {
     fn registry(&self) -> Arc<TenantRegistry> {
@@ -43,7 +43,7 @@ impl Disk {
 }
 
 /// One "process" over the shared control store and tenant stores.
-async fn start(control: &Arc<FaultyBackend>, disk: &Disk) -> AppState {
+pub(super) async fn start(control: &Arc<FaultyBackend>, disk: &Disk) -> AppState {
     let registry = disk.registry();
     let mut state = AppState::new_shared(Arc::new(super::RoutedBackend::new(registry.clone())));
     state.tenant_registry = Some(registry);
@@ -52,18 +52,18 @@ async fn start(control: &Arc<FaultyBackend>, disk: &Disk) -> AppState {
     state
 }
 
-fn open(state: &AppState) -> Vec<String> {
+pub(super) fn open(state: &AppState) -> Vec<String> {
     let mut names = state.tenant_registry.as_ref().unwrap().open_tenants();
     names.sort();
     names
 }
 
-async fn marked(state: &AppState) -> Vec<String> {
+pub(super) async fn marked(state: &AppState) -> Vec<String> {
     let markers = state.auth.as_ref().unwrap().pending_work().await.unwrap();
     markers.expect("markers are complete").into_iter().collect()
 }
 
-async fn wait_terminal(state: &AppState, incarnation: &str, id: &str) -> JobRecord {
+pub(super) async fn wait_terminal(state: &AppState, incarnation: &str, id: &str) -> JobRecord {
     for _ in 0..500 {
         let job = state.jobs.get(TENANT, incarnation, id).await.unwrap();
         if job.status.terminal() {
@@ -75,7 +75,7 @@ async fn wait_terminal(state: &AppState, incarnation: &str, id: &str) -> JobReco
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Ending {
+pub(super) enum Ending {
     Failed,
     Canceled,
 }
@@ -83,7 +83,7 @@ enum Ending {
 /// A store whose only job ended `ending` and whose tenant marker was then
 /// cleared by a restart: returns the control store, the tenant stores, the
 /// tenant's incarnation and the job id.
-async fn a_finished_job(ending: Ending) -> (Arc<FaultyBackend>, Disk, String, String) {
+pub(super) async fn a_finished_job(ending: Ending) -> (Arc<FaultyBackend>, Disk, String, String) {
     let control = Arc::new(FaultyBackend::default());
     let disk = Disk::default();
     let auth = AuthProvider::new(control.clone()).await.unwrap();
@@ -161,7 +161,7 @@ async fn a_finished_job(ending: Ending) -> (Arc<FaultyBackend>, Disk, String, St
     (control, disk, incarnation, id)
 }
 
-async fn retry(
+pub(super) async fn retry(
     state: &AppState,
     incarnation: &str,
     id: &str,
