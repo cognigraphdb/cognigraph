@@ -14,6 +14,27 @@ fn cli() -> Command {
     command
 }
 
+#[cfg(unix)]
+#[test]
+fn closed_stdout_does_not_hide_publication() {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    let (writer, reader) = UnixStream::pair().unwrap();
+    drop(reader);
+    let temp = tempfile::tempdir().unwrap();
+    let dest = temp.path().join("store.redb");
+    let result = cli()
+        .args(["import", "--from-arangodump"])
+        .arg(fixture("3.12/shop-plain"))
+        .arg("--output")
+        .arg(&dest)
+        .stdout(Stdio::from(OwnedFd::from(writer)))
+        .output()
+        .unwrap();
+    assert!(dest.is_file());
+    assert_eq!(result.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("published"));
+}
+
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/arangodump")

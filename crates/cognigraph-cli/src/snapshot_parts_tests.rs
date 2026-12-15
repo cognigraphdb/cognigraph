@@ -13,6 +13,39 @@ use serde_json::{Value, json};
 
 use super::{Summary, send_in_parts};
 
+#[test]
+fn concurrent_source_changes_do_not_change_later_parts() {
+    let docs: serde_json::Map<String, Value> = (0..180)
+        .map(|i| {
+            let key = format!("k{i:04}");
+            (key.clone(), json!({"_key":key,"data":"a".repeat(1024)}))
+        })
+        .collect();
+    let snapshot = json!({"collections":{"notes":{"type":"document","documents":docs}}});
+    let file = file_of(&snapshot);
+    let mut count = 0;
+    send_in_parts(Some(file.path()), 2048, 8192, |bytes, _| {
+        if count == 0 {
+            let replaced = serde_json::to_string(&snapshot)
+                .unwrap()
+                .replace(&"a".repeat(1024), &"b".repeat(1024));
+            std::fs::write(file.path(), replaced).unwrap();
+        }
+        let part: Value = serde_json::from_slice(&bytes).unwrap();
+        for row in part["collections"]["notes"]["documents"]
+            .as_object()
+            .unwrap()
+            .values()
+        {
+            assert_eq!(row["data"].as_str().unwrap().as_bytes()[0], b'a');
+            count += 1;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(count, 180);
+}
+
 fn file_of(snapshot: &Value) -> tempfile::NamedTempFile {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(&serde_json::to_vec(snapshot).unwrap())
@@ -23,7 +56,7 @@ fn file_of(snapshot: &Value) -> tempfile::NamedTempFile {
 fn split(snapshot: &Value, budget: usize, limit: usize) -> Result<(Vec<Value>, Summary), String> {
     let file = file_of(snapshot);
     let mut bodies = Vec::new();
-    let summary = send_in_parts(file.path(), budget, limit, |body, collections| {
+    let summary = send_in_parts(Some(file.path()), budget, limit, |body, collections| {
         let parsed: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             collections,
@@ -152,7 +185,8 @@ fn an_oversized_empty_collection_is_refused_before_any_send() {
     snapshot["collections"]["z".repeat(2200)] = json!({"documents":{}});
     for limit in [2048, 10_000] {
         let file = file_of(&snapshot);
-        let error = send_in_parts(file.path(), 1024, limit, |_, _| panic!("sent")).unwrap_err();
+        let error =
+            send_in_parts(Some(file.path()), 1024, limit, |_, _| panic!("sent")).unwrap_err();
         assert!(error.contains("empty collection"), "{error}");
     }
 }
@@ -218,7 +252,7 @@ fn control_records_that_exceed_the_limit_together_are_refused_first() {
         json!({"_key": "big", "role": "w".repeat(3_000)});
     let file = file_of(&snapshot);
     let mut sent = 0;
-    let error = send_in_parts(file.path(), 1_024, 2_048, |_, _| {
+    let error = send_in_parts(Some(file.path()), 1_024, 2_048, |_, _| {
         sent += 1;
         Ok(())
     })
@@ -243,7 +277,7 @@ fn a_document_over_the_budget_goes_alone_and_one_over_the_limit_is_refused_first
 
     let file = file_of(&snapshot);
     let mut sent = 0;
-    let error = send_in_parts(file.path(), 1_024, 2_048, |_, _| {
+    let error = send_in_parts(Some(file.path()), 1_024, 2_048, |_, _| {
         sent += 1;
         Ok(())
     })
@@ -270,7 +304,7 @@ fn a_file_that_is_not_a_complete_snapshot_sends_nothing() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(text.as_bytes()).unwrap();
         let mut sent = 0;
-        let result = send_in_parts(file.path(), 1_024, 1 << 20, |_, _| {
+        let result = send_in_parts(Some(file.path()), 1_024, 1 << 20, |_, _| {
             sent += 1;
             Ok(())
         });
@@ -297,7 +331,8 @@ fn a_name_given_twice_is_refused_by_name() {
     ] {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(text.as_bytes()).unwrap();
-        let error = send_in_parts(file.path(), 1_024, 1 << 20, |_, _| panic!("sent")).unwrap_err();
+        let error =
+            send_in_parts(Some(file.path()), 1_024, 1 << 20, |_, _| panic!("sent")).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
 }
@@ -306,7 +341,7 @@ fn a_name_given_twice_is_refused_by_name() {
 fn a_failed_request_stops_the_import_and_says_how_far_it_got() {
     let file = file_of(&sample());
     let mut sent = 0;
-    let error = send_in_parts(file.path(), 1_024, 1 << 20, |_, _| {
+    let error = send_in_parts(Some(file.path()), 1_024, 1 << 20, |_, _| {
         sent += 1;
         if sent == 3 {
             Err("HTTP 500: boom".into())
@@ -327,7 +362,7 @@ fn a_failed_request_stops_the_import_and_says_how_far_it_got() {
 #[test]
 fn a_first_request_that_fails_never_claims_the_store_is_unchanged() {
     let file = file_of(&sample());
-    let error = send_in_parts(file.path(), 1_024, 1 << 20, |_, _| {
+    let error = send_in_parts(Some(file.path()), 1_024, 1 << 20, |_, _| {
         Err("HTTP 403: no".into())
     })
     .unwrap_err();

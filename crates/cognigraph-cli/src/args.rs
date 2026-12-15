@@ -36,7 +36,7 @@ pub enum Command {
     },
     Import {
         file: Option<String>,
-        /// Largest import request to send; `None` is the default part size.
+        /// Target size of an import request; `None` is the default part size.
         part_bytes: Option<usize>,
     },
     /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
@@ -420,7 +420,9 @@ COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
   import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
-                                  requests of at most N bytes (default 64 MiB)
+                                  requests targeting N bytes (default 64 MiB)
+                                  a single document or final control group may
+                                  exceed N, up to the server request limit
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
          [--max-record-bytes N] [--max-expanded-bytes N] [--max-files N]
                                   offline ArangoDB dump to a NEW Native store
@@ -443,7 +445,7 @@ COMMANDS
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
                                   unique unless --non-unique is given
-                                  -- before a positional word takes it literally
+                                  --literal=WORD quotes one positional word
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
@@ -502,7 +504,7 @@ COMMANDS
   promotion status
   promotion recover
   promotion reconcile SPACE_TYPE CHANNEL [--dry-run]
-                                  -- before a positional word takes it literally
+                                  --literal=WORD quotes one positional word
   governance status
   governance key list [--limit N] [--cursor C]
   governance key register JSON|@FILE --idempotency-key KEY
@@ -557,7 +559,7 @@ themselves (import without FILE, password prompts) refuse --token-file -.
 EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
-  import --from-arangodump: 3 rejected, 4 failed before publication, 5 published without its report.
+  import --from-arangodump: 3 rejected, 4 failed before publication, 5 published but a report write failed.
   import --from-arangodump and store remove-row: 6 published with durability unconfirmed.
   store check: 3 unreadable rows found, 4 rows share a unique value.
 ";
@@ -569,6 +571,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut token_file = None;
     let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
+    let mut quoted_action = None;
     let mut iter = args.iter().map(String::as_str).peekable();
     while let Some(arg) = iter.next() {
         let next = iter.peek().copied();
@@ -576,14 +579,27 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             rest.push(arg);
             continue;
         }
-        if arg == "--"
-            && let Some(label) = option_values::action_argument(&rest)
-        {
-            rest.push(
-                iter.next()
-                    .ok_or_else(|| format!("expected {label} after `--`"))?,
-            );
-            continue;
+        if let Some(label) = option_values::action_argument(&rest) {
+            if let Some(word) = arg.strip_prefix("--literal=") {
+                rest.push(word);
+                continue;
+            }
+            if arg == "--" {
+                let word = iter
+                    .next()
+                    .ok_or_else(|| format!("expected {label} after `--`"))?;
+                // Older clients took -- itself as the last operand. Never
+                // silently remove the action flag in an existing command.
+                if matches!(
+                    (rest.as_slice(), word),
+                    (["index", "ensure", _], "--sparse" | "--non-unique")
+                        | (["promotion", "reconcile", _], "--dry-run")
+                ) {
+                    quoted_action = Some(word);
+                }
+                rest.push(word);
+                continue;
+            }
         }
         option_values::check(&rest, arg, next)?;
         match arg {
@@ -612,6 +628,20 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         }
     }
     let command = parse_command(&rest)?;
+    if let Some(flag) = quoted_action
+        && !matches!(
+            (flag, &command),
+            (
+                "--dry-run",
+                Command::PromotionReconcile { dry_run: true, .. }
+            ) | ("--sparse", Command::IndexEnsure { sparse: true, .. })
+                | ("--non-unique", Command::IndexEnsure { unique: false, .. })
+        )
+    {
+        return Err(format!(
+            "ambiguous `-- {flag}`: use `--literal=-- {flag}` to keep the switch or `--literal={flag}` for the literal name"
+        ));
+    }
     if token.is_some() && token_file.is_some() {
         return Err("give the token with --token or --token-file, not both".into());
     }

@@ -147,22 +147,8 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             }
         }
         Command::Import { file, part_bytes } => {
-            // The file is read twice and never held whole; standard input
-            // is copied to a private temporary file first.
-            let stdin_copy;
-            let path = match &file {
-                Some(path) => std::path::PathBuf::from(path),
-                None => {
-                    let mut copy = tempfile::NamedTempFile::new()
-                        .map_err(|e| format!("create a temporary file for stdin: {e}"))?;
-                    std::io::copy(&mut std::io::stdin().lock(), &mut copy)
-                        .map_err(|e| format!("read stdin: {e}"))?;
-                    stdin_copy = copy;
-                    stdin_copy.path().to_path_buf()
-                }
-            };
             let summary = snapshot_parts::send_in_parts(
-                &path,
+                file.as_deref().map(std::path::Path::new),
                 part_bytes.unwrap_or(snapshot_parts::DEFAULT_PART_BYTES),
                 cognigraph_core::snapshot::IMPORT_BODY_LIMIT,
                 |body, collections| {

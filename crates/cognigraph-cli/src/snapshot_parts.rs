@@ -2,7 +2,7 @@
 //! than the server's request limit can still be restored. Only individual
 //! documents and the final control group can exceed the chosen part size.
 //!
-//! The file is read twice and never held whole. The first pass checks that
+//! Both passes read a private copy of the input. The first pass checks that
 //! the file is a complete snapshot, records each collection's settings
 //! (`type`, `indexes`), measures the largest document of every other
 //! collection and keeps the documents of the control (`_`) collections: an
@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Seek};
 use std::path::Path;
 
 use cognigraph_core::snapshot::imported_last;
@@ -49,14 +49,15 @@ pub struct Summary {
 /// No body exceeds `limit`. Pass the collection count with each body so the
 /// caller can check the acknowledgement without parsing the body again.
 pub fn send_in_parts(
-    path: &Path,
+    path: Option<&Path>,
     budget: usize,
     limit: usize,
     send: impl FnMut(Vec<u8>, usize) -> Result<(), String>,
 ) -> Result<Summary, String> {
     let budget = budget.min(limit);
     let mut survey = Survey::default();
-    walk(path, &mut survey)?;
+    let mut copy = stage(path).map_err(|e| format!("stage snapshot: {e}"))?;
+    walk(&mut copy, &mut survey)?;
     survey.check_settings()?;
     let last = survey.last_body(limit)?;
     survey.check_sections(budget, limit)?;
@@ -74,7 +75,7 @@ pub fn send_in_parts(
         requests: 0,
         send_failed: false,
     };
-    if let Err(error) = walk(path, &mut parts) {
+    if let Err(error) = walk(&mut copy, &mut parts) {
         // A failed request already says how far the import got.
         return Err(match parts.requests {
             _ if parts.send_failed => error,
@@ -373,10 +374,32 @@ fn json_bytes(text: &str) -> Vec<u8> {
     serde_json::to_vec(text).unwrap_or_default()
 }
 
-/// Read the snapshot at `path` once, feeding `sink`. A sink's own error is
-/// returned as it is; anything else means the file is not a snapshot.
-fn walk<S: Sink>(path: &Path, sink: &mut S) -> Result<(), String> {
-    let file = File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+/// Both passes must see identical bytes even if a rolling backup is
+/// replaced. Capture one descriptor and reject changes during its copy.
+fn stage(path: Option<&Path>) -> std::io::Result<File> {
+    let mut copy = tempfile::tempfile()?;
+    if let Some(path) = path {
+        let mut input = File::open(path)?;
+        let before = input.metadata()?;
+        let copied = std::io::copy(&mut input, &mut copy)?;
+        if before.is_file() {
+            let after = input.metadata()?;
+            if copied != before.len()
+                || copied != after.len()
+                || before.modified().ok() != after.modified().ok()
+            {
+                return Err(std::io::Error::other("snapshot changed while being copied"));
+            }
+        }
+    } else {
+        std::io::copy(&mut std::io::stdin().lock(), &mut copy)?;
+    }
+    Ok(copy)
+}
+
+fn walk<S: Sink>(file: &mut File, sink: &mut S) -> Result<(), String> {
+    file.rewind()
+        .map_err(|e| format!("rewind staged snapshot: {e}"))?;
     walk_reader(BufReader::new(file), sink, |error| {
         format!("the file is not a complete snapshot ({error})")
     })

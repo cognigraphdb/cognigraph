@@ -76,7 +76,8 @@ pub fn is_row_key(prefix: &[&str], next: Option<&str>) -> bool {
 /// arguments. A single `--` quotes the next positional word only.
 pub fn action_argument(prefix: &[&str]) -> Option<&'static str> {
     match prefix {
-        ["index", "ensure"] => Some("collection"),
+        ["index", "ensure" | "list" | "drop"] => Some("collection"),
+        ["index", "drop", _] => Some("index name"),
         ["index", "ensure", _] => Some("field"),
         ["promotion", "reconcile"] => Some("space type"),
         ["promotion", "reconcile", _] => Some("channel"),
@@ -91,7 +92,7 @@ pub fn check(prefix: &[&str], word: &str, next: Option<&str>) -> Result<(), Stri
             && is_option(word)
         {
             return Err(format!(
-                "expected {label} before `{word}`. Use `-- {word}` for a literal {label}"
+                "expected {label} before `{word}`. Use `--literal={word}` for a literal {label}"
             ));
         }
         // Fixed operands of the two offline commands precede their output flag.

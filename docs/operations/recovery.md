@@ -43,19 +43,21 @@ Two complementary mechanisms:
    The CLI divides large snapshots into parts.
 
    ```sh
-   cognigraph import snapshot.json                       # parts of 64 MiB
-   cognigraph import snapshot.json --part-bytes 8388608  # parts of 8 MiB
+   cognigraph import snapshot.json                       # target 64 MiB
+   cognigraph import snapshot.json --part-bytes 8388608  # target 8 MiB
    ```
 
-   The CLI reads the file twice and never holds it whole (standard input is
-   first copied to a private temporary file). Before sending anything it
-   checks the snapshot structure, document identities and request sizes.
+   The CLI copies a file or standard input to a private temporary file once.
+   Allow temporary disk space for the whole snapshot. Finish writing the
+   source before starting the import. The CLI streams both passes from
+   the same copy. Before sending anything it checks the snapshot structure, document identities and request sizes.
    An empty collection counts toward `--part-bytes`. If its name and settings
    alone exceed that size, increase the target up to the server limit.
-   The CLI refuses a document or a group of control collections that cannot
-   fit one server request. The second pass sends ordinary collections in
-   requests of at most `--part-bytes` (a single larger document goes alone),
-   repeating each collection's type and index definitions. This includes
+   `--part-bytes` is a target. A single larger document goes alone and
+   the final group of control collections stays together even if it exceeds
+   that target. The server request limit still applies to both. The CLI
+   rejects either if it cannot fit one request. The second pass sends
+   ordinary collections in parts, repeating each collection's type and index definitions. This includes
    managed and generated records such as `chunks`, `mentions` and `facts`,
    which may be any size. The control (`_`) collections follow in one last
    request, because Enterprise validates the governance records they hold
@@ -72,8 +74,11 @@ Two complementary mechanisms:
    retrying, wait for any active import to finish and check the target
    collections. On Enterprise, also check `cognigraph job queue-status`.
 
-   Enterprise: signed promotion and governance records in a snapshot are
-   verified before anything is written. Unsigned M18 promotion evidence and
+   The server validates each request separately. Earlier acknowledged
+   parts remain committed if a later request is refused, even if the last
+   control group fails verification. In Community each request is atomic.
+   Enterprise verifies signed promotion and governance records before
+   writing the request that contains them. Unsigned M18 promotion evidence and
    decisions carry nothing to verify, so import refuses them with 403 unless
    the target store already holds the identical records. To restore a store
    with M18 promotion history into a fresh instance, start the server with

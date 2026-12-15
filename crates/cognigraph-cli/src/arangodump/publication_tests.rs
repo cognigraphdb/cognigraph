@@ -347,6 +347,18 @@ fn record_expansion_and_file_count_limits_reject() {
     }
 }
 
+#[test]
+fn successful_stdout_report_identifies_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = temp.path().join("store.redb");
+    let result = import(&options(&fixture("3.12/shop-plain"), &output), Stage::Never);
+    assert_eq!(result.code, 0);
+    assert_eq!(
+        result.report.unwrap().destination.as_deref(),
+        output.to_str()
+    );
+}
+
 use super::options::Limits;
 
 #[test]

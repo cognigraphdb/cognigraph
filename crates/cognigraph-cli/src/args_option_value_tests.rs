@@ -127,6 +127,30 @@ fn a_literal_positional_does_not_consume_the_switch_after_it() {
     assert!(parse_args(&["doc", "get", "users", "--dry-run"]).is_ok());
 }
 
+#[test]
+fn existing_flag_invocations_cannot_change_actions() {
+    for argv in [
+        ["promotion", "reconcile", "notes", "--", "--dry-run"],
+        ["index", "ensure", "users", "--", "--non-unique"],
+        ["index", "ensure", "users", "--", "--sparse"],
+    ] {
+        assert!(parse_args(&argv).is_err(), "{argv:?}");
+    }
+    assert!(
+        matches!(parse_args(&["promotion","reconcile","notes","--literal=--dry-run"]).unwrap(),Command::PromotionReconcile{dry_run:false,channel,..} if channel=="--dry-run")
+    );
+}
+
+#[test]
+fn literal_index_names_are_addressable_throughout() {
+    assert!(
+        matches!(parse_args(&["index","list","--","--url"]).unwrap(),Command::IndexList{collection} if collection=="--url")
+    );
+    assert!(
+        matches!(parse_args(&["index","drop","--","--url","--","--token"]).unwrap(),Command::IndexDrop{collection,name} if collection=="--url" && name=="--token")
+    );
+}
+
 fn archive(args: &[&str]) -> (bool, Option<String>) {
     let words: Vec<&str> = ["job", "archive"].iter().chain(args).copied().collect();
     match parse_args(&words) {

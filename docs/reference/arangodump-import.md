@@ -165,8 +165,11 @@ cleans up its own staging directory on return.
 After the link succeeds, the store is visible. If syncing the parent
 directory fails, the importer preserves the store and exits 6. The report
 has `status: "published"`, the destination and a `durability_unconfirmed`
-warning. If writing the report also fails, stderr describes both failures,
-stdout still carries the report and exit 6 takes precedence. The directory
+warning. Every published report includes the destination, including
+stdout-only reports. If a report file or stdout fails after publication,
+stderr reports the failure and the exit code is 5. An unconfirmed directory
+sync takes precedence with exit 6 even if the stdout reader has closed.
+Check the published store before retrying. The directory
 entry may be lost after a crash. Keep the dump, inspect the destination with
 `cognigraph store check STORE` and resolve the filesystem error. A clean
 check confirms readability but cannot confirm crash durability. To repeat

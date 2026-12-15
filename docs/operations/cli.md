@@ -26,7 +26,7 @@ export COGNIGRAPH_TOKEN=$(COGNIGRAPH_PASSWORD=... cognigraph login admin | jq -r
 
 cognigraph health
 cognigraph export --out snapshot.json        # hot backup
-cognigraph import snapshot.json              # restore, in parts of 64 MiB (--part-bytes N)
+cognigraph import snapshot.json              # restore, target 64 MiB per request (--part-bytes N)
 cognigraph query --bind min=3 'FOR d IN notes FILTER d.score >= @min RETURN d.title'
 cognigraph query 'EXPLAIN FOR d IN notes RETURN d'    # plan + pushdown
 cognigraph doc put notes '{"_key":"n1","title":"hello"}'
@@ -129,9 +129,14 @@ sending anything. Use CGQL to read or remove such a document.
 `email.v1` work as usual. On a server with legacy index support, use
 `cognigraph index drop users .` or `cognigraph index drop users ..` for
 a definition created by an earlier release. The CLI sends these two names
-as query values. To keep the constraint, record its fields and options
-before dropping it, then declare it under a new name. In a snapshot, rename
-the index before import.
+as query values. To keep the constraint, use `cognigraph index list users`
+to record its ordered fields, type, uniqueness and sparsity. Declare the
+equivalent index under a new name **before** dropping the legacy one.
+List both definitions and verify all four properties. Leave the old index
+in place if verification fails. After dropping it, check the list again.
+If the backend cannot keep both definitions, pause all writers before the
+drop and keep them paused until the replacement passes verification.
+In a snapshot, rename the index before import.
 
 Opening a connection to the server is limited to 10 seconds. Once connected,
 a request may take as long as the server needs by default, so a large import,
@@ -144,12 +149,14 @@ fails with an error that says it timed out. The server's own request deadline
 answers 408 when it passes.
 
 When the client gives up or disconnects, or the server's deadline passes,
-what the server has started is handled as follows. An Enterprise snapshot
-import that was admitted runs to its end on the server, including reopening
-the job queue it paused, so the store is either fully imported or left as
-the import's own error leaves it; check the result with `cognigraph job
-queue-status` and the imported collections before retrying. A Community import is
-one store transaction and is either applied or not. An embedding request
+what the server has started is handled as follows. Each Community snapshot import request commits in one
+transaction. Enterprise finishes an admitted request, including reopening
+the queue it paused. Both editions can acknowledge several requests for one
+file. A later refusal leaves earlier parts in place. If a reply is lost, the
+last request may still commit. Wait for it to finish and inspect the target
+collections before retrying. On Enterprise also check `cognigraph job
+queue-status`. See [Recovery](recovery.md) for staging space and request
+limits. An embedding request
 stops starting provider calls and stores nothing, because its documents are
 written in one transaction at the end; resume with `--start-line`. For the offline reference-repair commands, see the [reference-repair procedure](reference-repair.md). The offline `store check`, `store export-row` and `store remove-row` commands repair a store that holds a document row the parser cannot read; see [Recovery](recovery.md#unreadable-document-row).
 
@@ -161,9 +168,18 @@ requires a space type and channel. If a switch such as `--dry-run` or
 with code 2 before sending a request. Quote shell variables to preserve
 argument boundaries.
 
-On these two commands, put `--` immediately before a positional word to
-pass it literally. The marker applies to that one word. Options after it
-still control the action.
+On these two commands and on `index list` and `index drop`,
+`--literal=WORD` passes one positional argument literally. A standalone
+`--` quotes the next word. Options after it still control the action.
+For example, use `cognigraph index list --literal=--url` for a collection
+named `--url`.
+
+Older scripts may use `--` as a field or channel before an action switch.
+Write `--literal=-- --dry-run` to preview the channel named `--`, or
+`--literal=-- --non-unique` to index the field named `--` without enforcing
+uniqueness. An ambiguous final `-- --dry-run`, `-- --non-unique` or
+`-- --sparse` exits with code 2 before sending. To name the switch itself,
+use `--literal=--dry-run` or repeat the switch to also select the action.
 
 ```sh
 # Preview reconciliation of the channel named --dry-run.

@@ -58,14 +58,26 @@ pub(crate) struct Outcome {
 /// Run from `main`: prints the report and returns the process exit code.
 pub fn run_cli(options: &Options) -> i32 {
     let outcome = import(options, Stage::Never);
-    if let Some(report) = &outcome.report {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(report).unwrap_or_default()
-        );
-    }
+    use std::io::Write;
     if let Some(message) = &outcome.message {
-        eprintln!("error: {message}");
+        let _ = writeln!(std::io::stderr().lock(), "error: {message}");
+    }
+    if let Some(report) = &outcome.report {
+        let mut out = std::io::stdout().lock();
+        let write = serde_json::to_writer_pretty(&mut out, report)
+            .map_err(std::io::Error::other)
+            .and_then(|_| out.write_all(b"\n"))
+            .and_then(|_| out.flush());
+        if let Err(error) = write {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "error: {}: write report to stdout: {error}",
+                report.status
+            );
+            if outcome.code == EXIT_OK {
+                return EXIT_REPORT_FAILED;
+            }
+        }
     }
     outcome.code
 }
@@ -165,6 +177,8 @@ fn finish(
     fail: Stage,
     message: Option<String>,
 ) -> Outcome {
+    report.destination =
+        (report.status == "published").then(|| options.output.display().to_string());
     let Some(path) = &options.report else {
         return Outcome {
             code,
@@ -172,8 +186,6 @@ fn finish(
             message,
         };
     };
-    report.destination =
-        (report.status == "published").then(|| options.output.display().to_string());
     let body = serde_json::to_vec_pretty(&report).unwrap_or_default();
     let written = if fail == Stage::Report {
         Err(std::io::Error::other("injected report failure"))
@@ -445,7 +457,6 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
     match publication {
         publish::Publication::Durable => finish(options, report, EXIT_OK, fail, None),
         publish::Publication::Unconfirmed(error) => {
-            report.destination = Some(options.output.display().to_string());
             report.warnings.push("durability_unconfirmed");
             finish(
                 options,
