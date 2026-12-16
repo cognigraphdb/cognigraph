@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.1 - 2026-12-16
+
+- Dependencies: `react-router` 8.5.5 in the Console. No behaviour change
+  intended. 2.10.0 has no published image; this version replaces it.
+
 ## v2.10.0 - 2026-12-16
 
 Enterprise and stored data:
