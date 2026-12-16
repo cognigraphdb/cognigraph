@@ -3,6 +3,94 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.0 - 2026-12-16
+
+Enterprise and stored data:
+
+- Data integrity: a snapshot import compares each job with the stored record
+  and its separately stored input before it writes, and refuses with 409 what
+  would replace a job's history. Archiving, retrying or migrating a job keeps
+  its original input and execution fields.
+- Data integrity: a backup now repairs a job whose stored input is missing or
+  damaged, if the backup holds the input the job was submitted with. Such an
+  import used to be refused.
+- Data integrity: a delayed or repeated tenant deletion no longer removes a
+  tenant created since under the same name. It answers 409.
+- Fix: a job whose write the store refuses stays scheduled and is tried again.
+  A retry right after a cancellation runs, one unreadable record no longer
+  holds back the jobs recovered before it, and a panic while a failure is
+  recorded affects only that job. The counts of stranded and cancelled jobs
+  no longer stay too high.
+- Fix: a full tenant-store pool or an import that the store refuses no longer
+  blocks a healthy tenant's jobs and promotions. An import waits for running
+  work before it pauses the queue, and one that succeeds ends an earlier
+  failed recovery.
+- Change: both recovery routes answer 409 for stored promotion records that
+  contradict each other, and for a worker that is still busy. An import that
+  was stored and then refused by the governance checks always answers 409; it
+  could answer 400 or 403.
+- Change: new Semantic Repair generations count a name or alias as a mention
+  only at word boundaries, so "Art" no longer matches "heart". Stored
+  generations keep their version, digests and rollback. The deployment guide
+  has the upgrade, also for a candidate that was rolled back.
+- Fix: rebuilding under the same promotion keeps the previous promotion's
+  generation as the rollback target.
+
+Queries, search and storage:
+
+- Fix: a paged traversal that runs during a write no longer returns a path
+  whose edges do not connect.
+- Fix: `SUM` and `AVG` keep the remainder when large integers and doubles
+  cancel each other. `NOW` has one value per execution, a traversal names a
+  missing edge collection for every kind of start, and an update counts the
+  stored identity fields against its memory budget.
+- Fix: vector search applies its range check to cached answers and to rows
+  written during the search.
+- Performance: vector comparison, traversal and paged reads do less work per
+  row. Traversal reads an edge document only when it needs its evidence.
+- New: `update: true` on `POST /api/documents/embed` only updates stored
+  documents and answers 404 when one is missing. The Console uses it, so
+  embedding a document that was just deleted no longer stores it again.
+- New: `DELETE /api/collections/{name}/indexes?name=.` (or `..`) and
+  `cognigraph index drop` remove an index with one of these two names, which
+  earlier releases accepted. New indexes cannot use them; rename one in an
+  older snapshot before you import it.
+
+Command line:
+
+- Data integrity: export and import refuse a document key that occurs twice in
+  a collection and a document whose `_key` or `_id` contradicts its place,
+  before anything is published or sent. Import reads a private copy of its
+  input, so it needs temporary space; the recovery guide says how much.
+- Change: a failed import says whether the request was applied, as far as that
+  is known, and how many were acknowledged before it. It stops at a reply that
+  does not confirm the import.
+- Change: exit status 7 means that a command completed but its result could
+  not be written, for example to a closed pipe (it used to panic with 101).
+  Exit status 6 means that a dump import or `store remove-row` published its
+  store but could not confirm that it is durable.
+- Change: an option in place of a required argument of `index` and
+  `promotion reconcile` is refused. `--` takes the next word literally, and
+  `--literal-args` enables the `--literal=WORD` form.
+- Fix: a failed `store export-row` leaves no partial file, and a dump import
+  refuses a dump that changes while it is read. `neuron pending --limit`
+  returns the oldest proposals.
+
+Console:
+
+- Fix: an open draft survives a refresh, a reconnect, a failed read, a filter
+  that no longer matches, and the creation or deletion of other documents.
+  The text is read-only while it is saved.
+- Fix: deleting a document asks with its collection and key, and closes the
+  question if the selection changes. After a deletion the page stays where the
+  reader is, and the keyboard focus goes to the table.
+
+Documentation:
+
+- The API description matches what the server accepts and sends, including
+  null values, conflict answers and neuron proposals. The guides for recovery,
+  jobs, deployment, search order and native storage are corrected.
+
 ## v2.9.139 - 2026-12-15
 
 - Fix: an Enterprise snapshot import that is refused because a job, promotion,

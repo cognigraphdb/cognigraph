@@ -204,3 +204,91 @@ async fn a_dry_run_of_a_fenced_tenant_is_refused() {
     state.jobs.health().unwrap();
     state.jobs.shutdown().await;
 }
+
+/// A successful import validates the promotion records and rebuilds the job
+/// queue, so it ends a failed recovery like the recover routes do. While the
+/// promotion authority is still degraded, that part stays reported.
+#[tokio::test]
+async fn an_import_that_lifts_the_job_fence_ends_the_failed_recovery() {
+    for degraded in [false, true] {
+        let (state, store, decision) = fenced().await;
+        repair(&store, &decision).await;
+        if !degraded {
+            // The latch the unreadable decision left is lifted on its own.
+            let manager = &state.promotions;
+            manager.recover_tenant("default", "default").await.unwrap();
+        }
+        assert!(state.jobs.tenant_paused("default"));
+        let response = router()
+            .with_state(state.clone())
+            .layer(Extension(User {
+                username: "admin".into(),
+                role: Role::Admin,
+                tenant: "default".into(),
+                key: "admin".into(),
+            }))
+            .oneshot(
+                Request::post("/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"collections":{}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!state.jobs.tenant_paused("default"));
+        state.jobs.health().unwrap();
+
+        let (status, body) = post_body(&state, "/jobs/recover", r#"{"dry_run": true}"#).await;
+        if degraded {
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            let message = body["error"].as_str().unwrap();
+            assert!(!message.contains(JOBS_COLLECTION), "{message}");
+            assert!(message.contains(DECISIONS_COLLECTION), "{message}");
+            assert!(state.promotions.health().is_err());
+        } else {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(state.tenant_recovery.failed().is_empty());
+        }
+        state.jobs.shutdown().await;
+    }
+}
+
+/// A decision that parses but is not what was signed: 409 on both routes,
+/// whether or not startup fenced the tenant for it.
+#[tokio::test]
+async fn divergent_authority_answers_409_on_both_routes() {
+    let key = scoped_key("default", "default", "d", "divergent");
+    let decision = |role: &str| {
+        json!({
+            "_key": key, "id": "divergent", "schema_version": 1, "digest_algorithm": "sha256",
+            "tenant": "default", "tenant_incarnation": "default",
+            "target": {"space_type": "pharma", "channel": "production"},
+            "action": "promote", "actor": {"user_key": "a", "username": "a", "role": role},
+            "reason": "synthetic", "created_at_ms": 1, "idempotency_key_hash": "",
+            "request_digest": "", "decision_digest": "", "evidence_id": "missing",
+            "evidence_digest": "", "policy_digest": "", "gate_assessment_digest": ""
+        })
+    };
+    for role in ["admin", "editor"] {
+        for fenced in [false, true] {
+            let store = Arc::new(NativeBackend::new());
+            store
+                .create_document(DECISIONS_COLLECTION, decision(role))
+                .await
+                .unwrap();
+            let mut state = AppState::new_shared(store);
+            if fenced {
+                crate::tenancy::recover_at_startup(&state).await.unwrap();
+                assert_eq!(state.tenant_recovery.failed(), ["default"]);
+                let (status, body) = post(&state, "/jobs/recover").await;
+                assert_eq!(status, StatusCode::CONFLICT, "{role}: {body}");
+            }
+            let admin = admin(&mut state).await;
+            let error = recover_promotions(&state, &admin).await.unwrap_err();
+            let error = axum::response::IntoResponse::into_response(error);
+            assert_eq!(error.status(), StatusCode::CONFLICT, "{role}, {fenced}");
+            state.jobs.shutdown().await;
+        }
+    }
+}

@@ -47,6 +47,8 @@ for (const operation of ["delete", "edit"]) {
       expect((await fresh()).status()).toBe(404);
     } else {
       await startSave(page, "Newer title");
+      // The inspector also contains the draft before PATCH returns.
+      await expect(page.getByRole("textbox", { name: "Document JSON" })).toHaveCount(0);
       await expect(inspector(page)).toContainText("Newer title");
       expect(await (await fresh()).json()).toMatchObject({ title: "Newer title" });
       await search(page, "0");

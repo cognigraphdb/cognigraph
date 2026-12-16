@@ -206,7 +206,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 )
                 .await;
                 let candidate_a_replay =
-                    submit_evaluation(&state, "m26-candidate-a-replay", candidate_a_context)
+                    submit_evaluation(&state, "m26-candidate-a-replay", candidate_a_context.clone())
                         .await;
                 let evidence_a = manager
                     .register_evidence(
@@ -970,27 +970,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .unwrap();
                 assert!(deployment_a_replay.replayed);
                 assert_eq!(deployment_a_replay.decision, deployment_a.decision);
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "chunks",
-                    SPACE,
-                    &generation_a.projection.chunks,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "mentions",
-                    SPACE,
-                    &generation_a.projection.mentions,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "facts",
-                    SPACE,
-                    &generation_a.projection.facts,
-                )
-                .await;
+                assert_deployed_rows(raw.as_ref(), &generation_a).await;
                 for (collection, stale_key) in [
                     ("chunks", stale_target_chunk_key),
                     ("mentions", stale_target_mention_key),
@@ -1166,8 +1146,8 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         RegisterEvidenceRequest {
                             candidate_original_job_id: candidate_b_original,
                             candidate_replay_job_id: candidate_b_replay,
-                            baseline_original_job_id: candidate_a_original,
-                            baseline_replay_job_id: candidate_a_replay,
+                            baseline_original_job_id: candidate_a_original.clone(),
+                            baseline_replay_job_id: candidate_a_replay.clone(),
                             expected_head_decision_id: Some(promotion_a.id.clone()),
                         },
                     )
@@ -1252,27 +1232,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                         .as_deref(),
                     Some(generation_a.semantic_repair_generation_id.as_str())
                 );
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "chunks",
-                    SPACE,
-                    &generation_b.projection.chunks,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "mentions",
-                    SPACE,
-                    &generation_b.projection.mentions,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "facts",
-                    SPACE,
-                    &generation_b.projection.facts,
-                )
-                .await;
+                assert_deployed_rows(raw.as_ref(), &generation_b).await;
                 assert!(
                     raw.get_document("entities", &generation_only_entity_key)
                         .await
@@ -1287,6 +1247,10 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     );
                 }
 
+                let legacy_b = generation_b;
+                let original_b = deployment_b.decision.clone();
+                let (generation_b, deployment_b) =
+                    upgrade_b(&state, &promoter, &promotion_head_b, &legacy_b, &deployment_b).await;
                 let rollback_key = "m26-promotion-rollback-b-to-a";
                 let promotion_rollback = manager
                     .rollback_signed(
@@ -1306,33 +1270,33 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     .await
                     .unwrap()
                     .record;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "chunks",
-                    SPACE,
-                    &generation_b.projection.chunks,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "mentions",
-                    SPACE,
-                    &generation_b.projection.mentions,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "facts",
-                    SPACE,
-                    &generation_b.projection.facts,
-                )
-                .await;
+                assert_deployed_rows(raw.as_ref(), &generation_b).await;
                 let rollback_head = manager
                     .current(TENANT, INCARNATION, &target)
                     .await
                     .unwrap()
                     .unwrap();
                 assert_eq!(rollback_head.applied_decision_id, promotion_rollback.id);
+                Box::pin(super::legacy_rollback::check(
+                    raw.as_ref(), &root.public_key, &promoter, &evidence_b,
+                    &legacy_b, original_b, &deployment_b.decision,
+                )).await;
+                Box::pin(super::upgrade_after_rollback::check(
+                    raw.as_ref(),
+                    super::upgrade_after_rollback::Restored {
+                        cas_root: &cas_root.0,
+                        root: &root.public_key,
+                        binding: &binding,
+                        attestor: &attestor,
+                        author: &repair_author,
+                        approver: &repair_approver,
+                        promoter: &promoter,
+                        context: &candidate_a_context,
+                        runs: [&candidate_a_original, &candidate_a_replay],
+                        deployed: &deployment_b.decision,
+                    },
+                ))
+                .await;
 
                 let deploy_rollback_key = "m26-deploy-rollback-to-generation-a";
                 let deployment_rollback = manager
@@ -1355,28 +1319,8 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     )
                     .await
                     .unwrap();
-                assert_eq!(deployment_rollback.head.selection.generation, 3);
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "chunks",
-                    SPACE,
-                    &generation_a.projection.chunks,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "mentions",
-                    SPACE,
-                    &generation_a.projection.mentions,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "facts",
-                    SPACE,
-                    &generation_a.projection.facts,
-                )
-                .await;
+                assert_eq!(deployment_rollback.head.selection.generation, 4);
+                assert_deployed_rows(raw.as_ref(), &generation_a).await;
                 let stored_generation_only_entity_after_rollback = raw
                     .get_document("entities", &generation_only_entity_key)
                     .await
@@ -1445,27 +1389,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                     json!(true)
                 );
                 assert!(manager.recover_tenant(TENANT, INCARNATION).await.unwrap() >= 1);
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "chunks",
-                    SPACE,
-                    &generation_a.projection.chunks,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "mentions",
-                    SPACE,
-                    &generation_a.projection.mentions,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "facts",
-                    SPACE,
-                    &generation_a.projection.facts,
-                )
-                .await;
+                assert_deployed_rows(raw.as_ref(), &generation_a).await;
                 let recovered_status =
                     manager.operator_status(TENANT, INCARNATION).await.unwrap();
                 assert_eq!(
@@ -1486,27 +1410,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 assert_eq!(missing_head["healthy"], json!(false));
                 assert_eq!(missing_head["repair_required"], json!(true));
                 assert!(manager.recover_tenant(TENANT, INCARNATION).await.unwrap() >= 1);
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "chunks",
-                    SPACE,
-                    &generation_a.projection.chunks,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "mentions",
-                    SPACE,
-                    &generation_a.projection.mentions,
-                )
-                .await;
-                assert_materialized_space_rows(
-                    raw.as_ref(),
-                    "facts",
-                    SPACE,
-                    &generation_a.projection.facts,
-                )
-                .await;
+                assert_deployed_rows(raw.as_ref(), &generation_a).await;
                 faults.reset_document_reads();
                 assert_eq!(
                     manager
@@ -1518,7 +1422,7 @@ fn verified_semantic_repair_materializes_switches_and_recovers_exact_authority()
                 super::governed_read_costs::assert_no_read_per_entity(&faults, &generation_a);
                 super::chain_read_cost::assert_one_read_per_record(
                     &manager,
-                    [&generation_a, &generation_b],
+                    [&generation_a, &legacy_b, &generation_b],
                 )
                 .await;
                 for (collection, key, expected) in &other_rows {

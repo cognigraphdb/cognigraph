@@ -316,10 +316,12 @@ async fn embed_query_cached(
         && let Some(cached) = c.get_embedding(query, model).await
         && usable(&cached)
     {
+        cognigraph_core::scoring::check_query_vector_range(&cached)?;
         return Ok(cached);
     }
 
     let embedding = embed_query(embedder, query).await?;
+    cognigraph_core::scoring::check_query_vector_range(&embedding)?;
 
     if let Some(c) = cache
         && usable(&embedding)

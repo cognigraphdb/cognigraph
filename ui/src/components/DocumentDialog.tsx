@@ -1,11 +1,14 @@
 import { CircleNotch, Trash } from "@phosphor-icons/react";
 import { Form, Input, Modal, Select } from "antd";
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import type { DeleteTarget } from "../lib/collection-selection.ts";
+import { returnFocus } from "../lib/focus.ts";
 import type { DocumentDraft } from "../types.ts";
 
 type DocumentDialogProps = {
   onCancel: () => void;
+  /** Takes the focus when the element that opened the dialog is gone. */
+  fallbackFocus?: RefObject<HTMLElement | null>;
 } & (
   | { mode: "create"; collection: string; onCreate: (draft: DocumentDraft) => Promise<void> | void }
   | {
@@ -23,14 +26,8 @@ export function DocumentDialog(props: DocumentDialogProps) {
   // Capture before the conditionally mounted Modal moves focus inside itself.
   // Its unmount skips the normal close animation's focus-restoration callback.
   const [opener] = useState(() => document.activeElement);
-  useEffect(
-    () => () => {
-      requestAnimationFrame(() => {
-        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-      });
-    },
-    [opener],
-  );
+  const { fallbackFocus } = props;
+  useEffect(() => () => returnFocus(opener, fallbackFocus), [opener, fallbackFocus]);
 
   const run = async (action: () => Promise<void> | void) => {
     setSubmitting(true);
@@ -88,6 +85,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
 
   return (
     <Modal
+      cancelText={submitting ? "Dismiss" : "Cancel"}
       centered
       okButtonProps={{ disabled: submitting }}
       okText={
@@ -105,7 +103,13 @@ export function DocumentDialog(props: DocumentDialogProps) {
       title="Create document"
     >
       <p className="dialog-description">
-        Add a JSON document to the <strong>{props.collection}</strong> collection.
+        {submitting ? (
+          "Dismissing this dialog leaves the creation in progress."
+        ) : (
+          <>
+            Add a JSON document to the <strong>{props.collection}</strong> collection.
+          </>
+        )}
       </p>
       <Form<DocumentDraft>
         form={form}

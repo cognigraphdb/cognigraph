@@ -23,7 +23,7 @@ fn poison_every_lock(jobs: &JobManager) {
     poison(&jobs.scheduled);
     poison(&jobs.active_jobs);
     poison(&jobs.paused_tenants);
-    poison(&jobs.running_tenant);
+    poison(&jobs.importing_tenants);
     poison(&jobs.collection_errors);
     poison(&jobs.data_errors);
     poison(&jobs.catalog_errors);

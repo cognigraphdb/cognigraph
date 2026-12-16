@@ -17,8 +17,7 @@ fn cli() -> Command {
 #[cfg(unix)]
 #[test]
 fn closed_stdout_does_not_hide_publication() {
-    use std::os::{fd::OwnedFd, unix::net::UnixStream};
-    let (writer, reader) = UnixStream::pair().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let temp = tempfile::tempdir().unwrap();
     let dest = temp.path().join("store.redb");
@@ -27,7 +26,7 @@ fn closed_stdout_does_not_hide_publication() {
         .arg(fixture("3.12/shop-plain"))
         .arg("--output")
         .arg(&dest)
-        .stdout(Stdio::from(OwnedFd::from(writer)))
+        .stdout(writer)
         .output()
         .unwrap();
     assert!(dest.is_file());
@@ -322,4 +321,31 @@ fn a_report_is_never_published_over_the_dump_or_the_store() {
     assert_eq!(report["status"], "published");
     assert!(cognigraph_native::NativeBackend::open(&output).is_ok());
     assert_eq!(contents(&dump), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_stdout_during_preview_is_a_prepublication_failure() {
+    for file in [false, true] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let temp = tempfile::tempdir().unwrap();
+        let dest = temp.path().join("store.redb");
+        let report = temp.path().join("report.json");
+        let mut command = cli();
+        command
+            .args(["import", "--from-arangodump"])
+            .arg(fixture("3.12/shop-plain"))
+            .arg("--output")
+            .arg(&dest)
+            .arg("--dry-run");
+        if file {
+            command.arg("--report").arg(&report);
+        }
+        let result = command.stdout(writer).output().unwrap();
+        assert_eq!(result.status.code(), Some(4));
+        assert!(!dest.exists());
+        assert_eq!(report.exists(), file);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("write report to stdout"));
+    }
 }

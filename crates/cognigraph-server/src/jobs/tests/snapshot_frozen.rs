@@ -152,3 +152,84 @@ async fn snapshot_frozen_bodies_agree_before_import_and_cleanup() {
     assert_eq!(get(JOB_BODIES_COLLECTION).await.unwrap().unwrap(), body);
     jobs.shutdown().await;
 }
+
+/// A backup repairs the stored body of a finished job if it is missing or
+/// does not parse, with or without the header. What the stored header says
+/// about the input decides whether the body belongs to the job.
+#[tokio::test]
+async fn a_backup_repairs_a_missing_or_unreadable_body() {
+    let (store, state, id, hot, body) = terminal().await;
+    let get = |collection| store.get_document(collection, &id);
+    let header = get(JOBS_COLLECTION).await.unwrap().unwrap();
+    let import = |rows: Vec<(&'static str, Value)>| {
+        let collections: serde_json::Map<String, Value> = rows
+            .into_iter()
+            .map(|(name, row)| {
+                let rows = json!({"type": "document", "documents": {&id: row}});
+                (name.to_string(), rows)
+            })
+            .collect();
+        let snapshot = json!({"collections": collections});
+        let manager = state.promotions.clone();
+        async move {
+            manager
+                .import_snapshot("default", "default", snapshot)
+                .await
+        }
+    };
+    // The first import creates the empty control collections.
+    import(Vec::new()).await.unwrap();
+    let mut foreign = body.clone();
+    foreign["input"]["eval"]["space_id"] = json!("another");
+    let mut joined_foreign = hot.clone();
+    joined_foreign["input"] = foreign["input"].clone();
+    for unreadable in [false, true] {
+        let damage = async || {
+            let _ = store.delete_document(JOB_BODIES_COLLECTION, &id).await;
+            if unreadable {
+                let mut damaged = body.clone();
+                damaged["_execution"] = json!("garbage");
+                store
+                    .create_document(JOB_BODIES_COLLECTION, damaged)
+                    .await
+                    .unwrap();
+            }
+        };
+        for rows in [
+            vec![
+                (JOBS_COLLECTION, header.clone()),
+                (JOB_BODIES_COLLECTION, foreign.clone()),
+            ],
+            vec![(JOB_BODIES_COLLECTION, foreign.clone())],
+            vec![(JOBS_COLLECTION, joined_foreign.clone())],
+        ] {
+            damage().await;
+            let before = store.export_snapshot().await.unwrap();
+            let refused = import(rows).await;
+            assert!(
+                matches!(&refused, Err(CogniGraphError::DocumentConflict(message))
+                    if message.contains(&id)),
+                "{refused:?}"
+            );
+            assert_eq!(store.export_snapshot().await.unwrap(), before);
+        }
+        for rows in [
+            vec![
+                (JOBS_COLLECTION, header.clone()),
+                (JOB_BODIES_COLLECTION, body.clone()),
+            ],
+            vec![(JOB_BODIES_COLLECTION, body.clone())],
+        ] {
+            damage().await;
+            assert!(state.jobs.get("default", "default", &id).await.is_err());
+            import(rows).await.unwrap();
+            assert!(same_frozen_body(
+                &get(JOB_BODIES_COLLECTION).await.unwrap().unwrap(),
+                &body
+            ));
+            let job = state.jobs.get("default", "default", &id).await.unwrap();
+            assert_eq!(job.public_value()["input"], body["input"]);
+        }
+    }
+    state.jobs.shutdown().await;
+}

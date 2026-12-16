@@ -35,6 +35,7 @@ pub(super) fn samples() -> Vec<(usize, Vec<String>)> {
         (2, "doc put c {}"),
         (2, "doc delete c k"),
         (2, "index list c"),
+        (0, "--literal-args --url http://x index list c"),
         (2, "index ensure c f --name n --sparse --non-unique"),
         (2, "index drop c n"),
         (2, "user create u viewer --tenant t"),

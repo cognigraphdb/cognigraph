@@ -86,9 +86,14 @@ impl JobManager {
             return result;
         }
         if !job.body_stored {
-            let stored = self.put_body(tenant, &job.id, &job.body).await;
-            self.record_data_error(tenant, &stored);
-            stored?;
+            // The typed payload may omit fields frozen by another version.
+            // Use the same raw detachment as archive, under the transition lock.
+            self.header_with_stored_body(tenant, &job.id)
+                .await?
+                .ok_or_else(|| CogniGraphError::DocumentNotFound {
+                    collection: JOBS_COLLECTION.into(),
+                    key: job.id.clone(),
+                })?;
         }
         let result = CURRENT_TENANT
             .scope(

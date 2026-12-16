@@ -175,10 +175,12 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
   for (const entry of entries) {
     const path = join(directory, entry);
     if (lstatSync(path).isSymbolicLink()) throw new Rejected(error("unsafe_path", { file: entry }));
-    if (statSync(path).isDirectory()) {
+    const kind = statSync(path);
+    if (kind.isDirectory()) {
       const code = existsSync(join(path, "dump.json")) ? "multiple_databases" : "unknown_layout";
       throw new Rejected(error(code, { file: entry }));
     }
+    if (!kind.isFile()) throw new Rejected(error("unknown_layout", { file: entry }));
   }
   const names = new Set(entries);
   const marker = join(directory, "ENCRYPTION");
@@ -193,11 +195,18 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
     throw new Rejected(error("corrupt_dump_metadata"));
   }
   if (!isObject(metadata)) throw new Rejected(error("corrupt_dump_metadata"));
-  if (truthy(metadata.useVPack) || entries.some((name) => VPACK.test(name))) {
+  if (
+    truthy(metadata.useVPack) ||
+    entries.some((name) => !name.startsWith(".") && VPACK.test(name))
+  ) {
     throw new Rejected(error("vpack_unsupported"));
   }
   const layout: Layout = { structures: new Map(), data: new Map(), views: [], ignored: [] };
   for (const name of entries.filter((n) => n !== "dump.json" && n !== "ENCRYPTION")) {
+    if (name.startsWith(".")) {
+      layout.ignored.push(name);
+      continue;
+    }
     const structure = name.match(STRUCTURE);
     const data = structure ? null : name.match(DATA);
     const view = structure || data ? null : name.match(VIEW);
@@ -207,7 +216,6 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
       const part = data.groups?.part;
       layout.data.set(stem, [...(layout.data.get(stem) ?? []), [part ? Number(part) : -1, name]]);
     } else if (view) layout.views.push(view.groups?.name as string);
-    else if (name.startsWith(".")) layout.ignored.push(name);
     else throw new Rejected(error("unknown_layout", { file: name }));
   }
   const orphans = [...layout.data.keys()]

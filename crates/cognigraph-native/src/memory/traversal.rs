@@ -116,18 +116,17 @@ fn walk_once<'a>(
         }
         let current = nodes[index].vertex_id.clone();
         let graph = source.index();
-        let outbound = graph
-            .adjacent(&current, true)
-            .filter(|_| !matches!(opts.direction, Direction::Inbound))
+        let outbound = (!matches!(opts.direction, Direction::Inbound))
+            .then(|| graph.adjacent(&current, true))
+            .into_iter()
+            .flatten()
             .map(|edge| (edge, edge.to));
         // A self-loop moved since the index was built is still one step.
-        let inbound = graph
-            .adjacent(&current, false)
-            .filter(|edge| match opts.direction {
-                Direction::Outbound => false,
-                Direction::Inbound => true,
-                Direction::Any => edge.from != edge.to,
-            })
+        let inbound = (!matches!(opts.direction, Direction::Outbound))
+            .then(|| graph.adjacent(&current, false))
+            .into_iter()
+            .flatten()
+            .filter(|edge| !matches!(opts.direction, Direction::Any) || edge.from != edge.to)
             .map(|edge| (edge, edge.from));
         for (entry, neighbor) in outbound.chain(inbound) {
             let key = entry.key.as_str();

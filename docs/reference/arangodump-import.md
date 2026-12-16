@@ -42,7 +42,8 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
   stages beside `STORE` exactly as the import would, so it needs the same
   space and write access there, removes the staging when it ends and opens no
   network connection. `STORE` must still be an absent path in an existing
-  directory.
+  directory. Both modes recheck the file fingerprints and directory layout
+  after staging. Keep the dump unchanged until the command exits.
 - Neither `STORE` nor `--report` may lie inside `DUMP_DIR`, and `--report`
   must name another file than `STORE`. Directories are compared by identity
   (device and inode), so a symbolic link or another spelling of the same
@@ -60,7 +61,7 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
 | 0 | Accepted (dry run) or published |
 | 2 | Usage error, including an existing `STORE` |
 | 3 | Rejected by this contract; nothing published |
-| 4 | Failed before publication, including a changed dump (`source_changed`) or an I/O failure. This run published no store. |
+| 4 | Failed before publication, including a changed dump (`source_changed`) or an I/O failure such as a closed report pipe during `--dry-run`. This run published no store. |
 | 5 | The store is complete and published. Writing the requested report failed. |
 | 6 | Published with durability unconfirmed. The destination directory could not be synced. |
 
@@ -84,7 +85,9 @@ files, data files and `<name>.view.json` files. Anything else is refused:
 - a symbolic link: `unsafe_path`;
 - a subdirectory: `multiple_databases` if it holds `dump.json`, else `unknown_layout`;
 - any other file, or a data file without a structure file: `unknown_layout`;
-- files starting with `.` (for example `.DS_Store`) are not read and are listed as ignored.
+- regular files starting with `.` (for example `.DS_Store` or `.catalog.view.json`) are
+  listed as ignored before checking suffixes, even if the name resembles a data
+  file. They still count toward the file limit. Path checks apply to every entry.
 
 Every non-system collection needs a data file, except in a split dump, where
 ArangoDB writes none for an empty collection (`missing_data_file`).
@@ -150,6 +153,11 @@ document bodies or credentials. The reference reader returns the same
 structure with the documents themselves in place of counts.
 
 ## Publication
+
+The importer checks the bytes used to interpret `dump.json` and any `ENCRYPTION`
+marker against the first file hashes. A mismatch fails preview and publication
+with `source_changed`. Keep the source stable throughout the run. The checks
+compare reads at specific times and do not lock the dump directory.
 
 The importer builds a paged staging store in `.cg-import-<uuid>/`
 beside `STORE`, a directory only its owner can open (0700, with the store

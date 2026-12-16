@@ -4,6 +4,7 @@
 
 use super::read_cost::{register, seeded};
 use super::*;
+use crate::jobs::JOB_BODIES_COLLECTION;
 
 /// A well-formed record id, so the read reaches the store.
 const PLANTED: &str = "ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01";
@@ -275,5 +276,48 @@ fn import_validation_names_an_unparseable_stored_source_job() {
             assert!(!error.to_string().contains("Meridian"), "{error}");
             assert_unreadable(error, collection, &id);
         }
+    });
+}
+
+/// A job that promotion evidence rests on is not repaired by an import: its
+/// body has to be the one the evidence was registered from.
+#[test]
+fn an_import_does_not_replace_the_damaged_body_of_an_evidence_job() {
+    lifecycle(|| async {
+        let state = seeded("bound-body").await;
+        let evidence = register(&state, "bound-body").await.unwrap().record;
+        let id = evidence.runs[0].source.job_id.clone();
+        let raw = state.promotions.backend.clone();
+        let backup = raw.export_snapshot().await.unwrap();
+        let stored = raw.get_document(JOB_BODIES_COLLECTION, &id).await;
+        let mut damaged = stored.unwrap().unwrap();
+        damaged["_execution"] = json!("garbage");
+        for body in [Some(damaged), None] {
+            raw.delete_document(JOB_BODIES_COLLECTION, &id)
+                .await
+                .unwrap();
+            if let Some(body) = body {
+                raw.create_document(JOB_BODIES_COLLECTION, body)
+                    .await
+                    .unwrap();
+            }
+            for names in [
+                vec![JOBS_COLLECTION, JOB_BODIES_COLLECTION],
+                vec![JOB_BODIES_COLLECTION],
+            ] {
+                let rows: serde_json::Map<String, Value> = names
+                    .iter()
+                    .map(|name| (name.to_string(), backup["collections"][name].clone()))
+                    .collect();
+                let before = raw.export_snapshot().await.unwrap();
+                state
+                    .promotions
+                    .import_snapshot(TENANT, INCARNATION, json!({"collections": rows}))
+                    .await
+                    .unwrap_err();
+                assert_eq!(raw.export_snapshot().await.unwrap(), before);
+            }
+        }
+        state.jobs.shutdown().await;
     });
 }

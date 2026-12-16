@@ -48,7 +48,12 @@ Two complementary mechanisms:
    ```
 
    The CLI copies a file or standard input to a private temporary file once.
-   Allow temporary disk space for the whole snapshot. Finish writing the
+   The file goes to the directory in `TMPDIR`, or the system's temporary
+   directory without it. To use another disk, set `TMPDIR` for the command.
+   Allow temporary space for the whole snapshot plus up to twice the largest
+   collection’s decoded keys and 4 bytes for each key. The duplicate check
+   writes to disk regardless of the HTTP part size. Reducing
+   `--part-bytes` does not reduce this requirement. Finish writing the
    source before starting the import. The CLI streams both passes from
    the same copy. Before sending anything it checks the snapshot structure, document identities and request sizes.
    An empty collection counts toward `--part-bytes`. If its name and settings
@@ -69,10 +74,18 @@ Two complementary mechanisms:
    The CLI checks each reply for `status: imported` and the number of
    collections in that request. Success reports the total `collections` and
    `requests`. A timeout, error or invalid reply stops the import. The CLI
-   reports how many earlier requests the server acknowledged. The last
-   request might still be running or might already have committed. Before
-   retrying, wait for any active import to finish and check the target
-   collections. On Enterprise, also check `cognigraph job queue-status`.
+   reports how many earlier requests the server acknowledged, and what is
+   known about the one that failed:
+
+   | Failure | The failed request |
+   |---|---|
+   | No connection, 400, 401, 403 or 413 | Was not applied. If no request was acknowledged before it, nothing was imported. |
+   | 409 | Was not applied by a Community server. An Enterprise server may have stored it and then found its governance records inconsistent. |
+   | A timeout, a lost or invalid reply, or any other status | Might still be running or might already have committed. |
+
+   Unless nothing was imported, check the target collections before
+   retrying, and in the last two cases first wait for any active import to
+   finish. On Enterprise, also check `cognigraph job queue-status`.
 
    The server validates each request separately. Earlier acknowledged
    parts remain committed if a later request is refused, even if the last

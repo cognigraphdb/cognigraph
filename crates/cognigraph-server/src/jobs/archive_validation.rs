@@ -50,6 +50,13 @@ pub(crate) fn same_frozen_body(left: &Value, right: &Value) -> bool {
         && left.get("_execution") == right.get("_execution")
 }
 
+/// Whether `input` is what the job of this stored header document was
+/// submitted with.
+pub(crate) fn input_matches_header(header: &Value, input: &Value) -> Result<bool, CogniGraphError> {
+    let digest = digest_json(&json!({ "kind": header.get("kind"), "input": input }))?;
+    Ok(header.get("input_digest").and_then(Value::as_str) == Some(digest.as_str()))
+}
+
 impl JobManager {
     /// Read bodies only for an actual duplicate. The two headers may share
     /// a body or either one may still carry the original inline fields.

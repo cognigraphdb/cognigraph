@@ -51,6 +51,7 @@ fn request(items: Vec<Value>) -> EmbedBatchRequest {
         embedding_field: "embedding".into(),
         batch_size: 1,
         upsert: false,
+        update: false,
     }
 }
 
@@ -205,4 +206,102 @@ async fn upsert_inserts_new_keys_and_merges_repeats_within_one_request() {
     assert_eq!(new["text"], "c");
     assert_eq!(new["first"], true, "{new}");
     assert_eq!(stored(&state).await, 3);
+}
+
+/// Answers once the test lets it, so the store can change in between.
+struct Held(Arc<tokio::sync::Semaphore>);
+
+#[async_trait::async_trait]
+impl cognigraph_embeddings::EmbeddingProvider for Held {
+    async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f64>>> {
+        self.0.acquire().await?.forget();
+        Ok(vec![vec![1.0, 0.0]; texts.len()])
+    }
+}
+
+#[tokio::test]
+async fn an_update_does_not_bring_back_a_document_deleted_meanwhile() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let state = AppState::new(NativeBackend::new()).with_embedder(Held(gate.clone()));
+    for key in ["kept", "deleted"] {
+        state
+            .backend
+            .create_document("documents", json!({"_key": key, "title": key}))
+            .await
+            .unwrap();
+    }
+    let mut request = request(vec![
+        json!({"_key": "kept", "text": "a"}),
+        json!({"_key": "deleted", "text": "b"}),
+    ]);
+    request.batch_size = 2;
+    request.update = true;
+    let embedding = tokio::spawn(embed_documents(State(state.clone()), Json(request)));
+    tokio::task::yield_now().await;
+    state
+        .backend
+        .delete_document("documents", "deleted")
+        .await
+        .unwrap();
+    gate.add_permits(1);
+    let error = embedding.await.unwrap().unwrap_err();
+    assert!(
+        matches!(&error.0, CogniGraphError::DocumentNotFound { key, .. } if key == "deleted"),
+        "{error:?}"
+    );
+    // Nothing of the batch was stored.
+    let rows = state
+        .backend
+        .list_documents("documents", None, None)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["_key"], "kept");
+    assert_eq!(rows[0].get("text"), None, "{rows:?}");
+}
+
+#[tokio::test]
+async fn an_update_merges_into_the_stored_document() {
+    let (state, _) = state(Duration::ZERO);
+    state
+        .backend
+        .create_document("documents", json!({"_key": "old", "kept": true}))
+        .await
+        .unwrap();
+    let mut request = request(vec![json!({"_key": "old", "text": "a"})]);
+    request.update = true;
+    let Json(response) = embed_documents(State(state.clone()), Json(request))
+        .await
+        .unwrap();
+    assert_eq!(response["keys"], json!(["old"]));
+    let old = state
+        .backend
+        .get_document("documents", "old")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((&old["kept"], &old["text"]), (&json!(true), &json!("a")));
+}
+
+#[tokio::test]
+async fn an_update_without_a_key_or_with_upsert_is_refused_before_any_call() {
+    let (state, started) = state(Duration::ZERO);
+    for (item, upsert) in [
+        (json!({"text": "a"}), false),
+        (json!({"_key": 7, "text": "a"}), false),
+        (json!({"_key": "", "text": "a"}), false),
+        (json!({"_key": "k", "text": "a"}), true),
+    ] {
+        let mut request = request(vec![item.clone()]);
+        request.update = true;
+        request.upsert = upsert;
+        let error = embed_documents(State(state.clone()), Json(request))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error.0, CogniGraphError::ValidationError(_)),
+            "{item} upsert {upsert}: {error:?}"
+        );
+    }
+    assert_eq!(started.load(Ordering::SeqCst), 0);
 }

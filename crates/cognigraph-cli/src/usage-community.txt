@@ -41,7 +41,7 @@ COMMANDS
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
                                   unique unless --non-unique is given
-                                  --literal=WORD quotes one positional word
+                                  -- quotes the next operand. Put --literal-args first to enable --literal=WORD
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list

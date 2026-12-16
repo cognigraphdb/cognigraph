@@ -19,6 +19,11 @@
 //! parts rebuild what the whole snapshot builds. A missing reply does
 //! not tell us whether the server applied that request.
 
+#[path = "snapshot_keys.rs"]
+mod keys;
+#[path = "snapshot_stage.rs"]
+mod staging;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::File;
@@ -28,6 +33,9 @@ use std::path::Path;
 use cognigraph_core::snapshot::imported_last;
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value};
+
+use crate::client::{RequestFailure, Stored};
+use staging::{stage, temporary_failure};
 
 /// The part size used when `--part-bytes` is not given.
 pub const DEFAULT_PART_BYTES: usize = 64 * 1024 * 1024;
@@ -52,11 +60,11 @@ pub fn send_in_parts(
     path: Option<&Path>,
     budget: usize,
     limit: usize,
-    send: impl FnMut(Vec<u8>, usize) -> Result<(), String>,
+    send: impl FnMut(Vec<u8>, usize) -> Result<(), RequestFailure>,
 ) -> Result<Summary, String> {
     let budget = budget.min(limit);
     let mut survey = Survey::default();
-    let mut copy = stage(path).map_err(|e| format!("stage snapshot: {e}"))?;
+    let mut copy = stage(path)?;
     walk(&mut copy, &mut survey)?;
     survey.check_settings()?;
     let last = survey.last_body(limit)?;
@@ -107,6 +115,7 @@ trait Sink {
 /// parts, and the documents of the control collections.
 #[derive(Default)]
 struct Survey {
+    keys: keys::DocumentKeys,
     seen: BTreeSet<String>,
     settings: BTreeMap<String, Map<String, Value>>,
     largest: BTreeMap<String, (usize, String)>,
@@ -210,9 +219,12 @@ impl Sink for Survey {
     fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
         cognigraph_core::snapshot::check_document(name, &key, &doc).map_err(|e| e.to_string())?;
         if let Some(documents) = self.last.get_mut(name) {
-            documents.insert(key, doc);
+            if documents.insert(key, doc).is_some() {
+                return Err(keys::duplicate(name));
+            }
             return Ok(());
         }
+        self.keys.insert(name, &key)?;
         let size = entry(&key, &doc)?.len();
         let largest = self.largest.entry(name.to_string()).or_default();
         if size > largest.0 {
@@ -221,8 +233,8 @@ impl Sink for Survey {
         Ok(())
     }
 
-    fn end(&mut self, _name: &str) -> Result<(), String> {
-        Ok(())
+    fn end(&mut self, name: &str) -> Result<(), String> {
+        std::mem::take(&mut self.keys).finish(name)
     }
 }
 
@@ -244,7 +256,7 @@ struct Parts<'a, F> {
     send_failed: bool,
 }
 
-impl<F: FnMut(Vec<u8>, usize) -> Result<(), String>> Parts<'_, F> {
+impl<F: FnMut(Vec<u8>, usize) -> Result<(), RequestFailure>> Parts<'_, F> {
     /// Add `name`'s section if it is not open, then the document entry if
     /// any, starting a new request first when the body would pass the budget.
     fn add(&mut self, name: &str, entry: Option<&[u8]>) -> Result<(), String> {
@@ -308,14 +320,26 @@ impl<F: FnMut(Vec<u8>, usize) -> Result<(), String>> Parts<'_, F> {
     }
 
     fn send(&mut self, body: Vec<u8>, collections: usize) -> Result<(), String> {
-        if let Err(error) = (self.send)(body, collections) {
+        if let Err(RequestFailure { message, stored }) = (self.send)(body, collections) {
             self.send_failed = true;
+            let acknowledged = self.requests;
+            let outcome = match stored {
+                Stored::Nothing => "This request was not applied.",
+                Stored::NothingInCommunity => {
+                    "A Community server did not apply this request. An Enterprise server may \
+                     have stored it and then refused the result."
+                }
+                Stored::Unknown => "Its outcome is unknown.",
+            };
+            let next = match (stored, acknowledged) {
+                (Stored::Nothing, 0) => "Nothing was imported.",
+                (Stored::Nothing, _) => "Check the target before retrying.",
+                _ => "Check the target and wait for any active import to finish before retrying.",
+            };
             return Err(format!(
-                "import stopped at request {}: {error}. Its outcome is unknown. \
-                 Requests acknowledged: {}. Check the target and wait for any active import \
-                 to finish before retrying.",
-                self.requests + 1,
-                self.requests
+                "import stopped at request {}: {message}. {outcome} \
+                 Requests acknowledged: {acknowledged}. {next}",
+                acknowledged + 1,
             ));
         }
         self.requests += 1;
@@ -323,7 +347,7 @@ impl<F: FnMut(Vec<u8>, usize) -> Result<(), String>> Parts<'_, F> {
     }
 }
 
-impl<F: FnMut(Vec<u8>, usize) -> Result<(), String>> Sink for Parts<'_, F> {
+impl<F: FnMut(Vec<u8>, usize) -> Result<(), RequestFailure>> Sink for Parts<'_, F> {
     fn begin(&mut self, _name: &str) -> Result<(), String> {
         self.had_documents = false;
         Ok(())
@@ -374,29 +398,6 @@ fn json_bytes(text: &str) -> Vec<u8> {
     serde_json::to_vec(text).unwrap_or_default()
 }
 
-/// Both passes must see identical bytes even if a rolling backup is
-/// replaced. Capture one descriptor and reject changes during its copy.
-fn stage(path: Option<&Path>) -> std::io::Result<File> {
-    let mut copy = tempfile::tempfile()?;
-    if let Some(path) = path {
-        let mut input = File::open(path)?;
-        let before = input.metadata()?;
-        let copied = std::io::copy(&mut input, &mut copy)?;
-        if before.is_file() {
-            let after = input.metadata()?;
-            if copied != before.len()
-                || copied != after.len()
-                || before.modified().ok() != after.modified().ok()
-            {
-                return Err(std::io::Error::other("snapshot changed while being copied"));
-            }
-        }
-    } else {
-        std::io::copy(&mut std::io::stdin().lock(), &mut copy)?;
-    }
-    Ok(copy)
-}
-
 fn walk<S: Sink>(file: &mut File, sink: &mut S) -> Result<(), String> {
     file.rewind()
         .map_err(|e| format!("rewind staged snapshot: {e}"))?;
@@ -441,6 +442,7 @@ pub fn check_snapshot(reader: impl std::io::Read) -> Result<usize, String> {
 /// only the settings of the entry being read.
 #[derive(Default)]
 struct Names {
+    keys: keys::DocumentKeys,
     seen: BTreeSet<String>,
     settings: Map<String, Value>,
 }
@@ -457,12 +459,13 @@ impl Sink for Names {
     }
     fn document(&mut self, name: &str, key: String, doc: Value) -> Result<(), String> {
         cognigraph_core::snapshot::check_document(name, &key, &doc)
-            .map(|_| ())
-            .map_err(|e| format!("invalid snapshot in the server response: {e}"))
+            .map_err(|e| format!("invalid snapshot in the server response: {e}"))?;
+        self.keys.insert(name, &key)
     }
     /// The settings may follow the documents, so the entry is checked once
     /// it is closed, with the import's own rule.
     fn end(&mut self, name: &str) -> Result<(), String> {
+        std::mem::take(&mut self.keys).finish(name)?;
         let settings = Value::Object(std::mem::take(&mut self.settings));
         cognigraph_core::snapshot::check_collection_entry(name, &settings).map_err(|error| {
             format!("the server response is not a snapshot the import accepts: {error}")

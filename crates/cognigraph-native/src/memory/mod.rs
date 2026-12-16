@@ -231,6 +231,10 @@ struct NativeState {
     shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
+    /// Paged collections whose durable rows may be ahead of their stamps.
+    /// The sole writer sets this before unlocking for commit and clears it
+    /// under the publication lock on either success or failure.
+    committing: std::collections::HashSet<String>,
     /// The store identity of the last published commit. Readers compare
     /// derived structures against this, never against the store directly,
     /// because a commit becomes durable before its memory change is
@@ -400,6 +404,7 @@ impl NativeBackend {
                 unique,
                 shared: Default::default(),
                 lookups: Default::default(),
+                committing: Default::default(),
                 published,
             }),
             storage_mode,
@@ -676,12 +681,21 @@ impl NativeBackend {
             self.record_collection_writes(ops);
             return Ok(());
         };
+        if self.paged() {
+            for op in ops {
+                let name = op.collection();
+                if !session.committing.contains(name) {
+                    session.committing.insert(name.to_owned());
+                }
+            }
+        }
         session.state = None;
         let committed = self.commit(store, ops);
         session.state =
             Some(self.state.write().map_err(|_| {
                 CogniGraphError::BackendError("native backend lock poisoned".into())
             })?);
+        session.committing.clear();
         let committed = committed?;
         self.record_collection_writes(ops);
         session.published.record(ops, committed);

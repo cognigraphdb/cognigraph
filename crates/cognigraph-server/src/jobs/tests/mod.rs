@@ -29,6 +29,8 @@ mod transitions;
 
 mod recovery;
 
+mod cleanup;
+mod dispatch_handoff;
 mod retry_and_scope;
 
 mod catalog;
@@ -55,3 +57,5 @@ mod final_batch_cancel;
 mod poisoned_locks;
 
 mod unreadable_records;
+
+mod refused_claims;

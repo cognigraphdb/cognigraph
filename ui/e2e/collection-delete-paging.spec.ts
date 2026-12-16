@@ -45,15 +45,24 @@ async function serverKeys(
 
 const keysOnPage = (page: Page) => page.locator(".key-button").allTextContents();
 
-for (const removed of ["row-000", "row-025"]) {
-  test(`a late delete of ${removed} corrects the last page without moving a draft to another key`, async ({
+for (const [count, removed, dismiss, retry] of [
+  [26, "row-000", "back"],
+  [26, "row-025", "back"],
+  [27, "row-000", "button"],
+  [27, "row-000", "escape"],
+  [26, "row-000", "button", true],
+  [26, "row-000", "escape", true],
+  [27, "row-000", "button", true],
+  [27, "row-000", "escape", true],
+] as const) {
+  test(`a late delete of ${removed} among ${count} after ${dismiss}${retry ? " and retry" : ""} keeps drafts on their own key`, async ({
     page,
     request,
     collection,
     admin,
     diagnostics,
   }) => {
-    await seed(request, admin, collection, 26);
+    await seed(request, admin, collection, count);
     const path = `/api/documents/${collection}/`;
     const edited = "row-025";
     const draft = "Still editing the last row";
@@ -69,8 +78,15 @@ for (const removed of ["row-000", "row-025"]) {
     await page.getByRole("dialog").getByRole("button", { name: "Delete document" }).click();
     await deletion.arrived;
 
-    await page.goBack();
-    await open.click();
+    if (dismiss === "back") {
+      await page.goBack();
+      await open.click();
+    } else {
+      const dialog = page.getByRole("dialog");
+      if (dismiss === "button") await dialog.getByRole("button", { name: "Dismiss" }).click();
+      else await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
     await goToPage(page, 2);
     await row(page, edited).click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -84,9 +100,37 @@ for (const removed of ["row-000", "row-025"]) {
         offsets.push(url.searchParams.get("offset") ?? "");
       }
     });
+    if (retry) {
+      diagnostics.allow("GET", "/api/documents", 503);
+      await page.route(
+        (url) => url.pathname === "/api/documents" && url.searchParams.get("offset") === "0",
+        (route) => route.fulfill({ status: 503, json: { error: "page unavailable" } }),
+        { times: 1 },
+      );
+    }
     await deletion.answer();
-    await expect(page.locator(".pagination-summary")).toHaveText("1–25 of 25 documents");
-    expect(offsets).toEqual(["25", "0"]);
+    if (retry && count === 27) {
+      // Page two was read. Only the look for the draft on page one failed.
+      await expect(page.locator(".pagination-summary")).toHaveText("26–26 of 26 documents");
+      expect(await keysOnPage(page)).toEqual(["row-026"]);
+      await expect(page.getByRole("button", { name: "Retry collection" })).toHaveCount(0);
+      expect(offsets).toEqual(["25", "0"]);
+    } else if (retry) {
+      const button = page.getByRole("button", { name: "Retry collection" });
+      await expect(button).toBeVisible();
+      await expect(editor).toHaveValue(text);
+      await button.click();
+      await expect(button).toHaveCount(0);
+    }
+    if (!(retry && count === 27)) {
+      await expect(page.locator(".pagination-summary")).toHaveText(
+        `1–25 of ${count - 1} documents`,
+      );
+      expect(await keysOnPage(page)).toEqual(
+        (await serverKeys(request, admin, collection)).slice(0, 25),
+      );
+      expect(offsets).toEqual(retry ? ["25", "0", "25", "0"] : ["25", "0"]);
+    }
     expect((await request.get(path + removed, { headers: admin })).status()).toBe(404);
     if (removed === edited) {
       await expect(editor).toHaveCount(0);
@@ -99,12 +143,19 @@ for (const removed of ["row-000", "row-025"]) {
     }
     await expect(editor).toHaveValue(text);
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor).toHaveCount(0);
     await expect(inspector(page)).toContainText(draft);
     const saved = await request.get(path + edited, { headers: admin });
     expect(await saved.json()).toMatchObject({ _key: edited, title: draft });
     await page.reload();
     await row(page, edited).click();
     await expect(inspector(page)).toContainText(draft);
+    if (count === 27) {
+      await goToPage(page, 2);
+      await expect(row(page, "row-026")).toBeVisible();
+      const neighbor = await request.get(`${path}row-026`, { headers: admin });
+      expect(await neighbor.json()).toMatchObject({ _key: "row-026", title: "Row 26" });
+    }
   });
 }
 
@@ -210,3 +261,116 @@ test("a deletion that removed nothing leaves the count at the server's", async (
   await expect(page.locator(".pagination-summary")).toHaveText("1–4 of 4 documents");
   expect(await keysOnPage(page)).toEqual(after);
 });
+
+for (const scenario of [
+  "refresh",
+  "retry",
+  "new selection",
+  "late selection",
+  "removed",
+  "two pages",
+] as const) {
+  test(`a forward page shift respects the inspected document after ${scenario}`, async ({
+    page,
+    request,
+    collection,
+    admin,
+    diagnostics,
+  }) => {
+    const path = `/api/documents/${collection}/`;
+    const edited = "row-024";
+    const draft = "Moved to another page";
+    await seed(request, admin, collection, 25);
+    await page.goto(`/collections/${collection}`);
+    await login(page);
+    await row(page, "row-000").click();
+    const deletion = await holdNext(page, "DELETE", `${path}row-000`);
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete document" }).click();
+    await deletion.arrived;
+    await page.keyboard.press("Escape");
+    await row(page, edited).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "Document JSON" });
+    const text = JSON.stringify({ ...JSON.parse(await editor.inputValue()), title: draft });
+    await editor.fill(text);
+    const retry = scenario !== "refresh";
+    if (retry) {
+      diagnostics.allow("GET", "/api/documents", 503);
+      await page.route(
+        (url) => url.pathname === "/api/documents",
+        (route) => route.fulfill({ status: 503, json: { error: "page unavailable" } }),
+        { times: 1 },
+      );
+      await deletion.answer();
+      await expect(page.getByRole("button", { name: "Retry collection" })).toBeVisible();
+      await expect(editor).toHaveValue(text);
+    }
+    const additions = scenario === "two pages" ? 27 : scenario === "late selection" ? 3 : 2;
+    for (let i = 0; i < additions; i++) {
+      const key = i === 0 ? "aa" : i === 1 ? "ab" : `extra-${i}`;
+      const response = await request.post("/api/documents", {
+        headers: admin,
+        data: { collection, _key: key, title: key },
+      });
+      expect(response.status()).toBe(200);
+    }
+    if (scenario === "removed") {
+      diagnostics.allow("GET", path + edited, 404);
+      expect((await request.delete(path + edited, { headers: admin })).ok()).toBe(true);
+    }
+    const held =
+      scenario === "new selection" || scenario === "late selection"
+        ? await holdNext(page, "GET", "/api/documents")
+        : null;
+    if (retry) await page.getByRole("button", { name: "Retry collection" }).click();
+    else await deletion.answer();
+    if (held) {
+      await held.arrived;
+      if (scenario === "late selection") {
+        await held.commit();
+        const next = await holdNext(page, "GET", "/api/documents");
+        await held.answer();
+        await next.arrived;
+        await row(page, "row-023").click();
+        await next.answer();
+        await expect(page.locator(".current-page")).toHaveText("2");
+        await expect(inspector(page)).toContainText("row-023");
+        await expect(row(page, "row-023")).toBeVisible();
+        await expect(editor).toHaveCount(0);
+        return;
+      }
+      await row(page, "row-011").click();
+      await held.answer();
+      await expect(row(page, "aa")).toBeVisible();
+      await expect(inspector(page)).toContainText("row-011");
+      await expect(editor).toHaveCount(0);
+      return;
+    }
+    if (scenario === "removed") {
+      await expect(row(page, "aa")).toBeVisible();
+      await expect(editor).toHaveCount(0);
+      await expect(inspector(page)).not.toContainText(edited);
+      return;
+    }
+    await expect(page.locator(".pagination-summary")).toHaveText(
+      additions === 2 ? "26–26 of 26 documents" : "1–25 of 51 documents",
+    );
+    await expect(editor).toHaveValue(text);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(inspector(page)).toContainText(draft);
+    for (const key of [edited, "aa", "ab"]) {
+      const response = await request.get(path + key, { headers: admin });
+      expect(await response.json()).toMatchObject({
+        _key: key,
+        title: key === edited ? draft : key,
+      });
+    }
+    await page.reload();
+    await expect(row(page, "aa")).toBeVisible();
+    await goToPage(page, additions === 2 ? 2 : 3);
+    await row(page, edited).click();
+    await expect(inspector(page)).toContainText(draft);
+  });
+}

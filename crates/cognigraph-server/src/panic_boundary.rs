@@ -104,6 +104,16 @@ fn panic_text(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("a panic without a message")
 }
 
+/// Run `future` for a caller that has to go on after a panic. The error is
+/// the panic's own text, for the server log.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn contained<F: Future>(future: F) -> Result<F::Output, String> {
+    let inner = Box::pin(future);
+    CatchUnwind { inner }
+        .await
+        .map_err(|payload| panic_text(&*payload).to_string())
+}
+
 /// A future that ends with the panic's payload instead of unwinding
 /// through its caller. It is not polled again after a panic.
 struct CatchUnwind<F> {

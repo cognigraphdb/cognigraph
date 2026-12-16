@@ -186,17 +186,24 @@ fn failures_before_publication_leave_no_store_and_no_staging() {
 
 #[test]
 fn a_source_changed_during_the_import_is_not_published() {
-    let temp = tempfile::tempdir().unwrap();
-    let dump = copy_fixture("3.12/shop-plain", temp.path());
-    let output = temp.path().join("store.redb");
-    let outcome = import(&options(&dump, &output), Stage::ChangeSource);
-    assert_eq!(outcome.code, EXIT_FAILED);
-    let report = outcome.report.unwrap();
-    assert_eq!(
-        report.errors.iter().map(|e| e.code).collect::<Vec<_>>(),
-        ["source_changed"]
-    );
-    assert_eq!(entries(temp.path()), ["dump"]);
+    for dry_run in [true, false] {
+        for stage in [Stage::ChangeSource, Stage::ChangeLayout] {
+            let temp = tempfile::tempdir().unwrap();
+            let dump = copy_fixture("3.12/shop-plain", temp.path());
+            let output = temp.path().join("store.redb");
+            let mut run = options(&dump, &output);
+            run.dry_run = dry_run;
+            let outcome = import(&run, stage);
+            assert_eq!(outcome.code, EXIT_FAILED);
+            let report = outcome.report.unwrap();
+            assert_eq!(
+                report.errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+                ["source_changed"]
+            );
+            assert_eq!(report.status, "failed");
+            assert_eq!(entries(temp.path()), ["dump"]);
+        }
+    }
 }
 
 #[test]

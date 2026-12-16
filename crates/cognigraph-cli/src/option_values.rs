@@ -51,6 +51,7 @@ const VALUED: &[&str] = &[
 /// Options that stand alone.
 const SWITCHES: &[&str] = &[
     "--adopt",
+    "--literal-args",
     "--dry-run",
     "--help",
     "--non-unique",
@@ -92,7 +93,7 @@ pub fn check(prefix: &[&str], word: &str, next: Option<&str>) -> Result<(), Stri
             && is_option(word)
         {
             return Err(format!(
-                "expected {label} before `{word}`. Use `--literal={word}` for a literal {label}"
+                "expected {label} before `{word}`. Put --literal-args first, then use `--literal={word}` for a literal {label}"
             ));
         }
         // Fixed operands of the two offline commands precede their output flag.

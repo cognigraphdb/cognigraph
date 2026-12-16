@@ -60,6 +60,7 @@ mod edition_paths;
 #[cfg(feature = "enterprise")]
 mod contracts;
 mod coverage;
+mod nullable;
 
 #[cfg(feature = "enterprise")]
 struct M18Route {

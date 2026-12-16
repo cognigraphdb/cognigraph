@@ -29,7 +29,7 @@ fails when this page and `openapi.yaml` list different routes.
 | DELETE | `/api/collections/{name}/indexes` | Remove an existing index named `.` or `..` using `?name=.` or `?name=..`. Only these two names are accepted here because clients normalize them out of URL paths. Requires the same write scope and returns the same result as a drop by path. |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
-| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction |
+| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction; `update: true` only merges into stored documents and answers 404, storing nothing, when one is missing |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
 | PUT | `/api/documents/{collection}/{key}` | Replace document |
@@ -153,10 +153,17 @@ never reach the caller. The server log keeps them as a `provider failed`
 warning naming the provider and the step, cut to 1 KiB; the server reads at
 most 8 KiB of a provider's error body.
 
-Fresh results are ordered by descending `score`. Ties use the document id
-(the embedding row's key for semantic and vector search), including at the
-`limit` boundary. In hybrid search, two documents found by different legs
-at the same rank can tie when the legs have equal weight.
+Fresh vector and semantic results use descending exact score. Equal
+exact scores retain the first-stage order, including at the `limit`
+boundary. That stage ranks quantized candidates by approximate score
+and uses the embedding row key for equal first-stage scores. A sidecar
+delta row can outrank a base row at that stage even if their exact scores
+tie. For example, with query `[1, 1, 1]`, row `z = [6, 0, 0]` can precede
+`a = [4, 4, -2]` despite equal exact scores.
+
+Fresh hybrid results use descending fusion score and break ties by
+document id. Two documents found by different legs at the same rank can
+tie when the legs have equal weight.
 
 For semantic, hybrid and graph-augmented search, a weak cache hit can
 change that order even when the documents are unchanged. An assisted

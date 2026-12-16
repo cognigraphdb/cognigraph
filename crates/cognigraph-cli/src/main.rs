@@ -28,6 +28,27 @@ const PROMOTION_RECONCILE_PATH: &str = "/admin/promotions/reconcile";
 #[cfg(any(test, feature = "enterprise"))]
 const PROMOTION_RECOVER_PATH: &str = "/admin/promotions/recover";
 
+/// The command did what it was asked to, but nobody received its result.
+const EXIT_RESULT_NOT_WRITTEN: i32 = 7;
+
+/// Print the result of a completed command. A reader that went away, such
+/// as `head`, is not a failure of the command, and gets its own status.
+fn print_result(text: &str) {
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    let written = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
+    if let Err(error) = written {
+        // Standard error may be the same closed pipe.
+        let _ = writeln!(
+            std::io::stderr(),
+            "error: the command completed, but its result could not be written to standard output: {error}"
+        );
+        std::process::exit(EXIT_RESULT_NOT_WRITTEN);
+    }
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let invocation = match parse(&raw) {
@@ -38,7 +59,7 @@ fn main() {
         }
     };
     if invocation.command == Command::Help {
-        print!("{USAGE}");
+        print_result(USAGE);
         return;
     }
     if invocation.token.is_some() {
@@ -85,7 +106,10 @@ fn main() {
     let api = Api::new(url, token, timeout);
 
     match run(&api, invocation.command) {
-        Ok(Some(output)) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+        Ok(Some(output)) => {
+            let text = serde_json::to_string_pretty(&output).unwrap();
+            print_result(&format!("{text}\n"));
+        }
         Ok(None) => {}
         Err(message) => {
             eprintln!("error: {message}");
@@ -158,7 +182,8 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                     {
                         return Err(format!(
                             "invalid import acknowledgement, expected status imported and {collections} collection(s)"
-                        ));
+                        )
+                        .into());
                     }
                     Ok(())
                 },

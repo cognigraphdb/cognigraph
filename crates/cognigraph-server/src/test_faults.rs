@@ -26,12 +26,16 @@ pub(crate) struct FaultyBackend {
     failing_gets: Mutex<HashSet<String>>,
     /// Collections whose document creates, deletes and batch writes fail.
     failing_writes: Mutex<HashSet<String>>,
+    /// Collections whose single-document reads panic.
+    panicking_gets: Mutex<HashSet<String>>,
     /// Every text search fails.
     failing_searches: AtomicBool,
     /// Collections whose vector searches fail.
     failing_vector_searches: Mutex<HashSet<String>>,
     /// A document inserted into the store just before the next batch runs.
     before_next_batch: Mutex<Option<(String, Value)>>,
+    /// A document the next snapshot import stores besides its own.
+    with_next_import: Mutex<Option<(String, Value)>>,
 }
 
 impl FaultyBackend {
@@ -50,6 +54,23 @@ impl FaultyBackend {
 
     pub(crate) fn fail_gets(&self, collection: &str) {
         self.failing_gets.lock().unwrap().insert(collection.into());
+    }
+
+    // Only the Enterprise job tests lift an outage of single reads.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn restore_gets(&self, collection: &str) {
+        self.failing_gets.lock().unwrap().remove(collection);
+    }
+
+    // Only the Enterprise job tests need a store that panics.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn panic_gets(&self, collection: &str, panics: bool) {
+        let mut panicking = self.panicking_gets.lock().unwrap();
+        if panics {
+            panicking.insert(collection.into());
+        } else {
+            panicking.remove(collection);
+        }
     }
 
     // Only the Enterprise construction routes write a ledger or search chunks.
@@ -71,6 +92,12 @@ impl FaultyBackend {
     #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
     pub(crate) fn insert_before_next_batch(&self, collection: &str, doc: Value) {
         *self.before_next_batch.lock().unwrap() = Some((collection.into(), doc));
+    }
+
+    // Only the Enterprise import route checks records after the commit.
+    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    pub(crate) fn insert_with_next_import(&self, collection: &str, doc: Value) {
+        *self.with_next_import.lock().unwrap() = Some((collection.into(), doc));
     }
 
     /// Vector searches of `collection` fail until restored.
@@ -126,6 +153,8 @@ impl GraphBackend for FaultyBackend {
         self.inner.create_document(c, doc).await
     }
     async fn get_document(&self, c: &str, key: &str) -> Result<Option<Value>> {
+        let panics = self.panicking_gets.lock().unwrap().contains(c);
+        assert!(!panics, "synthetic store panic reading `{c}`");
         self.check(&self.failing_gets, c)?;
         self.inner.get_document(c, key).await
     }
@@ -248,6 +277,14 @@ impl GraphBackend for FaultyBackend {
     }
     fn supports_atomic_batches(&self) -> bool {
         self.inner.supports_atomic_batches()
+    }
+    async fn import_snapshot(&self, data: &Value) -> Result<()> {
+        self.inner.import_snapshot(data).await?;
+        let planted = self.with_next_import.lock().unwrap().take();
+        if let Some((collection, doc)) = planted {
+            self.inner.create_document(&collection, doc).await?;
+        }
+        Ok(())
     }
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
         for op in &ops {

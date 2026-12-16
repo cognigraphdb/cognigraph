@@ -54,11 +54,16 @@ impl NativeBackend {
     pub fn verify_vector_constraints(&self) -> Result<Vec<UniqueConflict>> {
         let mut state = self.write_state()?;
         for (collection, defs) in &state.indexes {
-            for def in defs.iter().filter(|def| !portable_name(&index_name(def))) {
+            for def in defs.iter().filter(|def| {
+                let name = index_name(def);
+                !reads_marker(def) && (!portable_name(&name) || matches!(name.as_str(), "." | ".."))
+            }) {
                 tracing::warn!(
                     collection,
                     index = index_name(def).escape_debug().to_string(),
-                    "index name contains `/` or NUL, which an earlier release generated from                      its fields; an export of this collection will not import until it is                      dropped and declared again with a name"
+                    "legacy index name cannot be imported. Rename it in the snapshot. \
+                     On the live store, create and verify an equivalent replacement before dropping \
+                     the old index. If they cannot coexist, pause writes through replacement and verification."
                 );
             }
             for def in defs.iter().filter(|def| reads_marker(def)) {

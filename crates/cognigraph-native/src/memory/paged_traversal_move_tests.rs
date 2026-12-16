@@ -422,3 +422,135 @@ fn no_evidence_reads_for_dead_ends_below_minimum_depth() {
     assert!(backend.traverse_impl("v/a", &options).unwrap().is_empty());
     assert_eq!(reads(), before);
 }
+
+#[test]
+fn traversal_checks_rows_between_commit_and_publication() {
+    for budget in [0, 4096] {
+        for direction in [Direction::Outbound, Direction::Inbound, Direction::Any] {
+            for lower in [false, true] {
+                let db = Database::new();
+                let backend = Arc::new(db.open_with_cache(budget));
+                block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+                edge(&backend, "x", "v/a", "v/b");
+                edge(&backend, "y", "v/b", "v/c");
+                let (start, key, from, to) = match direction {
+                    Direction::Inbound => ("v/c", "x", "v/a", "v/b"),
+                    _ => ("v/a", "y", "v/b", "v/c"),
+                };
+                let mut options = opts(direction, 2);
+                options.min_depth = 2;
+                options.min_confidence = Some(0.5);
+                // Warm the projection, then force a miss even with caching enabled.
+                backend.adjacency_index("e").unwrap();
+                backend.cache_remove("e", key);
+                let (arrived, receive) = mpsc::channel();
+                let (release, resume) = mpsc::channel();
+                *backend.paged_pause.lock().unwrap() = Some(Pause {
+                    point: PausePoint::Committed,
+                    arrived,
+                    resume,
+                });
+                let writer = backend.clone();
+                let handle = std::thread::spawn(move || {
+                    if lower {
+                        block(writer.replace_document(
+                            "e",
+                            key,
+                            json!({"_from":from,"_to":to,"confidence":0.1}),
+                        ))
+                        .unwrap();
+                    } else {
+                        move_edge(&writer, key, "v/d", "v/e");
+                    }
+                });
+                receive.recv_timeout(Duration::from_secs(10)).unwrap();
+                let during = backend.traverse_impl(start, &options).unwrap();
+                release.send(()).unwrap();
+                handle.join().unwrap();
+                assert!(
+                    during.is_empty(),
+                    "{direction:?} lower={lower} {:?}",
+                    render(&during)
+                );
+                assert!(backend.traverse_impl(start, &options).unwrap().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn one_way_walk_skips_the_opposite_adjacency_list() {
+    let db = Database::new();
+    let backend = uncached(&db);
+    block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+    for i in 0..50 {
+        edge(&backend, &format!("key{i}"), "v/a", "v/b");
+    }
+    for (direction, start, expected) in [
+        (Direction::Outbound, "v/b", 0),
+        (Direction::Inbound, "v/a", 0),
+        (Direction::Any, "v/b", 50 + 50 * 50),
+    ] {
+        super::derived::VISITED.set(0);
+        backend.traverse_impl(start, &opts(direction, 2)).unwrap();
+        assert_eq!(super::derived::VISITED.get(), expected);
+    }
+}
+
+#[test]
+fn unrelated_commit_keeps_projected_rejections_and_dead_ends_lazy() {
+    let db = Database::new();
+    let backend = uncached(&db);
+    block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+    block(backend.ensure_collection("docs", CollectionType::Document)).unwrap();
+    for i in 0..15 {
+        backend
+            .create_edge_impl(
+                "e",
+                json!({
+                    "_key":format!("edge{i}"), "_from":"v/a", "_to":"v/b",
+                    "confidence":0.1, "payload":"x".repeat(4096)
+                }),
+            )
+            .unwrap();
+    }
+    backend.adjacency_index("e").unwrap();
+    let mut filtered = opts(Direction::Outbound, 1);
+    filtered.min_confidence = Some(0.5);
+    let mut dead_end = opts(Direction::Outbound, 2);
+    dead_end.min_depth = 2;
+    let reads = || {
+        backend
+            .require_store()
+            .unwrap()
+            .row_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    for (i, point) in [PausePoint::Commit, PausePoint::Committed]
+        .into_iter()
+        .enumerate()
+    {
+        let (arrived, receive) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        *backend.paged_pause.lock().unwrap() = Some(Pause {
+            point,
+            arrived,
+            resume,
+        });
+        let writer = backend.clone();
+        let handle = std::thread::spawn(move || {
+            writer
+                .create_document_impl("docs", json!({"_key":format!("other{i}")}))
+                .unwrap();
+        });
+        receive.recv_timeout(Duration::from_secs(10)).unwrap();
+        let before = reads();
+        for options in [&filtered, &dead_end] {
+            assert!(backend.traverse_impl("v/a", options).unwrap().is_empty());
+        }
+        let loaded = reads() - before;
+        release.send(()).unwrap();
+        handle.join().unwrap();
+        assert_eq!(loaded, 0);
+    }
+}

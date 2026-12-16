@@ -341,7 +341,11 @@ pub(crate) async fn recover(
     let recovery = match crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await
     {
         Ok(Some(repaired)) => Ok(repaired),
-        Ok(None) => state.promotions.recover_tenant(&tenant, &incarnation).await,
+        Ok(None) => state
+            .promotions
+            .recover_tenant(&tenant, &incarnation)
+            .await
+            .map_err(crate::tenancy::stored_authority_error),
         Err(error) => Err(error),
     };
     // Recovery can commit an earlier repair before a later validation or

@@ -39,7 +39,7 @@ GET  /api/jobs/{id}                  detail, result/error, and audit events
 POST /api/jobs/{id}/cancel           cooperatively cancel live work
 POST /api/jobs/{id}/retry            resume or restart eligible live work
 GET  /api/admin/jobs/status          tenant queue, limits, and catalog state
-POST /api/admin/jobs/recover         finish jobs stranded Running with no worker
+POST /api/admin/jobs/recover         finish jobs stranded with no worker
 POST /api/admin/jobs/reconcile       inspect or repair catalog/archive drift
 POST /api/admin/jobs/archive         copy terminal records out of the hot queue
 POST /api/tenants/{name}/admin       HostAdmin provisions the first tenant Admin
@@ -168,8 +168,10 @@ cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100 --cursor 
 ```
 
 Use the previous reply's `next_cursor` only with the same filters and
-mode. Stop when there is no cursor. If a queued job changes state during
-a scan, start a new list when the cursor expires.
+mode. Stop when there is no cursor. Listing scans current rows after the
+position in the cursor. A job changing state does not expire the cursor.
+Rows can enter or leave the filter between pages. To see the latest list
+from the beginning, request a fresh first page without a cursor.
 
 The equivalent Admin requests expose the same bounded controls and return a
 `next_cursor` when another slice remains:
@@ -208,6 +210,12 @@ artifact-attestor identity through `/api/users`; HostAdmin never gains tenant
 data or governance scopes.
 The CLI equivalent is `cognigraph tenant bootstrap-admin acme acme-admin`
 (password from `COGNIGRAPH_PASSWORD` or stdin).
+
+The process exposes one `cognigraph_jobs_active` count per status. A locally
+requested cancellation stays in `cancel_requested` until the terminal record
+is saved or the tenant is retired. This also covers a cancellation requested
+after startup recovery failed, before the process reconstructed its capacity
+slot. Other slots count as `running` during execution and `queued` otherwise.
 
 `max_active_jobs` counts `queued`, `running`, and `cancel_requested` jobs in the
 tenant incarnation. It may be any non-negative integer up to
@@ -265,6 +273,12 @@ views) at a batch boundary only while work remains. A job whose final batch
 commits during the suspension or shutdown finishes there. A cancellation that
 arrived during that batch is kept on the success event as "cancellation
 arrived after the final operation committed".
+
+An accepted retry during worker cleanup keeps its place in the scheduler.
+When all tenant stores are in use, the worker waits between attempts to
+acquire one. This does not start another job attempt or block ready tenants.
+Suspension and shutdown still park pending work.
+
 Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and
@@ -283,13 +297,22 @@ whose recovery fails on its first request is fenced the same way and that
 request is served. The health routes show that a tenant is fenced, not which
 one: see [finding the fenced tenant](#finding-the-fenced-tenant).
 
+A tenant is not fenced because every open tenant store was in use
+(`COGNIGRAPH_MAX_OPEN_TENANT_STORES`) when its turn came: that says nothing
+about its records. Startup logs `tenant recovery waits for a store`, finishes,
+and recovers the tenant in the background as soon as a store can be closed,
+without waiting for a request. A first request that meets a full pool answers
+429 with `Retry-After`, and the next one recovers the tenant.
+
 Two Admin routes run the whole recovery of a tenant fenced this way again,
 jobs and promotion records, and lift the fences when it succeeds; so does a
 restart. Either one writes records and resumes queued work. Only the jobs
 route has a preview. Both apply routes can answer 409 if a worker is still
 active when retrying recovery of a fenced tenant. Wait for that worker to
 finish and retry. A busy response alone does not establish a conflict in
-the stored authority.
+the stored authority. Both also answer 409 when the stored promotion records
+contradict each other or their digests; the message says which check failed,
+and a retry answers the same until the records are repaired.
 
 | Request | CLI | Tenant fenced by a failed recovery | Any other tenant |
 |---|---|---|---|
@@ -304,7 +327,8 @@ a fenced tenant without changing it, read its two Admin status routes below.
 
 A worker error or panic clears stale running/scheduler state and attempts a
 durable failed transition; its slot is released only when that terminal write
-succeeds.
+succeeds. If that write panics too, only this job is affected: job health names
+it until its tenant's jobs are recovered or the server restarts.
 
 #### Finding the fenced tenant
 
@@ -352,7 +376,8 @@ route's own work: it writes no record beyond that recovery, and a later
 preview writes none at all. When a record cannot be recovered at that moment,
 the tenant is fenced and that first preview is already refused with 409; a
 store that cannot be opened answers with its own error (500), and later
-previews with 409 until a recovery succeeds.
+previews with 409 until a recovery succeeds. When every open tenant store is
+in use, nothing is recovered and nothing is fenced: the answer is 429.
 
 To compare a store before and after a preview, send any other authenticated
 request for the tenant first, for example `GET /api/admin/jobs/status`, and
@@ -364,9 +389,20 @@ the same repairs.
 ### Stranded jobs
 
 When the store refuses the failed transition, the write is retried twice
-(after 50 ms and 250 ms). If it still fails, the server logs an error naming
-the job, health degrades, and the record keeps saying `Running` with its slot
-held, so capacity stays conservatively occupied. `GET /api/admin/jobs/status`
+(after 50 ms and 250 ms). If it still fails, what follows depends on whether
+the worker had begun.
+
+A job the store refused before the worker claimed it has done nothing, and its
+record still says `Queued`. It stays scheduled and is tried again: the
+tenant's queue waits 500 ms, twice as long after each further refusal of the
+same job, and at most 30 seconds. The tenant's other jobs are tried in between,
+and other tenants are not delayed. Each refusal is logged with the job and the
+error. Nothing has to be done once the store accepts writes again.
+
+A job that had begun is stranded, and so is one whose record does not parse.
+The server logs an error naming the job and its stored status, and the record
+keeps that status, usually `Running`, with its slot held, so capacity stays
+conservatively occupied. `GET /api/admin/jobs/status`
 counts these jobs as `stranded_jobs`. A failed requeue at a pause or shutdown
 boundary is counted the same way.
 
@@ -380,11 +416,13 @@ cognigraph job recover
 
 or `POST /api/admin/jobs/recover` with `{"dry_run": true}` to inspect and `{}`
 to apply. Recovery considers only records of the current tenant incarnation
-that say `Running` or `CancelRequested` while no worker holds or has scheduled
-them. A remembered failure is written as `Failed` (retryable as usual), a
-pending cancellation is finished as `Canceled`, and any other `Running` record
-is requeued and scheduled, as a restart would. Each recovered job reports its
-`id`, `from` and `to`. If the store still refuses the write, the request
+that are not finished while no worker holds or has scheduled them. A
+remembered failure of a `Running` record is written as `Failed` (retryable as
+usual), a pending cancellation is finished as `Canceled`, and any other
+`Running` record is requeued and scheduled, as a restart would. A `Queued`
+record is scheduled as it is, reported with `from` and `to` both `queued`;
+while the tenant is suspended it is left alone, because activation schedules
+it. Each recovered job reports its `id`, `from` and `to`. If the store still refuses the write, the request
 fails and the remaining jobs stay as they were. A dry run writes no
 record, schedules nothing and lifts no fence; for a tenant fenced by a failed
 recovery it answers 409 instead of a list. Recovery that the
@@ -426,7 +464,9 @@ run used for a real run or the reverse. Omitted `limit` uses
 request scans at most 16 rows per requested job (at least 64), so a page can
 report `eligible: 0` with a `next_cursor` when that window holds no eligible
 record; follow `next_cursor` (HTTP `cursor`, CLI `--cursor`) until it is null.
-Use `dry_run: true` first, then follow the cursor of a real run.
+Repeat `dry_run: true` on every preview page. Omitting it selects apply mode.
+To apply, start a fresh first page without a cursor. Follow only the cursors
+returned by that apply run.
 
 Archival is copy-first: it writes the terminal header and an attributed
 `archived` event to protected `_cognigraph_job_archive`, updates the catalog,
@@ -443,6 +483,15 @@ body. The input and execution data must agree across all inline and detached
 copies of a job, including records from earlier requests. Supplying a header
 does not permit replacing a frozen body. On a conflict, compare the export
 with the intended backup and restore a consistent history to a clean target.
+
+The exception is a stored body that is missing or does not parse, which makes
+the job's details unreadable. Importing a backup that carries the job's body,
+with or without its header, writes the body back. The stored header keeps a
+digest of the input the job was submitted with: a body with another input is
+refused with 409. The execution data has no such digest, so import only a
+backup you trust. The body of a job that promotion evidence refers to is not
+repaired this way. The import is refused; restore that store from a backup.
+
 In-memory mode executes the API but cannot provide restart recovery.
 
 `GET /health/jobs` answers 503 while a collection, data, catalog or
@@ -455,9 +504,10 @@ reconciliation counters and gauges. Tenant, user, job, idempotency-key, space,
 cursor, and error values stay out of labels; use `job queue-status` and the
 tenant-scoped event history for detailed diagnosis.
 
-Hot snapshot import atomically fences an idle target tenant; it rejects a
-target with nonterminal jobs without interrupting or stranding them, and also
-rejects nonterminal live or archive records (409). A job record or body that
+Hot snapshot import atomically fences an idle target tenant. It refuses the
+import before writing if a job is still active or a worker is finishing cleanup,
+even if that job already shows a terminal status. Retry after cleanup finishes.
+It also rejects nonterminal live or archive records (409). A job record or body that
 does not parse is refused with 400, which names its collection and key and does
 not quote its values. Complete or cancel active work first. When an import is refused or fails, the fence is lifted
 again unless the importing tenant's own promotion authority is degraded (the
@@ -465,7 +515,9 @@ health of other tenants plays no part). Then the tenant keeps a job fence of
 its own: `GET /api/admin/jobs/status` reports `paused: true` with a
 `pause_reason` naming the import error and the degraded authority, and a
 successful `POST /api/admin/promotions/recover` lifts it. A later successful
-import or a suspend and activate cycle lifts it too. Tenant suspension checkpoints active work and parks queued
+import or a suspend and activate cycle lifts it too. A successful import also
+ends a failed job recovery, because it rebuilds the job queue; a degraded
+promotion authority stays reported until it is recovered. Tenant suspension checkpoints active work and parks queued
 work; activation reconciles and reschedules it. Tenant deletion suspends and
 drains the worker before quarantining the entire tenant store.
 

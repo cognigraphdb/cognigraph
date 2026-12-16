@@ -244,18 +244,22 @@ back with the same digits.
   transaction when there is a file).
 - `import_json(value)` creates the collections and inserts the documents
   (write-through when persistent), overwriting existing keys.
-- An index name is non-empty and has no `/` or NUL, and that includes the
-  name generated for a declaration without one (its fields joined by `_`).
-  A declaration whose generated name would break that rule is refused
-  before anything changes, and needs a name. A store that an earlier release
-  left with such a name logs a warning when it opens, and an import of its
-  export names the index to rename. To recover, either rename the
-  definition in the export, or drop the index by its stored name (encoded
-  in the URL over HTTP) and declare it again with a name before exporting.
+- New index names must be nonempty, free of `/` and NUL, and different
+  from `.` and `..`. The same rules apply to names generated from fields.
+  The following migration steps apply only to active legacy indexes with
+  invalid names. Startup warns about each such index.
+  To migrate a snapshot, rename the definition in the exported JSON before
+  import. To migrate a live store, first declare a replacement with an
+  explicit valid name and the same type, ordered fields, uniqueness and
+  sparsity. List and verify both definitions before dropping the legacy
+  index by its exact name. Use the [CLI](../operations/cli.md) for dot
+  names. If both definitions cannot coexist, pause writes before dropping
+  the old index and keep them paused through replacement and verification.
 - An index definition over the `_vector` read marker, which only a store
   written before v2.9.45 can hold, is not exported, and an import skips it
-  with a warning; every other definition is exported and imported as
-  declared.
+  with a warning. This inactive definition can be dropped without replacement,
+  even if its name also breaks the naming rules. Other definitions are exported
+  as declared.
 
 JSON remains the portable migration path. Export omits physical database and
 revision identity; import writes into the destination's own identity and
@@ -425,10 +429,13 @@ A traversal expands each vertex from the same index: it takes the keys
 listed for the vertex on the asked side (both sides for `any`), follows
 each key once per expansion, so a self-loop listed on both sides is one
 step, and keeps a step only when the edge's stored `_from` and `_to`
-still connect the vertex in the asked direction. In paged mode an edge
-written after the walk took the index is read with its new endpoints;
-moved away from the vertex it is skipped, and a self-loop moved to another
-vertex is that one step.
+still connect the vertex in the asked direction. One-way walks skip the opposite list entirely.
+Before and after using projected endpoints, a paged walk checks the stamp of
+the traversed edge collection and whether a commit touching it is in progress.
+If either check finds such a commit or a changed stamp, the walk checks
+endpoints and confidence using the same rows it returns as evidence. Writes
+to unrelated collections leave projected filtering available, so rejected
+edges and dead ends below the minimum depth need no evidence reads.
 
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the
@@ -511,4 +518,7 @@ the index for all five depths. System time output includes peak RSS and
 page faults. Search checks recall at ten for five deterministic queries
 against exhaustive cosine order on equal-norm sign vectors. The graph
 has four outgoing edges per vertex, two above the confidence cutoff.
-Point reads cycle through 64 keys on a paged store.
+Point reads cycle through 64 keys on a paged store. The first read of key
+zero is reported separately. The harness primes every other sampled key
+before timing the warm reads. A warm document cache says nothing about
+the OS page cache or the cost of the first disk access.

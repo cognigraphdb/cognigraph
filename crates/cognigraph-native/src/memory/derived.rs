@@ -300,7 +300,11 @@ impl AdjacencyIndex {
             let v = &self.vertices[id];
             if outbound { &v.outbound } else { &v.inbound }
         });
-        ids.into_iter().flatten().map(|&id| &self.edges[id])
+        ids.into_iter().flatten().map(|&id| {
+            #[cfg(test)]
+            VISITED.set(VISITED.get() + 1);
+            &self.edges[id]
+        })
     }
 }
 
@@ -343,4 +347,9 @@ fn quantized_from(version: u64, rows: Vec<VectorRow>) -> QuantizedIndex {
         })
         .collect();
     QuantizedIndex { version, entries }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

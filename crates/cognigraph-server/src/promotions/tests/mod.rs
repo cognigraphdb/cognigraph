@@ -177,7 +177,9 @@ mod raw_materialization;
 
 mod chain_read_cost;
 mod import_in_parts;
+mod legacy_rollback;
 mod materialization_lifecycle;
+mod upgrade_after_rollback;
 
 mod repair_lifecycle;
 

@@ -105,9 +105,13 @@ impl NativeBackend {
         key: &str,
     ) -> Result<Option<Value>> {
         if self.paged() {
-            return Ok(self
-                .fetch_paged(collection_name, key)?
-                .map(std::sync::Arc::unwrap_or_clone));
+            return Ok(self.fetch_paged(collection_name, key)?.map(|doc| {
+                #[cfg(test)]
+                if std::sync::Arc::strong_count(&doc) > 1 {
+                    OWNED_READS.set(OWNED_READS.get() + 1);
+                }
+                std::sync::Arc::unwrap_or_clone(doc)
+            }));
         }
         let state = self.read_state()?;
         Ok(state
@@ -554,19 +558,32 @@ impl NativeBackend {
                 if rows.len() >= limit {
                     break;
                 }
-                let Some(doc) = self.get_document_impl(collection_name, &key)? else {
+                // Keep the candidate borrowed through rejection, offset and
+                // projection. Only a selected full row needs its own copy.
+                let (shared, state);
+                let candidate = if self.paged() {
+                    shared = self.fetch_paged(collection_name, &key)?;
+                    shared.as_deref()
+                } else {
+                    state = self.read_state()?;
+                    state
+                        .collections
+                        .get(collection_name)
+                        .and_then(|rows| rows.get(&key))
+                };
+                let Some(doc) = candidate else {
                     continue;
                 };
                 // An index narrows by one predicate only; every predicate is
                 // still applied, so results are identical to the scan path.
-                if !prepared.matches(&doc) {
+                if !prepared.matches(doc) {
                     continue;
                 }
                 if skipped < offset {
                     skipped += 1;
                     continue;
                 }
-                rows.push(select(&doc));
+                rows.push(select(doc));
             }
             return Ok(rows);
         }
@@ -625,3 +642,6 @@ pub(super) fn check_patch(update: &Value) -> Result<()> {
         ))
     }
 }
+
+#[cfg(test)]
+thread_local! {pub(super) static OWNED_READS:std::cell::Cell<usize> =const {std::cell::Cell::new(0)};}

@@ -97,22 +97,21 @@ impl PromotionManager {
                 "M26 generation does not match the current selected and approved authority",
             ));
         }
-        let current = self
+        let validated = self
             .validated_semantic_repair_deployment_locked(
                 tenant,
                 incarnation,
                 &generation.target.space_type,
             )
             .await?;
-        let expected_head = current
-            .as_ref()
-            .map(|head| head.applied_deployment_decision_id.clone());
+        let current = validated.as_ref().map(|state| &state.head);
+        let expected_head = current.map(|head| head.applied_deployment_decision_id.clone());
         if payload.expected_deployment_head_decision_id != expected_head {
             return Err(conflict(
                 "expected_deployment_head_decision_id does not match the current deployed head",
             ));
         }
-        if current.as_ref().is_some_and(|head| {
+        if current.is_some_and(|head| {
             head.selection.semantic_repair_generation_id == generation.semantic_repair_generation_id
         }) {
             return Err(conflict("M26 deployment would be a no-op"));
@@ -132,20 +131,17 @@ impl PromotionManager {
                 }
             }
             SemanticRepairDeploymentAction::Rollback => {
-                let current = current.as_ref().ok_or_else(|| {
+                let state = validated.as_ref().ok_or_else(|| {
                     conflict("M26 rollback requires an existing deployed generation")
                 })?;
                 if pinned.decision.action != PromotionAction::Rollback
                     || payload.rollback_target_generation_id.as_deref()
                         != Some(generation.semantic_repair_generation_id.as_str())
-                    || current
-                        .selection
-                        .prior_semantic_repair_generation_id
-                        .as_deref()
+                    || state.rollback_target.as_deref()
                         != Some(generation.semantic_repair_generation_id.as_str())
                 {
                     return Err(conflict(
-                        "M26 rollback is not the retained one-step prior generation selected by a signed promotion rollback",
+                        "M26 rollback requires a signed promotion rollback and the last deployed generation under the preceding distinct promotion",
                     ));
                 }
             }
@@ -228,11 +224,9 @@ impl PromotionManager {
             )
             .map_err(|error| validation(format!("invalid M26 deployment signature: {error}")))?;
 
-        let prior_generation_id = current
-            .as_ref()
-            .map(|head| head.selection.semantic_repair_generation_id.clone());
+        let prior_generation_id =
+            current.map(|head| head.selection.semantic_repair_generation_id.clone());
         let deployment_generation = current
-            .as_ref()
             .map(|head| head.selection.generation)
             .unwrap_or_default()
             .checked_add(1)

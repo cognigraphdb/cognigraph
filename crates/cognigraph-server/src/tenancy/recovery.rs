@@ -130,12 +130,24 @@ pub async fn clear_pending_work(state: &AppState, tenant: &str) -> Result<()> {
 /// Recover one tenant's durable jobs and promotion heads now, fence what
 /// fails, and bring its marker in line with what is left. Returns the
 /// recovered job and repaired head counts, or the jobs' error before the
-/// promotions', once the tenant is fenced; a busy worker or control-store error is not fenced.
+/// promotions', once the tenant is fenced. A busy worker, a store pool with
+/// no free slot or a control-store error is not fenced: the recovery did not
+/// run, or says nothing about the tenant's records.
 async fn recover_tenant(
     state: &AppState,
     tenant: &str,
     incarnation: &str,
 ) -> Result<std::result::Result<(usize, usize), CogniGraphError>> {
+    // Held to the end, so no later part finds the pool full. A store that
+    // cannot be opened fails the recovery below, which reports it.
+    let store = state
+        .tenant_registry
+        .as_ref()
+        .map(|registry| registry.store(tenant));
+    let _store = match store {
+        Some(Err(error @ CogniGraphError::CapacityExceeded(_))) => return Err(error),
+        store => store.and_then(Result::ok),
+    };
     let (jobs, marker) = match state
         .jobs
         .recover_tenant_and_marker(state.clone(), tenant.to_string(), incarnation.to_string())
@@ -199,15 +211,46 @@ async fn recover_tenant(
     Ok(outcome)
 }
 
+/// An import checked the promotion records and rebuilt the job queue, which
+/// lifted the job fence of a failed recovery. The failure is over with it,
+/// unless the promotion authority is still degraded: then that is what is
+/// left of it.
+pub fn jobs_recovered_by_import(state: &AppState, tenant: &str, incarnation: &str) {
+    if state.tenant_recovery.failure(tenant, incarnation).is_none() {
+        return;
+    }
+    match state.promotions.ensure_mutations_healthy(tenant) {
+        Ok(()) => state.tenant_recovery.recovered(tenant, incarnation),
+        Err(degraded) => state
+            .tenant_recovery
+            .record_failure(tenant, incarnation, &degraded),
+    }
+}
+
+/// What the checks of a stored record refuse is a conflict with the stored
+/// authority. Some of them serve requests too, where the same finding is the
+/// caller's mistake (400) or a missing right (403); here the caller sent
+/// neither.
+pub fn stored_authority_error(error: CogniGraphError) -> CogniGraphError {
+    match error {
+        CogniGraphError::ValidationError(message)
+        | CogniGraphError::Forbidden(message)
+        | CogniGraphError::AuthError(message) => CogniGraphError::DocumentConflict(message),
+        error => error,
+    }
+}
+
 /// One part of a tenant's recovery failed, naming the tenant. A stored record
 /// that does not parse is unreadable (503), an unavailable store stays
-/// unavailable, and anything else is a backend error.
+/// unavailable, records that contradict each other or their digests are a
+/// conflict (409), and anything else is a backend error.
 fn tenant_failure(part: &str, tenant: &str, error: CogniGraphError) -> CogniGraphError {
     let message = format!("{part} recovery failed for tenant `{tenant}`: {error}");
-    match error {
+    match stored_authority_error(error) {
         CogniGraphError::SerializationError(_) | CogniGraphError::UnreadableRecord(_) => {
             CogniGraphError::UnreadableRecord(message)
         }
+        CogniGraphError::DocumentConflict(_) => CogniGraphError::DocumentConflict(message),
         CogniGraphError::ConnectionError(_) => CogniGraphError::ConnectionError(message),
         _ => CogniGraphError::BackendError(message),
     }
@@ -222,6 +265,9 @@ fn both(jobs: CogniGraphError, promotions: CogniGraphError) -> CogniGraphError {
         }
         CogniGraphError::ConnectionError(message) => {
             CogniGraphError::ConnectionError(format!("{message}; {promotions}"))
+        }
+        CogniGraphError::DocumentConflict(message) => {
+            CogniGraphError::DocumentConflict(format!("{message}; {promotions}"))
         }
         CogniGraphError::BackendError(message) => {
             CogniGraphError::BackendError(format!("{message}; {promotions}"))
@@ -267,14 +313,16 @@ async fn startup_targets(state: &AppState) -> Result<Vec<(String, String, bool)>
 }
 
 /// Startup recovery. Suspended tenants are fenced whether or not they are
-/// recovered now. Returns the tenants recovered now with their job counts,
-/// in the order recovered.
+/// recovered now. A tenant that finds every store of the pool in use is
+/// recovered later, by its first request or in the background. Returns the
+/// tenants recovered now with their job counts, in the order recovered.
 pub async fn recover_at_startup(state: &AppState) -> Result<Vec<(String, usize)>> {
     let marked = match keeps_markers(state) {
         Some(auth) => auth.pending_work().await?,
         None => None,
     };
     let mut recovered = Vec::new();
+    let mut waiting = Vec::new();
     for (tenant, incarnation, paused) in startup_targets(state).await? {
         if paused {
             // Suspended work still consumes global admission capacity. Fence
@@ -286,9 +334,18 @@ pub async fn recover_at_startup(state: &AppState) -> Result<Vec<(String, usize)>
             .as_ref()
             .is_none_or(|marked| marked.contains(&tenant));
         if now {
-            // A tenant that fails is fenced and left out of the result.
-            if let Ok((count, _)) = recover_tenant(state, &tenant, &incarnation).await? {
-                recovered.push((tenant, count));
+            match recover_tenant(state, &tenant, &incarnation).await {
+                Ok(Ok((count, _))) => recovered.push((tenant, count)),
+                // Fenced, and left out of the result.
+                Ok(Err(_)) => {}
+                Err(CogniGraphError::CapacityExceeded(error)) => {
+                    tracing::warn!(tenant, error, "tenant recovery waits for a store");
+                    // It may hold work: a restart before then must find it.
+                    mark_pending_work(state, &tenant).await?;
+                    state.tenant_recovery.defer(&tenant, &incarnation);
+                    waiting.push((tenant, incarnation));
+                }
+                Err(error) => return Err(error),
             }
         } else {
             state.tenant_recovery.defer(&tenant, &incarnation);
@@ -299,6 +356,7 @@ pub async fn recover_at_startup(state: &AppState) -> Result<Vec<(String, usize)>
     {
         auth.pending_work_complete().await?;
     }
+    super::recovery_waiting::recover_when_open(state, waiting);
     Ok(recovered)
 }
 
@@ -314,7 +372,8 @@ pub async fn ensure_recovered(state: &AppState, tenant: &str, incarnation: &str)
         state.tenant_recovery.forget(tenant);
         return Ok(());
     }
-    // A failed recovery fences the tenant; the request is still served.
+    // A failed recovery fences the tenant; the request is still served. One
+    // that could not run leaves the tenant deferred for the next request.
     let _ = recover_tenant(state, tenant, incarnation).await?;
     state.tenant_recovery.forget(tenant);
     Ok(())
@@ -363,3 +422,7 @@ mod preview_tests;
 #[cfg(all(test, feature = "enterprise"))]
 #[path = "recovery_first_request_tests.rs"]
 mod first_request_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "recovery_capacity_tests.rs"]
+mod capacity_tests;

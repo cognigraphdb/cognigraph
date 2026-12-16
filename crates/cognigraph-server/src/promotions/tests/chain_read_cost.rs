@@ -1,13 +1,13 @@
 //! One M26 chain validation reads each record once, and a repeated
 //! deployment head read reuses the validated chains. Run against the
-//! lifecycle scenario's three deployment decisions over two generations.
+//! lifecycle scenario's four deployment decisions over three generations.
 
 use super::*;
 use crate::materialized_repairs::SemanticRepairGenerationRecord;
 
 pub(super) async fn assert_one_read_per_record(
     manager: &PromotionManager,
-    generations: [&SemanticRepairGenerationRecord; 2],
+    generations: [&SemanticRepairGenerationRecord; 3],
 ) {
     manager.validated.invalidate(TENANT);
     let counts = || {
@@ -36,8 +36,8 @@ pub(super) async fn assert_one_read_per_record(
         .await
         .unwrap();
     let first = counts();
-    assert_eq!(first.0 - before.0, 3, "every deployment decision");
-    assert_eq!(first.1 - before.1, 2, "each generation once");
+    assert_eq!(first.0 - before.0, 4, "every deployment decision");
+    assert_eq!(first.1 - before.1, 3, "each generation once");
     assert!(
         first.2 - before.2 <= distinct_evidence + 1,
         "each evidence record once: {} loads for {distinct_evidence} generations' evidence",

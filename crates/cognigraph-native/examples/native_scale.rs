@@ -44,7 +44,7 @@ async fn seed(db: &NativeBackend, n: usize, dim: usize) {
     db.ensure_collection("docs", CollectionType::Document)
         .await
         .unwrap();
-    let vertices = if dim == 0 { n / 4 } else { n };
+    let vertices = vertex_count(n, dim);
     for start in (0..vertices).step_by(2048) {
         let batch = (start..vertices.min(start + 2048))
             .map(|i| {
@@ -118,11 +118,13 @@ async fn main() {
     }
     if phase == "points" {
         let mut times = vec![];
-        for i in 0..=k {
-            let key = format!("d{:08}", i % 64);
+        for (i, timed) in point_samples(k, vertex_count(n, d)) {
+            let key = format!("d{i:08}");
             let t = Instant::now();
             let row = db.get_document("docs", &key).await.unwrap().unwrap();
-            times.push(t.elapsed().as_secs_f64() * 1e6);
+            if timed {
+                times.push(t.elapsed().as_secs_f64() * 1e6);
+            }
             assert_eq!(row["_key"], key);
         }
         report("point", times);
@@ -158,6 +160,7 @@ async fn main() {
         }
     } else if phase != "seed" {
         for depth in 1..=5 {
+            let expected = expected_paths(vertex_count(n, d), depth as usize);
             let opts = TraversalOpts {
                 max_depth: depth,
                 min_depth: 1,
@@ -171,9 +174,79 @@ async fn main() {
                 let t = Instant::now();
                 let paths = db.traverse("docs/d00000000", &opts).await.unwrap();
                 times.push(t.elapsed().as_secs_f64() * 1e6);
-                assert_eq!(paths.len(), (2_usize << depth) - 2);
+                assert_eq!(paths.len(), expected);
             }
             report(&format!("depth={depth}"), times);
+        }
+    }
+}
+
+fn vertex_count(rows: usize, dims: usize) -> usize {
+    if dims == 0 { rows / 4 } else { rows }
+}
+
+fn point_samples(samples: usize, vertices: usize) -> impl Iterator<Item = (usize, bool)> {
+    let rotation = vertices.min(64);
+    // Report key zero's first access separately. Prime the other sampled
+    // keys before starting the timed rotation at key one.
+    std::iter::once((0, true))
+        .chain((1..=samples.min(rotation - 1)).map(|key| (key, false)))
+        .chain((1..=samples).map(move |i| (i % rotation, true)))
+}
+
+/// Count simple path prefixes from the seed formula outside the timed loop.
+/// Only edges 0 and 2 meet the confidence cutoff. Parallel edges contribute
+/// separately, but a destination already on this path contributes nothing.
+fn expected_paths(vertices: usize, depth: usize) -> usize {
+    fn visit(vertices: usize, remaining: usize, path: &mut Vec<usize>) -> usize {
+        if remaining == 0 {
+            return 0;
+        }
+        let current = *path.last().unwrap();
+        let mut count = 0;
+        for offset in [1, 35] {
+            let next = (current + offset) % vertices;
+            if !path.contains(&next) {
+                path.push(next);
+                count += 1 + visit(vertices, remaining - 1, path);
+                path.pop();
+            }
+        }
+        count
+    }
+    visit(vertices, depth, &mut vec![0])
+}
+
+#[test]
+fn graph_counts_skip_cycles_but_keep_parallel_edges() {
+    for depth in 1..=5 {
+        // At 35 vertices the second edge returns to the current vertex.
+        assert_eq!(expected_paths(35, depth), depth);
+        // At 34 both edges reach the next vertex with different edge keys.
+        for vertices in [34, 2500] {
+            assert_eq!(expected_paths(vertices, depth), (2_usize << depth) - 2);
+        }
+    }
+    assert_eq!(expected_paths(36, 2), 4);
+}
+
+#[test]
+fn warm_points_always_revisit_primed_keys() {
+    for vertices in [25, 64, 100] {
+        for count in [1, 63, 2000] {
+            let mut seen = [false; 64];
+            let mut timed = 0;
+            for (key, measure) in point_samples(count, vertices) {
+                assert!(key < vertices, "missing vertex {key} of {vertices}");
+                if measure {
+                    if timed > 0 {
+                        assert!(seen[key], "first access to {key} in warm window");
+                    }
+                    timed += 1;
+                }
+                seen[key] = true;
+            }
+            assert_eq!(timed, count + 1);
         }
     }
 }

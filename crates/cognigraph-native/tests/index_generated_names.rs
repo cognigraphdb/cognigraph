@@ -4,7 +4,7 @@
 //! one they refuse, so such a declaration is refused whole, before the
 //! catalog or any entry changes, and an index that names itself is accepted
 //! and round-trips through a snapshot. A definition an earlier release stored
-//! under such a name can be dropped and declared again with a name, and an
+//! under such a name can be replaced before removing it, and an
 //! import that meets one says which index to rename.
 
 use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend, IndexDef, IndexType};
@@ -233,7 +233,7 @@ async fn affected_store(dir: &TempDir, mode: &str, name: &str) -> NativeBackend 
     {
         let backend = open(&path, mode);
         backend
-            .create_document("c", json!({"_key": "k", "a/b": 1}))
+            .ensure_collection("c", CollectionType::Document)
             .await
             .unwrap();
     }
@@ -242,7 +242,7 @@ async fn affected_store(dir: &TempDir, mode: &str, name: &str) -> NativeBackend 
         let txn = db.begin_write().unwrap();
         {
             let mut table = txn.open_table(INDEXES).unwrap();
-            let stored = def("a/b", false, Some(name));
+            let stored = def("a/b", true, Some(name));
             table
                 .insert(
                     format!("c\0{name}").as_str(),
@@ -252,7 +252,36 @@ async fn affected_store(dir: &TempDir, mode: &str, name: &str) -> NativeBackend 
         }
         txn.commit().unwrap();
     }
+    // Populate the legacy constraint through Native so its holder survives reopen.
+    {
+        let backend = open(&path, mode);
+        backend
+            .create_document("c", json!({"_key":"k","a/b":1}))
+            .await
+            .unwrap();
+    }
     open(&path, mode)
+}
+
+async fn assert_holder(backend: &NativeBackend, allowed: &[&str]) {
+    let result = backend
+        .create_document("c", json!({"_key":"other","a/b":1}))
+        .await;
+    match result {
+        Err(CogniGraphError::UniqueViolation {
+            collection,
+            index,
+            existing,
+        }) => {
+            assert_eq!(collection, "c");
+            assert!(
+                allowed.contains(&index.as_str()),
+                "unexpected index {index}"
+            );
+            assert_eq!(existing, "k");
+        }
+        other => panic!("expected unique violation on {allowed:?}, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -262,6 +291,7 @@ async fn an_affected_store_or_export_has_a_recovery_path() {
         let dir = TempDir::new();
         let backend = affected_store(&dir, mode, "a/b_idx").await;
         assert_eq!(index_names(&backend, "c").await, ["a/b_idx"], "{mode}");
+        assert_holder(&backend, &["a/b_idx"]).await;
         let mut snapshot = backend.export_json().await.unwrap();
         let fresh = NativeBackend::new();
         let message = validation_message(fresh.import_json(&snapshot).await);
@@ -279,13 +309,17 @@ async fn an_affected_store_or_export_has_a_recovery_path() {
             .await
             .unwrap_or_else(|e| panic!("{mode}: renamed: {e}"));
         assert_eq!(index_names(&fresh, "c").await, ["a_b_idx"], "{mode}");
-        // On the store itself: drop it by its name and declare it again
-        // with one; the export then imports as it is.
-        assert!(backend.drop_index("c", "a/b_idx").await.unwrap(), "{mode}");
         backend
-            .ensure_index("c", &def("a/b", false, Some("a_b_idx")))
+            .ensure_index("c", &def("a/b", true, Some("a_b_idx")))
             .await
             .unwrap();
+        assert_eq!(index_names(&backend, "c").await.len(), 2);
+        assert_holder(&backend, &["a/b_idx", "a_b_idx"]).await;
+        assert!(backend.drop_index("c", "a/b_idx").await.unwrap(), "{mode}");
+        assert_holder(&backend, &["a_b_idx"]).await;
+        drop(backend);
+        let backend = open(&dir.store(), mode);
+        assert_holder(&backend, &["a_b_idx"]).await;
         let snapshot = backend.export_json().await.unwrap();
         NativeBackend::new()
             .import_json(&snapshot)

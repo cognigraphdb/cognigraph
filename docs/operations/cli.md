@@ -46,9 +46,26 @@ cognigraph neuron pending acme_supply --limit 10  # oldest ten proposals
 malformed neuron list on any page fails the command. Use `neuron show KEY`
 to inspect a proposal's evidence.
 
+Before sending the first import request, the CLI checks for repeated
+document keys within each collection, including equivalent JSON escapes.
+The same key in different collections is valid. Collections with more than
+65,536 keys or 4 MiB of keys write them to a private temporary file, in sorted
+runs, alongside the staged input. Allow temporary storage for the input and
+up to twice the size of the largest collection’s keys, plus 4 bytes for each
+key. The temporary files go to the directory in `TMPDIR`. An error names that
+directory when it cannot be written, and the input file when that cannot be
+read or changes during the copy.
+
+When a request fails, the CLI says what is known about it and how many
+requests the server acknowledged before. See
+[Recovery](recovery.md#backend-backup-and-restore).
+
 `export --out FILE` writes the server's bytes as they arrive into a private
 staging file next to `FILE`. It checks one document at a time. Each
-collection must appear once, and any `type`, `indexes` and `documents`
+collection must appear once. Repeated decoded keys within a collection
+fail export before publication, including on stdout. Budget temporary
+space for the largest collection’s keys, as for import, in addition
+to the staged snapshot. Any `type`, `indexes` and `documents`
 fields must have the expected shape. Each document must be an object. If
 present, `_key` and `_id` must match the key and collection in the snapshot.
 Older snapshots can omit either field. The CLI publishes the file only
@@ -109,6 +126,7 @@ Exit codes:
 | 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
 | 3, 4, 5 | `import --from-arangodump`: its own outcomes; see [below](#arangodb-dump-import) |
 | 6 | `import --from-arangodump` or `store remove-row` published the output but could not confirm directory durability. Keep the source and verify the output before retrying. |
+| 7 | The command completed, but its result could not be written to standard output, for example because `head` had closed the pipe. A change it made is stored: do not repeat the command because of this status. |
 | 3, 4 | `store check`: its own outcomes; see below the table |
 
 `store check` has three outcomes, decided in this order: 3 when any row
@@ -168,18 +186,25 @@ requires a space type and channel. If a switch such as `--dry-run` or
 with code 2 before sending a request. Quote shell variables to preserve
 argument boundaries.
 
-On these two commands and on `index list` and `index drop`,
-`--literal=WORD` passes one positional argument literally. A standalone
-`--` quotes the next word. Options after it still control the action.
-For example, use `cognigraph index list --literal=--url` for a collection
-named `--url`.
+For these commands, `index list` and `index drop`, a standalone `--` quotes
+the next word. Options after it still control the action. An unquoted
+positional word beginning with `--literal=` is ambiguous and exits with code
+2 before sending. To keep the entire name, put `--` before it. If a script
+uses the prefix for quoting, put `--literal-args` first, before global options
+and the command. This enables stripping one prefix on positional words.
 
-Older scripts may use `--` as a field or channel before an action switch.
-Write `--literal=-- --dry-run` to preview the channel named `--`, or
-`--literal=-- --non-unique` to index the field named `--` without enforcing
-uniqueness. An ambiguous final `-- --dry-run`, `-- --non-unique` or
-`-- --sparse` exits with code 2 before sending. To name the switch itself,
-use `--literal=--dry-run` or repeat the switch to also select the action.
+```sh
+cognigraph index drop users -- --literal=mail     # drops the name --literal=mail
+cognigraph --literal-args index drop users --literal=mail  # drops mail
+cognigraph index list -- --url                   # collection named --url
+```
+
+With `--literal-args` first, use `--literal=-- --dry-run` to preview the
+channel named `--`, or `--literal=-- --non-unique` to index the field
+named `--` without enforcing uniqueness. An ambiguous final `-- --dry-run`,
+`-- --non-unique` or `-- --sparse` exits with code 2 before sending.
+To name the switch itself, use `--literal-args` first and `--literal=--dry-run`
+as the name, or repeat the switch to also select the action.
 
 ```sh
 # Preview reconciliation of the channel named --dry-run.

@@ -311,7 +311,7 @@ test("a delete stored after the return removes its row and invalidates a second 
   await expectRows(page, ["z"]);
 });
 
-test("a delayed create read invalidates an open delete confirmation", async ({
+test("a delayed create read leaves an open delete confirmation on its own document", async ({
   page,
   request,
   admin,
@@ -336,14 +336,17 @@ test("a delayed create read invalidates an open delete confirmation", async ({
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Original");
   await read.answer();
-  await expect(inspector(page)).toContainText(`"${collection}/${key}"`);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  expect(deletes).toEqual([]);
-  for (const id of ["0", key]) {
-    expect((await request.get(prefix + id, { headers: admin })).status()).toBe(200);
-  }
-  await page.reload();
   await expectRows(page, ["0", key]);
+  // The selection did not move to the new document of the same title.
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(`${collection}/0`);
+  expect(deletes).toEqual([]);
+  await dialog.getByRole("button", { name: "Delete document" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(deletes).toEqual([`${prefix}0`]);
+  expect((await request.get(prefix + key, { headers: admin })).status()).toBe(200);
+  await page.reload();
+  await expectRows(page, [key]);
 });
 
 test("a save stored after a search of the returned view shows in its hits", async ({

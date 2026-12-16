@@ -137,7 +137,7 @@ fn existing_flag_invocations_cannot_change_actions() {
         assert!(parse_args(&argv).is_err(), "{argv:?}");
     }
     assert!(
-        matches!(parse_args(&["promotion","reconcile","notes","--literal=--dry-run"]).unwrap(),Command::PromotionReconcile{dry_run:false,channel,..} if channel=="--dry-run")
+        matches!(parse_args(&["--literal-args","promotion","reconcile","notes","--literal=--dry-run"]).unwrap(),Command::PromotionReconcile{dry_run:false,channel,..} if channel=="--dry-run")
     );
 }
 
@@ -234,5 +234,23 @@ fn no_option_is_taken_as_the_value_of_another() {
             .filter(|line| line.contains("--dry-run") || line.contains("--non-unique"))
             .take(40)
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn reserved_prefix_requires_an_explicit_choice_of_target() {
+    for args in [
+        &["index", "list", "--literal=users"][..],
+        &["index", "drop", "users", "--literal=mail"],
+        &["index", "ensure", "users", "--literal=mail"],
+        &["promotion", "reconcile", "notes", "--literal=--dry-run"],
+    ] {
+        assert!(parse_args(args).is_err(), "{args:?}");
+    }
+    assert!(
+        matches!(parse_args(&["index","drop","users","--","--literal=mail"]).unwrap(),Command::IndexDrop{name,..} if name=="--literal=mail")
+    );
+    assert!(
+        matches!(parse_args(&["--literal-args","index","drop","users","--literal=mail"]).unwrap(),Command::IndexDrop{name,..} if name=="mail")
     );
 }

@@ -98,6 +98,12 @@ async fn every_read_of_a_header_names_it() {
     // The scan of every hot header, and the reads of a worker step.
     let (state, id) = damaged(JOBS_COLLECTION, attempt).await;
     let jobs = &state.jobs;
+    assert!(
+        jobs.pause_tenant_if_idle("default", "default")
+            .await
+            .is_err()
+    );
+    assert!(!jobs.tenant_paused("default"));
     let listed = jobs.list_headers("default").await;
     assert_names(listed.unwrap_err(), JOBS_COLLECTION, &id);
     let step = jobs.load_step("default", &id).await;

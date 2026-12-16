@@ -82,6 +82,7 @@ fn holds_slot(state: &AppState, id: &str) -> bool {
         .active_jobs
         .lock()
         .expect("active jobs lock")
+        .slots
         .contains(&("default".into(), "default".into(), id.into()))
 }
 
@@ -186,51 +187,6 @@ async fn an_unwritable_failure_strands_the_job_until_an_admin_recovers_it() {
 }
 
 #[tokio::test]
-async fn resumed_cancellation_releases_stranded_count() {
-    let state = seeded().await;
-    state.jobs.panic_worker_once();
-    let id = run_with_faults(&state, "resume-panic", &[JobStatus::Failed], ALL_WRITES).await;
-    wait_unscheduled(&state).await;
-    state
-        .jobs
-        .cancel("default", "default", &id, JobActor::request(None), None)
-        .await
-        .unwrap();
-    state.jobs.pause_tenant("default").await;
-    state.jobs.remember_stranded("other", &id, None);
-    state
-        .jobs
-        .fail_job_record_writes(&[JobStatus::Canceled], ALL_WRITES);
-    assert!(
-        state
-            .jobs
-            .resume_and_recover(state.clone(), "default".into(), "default".into())
-            .await
-            .is_err()
-    );
-    assert_eq!(record(&state, &id).await.status, JobStatus::CancelRequested);
-    assert!(holds_slot(&state, &id));
-    assert_eq!(stranded_count(&state).await, 1);
-    state.jobs.stop_failing_job_record_writes();
-    state
-        .jobs
-        .resume_and_recover(state.clone(), "default".into(), "default".into())
-        .await
-        .unwrap();
-    assert_eq!(record(&state, &id).await.status, JobStatus::Canceled);
-    assert!(!holds_slot(&state, &id));
-    assert_eq!(stranded_count(&state).await, 0);
-    let preview = state
-        .jobs
-        .recover_stranded(&state, "default", "default", true)
-        .await
-        .unwrap();
-    assert!(preview.jobs.is_empty());
-    assert_eq!(state.jobs.stranded_count("other"), 1);
-    state.jobs.shutdown().await;
-}
-
-#[tokio::test]
 async fn a_panicked_worker_with_an_unwritable_failure_can_be_canceled_through_recovery() {
     let state = seeded().await;
     state.jobs.panic_worker_once();
@@ -292,7 +248,7 @@ async fn a_failure_write_that_succeeds_on_a_later_attempt_needs_no_recovery() {
 }
 
 #[tokio::test]
-async fn recovery_requeues_a_running_record_no_worker_holds_and_leaves_scheduled_work() {
+async fn recovery_requeues_a_running_record_no_worker_holds() {
     let state = seeded().await;
     state.jobs.pause_worker_claims();
     let mut ids = Vec::new();
@@ -327,15 +283,17 @@ async fn recovery_requeues_a_running_record_no_worker_holds_and_leaves_scheduled
         .unwrap();
     orphan.status = JobStatus::Running;
     state.jobs.save_raw("default", &orphan).await.unwrap();
-    // Queued work stays untouched whether or not it is scheduled.
+    // The queued job was never scheduled either, so both are reported.
     let report = state
         .jobs
         .recover_stranded(&state, "default", "default", true)
         .await
         .unwrap();
-    assert_eq!(report.jobs.len(), 1);
-    assert_eq!(report.jobs[0].id, ids[0]);
-    assert_eq!(report.jobs[0].to, JobStatus::Queued);
+    assert_eq!(report.jobs.len(), 2);
+    for (id, from) in ids.iter().zip([JobStatus::Running, JobStatus::Queued]) {
+        let job = report.jobs.iter().find(|job| &job.id == id).unwrap();
+        assert_eq!((job.from, job.to), (from, JobStatus::Queued));
+    }
 
     state.jobs.resume_worker_claims();
     state
@@ -343,13 +301,14 @@ async fn recovery_requeues_a_running_record_no_worker_holds_and_leaves_scheduled
         .recover_stranded(&state, "default", "default", false)
         .await
         .unwrap();
-    assert_eq!(
-        wait_terminal(&state, &ids[0]).await.status,
-        JobStatus::Succeeded
-    );
-    // Recovery scheduled only the orphan; the queued job waits for its own
-    // scheduling as before.
-    assert_eq!(record(&state, &ids[1]).await.status, JobStatus::Queued);
+    // Only the job taken from a worker counts as recovered.
+    for (id, recoveries) in ids.iter().zip([1, 0]) {
+        let done = wait_terminal(&state, id).await;
+        assert_eq!(
+            (done.status, done.recoveries),
+            (JobStatus::Succeeded, recoveries)
+        );
+    }
     state.jobs.shutdown().await;
 }
 
@@ -392,3 +351,6 @@ async fn recovery_never_touches_a_job_its_worker_still_holds() {
     wait_unscheduled(&state).await;
     state.jobs.shutdown().await;
 }
+
+#[path = "stranded_resume.rs"]
+mod resume;

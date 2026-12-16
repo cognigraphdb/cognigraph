@@ -115,15 +115,13 @@ async fn a_frozen_payload_naming_another_space_fails_before_writing() {
     wait_unscheduled(&state).await;
 
     // A job frozen before submission checked the identity.
-    let mut job = state.jobs.get("default", "default", &id).await.unwrap();
+    let job = state.jobs.get("default", "default", &id).await.unwrap();
     let mut body = (*job.body).clone();
     match &mut body.payload {
         JobPayload::Ingest { space_type, .. } => space_type.id = "pharma".into(),
         other => panic!("unexpected payload {other:?}"),
     }
-    job.body = Arc::new(body);
-    job.body_stored = false;
-    state.jobs.save_raw("default", &job).await.unwrap();
+    state.jobs.put_body("default", &id, &body).await.unwrap();
     let before = evidence_snapshot(&state).await;
 
     state.jobs.resume_worker_claims();

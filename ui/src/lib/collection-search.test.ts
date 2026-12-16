@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { CogniGraphApi } from "../api/client.ts";
 import { normalizeDocument } from "./api-documents.ts";
-import { collectionView, loadCollectionSearch } from "./collection-search.ts";
+import { collectionView, loadCollectionSearch, repeatedSearch } from "./collection-search.ts";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -233,5 +233,58 @@ describe("exact key before the text search", () => {
     });
     expect(result.documents.map((doc) => doc._key)).toEqual(["wide", "other"]);
     expect(calls).toBe(0);
+  });
+});
+
+describe("a search repeated while its rows are on screen", () => {
+  const [first, second, third] = docs as [(typeof docs)[0], (typeof docs)[0], (typeof docs)[0]];
+  const found = (documents: typeof docs, errors: string[] = []) => ({
+    documents,
+    textLimitReached: false,
+    errors,
+  });
+  const repeat = async (result: ReturnType<typeof found>, edited?: string) =>
+    (
+      await repeatedSearch(
+        api,
+        "qa",
+        () => [first, second],
+        result,
+        () => edited,
+      )
+    ).documents.map((document) => document._key);
+  let reads: string[] = [];
+  const answer = (response: () => Response) => {
+    reads = [];
+    globalThis.fetch = (async (url) => {
+      reads.push(new URL(String(url)).pathname);
+      return response();
+    }) as typeof fetch;
+  };
+
+  test("rows that no longer match go, and nothing is read for them", async () => {
+    answer(() => Response.json({}));
+    expect(await repeat(found([third]))).toEqual([third._key]);
+    expect(await repeat(found([first]), first._key)).toEqual([first._key]);
+    expect(reads).toEqual([]);
+  });
+
+  test("a failed part keeps the rows it had found, once each", async () => {
+    answer(() => Response.json({}));
+    expect(await repeat(found([second], ["Text search failed"]))).toEqual([
+      second._key,
+      first._key,
+    ]);
+    expect(reads).toEqual([]);
+  });
+
+  test("the edited document stays until it is deleted", async () => {
+    answer(() => Response.json({ _key: second._key, title: "Renamed" }));
+    expect(await repeat(found([third]), second._key)).toEqual([third._key, second._key]);
+    expect(reads).toEqual([`/api/documents/qa/${second._key}`]);
+    answer(() => Response.json({ error: "unavailable" }, { status: 503 }));
+    expect(await repeat(found([]), second._key)).toEqual([second._key]);
+    answer(() => Response.json({ error: "not found" }, { status: 404 }));
+    expect(await repeat(found([third]), second._key)).toEqual([third._key]);
   });
 });

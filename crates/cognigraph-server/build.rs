@@ -43,7 +43,8 @@ fn main() {
         let import = spec["paths"]["/api/admin/import"]["post"]["responses"]
             .as_object_mut()
             .unwrap();
-        import.remove("409");
+        import.get_mut("409").unwrap()["description"] =
+            "A unique index conflict returns unique_violation. This request writes nothing. Earlier successful requests remain committed.".into();
         import.remove("503");
         import.get_mut("400").unwrap()["description"] =
             "Invalid snapshot shape or conflicting `_key` or `_id`. This request wrote nothing."

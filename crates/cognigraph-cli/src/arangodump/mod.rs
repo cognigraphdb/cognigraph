@@ -16,7 +16,6 @@ mod report;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -43,6 +42,12 @@ pub(crate) enum Stage {
     Staged,
     /// Append to the source's dump.json after staging, as a concurrent writer would.
     ChangeSource,
+    #[cfg(test)]
+    ChangeLayout,
+    #[cfg(test)]
+    ReplaceMetadata(&'static str),
+    #[cfg(test)]
+    ReplaceEncryption,
     Verified,
     Report,
     /// Leave the staging directory behind after loading, as a killed run would.
@@ -75,7 +80,11 @@ pub fn run_cli(options: &Options) -> i32 {
                 report.status
             );
             if outcome.code == EXIT_OK {
-                return EXIT_REPORT_FAILED;
+                return if options.dry_run {
+                    EXIT_FAILED
+                } else {
+                    EXIT_REPORT_FAILED
+                };
             }
         }
     }
@@ -248,16 +257,31 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         Ok(layout) => layout,
         Err(problem) => return finish(options, report.reject(problem), EXIT_REJECTED, fail, None),
     };
-    report.database = layout
-        .metadata
-        .get("database")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    #[cfg(test)]
+    match fail {
+        Stage::ReplaceMetadata(bytes) => fs::write(dump.join("dump.json"), bytes).unwrap(),
+        Stage::ReplaceEncryption => fs::write(dump.join("ENCRYPTION"), b"changed").unwrap(),
+        _ => {}
+    }
     report.ignored = layout.ignored.clone();
     report.files = match publish::fingerprint(dump, &layout.files) {
         Ok(files) => files,
         Err(e) => return failed(options, report, fail, format!("read dump: {e}")),
     };
+    // Never combine an earlier database or encoding decision with a
+    // fingerprint of replacement bytes, even if the second pass agrees.
+    if !layout
+        .interpreted
+        .iter()
+        .all(|file| report.files.contains(file))
+    {
+        return source_changed(options, report, fail);
+    }
+    report.database = layout
+        .metadata
+        .get("database")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     for view in &layout.views {
         report.not_carried.push(NotCarried {
             collection: None,
@@ -413,22 +437,28 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             .open(dump.join("dump.json"))
             .and_then(|mut f| f.write_all(b"\n"));
     }
-    if options.dry_run {
-        return finish(options, report, EXIT_OK, fail, None);
+    #[cfg(test)]
+    if fail == Stage::ChangeLayout {
+        fs::write(dump.join("extra.data.json"), b"{}").unwrap();
+    }
+    let unchanged = || {
+        layout::entries(dump, &options.limits).is_ok_and(|names| {
+            names
+                .iter()
+                .filter(|name| !name.starts_with('.'))
+                .eq(&layout.files)
+        })
+    };
+    if !unchanged() {
+        return source_changed(options, report, fail);
     }
     match publish::fingerprint(dump, &layout.files) {
-        Ok(again)
-            if again == report.files && layout_unchanged(dump, &layout.files, &layout.ignored) => {}
-        Ok(_) => {
-            report.errors.push(Problem::new("source_changed"));
-            return failed(
-                options,
-                report,
-                fail,
-                "the dump changed during the import".into(),
-            );
-        }
+        Ok(again) if again == report.files && unchanged() => {}
+        Ok(_) => return source_changed(options, report, fail),
         Err(e) => return failed(options, report, fail, format!("re-read dump: {e}")),
+    }
+    if options.dry_run {
+        return finish(options, report, EXIT_OK, fail, None);
     }
     if fail == Stage::Verified {
         return failed(
@@ -469,18 +499,14 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
     }
 }
 
-fn layout_unchanged(dump: &Path, files: &[String], ignored: &[String]) -> bool {
-    let Ok(entries) = fs::read_dir(dump) else {
-        return false;
-    };
-    let mut now: Vec<String> = entries
-        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .filter(|name| !ignored.contains(name) && !name.starts_with('.'))
-        .collect();
-    now.sort();
-    let mut before = files.to_vec();
-    before.sort();
-    now == before
+fn source_changed(options: &Options, mut report: Report, fail: Stage) -> Outcome {
+    report.errors.push(Problem::new("source_changed"));
+    failed(
+        options,
+        report,
+        fail,
+        "the dump changed during the import".into(),
+    )
 }
 
 #[cfg(test)]
@@ -490,6 +516,9 @@ mod fixtures_tests;
 #[cfg(test)]
 #[path = "publication_tests.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+mod source_tests;
 
 #[cfg(test)]
 #[path = "staging_tests.rs"]

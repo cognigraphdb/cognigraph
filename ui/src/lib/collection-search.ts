@@ -83,10 +83,41 @@ export async function loadCollectionSearch(
   };
 }
 
+/**
+ * The result of a search that was already on screen. A part that failed says
+ * nothing about the rows it found before, so these stay. The document being
+ * edited stays too, as it is stored now, if it no longer matches; once it is
+ * deleted, it goes.
+ */
+export async function repeatedSearch(
+  api: CogniGraphApi,
+  collection: string,
+  before: () => GraphDocument[],
+  result: CollectionSearchResult,
+  edited: () => string | undefined,
+): Promise<CollectionSearchResult> {
+  const missing = (documents: GraphDocument[]) =>
+    before().filter((old) => !documents.some((document) => document._key === old._key));
+  if (result.errors.length) {
+    return { ...result, documents: [...result.documents, ...missing(result.documents)] };
+  }
+  const key = edited();
+  const open = missing(result.documents).find((document) => document._key === key);
+  if (!open) return result;
+  const path = `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(open._key)}`;
+  try {
+    const stored = normalizeDocument(await api.getExact<JsonObject>(path), collection);
+    return { ...result, documents: [...result.documents, stored] };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return result;
+    return { ...result, documents: [...result.documents, open] };
+  }
+}
+
 export function collectionView(
   documents: GraphDocument[],
   filters: Omit<DocumentFilters, "search">,
-  paging: { page: number; pageSize: number; search: boolean; total?: number },
+  paging: { page: number; pageSize: number; search: boolean; total?: number; hasNext?: boolean },
 ) {
   const filtered = filterDocuments(documents, { ...filters, search: "" });
   const isFiltered = filters.category !== "all" || filters.embedding !== "all";
@@ -112,8 +143,7 @@ export function collectionView(
     summary,
     hasNext: search
       ? page * pageSize < filtered.length
-      : total === undefined
-        ? documents.length >= pageSize
-        : page * pageSize < total,
+      : (paging.hasNext ??
+        (total === undefined ? documents.length >= pageSize : page * pageSize < total)),
   };
 }

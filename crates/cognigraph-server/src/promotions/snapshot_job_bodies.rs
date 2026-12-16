@@ -7,6 +7,25 @@ use crate::jobs::{
 };
 use crate::stored_record::Unparseable;
 
+/// Whether a stored body can be replaced by the one of a backup: it is
+/// missing, or it does not parse, so no read of the job works.
+fn damaged(body: Option<&Value>) -> bool {
+    body.is_none_or(|body| JobBody::deserialize(body).is_err())
+}
+
+/// The stored `header` of job `key` joined with `incoming` in place of its
+/// damaged body. The header keeps the digest of the input the job was
+/// submitted with, so a body of another input is refused.
+fn repaired(key: &str, header: Value, incoming: &Value) -> Result<Value, CogniGraphError> {
+    let input = incoming.get("input").unwrap_or(&Value::Null);
+    if !crate::jobs::input_matches_header(&header, input)? {
+        return Err(conflict(format!(
+            "job `{key}` has a missing or unreadable body, and the snapshot's body is not the input the stored job was submitted with"
+        )));
+    }
+    join_body(header, incoming)
+}
+
 fn snapshot_documents<'a>(
     snapshot: &'a Value,
     collection: &str,
@@ -87,7 +106,10 @@ impl PromotionManager {
     }
 
     /// Compare against the pre-import state. In particular, never join an
-    /// existing split header with the very body proposed as its replacement.
+    /// existing split header with the very body proposed as its replacement,
+    /// unless the stored body is damaged and the proposed one belongs to the
+    /// header. Jobs that evidence refers to were read whole before this, so a
+    /// damaged one of them never gets here.
     pub(super) async fn validate_job_lineage(
         &self,
         snapshot: &Value,
@@ -99,7 +121,15 @@ impl PromotionManager {
         let mut previous = None;
         for candidate in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
             if let Some(stored) = self.backend.get_document(candidate, key).await? {
-                let (existing, record) = self.whole_job(None, candidate, key, stored).await?;
+                let (existing, record) =
+                    if !inline_body(&stored) && damaged(self.stored_body(key).await?.as_ref()) {
+                        let joined = repaired(key, stored, value)?;
+                        let record = serde_json::from_value(joined.clone())
+                            .map_err(|error| unparseable(candidate, key, error))?;
+                        (joined, record)
+                    } else {
+                        self.whole_job(None, candidate, key, stored).await?
+                    };
                 if !crate::jobs::same_frozen_body(&existing, value) {
                     return Err(conflict(format!(
                         "snapshot would replace the frozen body of job `{key}`"
@@ -132,10 +162,15 @@ impl PromotionManager {
         Ok(previous)
     }
 
+    async fn stored_body(&self, key: &str) -> Result<Option<Value>, CogniGraphError> {
+        self.backend.get_document(JOB_BODIES_COLLECTION, key).await
+    }
+
     /// A body is stored under its job id and shared by that job's headers.
     /// One the snapshot carries without a header for the same job would end
-    /// up under the stored header, so it must equal the stored body. A body
-    /// is parsed here unless it was joined with its header before.
+    /// up under the stored header, so it must equal the stored body, or, if
+    /// that one is damaged, belong to the header. A body is parsed here
+    /// unless it was joined with its header before.
     pub(super) async fn validate_snapshot_job_bodies(
         &self,
         snapshot: &Value,
@@ -177,14 +212,16 @@ impl PromotionManager {
                     }
                 }
             }
-            let Some(stored) = self
-                .backend
-                .get_document(JOB_BODIES_COLLECTION, key)
-                .await?
-            else {
-                continue;
-            };
-            if !crate::jobs::same_frozen_body(body, &stored) {
+            let stored = self.stored_body(key).await?;
+            if damaged(stored.as_ref()) {
+                for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+                    if let Some(row) = self.backend.get_document(collection, key).await?
+                        && !inline_body(&row)
+                    {
+                        repaired(key, row, body)?;
+                    }
+                }
+            } else if stored.is_some_and(|stored| !crate::jobs::same_frozen_body(body, &stored)) {
                 return Err(conflict(format!(
                     "snapshot would replace the frozen body of job `{key}` in storage"
                 )));

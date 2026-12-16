@@ -13,7 +13,9 @@ impl JobManager {
             }
         }
         let key = (tenant.to_string(), id.to_string());
-        if scheduler.running.as_ref() != Some(&key) {
+        if scheduler.running.as_ref() == Some(&key) {
+            scheduler.handoff = Some(DispatchOutcome::Complete);
+        } else {
             self.scheduled.lock().recover().remove(&key);
         }
     }

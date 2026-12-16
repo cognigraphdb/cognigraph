@@ -52,13 +52,38 @@ impl JobManager {
         tenant: String,
         incarnation: String,
     ) -> Result<usize, CogniGraphError> {
-        self.reconcile_fully(&tenant, &incarnation).await?;
-        self.ensure_repository(&tenant).await?;
+        self.rebuild_queue(&state, &tenant, &incarnation, true)
+            .await
+    }
+
+    /// Import admits only terminal jobs. Its own scoped pause stays in
+    /// force during reconciliation and never lifts a concurrent suspension.
+    pub(crate) async fn recover_after_import(
+        self: &Arc<Self>,
+        state: &AppState,
+        tenant: &str,
+        incarnation: &str,
+    ) -> Result<(), CogniGraphError> {
+        self.rebuild_queue(state, tenant, incarnation, false)
+            .await?;
+        self.lift_import_fence(tenant);
+        Ok(())
+    }
+
+    async fn rebuild_queue(
+        self: &Arc<Self>,
+        state: &AppState,
+        tenant: &str,
+        incarnation: &str,
+        resume: bool,
+    ) -> Result<usize, CogniGraphError> {
+        self.reconcile_fully(tenant, incarnation).await?;
+        self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock().await;
-        if self.tenant_worker_active(&tenant) {
-            return Err(Self::worker_busy(&tenant));
+        if self.tenant_worker_active(tenant) {
+            return Err(Self::worker_busy(tenant));
         }
-        self.recover_tenant_locked(&state, &tenant, &incarnation, true)
+        self.recover_tenant_locked(state, tenant, incarnation, resume)
             .await
     }
 
@@ -114,6 +139,7 @@ impl JobManager {
                         Some("process restarted before a terminal checkpoint".into()),
                     );
                     self.save_raw(tenant, &job).await?;
+                    self.forget_stranded(tenant, &job.id);
                     self.metrics.recovered.fetch_add(1, Ordering::Relaxed);
                     active.insert((tenant.to_string(), incarnation.to_string(), job.id.clone()));
                     ready.push((job.created_at_ms, job.id.clone()));
@@ -134,9 +160,11 @@ impl JobManager {
                     );
                     self.save_raw(tenant, &job).await?;
                     self.forget_stranded(tenant, &job.id);
+                    self.release_active(tenant, incarnation, &job.id);
                     self.metrics.canceled.fetch_add(1, Ordering::Relaxed);
                 }
                 JobStatus::Queued => {
+                    self.forget_stranded(tenant, &job.id);
                     active.insert((tenant.to_string(), incarnation.to_string(), job.id.clone()));
                     ready.push((job.created_at_ms, job.id.clone()));
                     recovered += 1;
@@ -145,7 +173,7 @@ impl JobManager {
             }
         }
         {
-            let mut active_jobs = self.active_jobs.lock().recover();
+            let active_jobs = &mut self.active_jobs.lock().recover().slots;
             active_jobs.retain(|(active_tenant, active_incarnation, _)| {
                 active_tenant != tenant || active_incarnation != incarnation
             });

@@ -7,6 +7,18 @@ export interface DeleteTarget {
   readonly title: string;
 }
 
+/** One opening of the create dialog. A late answer recognises its own
+ * dialog by identity, so it never closes the next one. */
+export interface Creation {
+  readonly creating: true;
+}
+
+export type CollectionDialog = Creation | DeleteTarget;
+
+export function isCreation(dialog: CollectionDialog | null): dialog is Creation {
+  return dialog !== null && "creating" in dialog;
+}
+
 export function matchesDeleteTarget(
   target: DeleteTarget,
   collection: string,
@@ -20,31 +32,30 @@ export function matchesDeleteTarget(
 }
 
 /** The document the inspector shows, and that edit, embed and delete act
- * on: the selected row if it is visible, else the document just created
- * (its read-back, which a search or another page may not contain), else
- * nothing. Never another row in place of the selection. */
+ * on: the selected row if it is visible, else a read-back by key
+ * (a new document or one moved beyond the adjacent pages), else nothing. Never another row in place of the selection. */
 export function selectedDocument(
   visible: GraphDocument[],
   selectedKey: string | undefined,
-  created: GraphDocument | undefined,
+  retained: GraphDocument | undefined,
 ): GraphDocument | undefined {
   if (selectedKey === undefined) return undefined;
   return (
     visible.find((document) => document._key === selectedKey) ??
-    (created?._key === selectedKey ? created : undefined)
+    (retained?._key === selectedKey ? retained : undefined)
   );
 }
 
 /** The selection to keep when a new page or search result arrives: the
- * current one if it is among the rows or is the document just created,
+ * current one if it is among the rows or has a retained read-back,
  * otherwise the first row. */
 export function keptSelection(
   current: string | undefined,
   rows: GraphDocument[],
-  createdKey: string | undefined,
+  retainedKey: string | undefined,
 ): string | undefined {
   if (current !== undefined) {
-    if (current === createdKey || rows.some((document) => document._key === current)) {
+    if (current === retainedKey || rows.some((document) => document._key === current)) {
       return current;
     }
   }

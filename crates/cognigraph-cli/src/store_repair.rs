@@ -199,7 +199,8 @@ fn export_row(store: &Path, collection: &str, key: &str, out: &Path) -> Result<(
         .raw_row(collection, key)
         .map_err(failed)?
         .ok_or_else(|| Stop::Failed(format!("no stored document `{collection}/{key}`")))?;
-    write_private(out, text.as_bytes())
+    let path = out.to_str().expect("the argument is text");
+    crate::write_new_private_file(path, text.as_bytes())
         .map_err(|e| Stop::Failed(format!("{}: {e}", out.display())))?;
     eprintln!(
         "wrote {} bytes of `{collection}/{key}` to {}",
@@ -241,19 +242,6 @@ fn refuse_existing(path: &Path) -> Result<(), Stop> {
         ))),
         Err(e) => Err(Stop::Failed(format!("{}: {e}", path.display()))),
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 #[cfg(test)]

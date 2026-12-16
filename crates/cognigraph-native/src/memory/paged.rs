@@ -257,7 +257,13 @@ impl super::traversal::TraversalSource for PagedSource<'_> {
         self.index
     }
     fn current(&self) -> bool {
-        self.backend.collection_version(&self.opts.edge_collection) == self.index.version
+        // A commit can reach redb before its stamp is published. Only a
+        // change to this edge collection can invalidate the projection.
+        let collection = &self.opts.edge_collection;
+        self.backend.read_state().is_ok_and(|state| {
+            !state.committing.contains(collection)
+                && self.backend.collection_version(collection) == self.index.version
+        })
     }
 
     fn edge(&self, key: &str) -> Result<Option<Arc<Value>>> {

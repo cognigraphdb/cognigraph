@@ -303,18 +303,18 @@ async fn import_admitted_snapshot(
     }
     let tenant = current_tenant();
     let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
-    if !state
+    let Some(_pause) = state
         .jobs
         .pause_tenant_if_idle(&tenant, &incarnation)
         .await?
-    {
+    else {
         return Err(AppError(
             cognigraph_core::CogniGraphError::DocumentConflict(
-                "tenant has queued or running durable jobs; complete or cancel them before import"
+                "tenant is paused or has pending job work or cleanup; retry import when idle"
                     .into(),
             ),
         ));
-    }
+    };
     let collections = snapshot
         .get("collections")
         .and_then(|c| c.as_object())
@@ -334,18 +334,19 @@ async fn import_admitted_snapshot(
     // jobs may run again: another tenant's degraded authority is no reason
     // to keep this queue closed.
     if let Err(error) = import_result {
-        match state.promotions.ensure_mutations_healthy(&tenant) {
-            Ok(()) => state.jobs.resume_tenant(&tenant),
-            Err(degraded) => state
+        if let Err(degraded) = state.promotions.ensure_mutations_healthy(&tenant) {
+            state
                 .jobs
-                .fence_failed_import(&tenant, &error, &degraded.to_string()),
+                .fence_failed_import(&tenant, &error, &degraded.to_string());
         }
         return Err(AppError(error));
     }
     state
         .jobs
-        .resume_and_recover(state.clone(), tenant.clone(), incarnation)
-        .await?;
+        .recover_after_import(&state, &tenant, &incarnation)
+        .await
+        .map_err(crate::tenancy::stored_authority_error)?;
+    crate::tenancy::jobs_recovered_by_import(&state, &tenant, &incarnation);
     Ok(Json(serde_json::json!({
         "status": "imported",
         "collections": collections,

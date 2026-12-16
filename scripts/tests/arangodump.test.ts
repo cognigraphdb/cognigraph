@@ -119,6 +119,20 @@ describe("unique values", () => {
 });
 
 describe("layout", () => {
+  test("hidden regular files are ignored before format checks", async () => {
+    const { dump } = copy("3.12/shop-plain");
+    const names = [
+      ".catalog.view.json",
+      ".x_00000000000000000000000000000000.data.json",
+      ".x_00000000000000000000000000000000.data.vpack",
+      ".x_00000000000000000000000000000000.structure.json",
+    ];
+    for (const name of names) writeFileSync(join(dump, name), "invalid");
+    const result = await read(dump);
+    expect(result.status).toBe("accepted");
+    expect(result.ignored).toEqual(names);
+    expect(result.files.some((f) => f.path.startsWith("."))).toBe(false);
+  });
   test("symlinks and unknown directories are refused before reading", async () => {
     const dump = copy("3.12/shop-plain");
     symlinkSync(dump.file("customers"), join(dump.dump, "link.data.json"));

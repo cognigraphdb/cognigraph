@@ -311,3 +311,48 @@ fn a_store_left_by_a_killed_server_is_recovered_and_said_so() {
     assert_eq!(again.status.code(), Some(3), "{}", stderr(&again));
     assert!(!stderr(&again).contains("recovered"), "{}", stderr(&again));
 }
+
+/// A limit on the size of files this process may write stands in for a full
+/// disk: the write fails part-way.
+#[test]
+fn a_failed_row_export_leaves_nothing_and_can_be_repeated() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("store");
+    std::fs::create_dir(&dir).unwrap();
+    let path = store(&dir, false);
+    let text = format!(r#"{{"_key":"bad","text":"{}"}}"#, "x".repeat(16 << 20));
+    let db = Database::create(&path).unwrap();
+    let txn = db.begin_write().unwrap();
+    txn.open_table(DOCUMENTS)
+        .unwrap()
+        .insert("docs\u{0}bad", text.as_str())
+        .unwrap();
+    txn.commit().unwrap();
+    drop(db);
+    let out = temp.path().join("row.json");
+    let export = |limited: bool| {
+        let limit = if limited {
+            "trap '' XFSZ; ulimit -f 8192; "
+        } else {
+            ""
+        };
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                r#"{limit}exec "$0" store export-row "$1" docs bad --out "$2""#
+            ))
+            .arg(env!("CARGO_BIN_EXE_cognigraph"))
+            .args([&path, &out])
+            .output()
+            .unwrap()
+    };
+    let failed = export(true);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(stderr(&failed).contains("row.json"), "{}", stderr(&failed));
+    let left = std::fs::read_dir(temp.path()).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["store"]);
+    let repeated = export(false);
+    assert_eq!(repeated.status.code(), Some(0), "{}", stderr(&repeated));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+}

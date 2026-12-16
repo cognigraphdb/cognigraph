@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::options::Limits;
-use super::report::Problem;
+use super::report::{Problem, SourceFile};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Default)]
 pub(crate) struct Layout {
     pub metadata: Value,
+    /// Fingerprints of the exact bytes interpreted before the main hash pass.
+    pub interpreted: Vec<SourceFile>,
     /// Collection file stem (`<name>_<md5>`) to its structure file name.
     pub structures: BTreeMap<String, String>,
     /// Stem to its data files in part order; unsplit files use part `-1`.
@@ -48,7 +51,9 @@ fn data_name(name: &str, extension: &str) -> Option<(String, i64)> {
         .then(|| (head.to_string(), part.parse().unwrap_or(i64::MAX)))
 }
 
-pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Problem> {
+/// Check paths on both scans, including hidden entries. Only regular files
+/// can be ignored, and they still count towards the directory limit.
+pub(super) fn entries(directory: &Path, limits: &Limits) -> Result<Vec<String>, Problem> {
     let mut entries: Vec<(String, PathBuf)> = fs::read_dir(directory)
         .map_err(|e| Problem::new("unknown_layout").detail(e.to_string()))?
         .map(|entry| entry.map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())))
@@ -75,50 +80,72 @@ pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Prob
             };
             return Err(Problem::new(code).file(name));
         }
+        if !meta.is_file() {
+            return Err(Problem::new("unknown_layout").file(name));
+        }
     }
-    let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
-    if names.contains(&"ENCRYPTION") {
+    Ok(entries.into_iter().map(|(name, _)| name).collect())
+}
+
+fn interpreted(path: &str, bytes: &[u8]) -> SourceFile {
+    SourceFile {
+        path: path.to_owned(),
+        bytes: bytes.len() as u64,
+        sha256: Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    }
+}
+
+pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Problem> {
+    let (ignored, files): (Vec<_>, Vec<_>) = entries(directory, limits)?
+        .into_iter()
+        .partition(|name| name.starts_with('.'));
+    let mut interpreted_files = Vec::new();
+    if files.iter().any(|name| name == "ENCRYPTION") {
         let marker = fs::read(directory.join("ENCRYPTION")).unwrap_or_default();
         if String::from_utf8_lossy(&marker).trim() != "none" {
             return Err(Problem::new("encrypted_unsupported"));
         }
+        interpreted_files.push(interpreted("ENCRYPTION", &marker));
     }
-    if !names.contains(&"dump.json") {
+    if !files.iter().any(|name| name == "dump.json") {
         return Err(Problem::new("missing_dump_metadata"));
     }
-    let metadata: Value = fs::read(directory.join("dump.json"))
+    let bytes =
+        fs::read(directory.join("dump.json")).map_err(|_| Problem::new("corrupt_dump_metadata"))?;
+    let metadata: Value = serde_json::from_slice(&bytes)
         .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .filter(Value::is_object)
         .ok_or_else(|| Problem::new("corrupt_dump_metadata"))?;
-    let vpack_file = names.iter().any(|n| data_name(n, ".data.vpack").is_some());
+    interpreted_files.push(interpreted("dump.json", &bytes));
+    let vpack_file = files.iter().any(|n| data_name(n, ".data.vpack").is_some());
     if metadata.get("useVPack").and_then(Value::as_bool) == Some(true) || vpack_file {
         return Err(Problem::new("vpack_unsupported"));
     }
     let mut layout = Layout {
         metadata,
+        ignored,
+        files,
+        interpreted: interpreted_files,
         ..Default::default()
     };
-    for name in names {
+    for name in layout.files.iter().map(String::as_str) {
         if name == "dump.json" || name == "ENCRYPTION" {
-            layout.files.push(name.to_string());
+            continue;
         } else if let Some(prefix) = name.strip_suffix(".structure.json").filter(|p| stem(p)) {
             layout
                 .structures
                 .insert(prefix.to_string(), name.to_string());
-            layout.files.push(name.to_string());
         } else if let Some((prefix, part)) = data_name(name, ".data.json") {
             layout
                 .data
                 .entry(prefix)
                 .or_default()
                 .push((part, name.to_string()));
-            layout.files.push(name.to_string());
         } else if let Some(view) = name.strip_suffix(".view.json").filter(|v| !v.is_empty()) {
             layout.views.push(view.to_string());
-            layout.files.push(name.to_string());
-        } else if name.starts_with('.') {
-            layout.ignored.push(name.to_string());
         } else {
             return Err(Problem::new("unknown_layout").file(name));
         }

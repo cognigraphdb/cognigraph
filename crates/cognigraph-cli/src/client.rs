@@ -65,6 +65,59 @@ pub fn server_url(
     Ok(format!("http://127.0.0.1:{port}"))
 }
 
+/// What is known about a failed request that asked the server to store
+/// something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    /// It never reached the server, or was refused before anything was stored.
+    Nothing,
+    /// Certain on a Community server. An Enterprise server checks the stored
+    /// result too and can refuse that after the commit.
+    NothingInCommunity,
+    Unknown,
+}
+
+/// A failed request: the message for the user, and what it left behind.
+#[derive(Debug)]
+pub struct RequestFailure {
+    pub message: String,
+    pub stored: Stored,
+}
+
+impl From<String> for RequestFailure {
+    fn from(message: String) -> Self {
+        let stored = Stored::Unknown;
+        Self { message, stored }
+    }
+}
+
+impl RequestFailure {
+    /// The request was not sent if no connection was made. Any other
+    /// transport failure can hide an answer.
+    fn transport(error: reqwest::Error) -> Self {
+        let stored = if error.is_connect() {
+            Stored::Nothing
+        } else {
+            Stored::Unknown
+        };
+        let message = request_failed(error);
+        Self { message, stored }
+    }
+
+    /// 400, 401, 403 and 413 are only given before the server stores
+    /// anything. 409 is too, except by Enterprise checks of a stored import.
+    fn refusal(status: reqwest::StatusCode, text: &str) -> Self {
+        Self {
+            message: format!("HTTP {status}: {}", error_detail(text)),
+            stored: match status.as_u16() {
+                400 | 401 | 403 | 413 => Stored::Nothing,
+                409 => Stored::NothingInCommunity,
+                _ => Stored::Unknown,
+            },
+        }
+    }
+}
+
 fn request_failed(error: reqwest::Error) -> String {
     if error.is_timeout() {
         format!("request failed: {error} (timed out){TIMEOUT_HINT}")
@@ -111,9 +164,10 @@ impl Api {
         self.send(self.http.post(self.api_url(path)).json(body))
     }
 
-    /// POST a body that is already JSON text, without parsing it again.
-    pub fn post_bytes(&self, path: &str, body: Vec<u8>) -> Result<Value, String> {
-        self.send(
+    /// POST a body that is already JSON text, without parsing it again. A
+    /// failure says what the server may have stored.
+    pub fn post_bytes(&self, path: &str, body: Vec<u8>) -> Result<Value, RequestFailure> {
+        self.exchange(
             self.http
                 .post(self.api_url(path))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -186,7 +240,17 @@ impl Api {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<Value, String> {
-        let response = self.authorized(request).send().map_err(request_failed)?;
+        self.exchange(request).map_err(|failure| failure.message)
+    }
+
+    fn exchange(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+    ) -> Result<Value, RequestFailure> {
+        let response = self
+            .authorized(request)
+            .send()
+            .map_err(RequestFailure::transport)?;
         let status = response.status();
         // A success status proves nothing about the body: the connection can
         // drop half-way, and a proxy or the console fallback can answer 200
@@ -196,7 +260,7 @@ impl Api {
             format!("HTTP {status}: the response body could not be read: {error}{hint}")
         })?;
         if !status.is_success() {
-            return Err(format!("HTTP {status}: {}", error_detail(&text)));
+            return Err(RequestFailure::refusal(status, &text));
         }
         if text.trim().is_empty() {
             return Ok(Value::Null);
@@ -206,6 +270,7 @@ impl Api {
                 "HTTP {status}: the response body is not valid JSON ({error}): {}",
                 excerpt(&text)
             )
+            .into()
         })
     }
 }

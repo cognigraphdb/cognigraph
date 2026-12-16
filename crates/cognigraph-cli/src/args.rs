@@ -445,7 +445,7 @@ COMMANDS
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
                                   unique unless --non-unique is given
-                                  --literal=WORD quotes one positional word
+                                  -- quotes the next operand. Put --literal-args first to enable --literal=WORD
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
@@ -484,7 +484,7 @@ COMMANDS
            [--archived exclude|include|only]
                                   follow next_cursor with --cursor for later pages
   job queue-status                tenant queue, quota, catalog, and archive status (Admin)
-  job recover [--dry-run]         finish jobs left Running or CancelRequested with no worker (Admin)
+  job recover [--dry-run]         finish or schedule unfinished jobs no worker holds (Admin)
   job reconcile [--dry-run] [--limit N] [--cursor C]
                                   inspect or repair tenant job catalog drift (Admin)
   job archive [--before-ms N] [--limit N] [--cursor C] [--dry-run] [--reason TEXT]
@@ -504,7 +504,7 @@ COMMANDS
   promotion status
   promotion recover
   promotion reconcile SPACE_TYPE CHANNEL [--dry-run]
-                                  --literal=WORD quotes one positional word
+                                  -- quotes the next operand. Put --literal-args first to enable --literal=WORD
   governance status
   governance key list [--limit N] [--cursor C]
   governance key register JSON|@FILE --idempotency-key KEY
@@ -571,6 +571,10 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut token_file = None;
     let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
+    // Opt in before the command so an existing positional name can never
+    // silently become a request for a different index or channel.
+    let literal_args = args.first().is_some_and(|arg| arg == "--literal-args");
+    let args = &args[usize::from(literal_args)..];
     let mut quoted_action = None;
     let mut iter = args.iter().map(String::as_str).peekable();
     while let Some(arg) = iter.next() {
@@ -581,6 +585,11 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         }
         if let Some(label) = option_values::action_argument(&rest) {
             if let Some(word) = arg.strip_prefix("--literal=") {
+                if !literal_args {
+                    return Err(format!(
+                        "ambiguous {label}: quote the complete name with `-- {arg}` or put --literal-args first to decode the prefix"
+                    ));
+                }
                 rest.push(word);
                 continue;
             }
@@ -639,7 +648,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         )
     {
         return Err(format!(
-            "ambiguous `-- {flag}`: use `--literal=-- {flag}` to keep the switch or `--literal={flag}` for the literal name"
+            "ambiguous `-- {flag}`: put --literal-args first, then use `--literal=-- {flag}` to keep the switch or `--literal={flag}` for the literal name"
         ));
     }
     if token.is_some() && token_file.is_some() {

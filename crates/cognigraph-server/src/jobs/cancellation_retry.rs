@@ -51,9 +51,11 @@ impl JobManager {
         self.save_raw(tenant, &job).await?;
         self.metrics.cancel_requests.fetch_add(1, Ordering::Relaxed);
         if job.status == JobStatus::CancelRequested {
-            self.metrics
-                .cancel_requested
-                .fetch_add(1, Ordering::Relaxed);
+            self.active_jobs.lock().recover().cancellations.insert((
+                tenant.into(),
+                incarnation.into(),
+                id.into(),
+            ));
         }
         if job.status == JobStatus::Canceled {
             self.metrics.canceled.fetch_add(1, Ordering::Relaxed);

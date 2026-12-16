@@ -344,7 +344,7 @@ fn a_failed_request_stops_the_import_and_says_how_far_it_got() {
     let error = send_in_parts(Some(file.path()), 1_024, 1 << 20, |_, _| {
         sent += 1;
         if sent == 3 {
-            Err("HTTP 500: boom".into())
+            Err("HTTP 500: boom".to_string().into())
         } else {
             Ok(())
         }
@@ -363,10 +363,34 @@ fn a_failed_request_stops_the_import_and_says_how_far_it_got() {
 fn a_first_request_that_fails_never_claims_the_store_is_unchanged() {
     let file = file_of(&sample());
     let error = send_in_parts(Some(file.path()), 1_024, 1 << 20, |_, _| {
-        Err("HTTP 403: no".into())
+        Err("connection lost".to_string().into())
     })
     .unwrap_err();
     assert!(error.contains("acknowledged: 0"), "{error}");
     assert!(error.contains("outcome is unknown"), "{error}");
     assert!(!error.contains("nothing was imported"), "{error}");
+}
+
+#[test]
+fn duplicate_decoded_keys_refuse_the_entire_snapshot_before_sending() {
+    for name in ["notes", "_cognigraph_jobs"] {
+        for second in ["a", r"\u0061"] {
+            let text=r#"{"collections":{"first":{"type":"document","documents":{"a":{}}},"NAME":{"type":"document","documents":{"a":{},"b":{},"SECOND":{"n":2}}}}}"#.replace("NAME",name).replace("SECOND",second);
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(text.as_bytes()).unwrap();
+            for budget in [64, 4096] {
+                let mut sent = 0;
+                let result = send_in_parts(Some(file.path()), budget, 8192, |_, _| {
+                    sent += 1;
+                    Ok(())
+                });
+                assert_eq!(sent, 0);
+                assert!(result.unwrap_err().contains("duplicate document key"));
+            }
+        }
+    }
+    let file = file_of(
+        &json!({"collections":{"one":{"type":"document","documents":{"same":{}}},"two":{"type":"document","documents":{"same":{}}}}}),
+    );
+    send_in_parts(Some(file.path()), 1024, 8192, |_, _| Ok(())).unwrap();
 }

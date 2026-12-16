@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { pageAfterRead, readCollectionPage } from "./collection-paging.ts";
+import { pageAfterRead, pageTotal, readCollectionPage } from "./collection-paging.ts";
 
 describe("pageAfterRead", () => {
   test("an emptied page after the first steps back one page", () => {
@@ -20,11 +20,11 @@ test("an offset correction returns the surviving page and its rows together", as
     3,
     async (page) => {
       reads.push(page);
-      return page === 1 ? ["last"] : [];
+      return { rows: page === 1 ? ["last"] : [], hasNext: false };
     },
     () => true,
   );
-  expect(result).toEqual({ page: 1, rows: ["last"] });
+  expect(result).toEqual({ page: 1, rows: ["last"], hasNext: false });
   expect(reads).toEqual([3, 2, 1]);
 });
 
@@ -36,10 +36,20 @@ test("leaving the page stops offset correction even when the answer was empty", 
     async (page) => {
       reads.push(page);
       active = false;
-      return [];
+      return { rows: [] };
     },
     () => active,
   );
   expect(result).toBeUndefined();
   expect(reads).toEqual([2]);
+});
+
+test("the list lookahead takes precedence over contradictory catalog totals", () => {
+  expect(pageTotal(24, 25, true)).toBeUndefined();
+  expect(pageTotal(25, 25, true)).toBeUndefined();
+  expect(pageTotal(26, 25, true)).toBe(26);
+  expect(pageTotal(24, 26, false)).toBe(26);
+  expect(pageTotal(100, 25, false)).toBe(25);
+  expect(pageTotal(undefined, 0, false)).toBe(0);
+  expect(pageTotal(100, 25, undefined)).toBe(100);
 });

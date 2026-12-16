@@ -8,6 +8,7 @@ import {
   RadioButton,
 } from "@phosphor-icons/react";
 import { Button, Empty, Select, Table, type TableColumnsType } from "antd";
+import type { RefObject } from "react";
 import type { GraphDocument } from "../types.ts";
 
 interface DocumentTableProps {
@@ -22,6 +23,8 @@ interface DocumentTableProps {
   busy: boolean;
   emptyDescription: string;
   onSelect: (document: GraphDocument) => void;
+  /** The scrolled table, which can take the focus from a removed element. */
+  regionRef?: RefObject<HTMLElement | null>;
 }
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
@@ -59,6 +62,7 @@ export function DocumentTable({
   busy,
   emptyDescription,
   onSelect,
+  regionRef,
 }: DocumentTableProps) {
   // Column order matches the CSS's positional th:nth-child width rules
   // (components.css) -- selector, key, title, category, updated, embedding.
@@ -123,7 +127,7 @@ export function DocumentTable({
 
   return (
     <div className="table-region">
-      <div className="table-scroll">
+      <section aria-label="Documents" className="table-scroll" ref={regionRef} tabIndex={-1}>
         <Table<GraphDocument>
           columns={columns}
           dataSource={documents}
@@ -144,7 +148,7 @@ export function DocumentTable({
           size="small"
           tableLayout="fixed"
         />
-      </div>
+      </section>
       <footer className="pagination">
         <span>Rows per page:</span>
         <Select

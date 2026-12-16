@@ -12,12 +12,15 @@ impl JobManager {
     ) -> Result<DispatchOutcome, CogniGraphError> {
         let mut job = {
             let _guard = self.transition_lock.lock().await;
+            // A retry scheduled before claim is consumed by this very step.
+            self.scheduler.lock().recover().handoff = None;
             let Some(mut job) = self.load_step(tenant, id).await? else {
                 return Ok(DispatchOutcome::Complete);
             };
             if job.status.terminal() {
                 return Ok(DispatchOutcome::Complete);
             }
+            self.scheduler.lock().recover().begun = job.status != JobStatus::Queued;
             if job.status == JobStatus::CancelRequested {
                 self.finish_canceled(tenant, &mut job, "canceled before the next operation")
                     .await?;
@@ -51,6 +54,7 @@ impl JobManager {
                     None,
                 );
                 self.save_raw(tenant, &job).await?;
+                self.scheduler.lock().recover().begun = true;
                 self.metrics.started.fetch_add(1, Ordering::Relaxed);
             } else if job.status != JobStatus::Running {
                 return Ok(DispatchOutcome::Complete);
@@ -63,6 +67,8 @@ impl JobManager {
             panic!("injected durable job worker panic after claim");
         }
 
+        #[cfg(test)]
+        self.claimed.stop_if_armed().await;
         let body = Arc::clone(&job.body);
         match &body.payload {
             JobPayload::Ingest {
@@ -86,8 +92,8 @@ impl JobManager {
                 let config = effective_config(space_type, accepted_neurons);
                 let vetoes = effective_vetoes(accepted_neurons);
                 if job.progress.completed < chunks.len() {
-                    if self.pause_or_cancel(runtime, &mut job).await? {
-                        return Ok(DispatchOutcome::Parked);
+                    if let Some(outcome) = self.pause_or_cancel(runtime, &mut job).await? {
+                        return Ok(outcome);
                     }
                     let start = job.progress.completed;
                     let end = start.saturating_add((*batch_size).max(1)).min(chunks.len());
@@ -142,8 +148,8 @@ impl JobManager {
                 eval,
                 promotion_context,
             } => {
-                if self.pause_or_cancel(runtime, &mut job).await? {
-                    return Ok(DispatchOutcome::Parked);
+                if let Some(outcome) = self.pause_or_cancel(runtime, &mut job).await? {
+                    return Ok(outcome);
                 }
                 let (mut result, consumption) = if let Some(context) =
                     promotion_context.as_deref().filter(|context| {
@@ -258,8 +264,8 @@ impl JobManager {
                                     || self.tenant_paused(tenant)
                                 {
                                     drop(consumption);
-                                    if self.pause_or_cancel(runtime, &mut job).await? {
-                                        return Ok(DispatchOutcome::Parked);
+                                    if let Some(outcome) = self.pause_or_cancel(runtime, &mut job).await? {
+                                        return Ok(outcome);
                                     }
                                     return Err(CogniGraphError::DocumentConflict(
                                         "artifact consumption interruption changed before it could be checkpointed".into(),
@@ -336,8 +342,8 @@ impl JobManager {
                     ));
                 };
                 if job.progress.completed < keys.len() {
-                    if self.pause_or_cancel(runtime, &mut job).await? {
-                        return Ok(DispatchOutcome::Parked);
+                    if let Some(outcome) = self.pause_or_cancel(runtime, &mut job).await? {
+                        return Ok(outcome);
                     }
                     let start = job.progress.completed;
                     let end = start.saturating_add((*batch_size).max(1)).min(keys.len());
@@ -462,8 +468,8 @@ impl JobManager {
                 // guarded public handle, and never the default tenant.
                 let scoped = TenantScoped::new(tenant.into(), runtime.backend.clone());
                 if job.progress.completed < documents.len() {
-                    if self.pause_or_cancel(runtime, &mut job).await? {
-                        return Ok(DispatchOutcome::Parked);
+                    if let Some(outcome) = self.pause_or_cancel(runtime, &mut job).await? {
+                        return Ok(outcome);
                     }
                     let start = job.progress.completed;
                     let end = start

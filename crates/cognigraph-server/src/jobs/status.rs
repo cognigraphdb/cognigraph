@@ -11,7 +11,7 @@ impl JobManager {
     ) -> Result<Value, CogniGraphError> {
         self.ensure_repository(tenant).await?;
         let (tenant_active, global_active) = {
-            let active = self.active_jobs.lock().recover();
+            let active = &self.active_jobs.lock().recover().slots;
             let tenant_active = active
                 .iter()
                 .filter(|(active_tenant, active_incarnation, _)| {
@@ -51,8 +51,8 @@ impl JobManager {
                 "running": running,
                 "global_active": global_active,
             },
-            // Jobs this process could not move out of Running or
-            // CancelRequested; POST /api/admin/jobs/recover finishes them.
+            // Unfinished jobs no worker holds after a refused write or an
+            // unreadable record; POST /api/admin/jobs/recover handles them.
             "stranded_jobs": self.stranded_count(tenant),
             "limits": {
                 "max_active_total": self.max_active_total.load(Ordering::Relaxed),
