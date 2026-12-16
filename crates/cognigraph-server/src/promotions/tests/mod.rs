@@ -189,6 +189,7 @@ mod durable_lifecycle;
 mod recovery_checks;
 
 mod mutation_latch;
+mod mutation_latch_source_jobs;
 
 mod idempotency_fixtures;
 use idempotency_fixtures::*;
