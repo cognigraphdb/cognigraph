@@ -18,11 +18,20 @@ pub struct MaterializationPlan {
 }
 impl MaterializationPlan {
     pub fn current() -> Result<Self, CogniGraphError> {
+        Self::for_version(MATERIALIZER_VERSION)
+    }
+
+    pub(super) fn for_version(version: &str) -> Result<Self, CogniGraphError> {
+        let semantics = match version {
+            "1" => MATERIALIZER_SEMANTICS_V1,
+            MATERIALIZER_VERSION => MATERIALIZER_SEMANTICS,
+            _ => return Err(conflict("unsupported M26 materializer version")),
+        };
         let mut plan = Self {
             schema_version: 1,
             materializer_id: MATERIALIZER_ID.into(),
-            materializer_version: MATERIALIZER_VERSION.into(),
-            materializer_semantics_digest: digest_bytes(MATERIALIZER_SEMANTICS.as_bytes()),
+            materializer_version: version.into(),
+            materializer_semantics_digest: digest_bytes(semantics.as_bytes()),
             materialization_abi_digest: digest_bytes(MATERIALIZATION_ABI.as_bytes()),
             max_chunks: MAX_M26_CHUNKS as u64,
             max_semantic_facts: MAX_M26_SEMANTIC_FACTS as u64,
@@ -35,7 +44,7 @@ impl MaterializationPlan {
     }
 
     pub(super) fn validate(&self) -> Result<(), CogniGraphError> {
-        if self != &Self::current()? {
+        if self != &Self::for_version(&self.materializer_version)? {
             return Err(conflict("unsupported or altered M26 materialization plan"));
         }
         Ok(())
@@ -137,11 +146,11 @@ impl MaterializedProjection {
             projection_digest: String::new(),
         };
         value.projection_digest = record_digest(&value, "projection_digest")?;
-        value.validate()?;
+        value.validate(MATERIALIZER_VERSION)?;
         Ok(value)
     }
 
-    pub(super) fn validate(&self) -> Result<(), CogniGraphError> {
+    pub(super) fn validate(&self, version: &str) -> Result<(), CogniGraphError> {
         validate_projection_capacity_counts(ProjectionCapacityCounts {
             entities: self.entities.len(),
             chunks: self.chunks.len(),
@@ -177,7 +186,12 @@ impl MaterializedProjection {
             mentions: self.mentions.clone(),
             facts: self.facts.clone(),
         };
-        raw.validate().map_err(|error| {
+        match version {
+            "1" => raw.validate_v1(),
+            MATERIALIZER_VERSION => raw.validate(),
+            _ => return Err(conflict("unsupported M26 materializer version")),
+        }
+        .map_err(|error| {
             conflict(format!(
                 "M26 deterministic projection invariant failed: {error}"
             ))
@@ -204,4 +218,28 @@ impl MaterializedProjection {
         }
         Ok(())
     }
+}
+
+#[test]
+fn materializer_plans_bind_the_version_to_the_semantics() {
+    let v1 = MaterializationPlan::for_version("1").unwrap();
+    let current = MaterializationPlan::current().unwrap();
+    assert_eq!(current.materializer_version, "2");
+    // Pin the original plan independently of the current builder.
+    assert_eq!(
+        v1.plan_digest,
+        "sha256:7af63dbf1a2f633fc522aa45692b06160db75cd3f966f86e5a01685d197247ad"
+    );
+    v1.validate().unwrap();
+    current.validate().unwrap();
+    assert_ne!(
+        v1.materializer_semantics_digest,
+        current.materializer_semantics_digest
+    );
+    for (mut plan, other) in [(v1.clone(), current.clone()), (current, v1)] {
+        plan.materializer_semantics_digest = other.materializer_semantics_digest;
+        plan.plan_digest = record_digest(&plan, "plan_digest").unwrap();
+        assert!(plan.validate().is_err());
+    }
+    assert!(MaterializationPlan::for_version("3").is_err());
 }

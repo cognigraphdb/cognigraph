@@ -70,7 +70,7 @@ async fn facts(state: &AppState) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
-async fn graph_facts_use_base_ranking_and_enterprise_only_accepted_hints() {
+async fn graph_facts_over_application_edges_keep_the_base_ranking() {
     let state = seeded_state().await;
 
     // Base ranking: the configured relation beats MENTIONS.
@@ -106,9 +106,9 @@ async fn graph_facts_use_base_ranking_and_enterprise_only_accepted_hints() {
         .update_document("neurons", "boost-mentions", json!({"status": "accepted"}))
         .await
         .unwrap();
-    #[cfg(feature = "enterprise")]
-    assert_eq!(facts(&state).await[0]["relation"], "MENTIONS");
-    #[cfg(not(feature = "enterprise"))]
+    // Accepted hints reweight only the `facts` collection; the default
+    // traverses application edges, so the base ranking holds in both
+    // editions (the hint scope tests cover `facts`).
     assert_eq!(facts(&state).await[0]["relation"], "SUPPLIES");
 }
 

@@ -10,19 +10,19 @@ pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphE
             | M22_JOB_SCHEMA_VERSION
             | M23_JOB_SCHEMA_VERSION
     ) {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` has unsupported schema version {}",
             job.id, job.schema_version
         )));
     }
     let Some(archived_at) = job.archived_at_ms else {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` is unmarked",
             job.id
         )));
     };
     if !job.status.terminal() {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` is nonterminal",
             job.id
         )));
@@ -35,13 +35,61 @@ pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphE
             && event.to_status == Some(job.status)
     });
     if !valid_event {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` has no valid terminal archive event",
             job.id
         )));
     }
     Ok(())
 }
+/// Compare the actual frozen JSON, including fields a typed payload may ignore.
+pub(crate) fn same_frozen_body(left: &Value, right: &Value) -> bool {
+    left.get("input").is_some()
+        && left.get("_execution").is_some()
+        && left.get("input") == right.get("input")
+        && left.get("_execution") == right.get("_execution")
+}
+
+/// Whether `input` is what the job of this stored header document was
+/// submitted with.
+pub(crate) fn input_matches_header(header: &Value, input: &Value) -> Result<bool, CogniGraphError> {
+    let digest = digest_json(&json!({ "kind": header.get("kind"), "input": input }))?;
+    Ok(header.get("input_digest").and_then(Value::as_str) == Some(digest.as_str()))
+}
+
+impl JobManager {
+    /// Read bodies only for an actual duplicate. The two headers may share
+    /// a body or either one may still carry the original inline fields.
+    pub(super) async fn duplicate_bodies_match(
+        &self,
+        tenant: &str,
+        id: &str,
+    ) -> Result<bool, CogniGraphError> {
+        let detached = self
+            .stored_document(tenant, JOB_BODIES_COLLECTION, id)
+            .await?;
+        let split = detached.is_some();
+        let mut authority = detached;
+        for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+            let Some(doc) = self.stored_document(tenant, collection, id).await? else {
+                return Ok(false);
+            };
+            if inline_body(&doc) {
+                if authority
+                    .as_ref()
+                    .is_some_and(|body| !same_frozen_body(body, &doc))
+                {
+                    return Ok(false);
+                }
+                authority = Some(doc);
+            } else if !split {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 pub(super) fn normalized_archive_lineage(job: &JobHeader) -> Result<Value, CogniGraphError> {
     let mut normalized = job.clone();
     normalized.archived_at_ms = None;

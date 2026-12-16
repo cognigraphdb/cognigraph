@@ -1,6 +1,15 @@
 //! `cognigraph` — administration CLI for a running CogniGraph server.
 //! Connection via --url/--token or COGNIGRAPH_URL/COGNIGRAPH_TOKEN.
 
+// Diagnostics are best effort. A closed stderr must not change a command's
+// exit status, especially after publishing a file.
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod api_path;
 mod arangodump;
 mod args;
@@ -10,6 +19,7 @@ mod embed;
 mod neuron_evidence;
 #[cfg(feature = "enterprise")]
 mod neuron_pages;
+mod option_values;
 mod references;
 mod snapshot_export;
 mod snapshot_parts;
@@ -27,21 +37,40 @@ const PROMOTION_RECONCILE_PATH: &str = "/admin/promotions/reconcile";
 #[cfg(any(test, feature = "enterprise"))]
 const PROMOTION_RECOVER_PATH: &str = "/admin/promotions/recover";
 
+/// The command did what it was asked to, but nobody received its result.
+const EXIT_RESULT_NOT_WRITTEN: i32 = 7;
+
+/// Print the result of a completed command. A reader that went away, such
+/// as `head`, is not a failure of the command, and gets its own status.
+fn print_result(text: &str) {
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    let written = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush());
+    if let Err(error) = written {
+        diagnostic!(
+            "error: the command completed, but its result could not be written to standard output: {error}"
+        );
+        std::process::exit(EXIT_RESULT_NOT_WRITTEN);
+    }
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let invocation = match parse(&raw) {
         Ok(invocation) => invocation,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
     if invocation.command == Command::Help {
-        print!("{USAGE}");
+        print_result(USAGE);
         return;
     }
     if invocation.token.is_some() {
-        eprintln!("{}", client::TOKEN_FLAG_WARNING);
+        diagnostic!("{}", client::TOKEN_FLAG_WARNING);
     }
     // Offline: no server, URL or token.
     if let Command::ImportArangodump(options) = &invocation.command {
@@ -57,7 +86,7 @@ fn main() {
     ) {
         Ok(url) => url,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
@@ -69,7 +98,7 @@ fn main() {
     ) {
         Ok(token) => token,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
@@ -77,17 +106,24 @@ fn main() {
     let timeout = match client::request_timeout(invocation.timeout_secs, timeout_env.as_deref()) {
         Ok(timeout) => timeout,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
-    let api = Api::new(url, token, timeout);
+    let api = if matches!(invocation.command, Command::Import { .. }) {
+        Api::for_import(url, token, timeout)
+    } else {
+        Api::new(url, token, timeout)
+    };
 
     match run(&api, invocation.command) {
-        Ok(Some(output)) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+        Ok(Some(output)) => {
+            let text = serde_json::to_string_pretty(&output).unwrap();
+            print_result(&format!("{text}\n"));
+        }
         Ok(None) => {}
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(1);
         }
     }
@@ -126,7 +162,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                     write_new_private_file_with(&path, |file| {
                         snapshot_export::copy_checked_snapshot(response, file)
                     })?;
-                    eprintln!("snapshot written to {path}");
+                    diagnostic!("snapshot written to {path}");
                     Ok(None)
                 }
                 None => {
@@ -146,25 +182,22 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             }
         }
         Command::Import { file, part_bytes } => {
-            // The file is read twice and never held whole; standard input
-            // is copied to a private temporary file first.
-            let stdin_copy;
-            let path = match &file {
-                Some(path) => std::path::PathBuf::from(path),
-                None => {
-                    let mut copy = tempfile::NamedTempFile::new()
-                        .map_err(|e| format!("create a temporary file for stdin: {e}"))?;
-                    std::io::copy(&mut std::io::stdin().lock(), &mut copy)
-                        .map_err(|e| format!("read stdin: {e}"))?;
-                    stdin_copy = copy;
-                    stdin_copy.path().to_path_buf()
-                }
-            };
             let summary = snapshot_parts::send_in_parts(
-                &path,
+                file.as_deref().map(std::path::Path::new),
                 part_bytes.unwrap_or(snapshot_parts::DEFAULT_PART_BYTES),
                 cognigraph_core::snapshot::IMPORT_BODY_LIMIT,
-                |body| api.post_bytes("/admin/import", body).map(|_| ()),
+                |body, collections| {
+                    let reply = api.post_bytes("/admin/import", body)?;
+                    if reply["status"] != "imported"
+                        || reply["collections"].as_u64() != Some(collections as u64)
+                    {
+                        return Err(format!(
+                            "invalid import acknowledgement, expected status imported and {collections} collection(s)"
+                        )
+                        .into());
+                    }
+                    Ok(())
+                },
             )?;
             Ok(Some(json!({
                 "status": "imported",
@@ -232,6 +265,9 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
         } => {
             let mut body = json!({ "fields": fields, "unique": unique, "sparse": sparse });
             if let Some(name) = name {
+                if matches!(name.as_str(), "." | "..") {
+                    return Err("index names cannot be `.` or `..`".into());
+                }
                 body["name"] = json!(name);
             }
             Ok(Some(api.post(
@@ -239,10 +275,15 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                 &body,
             )?))
         }
-        Command::IndexDrop { collection, name } => Ok(Some(api.delete(&api_path(
-            &["collections", &collection, "indexes", &name],
-            &[],
-        )?)?)),
+        Command::IndexDrop { collection, name } => {
+            // URL clients normalize dot segments even when percent-encoded.
+            let path = if matches!(name.as_str(), "." | "..") {
+                api_path(&["collections", &collection, "indexes"], &[("name", name)])?
+            } else {
+                api_path(&["collections", &collection, "indexes", &name], &[])?
+            };
+            Ok(Some(api.delete(&path)?))
+        }
         Command::UserCreate {
             username,
             role,
@@ -803,7 +844,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             let plan = fetch_artifact_recovery_plan(api, &evidence_id)?;
             if let Some(path) = out {
                 write_new_private_file(&path, &plan.canonical_bytes().map_err(|e| e.to_string())?)?;
-                eprintln!("artifact recovery plan written to {path}");
+                diagnostic!("artifact recovery plan written to {path}");
                 Ok(None)
             } else {
                 Ok(Some(serde_json::to_value(plan).map_err(|e| e.to_string())?))
@@ -940,21 +981,12 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             if let Some(space) = &space {
                 query.push(("space_type", space.clone()));
             }
-            // Without a limit the whole queue is read, page by page.
-            let pending = match limit {
-                Some(limit) => {
-                    query.push(("limit", limit.to_string()));
-                    api.get(&api_path(&["neurons"], &query)?)?["neurons"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default()
-                }
-                None => neuron_pages::all_neurons(&api_path(&["neurons"], &query)?, |path| {
+            let pending =
+                neuron_pages::pending_neurons(&api_path(&["neurons"], &query)?, limit, |path| {
                     api.get(path)
-                })?,
-            };
+                })?;
             // Digest: what a reviewer needs at a glance, oldest first.
-            let mut queue: Vec<Value> = pending
+            let queue: Vec<Value> = pending
                 .into_iter()
                 .map(|n| {
                     json!({
@@ -974,7 +1006,6 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                     })
                 })
                 .collect();
-            queue.sort_by_key(|n| n["proposed_at"].as_u64().unwrap_or(0));
             Ok(Some(json!({ "pending": queue.len(), "queue": queue })))
         }
         #[cfg(feature = "enterprise")]

@@ -78,3 +78,11 @@ fn nested_paths_resolve_and_compound_keys_do_not_collide() {
         None
     );
 }
+
+#[test]
+fn dot_index_names_are_refused_for_new_definitions() {
+    for name in [".", ".."] {
+        assert!(super::validate_definition(&def(&["x"], false, Some(name))).is_err());
+    }
+    super::validate_definition(&def(&["x"], false, Some("email.v1"))).unwrap();
+}

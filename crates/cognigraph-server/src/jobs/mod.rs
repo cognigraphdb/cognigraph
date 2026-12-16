@@ -31,6 +31,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::state::AppState;
+use crate::stored_record::{shape_problem, unparseable};
 use crate::system_collections::{
     is_generated_collection, is_managed_collection, is_system_collection,
 };
@@ -104,7 +105,7 @@ pub use manager::*;
 mod admission;
 
 mod evaluation_source;
-pub(crate) use evaluation_source::EvaluationSourceError;
+pub(crate) use evaluation_source::{EvaluationSourceError, JobOrigin};
 
 mod listing;
 
@@ -117,6 +118,7 @@ mod catalog_repair;
 mod cancellation_retry;
 
 mod recovery;
+pub(crate) use recovery::JobRecovery;
 
 mod recovery_validation;
 
@@ -144,7 +146,7 @@ mod capacity;
 mod storage;
 
 mod bodies;
-pub(crate) use bodies::{inline_body, join_body};
+pub(crate) use bodies::{JobDocumentError, inline_body, join_body};
 
 mod catalog_listing;
 
@@ -161,6 +163,7 @@ mod record_fields;
 use record_fields::*;
 
 mod tenant_identity;
+pub(crate) use tenant_identity::effective_incarnation;
 use tenant_identity::*;
 
 mod prepare;

@@ -21,7 +21,10 @@ use super::eval::{EvalCtx, eval_expr};
 use super::run::{Materialized, RunCx, SiteRows, TraversalHit};
 use super::{BindVars, Env, ExecutionError, InMemoryDataset};
 use crate::ast::LimitClause;
-use cognigraph_core::scoring::{check_query_vector_range, embedding_in_range, score_descending};
+use cognigraph_core::scoring::{
+    check_query_vector_length, check_query_vector_not_empty, check_query_vector_range,
+    embedding_in_range, score_descending,
+};
 
 // ---------------------------------------------------------------------------
 // Pushdown analysis (shared by materialization and EXPLAIN)
@@ -466,10 +469,7 @@ async fn materialize_backend_plan(
                             .transpose()?
                             .map(super::limit::ResolvedLimit::fetch_len);
                         // Never fetch more than the source-row cap can admit.
-                        let fetch_limit = match (fetch_limit, cx.fetch_allowance()) {
-                            (Some(limit), Some(allowed)) => Some(limit.min(allowed)),
-                            (limit, allowed) => limit.or(allowed),
-                        };
+                        let fetch_limit = cx.begin_source_read(fetch_limit)?;
                         let fetch_started = std::time::Instant::now();
                         let rows = if pushdown.predicates.is_empty() {
                             match &pushdown.fields {
@@ -519,6 +519,10 @@ async fn materialize_backend_plan(
                             limit: search_limit,
                             model_name: None,
                         };
+                        // Planning and the query vector may have used up the
+                        // time budget, or the caller may have cancelled: a
+                        // search that cannot be kept is not started.
+                        cx.begin_source_read(None)?;
                         let hits = backend
                             .vector_search(collection, &query_vector, &opts)
                             .await
@@ -565,7 +569,7 @@ async fn materialize_backend_plan(
                             direction: to_core_direction(*direction),
                             edge_collection: edge_collection.clone(),
                             min_confidence,
-                            path_decay: 0.8,
+                            path_decay: TRAVERSAL_PATH_DECAY,
                         };
                         // A start that reads the enclosing row has no value yet
                         // — it is resolved per row during the run (D2).
@@ -581,6 +585,7 @@ async fn materialize_backend_plan(
                             continue;
                         }
                         let start_vertex = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
+                        cx.begin_source_read(None)?;
                         let paths = backend
                             .traverse(&start_vertex, &opts)
                             .await
@@ -591,6 +596,12 @@ async fn materialize_backend_plan(
                             paths.len(),
                             fetch_started.elapsed().as_secs_f64() * 1000.0,
                         );
+                        // Bind only what the query can read, as a correlated
+                        // traversal does: an edge or path it did not name is
+                        // neither built nor kept (serializing a path copies
+                        // every vertex and edge on it).
+                        let bind_edge = !is_synthetic_var(edge_var);
+                        let bind_path = !is_synthetic_var(path_var);
                         let envs = paths
                             .into_iter()
                             .map(|path| {
@@ -599,17 +610,21 @@ async fn materialize_backend_plan(
                                     .last()
                                     .map(|vertex| (**vertex).clone())
                                     .unwrap_or(Value::Null);
-                                let edge = path
-                                    .edges
-                                    .last()
-                                    .map(|edge| (**edge).clone())
-                                    .unwrap_or(Value::Null);
-                                let path_value = serde_json::to_value(path).unwrap_or(Value::Null);
-                                HashMap::from([
-                                    (var.clone(), vertex.into()),
-                                    (edge_var.clone(), edge.into()),
-                                    (path_var.clone(), path_value.into()),
-                                ])
+                                let mut env = HashMap::from([(var.clone(), vertex.into())]);
+                                if bind_edge {
+                                    let edge = path
+                                        .edges
+                                        .last()
+                                        .map(|edge| (**edge).clone())
+                                        .unwrap_or(Value::Null);
+                                    env.insert(edge_var.clone(), edge.into());
+                                }
+                                if bind_path {
+                                    let path_value =
+                                        serde_json::to_value(path).unwrap_or(Value::Null);
+                                    env.insert(path_var.clone(), path_value.into());
+                                }
+                                env
                             })
                             .collect();
                         keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
@@ -675,16 +690,25 @@ fn materialize_memory_plan(
                     PlanSource::VectorSearch { collection, vector } => {
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
+                        // Native's checks, in Native's order: an empty query,
+                        // then its range, then (once the collection is found)
+                        // a length no scored vector has.
+                        check_query_vector_not_empty(&query_vector)
+                            .map_err(backend_execution_error)?;
                         check_query_vector_range(&query_vector).map_err(backend_execution_error)?;
-                        let mut scored = dataset
-                            .collection(collection)?
+                        let rows = dataset.collection(collection)?;
+                        check_query_vector_length(
+                            collection,
+                            query_vector.len(),
+                            rows.iter()
+                                .filter_map(|row| scored_embedding(row).map(|e| e.len())),
+                        )
+                        .map_err(backend_execution_error)?;
+                        let mut scored = rows
                             .iter()
                             .cloned()
                             .filter_map(|row| {
-                                let embedding = row
-                                    .get("embedding")
-                                    .and_then(vector_from_value)
-                                    .filter(|embedding| embedding_in_range(embedding))?;
+                                let embedding = scored_embedding(&row)?;
                                 let score = cosine_similarity(&query_vector, &embedding)?;
                                 let mut scored_row = row;
                                 if let Value::Object(obj) = &mut scored_row {
@@ -728,7 +752,7 @@ fn materialize_memory_plan(
                                         direction: to_core_direction(*direction),
                                         edge_collection: edge_collection.clone(),
                                         min_confidence: None,
-                                        path_decay: 0.8,
+                                        path_decay: TRAVERSAL_PATH_DECAY,
                                     },
                                     bind_edge: !is_synthetic_var(edge_var),
                                     bind_path: !is_synthetic_var(path_var),
@@ -748,7 +772,7 @@ fn materialize_memory_plan(
                                 edge_collection,
                             },
                             dataset,
-                            cx.bind_vars,
+                            &cx.eval(),
                         )?;
                         cx.charge(envs.len())?;
                         cx.record_site(this_site, envs.len(), 0.0);
@@ -770,10 +794,24 @@ fn materialize_memory_plan(
 // In-memory traversal + vector helpers (moved from the v1 source module)
 // ---------------------------------------------------------------------------
 
-/// A variable the parser invented because the query did not name one. `$` is
-/// not a legal identifier character, so nothing can read it.
-pub(super) fn is_synthetic_var(name: &str) -> bool {
-    name.starts_with('$')
+pub(super) use crate::ast::is_synthetic_var;
+
+/// The per-edge decay of a traversal's path score, the same in the backend
+/// and in-memory engines: a CGQL traversal has no option to change it.
+pub(super) const TRAVERSAL_PATH_DECAY: f64 = 0.8;
+
+/// An edge's confidence in a path score: its numeric `confidence`, or 1.0
+/// when that is missing, null or not a number, as Native scores it.
+fn edge_confidence(edge: &Value) -> f64 {
+    edge.get("confidence")
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0)
+}
+
+/// A path's score as Native's `TraversalPath::score`: the product of its
+/// edge confidences times the decay once per edge, 1.0 at depth zero.
+fn path_score(edges: &[Value], path_decay: f64) -> f64 {
+    edges.iter().map(edge_confidence).product::<f64>() * path_decay.powi(edges.len() as i32)
 }
 
 /// Does this traversal start expression read the enclosing row? See
@@ -814,13 +852,9 @@ struct TraversalPlanRef<'a> {
 fn traversal_rows(
     plan: TraversalPlanRef<'_>,
     dataset: &InMemoryDataset,
-    bind_vars: &BindVars,
+    ctx: &EvalCtx<'_>,
 ) -> Result<Vec<Env>, ExecutionError> {
-    let start_id = start_id(eval_expr(
-        plan.start,
-        &Env::new(),
-        &EvalCtx::new(bind_vars),
-    )?)?;
+    let start_id = start_id(eval_expr(plan.start, &Env::new(), ctx)?)?;
     let hits = traversal_hits(
         dataset,
         &start_id,
@@ -828,14 +862,20 @@ fn traversal_rows(
         plan.direction,
         plan.min_depth,
         plan.max_depth,
+        TRAVERSAL_PATH_DECAY,
     )?;
     Ok(hits
         .into_iter()
         .map(|hit| {
             let mut env = Env::new();
-            env.insert(plan.vertex_var.to_string(), hit.vertex.into());
-            env.insert(plan.edge_var.to_string(), hit.edge.into());
-            env.insert(plan.path_var.to_string(), hit.path.into());
+            for (name, value) in [
+                (plan.vertex_var, Some(hit.vertex)),
+                (plan.edge_var, hit.edge),
+                (plan.path_var, hit.path),
+            ] {
+                let value = value.map_or(Value::Null, std::sync::Arc::unwrap_or_clone);
+                env.insert(name.to_string(), value.into());
+            }
             env
         })
         .collect())
@@ -846,6 +886,8 @@ fn traversal_rows(
 /// Shared by the materialized (uncorrelated) path and the per-row resolution a
 /// correlated traversal needs, so both agree on depth, cycle and path
 /// semantics by construction rather than by two implementations matching.
+/// Each path carries `vertices`, `edges`, `depth` and `score`, the fields
+/// of the backend's `TraversalPath`.
 pub(super) fn traversal_hits(
     dataset: &InMemoryDataset,
     start_id: &str,
@@ -853,6 +895,7 @@ pub(super) fn traversal_hits(
     direction: Direction,
     min_depth: u32,
     max_depth: u32,
+    path_decay: f64,
 ) -> Result<Vec<TraversalHit>, ExecutionError> {
     let plan = TraversalPlanRef {
         vertex_var: "",
@@ -885,9 +928,14 @@ pub(super) fn traversal_hits(
             let path = json!({
                 "vertices": state.vertices,
                 "edges": state.edges,
-                "depth": depth
+                "depth": depth,
+                "score": path_score(&state.edges, path_decay)
             });
-            output.push(TraversalHit { vertex, edge, path });
+            output.push(TraversalHit {
+                vertex: vertex.into(),
+                edge: Some(edge.into()),
+                path: Some(path.into()),
+            });
         }
 
         if depth == plan.max_depth {
@@ -975,6 +1023,13 @@ fn env_with(var: &str, value: Value) -> Env {
     HashMap::from([(var.to_string(), value.into())])
 }
 
+/// A row's embedding as vector search scores it: a numeric array in range.
+fn scored_embedding(row: &Value) -> Option<Vec<f64>> {
+    row.get("embedding")
+        .and_then(vector_from_value)
+        .filter(|embedding| embedding_in_range(embedding))
+}
+
 fn value_to_vector(value: &Value) -> Result<Vec<f64>, ExecutionError> {
     vector_from_value(value).ok_or(ExecutionError::ExpectedVector)
 }
@@ -1011,3 +1066,7 @@ fn keep_site(
     sites.insert(site, rows);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "materialize_deadline_tests.rs"]
+mod deadline_tests;

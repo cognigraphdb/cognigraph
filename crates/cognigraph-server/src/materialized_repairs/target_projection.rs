@@ -127,9 +127,11 @@ impl PromotionManager {
     pub(super) async fn target_replacement_ops(
         &self,
         space_type: &str,
-        projection: &MaterializedProjection,
+        generation: &SemanticRepairGenerationRecord,
     ) -> Result<Vec<BatchOp>, CogniGraphError> {
-        projection.validate()?;
+        let projection = &generation.projection;
+        generation.materialization_plan.validate()?;
+        projection.validate(&generation.materialization_plan.materializer_version)?;
         if projection.space_id != space_type {
             return Err(conflict(
                 "M26 projection space does not match deployment space",

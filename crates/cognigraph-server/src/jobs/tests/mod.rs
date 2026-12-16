@@ -29,6 +29,8 @@ mod transitions;
 
 mod recovery;
 
+mod cleanup;
+mod dispatch_handoff;
 mod retry_and_scope;
 
 mod catalog;
@@ -38,6 +40,7 @@ mod capacity;
 mod fairness;
 
 mod archival;
+mod snapshot_frozen;
 
 mod archive_paging;
 
@@ -45,8 +48,14 @@ mod panic_cleanup;
 
 mod stranded;
 
+mod space_identity;
+
 mod provider_failure;
 
 mod final_batch_cancel;
 
 mod poisoned_locks;
+
+mod unreadable_records;
+
+mod refused_claims;

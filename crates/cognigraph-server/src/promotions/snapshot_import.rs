@@ -69,14 +69,14 @@ impl PromotionManager {
         self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
+        self.split_inline_repairs(&mut snapshot).await?;
         self.preflight_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
         self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
         // A document that states another identity is the caller's mistake:
         // refused here, after the record preflights that name governed
-        // records more precisely and before the import that records its
-        // failures as promotion integrity errors.
+        // records more precisely.
         if let Some(collections) = snapshot.get("collections").and_then(Value::as_object) {
             cognigraph_core::snapshot::check_document_identity(collections)?;
         }
@@ -91,10 +91,11 @@ impl PromotionManager {
                 .remove(crate::materialized_repairs::SEMANTIC_REPAIR_DEPLOYMENT_HEADS_COLLECTION);
         }
         self.validated.invalidate(tenant);
-        if let Err(error) = self.backend.import_snapshot(sanitized).await {
-            self.record_integrity_error(tenant, &error);
-            return Err(error);
-        }
+        // One commit: an error here is a refusal (a taken unique value, a
+        // collection of the other type, a conflicting index definition) or a
+        // store that could not be written. Nothing was stored, so it says
+        // nothing about promotion authority.
+        self.backend.import_snapshot(sanitized).await?;
 
         let post_import: Result<(), CogniGraphError> = async {
             let evidence = self
@@ -161,6 +162,8 @@ impl PromotionManager {
         if let Err(error) = &post_import {
             self.record_integrity_error(tenant, error);
         }
-        post_import
+        // The snapshot is stored by now. 400 and 403 would say that it was
+        // refused, so a fault in what is stored is a conflict.
+        post_import.map_err(crate::tenancy::stored_authority_error)
     }
 }

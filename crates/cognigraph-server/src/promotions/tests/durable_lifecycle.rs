@@ -4,9 +4,7 @@ use super::*;
 
 #[test]
 fn durable_promotion_lifecycle_replays_conflicts_and_repairs_only_the_head() {
-    // The restore branches retain several complete snapshot fixtures across
-    // awaits, so poll this test on a bounded stack larger than libtest's
-    // default rather than weakening its end-to-end coverage.
+    // Restore keeps several full snapshots across awaits and needs a larger stack.
     std::thread::Builder::new()
         .name("durable-promotion-lifecycle".into())
         .stack_size(4 * 1024 * 1024)
@@ -277,6 +275,7 @@ async fn durable_promotion_lifecycle_inner() {
         rollback.record.id
     );
 
+    recovery_checks::retry(&state, &raw, &head_key).await;
     let mut corrupt_head = serde_json::to_value(deleted_repair.head.unwrap()).unwrap();
     corrupt_head["projection_digest"] = json!(digest("corrupt-head"));
     raw.replace_document(HEADS_COLLECTION, &head_key, corrupt_head)

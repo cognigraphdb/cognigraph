@@ -7,7 +7,34 @@
 //! and 100,000 cached documents; the same reads with no cache are the
 //! reference. Deterministic dataset so runs are comparable.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
+struct Counting;
+
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        ALLOCATED.fetch_add(layout.size(), Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        ALLOCATED.fetch_add(new_size, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
 
 use cognigraph_core::{CollectionType, GraphBackend, TraversalOpts};
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
@@ -45,13 +72,20 @@ fn main() {
             seed(&rt, &backend, size);
             let time = |name: &str, op: &mut dyn FnMut(usize)| {
                 op(0);
-                let samples = (1..=ITERS)
+                let before = ALLOCATIONS.load(Ordering::Relaxed);
+                let samples: Vec<f64> = (1..=ITERS)
                     .map(|i| {
                         let start = Instant::now();
                         op(i);
                         start.elapsed().as_secs_f64() * 1000.0
                     })
                     .collect();
+                let count = ALLOCATIONS.load(Ordering::Relaxed) - before;
+                print!(
+                    "{:.0} ops/s {:.2} allocations/op ",
+                    ITERS as f64 * 1000. / samples.iter().sum::<f64>(),
+                    (count - 1) as f64 / ITERS as f64
+                );
                 report(&format!("{label} {size} docs: {name}"), samples);
             };
             // The most recently loaded documents sit at the newest end of the

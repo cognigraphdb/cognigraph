@@ -53,6 +53,8 @@ const SECRET =
 const HOME_PATH =
   /(?<![A-Za-z0-9_.~-])(?:\/Users|\/home)\/[A-Za-z0-9._-]+\/|(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s"']+\\/;
 const CONFIGURATION = /(?:^|\/)\.[^/]+$|\.(?:toml|json|ya?ml|ini|cfg|conf)$/;
+/** Files editors, patch tools and macOS leave behind; none belongs in the tree. */
+const LEFTOVER = /(?:\.(?:new|orig|rej|bak|swp|swo|tmp)|~)$|(?:^|\/)\.DS_Store$/;
 
 const isDict = (value: Json): value is Record<string, Json> =>
   typeof value === "object" &&
@@ -190,6 +192,9 @@ export function check(
       errors.push(
         `${name}: docs/ holds developer documentation only; internal records belong in the private records repository`,
       );
+    }
+    if (LEFTOVER.test(name)) {
+      errors.push(`${name}: editor, patch or system leftover; remove it`);
     }
     if (listed(name, internal)) {
       errors.push(`${name}: internal record; it belongs in the private records repository`);

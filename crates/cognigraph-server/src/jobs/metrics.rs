@@ -15,8 +15,6 @@ pub struct JobMetrics {
     pub(super) cancel_requests: AtomicU64,
     pub(super) retries: AtomicU64,
     pub(super) recovered: AtomicU64,
-    pub(super) running: AtomicU64,
-    pub(super) cancel_requested: AtomicU64,
     pub(super) backpressured_tenant: AtomicU64,
     pub(super) backpressured_global: AtomicU64,
     pub(super) dispatches: AtomicU64,
@@ -26,11 +24,12 @@ pub struct JobMetrics {
     pub(super) reconciliations: AtomicU64,
 }
 impl JobMetrics {
-    pub fn render(&self, active: usize, scheduled: usize, ready_tenants: usize) -> String {
-        let executing = self.running.load(Ordering::Relaxed);
-        let cancel_requested = self.cancel_requested.load(Ordering::Relaxed);
-        let running = executing.saturating_sub(cancel_requested);
-        let queued = (active as u64).saturating_sub(executing);
+    pub(super) fn render(
+        &self,
+        [queued, running, cancel_requested]: [usize; 3],
+        scheduled: usize,
+        ready_tenants: usize,
+    ) -> String {
         format!(
             "# TYPE cognigraph_job_submissions_total counter\n\
              cognigraph_job_submissions_total{{outcome=\"accepted\"}} {}\n\

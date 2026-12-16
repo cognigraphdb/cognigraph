@@ -36,7 +36,34 @@ pub(super) fn timestamp_millis(value: &OffsetDateTime) -> i64 {
     value.unix_timestamp_nanos().div_euclid(1_000_000) as i64
 }
 
+#[cfg(test)]
+thread_local! {
+    static CLOCK_TICK: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+#[test]
+fn one_clock_sample_per_execution_including_analyze() {
+    use crate::{InMemoryDataset, parse_and_execute};
+    let data = InMemoryDataset::new();
+    CLOCK_TICK.set(Some(0));
+    for (prefix, expected) in [("", 1), ("EXPLAIN ANALYZE ", 2)] {
+        let q = format!(r#"{prefix}FOR i IN [1,2] RETURN DOCUMENT(CONCAT("c/", NOW()))"#);
+        let rows = parse_and_execute(&q, &data, &Default::default()).unwrap();
+        if prefix.is_empty() {
+            assert_eq!(rows, [Value::Null, Value::Null]);
+        }
+        assert_eq!(CLOCK_TICK.get(), Some(expected));
+    }
+    CLOCK_TICK.set(None);
+}
+
 pub(super) fn fn_now(_args: &[Value]) -> Value {
+    #[cfg(test)]
+    if let Some(tick) = CLOCK_TICK.get() {
+        CLOCK_TICK.set(Some(tick + 1));
+        return json!(format!("2026-01-01T00:00:{tick:02}Z"));
+    }
     json!(now_rfc3339())
 }
 

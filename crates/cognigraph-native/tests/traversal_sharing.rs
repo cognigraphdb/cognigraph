@@ -139,3 +139,63 @@ async fn paged_diamond_shares_the_meeting_vertex() {
     drop(backend);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// These paths and their ordering are also produced by the row-based
+/// walker. Include a self-loop, a rejected edge, a reverse step and a tie
+/// at the threshold. Compare complete documents after reopening.
+#[tokio::test]
+async fn filtered_evidence_survives_reopen_in_both_modes() {
+    for mode in [StorageMode::Paged, StorageMode::Resident] {
+        let dir = std::env::temp_dir().join(format!("cg-evidence-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let open = || {
+            NativeBackend::open_with_modes(dir.join("db.redb"), VectorMode::Sidecar, mode, 4096)
+                .unwrap()
+        };
+        let db = open();
+        for key in ["a", "b", "c", "d"] {
+            db.create_document("v", json!({"_key":key,"detail":[key]}))
+                .await
+                .unwrap();
+        }
+        for (from, to, c) in [
+            ("a", "b", 0.5),
+            ("a", "a", 1.),
+            ("b", "d", 0.75),
+            ("c", "a", 1.),
+            ("a", "d", 0.25),
+        ] {
+            db.create_edge("links",json!({"_key":format!("{from}{to}"),"_from":format!("v/{from}"),"_to":format!("v/{to}"),"confidence":c,"proof":[from,to]})).await.unwrap();
+        }
+        let options = TraversalOpts {
+            direction: Direction::Any,
+            min_confidence: Some(0.5),
+            path_decay: 0.5,
+            ..opts()
+        };
+        let paths = db.traverse("v/a", &options).await.unwrap();
+        assert_eq!(paths.len(), 3);
+        for (path, (end, keys, score)) in paths.iter().zip([
+            ("b", vec!["ab"], 0.25),
+            ("c", vec!["ca"], 0.5),
+            ("d", vec!["ab", "bd"], 0.09375),
+        ]) {
+            assert_eq!(path.vertices.last().unwrap()["_key"], end);
+            assert_eq!(path.score, score);
+            assert_eq!(path.edges.len(), keys.len());
+            for (edge, key) in path.edges.iter().zip(keys) {
+                assert_eq!(edge["_key"], key);
+                assert_eq!(edge["proof"], json!([&key[..1], &key[1..]]));
+            }
+        }
+        drop(db);
+        let reopened = open();
+        let actual = reopened.traverse("v/a", &options).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(paths).unwrap(),
+            serde_json::to_value(actual).unwrap()
+        );
+        drop(reopened);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

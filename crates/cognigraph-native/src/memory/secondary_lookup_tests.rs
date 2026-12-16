@@ -325,3 +325,49 @@ fn numbers_match_whichever_spelling_they_were_stored_with() {
         assert_eq!(keys, ["float", "int"], "{mode}");
     }
 }
+
+#[test]
+fn indexed_filters_only_copy_selected_output() {
+    use super::documents::OWNED_READS;
+    let dir = TempDir::new();
+    let backend = open(&dir, "paged");
+    block(backend.ensure_collection("rows", CollectionType::Document)).unwrap();
+    block(backend.ensure_index("rows", &index(&["group"], "group"))).unwrap();
+    for key in ["a", "b", "c"] {
+        backend
+            .create_document_impl(
+                "rows",
+                json!({"_key":key,"group":1,"blob":"x".repeat(100_000)}),
+            )
+            .unwrap();
+        backend.fetch_paged("rows", key).unwrap().unwrap();
+    }
+    let filter = |p: &[FieldPredicate], fields: Option<&[String]>, offset| {
+        backend
+            .list_documents_filtered_impl("rows", p, fields, None, Some(offset))
+            .unwrap()
+    };
+    let group = eq("group", json!(1));
+    OWNED_READS.set(0);
+    assert!(filter(&[group.clone(), eq("absent", json!(1))], None, 0).is_empty());
+    assert_eq!(OWNED_READS.get(), 0);
+    let p = &[group];
+    assert!(filter(p, None, 3).is_empty());
+    assert_eq!(OWNED_READS.get(), 0);
+    let narrow = filter(p, Some(&["_key".into()]), 2);
+    assert_eq!(narrow.len(), 1);
+    assert!(narrow[0].get("blob").is_none());
+    assert_eq!(OWNED_READS.get(), 0);
+    let mut full = filter(p, None, 2);
+    full[0]["blob"] = json!("changed");
+    assert_eq!(
+        backend
+            .fetch_paged("rows", full[0]["_key"].as_str().unwrap())
+            .unwrap()
+            .unwrap()["blob"]
+            .as_str()
+            .unwrap()
+            .len(),
+        100_000
+    );
+}

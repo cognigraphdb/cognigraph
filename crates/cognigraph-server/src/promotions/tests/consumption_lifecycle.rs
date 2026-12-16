@@ -166,75 +166,19 @@ async fn flow() {
         .await
         .unwrap();
     assert_eq!(archived.archived, 4);
-    let mut tampered_import = raw.export_snapshot().await.unwrap();
-    tampered_import
-        .pointer_mut(&format!("/collections/{JOB_ARCHIVE_COLLECTION}/documents"))
-        .and_then(Value::as_object_mut)
-        .unwrap()
-        .get_mut(&candidate_original)
-        .unwrap()["result"]["recall"]["found"] = json!(0);
-    tampered_import["collections"]["m21_unreferenced_job_should_not_apply"] = json!({
-        "type": "document",
-        "documents": {"marker": {"_key": "marker", "value": 1}}
-    });
-    assert!(
-        manager
-            .import_snapshot(TENANT, INCARNATION, tampered_import.clone())
-            .await
-            .is_err()
-    );
-    assert!(
-        raw.export_snapshot()
-            .await
-            .unwrap()
-            .pointer("/collections/m21_unreferenced_job_should_not_apply/documents/marker")
-            .is_none()
-    );
-
-    let mut divergent_duplicate = raw.export_snapshot().await.unwrap();
-    if divergent_duplicate
-        .pointer(&format!("/collections/{JOBS_COLLECTION}"))
-        .is_none()
-    {
-        divergent_duplicate["collections"][JOBS_COLLECTION] =
-            json!({"type": "document", "documents": {}});
-    }
-    let mut divergent_hot = serde_json::to_value(&candidate_job).unwrap();
-    divergent_hot["finished_at_ms"] =
-        json!(candidate_job.finished_at_ms.unwrap().saturating_add(1));
-    divergent_duplicate
-        .pointer_mut(&format!("/collections/{JOBS_COLLECTION}/documents"))
-        .and_then(Value::as_object_mut)
-        .unwrap()
-        .insert(candidate_original.clone(), divergent_hot);
-    divergent_duplicate["collections"]["m21_duplicate_job_should_not_apply"] = json!({
-        "type": "document",
-        "documents": {"marker": {"_key": "marker", "value": 1}}
-    });
-    assert!(
-        manager
-            .import_snapshot(TENANT, INCARNATION, divergent_duplicate.clone())
-            .await
-            .is_err()
-    );
-    assert!(
-        raw.export_snapshot()
-            .await
-            .unwrap()
-            .pointer("/collections/m21_duplicate_job_should_not_apply/documents/marker")
-            .is_none()
-    );
+    recovery_checks::snapshot(&state, &raw, &candidate_job).await;
 
     // The durable receipt authenticates the score projection it was
     // finalized with. A stored-result rewrite cannot be promoted while
     // retaining the original verified-consumption receipt.
-    let mut tampered_snapshot = serde_json::to_value(&candidate_job).unwrap();
-    tampered_snapshot["result"]["recall"]["found"] = json!(0);
-    let tampered_source = state.jobs.promotion_evaluation_source_from_snapshot_value(
+    let mut tampered_snapshot = candidate_job.clone();
+    tampered_snapshot.result.as_mut().unwrap()["recall"]["found"] = json!(0);
+    let tampered_source = state.jobs.promotion_evaluation_source_from_snapshot_job(
         TENANT,
         INCARNATION,
         tampered_snapshot,
         false,
+        crate::jobs::JobOrigin::Incoming,
     );
     assert!(
         tampered_source

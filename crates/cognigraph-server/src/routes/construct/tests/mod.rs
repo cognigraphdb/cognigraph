@@ -23,6 +23,7 @@ mod review_policy;
 mod review_lanes;
 
 mod draft;
+mod draft_identity;
 
 mod draft_accumulator;
 

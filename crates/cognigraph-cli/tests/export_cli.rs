@@ -203,3 +203,36 @@ fn the_servers_bytes_are_kept_as_they_are_in_a_file_and_on_stdout() {
     assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
     assert_eq!(String::from_utf8_lossy(&result.stdout).trim_end(), served);
 }
+
+#[test]
+fn export_refuses_repeated_decoded_keys_before_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("backup.json");
+    for (name, repeat, count) in [
+        ("notes", "a", 0),
+        ("_cognigraph_jobs", r"\u0061", 0),
+        ("notes", r"\u0061", 8192),
+    ] {
+        let filler = (0..count)
+            .map(|i| format!(r#""k{i}":{{}},"#))
+            .collect::<String>();
+        let body = format!(
+            r#"{{"collections":{{"{name}":{{"type":"document","documents":{{"a":{{}},{filler}"{repeat}":{{}}}}}}}}}}"#
+        );
+        for dest in [None, Some(out.as_path())] {
+            let result = export(&serve_once(json_ok(&body)), dest);
+            assert!(!result.status.success());
+            assert!(
+                stderr(&result).contains("duplicate document key"),
+                "{}",
+                stderr(&result)
+            );
+            assert!(result.stdout.is_empty());
+            assert!(leftovers(temp.path()).is_empty());
+        }
+    }
+    let different = r#"{"collections":{"a":{"documents":{"k":{}}},"b":{"documents":{"k":{}}}}}"#;
+    let result = export(&serve_once(json_ok(different)), None);
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), different);
+}

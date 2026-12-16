@@ -10,12 +10,15 @@ The server refuses to start with a session secret shorter than 32 bytes, or
 with any of these three set to a value `.env.example` once shipped as a
 placeholder; the refusal names the setting, never its value.
 Issue API tokens (the secret is shown once; only its hash is stored) or use JWT
-sessions:
+sessions. For this example export `COGNIGRAPH_ADMIN_PASSWORD` in the shell
+and use a server with a `docs` collection.
 
 ```sh
-TOKEN=$(curl -s -X POST :3000/api/auth/login \
-  -d '{"username":"admin","password":"..."}' -H 'content-type: application/json' | jq -r .token)
-curl -H "Authorization: Bearer $TOKEN" ':3000/api/documents?collection=docs'
+BASE_URL=http://127.0.0.1:3000
+TOKEN=$(jq -n -e '{username:"admin", password:env.COGNIGRAPH_ADMIN_PASSWORD}' |
+  curl -fsS "$BASE_URL/api/auth/login" -H 'content-type: application/json' --data-binary @- |
+  jq -er '.token | select(type == "string" and length > 0)') &&
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/documents?collection=docs"
 ```
 
 ### Usernames and tenants
@@ -248,7 +251,14 @@ version that wrote it or by restoring the control store.
     default tenant cannot be deleted (suspend it instead).
     The steps run in a fixed order: the record is suspended and marked with
     `deleting_since`, the files move (the database last), and only then do
-    the record, users and tokens go. If a step fails (the data directory is
+    the record, users and tokens go. While waiting for running work to
+    finish, DELETE keeps the original tenant identity and deletion marker.
+    If another request finishes first, the delayed request reports
+    `deleted: false` and moves no files. If the name now belongs to another
+    tenant or the marker has changed, it returns 409 and leaves the current
+    tenant untouched. Check the tenant identity and `deleting_since` before
+    retrying. A new DELETE targets the current owner of the name.
+    If a step fails (the data directory is
     not writable, an I/O error) DELETE answers 500 and the tenant stays
     suspended and marked: it cannot be reactivated or recreated, and
     repeating DELETE finishes it. A deletion interrupted by a stop is

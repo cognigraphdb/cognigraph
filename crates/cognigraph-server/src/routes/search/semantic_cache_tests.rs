@@ -89,7 +89,9 @@ impl cognigraph_embeddings::EmbeddingProvider for SimilarEmbedder {
         Ok(texts
             .iter()
             .map(|text| {
-                if *text == "related" {
+                if *text == "tiny" {
+                    vec![1e-37, 0.0]
+                } else if *text == "related" {
                     vec![0.8, 0.6]
                 } else {
                     vec![1.0, 0.0]
@@ -358,4 +360,32 @@ fn equal_fused_scores_keep_the_fresh_order_and_an_empty_cache_changes_nothing() 
     let ordered = assist_order(rows.clone(), &[], 1.0);
     assert_eq!(order(&ordered), order(&rows));
     assert!(assist_order(Vec::new(), &[cached_hit("c/0")], 1.0).is_empty());
+}
+
+#[tokio::test]
+async fn query_range_checked_before_embedding_cache_or_result_lookup() {
+    use cognigraph_embeddings::EmbeddingProvider;
+    let cache = cache();
+    let identity = SimilarEmbedder.query_identity();
+    assert!(
+        embed_query_cached(&SimilarEmbedder, Some(&cache), "tiny")
+            .await
+            .is_err()
+    );
+    assert!(cache.get_embedding("tiny", &identity).await.is_none());
+    cache
+        .put_embedding("cached", &identity, vec![1e-37, 0.0])
+        .await;
+    assert!(
+        embed_query_cached(&SimilarEmbedder, Some(&cache), "cached")
+            .await
+            .is_err()
+    );
+    cache.put_embedding("zero", &identity, vec![0.0, 0.0]).await;
+    assert_eq!(
+        embed_query_cached(&SimilarEmbedder, Some(&cache), "zero")
+            .await
+            .unwrap(),
+        vec![0.0, 0.0]
+    );
 }

@@ -4,19 +4,19 @@
 
 use super::*;
 
-struct Fixture {
-    state: AppState,
-    raw: Arc<dyn GraphBackend>,
-    manager: Arc<PromotionManager>,
-    faults: Arc<StoreFaults>,
-    evidence_id: String,
-    candidate_job_id: String,
-    target: PromotionTarget,
+pub(super) struct Fixture {
+    pub(super) state: AppState,
+    pub(super) raw: Arc<dyn GraphBackend>,
+    pub(super) manager: Arc<PromotionManager>,
+    pub(super) faults: Arc<StoreFaults>,
+    pub(super) evidence_id: String,
+    pub(super) candidate_job_id: String,
+    pub(super) target: PromotionTarget,
 }
 
 /// A tenant with one registered, gate-passing evidence bundle and no
 /// promotion yet.
-async fn fixture() -> Fixture {
+pub(super) async fn fixture() -> Fixture {
     let faults = Arc::new(StoreFaults::default());
     let raw: Arc<dyn GraphBackend> = Arc::new(FailNextBatchBackend {
         inner: Arc::new(NativeBackend::new()),
@@ -69,7 +69,7 @@ async fn fixture() -> Fixture {
     }
 }
 
-async fn promote(
+pub(super) async fn promote(
     fixture: &Fixture,
     key: &str,
 ) -> Result<PromotionMutation<PromotionDecision>, CogniGraphError> {
@@ -90,7 +90,7 @@ async fn promote(
 }
 
 /// Ingest admission and a governance mutation both pass.
-async fn assert_mutations_accepted(fixture: &Fixture, key: &str) {
+pub(super) async fn assert_mutations_accepted(fixture: &Fixture, key: &str) {
     fixture.manager.health().unwrap();
     {
         let _guard = fixture.manager.transition_lock.lock(TENANT).await;
@@ -118,7 +118,7 @@ async fn assert_mutations_accepted(fixture: &Fixture, key: &str) {
         .unwrap();
 }
 
-fn assert_fenced(fixture: &Fixture) {
+pub(super) fn assert_fenced(fixture: &Fixture) {
     assert!(matches!(
         fixture.manager.ensure_mutations_healthy(TENANT),
         Err(CogniGraphError::ConnectionError(_))
@@ -306,5 +306,23 @@ fn reconciling_the_target_keeps_the_fence_when_a_later_failure_replaced_the_head
             .unwrap();
         assert_fenced(&fixture);
         fixture.state.jobs.shutdown().await;
+    });
+}
+
+#[test]
+fn a_missing_evaluation_body_fences_promotion_mutations() {
+    lifecycle(|| async {
+        let f = fixture().await;
+        f.raw
+            .delete_document(crate::jobs::JOB_BODIES_COLLECTION, &f.candidate_job_id)
+            .await
+            .unwrap();
+        let result = f
+            .manager
+            .authoritative_evaluation_source(TENANT, INCARNATION, &f.candidate_job_id)
+            .await;
+        assert!(matches!(result, Err(CogniGraphError::UnreadableRecord(_))));
+        assert_fenced(&f);
+        f.state.jobs.shutdown().await;
     });
 }

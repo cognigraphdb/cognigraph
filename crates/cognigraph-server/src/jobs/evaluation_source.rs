@@ -2,12 +2,21 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) enum JobOrigin {
+    Stored,
+    Incoming,
+}
+
 /// Why no promotion evaluation source could be produced.
 #[derive(Debug)]
 pub(crate) enum EvaluationSourceError {
     /// The job store could not be read.
     Store(CogniGraphError),
-    /// The job was read and refused.
+    /// A stored record of the job was read and contradicts itself, does not
+    /// parse or lacks its body. The caller did nothing wrong.
+    Damaged(CogniGraphError),
+    /// The job was read and is not one that can be promoted.
     Refused(CogniGraphError),
 }
 
@@ -15,7 +24,7 @@ impl EvaluationSourceError {
     #[cfg(test)]
     pub(crate) fn into_inner(self) -> CogniGraphError {
         match self {
-            Self::Store(error) | Self::Refused(error) => error,
+            Self::Store(error) | Self::Damaged(error) | Self::Refused(error) => error,
         }
     }
 }
@@ -59,15 +68,15 @@ impl JobManager {
     }
 
     /// `promotion_evaluation_source`, telling a job store that could not be
-    /// read from a job that was read and refused. Reads the archive copy
-    /// first, as `get` does.
+    /// read from a damaged job and from one that was read and refused. Reads
+    /// the archive copy first, as `get` does.
     pub(crate) async fn checked_promotion_evaluation_source(
         &self,
         tenant: &str,
         incarnation: &str,
         id: &str,
     ) -> Result<crate::promotions::PromotionEvaluationSource, EvaluationSourceError> {
-        use EvaluationSourceError::{Refused, Store};
+        use EvaluationSourceError::{Damaged, Refused, Store};
         self.ensure_repository(tenant).await.map_err(Store)?;
         let mut stored = None;
         for (collection, archived) in [(JOB_ARCHIVE_COLLECTION, true), (JOBS_COLLECTION, false)] {
@@ -78,8 +87,11 @@ impl JobManager {
             let Some(value) = read.map_err(Store)? else {
                 continue;
             };
-            let value = if inline_body(&value) {
-                value
+            // Header and body parse on their own, so that the error names the
+            // record it is about.
+            let named = |error| unparseable(collection, id, error);
+            let parsed = if inline_body(&value) {
+                serde_json::from_value::<JobRecord>(value).map_err(named)
             } else {
                 let body = CURRENT_TENANT
                     .scope(
@@ -88,18 +100,25 @@ impl JobManager {
                     )
                     .await;
                 self.record_data_error(tenant, &body);
-                let body = body.map_err(Store)?.ok_or_else(|| {
-                    Refused(CogniGraphError::BackendError(format!(
-                        "job `{id}` has no stored body"
-                    )))
-                })?;
-                join_body(value, &body).map_err(Refused)?
+                let body = body.map_err(Store)?.ok_or_else(|| bodies::missing_body(id));
+                self.record_data_error(tenant, &body);
+                let body = body.map_err(Damaged)?;
+                serde_json::from_value(value)
+                    .map_err(named)
+                    .and_then(|header| {
+                        let body = serde_json::from_value(body)
+                            .map_err(|error| unparseable(JOB_BODIES_COLLECTION, id, error))?;
+                        Ok(JobRecord {
+                            header,
+                            body: Arc::new(body),
+                            body_stored: true,
+                        })
+                    })
             };
-            let parsed = serde_json::from_value::<JobRecord>(value).map_err(CogniGraphError::from);
             self.record_data_error(tenant, &parsed);
-            let job = parsed.map_err(Refused)?;
+            let job = parsed.map_err(Damaged)?;
             if archived {
-                validate_archive_record(&job).map_err(Refused)?;
+                validate_archive_record(&job).map_err(Damaged)?;
             }
             stored = Some(job);
             break;
@@ -112,18 +131,23 @@ impl JobManager {
                     key: id.into(),
                 })
             })?;
-        self.promotion_evaluation_source_from_job(tenant, incarnation, job)
-            .map_err(Refused)
+        self.promotion_evaluation_source_from_job(tenant, incarnation, job, JobOrigin::Stored)
+            .map_err(|error| match error {
+                // Nothing is read here: a stored job whose input digest does
+                // not match is reported this way.
+                CogniGraphError::BackendError(_) => Damaged(error),
+                error => Refused(error),
+            })
     }
 
-    pub(crate) fn promotion_evaluation_source_from_snapshot_value(
+    pub(crate) fn promotion_evaluation_source_from_snapshot_job(
         &self,
         tenant: &str,
         incarnation: &str,
-        value: Value,
+        job: JobRecord,
         archived: bool,
+        origin: JobOrigin,
     ) -> Result<crate::promotions::PromotionEvaluationSource, CogniGraphError> {
-        let job: JobRecord = serde_json::from_value(value)?;
         if job.tenant != tenant || job.tenant_incarnation != incarnation {
             return Err(CogniGraphError::DocumentConflict(
                 "snapshot promotion source job belongs to another tenant incarnation".into(),
@@ -132,7 +156,7 @@ impl JobManager {
         if archived {
             validate_archive_record(&job)?;
         }
-        self.promotion_evaluation_source_from_job(tenant, incarnation, job)
+        self.promotion_evaluation_source_from_job(tenant, incarnation, job, origin)
     }
 
     pub(super) fn promotion_evaluation_source_from_job(
@@ -140,6 +164,7 @@ impl JobManager {
         tenant: &str,
         incarnation: &str,
         job: JobRecord,
+        origin: JobOrigin,
     ) -> Result<crate::promotions::PromotionEvaluationSource, CogniGraphError> {
         let id = job.id.clone();
         if job.tenant != tenant || job.tenant_incarnation != incarnation {
@@ -197,7 +222,8 @@ impl JobManager {
             .transpose()
             .map_err(|error| {
                 CogniGraphError::DocumentConflict(format!(
-                    "evaluation job `{id}` has malformed artifact consumption receipt: {error}"
+                    "evaluation job `{id}` has malformed artifact consumption receipt: {}",
+                    shape_problem(&error)
                 ))
             })?;
         if artifact_consumption.as_deref().is_some_and(|receipt| {
@@ -266,6 +292,11 @@ impl JobManager {
             .strip_prefix("sha256:")
             .unwrap_or(&job.input_digest);
         if stored_input_digest != recomputed_input_digest {
+            if matches!(origin, JobOrigin::Incoming) {
+                return Err(CogniGraphError::DocumentConflict(format!(
+                    "snapshot evaluation job `{id}` input digest mismatch"
+                )));
+            }
             let error = CogniGraphError::BackendError(format!(
                 "authoritative evaluation job `{id}` input digest mismatch"
             ));

@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn effective_incarnation(tenant: &cognigraph_auth::Tenant) -> String {
+pub(crate) fn effective_incarnation(tenant: &cognigraph_auth::Tenant) -> String {
     if tenant.name == DEFAULT_TENANT {
         DEFAULT_TENANT.into()
     } else if tenant.incarnation.is_empty() {

@@ -187,6 +187,12 @@ curl -s -X POST $COGNIGRAPH_URL/api/documents/embed -H "content-type: applicatio
 # → {"stored": 2, "keys": ["report-p3-c2","report-p4-c1"], "model": "...", "batches": 1}
 ```
 
+A `_key` that is already stored answers 409. To embed documents again, send
+`"upsert": true`, which merges into a stored document and creates a missing
+one, or `"update": true`, which only merges: a document that was deleted
+while the provider worked stays deleted, and the request answers 404 and
+stores nothing.
+
 Or from a JSONL file via the CLI:
 
 ```sh

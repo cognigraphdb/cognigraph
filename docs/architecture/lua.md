@@ -100,7 +100,9 @@ script's result:
   as a float while it stays under the key it was read into, in the same
   table, including when the script assigns another whole number to that key.
   Copied to another key or into a new table, it is written the way any Lua
-  number is: a whole number becomes an integer.
+  number is: a whole number becomes an integer. An exact integer the script
+  assigns to such a key stays the same integer: the float rule applies only
+  to an ordinary Lua number.
 - **Numbers a script computes** follow Lua's rules: a whole number is written
   as an integer, any other as a float.
 

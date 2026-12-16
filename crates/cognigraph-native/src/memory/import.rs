@@ -230,7 +230,7 @@ impl NativeBackend {
                     .map(|old| indexes::entries_of(state, planned.name, old))
                     .unwrap_or_default();
                 let added = indexes::check(state, &shadow, planned.name, key, doc)?;
-                indexes::shadow_write(&mut shadow, planned.name, key, &removed, &added);
+                indexes::shadow_write(&mut shadow, state, planned.name, key, &removed, &added);
                 deltas.push((removed, added));
             }
         }
@@ -271,6 +271,33 @@ fn plan_collection<'a>(
         let def: IndexDef = serde_json::from_value(def.clone()).map_err(|e| {
             CogniGraphError::ValidationError(format!("snapshot index on `{name}` is invalid: {e}"))
         })?;
+        // A definition over the read marker, which an export taken by an
+        // earlier release copied from a store written before v2.9.45, holds
+        // nothing and answers nothing: it is skipped, not declared.
+        if indexes::reads_marker(&def) {
+            tracing::warn!(
+                collection = name,
+                index = indexes::index_name(&def),
+                "snapshot index reads `_vector`, which is derived on reads and never stored;                  it is skipped"
+            );
+            continue;
+        }
+        // A definition an earlier release stored under a generated name that
+        // a declaration refuses is named, so it can be renamed in the
+        // snapshot.
+        let resolved = indexes::index_name(&def);
+        if matches!(resolved.as_str(), "." | "..") {
+            return Err(CogniGraphError::ValidationError(format!(
+                "snapshot index `{resolved}` on `{name}` uses a reserved name; rename it in the snapshot"
+            )));
+        }
+        if !indexes::portable_name(&resolved) {
+            return Err(CogniGraphError::ValidationError(format!(
+                "snapshot index `{}` on `{name}` has a name that contains `/` or NUL; \
+                 rename it in the snapshot",
+                resolved.escape_debug()
+            )));
+        }
         let Some(stored) = NativeBackend::new_definition(state, name, Some(collection_type), &def)?
         else {
             continue;

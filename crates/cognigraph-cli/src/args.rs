@@ -36,7 +36,7 @@ pub enum Command {
     },
     Import {
         file: Option<String>,
-        /// Largest import request to send; `None` is the default part size.
+        /// Target size of an import request; `None` is the default part size.
         part_bytes: Option<usize>,
     },
     /// Offline `import --from-arangodump DIR --output STORE`; see arangodump.
@@ -420,14 +420,16 @@ COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
   import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
-                                  requests of at most N bytes (default 64 MiB)
+                                  requests targeting N bytes (default 64 MiB)
+                                  a single document or final control group may
+                                  exceed N, up to the server request limit
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
          [--max-record-bytes N] [--max-expanded-bytes N] [--max-files N]
                                   offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
                                   offline explicit repair to a NEW snapshot
-  store check STORE               offline: list document rows that cannot be read
+  store check STORE               offline: list rows that cannot be read or share a unique value
   store export-row STORE COLLECTION KEY --out FILE
                                   offline: write one row's stored text to a NEW file
   store remove-row STORE COLLECTION KEY --output STORE
@@ -442,7 +444,8 @@ COMMANDS
   doc delete COLLECTION KEY
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
-                                  declare a unique constraint
+                                  unique unless --non-unique is given
+                                  -- quotes the next operand. Put --literal-args first to enable --literal=WORD
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
@@ -481,7 +484,7 @@ COMMANDS
            [--archived exclude|include|only]
                                   follow next_cursor with --cursor for later pages
   job queue-status                tenant queue, quota, catalog, and archive status (Admin)
-  job recover [--dry-run]         finish jobs left Running or CancelRequested with no worker (Admin)
+  job recover [--dry-run]         finish or schedule unfinished jobs no worker holds (Admin)
   job reconcile [--dry-run] [--limit N] [--cursor C]
                                   inspect or repair tenant job catalog drift (Admin)
   job archive [--before-ms N] [--limit N] [--cursor C] [--dry-run] [--reason TEXT]
@@ -501,6 +504,7 @@ COMMANDS
   promotion status
   promotion recover
   promotion reconcile SPACE_TYPE CHANNEL [--dry-run]
+                                  -- quotes the next operand. Put --literal-args first to enable --literal=WORD
   governance status
   governance key list [--limit N] [--cursor C]
   governance key register JSON|@FILE --idempotency-key KEY
@@ -555,18 +559,60 @@ themselves (import without FILE, password prompts) refuse --token-file -.
 EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
-  import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
-  store check: 3 unreadable rows found.
+  7 the command completed but ordinary output failed (including help).
+  Writing to stdout during snapshot export uses 1 on failure. So does store check.
+  import --from-arangodump: 3 rejected, 4 failed before publication, 5 published but a report write failed.
+  import --from-arangodump and store remove-row: 6 published with durability unconfirmed.
+  store check: 3 unreadable rows found, 4 rows share a unique value.
 ";
 
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
+    use crate::option_values;
     let mut url = None;
     let mut token = None;
     let mut token_file = None;
     let mut timeout_secs = None;
     let mut rest: Vec<&str> = Vec::new();
-    let mut iter = args.iter().map(String::as_str);
+    // Opt in before the command so an existing positional name can never
+    // silently become a request for a different index or channel.
+    let literal_args = args.first().is_some_and(|arg| arg == "--literal-args");
+    let args = &args[usize::from(literal_args)..];
+    let mut quoted_action = None;
+    let mut iter = args.iter().map(String::as_str).peekable();
     while let Some(arg) = iter.next() {
+        let next = iter.peek().copied();
+        if option_values::is_row_key(&rest, next) {
+            rest.push(arg);
+            continue;
+        }
+        if let Some(label) = option_values::action_argument(&rest) {
+            if let Some(word) = arg.strip_prefix("--literal=") {
+                if !literal_args {
+                    return Err(format!(
+                        "ambiguous {label}: quote the complete name with `-- {arg}` or put --literal-args first to decode the prefix"
+                    ));
+                }
+                rest.push(word);
+                continue;
+            }
+            if arg == "--" {
+                let word = iter
+                    .next()
+                    .ok_or_else(|| format!("expected {label} after `--`"))?;
+                // Older clients took -- itself as the last operand. Never
+                // silently remove the action flag in an existing command.
+                if matches!(
+                    (rest.as_slice(), word),
+                    (["index", "ensure", _], "--sparse" | "--non-unique")
+                        | (["promotion", "reconcile", _], "--dry-run")
+                ) {
+                    quoted_action = Some(word);
+                }
+                rest.push(word);
+                continue;
+            }
+        }
+        option_values::check(&rest, arg, next)?;
         match arg {
             "--url" => url = Some(required_value(&mut iter, "--url")?),
             "--token" => token = Some(required_value(&mut iter, "--token")?),
@@ -593,6 +639,20 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         }
     }
     let command = parse_command(&rest)?;
+    if let Some(flag) = quoted_action
+        && !matches!(
+            (flag, &command),
+            (
+                "--dry-run",
+                Command::PromotionReconcile { dry_run: true, .. }
+            ) | ("--sparse", Command::IndexEnsure { sparse: true, .. })
+                | ("--non-unique", Command::IndexEnsure { unique: false, .. })
+        )
+    {
+        return Err(format!(
+            "ambiguous `-- {flag}`: put --literal-args first, then use `--literal=-- {flag}` to keep the switch or `--literal={flag}` for the literal name"
+        ));
+    }
     if token.is_some() && token_file.is_some() {
         return Err("give the token with --token or --token-file, not both".into());
     }
@@ -2900,3 +2960,7 @@ mod connection_tests;
 #[cfg(test)]
 #[path = "args_usage_tests.rs"]
 mod usage_tests;
+
+#[cfg(test)]
+#[path = "args_option_value_tests.rs"]
+mod option_value_tests;

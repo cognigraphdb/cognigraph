@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct JobRuntime {
+    pub(super) registry: Option<Arc<crate::tenancy::TenantRegistry>>,
     pub(super) backend: Arc<dyn GraphBackend>,
     pub(super) side_views: Arc<crate::side_views::SideViews>,
     pub(super) cache: Option<Arc<dyn QueryCache>>,
@@ -22,6 +23,7 @@ pub(super) struct JobRuntime {
 impl JobRuntime {
     pub(super) fn from_state(state: &AppState) -> Self {
         Self {
+            registry: state.tenant_registry.clone(),
             backend: state.managed_backend.clone(),
             side_views: state.side_views.clone(),
             cache: state.cache.clone(),
@@ -43,6 +45,9 @@ impl JobRuntime {
 }
 #[derive(Clone)]
 pub(super) struct ScheduledWork {
+    pub(super) retry_at: Option<tokio::time::Instant>,
+    /// Steps in a row the store refused before they began.
+    pub(super) refusals: u32,
     pub(super) runtime: JobRuntime,
     pub(super) tenant: String,
     pub(super) id: String,
@@ -52,6 +57,12 @@ pub(super) struct FairQueue {
     pub(super) by_tenant: HashMap<String, VecDeque<ScheduledWork>>,
     pub(super) rotation: VecDeque<String>,
     pub(super) running: Option<(String, String)>,
+    /// A retry or queued cancellation after dispatch can supersede the
+    /// running step's outcome. There is only one running step.
+    pub(super) handoff: Option<DispatchOutcome>,
+    /// The running step claimed its job, or found it claimed. Until then
+    /// the step did nothing, so it can be repeated.
+    pub(super) begun: bool,
     pub(super) dispatcher_alive: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,4 +70,7 @@ pub(super) enum DispatchOutcome {
     Complete,
     Continue,
     Parked,
+    StoreBusy,
+    /// The store refused both the claim and the record of that failure.
+    Refused,
 }

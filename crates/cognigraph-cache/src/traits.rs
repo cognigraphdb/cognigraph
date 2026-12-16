@@ -12,7 +12,10 @@ use crate::types::{CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapsh
 pub trait QueryCache: Send + Sync {
     // --- Embedding cache ---
 
-    /// Look up a cached embedding for the given (query, model) pair.
+    /// Look up a cached embedding for the given (query, model) pair. The
+    /// search routes pass the provider's query identity as `model`: the
+    /// model name plus how it marks a query, so vectors made under another
+    /// input-hint setting are never replayed.
     async fn get_embedding(&self, query: &str, model: &str) -> Option<Vec<f64>>;
 
     /// Store an embedding for the given (query, model) pair.
@@ -30,7 +33,10 @@ pub trait QueryCache: Send + Sync {
     /// - no match at all → `None`, run pure fresh search
     ///
     /// When `query_embedding` is `None`, only exact normalized-query matching
-    /// is used (similarity = 1.0).
+    /// is used (similarity = 1.0). When it is given, the entry under the same
+    /// key is no exception: it is weighed by the similarity of the vector it
+    /// was stored with, so two texts that normalize alike but embed apart do
+    /// not share an answer, and an entry stored without a vector is not used.
     async fn get_results(
         &self,
         key: &CacheKey,

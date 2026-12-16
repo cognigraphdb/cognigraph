@@ -7,7 +7,7 @@ impl JobManager {
         &self,
         runtime: &JobRuntime,
         job: &mut JobRecord,
-    ) -> Result<bool, CogniGraphError> {
+    ) -> Result<Option<DispatchOutcome>, CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
         let tenant = job.tenant.clone();
         self.refresh_step(&tenant, job).await?;
@@ -15,7 +15,7 @@ impl JobManager {
             let tenant = job.tenant.clone();
             self.finish_canceled(&tenant, job, "canceled before the next operation")
                 .await?;
-            return Ok(true);
+            return Ok(Some(DispatchOutcome::Complete));
         }
         if self.shutting_down.load(Ordering::Acquire)
             || self.tenant_paused(&job.tenant)
@@ -23,9 +23,9 @@ impl JobManager {
         {
             let tenant = job.tenant.clone();
             self.requeue_interrupted(&tenant, job).await?;
-            return Ok(true);
+            return Ok(Some(DispatchOutcome::Parked));
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// Decides what follows a batch whose progress is already applied to
@@ -82,7 +82,6 @@ impl JobManager {
         self.save_raw(tenant, job).await?;
         self.metrics.succeeded.fetch_add(1, Ordering::Relaxed);
         self.release_active(tenant, &job.tenant_incarnation, &job.id);
-        self.release_cancel_requested(from);
         Ok(())
     }
 
@@ -107,7 +106,6 @@ impl JobManager {
         self.save_raw(tenant, job).await?;
         self.metrics.canceled.fetch_add(1, Ordering::Relaxed);
         self.release_active(tenant, &job.tenant_incarnation, &job.id);
-        self.release_cancel_requested(from);
         Ok(())
     }
 
@@ -137,6 +135,19 @@ impl JobManager {
         message: String,
     ) -> Result<(), CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
+        // A cancellation or retry accepted since this step began owns
+        // its outcome, including between attempts to persist a failure.
+        {
+            let scheduler = self.scheduler.lock().recover();
+            if scheduler.handoff.is_some()
+                && scheduler
+                    .running
+                    .as_ref()
+                    .is_some_and(|(owner, job)| owner == tenant && job == id)
+            {
+                return Ok(());
+            }
+        }
         self.fail_job_locked(tenant, id, message).await
     }
 
@@ -173,7 +184,6 @@ impl JobManager {
         self.save_raw(tenant, &job).await?;
         self.metrics.failed.fetch_add(1, Ordering::Relaxed);
         self.release_active(tenant, &job.tenant_incarnation, &job.id);
-        self.release_cancel_requested(from);
         Ok(())
     }
 }

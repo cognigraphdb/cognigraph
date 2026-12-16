@@ -138,6 +138,11 @@ cognigraph draft accept acme_supply
 The drafter never writes gates or templates (author-only, D4), and
 refuses ids that already exist — it creates NEW spaces only.
 
+An edit must keep the draft's `id` equal to its key: acceptance refuses a
+draft that names another space, and ingestion, durable jobs and every other
+space-loading path refuse a stored space type whose `id` differs from its key,
+so no construction step can write under a space other than the one requested.
+
 M25 makes `space_types` read-only through generic document, batch, Lua, graph,
 embedding, and CGQL mutation surfaces. `draft accept` remains a dedicated typed
 legacy-authoring path, but direct `POST /api/documents` writes to `space_types`
@@ -663,9 +668,12 @@ semantic facts to equal both original and replay derivation receipts. The
 immutable generation contains the complete entity/chunk/mention/fact
 occurrence projection and exact candidate-versus-baseline added, removed, and
 unchanged fact sets. Its mention occurrences follow the pinned materializer,
-which still counts a name or alias found inside a longer word, so generations
-built earlier keep verifying; facts follow the receipt's deriver version. A stale head or failed CAS/derivation check stores no
-generation and changes no graph rows.
+which matches substrings in version 1 and requires Unicode word boundaries
+in version 2. Facts follow the receipt's deriver version. A stale head or
+failed CAS/derivation check stores no generation and changes no graph rows.
+For an existing deployment on a restored promotion, follow the
+[upgrade procedure](../operations/governance/deployment.md) before rebuilding.
+A new signed promotion is required to activate the upgrade.
 
 Building is inert. Inspect its projection and impact, complete the public
 template in [`fixtures/m26/`](../../fixtures/m26), and have an active
@@ -688,7 +696,9 @@ have `space_id` but no channel.
 
 For rollback, first complete the ordinary signed promotion rollback so the
 prior candidate is current, then sign a fresh M26 `rollback` statement naming
-the retained one-step-prior generation and current deployed decision. Both
+the last generation deployed under the preceding distinct promotion and the
+current deployed decision. A rebuild under the same promotion keeps that
+rollback target. Both
 nullable deployment fields must be present: use explicit JSON `null` where the
 M26 contract requires it; omission is invalid.
 

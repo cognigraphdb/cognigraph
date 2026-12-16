@@ -2,6 +2,10 @@ mod backend;
 mod batch;
 mod bulk;
 pub use bulk::BulkInsertRefusal;
+pub(crate) use indexes::{reads_marker, value_key};
+pub use stored_rows::UniqueConflict;
+#[cfg(test)]
+mod batch_merge_tests;
 #[cfg(test)]
 mod collection_tests;
 #[cfg(test)]
@@ -18,26 +22,42 @@ mod group_commit_tests;
 mod helpers;
 mod import;
 mod indexes;
+#[cfg(test)]
+mod key_portability_tests;
 mod lifecycle;
+#[cfg(test)]
+mod lookup_key_bound_tests;
+mod lookup_keys;
 #[cfg(test)]
 mod lookup_tests;
 mod paged;
 #[cfg(test)]
 mod paged_tests;
+mod paged_text;
+#[cfg(test)]
+mod paged_text_hydration_tests;
 #[cfg(test)]
 mod paged_text_revision_tests;
+#[cfg(test)]
+mod paged_traversal_move_tests;
 mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
 #[cfg(test)]
 mod shape_tests;
+mod shared_holders;
 #[cfg(test)]
 mod sidecar_validity_tests;
+#[cfg(test)]
+mod snapshot_container_tests;
+mod stored_rows;
 mod text_index_save;
 #[cfg(test)]
 mod text_index_save_tests;
 mod traversal;
 mod vector;
+#[cfg(test)]
+mod vector_marker_lookup_tests;
 mod vectors;
 
 use std::collections::{BTreeMap, HashMap};
@@ -143,10 +163,25 @@ type TripleIndex = HashMap<(String, String, String), String>;
 /// Vertex → edge-key lists for one edge collection; a generation-stamped
 /// rebuildable derivative like every other index. Traversals become
 /// O(degree) instead of O(E) per call.
+#[derive(Default)]
 struct AdjacencyIndex {
     version: u64,
-    from: HashMap<String, Vec<String>>,
-    to: HashMap<String, Vec<String>>,
+    ids: HashMap<std::sync::Arc<str>, usize>,
+    vertices: Vec<AdjacentVertex>,
+    edges: Vec<IndexedEdge>,
+}
+
+struct AdjacentVertex {
+    name: std::sync::Arc<str>,
+    outbound: Vec<usize>,
+    inbound: Vec<usize>,
+}
+
+struct IndexedEdge {
+    key: String,
+    from: Option<usize>,
+    to: Option<usize>,
+    confidence: f64,
 }
 
 /// Int8-quantized embeddings for one collection: a two-stage search scans
@@ -191,8 +226,15 @@ struct NativeState {
     indexes: crate::storage_indexes::IndexDefs,
     /// Unique index entries mirrored from redb: collection -> index -> value key -> doc key.
     unique: crate::storage_indexes::UniqueEntries,
+    /// Every holder of a value more than one stored row holds under a
+    /// unique index; see `shared_holders.rs`.
+    shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
+    /// Paged collections whose durable rows may be ahead of their stamps.
+    /// The sole writer sets this before unlocking for commit and clears it
+    /// under the publication lock on either success or failure.
+    committing: std::collections::HashSet<String>,
     /// The store identity of the last published commit. Readers compare
     /// derived structures against this, never against the store directly,
     /// because a commit becomes durable before its memory change is
@@ -351,7 +393,7 @@ impl NativeBackend {
         let (collections, vectors) = (resident.collections, resident.vectors);
         let published = Published::load(&store, collection_types.keys().cloned())?;
         lifecycle::sweep_derivatives(path.as_ref(), store.database_id(), collection_types.keys());
-        Ok(Self {
+        let backend = Self {
             writer: Default::default(),
             state: RwLock::new(NativeState {
                 collections,
@@ -360,7 +402,9 @@ impl NativeBackend {
                 collection_types,
                 indexes,
                 unique,
+                shared: Default::default(),
                 lookups: Default::default(),
+                committing: Default::default(),
                 published,
             }),
             storage_mode,
@@ -392,7 +436,9 @@ impl NativeBackend {
             quantized_builds: AtomicU64::new(0),
             adjacency_builds: AtomicU64::new(0),
             triples: RwLock::new(HashMap::new()),
-        })
+        };
+        backend.verify_vector_constraints()?;
+        Ok(backend)
     }
 
     /// Adjacency for an edge collection in EITHER storage mode.
@@ -601,9 +647,11 @@ impl NativeBackend {
     /// caller's memory change. A failed commit leaves all of them untouched.
     fn persist<'a>(&'a self, session: &mut StateWriter<'a>, ops: &[StoreOp<'_>]) -> Result<()> {
         // Every write path ends here, with or without a store behind it, so
-        // this is where a document that could not be read back, or a new
-        // collection no document id could address, is refused. Nothing has
-        // been committed or counted yet.
+        // this is where a document that could not be read back, a key a
+        // persistent store could not hold, or a new collection no document id
+        // or persistent store could address, is refused. A store held in
+        // memory applies the same rules, so whatever it exports another mode
+        // can import. Nothing has been committed or counted yet.
         for op in ops {
             match op {
                 StoreOp::PutDocument {
@@ -615,6 +663,7 @@ impl NativeBackend {
                         doc.get(vectors::MARKER).is_none(),
                         "the read-only vector marker reached storage: {collection}/{key}"
                     );
+                    crate::storage::check_name(key)?;
                     crate::storage::check_document_depth(collection, key, doc)?
                 }
                 StoreOp::PutCollection { name, .. }
@@ -632,12 +681,21 @@ impl NativeBackend {
             self.record_collection_writes(ops);
             return Ok(());
         };
+        if self.paged() {
+            for op in ops {
+                let name = op.collection();
+                if !session.committing.contains(name) {
+                    session.committing.insert(name.to_owned());
+                }
+            }
+        }
         session.state = None;
         let committed = self.commit(store, ops);
         session.state =
             Some(self.state.write().map_err(|_| {
                 CogniGraphError::BackendError("native backend lock poisoned".into())
             })?);
+        session.committing.clear();
         let committed = committed?;
         self.record_collection_writes(ops);
         session.published.record(ops, committed);

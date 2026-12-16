@@ -114,3 +114,14 @@ fn a_query_outside_the_range_is_a_validation_error() {
         other => panic!("expected a validation error, got {other:?}"),
     }
 }
+
+#[test]
+fn tiny_scale_explains_the_divisor() {
+    let value = 1e-37;
+    assert!((value as f32).is_normal());
+    let message = check_query_vector_range(&[value]).unwrap_err().to_string();
+    assert!(
+        message.contains("127") && message.contains("normal"),
+        "{message}"
+    );
+}

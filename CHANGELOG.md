@@ -3,6 +3,785 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.0 - 2026-12-16
+
+Enterprise and stored data:
+
+- Data integrity: a snapshot import compares each job with the stored record
+  and its separately stored input before it writes, and refuses with 409 what
+  would replace a job's history. Archiving, retrying or migrating a job keeps
+  its original input and execution fields.
+- Data integrity: a backup now repairs a job whose stored input is missing or
+  damaged, if the backup holds the input the job was submitted with. Such an
+  import used to be refused.
+- Data integrity: a delayed or repeated tenant deletion no longer removes a
+  tenant created since under the same name. It answers 409.
+- Data integrity: a promotion or rejection checks the jobs its evidence came
+  from before it is stored. Over a damaged job record it is refused and blocks
+  promotion writes until recovery. Such a promotion used to be accepted, and
+  the next decision was refused.
+- Fix: a job whose write the store refuses stays scheduled and is tried again.
+  A retry right after a cancellation runs, one unreadable record no longer
+  holds back the jobs recovered before it, and a panic while a failure is
+  recorded affects only that job. The counts of stranded and cancelled jobs
+  no longer stay too high.
+- Fix: a full tenant-store pool or an import that the store refuses no longer
+  blocks a healthy tenant's jobs and promotions. An import waits for running
+  work before it pauses the queue, and one that succeeds ends an earlier
+  failed recovery.
+- Change: while a server that has just started waits for a tenant's store, a
+  new or retried job can be answered with a temporary 429.
+- Change: recovery answers 503 and names the record when the stored input of a
+  job is missing or unreadable.
+- Change: both recovery routes answer 409 for stored promotion records that
+  contradict each other, and for a worker that is still busy. An import that
+  was stored and then refused by the governance checks always answers 409; it
+  could answer 400 or 403.
+- Change: new Semantic Repair generations count a name or alias as a mention
+  only at word boundaries, so "Art" no longer matches "heart". Stored
+  generations keep their version, digests and rollback. The deployment guide
+  has the upgrade, also for a candidate that was rolled back.
+- Fix: rebuilding under the same promotion keeps the previous promotion's
+  generation as the rollback target.
+
+Queries, search and storage:
+
+- Fix: a paged traversal that runs during a write no longer returns a path
+  whose edges do not connect.
+- Fix: `SUM` and `AVG` keep the remainder when large integers and doubles
+  cancel each other. `NOW` has one value per execution, a traversal names a
+  missing edge collection for every kind of start, and an update counts the
+  stored identity fields against its memory budget.
+- Fix: vector search applies its range check to cached answers and to rows
+  written during the search.
+- Performance: vector comparison, traversal and paged reads do less work per
+  row. Traversal reads an edge document only when it needs its evidence.
+- New: `update: true` on `POST /api/documents/embed` only updates stored
+  documents and answers 404 when one is missing. The Console uses it, so
+  embedding a document that was just deleted no longer stores it again.
+- New: `DELETE /api/collections/{name}/indexes?name=.` (or `..`) and
+  `cognigraph index drop` remove an index with one of these two names, which
+  earlier releases accepted. New indexes cannot use them; rename one in an
+  older snapshot before you import it.
+
+Command line:
+
+- Data integrity: export and import refuse a document key that occurs twice in
+  a collection and a document whose `_key` or `_id` contradicts its place,
+  before anything is published or sent. Import reads a private copy of its
+  input, so it needs temporary space; the recovery guide says how much.
+- Change: a failed import says whether the request was applied, as far as that
+  is known, and how many were acknowledged before it. It stops at a reply that
+  does not confirm the import.
+- Change: import no longer follows a redirect. Use the server's final address.
+- Change: a dump import refuses a collection type given as text and an empty or
+  blank field name in a unique index.
+- Change: exit status 7 means that a command completed but its result could
+  not be written, for example to a closed pipe (it used to panic with 101).
+  Exit status 6 means that a dump import or `store remove-row` published its
+  store but could not confirm that it is durable.
+- Change: an option in place of a required argument of `index` and
+  `promotion reconcile` is refused. `--` takes the next word literally, and
+  `--literal-args` enables the `--literal=WORD` form.
+- Fix: a failed `store export-row` leaves no partial file, and a dump import
+  refuses a dump that changes while it is read. `neuron pending --limit`
+  returns the oldest proposals.
+
+Console:
+
+- Fix: an open draft survives a refresh, a reconnect, a failed read, a filter
+  that no longer matches, and the creation or deletion of other documents.
+  The text is read-only while it is saved.
+- Fix: deleting a document asks with its collection and key, and closes the
+  question if the selection changes. After a deletion the page stays where the
+  reader is, and the keyboard focus goes to the table.
+
+Documentation:
+
+- The API description matches what the server accepts and sends, including
+  null values, conflict answers and neuron proposals. The guides for recovery,
+  jobs, deployment, search order and native storage are corrected.
+
+Maintenance:
+
+- Dependencies: current compatible releases of the Rust and Console
+  dependencies and of the Rust build image. No behaviour change intended.
+
+## v2.9.139 - 2026-12-15
+
+- Fix: an Enterprise snapshot import that is refused because a job, promotion,
+  governance or Semantic Repair document does not parse now answers 400 and
+  names the document by collection and key. It answered 500 without a name, or
+  409 for a job. A job body that does not parse is refused as well when it
+  arrives without its job record. A stored record that does not parse answers
+  503 here too.
+- Security: neither that answer nor the server log quotes the values of the
+  document any more.
+
+## v2.9.138 - 2026-12-15
+
+- Maintenance: a test of the CLI's request timeout no longer fails now and then
+  because another test's process kept its output or connection open. The CLI
+  itself is unchanged.
+
+## v2.9.137 - 2026-12-15
+
+- Maintenance: the Console's browser suite may take 600 seconds instead of
+  180. It had grown to 145 seconds on a development machine, so a slower one
+  could stop it before its last checks. The product is unchanged.
+
+## v2.9.136 - 2026-12-15
+
+- Fix: when a tenant's recovery fails on a stored job record that does not
+  parse, the server log and `pause_reason` name the record by collection and
+  key. When its jobs and its promotion records both fail, the log line has
+  both errors. Job routes answer 503 for such a record, as the promotion
+  routes do, instead of 500.
+- Security: the error about a stored job or promotion record that does not
+  parse no longer quotes the value found in the record, so record content
+  does not reach the server log.
+
+## v2.9.135 - 2026-12-15
+
+- Fix: a mutation whose `RETURN` uses `OLD` or `NEW` now counts those
+  documents against the memory budget before it writes the row. `UPDATE`,
+  `REPLACE` and `REMOVE` used to hold a document larger than the budget and
+  commit. With the default budget of 1 GiB nothing changes for ordinary
+  documents.
+
+## v2.9.134 - 2026-12-15
+
+- Documentation: the jobs guide said that the public health routes name a
+  tenant whose recovery failed. They name no tenant and give no cause, by
+  design. The guide now shows where the tenant and the error are (the server
+  log and the tenant's Admin status routes) and which requests stop when job
+  or promotion records fail.
+
+## v2.9.133 - 2026-12-15
+
+- Maintenance: the TypeScript client's launcher tests no longer fail on a
+  machine too busy to start the stand-in server before the timeout. The client
+  itself is unchanged.
+
+## v2.9.132 - 2026-12-15
+
+- Maintenance: the TypeScript client's live-test launcher keeps to its ready
+  timeout when a health request hangs or succeeds late, and removes the server
+  and its store as after any other failed start. The client itself is
+  unchanged.
+
+## v2.9.131 - 2026-12-15
+
+- TypeScript client fix: the `ProtocolError` for a successful reply without a
+  `results` array or with an invalid `next_offset` reports the HTTP status
+  that was received. `query`, `mutate`, `batch`, `documents.list` and
+  `documents.iterate` always reported 200.
+
+## v2.9.130 - 2026-12-15
+
+- TypeScript client fix: `documents.list` and `documents.iterate` check that
+  every row of a page is a document with a string `_id` and `_key`. A page
+  with a null or incomplete row is refused whole with a `ProtocolError`
+  instead of being returned or partly yielded.
+
+## v2.9.129 - 2026-12-15
+
+- Documentation: the CGQL reference no longer lists mutations among what the
+  in-memory test executor runs. It refuses them; only a backend in
+  `ReadWrite` mode writes. A table shows what each entry point does with a
+  read, a write and an `EXPLAIN` of a write.
+
+## v2.9.128 - 2026-12-15
+
+- Console fix: typing `EXPLAIN ANALYZE ANALYZE …`, also with comments, line
+  breaks or mixed case between the words, no longer makes the editor's
+  automatic check run the query. The repeated word is marked in the editor
+  and nothing is sent. Run still executes a valid `EXPLAIN ANALYZE`.
+
+## v2.9.127 - 2026-12-15
+
+- Console fix: when you leave a collection and come back while a create,
+  save, embedding or delete is still unanswered, the late answer no longer
+  counts a new document twice or puts an older version back over a newer
+  save. The collection reads its rows and count again instead, and a draft
+  open in the inspector stays open.
+
+## v2.9.126 - 2026-12-15
+
+- Console fix: a search started while a save or an embedding is under way now
+  shows the stored document once the server acknowledges the write; it kept
+  the version read before it. When two writes of one document are
+  acknowledged out of order, the console reads the document back instead of
+  showing the older answer.
+
+## v2.9.125 - 2026-12-15
+
+- Console fix: the collection screen no longer keeps every version of a
+  document you save, embed or delete while the search text stays the same.
+  A long editing session held a full copy per save; now only what a search
+  still in progress needs is kept, and only its newest version.
+
+## v2.9.124 - 2026-12-15
+
+- Documentation (Enterprise, multi-tenant): the jobs guide explains the first
+  request to a tenant after a start. It runs the recovery that startup
+  deferred, which can repair the job catalog and promotion heads, also when
+  the request is a read or a recovery preview. The preview itself writes no
+  record.
+
+## v2.9.123 - 2026-12-15
+
+- Documentation: the jobs guide, the promotion guide and the API reference now
+  say which recovery request has a preview. Only `POST /api/admin/jobs/recover`
+  takes `dry_run`; `POST /api/admin/promotions/recover` always applies and
+  ignores a request body. The OpenAPI document lists the 409 of a refused
+  preview and marks the jobs route's body as required.
+
+## v2.9.122 - 2026-12-15
+
+- CLI fix: an option whose value is missing no longer takes the next option as
+  its value. `cognigraph job archive --reason --dry-run`, which a shell makes
+  of an empty unquoted variable, archived jobs instead of previewing; it is
+  now a usage error (exit 2) and sends nothing. The same holds for every
+  option of every command. Any other text is still a value, also one that
+  starts with dashes.
+
+## v2.9.121 - 2026-12-15
+
+- Enterprise: a tenant created again under the name of a deleted one no
+  longer inherits its recovery failure, which made
+  `POST /api/admin/jobs/recover` with `dry_run` answer 409. Activating a
+  suspended tenant, which recovers it, now ends that failure too.
+
+## v2.9.120 - 2026-12-15
+
+- Data-integrity fix (Enterprise, multi-tenant): a job submitted or retried
+  while an Admin's recovery of a fenced tenant was finishing could be left out
+  of the next startup's recovery and wait, queued, for the tenant's next
+  request. Recovery now settles which tenants hold unfinished work under the
+  same lock as job admission.
+
+## v2.9.119 - 2026-12-15
+
+- Changed results: `ABS`, `FLOOR`, `CEIL` and `ROUND` of an integer, and
+  `TO_NUMBER` of a string of digits, now give an integer, exact over the
+  whole 64-bit range. `ABS(-5)` is `5`, not `5.0`, and
+  `TO_NUMBER("9007199254740993")` is that number, not `9007199254740992.0`.
+  Doubles still give doubles.
+
+## v2.9.118 - 2026-12-15
+
+- Changed results: `SUM` and `AVG`, as functions and in `COLLECT … AGGREGATE`,
+  add integers exactly and round the total once. Integers above 2^53 that
+  cancel now leave the right rest: `SUM([9007199254740993,
+  -9007199254740992])` is 1, not 0. A sum that passes 2^53 on the way, or that
+  mixes integers and doubles, can differ in its last digits from before. The
+  result is still a double, and sums of doubles alone are unchanged.
+
+## v2.9.117 - 2026-12-15
+
+- Documentation: the CGQL reference now says that an `UPSERT` search over the
+  source-row cap or the memory budget is refused before its own row is
+  written, and that rows the statement wrote before it stay written.
+
+## v2.9.116 - 2026-12-15
+
+- Fix: the paths a traversal fetches for each outer row
+  (`FOR s IN … LET t = (FOR v, e IN 1..1 OUTBOUND s links …)`) now count
+  against the query's memory budget for as long as they are kept, once per
+  distinct start. An edge the query does not name is no longer kept, and rows
+  share the vertices and edges instead of copying them.
+
+## v2.9.115 - 2026-12-15
+
+- Fix: an `UPSERT` that finds its document by `_key` now counts that document
+  against the query's memory budget, as one found by a scan already did. Over
+  the budget, the row is refused before it is written.
+
+## v2.9.114 - 2026-12-14
+
+- Fix: `SLICE` truncates a negative fractional start or length toward zero
+  before counting from the end, as documented: `SLICE([1,2,3], -1.5)` is
+  `[3]`, not `[2,3]`.
+
+## v2.9.113 - 2026-12-14
+
+- Fix: when the first `DOCUMENT()` lookup or correlated traversal of a batch
+  uses up the query's time budget or the query is cancelled, the other reads
+  of that batch are no longer sent.
+
+## v2.9.112 - 2026-12-14
+
+- Fix: on paged storage a traversal in any direction no longer returns one
+  path twice when a self-loop is moved to another vertex while it runs.
+
+## v2.9.111 - 2026-12-14
+
+- Fix: a `VECTOR_SEARCH` query whose time budget is already spent when the
+  search would start, or that has been cancelled, now stops without starting
+  the search.
+
+## v2.9.110 - 2026-12-14
+
+- Fix: a `FOR` loop whose source is chosen by a field that `DOCUMENT()` reads
+  (`FOR y IN (DOCUMENT(id).n == 7 ? [1] : 42)`) no longer fails as if the
+  scalar branch had been taken before the document was fetched.
+
+## v2.9.109 - 2026-12-14
+
+- Documentation: the retrieval guide now says that a cache-assisted
+  graph-augmented answer is sorted by `fused_score`, so a row with a lower
+  `score` can come first, and that `score` keeps its fresh value.
+
+## v2.9.108 - 2026-12-14
+
+- Fix: a hybrid search whose weights make a fused score overflow is now refused
+  with 400 instead of answering, and caching, a `null` score.
+
+## v2.9.107 - 2026-12-14
+
+- Fix: accepted rank hints no longer reorder graph facts traced over
+  application edges, where the response already reports them as inert; they
+  reweight only facts in the `facts` collection.
+
+## v2.9.106 - 2026-12-14
+
+- Fix: a vector search on resident storage with sidecar vectors no longer
+  returns a document whose model or content belongs to one revision with the
+  score of another revision's vector while a write to it is being applied.
+
+## v2.9.105 - 2026-12-14
+
+- Fix: a semantic or hybrid search no longer receives another query's cached
+  answer as a perfect match when that cache entry is replaced while the
+  search is looking it up.
+
+## v2.9.104 - 2026-12-14
+
+- Documentation: the HTTP reference now separates whether an index can
+  answer equality filters (`used_for_reads`) from whether a given filter
+  uses it, and names the cases that scan: a legacy index over `_vector`,
+  `null`, arrays and objects, and lookups over 256 value combinations.
+
+## v2.9.103 - 2026-12-14
+
+- Documentation: the CLI and recovery guides now give the same three
+  `store check` outcomes in the same order: 3 when any row cannot be read,
+  4 when every row can be read but some share a unique value, 0 otherwise.
+
+## v2.9.102 - 2026-12-14
+
+- Fix: `import --from-arangodump` accepts a long `--report` name beside the
+  store, up to the longest name the directory allows, where it refused one
+  over about 195 bytes; a name that only differs from the store's by case or
+  Unicode form is still refused where the filesystem folds names.
+
+## v2.9.101 - 2026-12-14
+
+- `cognigraph export` now checks collection types and the shape of the
+  `indexes` array before publishing a backup. Import still validates each
+  index definition. See v2.9.97 for recovery of legacy index names.
+
+## v2.9.100 - 2026-12-14
+
+- Fix: `store check` escapes the names it prints, so a collection, index or
+  key that holds a tab, a line break or a backslash keeps its record on one
+  line and can be read back exactly. Ordinary names print as before.
+
+## v2.9.99 - 2026-12-14
+
+- Documentation: the storage guide now says that each unique index over
+  `embedding` costs one pass over its collection's rows every time a store
+  opens. Other unique indexes still open from their stored entries.
+
+## v2.9.98 - 2026-12-14
+
+- Fix: declaring an index again on a collection that a store written before
+  v2.9.82 lists only through that declaration now creates the collection, as
+  a first declaration does. Until then the index listing reports that the
+  declaration serves no reads.
+
+## v2.9.97 - 2026-12-14
+
+- Fix: an index declared without a name on a field containing `/` or NUL is
+  refused (400, asking for a name) instead of being stored under a generated
+  name that made its collection's export fail to import. A store that already
+  has such an index logs a warning when it opens, and an import of its export
+  names the index to rename.
+
+## v2.9.96 - 2026-12-14
+
+- Fix: a backup of a store written before v2.9.45 that still holds an index
+  over the `_vector` read marker restores again. Exports leave that index
+  out, and imports skip it with a warning, including exports taken by
+  earlier releases.
+
+## v2.9.95 - 2026-12-14
+
+- Data-integrity fix: in a store whose rows already shared a value under a
+  unique index over `embedding` (possible in resident stores written before
+  v2.9.45), changing or removing one of those rows, directly or in a batch,
+  no longer lets a new row take the value while another still holds it.
+
+## v2.9.94 - 2026-12-13
+
+- Maintenance: removed an empty editor leftover from the cache crate, and
+  the public distribution check now refuses editor, patch and macOS
+  leftover files (such as `.new`, `.orig`, `.rej`, `.bak`, swap files and
+  `.DS_Store`). No change to the server, console or client.
+
+## v2.9.93 - 2026-12-13
+
+- Maintenance: the Enterprise tenant lifecycle tests close their stores
+  before removing their temporary directory, so a store finishing its
+  index save no longer leaves the directory behind. No change to the
+  server, console or client.
+
+## v2.9.92 - 2026-12-13
+
+- Maintenance: the repository's changelog tooling tests remove every
+  temporary checkout they create; before, a test that built two left one
+  behind on each run. No change to the server, console or client.
+
+## v2.9.91 - 2026-12-13
+
+- Maintenance: the TypeScript client's live-test launcher stops the server
+  and removes its temporary store when a start fails (a binary that cannot
+  run, a server that exits, or one that never becomes ready). No change to
+  the server or the client package.
+
+## v2.9.90 - 2026-12-13
+
+- Accessibility: the query console's bind variables field is named by its
+  visible label, so screen readers announce it as "Bind variables" and a
+  click on the label puts the cursor in it.
+
+## v2.9.89 - 2026-12-13
+
+- Performance: a graph traversal whose start is fixed no longer builds and
+  keeps the path, or the edge, when the query does not name it, as a
+  traversal that starts from each row already did; such queries run faster
+  and use less of the query memory budget. Results are unchanged.
+
+## v2.9.88 - 2026-12-13
+
+- Fixes: `cognigraph store check` also lists rows that share a value under a
+  unique index, which an earlier version could write under a unique index
+  over `embedding`, with their collection, index and keys, and exits 4 when
+  every row can be read; the recovery guide says how to resolve them.
+
+## v2.9.87 - 2026-12-13
+
+- Maintenance: each Enterprise materialized-repair test gets a temporary
+  directory of its own, so tests that start in the same millisecond no longer
+  share one and fail at random. No change to the server.
+
+## v2.9.86 - 2026-12-13
+
+- Fixes: the in-memory reference engine of the query crate refuses an empty
+  `VECTOR_SEARCH` query vector, or one whose length no stored vector has,
+  with Native's validation error; it used to return no rows.
+
+## v2.9.85 - 2026-12-13
+
+- Fixes: the in-memory reference engine of the query crate gives a
+  traversal's path the same `score` as Native (edge confidences times 0.8
+  per edge, 1.0 at depth zero); it used to leave it out. The CGQL reference
+  now describes the path's fields.
+
+## v2.9.84 - 2026-12-13
+
+- Fixes: `IS_SAME_COLLECTION` returns null for an id with an empty
+  collection or key (`c/`, `/a`), as `PARSE_IDENTIFIER` does; it used to
+  answer true or false for them.
+
+## v2.9.83 - 2026-12-13
+
+- Fixes: in the in-memory reference engine of the query crate, `DOCUMENT()`
+  now sees a collection that was replaced or added after an earlier lookup;
+  it used to keep answering from the rows it first read.
+
+## v2.9.82 - 2026-12-13
+
+- Fixes: declaring a non-unique index on a collection that does not exist
+  now creates it as an empty document collection, as a unique constraint
+  does, so the catalog, reads and exports agree; such a declaration used to
+  answer indexed reads for a collection nothing else could see.
+
+## v2.9.81 - 2026-12-13
+
+- Fixes: a Native filtered read with a limit of zero returns no rows on
+  every lookup path; one answered from the primary key or an index returned
+  one row. Queries and the HTTP API never ask for a zero limit.
+
+## v2.9.80 - 2026-12-13
+
+- TypeScript client: `login` is never retried, even when its options carry
+  `idempotent: true`, so a shared options object cannot repeat a sign-in.
+
+## v2.9.79 - 2026-12-13
+
+- TypeScript client: `login`, the document and index helpers and `health`
+  raise a `ProtocolError` for a success reply that is empty or lacks the
+  fields they return, instead of returning `undefined` values; a document's
+  own fields are passed through unchecked.
+
+## v2.9.78 - 2026-12-13
+
+- TypeScript client: `documents.iterate` and `documents.list` refuse a
+  page whose next offset does not follow it with a `ProtocolError`, so a
+  stale or malformed reply can no longer repeat a page or loop without end.
+
+## v2.9.77 - 2026-12-13
+
+- Query console: automatic validation never runs a query, even with a
+  comment between EXPLAIN and ANALYZE or a query that starts with ANALYZE,
+  which is now marked in the editor.
+
+## v2.9.76 - 2026-12-13
+
+- Bind variables in the query console keep the numbers as typed: an integer
+  beyond 2^53 or at the 64-bit limits, or a float such as 1.0, is sent
+  exactly instead of being rounded; a browser that cannot keep a number
+  exactly now refuses it with a message.
+
+## v2.9.75 - 2026-12-13
+
+- A collection search in the console no longer undoes a save, embedding or
+  deletion made while its text search was still running: the late text
+  result is shown with those writes applied.
+
+## v2.9.74 - 2026-12-13
+
+- After a document is deleted in the console the collection page and count
+  are read again from the server, so the row that moves up from the next
+  page is shown, an emptied last page steps back, and the count stays right
+  when the document was already gone.
+
+## v2.9.73 - 2026-12-13
+
+- The console no longer applies a document save, creation, embedding or
+  deletion to another collection when its response arrives after you have
+  moved to that collection; the write still completes in the collection it
+  was made in, and its notice names that collection.
+
+## v2.9.72 - 2026-12-12
+
+- A persistent query cache opened with a lower
+  `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` than it was written with drops its
+  oldest query vectors on open, instead of keeping every row until the next
+  write.
+
+## v2.9.71 - 2026-12-12
+
+- In hybrid search a leg weighted 0 (`vector_weight` or `side_view_weight`,
+  as `bm25_weight` already did) adds no rows: a document only that leg found
+  is no longer returned at score 0, and when every leg weighs 0 the answer
+  is empty.
+
+## v2.9.70 - 2026-12-12
+
+- A hybrid search answer whose side-view leg was skipped is no longer
+  stored in the query cache, so a repeat runs the side-view leg again and
+  still reports `side_views: "skipped: …"`, and an outage that has cleared
+  is not replayed.
+
+## v2.9.69 - 2026-12-12
+
+- Cached query vectors are keyed on the model and on how input hints mark a
+  query, so turning `COGNIGRAPH_EMBEDDING_INPUT_HINTS` on or off embeds each
+  query again instead of replaying a vector made the other way. A persistent
+  query-cache file written by an earlier release is emptied once when it is
+  opened.
+
+## v2.9.68 - 2026-12-12
+
+- A cached search answer is reused for its own query text only when the new
+  query vector is as similar to the cached one as the cache thresholds
+  require: two queries that normalize alike but embed differently (such as
+  "IT" and "it") each get the answer their own vector finds.
+
+## v2.9.67 - 2026-12-12
+
+- `MIN` and `MAX`, as functions and as `COLLECT` aggregates, return one of
+  their input numbers as given, compared by exact value: an integer above
+  2^53 is no longer rounded, and an integer result stays an integer.
+
+## v2.9.66 - 2026-12-12
+
+- The documents `DOCUMENT()` fetches count against the query memory budget
+  for as long as the query keeps them, each distinct document once.
+
+## v2.9.65 - 2026-12-12
+
+- A mutation's `RETURN` values count against the query memory budget like a
+  read's results. Rows written before the budget is exceeded stay written.
+
+## v2.9.64 - 2026-12-12
+
+- An `UPSERT` whose search has a `null` field reads no more candidates than
+  the source-row budget allows and counts them against the memory budget;
+  over either budget it fails before its row is written.
+
+## v2.9.63 - 2026-12-12
+
+- A query whose time budget runs out, or that is cancelled, while one source
+  is being read no longer starts the next scan or traversal before it stops.
+
+## v2.9.62 - 2026-12-12
+
+- A subquery with a bare `COLLECT … INTO` captures the enclosing variables
+  of each row whether or not it also names one of them, so adding a filter
+  that reads an outer variable no longer changes the captured rows.
+
+## v2.9.61 - 2026-12-12
+
+- A bare `COLLECT … INTO` no longer captures names the query never wrote:
+  the result of an inline subquery and the edge and path of a traversal
+  that did not name them are left out of each captured row.
+
+## v2.9.60 - 2026-12-12
+
+- `RETURN DISTINCT` after an INSERT, UPDATE, REPLACE, UPSERT or REMOVE
+  returns each distinct value once, as it does for a read; every row is
+  still written.
+
+## v2.9.59 - 2026-12-12
+
+- Arithmetic and other typed expressions on a `DOCUMENT()` field no longer
+  fail with "expected numeric value" before the document is fetched:
+  `RETURN DOCUMENT("c/a").n + 1` answers from the stored value, in queries
+  and under `EXPLAIN ANALYZE`.
+
+## v2.9.58 - 2026-12-12
+
+- CGQL integer arithmetic stays exact across the whole signed and unsigned
+  64-bit range: `9223372036854775809 - 9223372036854775808` is `1`, and a
+  result up to 2^64 - 1 stays an integer instead of becoming a double.
+
+## v2.9.57 - 2026-12-12
+
+- Declaring an index over HTTP reports the definition the request stored,
+  under its own name, even when another index covers the same fields.
+  Dropping an index by the reported name no longer removes an earlier one.
+
+## v2.9.56 - 2026-12-12
+
+- An equality filter on many numeric fields no longer lists every
+  combination of equal number spellings before choosing an index. An index
+  whose lookup would read more than 256 value keys is skipped for a
+  narrower one or a scan, with the same rows, so such a filter stays fast
+  and small in memory.
+
+## v2.9.55 - 2026-12-12
+
+- Data-integrity fix: a full-text search of a paged store reads the
+  documents of its hits from the same store revision its index was built
+  for, so a hit never carries text written after it was scored. This also
+  applies to the text side of hybrid search.
+
+## v2.9.54 - 2026-12-12
+
+- Data-integrity fix: a traversal of a paged store that runs while an edge
+  is moved to other vertices no longer returns a step over that edge from a
+  vertex it no longer touches. Every returned step's edge connects its two
+  vertices in the requested direction.
+
+## v2.9.53 - 2026-12-12
+
+- Data-integrity fix: an index over the read-only `_vector` field, which a
+  store could record before v2.9.45, no longer hides documents from equality
+  filters on that field. It answers no lookup and enforces nothing, the
+  filter reads the rows themselves, and opening the store logs a warning
+  naming the index so it can be dropped.
+
+## v2.9.52 - 2026-12-12
+
+- Maintenance: the Enterprise promotion tests read the executable they pin
+  once per test process, so a build that relinks the test binary while they
+  run no longer makes them fail. No change to the server.
+
+## v2.9.51 - 2026-12-12
+
+- Data-integrity fix: a server that keeps its data in memory now refuses a
+  document key or collection name containing the NUL character, as the
+  persistent storage modes always have, so its export imports into a
+  persistent store.
+
+## v2.9.50 - 2026-12-12
+
+- Data-integrity fix: a snapshot import refuses, with nothing written, a
+  collection entry that is not an object or that gives `type` other than
+  "document" or "edge", `indexes` that is not an array or `documents` that is
+  not a key-to-document map; such an entry used to import as an empty
+  collection. `cognigraph import` checks this before it sends the first part.
+
+## v2.9.49 - 2026-12-12
+
+- Data-integrity fix: an atomic batch (`POST /api/batch`, Lua and every
+  other batch caller) whose `update` merges anything but a JSON object is
+  refused with 400 and writes nothing; the update used to be ignored while
+  the rest of the batch committed.
+
+## v2.9.48 - 2026-12-12
+
+- Fix: a retried job in a multi-tenant server is recovered at the next start
+  even when its tenant sends no request; a retry now records the tenant as
+  holding work before queuing the job, and is refused, changing nothing, when
+  that record cannot be written.
+
+## v2.9.47 - 2026-12-12
+
+- Data-integrity fix: a job-recovery dry run (`POST /api/admin/jobs/recover`
+  with `dry_run`) of a tenant fenced by a failed recovery is refused with 409
+  and changes nothing; it used to retry the recovery, which could lift the
+  fence and run queued work. Only the apply call retries it.
+
+## v2.9.46 - 2026-12-12
+
+- Data-integrity fix: an integer beyond the exact range of a double that a
+  Lua script assigns to a field which held a whole-valued float is written,
+  returned and bound as the same integer; it used to be rounded to a float.
+
+## v2.9.45 - 2026-12-12
+
+- Data-integrity fix: a unique constraint declared over the `embedding`
+  field of existing documents now holds in every storage mode; in-memory and
+  resident stores used to build it without those vectors and admit a
+  duplicate. Opening a store rebuilds such a constraint from the stored rows
+  and logs any rows that already share a value. An index over the read-only
+  `_vector` field is refused.
+
+## v2.9.44 - 2026-12-12
+
+- Data-integrity fix: `cognigraph import --from-arangodump` refuses a
+  `--report` or `--output` inside the dump directory, and a `--report` that
+  names the store under another spelling (a symlink, or another case on a
+  filesystem that folds case), before anything is read or written. A dry run
+  or an import can no longer replace a dump file or the new store with its
+  report.
+
+## v2.9.43 - 2026-12-12
+
+- Data-integrity fix (Enterprise): a space type's `id` must equal its key.
+  Draft acceptance refuses an edited draft that names another space, and
+  ingestion, durable jobs and the other space-loading paths refuse a stored
+  space type or a queued job whose space differs from the one requested, so
+  ingestion can no longer replace another space's chunks or remove its facts.
+
+## v2.9.42 - 2026-12-12
+
+- Tooling: two generic agent skills, `fresh-code-review` (a full review of
+  the repository by a reviewer that has not seen it) and `changes-review` (a
+  review of what changed since the last recorded review or a named commit).
+  Both record verified findings as issues and work for any language.
+- Documentation: the agent instructions describe release-tag pushes, the
+  registry of configuration names and Docker Hub as the only distribution
+  channel.
+- Dependencies: `tokio` 1.54.2, `aws-lc-rs` 1.20.0 (`aws-lc-sys` 0.48.0),
+  `indexmap` 2.15.0 and `socket2` 0.6.7; the image builder moves to the
+  current `rust:1-alpine` digest.
+
 ## v2.9.41 - 2026-12-11
 
 - Dependencies: `rustls` 0.23.49.

@@ -20,6 +20,11 @@ use serde_json::Value;
 
 use crate::storage::StoreOp;
 
+use super::shared_holders::{holders, is_shared, release};
+
+use super::lookup_keys::{
+    MAX_LOOKUP_KEYS, covered_value_keys, equal_value_keys, lookup_key_count, names_field,
+};
 use super::{NativeBackend, NativeState};
 
 /// One `(index, value key)` pair a document contributes.
@@ -40,11 +45,7 @@ pub(super) type Lookups = HashMap<String, HashMap<String, HashMap<String, BTreeS
 pub(super) static NONE: Entries = Vec::new();
 
 pub(super) fn index_name(def: &IndexDef) -> String {
-    match &def.name {
-        Some(name) => name.clone(),
-        None if def.unique => format!("{}_unique", def.fields.join("_")),
-        None => format!("{}_idx", def.fields.join("_")),
-    }
+    def.resolved_name()
 }
 
 /// Resolve a dotted path; `None` when any segment is absent or crosses a
@@ -58,7 +59,7 @@ fn field_value<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
 /// index exempts it (any field absent or null). Non-sparse indexes store
 /// absent fields as null. JSON objects serialize with sorted keys, so the
 /// encoding is canonical; numbers keep their integer/float identity.
-pub(super) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
+pub(crate) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
     let mut values = Vec::with_capacity(def.fields.len());
     for field in &def.fields {
         let value = field_value(doc, field).cloned().unwrap_or(Value::Null);
@@ -73,84 +74,46 @@ pub(super) fn value_key(def: &IndexDef, doc: &Value) -> Option<String> {
 /// The name `equality_index` reports for a `_key` lookup.
 pub(super) const PRIMARY: &str = "primary";
 
-/// Every value key a single-field index can store for a value CGQL
-/// equality calls equal to `value`, or `None` when they cannot be listed:
-/// null (absent fields read null) and arrays and objects (compared element
-/// by element). A number lists each spelling of its exact value: `7` and
-/// `7.0`, and only the integer itself above 2^53.
-fn equal_value_keys(value: &Value) -> Option<Vec<String>> {
-    equal_values(value)?
-        .into_iter()
-        .map(|v| serde_json::to_string(&[v]).ok())
-        .collect()
-}
-
-/// The stored values CGQL equality calls equal to `value`, under the same
-/// rule as [`equal_value_keys`].
-fn equal_values(value: &Value) -> Option<Vec<Value>> {
-    match value {
-        Value::String(_) | Value::Bool(_) => Some(vec![value.clone()]),
-        Value::Number(number) => Some(
-            cognigraph_core::equal_numbers(number)
-                .into_iter()
-                .map(Value::Number)
-                .collect(),
-        ),
-        _ => None,
-    }
-}
-
-/// Whether a predicate path names an index field. A path segment
-/// containing `.` names a literal key, which an index field cannot.
-fn names_field(path: &[String], field: &str) -> bool {
-    !path.is_empty() && !path.iter().any(|segment| segment.contains('.')) && path.join(".") == field
-}
-
-/// Every value key of `def` a document matching `predicates` can store, or
-/// `None` when some field of `def` has no `==` predicate whose equal values
-/// can be listed.
-fn covered_value_keys(def: &IndexDef, predicates: &[FieldPredicate]) -> Option<Vec<String>> {
-    let mut combinations: Vec<Vec<Value>> = vec![Vec::new()];
-    for field in &def.fields {
-        let values = predicates
-            .iter()
-            .filter(|p| p.op == PredicateOp::Eq && names_field(&p.path, field))
-            .find_map(|p| equal_values(&p.value))?;
-        combinations = combinations
-            .into_iter()
-            .flat_map(|prefix| {
-                values.iter().map(move |value| {
-                    let mut combination = prefix.clone();
-                    combination.push(value.clone());
-                    combination
-                })
-            })
-            .collect();
-    }
-    combinations
-        .iter()
-        .map(|values| serde_json::to_string(values).ok())
-        .collect()
-}
-
-/// The non-unique indexes of `collection` that can answer `predicates`,
-/// most fields first (the narrowest candidate set).
+/// The non-unique indexes of `collection` that can answer `predicates` in at
+/// most [`MAX_LOOKUP_KEYS`] keys, most fields first (the narrowest candidate
+/// set).
 pub(super) fn covering_secondary<'a>(
     state: &'a NativeState,
     collection: &str,
     predicates: &[FieldPredicate],
 ) -> Vec<&'a IndexDef> {
+    // A declaration answers reads only for a collection that exists: one
+    // left without it (stores written before a declaration created its
+    // collection) must not turn a missing collection into an empty answer.
+    if !state.collection_types.contains_key(collection) {
+        return Vec::new();
+    }
     let mut defs: Vec<&IndexDef> = state
         .indexes
         .get(collection)
         .map(|defs| {
             defs.iter()
-                .filter(|def| !def.unique && covered_value_keys(def, predicates).is_some())
+                .filter(|def| {
+                    !def.unique
+                        && !reads_marker(def)
+                        && lookup_key_count(def, predicates)
+                            .is_some_and(|count| count <= MAX_LOOKUP_KEYS)
+                })
                 .collect()
         })
         .unwrap_or_default();
     defs.sort_by_key(|def| std::cmp::Reverse(def.fields.len()));
     defs
+}
+
+/// Whether `def` reads the read marker, which an earlier version let a
+/// definition name. The marker is derived on every read and never stored,
+/// so no write or build holds an entry for it: such a definition answers no
+/// lookup and holds no constraint, and a filter on the marker scans.
+pub(crate) fn reads_marker(def: &IndexDef) -> bool {
+    def.fields
+        .iter()
+        .any(|field| field.split('.').next() == Some(super::vectors::MARKER))
 }
 
 fn lookup_built(state: &NativeState, collection: &str, name: &str) -> bool {
@@ -168,7 +131,9 @@ fn single_field_index_on<'a>(
     path: &[String],
 ) -> Option<&'a IndexDef> {
     let defs = state.indexes.get(collection)?;
-    let on_path = |def: &&IndexDef| def.fields.len() == 1 && names_field(path, &def.fields[0]);
+    let on_path = |def: &&IndexDef| {
+        def.fields.len() == 1 && names_field(path, &def.fields[0]) && !reads_marker(def)
+    };
     defs.iter()
         .filter(on_path)
         .find(|def| def.unique)
@@ -198,11 +163,19 @@ pub(super) fn equality_index(
 }
 
 /// Whether the named index of `collection` answers equality filters: a
-/// single-field unique constraint and every non-unique index do.
+/// single-field unique constraint and every non-unique index do, except one
+/// over the read marker.
 pub(super) fn answers_equality(state: &NativeState, collection: &str, name: &str) -> bool {
+    // A declaration whose collection does not exist answers no read.
+    if !state.collection_types.contains_key(collection) {
+        return false;
+    }
     state.indexes.get(collection).is_some_and(|defs| {
-        defs.iter()
-            .any(|def| def.name.as_deref() == Some(name) && (!def.unique || def.fields.len() == 1))
+        defs.iter().any(|def| {
+            def.name.as_deref() == Some(name)
+                && !reads_marker(def)
+                && (!def.unique || def.fields.len() == 1)
+        })
     })
 }
 
@@ -301,14 +274,39 @@ pub(super) fn validate_definition(def: &IndexDef) -> Result<()> {
             "an index needs at least one non-empty field".into(),
         ));
     }
-    if let Some(name) = &def.name
-        && (name.is_empty() || name.contains('\u{0}') || name.contains('/'))
-    {
+    // The read marker is derived on every read and never stored, so no
+    // write can hold an entry for it: an index over it cannot be enforced.
+    if reads_marker(def) {
+        return Err(CogniGraphError::ValidationError(format!(
+            "`{}` is derived on reads and never stored; it cannot be indexed",
+            super::vectors::MARKER
+        )));
+    }
+    // The name the definition is stored under, generated from its fields
+    // when none is given, is checked as a given one is: an import, a drop
+    // over HTTP and the store's keys need it.
+    let name = index_name(def);
+    if matches!(name.as_str(), "." | "..") {
         return Err(CogniGraphError::ValidationError(
-            "index names must be non-empty and must not contain `/` or NUL".into(),
+            "index names cannot be `.` or `..`".into(),
         ));
     }
+    if !portable_name(&name) {
+        return Err(CogniGraphError::ValidationError(match def.name {
+            Some(_) => "index names must be non-empty and must not contain `/` or NUL".into(),
+            None => format!(
+                "the generated index name `{}` contains `/` or NUL; give the index a name",
+                name.escape_debug()
+            ),
+        }));
+    }
     Ok(())
+}
+
+/// The on-disk naming rules also accept legacy dot names. Loading those
+/// definitions must still allow an operator to list and drop them.
+pub(super) fn portable_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('\u{0}') && !name.contains('/')
 }
 
 fn violation(collection: &str, index: &str, existing: &str) -> CogniGraphError {
@@ -320,12 +318,14 @@ fn violation(collection: &str, index: &str, existing: &str) -> CogniGraphError {
 }
 
 /// Entries a document contributes to every unique index of `collection`
-/// and to every non-unique one whose entries are built.
+/// and to every non-unique one whose entries are built; none to one over
+/// the read marker.
 pub(super) fn entries_of(state: &NativeState, collection: &str, doc: &Value) -> Entries {
     let Some(defs) = state.indexes.get(collection) else {
         return Vec::new();
     };
     defs.iter()
+        .filter(|def| !reads_marker(def))
         .filter_map(|def| {
             let index = index_name(def);
             if !def.unique && !lookup_built(state, collection, &index) {
@@ -340,9 +340,10 @@ pub(super) fn entries_of(state: &NativeState, collection: &str, doc: &Value) -> 
         .collect()
 }
 
-/// In-flight overrides for one batch: `Some(key)` = pending holder,
-/// `None` = freed within the batch.
-pub(super) type Shadow = HashMap<(String, String, String), Option<String>>;
+/// In-flight holders for one batch: every row that holds a value after the
+/// batch's earlier operations, for each value they touched. An empty set is
+/// a value freed within the batch.
+pub(super) type Shadow = HashMap<(String, String, String), BTreeSet<String>>;
 
 /// Check `doc` (to be stored as `key`) against the stored entries plus the
 /// batch shadow; returns the entries it will contribute.
@@ -360,53 +361,55 @@ pub(super) fn check(
         ..
     } in entries.iter().filter(|entry| entry.unique)
     {
-        let shadowed = shadow.get(&(collection.to_string(), index.clone(), vk.clone()));
-        let holder = match shadowed {
+        // A row that already holds the value may keep it, beside any other
+        // holder of a value shared before the constraint covered it; any
+        // other row holding it refuses the write.
+        let current = match shadow.get(&(collection.to_string(), index.clone(), vk.clone())) {
             Some(pending) => pending.clone(),
-            None => state
-                .unique
-                .get(collection)
-                .and_then(|per_index| per_index.get(index))
-                .and_then(|map| map.get(vk))
-                .cloned(),
+            None => holders(state, collection, index, vk),
         };
-        if let Some(holder) = holder
-            && holder != key
-        {
+        let other = (!current.contains(key))
+            .then(|| current.first().cloned())
+            .flatten();
+        if let Some(holder) = other {
             return Err(violation(collection, index, &holder));
         }
     }
     Ok(entries)
 }
 
-/// Record a write in the batch shadow: old entries freed, new ones held.
+/// Record a write in the batch shadow: `key` stops holding its old values
+/// and holds its new ones. Another row that holds an old value keeps it.
 pub(super) fn shadow_write(
     shadow: &mut Shadow,
+    state: &NativeState,
     collection: &str,
     key: &str,
     removed: &Entries,
     added: &Entries,
 ) {
     for entry in removed.iter().filter(|entry| entry.unique) {
-        shadow.insert(
-            (
-                collection.into(),
-                entry.index.clone(),
-                entry.value_key.clone(),
-            ),
-            None,
-        );
+        pending(shadow, state, collection, entry).remove(key);
     }
     for entry in added.iter().filter(|entry| entry.unique) {
-        shadow.insert(
-            (
-                collection.into(),
-                entry.index.clone(),
-                entry.value_key.clone(),
-            ),
-            Some(key.to_string()),
-        );
+        pending(shadow, state, collection, entry).insert(key.to_string());
     }
+}
+
+/// The batch's holders of `entry`'s value, starting from the stored ones.
+fn pending<'a>(
+    shadow: &'a mut Shadow,
+    state: &NativeState,
+    collection: &str,
+    entry: &Entry,
+) -> &'a mut BTreeSet<String> {
+    shadow
+        .entry((
+            collection.into(),
+            entry.index.clone(),
+            entry.value_key.clone(),
+        ))
+        .or_insert_with(|| holders(state, collection, &entry.index, &entry.value_key))
 }
 
 /// Store operations for one document's unique entry delta: deletes before
@@ -445,18 +448,18 @@ pub(super) fn apply(
     removed: &Entries,
     added: &Entries,
 ) {
-    let per_collection = state.unique.entry(collection.to_string()).or_default();
-    for Entry {
-        index,
-        value_key: vk,
-        ..
-    } in removed.iter().filter(|entry| entry.unique)
-    {
-        if let Some(map) = per_collection.get_mut(index)
-            && map.get(vk).is_some_and(|holder| holder == key)
-        {
-            map.remove(vk);
+    let keeps = |entry: &Entry| {
+        added.iter().any(|kept| {
+            kept.unique && kept.index == entry.index && kept.value_key == entry.value_key
+        })
+    };
+    for entry in removed.iter().filter(|entry| entry.unique) {
+        // A row that keeps a shared value goes on holding it beside the
+        // others; releasing it first would end the sharing record.
+        if keeps(entry) && is_shared(state, collection, &entry.index, &entry.value_key) {
+            continue;
         }
+        release(state, collection, &entry.index, &entry.value_key, key);
     }
     for Entry {
         index,
@@ -464,7 +467,12 @@ pub(super) fn apply(
         ..
     } in added.iter().filter(|entry| entry.unique)
     {
-        per_collection
+        // A shared value keeps its record; the row that writes it already
+        // holds it, so it may stand as the recorded holder.
+        state
+            .unique
+            .entry(collection.to_string())
+            .or_default()
             .entry(index.clone())
             .or_default()
             .insert(vk.clone(), key.to_string());
@@ -542,25 +550,14 @@ impl NativeBackend {
     ) -> Result<HashMap<String, String>> {
         let name = index_name(def);
         let mut map: HashMap<String, String> = HashMap::new();
-        let mut check = |key: &str, doc: &Value| -> Result<()> {
+        self.for_each_stored_document(state, collection, |key, doc| {
             if let Some(vk) = value_key(def, doc)
                 && let Some(holder) = map.insert(vk, key.to_string())
             {
                 return Err(violation(collection, &name, &holder));
             }
             Ok(())
-        };
-        if self.paged() {
-            if let Some(store) = &self.store
-                && state.keys.contains_key(collection)
-            {
-                store.for_each_document(collection, |key, doc| check(&key, &doc))?;
-            }
-        } else if let Some(docs) = state.collections.get(collection) {
-            for (key, doc) in docs {
-                check(key, doc)?;
-            }
-        }
+        })?;
         Ok(map)
     }
 
@@ -568,6 +565,19 @@ impl NativeBackend {
         let mut state = self.write_state()?;
         let collection_type = state.collection_types.get(collection).copied();
         let Some(stored) = Self::new_definition(&state, collection, collection_type, def)? else {
+            // The same definition is declared. One a store written before a
+            // declaration created its collection left without it gets its
+            // collection now, as a first declaration would.
+            if collection_type.is_none() {
+                self.persist(
+                    &mut state,
+                    &[StoreOp::PutCollection {
+                        name: collection,
+                        collection_type: CollectionType::Document,
+                    }],
+                )?;
+                self.record_declared_collection(&mut state, collection);
+            }
             return Ok(());
         };
         let name = index_name(&stored);
@@ -578,11 +588,12 @@ impl NativeBackend {
         } else {
             HashMap::new()
         };
-        // A unique constraint on an unknown collection materializes it as a
-        // document collection; a plain declaration never creates one.
+        // A declaration on an unknown collection, unique or not, creates it
+        // as an empty document collection, so the catalog, the listing,
+        // every read, an export and a reopen agree that it exists.
         let known = state.collection_types.contains_key(collection);
         let mut ops = Vec::new();
-        if !known && stored.unique {
+        if !known {
             ops.push(StoreOp::PutCollection {
                 name: collection,
                 collection_type: CollectionType::Document,
@@ -603,15 +614,8 @@ impl NativeBackend {
             });
         }
         self.persist(&mut state, &ops)?;
-        if !known && stored.unique {
-            state
-                .collection_types
-                .insert(collection.to_string(), CollectionType::Document);
-            if self.paged() {
-                state.keys.entry(collection.to_string()).or_default();
-            } else {
-                state.collections.entry(collection.to_string()).or_default();
-            }
+        if !known {
+            self.record_declared_collection(&mut state, collection);
         }
         state
             .indexes
@@ -626,6 +630,18 @@ impl NativeBackend {
                 .insert(name, map);
         }
         Ok(())
+    }
+
+    /// Record in memory the empty document collection a declaration created.
+    fn record_declared_collection(&self, state: &mut NativeState, collection: &str) {
+        state
+            .collection_types
+            .insert(collection.to_string(), CollectionType::Document);
+        if self.paged() {
+            state.keys.entry(collection.to_string()).or_default();
+        } else {
+            state.collections.entry(collection.to_string()).or_default();
+        }
     }
 
     pub(super) fn list_indexes_impl(&self, collection: &str) -> Result<Vec<IndexDef>> {
@@ -646,6 +662,9 @@ impl NativeBackend {
             defs.remove(position);
         }
         if let Some(per_collection) = state.unique.get_mut(collection) {
+            per_collection.remove(name);
+        }
+        if let Some(per_collection) = state.shared.get_mut(collection) {
             per_collection.remove(name);
         }
         if let Some(per_collection) = state.lookups.get_mut(collection) {
@@ -687,27 +706,14 @@ impl NativeBackend {
             .iter()
             .map(|def| (index_name(def), HashMap::new()))
             .collect();
-        let mut add = |key: &str, doc: &Value| {
+        self.for_each_stored_document(&state, collection, |key, doc| {
             for (def, (_, map)) in unbuilt.iter().zip(built.iter_mut()) {
                 if let Some(vk) = value_key(def, doc) {
                     map.entry(vk).or_default().insert(key.to_string());
                 }
             }
-        };
-        if self.paged() {
-            if let Some(store) = &self.store
-                && state.keys.contains_key(collection)
-            {
-                store.for_each_document(collection, |key, doc| {
-                    add(&key, &doc);
-                    Ok(())
-                })?;
-            }
-        } else if let Some(docs) = state.collections.get(collection) {
-            for (key, doc) in docs {
-                add(key, doc);
-            }
-        }
+            Ok(())
+        })?;
         let per_collection = state.lookups.entry(collection.to_string()).or_default();
         for (name, map) in built {
             per_collection.insert(name, map);
@@ -719,6 +725,7 @@ impl NativeBackend {
     pub(super) fn indexes_forget_collection(&self, state: &mut NativeState, collection: &str) {
         state.indexes.remove(collection);
         state.unique.remove(collection);
+        state.shared.remove(collection);
         state.lookups.remove(collection);
     }
 }
@@ -726,3 +733,7 @@ impl NativeBackend {
 #[cfg(test)]
 #[path = "indexes_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "indexes_pending_tests.rs"]
+mod pending_tests;

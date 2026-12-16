@@ -61,7 +61,10 @@ impl PromotionManager {
             for (key, value) in documents {
                 let mut clean = value.clone();
                 strip_backend_metadata(&mut clean);
-                let record: SemanticRepairGenerationRecord = serde_json::from_value(clean)?;
+                let record: SemanticRepairGenerationRecord = serde_json::from_value(clean)
+                    .map_err(|error| {
+                        unparseable_import(SEMANTIC_REPAIR_GENERATIONS_COLLECTION, key, error)
+                    })?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot M26 generation map key and embedded key differ",
@@ -141,7 +144,14 @@ impl PromotionManager {
             for (key, value) in documents {
                 let mut clean = value.clone();
                 strip_backend_metadata(&mut clean);
-                let record: SemanticRepairDeploymentDecision = serde_json::from_value(clean)?;
+                let record: SemanticRepairDeploymentDecision = serde_json::from_value(clean)
+                    .map_err(|error| {
+                        unparseable_import(
+                            SEMANTIC_REPAIR_DEPLOYMENT_DECISIONS_COLLECTION,
+                            key,
+                            error,
+                        )
+                    })?;
                 if record.key != *key {
                     return Err(conflict(
                         "snapshot M26 deployment map key and embedded key differ",

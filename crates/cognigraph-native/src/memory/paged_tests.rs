@@ -25,6 +25,17 @@ pub(super) enum PausePoint {
     /// In a paged text search, after it reads the collection's revision
     /// and before it looks up the index.
     TextRevision,
+    /// In a paged traversal, after it takes the adjacency index and before
+    /// it reads an edge.
+    TraversalEdges,
+    /// In a paged text search, after it scored its hits and before it reads
+    /// their documents.
+    TextScored,
+    /// In a paged text search, after it checked its snapshot.s revision and
+    /// before it reads a hit from it.
+    TextRead,
+    /// In a paged text index build, after it read the first row.
+    TextBuildRow,
     /// Before the storage commit, without the state lock.
     Commit,
     /// After the storage commit, before the change is published.
@@ -72,6 +83,17 @@ impl Database {
             VectorMode::Sidecar,
             StorageMode::Paged,
             1 << 20,
+        )
+        .unwrap()
+    }
+
+    /// The same store with a document cache of `bytes`; 0 keeps none.
+    pub(super) fn open_with_cache(&self, bytes: usize) -> NativeBackend {
+        NativeBackend::open_with_modes(
+            self.0.join("data.redb"),
+            VectorMode::Sidecar,
+            StorageMode::Paged,
+            bytes,
         )
         .unwrap()
     }

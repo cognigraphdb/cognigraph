@@ -168,15 +168,3 @@ impl PromotionManager {
         Ok(records)
     }
 }
-
-/// A stored record that does not parse is unreadable (503), naming its
-/// collection and key.
-pub(crate) fn unparseable(
-    collection: &str,
-    key: &str,
-    error: serde_json::Error,
-) -> CogniGraphError {
-    CogniGraphError::UnreadableRecord(format!(
-        "stored record `{collection}/{key}` does not parse: {error}"
-    ))
-}

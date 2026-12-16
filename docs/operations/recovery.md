@@ -10,18 +10,20 @@ Two complementary mechanisms:
 1. **Hot JSON snapshot (authenticated Admin; auth must be enabled), works on a
    live server:**
 
+   Set `COGNIGRAPH_TOKEN` to an Admin token as described in the
+   [CLI guide](cli.md#administration-cli). Choose an unused filename for
+   each backup. The CLI refuses to replace an existing file.
+
    ```sh
-   curl -H "Authorization: Bearer $TOKEN" :3000/api/admin/export > snapshot.json
-   curl -H "Authorization: Bearer $TOKEN" -X POST :3000/api/admin/import \
-        -H 'content-type: application/json' --data-binary @snapshot.json
+   export COGNIGRAPH_URL=http://127.0.0.1:3000
+   cognigraph export --out snapshot.json
    ```
 
    The export is streamed from one store read transaction: it is the store
    as of the moment the export starts, writers do not wait for it, and the
-   server holds about one 64 KiB chunk of it at a time. A failure part-way
-   ends the response early, so check the snapshot is complete before keeping
-   it; `cognigraph export --out FILE` does this and never publishes an
-   incomplete file.
+   server holds about one 64 KiB chunk of it at a time. The CLI checks
+   the staged snapshot before publishing it. A failed transfer leaves
+   earlier backups intact. Test the restore on a disposable instance.
 
    This is the Native application snapshot surface. Import is additive: it creates collections and overwrites matching keys,
    and clears the query cache. It does not delete documents absent from the
@@ -36,36 +38,68 @@ Two complementary mechanisms:
    authenticate/sign the backup in the surrounding storage workflow.
 
    One import request carries at most 1 GiB (1,073,741,824 bytes); a larger
-   body is refused with 413 and nothing is written. `cognigraph import FILE`
-   restores a snapshot of any size by sending it in parts:
+   body is refused with 413 and nothing is written. For a restore, point
+   the CLI at the intended destination and choose one of these commands.
+   The CLI divides large snapshots into parts.
 
    ```sh
-   cognigraph export --out snapshot.json
-   cognigraph import snapshot.json                       # parts of 64 MiB
-   cognigraph import snapshot.json --part-bytes 8388608  # parts of 8 MiB
+   cognigraph import snapshot.json                       # target 64 MiB
+   cognigraph import snapshot.json --part-bytes 8388608  # target 8 MiB
    ```
 
-   The CLI reads the file twice and never holds it whole (standard input is
-   first copied to a private temporary file). The first pass checks that the
-   file is a complete snapshot and that every part can be sent; a malformed
-   file, a document that cannot fit one request, or control collections that
-   together exceed the limit are refused before the first request. The
-   second pass sends every collection except the control (`_`) ones in
-   requests of at most `--part-bytes` (a single larger document goes alone),
-   repeating each collection's type and index definitions; this includes
+   The CLI copies a file or standard input to a private temporary file once.
+   The file goes to the directory in `TMPDIR`, or the system's temporary
+   directory without it. To use another disk, set `TMPDIR` for the command.
+   Allow space for the staged snapshot plus **2 × (decoded key bytes +
+   4 bytes per key)** for the largest collection. At 65,536 keys or 4 MiB of
+   decoded keys, whichever comes first, the batch spills to disk. Merging
+   more than 128 runs can require two copies, each with its own length
+   prefixes. For example, 9 million distinct eight-byte keys in reverse
+   order can require 216 million bytes in addition to staging. This applies
+   to export as well as import. Reducing
+   `--part-bytes` does not reduce this requirement. Finish writing the
+   source before starting the import. The CLI streams both passes from
+   the same copy. Before sending anything it checks the snapshot structure, document identities and request sizes.
+   An empty collection counts toward `--part-bytes`. If its name and settings
+   alone exceed that size, increase the target up to the server limit.
+   `--part-bytes` is a target. A single larger document goes alone and
+   the final group of control collections stays together even if it exceeds
+   that target. The server request limit still applies to both. The CLI
+   rejects either if it cannot fit one request. The second pass sends
+   ordinary collections in parts, repeating each collection's type and index definitions. This includes
    managed and generated records such as `chunks`, `mentions` and `facts`,
-   which may be any size. The control collections follow in one last
+   which may be any size. The control (`_`) collections follow in one last
    request, because Enterprise validates the governance records they hold
    from that request, against each other and against everything the earlier
    requests imported. Restore into an empty tenant or into the store the
    snapshot came from: each earlier request is also validated against the
-   governance records already in the target. The output reports
-   `collections` and `requests`. If a request fails, the CLI stops and says
-   how many were applied; since import is additive, running the same command
-   again is safe.
+   governance records already in the target.
 
-   Enterprise: signed promotion and governance records in a snapshot are
-   verified before anything is written. Unsigned M18 promotion evidence and
+   The CLI checks each reply for `status: imported` and the number of
+   collections in that request. Success reports the total `collections` and
+   `requests`. A timeout, error or invalid reply stops the import. The CLI
+   reports how many earlier requests the server acknowledged, and what is
+   known about the one that failed. The table assumes direct replies from
+   CogniGraph 2.10.0 or later. Earlier Enterprise servers could return 400
+   or 403 after a commit. For those versions, check the target even when
+   the CLI reports a refusal. Import stops on redirects. Use the final URL
+   and verify the original target before trying again.
+
+   | Failure | The failed request |
+   |---|---|
+   | No connection, 400, 401, 403 or 413 | Was not applied. If no request was acknowledged before it, nothing was imported. |
+   | 409 | Was not applied by a Community server. An Enterprise server may have stored it and then found its governance records inconsistent. |
+   | A redirect, a timeout, a lost or invalid reply, or any other status | Might still be running or might already have committed. |
+
+   Unless nothing was imported, check the target collections before
+   retrying, and in the last two cases first wait for any active import to
+   finish. On Enterprise, also check `cognigraph job queue-status`.
+
+   The server validates each request separately. Earlier acknowledged
+   parts remain committed if a later request is refused, even if the last
+   control group fails verification. In Community each request is atomic.
+   Enterprise verifies signed promotion and governance records before
+   writing the request that contains them. Unsigned M18 promotion evidence and
    decisions carry nothing to verify, so import refuses them with 403 unless
    the target store already holds the identical records. To restore a store
    with M18 promotion history into a fresh instance, start the server with
@@ -153,8 +187,12 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
 ```
 
 - `store check` prints one line per unreadable row (`collection/key`, its
-  size and the parser's error) and exits 3 when it finds any, 0 when every
-  row can be read.
+  size and the parser's error, separated by tabs). It also lists rows that
+  share a value under a unique index; see
+  [below](#rows-that-share-a-unique-value). Names in these lines are
+  [escaped](#names-in-store-check-output). It exits 3 when any row cannot be
+  read (whether or not others share a value), 4 when every row can be read
+  but some share a value, and 0 when it finds neither.
 - `store export-row` writes the row's stored text, as it is, to a new
   owner-only file, so it can be kept or rewritten by hand.
 - `store remove-row` writes a new store without that row and without the
@@ -164,6 +202,13 @@ cognigraph store remove-row ./data.redb deep d --output ./data-repaired.redb
   store's file mode; its text indexes and vector sidecars rebuild when the
   server first opens it.
 
+If `store remove-row` exits 6, the repaired copy was published but syncing
+its parent directory failed. Its name might not survive a crash. Keep the
+source, run `cognigraph store check` on the new copy and resolve the sync
+failure before relying on it. A clean check confirms readability only.
+To repeat the repair use a new output path. A failure before publication
+leaves the destination untouched.
+
 No row of the source store is written. A store that was closed cleanly is
 opened read-only and its file is not written at all. A store whose server was
 killed while it held the file needs recovery first: the command recovers it
@@ -172,3 +217,54 @@ only reads it. A store that a running server holds open is refused, and while
 a command runs no server can open the store. Neither command replaces an existing file. Point
 `COGNIGRAPH_NATIVE_PATH` at the new store once `store check` reports it
 clean, and keep the old one until the server has started on the new one.
+
+## Rows that share a unique value
+
+A store written by a version that built a unique index over `embedding`
+without the vectors already stored could take rows that hold the same value
+under that index. A server opens such a store, logs a warning that names
+the collection, the index and the keys, and keeps the value reserved for
+those rows until the last of them leaves: any of them can be changed,
+rewritten with the same value or removed, by a single write or inside a
+batch, and every write that would give the value to another row is refused.
+It cannot choose which row should keep the value, so the rows stay until
+they are resolved. `store check` lists them offline, for every unique index of
+the store:
+
+```sh
+cognigraph store check ./data.redb
+```
+
+- Each set of rows that hold one value is a line
+  `shared<TAB>collection<TAB>index<TAB>key<TAB>key…`, keys in order, each
+  name [escaped](#names-in-store-check-output). The value itself is not
+  printed (it can be a whole embedding).
+- A row the parser cannot read is listed as an unreadable row and left out
+  of these sets; a sparse index leaves out the rows it exempts.
+- The exit status is 4 when every row can be read but some share a value,
+  3 when any row cannot be read (whether or not others share a value), and
+  0 when neither is found.
+
+To resolve a set, start the server, decide which row keeps the value, and
+change that value in the others or remove them through the API, in any
+order. The server keeps refusing a new duplicate throughout, and takes one
+again once no row holds the value. Run `store check` again, with the
+server stopped, until it exits 0.
+
+### Names in store check output
+
+A collection, index or key may hold a tab, a line break or a backslash, so
+`store check` escapes every name it prints (and the parser's error), and
+each record stays one line with its fields separated by single tabs:
+
+| Stored character | Printed as |
+|---|---|
+| backslash | `\\` |
+| tab, line feed, carriage return | `\t`, `\n`, `\r` |
+| any other control character, U+2028, U+2029 | `\u{hex}`, for example `\u{1}` |
+| `/` in the collection of an unreadable row | `\/`, so the first bare `/` ends the collection |
+| anything else | itself |
+
+An ordinary name is printed as it is. To use a printed name, for example as
+the key of `store export-row` or `store remove-row`, decode it first: split
+the line at tabs, then replace each escape with its character.

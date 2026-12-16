@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::options::Limits;
 use super::report::Problem;
 
-const MARKER_DOCUMENT: u64 = 2300;
+const MARKER_DOCUMENT: f64 = 2300.0;
 
 pub(crate) struct Collection<'a> {
     pub name: &'a str,
@@ -101,7 +101,7 @@ pub(crate) fn read(
         loop {
             buffer.clear();
             let read = (&mut input)
-                .take(limits.max_record_bytes + 1)
+                .take(limits.max_record_bytes.saturating_add(1))
                 .read_until(b'\n', &mut buffer)
                 .map_err(corrupt)? as u64;
             if read == 0 {
@@ -121,7 +121,7 @@ pub(crate) fn read(
             let mut record: Value = serde_json::from_slice(&buffer)
                 .map_err(|_| Problem::new("corrupt_data_file").file(file).line(line))?;
             if collection.envelope {
-                if record.get("type").and_then(Value::as_u64) != Some(MARKER_DOCUMENT) {
+                if record.get("type").and_then(Value::as_f64) != Some(MARKER_DOCUMENT) {
                     return Err(Problem::new("unsupported_marker").file(file).line(line));
                 }
                 record = record

@@ -31,13 +31,19 @@ async fn worker_panic_releases_all_runtime_state_and_capacity() {
             .and_then(|error| error["code"].as_str()),
         Some("execution_failed")
     );
-    assert_eq!(state.jobs.metrics.running.load(Ordering::Relaxed), 0);
     assert!(
         state
             .jobs
-            .running_tenant
+            .metrics_text()
+            .contains("cognigraph_jobs_active{status=\"running\"} 0\n")
+    );
+    assert!(
+        state
+            .jobs
+            .active_jobs
             .lock()
-            .expect("running tenant lock")
+            .expect("active jobs lock")
+            .executing
             .is_none()
     );
     {
@@ -58,6 +64,7 @@ async fn worker_panic_releases_all_runtime_state_and_capacity() {
             .active_jobs
             .lock()
             .expect("active jobs lock")
+            .slots
             .contains(&(
                 "default".into(),
                 "default".into(),
@@ -131,4 +138,125 @@ fn canonical_digest_ignores_object_key_order() {
     let left = serde_json::from_str::<Value>(r#"{"a":1,"b":{"x":2,"y":3}}"#).unwrap();
     let right = serde_json::from_str::<Value>(r#"{"b":{"y":3,"x":2},"a":1}"#).unwrap();
     assert_eq!(digest_json(&left).unwrap(), digest_json(&right).unwrap());
+}
+
+async fn run_elsewhere(state: &AppState) -> JobRecord {
+    let (tenant, incarnation) = ("other".to_string(), "other".to_string());
+    let submitted = state
+        .jobs
+        .submit(
+            state.clone(),
+            tenant,
+            incarnation,
+            JobActor::request(None),
+            "healthy",
+            JobKind::ConstructEvaluate,
+            eval_input("pharma"),
+        )
+        .await
+        .unwrap();
+    for _ in 0..400 {
+        let job = state.jobs.get("other", "other", &submitted.job.id).await;
+        let job = job.unwrap();
+        if job.status.terminal() {
+            return job;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the other tenant's job did not run")
+}
+
+async fn panicking(state: &AppState, kind: JobKind, input: Value) -> String {
+    let actor = JobActor::request(None);
+    let (tenant, incarnation) = ("default".to_string(), "default".to_string());
+    let submitted = state
+        .jobs
+        .submit(
+            state.clone(),
+            tenant,
+            incarnation,
+            actor,
+            "panics",
+            kind,
+            input,
+        )
+        .await
+        .unwrap();
+    submitted.job.header.id
+}
+
+/// The reads of one tenant's job panic in the worker's step, in the record of
+/// that failure and, for a paused tenant, in the requeue. Each is contained.
+#[tokio::test]
+async fn a_panic_that_repeats_in_the_cleanup_stops_only_its_own_job() {
+    for (paused, unrelated) in [(false, false), (false, true), (true, false)] {
+        let raw = Arc::new(crate::test_faults::FaultyBackend::default());
+        seed_raw(&*raw).await;
+        let state = AppState::new_shared(raw.clone());
+        let jobs = &state.jobs;
+        if unrelated {
+            jobs.data_errors
+                .lock()
+                .unwrap()
+                .insert("default".into(), "unrelated".into());
+        }
+        let id = if paused {
+            // Between two steps: the requeue at the pause reads the job.
+            jobs.set_batch_size(1);
+            jobs.cleanup.arm();
+            let chunk = |id: &str| json!({"id": id, "text": "Meridian supplies Compound X."});
+            let input = json!({"space_type": "pharma", "chunks": [chunk("c1"), chunk("c2")]});
+            let id = panicking(&state, JobKind::ConstructIngest, input).await;
+            jobs.cleanup.wait().await;
+            jobs.fence_tenant("default").await;
+            raw.panic_gets(JOBS_COLLECTION, true);
+            jobs.cleanup.release();
+            id
+        } else {
+            jobs.claimed.arm();
+            let id = panicking(&state, JobKind::ConstructEvaluate, eval_input("pharma")).await;
+            jobs.claimed.wait().await;
+            raw.panic_gets(JOBS_COLLECTION, true);
+            jobs.claimed.release();
+            id
+        };
+        let contained = async {
+            while jobs.stranded_count("default") == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), contained)
+            .await
+            .expect("the job is counted as stranded");
+        wait_unscheduled(&state).await;
+        raw.panic_gets(JOBS_COLLECTION, false);
+        let health = jobs.health().unwrap_err();
+        assert!(
+            health.contains("`default`") && health.contains(&id),
+            "{health}"
+        );
+        if !paused {
+            jobs.recover_stranded(&state, "default", "default", true)
+                .await
+                .unwrap();
+            assert_eq!(jobs.health().unwrap_err(), health);
+            assert_eq!(health.contains("unrelated"), unrelated);
+            let jobs_report = jobs
+                .recover_stranded(&state, "default", "default", false)
+                .await
+                .unwrap();
+            assert_eq!(jobs_report.jobs.len(), 1);
+            assert_eq!(jobs.stranded_count("default"), 0);
+            if unrelated {
+                let remaining = jobs.health().unwrap_err();
+                assert!(remaining.contains("unrelated") && !remaining.contains(&id));
+                jobs.data_errors.lock().unwrap().remove("default");
+            }
+            jobs.health().unwrap();
+        }
+        assert_eq!(run_elsewhere(&state).await.status, JobStatus::Succeeded);
+        tokio::time::timeout(std::time::Duration::from_secs(5), jobs.shutdown())
+            .await
+            .expect("shutdown finishes");
+    }
 }

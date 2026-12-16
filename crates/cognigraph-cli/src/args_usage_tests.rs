@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// (number of leading command words, arguments using every flag).
-fn samples() -> Vec<(usize, Vec<String>)> {
+pub(super) fn samples() -> Vec<(usize, Vec<String>)> {
     let rows: &[(usize, &str)] = &[
         (0, "help"),
         (1, "health"),
@@ -35,6 +35,7 @@ fn samples() -> Vec<(usize, Vec<String>)> {
         (2, "doc put c {}"),
         (2, "doc delete c k"),
         (2, "index list c"),
+        (0, "--literal-args --url http://x index list c"),
         (2, "index ensure c f --name n --sparse --non-unique"),
         (2, "index drop c n"),
         (2, "user create u viewer --tenant t"),
@@ -217,7 +218,7 @@ fn enterprise_only() -> BTreeSet<String> {
 }
 
 /// Every `"--flag"` literal in the parser sources, outside their tests.
-fn source_flags() -> BTreeSet<String> {
+pub(super) fn source_flags() -> BTreeSet<String> {
     let args = include_str!("args.rs");
     let args = match args.split_once("#[cfg(test)]\nmod tests {") {
         Some((before, after)) => {
@@ -321,4 +322,10 @@ fn the_usage_lists_every_command_and_flag_of_this_edition() {
         problems.is_empty(),
         "missing from the usage text: {problems:#?}"
     );
+}
+
+#[test]
+fn usage_names_output_failures() {
+    assert!(USAGE.contains("7 the command completed but ordinary output failed"));
+    assert!(USAGE.contains("snapshot export uses 1"));
 }

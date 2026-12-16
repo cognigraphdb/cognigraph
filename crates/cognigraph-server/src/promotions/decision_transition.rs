@@ -114,6 +114,15 @@ impl PromotionManager {
                 }
             }
         }
+        // Reconciliation checks the source jobs of evidence the target's
+        // decisions already name. This decision may be the first to name it.
+        self.validate_stored_evidence_provenance(
+            tenant,
+            incarnation,
+            &BTreeMap::from([(evidence.id.clone(), evidence.clone())]),
+        )
+        .await
+        .inspect_err(|error| self.record_integrity_error(tenant, error))?;
         let gate_assessment_digest = canonical_digest(&evidence.gates)?;
         let accepted_at_ms = self.accepted_now();
         self.validate_evidence_artifact_authority_active(

@@ -104,6 +104,10 @@ async fn execute_script(
 mod error_tests;
 
 #[cfg(test)]
+#[path = "lua_number_tests.rs"]
+mod number_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use axum::http::StatusCode;

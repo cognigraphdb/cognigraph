@@ -18,12 +18,26 @@ type EmbeddingCache = LruCache<(String, String), CacheEntry<Vec<f64>>>;
 /// Params partition the buckets so a similar query can never borrow results
 /// that were computed under different request parameters. Vectors are
 /// stored at length one, so a comparison is a single dot product.
-type SimilarityIndex = HashMap<(String, SearchMode, String), Vec<(Vec<f64>, CacheKey)>>;
+type SimilarityIndex = HashMap<(String, SearchMode, String), Vec<(Arc<[f64]>, CacheKey)>>;
 
-/// A cached result list with the bytes it is charged against the budget.
+/// A cached result list with the bytes it is charged against the budget and
+/// the unit query vector it was computed for (shared with the similarity
+/// index; `None` when it was stored without a usable vector).
 struct StoredResults {
     entry: CacheEntry<Arc<Vec<SearchHit>>>,
+    unit: Option<Arc<[f64]>>,
     bytes: usize,
+}
+
+/// How similar a lookup's unit vector is to the one an entry was stored
+/// with. Without a direction on either side there is nothing to compare:
+/// the entry cannot vouch for that query.
+fn stored_similarity(query: Option<&[f64]>, stored: Option<&[f64]>) -> Option<f64> {
+    let (query, stored) = query.zip(stored)?;
+    if query == stored {
+        return Some(1.0);
+    }
+    unit_similarity(query, stored)
 }
 
 /// The result LRU and the bytes its entries hold. Neither LRU reserves
@@ -67,6 +81,17 @@ pub struct InMemoryCache {
     /// Similarity index: (collection, search_mode, params) → unit vectors.
     /// Used for scanning cached embeddings to find similar queries.
     sim_index: RwLock<SimilarityIndex>,
+    /// Test hook: a similarity scan stops here after scoring its candidates
+    /// and before fetching them, so a test can change the cache in between.
+    #[cfg(test)]
+    scan_pause: std::sync::Mutex<Option<ScanPause>>,
+}
+
+/// Signals that a scan has scored its candidates, then waits to resume.
+#[cfg(test)]
+struct ScanPause {
+    scored: tokio::sync::oneshot::Sender<()>,
+    resume: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl InMemoryCache {
@@ -80,7 +105,37 @@ impl InMemoryCache {
                 bytes: 0,
             }),
             sim_index: RwLock::new(HashMap::new()),
+            #[cfg(test)]
+            scan_pause: std::sync::Mutex::new(None),
             config,
+        }
+    }
+
+    /// Stop the next similarity scan between scoring and fetching. The
+    /// first receiver completes once it has scored; sending on the returned
+    /// sender lets it go on.
+    #[cfg(test)]
+    fn pause_next_scan(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (scored_tx, scored_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        *self.scan_pause.lock().expect("scan pause lock") = Some(ScanPause {
+            scored: scored_tx,
+            resume: resume_rx,
+        });
+        (scored_rx, resume_tx)
+    }
+
+    #[cfg(test)]
+    async fn scan_scored(&self) {
+        let pause = self.scan_pause.lock().expect("scan pause lock").take();
+        if let Some(pause) = pause {
+            let _ = pause.scored.send(());
+            let _ = pause.resume.await;
         }
     }
 
@@ -135,8 +190,11 @@ impl InMemoryCache {
         results: Vec<SearchHit>,
         meta: Option<serde_json::Value>,
     ) -> bool {
-        let unit = query_embedding.as_deref().and_then(unit_vector);
-        let bytes = entry_bytes(key, &results, meta.as_ref(), unit.as_ref().map(Vec::len));
+        let unit: Option<Arc<[f64]>> = query_embedding
+            .as_deref()
+            .and_then(unit_vector)
+            .map(Into::into);
+        let bytes = entry_bytes(key, &results, meta.as_ref(), unit.as_ref().map(|u| u.len()));
         let stored = StoredResults {
             entry: CacheEntry {
                 data: Arc::new(results),
@@ -144,6 +202,7 @@ impl InMemoryCache {
                 inserted_at: std::time::Instant::now(),
                 ttl: self.config.ttl(),
             },
+            unit: unit.clone(),
             bytes,
         };
 
@@ -246,23 +305,47 @@ impl QueryCache for InMemoryCache {
         key: &CacheKey,
         query_embedding: Option<&[f64]>,
     ) -> Option<CacheHit> {
-        // 1. Try exact key match
+        // Only entries that could be used count: at or above the strong
+        // threshold, or above the floor.
+        let floor = self.config.similarity_floor;
+        let strong = self.config.strong_threshold;
+        let usable = |similarity: f64| {
+            similarity > 0.0
+                && (similarity >= strong || crate::cache_weight(similarity, floor) > 0.0)
+        };
+        let query_unit = query_embedding.map(unit_vector);
+
+        // 1. The entry under this key. Normalized text alone does not make
+        // two queries the same: when the caller gives a vector, the entry is
+        // weighed by how similar its own vector is, like any other entry.
+        // Without one, the key decides.
         let (exact, expired_exact) = {
             let mut cache = self.results.write().await;
+            let similarity = cache.lru.peek(key).and_then(|stored| match &query_unit {
+                None => Some(1.0),
+                Some(query) => stored_similarity(query.as_deref(), stored.unit.as_deref())
+                    .filter(|similarity| usable(*similarity)),
+            });
             let present = cache.lru.peek(key).is_some();
-            let exact = Self::use_entry(&mut cache, key);
+            let exact = similarity
+                .and_then(|similarity| Some((Self::use_entry(&mut cache, key)?, similarity)));
             (exact, present && cache.lru.peek(key).is_none())
         };
-        if let Some((results, meta)) = exact {
-            self.stats.record_hit_direct();
+        if let Some(((results, meta), similarity)) = exact {
+            if similarity >= strong || query_unit.is_none() {
+                self.stats.record_hit_direct();
+            } else {
+                self.stats.record_hit_assisted();
+            }
             tracing::debug!(
                 collection = %key.collection,
                 query = %key.normalized_query,
-                "Cache hit (exact match)"
+                similarity,
+                "Cache hit (same key)"
             );
             return Some(CacheHit {
                 results,
-                similarity: 1.0,
+                similarity,
                 meta,
             });
         }
@@ -272,16 +355,9 @@ impl QueryCache for InMemoryCache {
         }
 
         // 2. Try similarity-aware lookup if a comparable embedding is given.
-        // Only entries that could be used are collected: at or above the
-        // strong threshold, or above the floor. Anything else is a miss that
-        // copies nothing and leaves the eviction order as it was.
-        if let Some(query) = query_embedding.and_then(unit_vector) {
-            let floor = self.config.similarity_floor;
-            let strong = self.config.strong_threshold;
-            let usable = |similarity: f64| {
-                similarity > 0.0
-                    && (similarity >= strong || crate::cache_weight(similarity, floor) > 0.0)
-            };
+        // Anything unusable is a miss that copies nothing and leaves the
+        // eviction order as it was.
+        if let Some(query) = query_unit.flatten() {
             let bucket_key = (
                 key.collection.clone(),
                 key.search_mode.clone(),
@@ -289,8 +365,10 @@ impl QueryCache for InMemoryCache {
             );
             // Snapshot candidates, then release the index lock before touching
             // results. `put_results` uses sim-index -> results, so nesting the
-            // reverse order here would deadlock at capacity.
-            let mut candidates: Vec<(f64, CacheKey)> = {
+            // reverse order here would deadlock at capacity. Each candidate
+            // keeps the vector it was scored against: the entry may be
+            // replaced before it is fetched.
+            let mut candidates: Vec<(f64, Arc<[f64]>, CacheKey)> = {
                 let sim_index = self.sim_index.read().await;
                 sim_index
                     .get(&bucket_key)
@@ -298,16 +376,28 @@ impl QueryCache for InMemoryCache {
                     .flatten()
                     .filter_map(|(cached, cached_key)| {
                         let similarity = unit_similarity(&query, cached)?;
-                        usable(similarity).then(|| (similarity, cached_key.clone()))
+                        usable(similarity).then(|| (similarity, cached.clone(), cached_key.clone()))
                     })
                     .collect()
             };
             candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+            #[cfg(test)]
+            self.scan_scored().await;
 
             let mut stale_keys = Vec::new();
-            for (similarity, similar_key) in candidates {
+            for (similarity, scored, similar_key) in candidates {
                 let found = {
                     let mut cache = self.results.write().await;
+                    // A same-key replacement since scoring holds another
+                    // list, computed for another vector: the score does not
+                    // describe it. Skip it; it is live, not stale.
+                    if cache
+                        .lru
+                        .peek(&similar_key)
+                        .is_some_and(|stored| stored.unit.as_deref() != Some(&*scored))
+                    {
+                        continue;
+                    }
                     Self::use_entry(&mut cache, &similar_key)
                 };
                 let Some((results, meta)) = found else {
@@ -450,6 +540,14 @@ impl QueryCache for InMemoryCache {
 mod bounds_tests;
 
 #[cfg(test)]
+#[path = "memory_identity_tests.rs"]
+mod identity_tests;
+
+#[cfg(test)]
+#[path = "memory_scan_race_tests.rs"]
+mod scan_race_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::CacheStore;
@@ -584,7 +682,7 @@ mod tests {
             .filter(|(_, indexed_key)| indexed_key == &same)
             .collect();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, vec![0.0, 1.0]);
+        assert_eq!(*rows[0].0, [0.0, 1.0]);
     }
 
     #[tokio::test]

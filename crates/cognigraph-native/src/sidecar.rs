@@ -407,11 +407,7 @@ impl VectorSidecar {
             if slot.norm == 0.0 || slot.values.len() != q_values.len() {
                 continue;
             }
-            let dot: i64 = q_values
-                .iter()
-                .zip(&slot.values)
-                .map(|(a, b)| i64::from(*a) * i64::from(*b))
-                .sum();
+            let dot = crate::dot::dot(&q_values, &slot.values, |v| v);
             candidates.push((
                 dot as f64 * q_scale * slot.scale / (query_norm * slot.norm),
                 key.clone(),
@@ -458,11 +454,7 @@ impl VectorSidecar {
                 if norm == 0.0 {
                     return None;
                 }
-                let dot: i64 = q_values
-                    .iter()
-                    .zip(&bytes[8..])
-                    .map(|(a, b)| i64::from(*a) * i64::from(*b as i8))
-                    .sum();
+                let dot = crate::dot::dot(&q_values, &bytes[8..], |v| v as i8);
                 Some((dot as f64 * q_scale * scale / (query_norm * norm), slot))
             });
         crate::topk::best(scored, take, |a, b| {

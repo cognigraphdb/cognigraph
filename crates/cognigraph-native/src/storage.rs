@@ -131,7 +131,7 @@ fn collection_revision_key(collection: &str) -> String {
 
 /// The collection's revision as `txn` sees it, or the store-wide revision
 /// for a collection the store does not hold.
-fn revision_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Uuid> {
+pub(crate) fn revision_in(txn: &redb::ReadTransaction, collection: &str) -> Result<Uuid> {
     let identity = txn.open_table(IDENTITY).map_err(store_err)?;
     let value = match identity
         .get(collection_revision_key(collection).as_str())
@@ -192,7 +192,7 @@ pub(crate) fn parse_stored(composite: &str, json: &str) -> Result<Value> {
     })
 }
 
-fn check_name(name: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str) -> Result<()> {
     if name.contains(SEP) {
         return Err(CogniGraphError::ValidationError(
             "collection names and document keys must not contain NUL".into(),
@@ -588,6 +588,16 @@ impl RedbStore {
     /// Read one document's full JSON (the source of truth, including
     /// fields stripped from memory in sidecar mode).
     pub(crate) fn get_document_raw(&self, collection: &str, key: &str) -> Result<Option<Value>> {
+        Ok(self
+            .get_document_sized(collection, key)?
+            .map(|(doc, _)| doc))
+    }
+
+    pub(crate) fn get_document_sized(
+        &self,
+        collection: &str,
+        key: &str,
+    ) -> Result<Option<(Value, usize)>> {
         #[cfg(test)]
         self.row_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -599,9 +609,10 @@ impl RedbStore {
             .get(composite_key(collection, key).as_str())
             .map_err(store_err)?
         {
-            Some(guard) => Ok(Some(
+            Some(guard) => Ok(Some((
                 serde_json::from_str(guard.value()).map_err(store_err)?,
-            )),
+                guard.value().len(),
+            ))),
             None => Ok(None),
         }
     }
@@ -613,36 +624,17 @@ impl RedbStore {
     pub(crate) fn for_each_document(
         &self,
         collection: &str,
-        mut visit: impl FnMut(String, Value) -> Result<()>,
+        visit: impl FnMut(String, Value) -> Result<()>,
     ) -> Result<Uuid> {
-        #[cfg(test)]
-        self.document_scans
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let txn = self.db.begin_read().map_err(store_err)?;
-        let revision = revision_in(&txn, collection)?;
-        let table = txn.open_table(DOCUMENTS).map_err(store_err)?;
-        let start = format!("{collection}{SEP}");
-        let end = format!("{collection}\u{1}");
-        for entry in table
-            .range(start.as_str()..end.as_str())
-            .map_err(store_err)?
-        {
-            let (key, value) = entry.map_err(store_err)?;
-            let doc_key = key
-                .value()
-                .split_once(SEP)
-                .map(|(_, k)| k.to_string())
-                .unwrap_or_default();
-            #[cfg(test)]
-            self.injected_read_failure(collection, &doc_key)?;
-            visit(doc_key, parse_stored(key.value(), value.value())?)?;
-        }
+        let snapshot = self.snapshot()?;
+        let revision = snapshot.collection_revision(collection)?;
+        snapshot.for_each_document(collection, visit)?;
         Ok(revision)
     }
 
     /// Tests: fail a read of the row `failing_row` names.
     #[cfg(test)]
-    fn injected_read_failure(&self, collection: &str, key: &str) -> Result<()> {
+    pub(crate) fn injected_read_failure(&self, collection: &str, key: &str) -> Result<()> {
         let failing = self.failing_row.lock().unwrap();
         if failing
             .as_ref()

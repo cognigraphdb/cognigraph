@@ -2,6 +2,11 @@
 
 use super::*;
 
+pub(super) struct ValidatedDeployment {
+    pub head: SemanticRepairDeploymentHead,
+    pub rollback_target: Option<String>,
+}
+
 impl PromotionManager {
     pub async fn current_semantic_repair_deployment(
         &self,
@@ -31,6 +36,7 @@ impl PromotionManager {
             false,
         ))
         .await
+        .map(|state| state.map(|validated| validated.head))
     }
 
     /// `current_semantic_repair_deployment_locked` with the chains validated
@@ -40,7 +46,7 @@ impl PromotionManager {
         tenant: &str,
         incarnation: &str,
         space_type: &str,
-    ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
+    ) -> Result<Option<ValidatedDeployment>, CogniGraphError> {
         crate::promotions::with_authority_memo(self.read_semantic_repair_deployment_locked(
             tenant,
             incarnation,
@@ -56,7 +62,7 @@ impl PromotionManager {
         incarnation: &str,
         space_type: &str,
         full: bool,
-    ) -> Result<Option<SemanticRepairDeploymentHead>, CogniGraphError> {
+    ) -> Result<Option<ValidatedDeployment>, CogniGraphError> {
         let key = deployment_head_key(tenant, incarnation, space_type)?;
         let stored = self
             .get_authority_raw::<SemanticRepairDeploymentHead>(
@@ -74,7 +80,11 @@ impl PromotionManager {
             self.current_deployment_chains_locked(tenant, incarnation)
                 .await?
         };
-        let Some(decision) = chains.get(space_type).and_then(|chain| chain.last()) else {
+        let chain = chains
+            .get(space_type)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let Some(decision) = chain.last() else {
             if stored.is_some() {
                 return Err(conflict("M26 deployment head has no immutable authority"));
             }
@@ -105,7 +115,10 @@ impl PromotionManager {
                 "M26 active target rows differ from the deployed immutable generation",
             ));
         }
-        Ok(Some(head))
+        Ok(Some(ValidatedDeployment {
+            head,
+            rollback_target: rollback_target(chain).map(str::to_owned),
+        }))
     }
 
     pub(super) async fn get_semantic_repair_generation_locked(

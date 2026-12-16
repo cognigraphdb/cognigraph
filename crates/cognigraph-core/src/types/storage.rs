@@ -52,6 +52,19 @@ pub struct IndexDef {
     pub name: Option<String>,
 }
 
+impl IndexDef {
+    /// The name a backend stores the definition under and drops it by: its
+    /// own name, else its fields joined by `_` and suffixed `_unique` for a
+    /// unique definition or `_idx` for any other.
+    pub fn resolved_name(&self) -> String {
+        match &self.name {
+            Some(name) => name.clone(),
+            None if self.unique => format!("{}_unique", self.fields.join("_")),
+            None => format!("{}_idx", self.fields.join("_")),
+        }
+    }
+}
+
 /// Supported index types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -65,13 +78,16 @@ pub enum IndexType {
     Vector,
 }
 
-/// Refuse a collection name no document id can address: an empty name, or
-/// one containing `/`, which separates a document id's collection from its
-/// key. Every path that creates a collection applies it.
+/// Refuse a collection name no document id can address or no persistent
+/// store can hold: an empty name, one containing `/`, which separates a
+/// document id's collection from its key, or one containing NUL, which a
+/// persistent store uses to separate a collection from a key. Every path
+/// that creates a collection applies it, in every storage mode, so a store
+/// held in memory accepts only names a persistent store can restore.
 pub fn validate_collection_name(name: &str) -> crate::Result<()> {
-    if name.is_empty() || name.contains('/') {
+    if name.is_empty() || name.contains('/') || name.contains('\0') {
         return Err(crate::CogniGraphError::ValidationError(
-            "collection names must be non-empty and must not contain `/`".into(),
+            "collection names must be non-empty and must not contain `/` or NUL".into(),
         ));
     }
     Ok(())

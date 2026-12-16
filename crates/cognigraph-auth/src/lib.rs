@@ -610,8 +610,8 @@ impl AuthProvider {
     }
 
     /// Remove the marker of a tenant that holds no recoverable work. Only
-    /// call this when no work for the tenant can be written concurrently
-    /// (startup, or recovery under admission).
+    /// call this while no work for the tenant can be marked or written: the
+    /// server holds the lock its job admissions take.
     pub async fn clear_pending_work(&self, tenant: &str) -> Result<()> {
         let _guard = self.work_lock.lock().await;
         self.marked

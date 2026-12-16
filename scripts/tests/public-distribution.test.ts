@@ -228,6 +228,37 @@ describe("public tree", () => {
     expect(run().errors).toEqual([]);
   });
 
+  test("editor, patch and system leftovers are refused wherever they sit", () => {
+    for (const name of [
+      "crates/cache/src/memory.rs.new",
+      "src/lib.rs.orig",
+      "src/lib.rs.rej",
+      "crates/a/README.md.bak",
+      "ui/src/.App.tsx.swp",
+      "ui/src/.App.tsx.swo",
+      "scripts/check.ts~",
+      "notes.tmp",
+      ".DS_Store",
+      "ui/src/.DS_Store",
+    ]) {
+      // Empty leftovers count too: the committed one that prompted this was empty.
+      write(name, "");
+      expect(run().errors).toEqual([`${name}: editor, patch or system leftover; remove it`]);
+      unlinkSync(join(root, name));
+    }
+    // Only the suffix decides: names that merely contain those words are fine.
+    for (const name of [
+      "src/new.rs",
+      "src/backup.rs",
+      "docs/README.md",
+      "src/temporary.rs",
+      "DS_Store.md",
+    ]) {
+      write(name, "fine");
+    }
+    expect(run().errors).toEqual([]);
+  });
+
   test("unreviewed test corpus and oversized files are rejected", () => {
     write("fixtures/semantic-neurons/new/labels.json", "{}");
     expect(run().errors).toEqual([
@@ -369,7 +400,7 @@ describe("public tree", () => {
       "docs/implementation-plan.md",
       "docs/research/experiments/run.md",
       "docs/research/benchmarks.md",
-      "docs/README.md.bak",
+      "docs/README.mdx",
       "docs/reference.md",
       "docs/referenceX/page.md",
       "docs/notes.md",
@@ -432,7 +463,7 @@ describe("public tree", () => {
       "docs/reference/guide.md": "See decision_cgql_v2.md.\n",
       "docs/reference/end.md": "the last word is decision_end.md",
       "deploy/values.yaml": "# fixed in CG-2817\n",
-      "scripts/issue.ts.bak": "CG-1\n",
+      "scripts/issue.tsx": "CG-1\n",
       "scripts/testsX/t.py": "# decision_a1_b.md\n",
       "crates/a/src/accent.rs": "// é CG-3 after a non-ASCII byte\n",
     };

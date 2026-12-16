@@ -120,7 +120,14 @@ impl NativeBackend {
                 ))));
             }
             let added = indexes::check(&state, &shadow, collection, &key, &doc).map_err(at)?;
-            indexes::shadow_write(&mut shadow, collection, &key, &indexes::NONE, &added);
+            indexes::shadow_write(
+                &mut shadow,
+                &state,
+                collection,
+                &key,
+                &indexes::NONE,
+                &added,
+            );
             planned.push((key, doc, added));
         }
         if planned.is_empty() {

@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// A rebuild can replace the materialization without moving the promotion.
+/// The predecessor link always names the preceding deployment, but the
+/// signed promotion rollback goes back one distinct promotion.
+pub(super) fn rollback_target(chain: &[SemanticRepairDeploymentDecision]) -> Option<&str> {
+    let (active, earlier) = chain.split_last()?;
+    earlier
+        .iter()
+        .rev()
+        .find(|act| act.promotion_head_decision_id != active.promotion_head_decision_id)
+        .map(|act| act.semantic_repair_generation_id.as_str())
+}
+
 pub(super) fn validate_deployment_chain(
     chain: &mut [SemanticRepairDeploymentDecision],
 ) -> Result<(), CogniGraphError> {
@@ -13,7 +25,7 @@ pub(super) fn validate_deployment_chain(
     });
     let mut expected_generation = 1u64;
     let mut previous: Option<&SemanticRepairDeploymentDecision> = None;
-    for decision in chain.iter() {
+    for (position, decision) in chain.iter().enumerate() {
         let predecessor = previous.map(|record| record.deployment_decision_id.as_str());
         let prior_generation = previous.map(|record| record.semantic_repair_generation_id.as_str());
         if decision.resulting_selection.generation != expected_generation
@@ -43,16 +55,18 @@ pub(super) fn validate_deployment_chain(
                 }
             }
             SemanticRepairDeploymentAction::Rollback => {
-                let prior = previous
-                    .ok_or_else(|| conflict("the first M26 deployment cannot be a rollback"))?;
-                if prior
-                    .resulting_selection
-                    .prior_semantic_repair_generation_id
-                    .as_deref()
-                    != Some(decision.semantic_repair_generation_id.as_str())
-                {
+                // Earlier releases authorized the immediate prior generation,
+                // even across rebuilds. Its link was checked on the previous
+                // iteration. Only historical validation accepts both rules.
+                let immediate = previous.and_then(|act| {
+                    act.resulting_selection
+                        .prior_semantic_repair_generation_id
+                        .as_deref()
+                });
+                let restored = Some(decision.semantic_repair_generation_id.as_str());
+                if rollback_target(&chain[..position]) != restored && immediate != restored {
                     return Err(conflict(
-                        "M26 rollback does not restore the retained one-step-prior generation",
+                        "M26 rollback does not match a retained rollback target",
                     ));
                 }
             }

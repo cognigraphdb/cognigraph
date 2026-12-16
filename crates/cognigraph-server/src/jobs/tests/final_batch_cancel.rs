@@ -165,7 +165,7 @@ async fn wait_interrupted(state: &AppState, interruption: Interruption) {
 }
 
 fn gauge(state: &AppState) -> u64 {
-    state.jobs.metrics.cancel_requested.load(Ordering::Relaxed)
+    state.jobs.active_jobs.lock().unwrap().cancellations.len() as u64
 }
 
 #[tokio::test]
@@ -241,5 +241,27 @@ async fn a_cancel_in_a_batch_that_leaves_work_cancels_the_job() {
         );
         assert_eq!(gauge(&state), 0, "{context}");
         state.jobs.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn refused_import_preserves_batch_continuation() {
+    for kind in BATCHED {
+        let (state, id) = held_at_first_checkpoint(kind, 2).await;
+        let jobs = &state.jobs;
+        jobs.idle_scan.arm();
+        let (idle, ()) = tokio::join!(jobs.pause_tenant_if_idle("default", "default"), async {
+            jobs.idle_scan.wait().await;
+            jobs.release_held_checkpoint();
+            tokio::task::yield_now().await;
+            jobs.idle_scan.release();
+        });
+        assert!(idle.unwrap().is_none());
+        let job = wait_terminal(&state, &id).await;
+        assert_eq!(job.status, JobStatus::Succeeded, "{kind:?}");
+        assert_eq!(job.attempt, 1);
+        assert_eq!(job.progress.completed, 2);
+        assert!(job.events.iter().all(|e| e.event != "interrupted"));
+        jobs.shutdown().await;
     }
 }

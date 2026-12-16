@@ -15,14 +15,13 @@ impl PromotionManager {
             .await
         {
             Ok(source) => Ok(source),
-            Err(EvaluationSourceError::Store(error)) => Err(error),
-            Err(EvaluationSourceError::Refused(error)) => {
-                // The job layer reports a stored job that contradicts itself
-                // (input digest mismatch, malformed archive copy) as a
-                // backend error; that is a failed check, so it fences.
-                if matches!(error, CogniGraphError::BackendError(_)) {
-                    self.record_error(tenant, error.to_string());
-                }
+            // Only damage fences: a failed read says nothing about the record,
+            // and a job that cannot be promoted is the caller's mistake.
+            Err(EvaluationSourceError::Damaged(error)) => {
+                self.record_error(tenant, error.to_string());
+                Err(error)
+            }
+            Err(EvaluationSourceError::Store(error) | EvaluationSourceError::Refused(error)) => {
                 Err(error)
             }
         }

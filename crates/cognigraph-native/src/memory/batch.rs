@@ -111,7 +111,14 @@ impl NativeBackend {
                     }
                     let doc = stamp(collection, &key, collection_type, doc.clone())?;
                     let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
-                    indexes::shadow_write(&mut shadow, collection, &key, &indexes::NONE, &added);
+                    indexes::shadow_write(
+                        &mut shadow,
+                        &state,
+                        collection,
+                        &key,
+                        &indexes::NONE,
+                        &added,
+                    );
                     deltas.push((Vec::new(), added));
                     planned.push((
                         collection.clone(),
@@ -125,6 +132,9 @@ impl NativeBackend {
                     key,
                     merge,
                 } => {
+                    // Only an object merges; anything else refuses the batch
+                    // before an operation is planned, as a direct update does.
+                    super::documents::check_patch(merge)?;
                     let collection_type = collection_type(&state, collection);
                     if !key_exists(&state, &planned, &latest, collection, key) {
                         return Err(CogniGraphError::DocumentNotFound {
@@ -141,7 +151,7 @@ impl NativeBackend {
                     merge_json(&mut updated, merge.clone());
                     let doc = stamp(collection, key, collection_type, updated)?;
                     let added = indexes::check(&state, &shadow, collection, key, &doc)?;
-                    indexes::shadow_write(&mut shadow, collection, key, &removed, &added);
+                    indexes::shadow_write(&mut shadow, &state, collection, key, &removed, &added);
                     deltas.push((removed, added));
                     planned.push((
                         collection.clone(),
@@ -171,7 +181,7 @@ impl NativeBackend {
                     vectors::keep_read_vector(&mut doc, previous.as_ref());
                     let doc = stamp(collection, key, collection_type, doc)?;
                     let added = indexes::check(&state, &shadow, collection, key, &doc)?;
-                    indexes::shadow_write(&mut shadow, collection, key, &removed, &added);
+                    indexes::shadow_write(&mut shadow, &state, collection, key, &removed, &added);
                     deltas.push((removed, added));
                     planned.push((
                         collection.clone(),
@@ -200,7 +210,7 @@ impl NativeBackend {
                     };
                     let doc = stamp(collection, &key, collection_type, merged)?;
                     let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
-                    indexes::shadow_write(&mut shadow, collection, &key, &removed, &added);
+                    indexes::shadow_write(&mut shadow, &state, collection, &key, &removed, &added);
                     deltas.push((removed, added));
                     planned.push((
                         collection.clone(),
@@ -220,7 +230,14 @@ impl NativeBackend {
                     let removed = base_doc(&state, &planned, &latest, collection, key)?
                         .map(|old| indexes::entries_of(&state, collection, &old))
                         .unwrap_or_default();
-                    indexes::shadow_write(&mut shadow, collection, key, &removed, &indexes::NONE);
+                    indexes::shadow_write(
+                        &mut shadow,
+                        &state,
+                        collection,
+                        key,
+                        &removed,
+                        &indexes::NONE,
+                    );
                     deltas.push((removed, Vec::new()));
                     planned.push((
                         collection.clone(),

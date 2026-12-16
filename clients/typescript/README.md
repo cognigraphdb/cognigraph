@@ -35,7 +35,7 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 | `mutate<T>(cgql, bindVars?)` → `T[]` | `POST /api/query` | no |
 | `batch(ops)` → results | `POST /api/batch`, all-or-nothing, at most 10,000 operations | no |
 | `documents.get(collection, key)` → document or `null` | `GET /api/documents/{c}/{k}` | yes |
-| `documents.list(collection, { limit, offset })` → `{ results, count, nextOffset }`: one page, 100 documents when `limit` is omitted, at most 1000; `nextOffset` is `null` on the last page | `GET /api/documents` | yes |
+| `documents.list(collection, { limit, offset })` → `{ results, count, nextOffset }`: one page, 100 documents when `limit` is omitted, at most 1000; `nextOffset` is `null` on the last page, and otherwise `offset` plus the rows of a nonempty page: any other value is a `ProtocolError`, and so is a page with a row that is not a document with a string `_id` and `_key` | `GET /api/documents` | yes |
 | `documents.iterate(collection, { pageSize, offset })` → async iterator over every document, fetching pages of `pageSize` (default 100, at most 1000) | `GET /api/documents`, one request per page | yes |
 | `documents.create(collection, doc)` | `POST /api/documents` | no |
 | `documents.update` / `replace` / `delete` | `PATCH` / `PUT` / `DELETE /api/documents/{c}/{k}` | no |
@@ -87,7 +87,7 @@ with the signal's reason, at any point of the call, and is never retried.
 | `ProviderNotConfiguredError` | 503 with `code: "provider_not_configured"`: the server runs without the provider the call needs, so a retry cannot help until it is configured. An `UnavailableError` | no |
 | `GatewayTimeoutError` | 504, usually from a proxy; a `ServerError` | yes |
 | `NetworkError` | connection refused or DNS failure, or a reset before or during the body (status 0) | yes |
-| `ProtocolError` | a success status whose body is not the documented JSON | no |
+| `ProtocolError` | a success status whose body is not the documented JSON: not JSON, empty, or without a field the helper returns, such as a login `token` or a created or listed document's `_key` (a document's own fields are not checked) | no |
 
 ## Retries
 
@@ -97,7 +97,9 @@ retryable failures (408, 429, 502, 503 other than `provider_not_configured`, 504
 `idempotent: true`) with full-jitter exponential backoff.
 It never waits less than the server's `Retry-After` and never more than
 `maxMs`. Mutations, batches, document writes, index changes and login are
-never retried automatically: a timed-out write may still have committed. For
+never retried automatically, even with `idempotent: true` in their call
+options (that flag is for `request` only): a timed-out write may still have
+committed. For
 those, catch the typed error and decide, for example by re-reading the
 document or using an idempotent `UPSERT`. A caller's `AbortSignal` stops a
 call and its retries at once.

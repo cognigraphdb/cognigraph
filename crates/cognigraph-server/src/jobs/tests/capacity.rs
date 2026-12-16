@@ -194,42 +194,33 @@ async fn quota_lowering_linearizes_before_final_admission() {
             .active_jobs
             .lock()
             .expect("active jobs lock")
+            .slots
             .is_empty()
     );
     state.jobs.shutdown().await;
 }
 
 #[tokio::test]
-async fn cancel_requested_gauge_only_drops_on_leaving_cancel_requested_and_never_wraps() {
+async fn cancellation_release_matches_the_whole_identity_and_is_idempotent() {
     let state = seeded().await;
-    let gauge = &state.jobs.metrics.cancel_requested;
-    gauge.store(2, Ordering::Relaxed);
-
-    // Leaving any other state must not touch the gauge.
-    state.jobs.release_cancel_requested(JobStatus::Running);
-    state.jobs.release_cancel_requested(JobStatus::Queued);
-    assert_eq!(gauge.load(Ordering::Relaxed), 2);
-
-    state
-        .jobs
-        .release_cancel_requested(JobStatus::CancelRequested);
-    state
-        .jobs
-        .release_cancel_requested(JobStatus::CancelRequested);
-    assert_eq!(gauge.load(Ordering::Relaxed), 0);
-
-    // A release without a matching request stays at zero instead of wrapping
-    // to u64::MAX, which would report every running job as cancel-requested.
-    state
-        .jobs
-        .release_cancel_requested(JobStatus::CancelRequested);
-    assert_eq!(gauge.load(Ordering::Relaxed), 0);
-    assert!(
-        state
-            .jobs
-            .metrics
-            .render(0, 0, 0)
-            .contains("cognigraph_jobs_active{status=\"cancel_requested\"} 0\n")
-    );
-    state.jobs.shutdown().await;
+    let jobs = &state.jobs;
+    let count = || jobs.active_jobs.lock().unwrap().cancellations.len();
+    for incarnation in ["old", "new"] {
+        jobs.active_jobs.lock().unwrap().cancellations.insert((
+            "first".into(),
+            incarnation.into(),
+            "job".into(),
+        ));
+    }
+    jobs.release_active("first", "old", "unrelated");
+    jobs.release_active("second", "old", "job");
+    assert_eq!(count(), 2);
+    for _ in 0..2 {
+        jobs.release_active("first", "old", "job");
+        assert_eq!(count(), 1);
+    }
+    jobs.release_active("first", "new", "job");
+    jobs.release_active("first", "new", "job");
+    assert_eq!(count(), 0);
+    jobs.shutdown().await;
 }

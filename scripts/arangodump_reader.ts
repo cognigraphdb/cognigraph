@@ -175,10 +175,12 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
   for (const entry of entries) {
     const path = join(directory, entry);
     if (lstatSync(path).isSymbolicLink()) throw new Rejected(error("unsafe_path", { file: entry }));
-    if (statSync(path).isDirectory()) {
+    const kind = statSync(path);
+    if (kind.isDirectory()) {
       const code = existsSync(join(path, "dump.json")) ? "multiple_databases" : "unknown_layout";
       throw new Rejected(error(code, { file: entry }));
     }
+    if (!kind.isFile()) throw new Rejected(error("unknown_layout", { file: entry }));
   }
   const names = new Set(entries);
   const marker = join(directory, "ENCRYPTION");
@@ -193,11 +195,18 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
     throw new Rejected(error("corrupt_dump_metadata"));
   }
   if (!isObject(metadata)) throw new Rejected(error("corrupt_dump_metadata"));
-  if (truthy(metadata.useVPack) || entries.some((name) => VPACK.test(name))) {
+  if (
+    truthy(metadata.useVPack) ||
+    entries.some((name) => !name.startsWith(".") && VPACK.test(name))
+  ) {
     throw new Rejected(error("vpack_unsupported"));
   }
   const layout: Layout = { structures: new Map(), data: new Map(), views: [], ignored: [] };
   for (const name of entries.filter((n) => n !== "dump.json" && n !== "ENCRYPTION")) {
+    if (name.startsWith(".")) {
+      layout.ignored.push(name);
+      continue;
+    }
     const structure = name.match(STRUCTURE);
     const data = structure ? null : name.match(DATA);
     const view = structure || data ? null : name.match(VIEW);
@@ -207,7 +216,6 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
       const part = data.groups?.part;
       layout.data.set(stem, [...(layout.data.get(stem) ?? []), [part ? Number(part) : -1, name]]);
     } else if (view) layout.views.push(view.groups?.name as string);
-    else if (name.startsWith(".")) layout.ignored.push(name);
     else throw new Rejected(error("unknown_layout", { file: name }));
   }
   const orphans = [...layout.data.keys()]
@@ -236,14 +244,22 @@ function indexesOf(
   kind: string,
   definitions: Json[],
   notCarried: Json[],
-): Constraint[] {
+): Constraint[] | null {
   const carried: Constraint[] = [];
   for (const index of definitions) {
     const type = get(index, "type");
     if (IMPLICIT_INDEXES.has(type)) continue;
     const listed = get(index, "fields");
     const fields: Json[] = truthy(listed) && Array.isArray(listed) ? listed : [];
-    const flat = fields.every((f) => typeof f === "string" && !f.includes("[*]"));
+    // Match Native's nonempty field check, including Unicode whitespace.
+    if (
+      UNIQUE_TYPES.has(type) &&
+      truthy(get(index, "unique")) &&
+      (!fields.length || fields.some((f) => typeof f === "string" && /^\p{White_Space}*$/u.test(f)))
+    )
+      return null;
+    const flat =
+      fields.length > 0 && fields.every((f) => typeof f === "string" && !f.includes("[*]"));
     let reason: string;
     if (UNIQUE_TYPES.has(type) && flat && truthy(get(index, "unique"))) {
       if (kind === "edge") reason = "edge_unique_unsupported";
@@ -326,7 +342,9 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
       structure = JSON.parse(DECODER.decode(readFileSync(join(directory, structureName))));
       parameters = get(structure, "parameters", undefined);
       name = get(parameters, "name", undefined);
-      kind = KINDS[get(parameters, "type", undefined)] as string;
+      const type = get(parameters, "type");
+      if (typeof type !== "number") throw new Error("structure");
+      kind = KINDS[type] as string;
       if (!isObject(parameters) || typeof name !== "string" || !kind) throw new Error("structure");
     } catch {
       errors.push(error("corrupt_structure_file", { file: structureName }));
@@ -384,6 +402,11 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
     const pending: Json[] = [];
     const listed = get(structure, "indexes", []);
     const constraints = indexesOf(name, kind, Array.isArray(listed) ? listed : [], pending);
+    if (!constraints) {
+      errors.push(error("corrupt_structure_file", { file: structureName }));
+      failed.add(name);
+      continue;
+    }
     const held = constraints.map(() => new Set<string>());
     try {
       for (const [, dataName] of parts) {

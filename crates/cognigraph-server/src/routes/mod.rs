@@ -18,6 +18,8 @@ pub mod graph;
 pub mod health;
 #[cfg(feature = "enterprise")]
 pub mod jobs;
+#[cfg(test)]
+mod key_portability_tests;
 pub mod lua;
 mod lua_errors;
 #[cfg(feature = "enterprise")]
@@ -39,6 +41,8 @@ pub mod search;
 pub mod semantic_repairs;
 #[cfg(feature = "enterprise")]
 pub mod sideviews;
+#[cfg(test)]
+mod snapshot_container_tests;
 #[cfg(feature = "enterprise")]
 pub(crate) mod stored_reads;
 #[cfg(feature = "enterprise")]
