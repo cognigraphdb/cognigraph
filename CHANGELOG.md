@@ -16,6 +16,10 @@ Enterprise and stored data:
   import used to be refused.
 - Data integrity: a delayed or repeated tenant deletion no longer removes a
   tenant created since under the same name. It answers 409.
+- Data integrity: a promotion or rejection checks the jobs its evidence came
+  from before it is stored. Over a damaged job record it is refused and blocks
+  promotion writes until recovery. Such a promotion used to be accepted, and
+  the next decision was refused.
 - Fix: a job whose write the store refuses stays scheduled and is tried again.
   A retry right after a cancellation runs, one unreadable record no longer
   holds back the jobs recovered before it, and a panic while a failure is
@@ -25,6 +29,10 @@ Enterprise and stored data:
   blocks a healthy tenant's jobs and promotions. An import waits for running
   work before it pauses the queue, and one that succeeds ends an earlier
   failed recovery.
+- Change: while a server that has just started waits for a tenant's store, a
+  new or retried job can be answered with a temporary 429.
+- Change: recovery answers 503 and names the record when the stored input of a
+  job is missing or unreadable.
 - Change: both recovery routes answer 409 for stored promotion records that
   contradict each other, and for a worker that is still busy. An import that
   was stored and then refused by the governance checks always answers 409; it
@@ -65,6 +73,9 @@ Command line:
 - Change: a failed import says whether the request was applied, as far as that
   is known, and how many were acknowledged before it. It stops at a reply that
   does not confirm the import.
+- Change: import no longer follows a redirect. Use the server's final address.
+- Change: a dump import refuses a collection type given as text and an empty or
+  blank field name in a unique index.
 - Change: exit status 7 means that a command completed but its result could
   not be written, for example to a closed pipe (it used to panic with 101).
   Exit status 6 means that a dump import or `store remove-row` published its

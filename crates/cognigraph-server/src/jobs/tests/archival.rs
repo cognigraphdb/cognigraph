@@ -220,9 +220,28 @@ async fn reconciliation_refuses_to_delete_a_divergent_hot_archive_duplicate() {
     let mut divergent = finished.clone();
     divergent.result = Some(json!({"unexpected": "different terminal outcome"}));
     state.jobs.create_raw("default", &divergent).await.unwrap();
+    crate::tenancy::recover_at_startup(&state).await.unwrap();
+    use tower::ServiceExt;
+    let response = crate::routes::admin::router()
+        .with_state(state.clone())
+        .oneshot(
+            axum::http::Request::post("/jobs/recover")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+    let fail = crate::tenancy::retry_failed_recovery(&state, "default", "default").await;
+    assert!(
+        matches!(fail, Err(CogniGraphError::DocumentConflict(_))),
+        "{fail:?}"
+    );
+
     assert!(matches!(
         state.jobs.reconcile_fully("default", "default").await,
-        Err(CogniGraphError::BackendError(_))
+        Err(CogniGraphError::DocumentConflict(_))
     ));
     assert!(
         state

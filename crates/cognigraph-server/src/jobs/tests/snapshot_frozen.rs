@@ -233,3 +233,161 @@ async fn a_backup_repairs_a_missing_or_unreadable_body() {
     }
     state.jobs.shutdown().await;
 }
+#[tokio::test]
+async fn inline_backup_repairs_a_split_job_and_round_trips() {
+    for (unreadable, collection) in [true, false].into_iter().flat_map(|damage| {
+        [
+            None,
+            Some(json!({"type":"document"})),
+            Some(json!({"documents":{}})),
+        ]
+        .map(|entry| (damage, entry))
+    }) {
+        let (store, state, id, hot, body) = terminal().await;
+        store
+            .delete_document(JOB_BODIES_COLLECTION, &id)
+            .await
+            .unwrap();
+        if unreadable {
+            let mut damaged = body.clone();
+            damaged["_execution"] = json!("garbage");
+            store
+                .create_document(JOB_BODIES_COLLECTION, damaged)
+                .await
+                .unwrap();
+        }
+        let mut snapshot =
+            json!({"collections":{JOBS_COLLECTION:{"type":"document","documents":{&id:hot}}}});
+        if let Some(entry) = collection {
+            snapshot["collections"][JOB_BODIES_COLLECTION] = entry;
+        }
+        state.promotions.ensure_repository("default").await.unwrap();
+        let mut malformed = snapshot.clone();
+        malformed["collections"][JOBS_COLLECTION]["documents"][&id]["_execution"] =
+            json!("garbage");
+        let before = store.export_snapshot().await.unwrap();
+        let error = state
+            .promotions
+            .import_snapshot("default", "default", malformed)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, CogniGraphError::ValidationError(reason) if reason.contains(&format!("{JOBS_COLLECTION}/{id}")))
+        );
+        assert_eq!(store.export_snapshot().await.unwrap(), before);
+        state
+            .promotions
+            .import_snapshot("default", "default", snapshot)
+            .await
+            .unwrap();
+        let job = state.jobs.get("default", "default", &id).await.unwrap();
+        assert_eq!(job.public_value()["input"], body["input"]);
+        let restored = AppState::new_shared(Arc::new(NativeBackend::new()));
+        restored
+            .promotions
+            .import_snapshot("default", "default", store.export_snapshot().await.unwrap())
+            .await
+            .unwrap();
+        assert!(restored.jobs.get("default", "default", &id).await.is_ok());
+        restored.jobs.shutdown().await;
+        state.jobs.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn inline_repair_validates_detached_documents_before_comparing_them() {
+    let (store, state, id, hot, body) = terminal().await;
+    store
+        .delete_document(JOB_BODIES_COLLECTION, &id)
+        .await
+        .unwrap();
+    state.promotions.ensure_repository("default").await.unwrap();
+    let before = store.export_snapshot().await.unwrap();
+    let mut malformed = body.clone();
+    malformed["_execution"] = json!("garbage");
+    let mut different = body.clone();
+    different["_execution"]["extra"] = json!("different");
+    for (entry, conflict) in [
+        (json!({"documents":null}), false),
+        (json!({"documents":{&id:malformed}}), false),
+        (json!({"documents":{&id:different}}), true),
+    ] {
+        let snapshot = json!({"collections":{JOBS_COLLECTION:{"documents":{&id:hot}}, JOB_BODIES_COLLECTION:entry}});
+        let error = state
+            .promotions
+            .import_snapshot("default", "default", snapshot)
+            .await
+            .unwrap_err();
+        if conflict {
+            assert!(matches!(error, CogniGraphError::DocumentConflict(_)));
+        } else {
+            let CogniGraphError::ValidationError(reason) = error else {
+                panic!("{error:?}")
+            };
+            if entry["documents"].is_object() {
+                assert!(reason.contains(&format!("{JOB_BODIES_COLLECTION}/{id}")));
+                assert!(!reason.contains("garbage"));
+            }
+        }
+        assert_eq!(store.export_snapshot().await.unwrap(), before);
+    }
+    state.jobs.shutdown().await;
+}
+
+#[tokio::test]
+async fn recovery_names_a_missing_or_unreadable_body_until_restore() {
+    use tower::ServiceExt;
+    for unreadable in [false, true] {
+        let (store, state, id, _, body) = terminal().await;
+        let header = store.get_document(JOBS_COLLECTION, &id).await.unwrap();
+        store
+            .delete_document(JOB_BODIES_COLLECTION, &id)
+            .await
+            .unwrap();
+        if unreadable {
+            store
+                .create_document(JOB_BODIES_COLLECTION, json!({"_key":id}))
+                .await
+                .unwrap();
+        }
+        crate::tenancy::recover_at_startup(&state).await.unwrap();
+        let response = crate::routes::admin::router()
+            .with_state(state.clone())
+            .oneshot(
+                axum::http::Request::post("/jobs/recover")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let text = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&text).contains(&format!("{JOB_BODIES_COLLECTION}/{id}")));
+        assert_eq!(
+            store.get_document(JOBS_COLLECTION, &id).await.unwrap(),
+            header
+        );
+        state
+            .promotions
+            .import_snapshot(
+                "default",
+                "default",
+                json!({"collections":{
+                    JOB_BODIES_COLLECTION:{"documents":{&id:body}}
+                }}),
+            )
+            .await
+            .unwrap();
+        crate::tenancy::retry_failed_recovery(&state, "default", "default")
+            .await
+            .unwrap();
+        assert!(state.tenant_recovery.failed().is_empty());
+        state.jobs.shutdown().await;
+    }
+}

@@ -113,7 +113,7 @@ impl JobManager {
                                 archived
                             }
                             Some(_) => {
-                                return Err(CogniGraphError::BackendError(format!(
+                                return Err(CogniGraphError::DocumentConflict(format!(
                                     "job `{}` has an unsafe archive duplicate",
                                     job.id
                                 )));
@@ -257,7 +257,7 @@ impl JobManager {
                             Some(archived)
                         }
                         (Some(_), Some(_)) => {
-                            return Err(CogniGraphError::BackendError(format!(
+                            return Err(CogniGraphError::DocumentConflict(format!(
                                 "job `{}` has an unsafe archive duplicate",
                                 catalog.job.id
                             )));

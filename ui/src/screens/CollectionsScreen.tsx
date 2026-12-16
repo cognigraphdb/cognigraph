@@ -26,7 +26,6 @@ import {
 import { collectionStatus, UNREACHABLE_NOTICE } from "../lib/collection-status.ts";
 import { documentCreateBody } from "../lib/document-create.ts";
 import type { DocumentEdit } from "../lib/document-edit.ts";
-import { filterDocuments } from "../lib/documents.ts";
 import type {
   ConnectionStatus,
   DocumentDraft,
@@ -34,6 +33,13 @@ import type {
   JsonObject,
   Notify,
 } from "../types.ts";
+
+interface PendingRead {
+  key: string;
+  read: DocumentRequest;
+  // A later read can see an edit, a deletion (null), or a recreation.
+  latest?: GraphDocument | null;
+}
 
 interface CollectionsScreenProps {
   api: CogniGraphApi;
@@ -72,11 +78,24 @@ export function CollectionsScreen({
   const [created, setCreated] = useState<GraphDocument>();
   const createdKey = useRef<string | undefined>(undefined);
   createdKey.current = created?._key;
-  /** A later read of the created document replaces its read-back, which
-   * would otherwise come back once the page or search no longer has it. */
-  const updateCreated = (rows: readonly GraphDocument[]) => {
-    const stored = rows.find((row) => row._key === createdKey.current);
+  /** A page or search may observe a newer version while an exact read
+   * after creation or a refused write is in flight. */
+  const pendingReads = useRef(new Set<PendingRead>());
+  const observeRows = (rows: readonly GraphDocument[], missing?: readonly string[]) => {
+    for (const pending of pendingReads.current) {
+      if (!pending.read.onScreen()) continue;
+      const match = rows.find((row) => row._key === pending.key);
+      if (match) pending.latest = match;
+      else if (missing?.includes(pending.key)) pending.latest = null;
+    }
+    const key = createdKey.current;
+    if (!key) return;
+    const stored = rows.find((row) => row._key === key);
     if (stored) setCreated(stored);
+    else if (missing?.includes(key)) {
+      createdKey.current = undefined;
+      setCreated(undefined);
+    }
   };
   const tableRegion = useRef<HTMLElement>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -105,12 +124,13 @@ export function CollectionsScreen({
   // A new search result selects its first hit unless the selection is among
   // the hits or is the document just created.
   const hits = searchState.result?.documents;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `updateCreated` reads only a ref.
+  const missingKeys = searchState.result?.missingKeys;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `observeRows` reads only a ref.
   useEffect(() => {
     if (!hits) return;
-    updateCreated(hits);
+    observeRows(hits, missingKeys);
     setSelectedKey((current) => keptSelection(current, hits, createdKey.current));
-  }, [hits]);
+  }, [hits, missingKeys]);
   const browsed = useCollectionPage(api, collection, {
     page,
     pageSize,
@@ -120,11 +140,7 @@ export function CollectionsScreen({
     createdKey: created?._key,
     onPage: setPage,
     onLoaded: (rows, offPage, missing) => {
-      if (missing && createdKey.current === missing) {
-        createdKey.current = undefined;
-        setCreated(undefined);
-      }
-      updateCreated(offPage ? [offPage] : rows);
+      observeRows(offPage ? [...rows, offPage] : rows, missing ? [missing] : undefined);
       const retained = offPage?._key ?? createdKey.current;
       setSelectedKey((current) => keptSelection(current, rows, retained));
     },
@@ -188,12 +204,8 @@ export function CollectionsScreen({
   const edited = editingId
     ? activeDocs.find((doc) => doc._id === editingId && doc._key === selectedKey)
     : undefined;
-  // A matching search hit outside the chosen page must stay outside
-  // the inspector too. Only filter changes in the data need this fallback.
-  const hiddenEdit =
-    edited && !filterDocuments([edited], { category, embedding, search: "" }).length
-      ? edited
-      : undefined;
+  // A repeated search can move the edited hit to another page.
+  const hiddenEdit = edited && !view.visible.includes(edited) ? edited : undefined;
   const selected = selectedDocument(
     view.visible,
     selectedKey,
@@ -207,8 +219,23 @@ export function CollectionsScreen({
     editing,
     followed: editing || shownKey === chosenKey || shownKey === created?._key,
   };
+  // Explicit navigation releases an off-page editor. An editor that
+  // remains mounted must still be tracked on the next background read.
+  const leaveHiddenEditor = (
+    destination: number,
+    size: number,
+    filters = { category, embedding },
+  ) => {
+    if (!edited || edited._key === createdKey.current) return;
+    const next = collectionView(activeDocs, filters, {
+      page: destination,
+      pageSize: size,
+      search: Boolean(serverQuery),
+    });
+    if (!next.visible.includes(edited)) setEditingId(undefined);
+  };
   const changePageSize = (size: number) => {
-    if (hiddenEdit) setEditingId(undefined);
+    leaveHiddenEditor(1, size);
     setChosenKey(undefined);
     setPageSize(size);
     setPage(1);
@@ -229,7 +256,7 @@ export function CollectionsScreen({
   }
   const filterChanged = (field: "category" | "embedding") => (value: string) => {
     const filters = { category, embedding, search: "", [field]: value };
-    if (edited && !filterDocuments([edited], filters).length) setEditingId(undefined);
+    leaveHiddenEditor(1, pageSize, filters);
     if (field === "category") setCategory(value);
     else setEmbedding(value);
     if (serverQuery) setPage(1);
@@ -237,6 +264,9 @@ export function CollectionsScreen({
 
   /** Shows an acknowledged write: the stored document, or null once deleted. */
   const applyWrite = (key: string, document: GraphDocument | null) => {
+    for (const pending of pendingReads.current) {
+      if (pending.key === key && pending.read.onScreen()) pending.latest = document;
+    }
     browsed.applyWrite(key, document);
     searchState.applyWrite(key, document);
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
@@ -247,13 +277,26 @@ export function CollectionsScreen({
 
   /** Reads a document back and shows it as it is stored now, or drops it when
    * it is gone; again if another write was acknowledged during the read. */
-  const showStored = async (key: string): Promise<void> => {
+  const showStored = async (
+    key: string,
+    refusal?: DocumentRequest,
+  ): Promise<"missing" | undefined> => {
     const read = beginRequest(key);
+    const pending: PendingRead = { key, read };
+    if (refusal) pendingReads.current.add(pending);
     let stored: GraphDocument | null;
     try {
       stored = normalizeDocument(await api.getExact<JsonObject>(documentPath(key)), collection);
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) {
+        // A refused update already proved absence. A failed follow-up cannot
+        // establish a recreation or invalidate a later acknowledged write.
+        if (refusal) {
+          if (pending.latest === undefined && refusal.onScreen() && !refusal.overtaken()) {
+            applyWrite(key, null);
+          }
+          return;
+        }
         notify(
           `Document ${key} was changed, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
           "warning",
@@ -261,10 +304,13 @@ export function CollectionsScreen({
         return;
       }
       stored = null;
+    } finally {
+      if (refusal) pendingReads.current.delete(pending);
     }
-    if (!read.onScreen()) return;
-    if (read.overtaken()) return showStored(key);
+    if (!read.onScreen() || pending.latest !== undefined) return;
+    if (read.overtaken()) return showStored(key, refusal);
     applyWrite(key, stored);
+    if (!stored) return "missing";
   };
 
   /** Shows what a write's answer says it left, unless another write of the
@@ -315,6 +361,8 @@ export function CollectionsScreen({
       setDialog(null);
       const key = String(created._key);
       const read = beginRequest(key);
+      const pending: PendingRead = { key, read };
+      pendingReads.current.add(pending);
       let stored: JsonObject;
       try {
         stored = await api.getExact<JsonObject>(documentPath(key));
@@ -328,6 +376,8 @@ export function CollectionsScreen({
           "warning",
         );
         return;
+      } finally {
+        pendingReads.current.delete(pending);
       }
       if (!onScreen()) {
         notify(`Document created through the API${elsewhere}`);
@@ -335,10 +385,10 @@ export function CollectionsScreen({
       }
       // An exact-key search can expose the row before its first read
       // returns. Keep any later acknowledged edit or deletion in force.
-      if (read.overtaken()) return;
+      if (read.overtaken() || pending.latest === null) return;
       const dialogNow = currentDialog.current;
       if (inspected.current.editing || (dialogNow && dialogNow !== opened)) return announce();
-      const document = normalizeDocument(stored, collection);
+      const document = pending.latest ?? normalizeDocument(stored, collection);
       // Shown from its read-back; the page is read again rather than having
       // the document spliced in, so it keeps `pageSize` rows in server order.
       createdKey.current = document._key;
@@ -369,25 +419,12 @@ export function CollectionsScreen({
     if (!selected) return;
     setChosenKey(selected._key);
     const write = beginRequest(selected._key);
+    let response: { model?: string };
     try {
-      const response = await api.post<{ model?: string }>(
+      response = await api.post<{ model?: string }>(
         "/documents/embed",
         embedDocumentRequest(collection, selected),
       );
-      const embedded = `Embedded through ${response.model ?? "the configured provider"}`;
-      if (!write.onScreen()) {
-        reportLateWrite(api, collection, selected._key);
-        notify(`${embedded}${elsewhere}`);
-        return;
-      }
-      // The server stored the vector; show the document as it now is.
-      const saved = await api.getExact<JsonObject>(documentPath(selected._key));
-      if (!write.onScreen()) {
-        notify(`${embedded}${elsewhere}`);
-        return;
-      }
-      await showWritten(write, selected._key, normalizeDocument(saved, collection));
-      notify(embedded);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         notify(
@@ -395,12 +432,27 @@ export function CollectionsScreen({
           "warning",
         );
         if (!write.onScreen()) return;
-        browsed.refresh();
-        await showStored(selected._key);
+        await showStored(selected._key, write);
+        if (write.onScreen()) browsed.refresh();
         return;
       }
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
+      return;
     }
+    const embedded = `Embedded through ${response.model ?? "the configured provider"}`;
+    if (!write.onScreen()) {
+      reportLateWrite(api, collection, selected._key);
+      notify(`${embedded}${elsewhere}`);
+      return;
+    }
+    // Acknowledge the POST independently of its subsequent read.
+    write.acknowledge();
+    const outcome = await showStored(selected._key);
+    if (!write.onScreen()) notify(`${embedded}${elsewhere}`);
+    else if (outcome === "missing") {
+      browsed.refresh();
+      notify(`${embedded}. Document ${selected._key} was deleted afterward.`, "warning");
+    } else notify(embedded);
   };
 
   const deleteDocument = async (target: DeleteTarget) => {
@@ -494,7 +546,7 @@ export function CollectionsScreen({
           documents={view.visible}
           onPage={(destination) => {
             if (destination !== page) {
-              setEditingId(undefined);
+              leaveHiddenEditor(destination, pageSize);
               setChosenKey(undefined);
             }
             setPage(destination);

@@ -61,6 +61,7 @@ impl JobManager {
             self.metrics.canceled.fetch_add(1, Ordering::Relaxed);
             self.release_active(tenant, incarnation, id);
             self.remove_scheduled(tenant, id);
+            self.forget_stranded(tenant, id);
         }
         Ok(Mutation { job, changed: true })
     }
@@ -127,7 +128,7 @@ impl JobManager {
                 job.status
             )));
         }
-        let tenant_limit = self.tenant_active_limit(&state, tenant).await?;
+        let tenant_limit = self.admission_limit(&state, tenant).await?;
         self.reserve_active(tenant, incarnation, id, tenant_limit)?;
         // Marked before the queued record is written, as on submission:
         // recovery may have cleared the marker while the job was finished,

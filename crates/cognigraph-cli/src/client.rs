@@ -143,9 +143,25 @@ pub struct Api {
 impl Api {
     /// A client built by [`http_client_builder`].
     pub fn new(base: String, token: Option<String>, timeout: Option<Duration>) -> Self {
-        let http = http_client_builder(timeout)
-            .build()
-            .expect("the HTTP client could not be built");
+        Self::build(base, token, http_client_builder(timeout))
+    }
+
+    /// A redirect can follow a committed POST. A subsequent response says
+    /// nothing about that write and a 307 could even replay it.
+    pub fn for_import(base: String, token: Option<String>, timeout: Option<Duration>) -> Self {
+        Self::build(
+            base,
+            token,
+            http_client_builder(timeout).redirect(reqwest::redirect::Policy::none()),
+        )
+    }
+
+    fn build(
+        base: String,
+        token: Option<String>,
+        builder: reqwest::blocking::ClientBuilder,
+    ) -> Self {
+        let http = builder.build().expect("the HTTP client could not be built");
         Self { base, token, http }
     }
 
@@ -312,7 +328,8 @@ pub fn read_password() -> Result<String, String> {
     {
         return Ok(password);
     }
-    eprint!("password: ");
+    use std::io::Write as _;
+    let _ = write!(std::io::stderr().lock(), "password: ");
     let stdin = std::io::stdin();
     let fd = stdin.as_fd();
     let tty = rustix::termios::isatty(fd).then_some(fd);

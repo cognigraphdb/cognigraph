@@ -27,6 +27,8 @@ use crate::state::AppState;
 #[derive(Default)]
 pub struct RecoveryLedger {
     deferred: Mutex<HashMap<String, String>>,
+    // Unlike unmarked, lazily opened tenants, these may own active slots.
+    waiting_for_count: Mutex<std::collections::HashSet<String>>,
     /// Recovery errors by tenant and incarnation, until that incarnation is
     /// recovered or retired. A new tenant of the same name never meets them.
     failed: Mutex<HashMap<(String, String), String>>,
@@ -46,6 +48,11 @@ impl RecoveryLedger {
     /// The tenant was recovered by other means (activation after suspension).
     pub fn forget(&self, tenant: &str) {
         self.deferred.lock().recover().remove(tenant);
+        self.waiting_for_count.lock().recover().remove(tenant);
+    }
+
+    pub(crate) fn awaiting_job_count(&self) -> bool {
+        !self.waiting_for_count.lock().recover().is_empty()
     }
 
     fn deferred_incarnation(&self, tenant: &str) -> Option<String> {
@@ -343,6 +350,12 @@ pub async fn recover_at_startup(state: &AppState) -> Result<Vec<(String, usize)>
                     // It may hold work: a restart before then must find it.
                     mark_pending_work(state, &tenant).await?;
                     state.tenant_recovery.defer(&tenant, &incarnation);
+                    state
+                        .tenant_recovery
+                        .waiting_for_count
+                        .lock()
+                        .recover()
+                        .insert(tenant.clone());
                     waiting.push((tenant, incarnation));
                 }
                 Err(error) => return Err(error),

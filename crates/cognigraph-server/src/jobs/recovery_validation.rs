@@ -66,7 +66,15 @@ impl JobManager {
                         incarnation,
                         job.clone(),
                         origin,
-                    )?;
+                    )
+                    .map_err(|error| match error {
+                        // This verifies the record already read. A digest
+                        // mismatch here is a conflict, not a store failure.
+                        CogniGraphError::BackendError(reason) => {
+                            CogniGraphError::DocumentConflict(reason)
+                        }
+                        other => other,
+                    })?;
                 } else if job
                     .result
                     .as_ref()

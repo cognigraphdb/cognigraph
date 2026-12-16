@@ -94,7 +94,8 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
 
 ## Mapping
 
-- **Collections.** Structure `type` 2 is a document collection, 3 an edge
+- **Collections.** Structure type must be a JSON number. A string such as "2"
+  gives `corrupt_structure_file`. Type 2 is a document collection, 3 an edge
   collection; both are created, including empty ones. System collections
   (`_` prefix or `isSystem`) are excluded and listed.
 - **Names.** A collection name must be a CGQL identifier
@@ -127,7 +128,9 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
   plain field paths of a document collection becomes an enforced CogniGraph
   unique constraint with the same fields and `sparse` flag; the data is
   checked against it first (`unique_violation`). A constraint keeps the
-  ArangoDB index name. Unique indexes on edge collections are reported
+  ArangoDB index name. A unique index of these types with a missing, empty
+  or non-array field list or a blank field name gives `corrupt_structure_file` even on an empty
+  collection. Unique indexes on edge collections are reported
   `edge_unique_unsupported`.
 - **Everything else is reported, never enforced:** non-unique indexes
   (`non_unique_index`), TTL, geo, fulltext, inverted, multi-dimensional and

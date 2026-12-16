@@ -1,6 +1,15 @@
 //! `cognigraph` — administration CLI for a running CogniGraph server.
 //! Connection via --url/--token or COGNIGRAPH_URL/COGNIGRAPH_TOKEN.
 
+// Diagnostics are best effort. A closed stderr must not change a command's
+// exit status, especially after publishing a file.
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod api_path;
 mod arangodump;
 mod args;
@@ -40,9 +49,7 @@ fn print_result(text: &str) {
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush());
     if let Err(error) = written {
-        // Standard error may be the same closed pipe.
-        let _ = writeln!(
-            std::io::stderr(),
+        diagnostic!(
             "error: the command completed, but its result could not be written to standard output: {error}"
         );
         std::process::exit(EXIT_RESULT_NOT_WRITTEN);
@@ -54,7 +61,7 @@ fn main() {
     let invocation = match parse(&raw) {
         Ok(invocation) => invocation,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
@@ -63,7 +70,7 @@ fn main() {
         return;
     }
     if invocation.token.is_some() {
-        eprintln!("{}", client::TOKEN_FLAG_WARNING);
+        diagnostic!("{}", client::TOKEN_FLAG_WARNING);
     }
     // Offline: no server, URL or token.
     if let Command::ImportArangodump(options) = &invocation.command {
@@ -79,7 +86,7 @@ fn main() {
     ) {
         Ok(url) => url,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
@@ -91,7 +98,7 @@ fn main() {
     ) {
         Ok(token) => token,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
@@ -99,11 +106,15 @@ fn main() {
     let timeout = match client::request_timeout(invocation.timeout_secs, timeout_env.as_deref()) {
         Ok(timeout) => timeout,
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(2);
         }
     };
-    let api = Api::new(url, token, timeout);
+    let api = if matches!(invocation.command, Command::Import { .. }) {
+        Api::for_import(url, token, timeout)
+    } else {
+        Api::new(url, token, timeout)
+    };
 
     match run(&api, invocation.command) {
         Ok(Some(output)) => {
@@ -112,7 +123,7 @@ fn main() {
         }
         Ok(None) => {}
         Err(message) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             std::process::exit(1);
         }
     }
@@ -151,7 +162,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
                     write_new_private_file_with(&path, |file| {
                         snapshot_export::copy_checked_snapshot(response, file)
                     })?;
-                    eprintln!("snapshot written to {path}");
+                    diagnostic!("snapshot written to {path}");
                     Ok(None)
                 }
                 None => {
@@ -833,7 +844,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             let plan = fetch_artifact_recovery_plan(api, &evidence_id)?;
             if let Some(path) = out {
                 write_new_private_file(&path, &plan.canonical_bytes().map_err(|e| e.to_string())?)?;
-                eprintln!("artifact recovery plan written to {path}");
+                diagnostic!("artifact recovery plan written to {path}");
                 Ok(None)
             } else {
                 Ok(Some(serde_json::to_value(plan).map_err(|e| e.to_string())?))

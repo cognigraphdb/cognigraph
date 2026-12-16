@@ -91,10 +91,13 @@ impl JobManager {
     /// Remember a job whose record could not leave an active state. `None`
     /// means it should be requeued; `Some` carries the failure to record.
     pub(super) fn remember_stranded(&self, tenant: &str, id: &str, failure: Option<String>) {
-        self.stranded
-            .lock()
-            .recover()
-            .insert((tenant.to_string(), id.to_string()), failure);
+        self.stranded.lock().recover().insert(
+            (tenant.to_string(), id.to_string()),
+            StrandedJobState {
+                failure,
+                panicked: false,
+            },
+        );
     }
 
     /// The dispatcher's own work on a job panicked. The panic is contained, so
@@ -113,12 +116,13 @@ impl JobManager {
             panic,
             "the dispatcher panicked over a durable job; the job keeps its stored status until POST /api/admin/jobs/recover or a restart"
         );
-        let message = format!("job `{id}` could not be updated after a panic; see the server log");
-        self.data_errors
-            .lock()
-            .recover()
-            .insert(tenant.to_string(), message);
-        self.remember_stranded(tenant, id, failure);
+        self.stranded.lock().recover().insert(
+            (tenant.to_string(), id.to_string()),
+            StrandedJobState {
+                failure,
+                panicked: true,
+            },
+        );
     }
 
     pub(super) fn forget_stranded(&self, tenant: &str, id: &str) {
@@ -168,7 +172,7 @@ impl JobManager {
             .recover()
             .iter()
             .filter(|((stranded_tenant, _), _)| stranded_tenant == tenant)
-            .map(|((_, id), failure)| (id.clone(), failure.clone()))
+            .map(|((_, id), state)| (id.clone(), state.failure.clone()))
             .collect();
         let paused = self.tenant_paused(tenant) || self.shutting_down.load(Ordering::Acquire);
         let mut waiting = HashSet::new();

@@ -245,3 +245,102 @@ async fn a_requeue_at_a_pause_that_cannot_read_the_job_is_counted() {
     assert_eq!(jobs.stranded_count("default"), 0);
     jobs.shutdown().await;
 }
+
+#[tokio::test]
+async fn failure_writes_stop_at_a_new_retry() {
+    let state = seeded().await;
+    let jobs = &state.jobs;
+    jobs.fail_job_record_writes(&[JobStatus::Running, JobStatus::Failed], 3);
+    let id = submit(&state, "raced").await;
+    attempts(&state, 2).await;
+    let actor = || JobActor::request(None);
+    let cancel = jobs
+        .cancel("default", "default", &id, actor(), None)
+        .await
+        .unwrap();
+    let retry = || {
+        jobs.retry(
+            state.clone(),
+            "default",
+            "default",
+            &id,
+            actor(),
+            "fresh",
+            RetryMode::Restart,
+            None,
+        )
+    };
+    let res = retry().await.unwrap();
+    drained(&state).await;
+    let replay = retry().await.unwrap();
+    assert_eq!(cancel.job.status, JobStatus::Canceled);
+    assert_eq!(res.job.status, JobStatus::Queued);
+    assert!(replay.replayed);
+    assert_eq!(replay.job.attempt, 1);
+    assert!(jobs.active_jobs.lock().unwrap().slots.is_empty());
+    jobs.shutdown().await;
+    assert_eq!(replay.job.status, JobStatus::Succeeded);
+}
+#[tokio::test]
+async fn canceling_the_front_preserves_the_tenant_delay() {
+    let state = seeded().await;
+    let jobs = &state.jobs;
+    jobs.fail_job_record_writes(&[JobStatus::Running, JobStatus::Failed], 4);
+    let a = submit(&state, "refused").await;
+    let b = submit(&state, "later").await;
+    let deadline = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let waiting = {
+                let scheduler = jobs.scheduler.lock().unwrap();
+                scheduler
+                    .by_tenant
+                    .get("default")
+                    .and_then(|queue| queue.front())
+                    .filter(|work| work.id == b)
+                    .and_then(|work| work.retry_at)
+            };
+            if let Some(deadline) = waiting {
+                break deadline;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    jobs.cancel("default", "default", &b, JobActor::request(None), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        jobs.scheduler.lock().unwrap().by_tenant["default"]
+            .front()
+            .unwrap()
+            .retry_at,
+        Some(deadline)
+    );
+    drained(&state).await;
+    assert!(tokio::time::Instant::now() >= deadline);
+    assert_eq!(status(&state, &a).await, JobStatus::Succeeded);
+    jobs.shutdown().await
+}
+
+#[tokio::test]
+async fn canceling_a_stranded_queued_job_restores_health() {
+    let (raw, state) = faulty().await;
+    state.jobs.cleanup.arm();
+    submit(&state, "before").await;
+    state.jobs.cleanup.wait().await;
+    let id = submit(&state, "panic-before-claim").await;
+    raw.panic_gets(JOBS_COLLECTION, true);
+    state.jobs.cleanup.release();
+    drained(&state).await;
+    raw.panic_gets(JOBS_COLLECTION, false);
+    assert!(state.jobs.health().unwrap_err().contains(&id));
+    state
+        .jobs
+        .cancel("default", "default", &id, JobActor::request(None), None)
+        .await
+        .unwrap();
+    assert_eq!(state.jobs.stranded_count("default"), 0);
+    state.jobs.health().unwrap();
+    state.jobs.shutdown().await;
+}

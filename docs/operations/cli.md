@@ -48,16 +48,19 @@ to inspect a proposal's evidence.
 
 Before sending the first import request, the CLI checks for repeated
 document keys within each collection, including equivalent JSON escapes.
-The same key in different collections is valid. Collections with more than
-65,536 keys or 4 MiB of keys write them to a private temporary file, in sorted
-runs, alongside the staged input. Allow temporary storage for the input and
-up to twice the size of the largest collection’s keys, plus 4 bytes for each
-key. The temporary files go to the directory in `TMPDIR`. An error names that
+The same key in different collections is valid. A batch spills to disk as soon
+as it reaches 65,536 keys or 4 MiB of decoded key bytes. With more than 128
+sorted runs, a merge can hold two copies at once. For the largest collection,
+allow **2 × (decoded key bytes + 4 bytes per key)** in addition to the staged
+input. Each copy includes the length of each key. The temporary files go to the directory in `TMPDIR`. An error names that
 directory when it cannot be written, and the input file when that cannot be
 read or changes during the copy.
 
 When a request fails, the CLI says what is known about it and how many
-requests the server acknowledged before. See
+requests the server acknowledged before. Import does not follow redirects.
+Use the final server URL. Before retrying a redirected request, verify the
+target because the write may already have committed. The refusal messages
+assume a direct reply from CogniGraph 2.10.0 or later. See
 [Recovery](recovery.md#backend-backup-and-restore).
 
 `export --out FILE` writes the server's bytes as they arrive into a private
@@ -126,8 +129,14 @@ Exit codes:
 | 2 | Usage error: unknown command or flag, a bad value, or a token file that cannot be read or holds no usable token |
 | 3, 4, 5 | `import --from-arangodump`: its own outcomes; see [below](#arangodb-dump-import) |
 | 6 | `import --from-arangodump` or `store remove-row` published the output but could not confirm directory durability. Keep the source and verify the output before retrying. |
-| 7 | The command completed, but its result could not be written to standard output, for example because `head` had closed the pipe. A change it made is stored: do not repeat the command because of this status. |
+| 7 | The command completed but printing help or an ordinary result failed, for example because `head` closed the pipe. Any change it made is stored. Do not repeat it solely because of this status. |
 | 3, 4 | `store check`: its own outcomes; see below the table |
+
+For `export`, writing the snapshot is part of the command. A closed pipe
+while copying to stdout or failure to write the destination file gives exit
+code 1. Discard incomplete output. A failed write of the `store check` list
+also gives 1. Dump import has separate report and publication outcomes
+[below](#arangodb-dump-import).
 
 `store check` has three outcomes, decided in this order: 3 when any row
 cannot be read, whether or not other rows share a value (see

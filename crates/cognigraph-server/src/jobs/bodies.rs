@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// A split header is unreadable without its required body. The store
+/// answered the lookup, so retrying the backend cannot repair the record.
+pub(super) fn missing_body(id: &str) -> CogniGraphError {
+    CogniGraphError::UnreadableRecord(format!(
+        "stored record `{JOB_BODIES_COLLECTION}/{id}` is missing"
+    ))
+}
+
 /// Whether a stored job document still carries its body inline.
 pub(crate) fn inline_body(document: &Value) -> bool {
     document.get("_execution").is_some()
@@ -89,9 +97,7 @@ impl JobManager {
         let document = self
             .stored_document(tenant, JOB_BODIES_COLLECTION, id)
             .await?
-            .ok_or_else(|| {
-                CogniGraphError::BackendError(format!("job `{id}` has no stored body"))
-            })?;
+            .ok_or_else(|| missing_body(id))?;
         let body = serde_json::from_value(document)
             .map_err(|error| unparseable(JOB_BODIES_COLLECTION, id, error))?;
         Ok(Arc::new(body))
@@ -201,7 +207,7 @@ impl JobManager {
                 .is_some()
                 && !self.duplicate_bodies_match(tenant, id).await?
             {
-                return Err(CogniGraphError::BackendError(format!(
+                return Err(CogniGraphError::DocumentConflict(format!(
                     "job `{id}` has an unsafe archive duplicate"
                 )));
             }

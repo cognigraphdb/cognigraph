@@ -559,6 +559,8 @@ themselves (import without FILE, password prompts) refuse --token-file -.
 EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
+  7 the command completed but ordinary output failed (including help).
+  Writing to stdout during snapshot export uses 1 on failure. So does store check.
   import --from-arangodump: 3 rejected, 4 failed before publication, 5 published but a report write failed.
   import --from-arangodump and store remove-row: 6 published with durability unconfirmed.
   store check: 3 unreadable rows found, 4 rows share a unique value.

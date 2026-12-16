@@ -190,6 +190,12 @@ impl JobManager {
         for (_, id) in ready {
             self.enqueue(state, tenant.to_string(), id);
         }
+        // With no worker held, a successful rebuild also resolves
+        // remembered jobs that have since become terminal or disappeared.
+        self.stranded
+            .lock()
+            .recover()
+            .retain(|(owner, _), _| owner != tenant);
         self.data_errors.lock().recover().remove(tenant);
         Ok(recovered)
     }

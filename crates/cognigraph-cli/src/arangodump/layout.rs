@@ -98,6 +98,18 @@ fn interpreted(path: &str, bytes: &[u8]) -> SourceFile {
     }
 }
 
+/// Match the reference reader's JSON truth test, including numeric flags.
+pub(super) fn flag(metadata: &Value, name: &str) -> bool {
+    match metadata.get(name) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(value)) => value.as_f64() != Some(0.0),
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(Value::Array(value)) => !value.is_empty(),
+        Some(Value::Object(value)) => !value.is_empty(),
+    }
+}
+
 pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Problem> {
     let (ignored, files): (Vec<_>, Vec<_>) = entries(directory, limits)?
         .into_iter()
@@ -121,7 +133,7 @@ pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Prob
         .ok_or_else(|| Problem::new("corrupt_dump_metadata"))?;
     interpreted_files.push(interpreted("dump.json", &bytes));
     let vpack_file = files.iter().any(|n| data_name(n, ".data.vpack").is_some());
-    if metadata.get("useVPack").and_then(Value::as_bool) == Some(true) || vpack_file {
+    if flag(&metadata, "useVPack") || vpack_file {
         return Err(Problem::new("vpack_unsupported"));
     }
     let mut layout = Layout {

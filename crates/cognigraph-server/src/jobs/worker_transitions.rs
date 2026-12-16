@@ -135,6 +135,19 @@ impl JobManager {
         message: String,
     ) -> Result<(), CogniGraphError> {
         let _guard = self.transition_lock.lock().await;
+        // A cancellation or retry accepted since this step began owns
+        // its outcome, including between attempts to persist a failure.
+        {
+            let scheduler = self.scheduler.lock().recover();
+            if scheduler.handoff.is_some()
+                && scheduler
+                    .running
+                    .as_ref()
+                    .is_some_and(|(owner, job)| owner == tenant && job == id)
+            {
+                return Ok(());
+            }
+        }
         self.fail_job_locked(tenant, id, message).await
     }
 

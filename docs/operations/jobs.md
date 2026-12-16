@@ -227,6 +227,12 @@ addition. A capacity rejection is HTTP 429 with `Retry-After: 1`; replaying an
 accepted submission or an already applied retry on a live job remains allowed
 while full.
 
+When startup cannot open a store that may contain unfinished work, the
+global count is incomplete. Until recovery can count that work, new
+submissions and retries in any tenant receive 429. This includes work in
+suspended tenants. Already accepted requests can still be replayed.
+Tenants known to have no pending work do not delay admission.
+
 Quota merge/write and final job-slot reservation share one transition barrier.
 If a lowering request succeeds first, an in-flight candidate must observe the
 new limit; if the job reservation succeeds first, that already accepted job is
@@ -485,7 +491,12 @@ does not permit replacing a frozen body. On a conflict, compare the export
 with the intended backup and restore a consistent history to a clean target.
 
 The exception is a stored body that is missing or does not parse, which makes
-the job's details unreadable. Importing a backup that carries the job's body,
+the job's details unreadable. When recovery needs that body, the recovery API
+returns 503 and names the collection and key. Restore the matching backup before
+retrying recovery. If unfinished work prevents hot import, restore the stopped
+store from a matching backup. A refused store write instead returns 500.
+
+Importing a backup that carries the job's body,
 with or without its header, writes the body back. The stored header keeps a
 digest of the input the job was submitted with: a body with another input is
 refused with 409. The execution data has no such digest, so import only a

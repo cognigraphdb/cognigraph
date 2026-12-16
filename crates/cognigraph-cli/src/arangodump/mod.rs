@@ -91,7 +91,11 @@ pub fn run_cli(options: &Options) -> i32 {
     outcome.code
 }
 
-fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, Vec<NotCarried>) {
+fn dispositions(
+    name: &str,
+    edge: bool,
+    indexes: &[Value],
+) -> Option<(Vec<Constraint>, Vec<NotCarried>)> {
     let mut carried = Vec::new();
     let mut reported = Vec::new();
     for index in indexes {
@@ -102,20 +106,27 @@ fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, 
         if IMPLICIT_INDEXES.contains(&kind) {
             continue;
         }
-        let fields: Vec<String> = index
+        let unique = layout::flag(index, "unique");
+        let listed = index
             .get("fields")
             .and_then(Value::as_array)
-            .map(|f| {
-                f.iter()
-                    .map(|v| v.as_str().map(str::to_string))
-                    .collect::<Option<_>>()
-            })
-            .unwrap_or(Some(Vec::new()))
+            .map_or(&[][..], Vec::as_slice);
+        if unique
+            && UNIQUE_TYPES.contains(&kind)
+            && (listed.is_empty()
+                || listed
+                    .iter()
+                    .any(|field| field.as_str().is_some_and(|s| s.trim().is_empty())))
+        {
+            // An empty tuple or field cannot represent a declared unique constraint.
+            return None;
+        }
+        let fields = listed
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
             .unwrap_or_default();
-        let plain = !fields.is_empty()
-            && fields.len() == index["fields"].as_array().map_or(0, Vec::len)
-            && fields.iter().all(|f| !f.contains("[*]"));
-        let unique = index.get("unique").and_then(Value::as_bool) == Some(true);
+        let plain = !fields.is_empty() && fields.iter().all(|f| !f.contains("[*]"));
         let label = index
             .get("name")
             .and_then(Value::as_str)
@@ -123,7 +134,7 @@ fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, 
         let reason = match (UNIQUE_TYPES.contains(&kind) && plain, unique, edge) {
             (true, true, true) => "edge_unique_unsupported",
             (true, true, false) => {
-                let sparse = index.get("sparse").and_then(Value::as_bool) == Some(true);
+                let sparse = layout::flag(index, "sparse");
                 let index_name = label
                     .filter(|n| !n.is_empty() && !n.contains('/') && !n.contains('\0'))
                     .unwrap_or_else(|| format!("{}_unique", fields.join("_")));
@@ -146,7 +157,7 @@ fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, 
             reason,
         });
     }
-    (carried, reported)
+    Some((carried, reported))
 }
 
 fn metadata_not_carried(name: &str, parameters: &Value) -> Vec<NotCarried> {
@@ -157,16 +168,10 @@ fn metadata_not_carried(name: &str, parameters: &Value) -> Vec<NotCarried> {
         detail: Some(detail.to_string()),
         reason: "unsupported_metadata",
     };
-    if parameters
-        .get("schema")
-        .is_some_and(|v| !v.is_null() && v != &json!({}))
-    {
+    if layout::flag(parameters, "schema") {
         reported.push(item("schema", "validation rule"));
     }
-    if parameters
-        .get("computedValues")
-        .is_some_and(|v| !v.is_null() && v != &json!([]))
-    {
+    if layout::flag(parameters, "computedValues") {
         reported.push(item("computed_values", "computedValues"));
     }
     let generator = parameters
@@ -305,7 +310,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         Ok(loader) => loader,
         Err(e) => return failed(options, report, fail, format!("open staging store: {e}")),
     };
-    let envelope = layout.metadata.get("useEnvelope").and_then(Value::as_bool) == Some(true);
+    let envelope = layout::flag(&layout.metadata, "useEnvelope");
     let (mut loaded, mut failed_names, mut edges) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
     let mut budget = Budget::default();
     for (stem, structure_file) in &layout.structures {
@@ -315,9 +320,9 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         let parsed = structure.as_ref().and_then(|s| {
             let parameters = s.get("parameters")?;
             let name = parameters.get("name")?.as_str()?;
-            let edge = match parameters.get("type")?.as_u64()? {
-                2 => false,
-                3 => true,
+            let edge = match parameters.get("type")?.as_f64()? {
+                2.0 => false,
+                3.0 => true,
                 _ => return None,
             };
             Some((parameters, name, edge))
@@ -328,9 +333,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
                 .push(Problem::new("corrupt_structure_file").file(structure_file));
             continue;
         };
-        if name.starts_with('_')
-            || parameters.get("isSystem").and_then(Value::as_bool) == Some(true)
-        {
+        if name.starts_with('_') || layout::flag(parameters, "isSystem") {
             report
                 .excluded
                 .push(json!({"collection": name, "reason": "system_collection"}));
@@ -363,8 +366,15 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             .as_ref()
             .and_then(|s| s.get("indexes"))
             .and_then(Value::as_array);
-        let (constraints, not_carried) =
-            dispositions(name, edge, indexes.map_or(&[][..], Vec::as_slice));
+        let Some((constraints, not_carried)) =
+            dispositions(name, edge, indexes.map_or(&[][..], Vec::as_slice))
+        else {
+            report
+                .errors
+                .push(Problem::new("corrupt_structure_file").file(structure_file));
+            failed_names.insert(name.to_string());
+            continue;
+        };
         let collection = Collection {
             name,
             edge,

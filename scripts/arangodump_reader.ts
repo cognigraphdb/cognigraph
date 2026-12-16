@@ -244,14 +244,22 @@ function indexesOf(
   kind: string,
   definitions: Json[],
   notCarried: Json[],
-): Constraint[] {
+): Constraint[] | null {
   const carried: Constraint[] = [];
   for (const index of definitions) {
     const type = get(index, "type");
     if (IMPLICIT_INDEXES.has(type)) continue;
     const listed = get(index, "fields");
     const fields: Json[] = truthy(listed) && Array.isArray(listed) ? listed : [];
-    const flat = fields.every((f) => typeof f === "string" && !f.includes("[*]"));
+    // Match Native's nonempty field check, including Unicode whitespace.
+    if (
+      UNIQUE_TYPES.has(type) &&
+      truthy(get(index, "unique")) &&
+      (!fields.length || fields.some((f) => typeof f === "string" && /^\p{White_Space}*$/u.test(f)))
+    )
+      return null;
+    const flat =
+      fields.length > 0 && fields.every((f) => typeof f === "string" && !f.includes("[*]"));
     let reason: string;
     if (UNIQUE_TYPES.has(type) && flat && truthy(get(index, "unique"))) {
       if (kind === "edge") reason = "edge_unique_unsupported";
@@ -334,7 +342,9 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
       structure = JSON.parse(DECODER.decode(readFileSync(join(directory, structureName))));
       parameters = get(structure, "parameters", undefined);
       name = get(parameters, "name", undefined);
-      kind = KINDS[get(parameters, "type", undefined)] as string;
+      const type = get(parameters, "type");
+      if (typeof type !== "number") throw new Error("structure");
+      kind = KINDS[type] as string;
       if (!isObject(parameters) || typeof name !== "string" || !kind) throw new Error("structure");
     } catch {
       errors.push(error("corrupt_structure_file", { file: structureName }));
@@ -392,6 +402,11 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
     const pending: Json[] = [];
     const listed = get(structure, "indexes", []);
     const constraints = indexesOf(name, kind, Array.isArray(listed) ? listed : [], pending);
+    if (!constraints) {
+      errors.push(error("corrupt_structure_file", { file: structureName }));
+      failed.add(name);
+      continue;
+    }
     const held = constraints.map(() => new Set<string>());
     try {
       for (const [, dataName] of parts) {

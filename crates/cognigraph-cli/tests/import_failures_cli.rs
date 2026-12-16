@@ -37,6 +37,8 @@ fn server(fail_at: usize, status: &'static str) -> String {
             }
             let (status, body) = if index + 1 < fail_at {
                 ("200 OK", r#"{"status":"imported","collections":1}"#)
+            } else if index >= fail_at && status.starts_with('3') {
+                ("403 Forbidden", r#"{"error":"receipt unavailable"}"#)
             } else if status.is_empty() {
                 continue;
             } else {
@@ -147,4 +149,25 @@ fn a_local_failure_names_the_file_or_the_temporary_directory() {
     assert!(message.contains(&named), "{message}");
     assert!(message.contains("TMPDIR"), "{message}");
     assert!(!message.contains("snapshot.json"), "{message}");
+}
+
+#[test]
+fn an_import_redirect_cannot_turn_a_receipt_failure_into_a_refusal() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = snapshot(temp.path());
+    for code in ["303 See Other", "307 Temporary Redirect"] {
+        for at in [1, 2] {
+            let response = match code {
+                "303 See Other" => "303 See Other\r\nLocation: /receipt",
+                _ => "307 Temporary Redirect\r\nLocation: /receipt",
+            };
+            let message = failure(&import(&server(at, response), &file, None));
+            assert!(
+                message.contains(code) && message.contains(UNKNOWN),
+                "{message}"
+            );
+            assert!(message.contains(&format!("Requests acknowledged: {}.", at - 1)));
+            assert!(!message.contains(NOT_APPLIED));
+        }
+    }
 }

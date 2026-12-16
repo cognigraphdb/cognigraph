@@ -50,9 +50,13 @@ Two complementary mechanisms:
    The CLI copies a file or standard input to a private temporary file once.
    The file goes to the directory in `TMPDIR`, or the system's temporary
    directory without it. To use another disk, set `TMPDIR` for the command.
-   Allow temporary space for the whole snapshot plus up to twice the largest
-   collection’s decoded keys and 4 bytes for each key. The duplicate check
-   writes to disk regardless of the HTTP part size. Reducing
+   Allow space for the staged snapshot plus **2 × (decoded key bytes +
+   4 bytes per key)** for the largest collection. At 65,536 keys or 4 MiB of
+   decoded keys, whichever comes first, the batch spills to disk. Merging
+   more than 128 runs can require two copies, each with its own length
+   prefixes. For example, 9 million distinct eight-byte keys in reverse
+   order can require 216 million bytes in addition to staging. This applies
+   to export as well as import. Reducing
    `--part-bytes` does not reduce this requirement. Finish writing the
    source before starting the import. The CLI streams both passes from
    the same copy. Before sending anything it checks the snapshot structure, document identities and request sizes.
@@ -75,13 +79,17 @@ Two complementary mechanisms:
    collections in that request. Success reports the total `collections` and
    `requests`. A timeout, error or invalid reply stops the import. The CLI
    reports how many earlier requests the server acknowledged, and what is
-   known about the one that failed:
+   known about the one that failed. The table assumes direct replies from
+   CogniGraph 2.10.0 or later. Earlier Enterprise servers could return 400
+   or 403 after a commit. For those versions, check the target even when
+   the CLI reports a refusal. Import stops on redirects. Use the final URL
+   and verify the original target before trying again.
 
    | Failure | The failed request |
    |---|---|
    | No connection, 400, 401, 403 or 413 | Was not applied. If no request was acknowledged before it, nothing was imported. |
    | 409 | Was not applied by a Community server. An Enterprise server may have stored it and then found its governance records inconsistent. |
-   | A timeout, a lost or invalid reply, or any other status | Might still be running or might already have committed. |
+   | A redirect, a timeout, a lost or invalid reply, or any other status | Might still be running or might already have committed. |
 
    Unless nothing was imported, check the target collections before
    retrying, and in the last two cases first wait for any active import to

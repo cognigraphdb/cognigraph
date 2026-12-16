@@ -323,3 +323,9 @@ fn the_usage_lists_every_command_and_flag_of_this_edition() {
         "missing from the usage text: {problems:#?}"
     );
 }
+
+#[test]
+fn usage_names_output_failures() {
+    assert!(USAGE.contains("7 the command completed but ordinary output failed"));
+    assert!(USAGE.contains("snapshot export uses 1"));
+}

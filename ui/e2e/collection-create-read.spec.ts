@@ -3,12 +3,19 @@ import { expectRows, HeldRequest, inspector, row, search, startSave } from "./he
 
 // The POST returns only an identity. Hold the server's original GET response
 // while an exact-key search makes the same document available for a write.
-for (const operation of ["delete", "edit"]) {
+for (const operation of [
+  "delete",
+  "edit",
+  "external deletion",
+  "external edit",
+  "refused embedding",
+]) {
   test(`a delayed create read cannot undo a later ${operation} in the same visit`, async ({
     page,
     request,
     admin,
     collection,
+    diagnostics,
   }) => {
     const initial = await request.post("/api/documents", {
       headers: admin,
@@ -36,6 +43,73 @@ for (const operation of ["delete", "edit"]) {
     const { _key: key } = await (await posted).json();
     await read.commit();
     await expect(dialog).toHaveCount(0);
+    if (operation === "external edit" || operation === "refused embedding") {
+      const path = prefix + key;
+      const edited = operation === "external edit";
+      if (edited) {
+        expect(
+          (await request.patch(path, { headers: admin, data: { title: "Second title" } })).ok(),
+        ).toBeTruthy();
+      }
+      await search(page, key);
+      await expectRows(page, [key]);
+      await expect(inspector(page)).toContainText(edited ? "Second title" : "Initial title");
+      if (!edited) {
+        diagnostics.allow("POST", "/api/documents/embed", 404);
+        diagnostics.allow("GET", path, 404);
+        await page.route("**/api/documents/embed", (route) =>
+          route.fulfill({ status: 404, json: { error: "Document not found" } }),
+        );
+        expect((await request.delete(path, { headers: admin })).ok()).toBeTruthy();
+        const confirmed = page.waitForResponse((r) => r.url().endsWith(path) && r.status() === 404);
+        await page.getByRole("button", { name: "Generate embedding", exact: true }).click();
+        await confirmed;
+        await expectRows(page, []);
+        await expect(inspector(page)).toHaveCount(0);
+      }
+      const response = page.waitForResponse((r) => r.url().endsWith(path) && r.status() === 200);
+      await read.answer();
+      expect((await (await response).json()).title).toBe("Initial title");
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      if (!edited) await expect(inspector(page)).toHaveCount(0);
+      diagnostics.allow("GET", `${prefix}nevermatchesxyz`, 404);
+      await search(page, "nevermatchesxyz");
+      await expect(page.locator(".pagination-summary")).toContainText("0 of 0 retrieved");
+      const fresh = await request.get(path, { headers: admin });
+      if (edited) {
+        await expect(inspector(page)).toContainText("Second title");
+        expect((await fresh.json()).title).toBe("Second title");
+      } else {
+        await expect(inspector(page)).toHaveCount(0);
+        expect(fresh.status()).toBe(404);
+      }
+      await page.reload();
+      await expectRows(page, edited ? ["0", key] : ["0"]);
+      if (edited) {
+        await row(page, key).click();
+        await expect(inspector(page)).toContainText("Second title");
+      }
+      return;
+    }
+    if (operation === "external deletion") {
+      diagnostics.allow("GET", prefix + key, 404);
+      expect((await request.delete(prefix + key, { headers: admin })).ok()).toBeTruthy();
+      await search(page, key);
+      await expect(page.locator(".pagination-summary")).toContainText("0 of 0 retrieved");
+      const reply = page.waitForResponse(
+        (r) => r.url().endsWith(prefix + key) && r.status() === 200,
+      );
+      await read.answer();
+      await reply;
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await expect(inspector(page)).toHaveCount(0);
+      await expectRows(page, []);
+      return;
+    }
     await search(page, key);
     await expectRows(page, [key]);
     await expect(inspector(page)).toContainText("Initial title");

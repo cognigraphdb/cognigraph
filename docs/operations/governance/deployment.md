@@ -459,7 +459,9 @@ promotion head from the contiguous decision chain. M26 deployment commits its
 target projection, immutable decision, and derived deployment head in one
 Native transaction. A stored record that is read and fails validation (a
 malformed or forked authoritative chain, tampered evidence, a job record that
-contradicts itself) latches tenant promotion health. A store read or write
+contradicts itself) latches tenant promotion health. A promote or reject reads
+the source jobs of its evidence before the decision is stored: over a damaged
+job it is refused, stores nothing and latches. A store read or write
 that fails is returned to the caller and does not latch: it says nothing about
 the records, and a lasting store fault fails the next read the same way. While
 the latch is set, new evidence, promote/reject, rollback, governance and

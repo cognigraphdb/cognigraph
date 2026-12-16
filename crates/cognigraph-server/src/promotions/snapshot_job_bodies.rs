@@ -50,6 +50,73 @@ fn matching_pair(
 }
 
 impl PromotionManager {
+    /// Restore a split job from an older inline backup in the same commit.
+    /// Keep the original JSON (including unknown execution fields). The
+    /// usual preflight checks both halves against the original store, any
+    /// explicit detached copy, the header digest and promotion evidence.
+    pub(super) async fn split_inline_repairs(
+        &self,
+        snapshot: &mut Value,
+    ) -> Result<(), CogniGraphError> {
+        let mut repairs = Vec::new();
+        for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+            let Some(rows) = snapshot_documents(snapshot, collection) else {
+                continue;
+            };
+            for (key, row) in rows {
+                if !inline_body(row)
+                    || row.get("input").is_none()
+                    || !damaged(self.stored_body(key).await?.as_ref())
+                {
+                    continue;
+                }
+                for stored in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+                    if self
+                        .backend
+                        .get_document(stored, key)
+                        .await?
+                        .as_ref()
+                        .is_some_and(|header| !inline_body(header))
+                    {
+                        JobRecord::deserialize(row)
+                            .map_err(|error| unparseable_import(collection, key, error))?;
+                        repairs.push((collection, key.clone()));
+                        break;
+                    }
+                }
+            }
+        }
+        for (collection, key) in repairs {
+            let row = snapshot["collections"][collection]["documents"][&key]
+                .as_object_mut()
+                .expect("inline job");
+            let body = json!({"_key": key, "input": row.remove("input"), "_execution": row.remove("_execution")});
+            let bodies = snapshot["collections"]
+                .as_object_mut()
+                .expect("snapshot collections")
+                .entry(JOB_BODIES_COLLECTION)
+                .or_insert_with(|| json!({"type":"document"}))
+                .as_object_mut()
+                .map(|entry| entry.entry("documents").or_insert_with(|| json!({})))
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| {
+                    CogniGraphError::ValidationError("job bodies require a documents object".into())
+                })?;
+            if let Some(explicit) = bodies.get(&key) {
+                JobBody::deserialize(explicit)
+                    .map_err(|error| unparseable_import(JOB_BODIES_COLLECTION, &key, error))?;
+                if !crate::jobs::same_frozen_body(explicit, &body) {
+                    return Err(conflict(format!(
+                        "detached and inline frozen body of job `{key}` differ"
+                    )));
+                }
+            } else {
+                bodies.insert(key, body);
+            }
+        }
+        Ok(())
+    }
+
     /// The job document `value` of `collection`, from the snapshot or, without
     /// one, from the store: in the inline form, the header joined with its
     /// body, and as a record. The body is taken from the snapshot when it

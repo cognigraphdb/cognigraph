@@ -240,6 +240,8 @@ describe("a search repeated while its rows are on screen", () => {
   const [first, second, third] = docs as [(typeof docs)[0], (typeof docs)[0], (typeof docs)[0]];
   const found = (documents: typeof docs, errors: string[] = []) => ({
     documents,
+    textKeys: documents.map((doc) => doc._key),
+    textFailed: errors.length > 0,
     textLimitReached: false,
     errors,
   });
@@ -248,7 +250,7 @@ describe("a search repeated while its rows are on screen", () => {
       await repeatedSearch(
         api,
         "qa",
-        () => [first, second],
+        () => found([first, second]),
         result,
         () => edited,
       )
@@ -287,4 +289,46 @@ describe("a search repeated while its rows are on screen", () => {
     answer(() => Response.json({ error: "not found" }, { status: 404 }));
     expect(await repeat(found([third]), second._key)).toEqual([third._key]);
   });
+});
+
+test("partial retries retain only the failed source and never accumulate hits", async () => {
+  const request = async (exact: number, offset: number | null) => {
+    globalThis.fetch = (async (url) => {
+      const unavailable = () => Response.json({ error: "unavailable" }, { status: 503 });
+      if (String(url).endsWith("/search/text"))
+        return offset === null
+          ? unavailable()
+          : Response.json({
+              results: docs.slice(offset, offset + 100).map((doc) => ({ document: doc.raw })),
+            });
+      if (exact === 503) return unavailable();
+      return exact === 404 ? Response.json({}, { status: 404 }) : Response.json(docs[0]?.raw);
+    }) as typeof fetch;
+    return loadCollectionSearch(api, "qa", "item-0");
+  };
+  let shown = await request(200, 0);
+  const retry = async (exact: number, offset: number | null) => {
+    shown = await repeatedSearch(
+      api,
+      "qa",
+      () => shown,
+      await request(exact, offset),
+      () => undefined,
+    );
+    expect(new Set(shown.documents.map((doc) => doc._key)).size).toBe(shown.documents.length);
+  };
+  for (const start of [1, 10, 20, 25]) {
+    await retry(503, start);
+    expect(shown.documents).toHaveLength(101);
+    expect(shown.documents[1]?._key).toBe(`item-${start}`);
+  }
+  for (const status of [404, 200, 404]) {
+    await retry(status, null);
+    expect(shown.documents).toHaveLength(status === 404 ? 100 : 101);
+    expect(shown.textLimitReached).toBe(true);
+  }
+  await retry(404, 124);
+  expect(shown.documents.map((doc) => doc._key)).toEqual(["item-124"]);
+  expect(shown.textLimitReached).toBe(false);
+  expect(shown.errors).toEqual([]);
 });

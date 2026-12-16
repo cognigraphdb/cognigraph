@@ -394,11 +394,12 @@ fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> Result<bool, C
         let Some(entry) = snapshot.pointer(&format!("/collections/{collection}")) else {
             continue;
         };
+        cognigraph_core::snapshot::check_collection_entry(collection, entry)?;
         let Some(documents) = entry
             .get("documents")
             .and_then(serde_json::Value::as_object)
         else {
-            return Ok(true);
+            continue;
         };
         for (key, document) in documents {
             let job = crate::jobs::JobHeader::deserialize(document).map_err(|error| {
@@ -642,6 +643,15 @@ mod tests {
             });
             let error = snapshot_has_nonterminal_jobs(&snapshot).unwrap_err();
             assert!(error.to_string().contains("`_cognigraph_jobs/job-1`"));
+        }
+        for name in ["_cognigraph_jobs", "_cognigraph_job_archive"] {
+            let empty = json!({"collections":{(name):{"type":"document"}}});
+            assert!(!snapshot_has_nonterminal_jobs(&empty).unwrap());
+            let invalid = json!({"collections":{(name):{"documents":null}}});
+            assert!(matches!(
+                snapshot_has_nonterminal_jobs(&invalid),
+                Err(CogniGraphError::ValidationError(_))
+            ));
         }
         let no_jobs = json!({"collections": {"documents": {"documents": {}}}});
         assert!(!snapshot_has_nonterminal_jobs(&no_jobs).unwrap());

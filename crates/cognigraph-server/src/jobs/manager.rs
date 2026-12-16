@@ -30,6 +30,11 @@ impl ActiveJobs {
     }
 }
 
+pub(super) struct StrandedJobState {
+    pub(super) failure: Option<String>,
+    pub(super) panicked: bool,
+}
+
 pub struct JobManager {
     #[cfg(test)]
     pub(crate) claimed: super::test_controls::Gate,
@@ -74,7 +79,7 @@ pub struct JobManager {
     pub(super) last_reconciliation: Mutex<HashMap<String, ReconcileResult>>,
     /// Jobs whose failure or requeue could not be written, keyed by tenant
     /// and id; `Some` carries the failure message to record.
-    pub(super) stranded: Mutex<HashMap<(String, String), Option<String>>>,
+    pub(super) stranded: Mutex<HashMap<(String, String), StrandedJobState>>,
     #[cfg(test)]
     pub(super) injected_write_faults: Mutex<Option<(Vec<JobStatus>, usize)>>,
     #[cfg(test)]
@@ -281,6 +286,11 @@ impl JobManager {
                 .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` data: {error}")),
+        );
+        errors.extend(
+            self.stranded.lock().recover().iter()
+                .filter(|(_, state)| state.panicked)
+                .map(|((tenant, id), _)| format!("tenant `{tenant}` job `{id}` could not be updated after a panic; see the server log")),
         );
         errors.extend(
             self.unrecovered_tenants

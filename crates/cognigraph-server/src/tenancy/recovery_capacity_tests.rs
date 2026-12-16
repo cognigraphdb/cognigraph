@@ -255,3 +255,62 @@ async fn a_store_that_cannot_be_opened_still_fences() {
     assert!(state.jobs.tenant_paused("tbad"));
     assert_eq!(state.tenant_recovery.failed(), ["tbad"]);
 }
+
+#[tokio::test]
+async fn deferred_suspended_work_still_limits_admission() {
+    let control = Arc::new(NativeBackend::new());
+    let disk = Disk::default();
+    let (bad, good) = two_tenants(&control, &disk).await;
+    let before = start(&control, &disk).await;
+    seed(&disk, "tbad").await;
+    seed(&disk, "tgood").await;
+    let prior = submit(&before, "tgood", &good).await;
+    assert!(finished(&before, "tgood", &good, &prior).await);
+    before.jobs.pause_worker_claims();
+    let old = submit(&before, "tbad", &bad).await;
+    before.jobs.shutdown().await;
+    let auth = before.auth.clone().unwrap();
+    auth.pending_work_complete().await.unwrap();
+    auth.set_tenant_status("tbad", cognigraph_auth::TenantStatus::Suspended)
+        .await
+        .unwrap();
+    let state = one_slot(&control, &disk).await;
+    state.jobs.configure_governance(1, 1, 86_400, 100);
+    state.jobs.pause_worker_claims();
+    let registry = state.tenant_registry.clone().unwrap();
+    let pin = registry.store("tgood").unwrap();
+    recover_at_startup(&state).await.unwrap();
+    ensure_recovered(&state, "tgood", &good).await.unwrap();
+    assert!(state.tenant_recovery.deferred().contains(&"tbad".into()));
+    assert!(state.jobs.tenant_paused("tbad"));
+    assert_eq!(submit(&state, "tgood", &good).await, prior);
+    let submit_fresh = || {
+        state.jobs.submit(
+            state.clone(),
+            "tgood".into(),
+            good.clone(),
+            JobActor::request(None),
+            "fresh",
+            JobKind::ConstructEvaluate,
+            json!({"space_type":"pharma","eval":{"space_id":"pharma","expected":[],"forbidden":[]}}),
+        )
+    };
+    assert!(matches!(
+        submit_fresh().await,
+        Err(CogniGraphError::CapacityExceeded(_))
+    ));
+    drop(pin);
+    ensure_recovered(&state, "tbad", &bad).await.unwrap();
+    assert!(matches!(
+        submit_fresh().await,
+        Err(CogniGraphError::CapacityExceeded(_))
+    ));
+    state
+        .jobs
+        .cancel("tbad", &bad, &old, JobActor::request(None), None)
+        .await
+        .unwrap();
+    assert!(!submit_fresh().await.unwrap().replayed);
+    assert!(submit_fresh().await.unwrap().replayed);
+    state.jobs.shutdown().await;
+}

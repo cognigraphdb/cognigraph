@@ -101,6 +101,13 @@ pub(super) async fn snapshot(
         "{rejected:?}"
     );
     assert_eq!(unhealthy.jobs.health().unwrap_err(), diagnostic);
+    assert!(matches!(
+        unhealthy
+            .jobs
+            .resume_and_recover(unhealthy.clone(), TENANT.into(), INCARNATION.into())
+            .await,
+        Err(CogniGraphError::DocumentConflict(_))
+    ));
     unhealthy.jobs.shutdown().await;
 
     let mut tampered_import = raw.export_snapshot().await.unwrap();

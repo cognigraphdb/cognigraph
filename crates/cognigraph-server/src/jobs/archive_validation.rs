@@ -10,19 +10,19 @@ pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphE
             | M22_JOB_SCHEMA_VERSION
             | M23_JOB_SCHEMA_VERSION
     ) {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` has unsupported schema version {}",
             job.id, job.schema_version
         )));
     }
     let Some(archived_at) = job.archived_at_ms else {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` is unmarked",
             job.id
         )));
     };
     if !job.status.terminal() {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` is nonterminal",
             job.id
         )));
@@ -35,7 +35,7 @@ pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphE
             && event.to_status == Some(job.status)
     });
     if !valid_event {
-        return Err(CogniGraphError::BackendError(format!(
+        return Err(CogniGraphError::DocumentConflict(format!(
             "archive job `{}` has no valid terminal archive event",
             job.id
         )));

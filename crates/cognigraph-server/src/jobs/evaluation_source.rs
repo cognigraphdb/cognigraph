@@ -13,7 +13,10 @@ pub(crate) enum JobOrigin {
 pub(crate) enum EvaluationSourceError {
     /// The job store could not be read.
     Store(CogniGraphError),
-    /// The job was read and refused.
+    /// A stored record of the job was read and contradicts itself, does not
+    /// parse or lacks its body. The caller did nothing wrong.
+    Damaged(CogniGraphError),
+    /// The job was read and is not one that can be promoted.
     Refused(CogniGraphError),
 }
 
@@ -21,7 +24,7 @@ impl EvaluationSourceError {
     #[cfg(test)]
     pub(crate) fn into_inner(self) -> CogniGraphError {
         match self {
-            Self::Store(error) | Self::Refused(error) => error,
+            Self::Store(error) | Self::Damaged(error) | Self::Refused(error) => error,
         }
     }
 }
@@ -65,15 +68,15 @@ impl JobManager {
     }
 
     /// `promotion_evaluation_source`, telling a job store that could not be
-    /// read from a job that was read and refused. Reads the archive copy
-    /// first, as `get` does.
+    /// read from a damaged job and from one that was read and refused. Reads
+    /// the archive copy first, as `get` does.
     pub(crate) async fn checked_promotion_evaluation_source(
         &self,
         tenant: &str,
         incarnation: &str,
         id: &str,
     ) -> Result<crate::promotions::PromotionEvaluationSource, EvaluationSourceError> {
-        use EvaluationSourceError::{Refused, Store};
+        use EvaluationSourceError::{Damaged, Refused, Store};
         self.ensure_repository(tenant).await.map_err(Store)?;
         let mut stored = None;
         for (collection, archived) in [(JOB_ARCHIVE_COLLECTION, true), (JOBS_COLLECTION, false)] {
@@ -97,11 +100,9 @@ impl JobManager {
                     )
                     .await;
                 self.record_data_error(tenant, &body);
-                let body = body.map_err(Store)?.ok_or_else(|| {
-                    Refused(CogniGraphError::BackendError(format!(
-                        "job `{id}` has no stored body"
-                    )))
-                })?;
+                let body = body.map_err(Store)?.ok_or_else(|| bodies::missing_body(id));
+                self.record_data_error(tenant, &body);
+                let body = body.map_err(Damaged)?;
                 serde_json::from_value(value)
                     .map_err(named)
                     .and_then(|header| {
@@ -115,9 +116,9 @@ impl JobManager {
                     })
             };
             self.record_data_error(tenant, &parsed);
-            let job = parsed.map_err(Refused)?;
+            let job = parsed.map_err(Damaged)?;
             if archived {
-                validate_archive_record(&job).map_err(Refused)?;
+                validate_archive_record(&job).map_err(Damaged)?;
             }
             stored = Some(job);
             break;
@@ -131,7 +132,12 @@ impl JobManager {
                 })
             })?;
         self.promotion_evaluation_source_from_job(tenant, incarnation, job, JobOrigin::Stored)
-            .map_err(Refused)
+            .map_err(|error| match error {
+                // Nothing is read here: a stored job whose input digest does
+                // not match is reported this way.
+                CogniGraphError::BackendError(_) => Damaged(error),
+                error => Refused(error),
+            })
     }
 
     pub(crate) fn promotion_evaluation_source_from_snapshot_job(

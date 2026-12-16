@@ -5944,7 +5944,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: "Stale head, idempotency conflict, divergent authoritative chain, evidence already rejected (a rejection is final; register new evidence), or evidence older than the minimum authority generation its signed policy pins" }
+        '409': { description: "Stale head, idempotency conflict, divergent authoritative chain, evidence already rejected (a rejection is final; register new evidence), evidence older than the minimum authority generation its signed policy pins, or a stored source job that contradicts itself or the evidence. The last stores no decision and blocks promotion writes until recovery" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/evidence/{id}/reject:
     post:
@@ -5967,7 +5967,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: "Idempotency or immutable decision conflict, or the evidence was already rejected (a rejection is final; register new evidence)" }
+        '409': { description: "Idempotency or immutable decision conflict, the evidence was already rejected (a rejection is final; register new evidence), or a stored source job contradicts itself or the evidence. The last stores no decision and blocks promotion writes until recovery" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/decisions:
     get:
@@ -6214,7 +6214,7 @@ paths:
         '409': { description: 'A fenced preview makes no changes. On apply a busy worker can delay recovery of a fenced tenant: wait for the worker to finish and retry. Recovery of a fenced tenant also answers 409 when its stored records are divergent or malformed (a record that parses but fails its digest, for example); a retry then fails the same way until the records are repaired.' }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
-        '503': { description: Recovery failed on an unreadable stored record identified by collection and key }
+        '503': { description: Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)
@@ -6398,7 +6398,7 @@ paths:
             tenant's jobs stay paused until
             `/api/admin/promotions/recover` succeeds.
             Earlier successful requests remain committed.
-        '503': { description: Preflight could not read a stored record. The error identifies its collection and key. }
+        '503': { description: A stored record could not be read during preflight or after commit during recovery. A missing job body is identified by collection and key. Verify the stored state before retrying. }
   /api/admin/logs:
     get:
       summary: >-

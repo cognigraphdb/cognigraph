@@ -189,11 +189,17 @@ async fn panicking(state: &AppState, kind: JobKind, input: Value) -> String {
 /// that failure and, for a paused tenant, in the requeue. Each is contained.
 #[tokio::test]
 async fn a_panic_that_repeats_in_the_cleanup_stops_only_its_own_job() {
-    for paused in [false, true] {
+    for (paused, unrelated) in [(false, false), (false, true), (true, false)] {
         let raw = Arc::new(crate::test_faults::FaultyBackend::default());
         seed_raw(&*raw).await;
         let state = AppState::new_shared(raw.clone());
         let jobs = &state.jobs;
+        if unrelated {
+            jobs.data_errors
+                .lock()
+                .unwrap()
+                .insert("default".into(), "unrelated".into());
+        }
         let id = if paused {
             // Between two steps: the requeue at the pause reads the job.
             jobs.set_batch_size(1);
@@ -229,6 +235,25 @@ async fn a_panic_that_repeats_in_the_cleanup_stops_only_its_own_job() {
             health.contains("`default`") && health.contains(&id),
             "{health}"
         );
+        if !paused {
+            jobs.recover_stranded(&state, "default", "default", true)
+                .await
+                .unwrap();
+            assert_eq!(jobs.health().unwrap_err(), health);
+            assert_eq!(health.contains("unrelated"), unrelated);
+            let jobs_report = jobs
+                .recover_stranded(&state, "default", "default", false)
+                .await
+                .unwrap();
+            assert_eq!(jobs_report.jobs.len(), 1);
+            assert_eq!(jobs.stranded_count("default"), 0);
+            if unrelated {
+                let remaining = jobs.health().unwrap_err();
+                assert!(remaining.contains("unrelated") && !remaining.contains(&id));
+                jobs.data_errors.lock().unwrap().remove("default");
+            }
+            jobs.health().unwrap();
+        }
         assert_eq!(run_elsewhere(&state).await.status, JobStatus::Succeeded);
         tokio::time::timeout(std::time::Duration::from_secs(5), jobs.shutdown())
             .await

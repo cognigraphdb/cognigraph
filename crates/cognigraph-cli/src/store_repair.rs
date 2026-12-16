@@ -71,11 +71,11 @@ pub(crate) fn run(command: &StoreCommand) -> i32 {
     match result {
         Ok(code) => code,
         Err(Stop::Usage(message)) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             2
         }
         Err(Stop::Failed(message)) => {
-            eprintln!("error: {message}");
+            diagnostic!("error: {message}");
             1
         }
     }
@@ -90,7 +90,7 @@ fn open(store: &Path) -> Result<OfflineStore, Stop> {
     }
     let opened = OfflineStore::open(store).map_err(failed)?;
     if opened.recovered() {
-        eprintln!(
+        diagnostic!(
             "note: {} was not closed cleanly (its server was killed); it was recovered in place, \
              as the server would on its next start, and no row changed",
             store.display()
@@ -112,9 +112,9 @@ fn check(store: &Path) -> Result<i32, Stop> {
     }
     drop(out);
     if rows.is_empty() {
-        eprintln!("every document row of {} can be read", store.display());
+        diagnostic!("every document row of {} can be read", store.display());
     } else {
-        eprintln!(
+        diagnostic!(
             "{} unreadable row{} in {}",
             rows.len(),
             if rows.len() == 1 { "" } else { "s" },
@@ -122,12 +122,12 @@ fn check(store: &Path) -> Result<i32, Stop> {
         );
     }
     if shared.is_empty() {
-        eprintln!(
+        diagnostic!(
             "no two rows of {} share a value under a unique index",
             store.display()
         );
     } else {
-        eprintln!(
+        diagnostic!(
             "{} {} of rows share a value under a unique index in {}; keep one row of each \
              and change or remove the others",
             shared.len(),
@@ -202,7 +202,7 @@ fn export_row(store: &Path, collection: &str, key: &str, out: &Path) -> Result<(
     let path = out.to_str().expect("the argument is text");
     crate::write_new_private_file(path, text.as_bytes())
         .map_err(|e| Stop::Failed(format!("{}: {e}", out.display())))?;
-    eprintln!(
+    diagnostic!(
         "wrote {} bytes of `{collection}/{key}` to {}",
         text.len(),
         out.display()
@@ -222,10 +222,10 @@ fn remove_row(store: &Path, collection: &str, key: &str, output: &Path) -> Resul
     let mode = fs::metadata(store).map_err(failed)?.permissions();
     fs::set_permissions(staging.store(), mode).map_err(at)?;
     if let Publication::Unconfirmed(error) = link_new(&staging.store(), output).map_err(at)? {
-        eprintln!("{}", publish::sync_warning(output, &error));
+        diagnostic!("{}", publish::sync_warning(output, &error));
         return Ok(publish::EXIT_DURABILITY_UNCONFIRMED);
     }
-    eprintln!(
+    diagnostic!(
         "wrote {} without `{collection}/{key}`; {} is unchanged",
         output.display(),
         store.display()

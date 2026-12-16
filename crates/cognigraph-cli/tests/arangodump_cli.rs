@@ -349,3 +349,147 @@ fn closed_stdout_during_preview_is_a_prepublication_failure() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("write report to stdout"));
     }
 }
+
+#[test]
+fn maximum_record_size_preserves_all_rows() {
+    for size in [u64::MAX, u64::MAX - 1] {
+        let temp = tempfile::tempdir().unwrap();
+        let dest = temp.path().join("store.redb");
+        let size = size.to_string();
+        let mut args = vec!["--max-record-bytes", size.as_str(), "--dry-run"];
+        for publish in [false, true] {
+            if publish {
+                args.pop();
+            }
+            let out = import(&fixture("3.12/shop-plain"), &dest, &args);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let rows: u64 = report["collections"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|c| c["documents"].as_u64().unwrap())
+                .sum();
+            assert_eq!(rows, 14);
+            assert_eq!(dest.exists(), publish);
+        }
+    }
+}
+
+#[test]
+fn numeric_envelope_markers_and_dump_flags_follow_the_reference_reader() {
+    for vpack in [0, 1] {
+        let temp = tempfile::tempdir().unwrap();
+        let dump = copy_dump("3.11/shop-envelope", temp.path());
+        let structure = std::fs::read_dir(&dump)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("customers_")
+                    && p.to_string_lossy().ends_with(".structure.json")
+            })
+            .unwrap();
+        let original = std::fs::read_to_string(&structure).unwrap();
+        std::fs::write(
+            &structure,
+            original
+                .replace(r#""unique":true"#, r#""unique":1"#)
+                .replace(r#""sparse":true"#, r#""sparse":1"#)
+                .replace(r#""type":2,"#, r#""type":2.0,"#),
+        )
+        .unwrap();
+        let meta = dump.join("dump.json");
+        let mut metadata: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+        metadata["useVPack"] = vpack.into();
+        metadata["useEnvelope"] = 1.into();
+        std::fs::write(meta, metadata.to_string()).unwrap();
+        let path = std::fs::read_dir(&dump)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.to_string_lossy().ends_with(".data.json") && p.metadata().unwrap().len() > 0
+            })
+            .unwrap();
+        let original = std::fs::read_to_string(&path).unwrap();
+        let decimal = original.replace("2300,", "2300.0,");
+        assert_ne!(original, decimal);
+        std::fs::write(path, decimal).unwrap();
+        let dest = temp.path().join("store.redb");
+        for args in [&["--dry-run"][..], &[]] {
+            let result = import(&dump, &dest, args);
+            assert_eq!(
+                result.status.code(),
+                Some(if vpack == 0 { 0 } else { 3 }),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            if vpack == 0 {
+                let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+                let carried = report["constraints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|index| index["collection"] == "customers")
+                    .collect::<Vec<_>>();
+                assert_eq!(carried.len(), 2);
+                assert!(carried.iter().any(|index| index["sparse"] == true));
+            }
+            assert_eq!(dest.exists(), vpack == 0 && args.is_empty());
+        }
+    }
+}
+
+#[test]
+fn dump_structure_types_and_unique_field_lists_are_checked_before_publication() {
+    use serde_json::json;
+    for (name, kind, fields, accept) in [
+        ("customers", json!("2"), json!(["email"]), false),
+        ("empty_edges", json!("3"), json!(["email"]), false),
+        ("customers", json!(2), json!([]), false),
+        ("customers", json!(2), json!([" "]), false),
+        ("customers", json!(2.0), json!(["email"]), true),
+        ("empty_edges", json!(3.0), json!(["email"]), true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dump = copy_dump("3.12/shop-plain", temp.path());
+        let file = std::fs::read_dir(&dump)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(&format!("{name}_"))
+                    && p.to_string_lossy().ends_with(".structure.json")
+            })
+            .unwrap();
+        let mut structure: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        structure["parameters"]["type"] = kind;
+        if name == "customers" {
+            structure["indexes"][0]["fields"] = fields;
+        }
+        std::fs::write(&file, structure.to_string()).unwrap();
+        let dest = temp.path().join("store.redb");
+        for args in [&["--dry-run"][..], &[]] {
+            let out = import(&dump, &dest, args);
+            assert_eq!(out.status.code(), Some(if accept { 0 } else { 3 }));
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            if !accept {
+                assert_eq!(report["errors"][0]["code"], "corrupt_structure_file");
+            }
+            assert_eq!(dest.exists(), accept && args.is_empty());
+        }
+    }
+}

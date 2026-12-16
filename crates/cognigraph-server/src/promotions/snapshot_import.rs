@@ -69,6 +69,7 @@ impl PromotionManager {
         self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock(tenant).await;
         self.ensure_tenant_active(tenant)?;
+        self.split_inline_repairs(&mut snapshot).await?;
         self.preflight_snapshot_locked(tenant, incarnation, &snapshot)
             .await?;
         self.preflight_materialized_repair_snapshot_locked(tenant, incarnation, &snapshot)

@@ -51,14 +51,17 @@ export function useCollectionSearch(
     const own: AwaitedSearch = { api, collection, writes: new Map() };
     const show = (result: CollectionSearchResult) => {
       if (!active) return;
-      const documents = withWrites(result.documents, own.writes);
-      settle({ owner, api, collection, result: { ...result, documents } });
+      const missingKeys = result.missingKeys?.filter((key) => !own.writes.get(key));
+      const documents = withWrites(result.documents, own.writes).filter(
+        (doc) => !missingKeys?.includes(doc._key),
+      );
+      settle({ owner, api, collection, result: { ...result, documents, missingKeys } });
     };
     const search = async () => {
       if (!repeated) return loadCollectionSearch(api, collection, query, show);
       // The exact-key document alone would take the other rows away.
       const result = await loadCollectionSearch(api, collection, query);
-      const before = () => shown.current?.result.documents ?? [];
+      const before = () => shown.current?.result;
       return repeatedSearch(api, collection, before, result, () =>
         active ? edited.current?.() : undefined,
       );
@@ -78,8 +81,10 @@ export function useCollectionSearch(
         .then(show)
         .catch((error: unknown) =>
           show({
-            documents: repeated ? (shown.current?.result.documents ?? []) : [],
-            textLimitReached: false,
+            ...(repeated && shown.current
+              ? shown.current.result
+              : { documents: [], textLimitReached: false }),
+            pending: false,
             errors: [error instanceof Error ? error.message : "Search response could not be read"],
           }),
         )
@@ -107,7 +112,8 @@ export function useCollectionSearch(
       const current = shown.current;
       if (!current || !reads(current)) return;
       const documents = withWrites(current.result.documents, new Map([[key, document]]));
-      settle({ ...current, result: { ...current.result, documents } });
+      const missingKeys = current.result.missingKeys?.filter((missing) => missing !== key);
+      settle({ ...current, result: { ...current.result, documents, missingKeys } });
     },
   };
 }

@@ -36,6 +36,24 @@ impl JobManager {
         (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 
+    /// Called only for new reservations, after the replay check. Queue
+    /// status and cancellation stay available while stores are busy.
+    pub(super) async fn admission_limit(
+        &self,
+        state: &AppState,
+        tenant: &str,
+    ) -> Result<usize, CogniGraphError> {
+        if state.tenant_recovery.awaiting_job_count() {
+            self.metrics
+                .backpressured_global
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(CogniGraphError::CapacityExceeded(
+                "global durable-job capacity awaits startup recovery".into(),
+            ));
+        }
+        self.tenant_active_limit(state, tenant).await
+    }
+
     pub(super) async fn tenant_active_limit(
         &self,
         state: &AppState,

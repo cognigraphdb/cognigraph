@@ -9,6 +9,12 @@ export interface CollectionSearchResult {
   documents: GraphDocument[];
   textLimitReached: boolean;
   errors: string[];
+  // Keep membership separate from the displayed copies updated by writes.
+  exactKey?: string;
+  textKeys?: string[];
+  exactFailed?: boolean;
+  textFailed?: boolean;
+  missingKeys?: string[];
   /** Only the exact-key document so far: the text search is still running. */
   pending?: boolean;
 }
@@ -55,6 +61,7 @@ export async function loadCollectionSearch(
             textLimitReached: false,
             errors: [],
             pending: true,
+            exactKey: query,
           });
       },
       () => {},
@@ -63,6 +70,7 @@ export async function loadCollectionSearch(
   const [key, text] = await Promise.allSettled([keyRequest, textRequest]);
   const hits = text.status === "fulfilled" ? text.value.results : [];
   const documents = hits.map((hit) => normalizeDocument(hit.document, collection));
+  const textKeys = documents.map((doc) => doc._key);
   if (key.status === "fulfilled" && key.value) {
     const exact = normalizeDocument(key.value, collection);
     documents.unshift(exact);
@@ -78,6 +86,11 @@ export async function loadCollectionSearch(
     documents: documents.filter(
       (doc, index) => documents.findIndex((other) => other._key === doc._key) === index,
     ),
+    textKeys,
+    exactKey: key.status === "fulfilled" && key.value ? query : undefined,
+    exactFailed: key.status === "rejected",
+    textFailed: text.status === "rejected",
+    missingKeys: key.status === "fulfilled" && !key.value ? [query] : [],
     textLimitReached: hits.length >= COLLECTION_TEXT_LIMIT,
     errors,
   };
@@ -92,25 +105,47 @@ export async function loadCollectionSearch(
 export async function repeatedSearch(
   api: CogniGraphApi,
   collection: string,
-  before: () => GraphDocument[],
+  before: () => CollectionSearchResult | undefined,
   result: CollectionSearchResult,
   edited: () => string | undefined,
 ): Promise<CollectionSearchResult> {
-  const missing = (documents: GraphDocument[]) =>
-    before().filter((old) => !documents.some((document) => document._key === old._key));
-  if (result.errors.length) {
-    return { ...result, documents: [...result.documents, ...missing(result.documents)] };
+  const prior = before();
+  if (!prior) return result;
+  const exactKey = result.exactFailed ? prior.exactKey : result.exactKey;
+  const textKeys = result.textFailed ? prior.textKeys : result.textKeys;
+  const missingKeys = [...(result.missingKeys ?? [])];
+  const documents = [...result.documents];
+  for (const old of prior.documents) {
+    if (missingKeys.includes(old._key) || documents.some((doc) => doc._key === old._key)) continue;
+    if (old._key === exactKey) documents.unshift(old);
+    else if (textKeys?.includes(old._key)) documents.push(old);
   }
-  const key = edited();
-  const open = missing(result.documents).find((document) => document._key === key);
-  if (!open) return result;
-  const path = `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(open._key)}`;
-  try {
-    const stored = normalizeDocument(await api.getExact<JsonObject>(path), collection);
-    return { ...result, documents: [...result.documents, stored] };
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return result;
-    return { ...result, documents: [...result.documents, open] };
+  const merged = {
+    ...result,
+    documents,
+    exactKey,
+    textKeys,
+    missingKeys,
+    textLimitReached: result.textFailed ? prior.textLimitReached : result.textLimitReached,
+  };
+  // The operator may switch editors while a read is outstanding. Resolve
+  // only the current one and read at most once per previously shown row.
+  const checked = new Map<string, GraphDocument>();
+  for (;;) {
+    const key = edited();
+    if (!key || missingKeys.includes(key) || documents.some((doc) => doc._key === key))
+      return merged;
+    const open = before()?.documents.find((doc) => doc._key === key);
+    if (!open) return merged;
+    const known = checked.get(key);
+    if (known) return { ...merged, documents: [...documents, known] };
+    const path = `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
+    try {
+      checked.set(key, normalizeDocument(await api.getExact<JsonObject>(path), collection));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) missingKeys.push(key);
+      else checked.set(key, open);
+    }
   }
 }
 
