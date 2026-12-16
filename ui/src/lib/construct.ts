@@ -96,13 +96,7 @@ export function parseGaps(input: string): string[] {
 }
 
 export type ConstructAction =
-  | "ingest"
-  | "draft"
-  | "accept"
-  | "evaluate"
-  | "propose"
-  | "review"
-  | "advise";
+  "ingest" | "draft" | "accept" | "evaluate" | "propose" | "review" | "advise";
 
 /// One line for the toast: the field that tells whether the run did
 /// anything, per action.

@@ -9,8 +9,7 @@ import { exactNumbersSupported, firstInexactNumber, parseExactJson } from "./exa
  * turn it into a query that runs.
  */
 export type PreparedCgqlValidation =
-  | { query: string; lineOffset: number }
-  | { diagnostic: Diagnostic };
+  { query: string; lineOffset: number } | { diagnostic: Diagnostic };
 
 /** Skips what the CGQL grammar ignores between tokens: spaces, tabs, line ends and `//` comments. */
 function skipTrivia(query: string, from: number) {

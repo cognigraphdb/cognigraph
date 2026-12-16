@@ -91,6 +91,11 @@ Documentation:
   null values, conflict answers and neuron proposals. The guides for recovery,
   jobs, deployment, search order and native storage are corrected.
 
+Maintenance:
+
+- Dependencies: current compatible releases of the Rust and Console
+  dependencies and of the Rust build image. No behaviour change intended.
+
 ## v2.9.139 - 2026-12-15
 
 - Fix: an Enterprise snapshot import that is refused because a job, promotion,
