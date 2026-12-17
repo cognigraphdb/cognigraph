@@ -12,6 +12,27 @@ tasks:
 
   ci:
     desc: The source gates CI runs, both editions, in order
+    vars:
+      # Why this run does not check dependency freshness; empty when it does.
+      # Each case is a commit that already passed the gate and cannot take a
+      # later release, which would fail the run without a change in it:
+      # - a push to develop or main is a merged pull request whose run passed
+      #   the gate on the same tree;
+      # - a release tag push (the hook sets COGNIGRAPH_RELEASE_TAG) names an
+      #   integrated commit;
+      # - an image publishing run (CI sets PUBLISH_IMAGES) takes main's head,
+      #   which passed the gate in its promotion pull request.
+      # Local pushes, pull requests and other dispatched runs run the gate; the
+      # daily dependency-drift workflow reports later releases.
+      FRESHNESS_SKIPPED:
+        sh: |
+          if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+            echo "on a push run; the daily dependency-drift workflow reports drift."
+          elif [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ "${PUBLISH_IMAGES:-}" = true ]; then
+            echo "on a publishing run from main; its commit passed the gate when it was promoted."
+          elif [ -n "${COGNIGRAPH_RELEASE_TAG:-}" ]; then
+            echo "for a release tag; its commit passed the gate when it was integrated."
+          fi
     cmds:
       - task: ui
       - cargo fmt --all -- --check
@@ -21,19 +42,10 @@ tasks:
       - bun scripts/check-no-python.ts
       - bun scripts/check-arangodump-fixtures.ts
       - task: advisories
-      # Not on a push run: a push to develop or main is a merged pull request
-      # whose run passed this gate on the same tree, and a release published
-      # since would turn the branch red without a change in it. The daily
-      # dependency-drift workflow reports that drift; local pushes, pull
-      # requests and dispatched runs (publishing too) still run the gate.
-      # A release tag push (the hook sets COGNIGRAPH_RELEASE_TAG) names a
-      # commit that already passed this gate and cannot take a later release.
       - task: dependencies
-        if: '[ "${GITHUB_EVENT_NAME:-}" != push ] && [ -z "${COGNIGRAPH_RELEASE_TAG:-}" ]'
-      - cmd: echo "Dependency freshness not checked on a push run; the daily dependency-drift workflow reports drift."
-        if: '[ "${GITHUB_EVENT_NAME:-}" = push ]'
-      - cmd: echo "Dependency freshness not checked for a release tag; its commit passed the gate when it was integrated."
-        if: '[ "${GITHUB_EVENT_NAME:-}" != push ] && [ -n "${COGNIGRAPH_RELEASE_TAG:-}" ]'
+        if: '[ -z "{{.FRESHNESS_SKIPPED}}" ]'
+      - cmd: echo "Dependency freshness not checked {{.FRESHNESS_SKIPPED}}"
+        if: '[ -n "{{.FRESHNESS_SKIPPED}}" ]'
       - task: scripts
       - bun scripts/check-server-modularity.ts
       - bun scripts/check-editions.ts

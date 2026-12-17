@@ -12,12 +12,16 @@ function planned(name: string, env: Record<string, string | undefined> = {}): [s
   // pattern below; NO_COLOR keeps the plain form on every runner.
   const result = Bun.spawnSync(["task", "--dry", name], {
     cwd: root,
-    // GitHub sets GITHUB_EVENT_NAME in every step; cleared here so a push run
-    // of these tests plans what a local run plans, unless a test sets it.
+    // GitHub sets GITHUB_EVENT_NAME and GITHUB_REF in every step, and the CI
+    // step that runs these tests sets PUBLISH_IMAGES; cleared here so a push or
+    // publishing run of these tests plans what a local run plans, unless a test
+    // sets them.
     env: {
       ...process.env,
       NO_COLOR: "1",
       GITHUB_EVENT_NAME: "",
+      GITHUB_REF: "",
+      PUBLISH_IMAGES: "",
       COGNIGRAPH_RELEASE_TAG: "",
       ...env,
     },
@@ -103,6 +107,36 @@ describe("ci", () => {
     expect(tag).toContain("cargo audit --deny unsound");
     expect(tag.some((c) => c.startsWith("echo") && c.includes("release tag"))).toBe(true);
     expect(tag.length).toBe(ci.length - FRESHNESS.length + 1);
+  });
+
+  // A publishing run takes the commit that main already holds: it passed the gate
+  // in its promotion pull request and cannot take a later release.
+  const PUBLISHING = {
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    PUBLISH_IMAGES: "true",
+  };
+  test("a publishing run from main skips the freshness gate and keeps the advisories", () => {
+    const publishing = commands("ci", PUBLISHING);
+    for (const command of FRESHNESS) expect(publishing).not.toContain(command);
+    for (const command of commands("advisories")) expect(publishing).toContain(command);
+    expect(publishing.some((c) => c.startsWith("echo") && c.includes("publishing run"))).toBe(true);
+    expect(publishing.length).toBe(ci.length - FRESHNESS.length + 1);
+  });
+
+  test("a run that is not a dispatched publication from main keeps the freshness gate", () => {
+    for (const change of [
+      { PUBLISH_IMAGES: "false" },
+      { PUBLISH_IMAGES: "" },
+      { GITHUB_REF: "refs/heads/develop" },
+      { GITHUB_REF: "refs/tags/main" },
+      { GITHUB_REF: "" },
+      { GITHUB_EVENT_NAME: "pull_request" },
+      { GITHUB_EVENT_NAME: "schedule" },
+      { GITHUB_EVENT_NAME: "" },
+    ]) {
+      expect(commands("ci", { ...PUBLISHING, ...change }), JSON.stringify(change)).toEqual(ci);
+    }
   });
 
   test("local, pull request, dispatched and scheduled runs keep the freshness gate", () => {

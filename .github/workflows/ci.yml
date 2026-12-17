@@ -87,6 +87,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: task incoming
       - name: Shared local and CI checks
+        env:
+          # A publishing run from main skips the dependency freshness check.
+          PUBLISH_IMAGES: ${{ inputs.publish_images }}
         run: task ci
       - name: Recheck incoming snapshot after source qualification
         env:

@@ -264,6 +264,20 @@ describe("CI workflow", async () => {
     }
   });
 
+  // The Taskfile skips the dependency freshness gate on this value, so it must be
+  // the dispatch input itself, reach only the source suite, and come after the
+  // step that refuses publication outside main.
+  test("only the source suite learns that the run publishes", () => {
+    const gates = job(flow, "gates");
+    const ci = stepRunning(gates, "task ci");
+    expect(gates.steps[ci]?.env).toEqual({ PUBLISH_IMAGES: "${{ inputs.publish_images }}" });
+    const refusal = gates.steps.findIndex((s) => s.run?.includes("refs/heads/main"));
+    expect(gates.steps[refusal]?.if).toBe(PUBLISH);
+    expect(refusal).toBeGreaterThan(-1);
+    expect(refusal).toBeLessThan(ci);
+    expect(JSON.stringify(flow).split('"PUBLISH_IMAGES"')).toHaveLength(2);
+  });
+
   test("incoming work is checked read-only before and after qualification", () => {
     const gates = job(flow, "gates");
     const before = stepRunning(gates, "task incoming");

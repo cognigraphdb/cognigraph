@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.5 - 2026-12-17
+
+- Build only: publishing images from `main` no longer fails when a dependency
+  is released after the version was integrated. Security advisories and the
+  image vulnerability scan still block it. No product change.
+
 ## v2.10.4 - 2026-12-17
 
 - Fix (Enterprise): `GET /health/jobs` no longer answers 503 after a job met
