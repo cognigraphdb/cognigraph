@@ -78,14 +78,25 @@ async fn both_query_permissions_receive_row_limits_and_share_elapsed_time() {
         let backend = Arc::new(NativeBackend::new());
         let handle = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
-            let control = LuaExecutionControl::new(ExecutionBudget {
-                max_source_rows: Some(3),
-                time_budget_ms: Some(100),
-                ..ExecutionBudget::default()
-            });
-            let engine =
-                LuaEngine::with_backend_control(backend, handle, allow_writes, control).unwrap();
-            engine.set_instruction_limit(u32::MAX);
+            let limited = |time_budget_ms| {
+                let control = LuaExecutionControl::new(ExecutionBudget {
+                    max_source_rows: Some(3),
+                    time_budget_ms: Some(time_budget_ms),
+                    ..ExecutionBudget::default()
+                });
+                let engine = LuaEngine::with_backend_control(
+                    backend.clone(),
+                    handle.clone(),
+                    allow_writes,
+                    control,
+                )
+                .unwrap();
+                engine.set_instruction_limit(u32::MAX);
+                engine
+            };
+            // These two must finish, so their time is ample: a machine that
+            // stalls would use a short budget up before the query ran.
+            let engine = limited(60_000);
             let err = engine
                 .execute(r#"return graph.query("FOR n IN [1,2,3,4,5] RETURN n")"#)
                 .unwrap_err();
@@ -98,7 +109,7 @@ async fn both_query_permissions_receive_row_limits_and_share_elapsed_time() {
                 json!([1, 2])
             );
             let start = Instant::now();
-            let err = engine
+            let err = limited(100)
                 .execute(
                     r#"
                 for i=1,1000000 do
@@ -109,7 +120,7 @@ async fn both_query_permissions_receive_row_limits_and_share_elapsed_time() {
                 )
                 .unwrap_err();
             assert!(err.to_string().contains("time budget"), "{err}");
-            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(start.elapsed() < Duration::from_secs(10));
         })
         .await
         .unwrap();

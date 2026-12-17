@@ -54,6 +54,8 @@ mod provider_failure;
 
 mod final_batch_cancel;
 
+mod busy_store;
+
 mod poisoned_locks;
 
 mod unreadable_records;

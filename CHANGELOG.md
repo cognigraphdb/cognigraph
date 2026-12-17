@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.4 - 2026-12-17
+
+- Fix (Enterprise): `GET /health/jobs` no longer answers 503 after a job met
+  the limit of open tenant stores (`COGNIGRAPH_MAX_OPEN_TENANT_STORES`). The
+  refusal was kept as a storage error until the tenant was recovered.
+- Tests only: more timing tests no longer fail on a machine that stalls.
+  2.10.0 to 2.10.3 have no published image; this version replaces them.
+
 ## v2.10.3 - 2026-12-17
 
 - Tests only: two query deadline tests no longer fail on a machine that stalls.

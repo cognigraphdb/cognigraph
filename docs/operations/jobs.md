@@ -507,9 +507,10 @@ In-memory mode executes the API but cannot provide restart recovery.
 
 `GET /health/jobs` answers 503 while a collection, data, catalog or
 tenant-recovery error is latched by startup recovery or
-queue/list/archive/reconciliation operations. The errors go to the server log,
-not into the answer. It is not a
-full catalog scan on every health request. `GET /metrics`
+queue/list/archive/reconciliation operations. A tenant store that could not be
+opened because all were in use is not such an error. The errors go to the
+server log, not into the answer. It is not a full catalog scan on every health
+request. `GET /metrics`
 exposes fixed-label lifecycle, backpressure, scheduler, archive, and
 reconciliation counters and gauges. Tenant, user, job, idempotency-key, space,
 cursor, and error values stay out of labels; use `job queue-status` and the

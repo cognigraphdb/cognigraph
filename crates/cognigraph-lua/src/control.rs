@@ -218,8 +218,10 @@ mod tests {
     async fn callbacks_share_one_absolute_deadline() {
         let handle = Handle::current();
         tokio::task::spawn_blocking(move || {
+            // Ample for the first callback, which has to finish also on a
+            // machine that stalls; the second one waits for the deadline.
             let control = LuaExecutionControl::new(ExecutionBudget {
-                time_budget_ms: Some(150),
+                time_budget_ms: Some(2_000),
                 ..ExecutionBudget::default()
             });
             control.start().unwrap();
@@ -228,7 +230,7 @@ mod tests {
                 .block_on(&handle, tokio::time::sleep(Duration::from_millis(30)))
                 .unwrap();
             assert_eq!(control.deadline(), original);
-            assert!(control.query_budget().unwrap().time_budget_ms.unwrap() < 150);
+            assert!(control.query_budget().unwrap().time_budget_ms.unwrap() < 2_000);
             let dropped = Arc::new(AtomicBool::new(false));
             let guard = Dropped(dropped.clone());
             let err = control

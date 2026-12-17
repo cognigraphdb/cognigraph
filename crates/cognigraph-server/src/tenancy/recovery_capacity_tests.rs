@@ -141,6 +141,40 @@ async fn a_first_request_that_meets_a_full_pool_is_answered_429_and_may_be_repea
     state.jobs.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_job_read_that_meets_a_full_pool_leaves_the_job_system_healthy() {
+    let control = Arc::new(NativeBackend::new());
+    let disk = Disk::default();
+    let (bad, _) = two_tenants(&control, &disk).await;
+    let before = start(&control, &disk).await;
+    before.jobs.pause_worker_claims();
+    seed(&disk, "tbad").await;
+    let id = submit(&before, "tbad", &bad).await;
+    before.jobs.shutdown().await;
+
+    let state = one_slot(&control, &disk).await;
+    state.jobs.pause_worker_claims();
+    let registry = state.tenant_registry.clone().unwrap();
+    let pin = registry.store("tgood").unwrap();
+    // The read of a promotion's source job records what it finds wrong.
+    let refused = state
+        .jobs
+        .checked_promotion_evaluation_source("tbad", &bad, &id)
+        .await;
+    assert!(refused.is_err(), "the pool has no free slot");
+    unfenced(&state, "tbad");
+    let refused = state.jobs.reconcile("tbad", &bad, true, 10, None).await;
+    assert!(
+        matches!(refused, Err(CogniGraphError::CapacityExceeded(_))),
+        "{refused:?}"
+    );
+    unfenced(&state, "tbad");
+    unfenced(&state, "tgood");
+    drop(pin);
+    assert!(state.jobs.get("tbad", &bad, &id).await.is_ok());
+    state.jobs.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_step_that_holds_the_pool_delays_another_tenants_recovery() {
     let control = Arc::new(NativeBackend::new());

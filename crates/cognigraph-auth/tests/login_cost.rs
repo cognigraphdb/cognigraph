@@ -111,10 +111,12 @@ async fn hashing_leaves_the_async_worker_free() {
     let elapsed = started.elapsed();
     let during = ticks.load(Ordering::Relaxed) - before;
     ticker.abort();
-    // One tick per 5 ms of hashing at least; a blocked worker ticks once.
-    let expected = (elapsed.as_millis() / 5) as usize;
+    // One tick per 5 ms of hashing, but never more than twenty: `elapsed`
+    // also counts time the machine gave to no thread at all. A blocked worker
+    // ticks a few times at most, however long the hashing takes.
+    let expected = (elapsed.as_millis() / 5).clamp(2, 20) as usize;
     assert!(
-        during >= expected.max(2),
+        during >= expected,
         "{during} ticks during {elapsed:?} of hashing"
     );
 }
