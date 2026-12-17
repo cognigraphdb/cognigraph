@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+/// A variable the parser invented: an inline subquery's result, or the edge
+/// or path of a traversal that did not name them. `$` is not a legal
+/// identifier character, so nothing can read it, and a bare `INTO` does not
+/// capture it.
+pub(crate) fn is_synthetic_var(name: &str) -> bool {
+    name.starts_with('$')
+}
+
 /// A parsed CGQL query.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Query {

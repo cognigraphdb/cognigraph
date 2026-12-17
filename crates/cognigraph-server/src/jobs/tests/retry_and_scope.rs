@@ -85,11 +85,12 @@ async fn idle_import_fence_rejects_active_queue_without_pausing_it() {
         .unwrap();
     wait_unscheduled(&state).await;
     assert!(
-        !state
+        state
             .jobs
             .pause_tenant_if_idle("default", "default")
             .await
             .unwrap()
+            .is_none()
     );
     assert!(!state.jobs.tenant_paused("default"));
 

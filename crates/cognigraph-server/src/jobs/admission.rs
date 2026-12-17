@@ -52,7 +52,7 @@ impl JobManager {
         if let Some(existing) = self.get_raw_any(&tenant, &id).await? {
             return self.replay_or_conflict(existing, &tenant, &tenant_incarnation, &input_digest);
         }
-        let preliminary_tenant_limit = self.tenant_active_limit(&state, &tenant).await?;
+        let preliminary_tenant_limit = self.admission_limit(&state, &tenant).await?;
         self.check_capacity(&tenant, &tenant_incarnation, preliminary_tenant_limit)?;
 
         let payload = CURRENT_TENANT
@@ -158,7 +158,7 @@ impl JobManager {
                 &job.input_digest,
             );
         }
-        let final_tenant_limit = self.tenant_active_limit(&state, &tenant).await?;
+        let final_tenant_limit = self.admission_limit(&state, &tenant).await?;
         self.reserve_active(
             &tenant,
             &job.tenant_incarnation,

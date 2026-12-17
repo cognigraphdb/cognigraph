@@ -27,7 +27,8 @@ impl PromotionManager {
             .and_then(Value::as_object)
         {
             for (key, value) in documents {
-                let record: PromotionEvidence = serde_json::from_value(value.clone())?;
+                let record: PromotionEvidence = serde_json::from_value(value.clone())
+                    .map_err(|error| unparseable_import(EVIDENCE_COLLECTION, key, error))?;
                 self.validate_evidence(&record, tenant, incarnation)?;
                 if record.key != *key {
                     return Err(conflict(
@@ -60,7 +61,8 @@ impl PromotionManager {
             .and_then(Value::as_object)
         {
             for (key, value) in documents {
-                let record: PromotionDecision = serde_json::from_value(value.clone())?;
+                let record: PromotionDecision = serde_json::from_value(value.clone())
+                    .map_err(|error| unparseable_import(DECISIONS_COLLECTION, key, error))?;
                 self.validate_decision(&record, tenant, incarnation)?;
                 if record.key != *key {
                     return Err(conflict(
@@ -133,12 +135,13 @@ impl PromotionManager {
                 let Some(value) = self.backend.get_document(collection, job_id).await? else {
                     continue;
                 };
-                let value = self.inline_job_value(None, job_id, value).await?;
-                let source = self.jobs.promotion_evaluation_source_from_snapshot_value(
+                let (_, job) = self.whole_job(None, collection, job_id, value).await?;
+                let source = self.jobs.promotion_evaluation_source_from_snapshot_job(
                     tenant,
                     incarnation,
-                    value,
+                    job,
                     archived,
+                    crate::jobs::JobOrigin::Stored,
                 )?;
                 if source.job_id != *job_id {
                     return Err(conflict(
@@ -155,7 +158,6 @@ impl PromotionManager {
             }
         }
         let mut incoming_sources = HashMap::<String, PromotionEvaluationSource>::new();
-        let mut incoming_jobs = HashMap::<String, (crate::jobs::JobRecord, bool)>::new();
         for (collection, archived) in [(JOBS_COLLECTION, false), (JOB_ARCHIVE_COLLECTION, true)] {
             let Some(documents) = snapshot
                 .pointer(&format!("/collections/{collection}/documents"))
@@ -164,49 +166,30 @@ impl PromotionManager {
                 continue;
             };
             for (key, value) in documents {
-                let value = &self
-                    .inline_job_value(Some(snapshot), key, value.clone())
+                let (value, job) = self
+                    .whole_job(Some(snapshot), collection, key, value.clone())
                     .await?;
-                let job = self.jobs.validate_snapshot_job_value(
-                    tenant,
-                    incarnation,
-                    key,
-                    value,
-                    archived,
-                )?;
-                if let Some((existing, existing_archived)) =
-                    incoming_jobs.insert(key.clone(), (job.clone(), archived))
-                {
-                    let same_lineage = match (existing_archived, archived) {
-                        (false, true) => crate::jobs::archive_matches_hot(&existing, &job)?,
-                        (true, false) => crate::jobs::archive_matches_hot(&job, &existing)?,
-                        _ => false,
-                    };
-                    if !same_lineage {
-                        return Err(conflict(format!(
-                            "snapshot hot and archived job `{key}` have divergent lineage"
-                        )));
-                    }
-                }
+                self.jobs
+                    .validate_snapshot_job(tenant, incarnation, key, &job, archived)?;
+                let existing = self
+                    .validate_job_lineage(snapshot, collection, key, &value, &job)
+                    .await?;
                 if !referenced_job_ids.contains(key.as_str()) {
                     continue;
                 }
-                let existing = match self.backend.get_document(collection, key).await? {
-                    Some(existing) => Some(self.inline_job_value(None, key, existing).await?),
-                    None => None,
-                };
                 if let Some(existing) = existing
-                    && !same_stored_record(&existing, value)?
+                    && !same_stored_record(&existing, &value)?
                 {
                     return Err(conflict(format!(
                         "snapshot would overwrite immutable promotion source job `{key}`"
                     )));
                 }
-                let source = self.jobs.promotion_evaluation_source_from_snapshot_value(
+                let source = self.jobs.promotion_evaluation_source_from_snapshot_job(
                     tenant,
                     incarnation,
-                    value.clone(),
+                    job,
                     archived,
+                    crate::jobs::JobOrigin::Incoming,
                 )?;
                 if source.job_id != *key {
                     return Err(conflict(

@@ -99,6 +99,7 @@ test("document creation, raw JSON edit and confirmed deletion persist through re
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog).toContainText(collection);
+  await expect(dialog).toContainText(`${collection}/${key}`);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect((await read()).status()).toBe(200);
   await page.getByRole("button", { name: "Delete", exact: true }).click();

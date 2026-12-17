@@ -14,7 +14,13 @@ function planned(name: string, env: Record<string, string | undefined> = {}): [s
     cwd: root,
     // GitHub sets GITHUB_EVENT_NAME in every step; cleared here so a push run
     // of these tests plans what a local run plans, unless a test sets it.
-    env: { ...process.env, NO_COLOR: "1", GITHUB_EVENT_NAME: "", ...env },
+    env: {
+      ...process.env,
+      NO_COLOR: "1",
+      GITHUB_EVENT_NAME: "",
+      COGNIGRAPH_RELEASE_TAG: "",
+      ...env,
+    },
   });
   if (result.exitCode !== 0) throw new Error(`task --dry ${name}: ${result.stderr.toString()}`);
   return result.stderr
@@ -87,6 +93,16 @@ describe("ci", () => {
     expect(push).toContain("cargo audit --deny unsound");
     expect(push.some((c) => c.startsWith("echo") && c.includes("freshness"))).toBe(true);
     expect(push.length).toBe(ci.length - FRESHNESS.length + 1);
+  });
+
+  // A release tag names a commit that already passed the gate; the push hook
+  // sets this variable for a tag-only push and clears it otherwise.
+  test("a release tag push skips the freshness gate and keeps the advisories", () => {
+    const tag = commands("ci", { COGNIGRAPH_RELEASE_TAG: "1" });
+    for (const command of FRESHNESS) expect(tag).not.toContain(command);
+    expect(tag).toContain("cargo audit --deny unsound");
+    expect(tag.some((c) => c.startsWith("echo") && c.includes("release tag"))).toBe(true);
+    expect(tag.length).toBe(ci.length - FRESHNESS.length + 1);
   });
 
   test("local, pull request, dispatched and scheduled runs keep the freshness gate", () => {

@@ -85,6 +85,14 @@
 
 .delete-dialog-copy p {
   margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.delete-dialog-copy code {
+  display: block;
+  margin: 6px 0;
+  color: var(--text);
+  white-space: pre-wrap;
 }
 
 .dialog form {

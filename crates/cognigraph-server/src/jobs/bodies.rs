@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// A split header is unreadable without its required body. The store
+/// answered the lookup, so retrying the backend cannot repair the record.
+pub(super) fn missing_body(id: &str) -> CogniGraphError {
+    CogniGraphError::UnreadableRecord(format!(
+        "stored record `{JOB_BODIES_COLLECTION}/{id}` is missing"
+    ))
+}
+
 /// Whether a stored job document still carries its body inline.
 pub(crate) fn inline_body(document: &Value) -> bool {
     document.get("_execution").is_some()
@@ -24,6 +32,24 @@ pub(crate) fn join_body(mut header: Value, body: &Value) -> Result<Value, CogniG
     Ok(header)
 }
 
+/// Which of a job's two documents does not parse.
+pub(crate) enum JobDocumentError {
+    Header(serde_json::Error),
+    Body(serde_json::Error),
+}
+
+impl JobRecord {
+    /// The record of a header document and its body document. They parse on
+    /// their own, so that the error tells which one it is about.
+    pub(crate) fn from_documents(header: &Value, body: &Value) -> Result<Self, JobDocumentError> {
+        Ok(Self {
+            header: JobHeader::deserialize(header).map_err(JobDocumentError::Header)?,
+            body: Arc::new(JobBody::deserialize(body).map_err(JobDocumentError::Body)?),
+            body_stored: false,
+        })
+    }
+}
+
 impl JobManager {
     pub(super) async fn put_body(
         &self,
@@ -31,7 +57,16 @@ impl JobManager {
         id: &str,
         body: &JobBody,
     ) -> Result<(), CogniGraphError> {
-        let mut document = serde_json::to_value(body)?;
+        self.put_body_document(tenant, id, serde_json::to_value(body)?)
+            .await
+    }
+
+    async fn put_body_document(
+        &self,
+        tenant: &str,
+        id: &str,
+        mut document: Value,
+    ) -> Result<(), CogniGraphError> {
         document["_key"] = json!(id);
         let created = CURRENT_TENANT
             .scope(
@@ -62,21 +97,25 @@ impl JobManager {
         let document = self
             .stored_document(tenant, JOB_BODIES_COLLECTION, id)
             .await?
-            .ok_or_else(|| {
-                CogniGraphError::BackendError(format!("job `{id}` has no stored body"))
-            })?;
-        Ok(Arc::new(serde_json::from_value(document)?))
+            .ok_or_else(|| missing_body(id))?;
+        let body = serde_json::from_value(document)
+            .map_err(|error| unparseable(JOB_BODIES_COLLECTION, id, error))?;
+        Ok(Arc::new(body))
     }
 
+    /// The whole record of a document read from `collection` under `id`.
     pub(super) async fn record_from_document(
         &self,
         tenant: &str,
+        collection: &str,
+        id: &str,
         document: Value,
     ) -> Result<JobRecord, CogniGraphError> {
+        let named = |error| unparseable(collection, id, error);
         if inline_body(&document) {
-            return Ok(serde_json::from_value(document)?);
+            return serde_json::from_value(document).map_err(named);
         }
-        let header: JobHeader = serde_json::from_value(document)?;
+        let header: JobHeader = serde_json::from_value(document).map_err(named)?;
         let body = self.read_body(tenant, &header.id).await?;
         Ok(JobRecord {
             header,
@@ -95,12 +134,13 @@ impl JobManager {
         let Some(document) = self.stored_document(tenant, JOBS_COLLECTION, id).await? else {
             return Ok(None);
         };
+        let named = |error| unparseable(JOBS_COLLECTION, id, error);
         if inline_body(&document) {
-            let job = serde_json::from_value(document).map_err(CogniGraphError::from);
+            let job = serde_json::from_value(document).map_err(named);
             self.record_data_error(tenant, &job);
             return job.map(Some);
         }
-        let header = serde_json::from_value::<JobHeader>(document).map_err(CogniGraphError::from);
+        let header = serde_json::from_value::<JobHeader>(document).map_err(named);
         self.record_data_error(tenant, &header);
         let header = header?;
         let body = match self.cached_body(tenant, id) {
@@ -159,14 +199,28 @@ impl JobManager {
         let Some(document) = self.stored_document(tenant, JOBS_COLLECTION, id).await? else {
             return Ok(None);
         };
+        let named = |error| unparseable(JOBS_COLLECTION, id, error);
         if inline_body(&document) {
-            let job: JobRecord = serde_json::from_value(document)?;
-            let stored = self.put_body(tenant, id, &job.body).await;
+            if self
+                .stored_document(tenant, JOB_ARCHIVE_COLLECTION, id)
+                .await?
+                .is_some()
+                && !self.duplicate_bodies_match(tenant, id).await?
+            {
+                return Err(CogniGraphError::DocumentConflict(format!(
+                    "job `{id}` has an unsafe archive duplicate"
+                )));
+            }
+            // Validate the typed payload but retain every frozen field, including
+            // extensions this binary does not interpret.
+            let job = JobRecord::deserialize(&document).map_err(named)?;
+            let body = json!({"input":document["input"],"_execution":document["_execution"]});
+            let stored = self.put_body_document(tenant, id, body).await;
             self.record_data_error(tenant, &stored);
             stored?;
             return Ok(Some(job.header));
         }
-        let header = serde_json::from_value(document).map_err(CogniGraphError::from);
+        let header = serde_json::from_value(document).map_err(named);
         self.record_data_error(tenant, &header);
         header.map(Some)
     }

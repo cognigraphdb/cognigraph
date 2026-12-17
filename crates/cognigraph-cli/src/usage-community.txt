@@ -16,14 +16,16 @@ COMMANDS
   health                          liveness + backend readiness
   export [--out FILE]             hot JSON snapshot (stdout by default)
   import [FILE] [--part-bytes N]  restore a snapshot (stdin if no FILE), sent in
-                                  requests of at most N bytes (default 64 MiB)
+                                  requests targeting N bytes (default 64 MiB)
+                                  a single document or final control group may
+                                  exceed N, up to the server request limit
   import --from-arangodump DIR --output STORE [--dry-run] [--report FILE]
          [--max-record-bytes N] [--max-expanded-bytes N] [--max-files N]
                                   offline ArangoDB dump to a NEW Native store
   references audit SNAPSHOT       bounded offline identity/reference report
   references repair SNAPSHOT PLAN --out FILE
                                   offline explicit repair to a NEW snapshot
-  store check STORE               offline: list document rows that cannot be read
+  store check STORE               offline: list rows that cannot be read or share a unique value
   store export-row STORE COLLECTION KEY --out FILE
                                   offline: write one row's stored text to a NEW file
   store remove-row STORE COLLECTION KEY --output STORE
@@ -38,7 +40,8 @@ COMMANDS
   doc delete COLLECTION KEY
   index list COLLECTION
   index ensure COLLECTION FIELD[,FIELD...] [--name N] [--sparse] [--non-unique]
-                                  declare a unique constraint
+                                  unique unless --non-unique is given
+                                  -- quotes the next operand. Put --literal-args first to enable --literal=WORD
   index drop COLLECTION NAME
   user create USERNAME ROLE [--tenant T]   password from COGNIGRAPH_PASSWORD or stdin
   user list
@@ -66,8 +69,11 @@ themselves (import without FILE, password prompts) refuse --token-file -.
 EXIT CODES
   0 success; 1 the command failed (server error, connection, local file or
   JSON); 2 usage error, including an unreadable token file.
-  import --from-arangodump: 3 rejected, 4 I/O failure, 5 published without its report.
-  store check: 3 unreadable rows found.
+  7 the command completed but ordinary output failed (including help).
+  Writing to stdout during snapshot export uses 1 on failure. So does store check.
+  import --from-arangodump: 3 rejected, 4 failed before publication, 5 published but a report write failed.
+  import --from-arangodump and store remove-row: 6 published with durability unconfirmed.
+  store check: 3 unreadable rows found, 4 rows share a unique value.
 
 Enterprise build required for neurons, construction, jobs, tenants, governance,
 promotions, semantic repairs and artifact custody.

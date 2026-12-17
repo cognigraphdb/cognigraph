@@ -26,10 +26,14 @@ tasks:
       # since would turn the branch red without a change in it. The daily
       # dependency-drift workflow reports that drift; local pushes, pull
       # requests and dispatched runs (publishing too) still run the gate.
+      # A release tag push (the hook sets COGNIGRAPH_RELEASE_TAG) names a
+      # commit that already passed this gate and cannot take a later release.
       - task: dependencies
-        if: '[ "${GITHUB_EVENT_NAME:-}" != push ]'
+        if: '[ "${GITHUB_EVENT_NAME:-}" != push ] && [ -z "${COGNIGRAPH_RELEASE_TAG:-}" ]'
       - cmd: echo "Dependency freshness not checked on a push run; the daily dependency-drift workflow reports drift."
         if: '[ "${GITHUB_EVENT_NAME:-}" = push ]'
+      - cmd: echo "Dependency freshness not checked for a release tag; its commit passed the gate when it was integrated."
+        if: '[ "${GITHUB_EVENT_NAME:-}" != push ] && [ -n "${COGNIGRAPH_RELEASE_TAG:-}" ]'
       - task: scripts
       - bun scripts/check-server-modularity.ts
       - bun scripts/check-editions.ts

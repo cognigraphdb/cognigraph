@@ -132,7 +132,9 @@ struct RecoverJobsRequest {
 /// Finish this tenant's stranded jobs: records left `Running` or
 /// `CancelRequested` with no worker, typically because the failure
 /// transition could not be written. Works in single-tenant mode too. A
-/// tenant fenced by a failed recovery is recovered again first.
+/// tenant fenced by a failed recovery is recovered again first; a dry run
+/// of such a tenant is refused, because only that retry could show what
+/// recovery would do and the retry writes records and resumes work.
 #[cfg(feature = "enterprise")]
 async fn recover_jobs(
     State(state): State<AppState>,
@@ -140,7 +142,17 @@ async fn recover_jobs(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let tenant = current_tenant();
     let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
-    crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
+    // A dry run never retries the recovery: the retry writes records and
+    // resumes work.
+    if !request.dry_run {
+        crate::tenancy::retry_failed_recovery(&state, &tenant, &incarnation).await?;
+    } else if let Some(error) = state.tenant_recovery.failure(&tenant, &incarnation) {
+        return Err(AppError(
+            cognigraph_core::CogniGraphError::DocumentConflict(format!(
+                "tenant `{tenant}` is fenced by a failed recovery ({error}); a dry_run cannot preview it, because only retrying the recovery shows what it would do. POST /api/admin/jobs/recover without dry_run to retry it"
+            )),
+        ));
+    }
     let result = state
         .jobs
         .recover_stranded(&state, &tenant, &incarnation, request.dry_run)
@@ -281,7 +293,7 @@ async fn import_admitted_snapshot(
     snapshot: serde_json::Value,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let _neuron_guard = state.neuron_lifecycle.lock().await;
-    if snapshot_has_nonterminal_jobs(&snapshot) {
+    if snapshot_has_nonterminal_jobs(&snapshot)? {
         return Err(AppError(
             cognigraph_core::CogniGraphError::DocumentConflict(
                 "snapshot contains nonterminal durable jobs; complete or cancel them before import"
@@ -291,18 +303,18 @@ async fn import_admitted_snapshot(
     }
     let tenant = current_tenant();
     let incarnation = crate::jobs::JobManager::tenant_incarnation(&state, &tenant).await?;
-    if !state
+    let Some(_pause) = state
         .jobs
         .pause_tenant_if_idle(&tenant, &incarnation)
         .await?
-    {
+    else {
         return Err(AppError(
             cognigraph_core::CogniGraphError::DocumentConflict(
-                "tenant has queued or running durable jobs; complete or cancel them before import"
+                "tenant is paused or has pending job work or cleanup; retry import when idle"
                     .into(),
             ),
         ));
-    }
+    };
     let collections = snapshot
         .get("collections")
         .and_then(|c| c.as_object())
@@ -322,18 +334,19 @@ async fn import_admitted_snapshot(
     // jobs may run again: another tenant's degraded authority is no reason
     // to keep this queue closed.
     if let Err(error) = import_result {
-        match state.promotions.ensure_mutations_healthy(&tenant) {
-            Ok(()) => state.jobs.resume_tenant(&tenant),
-            Err(degraded) => state
+        if let Err(degraded) = state.promotions.ensure_mutations_healthy(&tenant) {
+            state
                 .jobs
-                .fence_failed_import(&tenant, &error, &degraded.to_string()),
+                .fence_failed_import(&tenant, &error, &degraded.to_string());
         }
         return Err(AppError(error));
     }
     state
         .jobs
-        .resume_and_recover(state.clone(), tenant.clone(), incarnation)
-        .await?;
+        .recover_after_import(&state, &tenant, &incarnation)
+        .await
+        .map_err(crate::tenancy::stored_authority_error)?;
+    crate::tenancy::jobs_recovered_by_import(&state, &tenant, &incarnation);
     Ok(Json(serde_json::json!({
         "status": "imported",
         "collections": collections,
@@ -370,35 +383,40 @@ fn require_snapshot_admin(user: Option<Extension<User>>) -> Result<(), AppError>
     }
 }
 
+/// Whether the snapshot brings a job that is not finished. A job header that
+/// does not parse is an error of its own, naming it.
 #[cfg(feature = "enterprise")]
-fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> bool {
+fn snapshot_has_nonterminal_jobs(snapshot: &serde_json::Value) -> Result<bool, CogniGraphError> {
     for (collection, archived) in [
         ("_cognigraph_jobs", false),
         ("_cognigraph_job_archive", true),
     ] {
-        let Some(collection) = snapshot.pointer(&format!("/collections/{collection}")) else {
+        let Some(entry) = snapshot.pointer(&format!("/collections/{collection}")) else {
             continue;
         };
-        let Some(documents) = collection
+        cognigraph_core::snapshot::check_collection_entry(collection, entry)?;
+        let Some(documents) = entry
             .get("documents")
             .and_then(serde_json::Value::as_object)
         else {
-            return true;
+            continue;
         };
-        if documents.values().any(|document| {
-            crate::jobs::JobHeader::deserialize(document).map_or(true, |job| {
-                !job.status.terminal()
-                    || if archived {
-                        crate::jobs::validate_archive_record(&job).is_err()
-                    } else {
-                        job.archived_at_ms.is_some()
-                    }
-            })
-        }) {
-            return true;
+        for (key, document) in documents {
+            let job = crate::jobs::JobHeader::deserialize(document).map_err(|error| {
+                crate::stored_record::unparseable_import(collection, key, error)
+            })?;
+            if !job.status.terminal()
+                || if archived {
+                    crate::jobs::validate_archive_record(&job).is_err()
+                } else {
+                    job.archived_at_ms.is_some()
+                }
+            {
+                return Ok(true);
+            }
         }
     }
-    false
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -412,6 +430,10 @@ mod export_tests;
 #[cfg(test)]
 #[path = "admin_import_identity_tests.rs"]
 mod import_identity_tests;
+
+#[cfg(all(test, feature = "enterprise"))]
+#[path = "admin_import_unparseable_tests.rs"]
+mod import_unparseable_tests;
 
 #[cfg(test)]
 #[path = "admin_host_rows_tests.rs"]
@@ -571,7 +593,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         }
         let snapshot = state.backend.export_snapshot().await.unwrap();
-        assert!(!snapshot_has_nonterminal_jobs(&snapshot));
+        assert!(!snapshot_has_nonterminal_jobs(&snapshot).unwrap());
 
         let mut active = snapshot.clone();
         let documents = active
@@ -579,7 +601,7 @@ mod tests {
             .and_then(serde_json::Value::as_object_mut)
             .unwrap();
         documents.values_mut().next().unwrap()["status"] = json!("running");
-        assert!(snapshot_has_nonterminal_jobs(&active));
+        assert!(snapshot_has_nonterminal_jobs(&active).unwrap());
 
         let mut marked_hot = snapshot.clone();
         marked_hot
@@ -589,7 +611,7 @@ mod tests {
             .values_mut()
             .next()
             .unwrap()["archived_at_ms"] = json!(1);
-        assert!(snapshot_has_nonterminal_jobs(&marked_hot));
+        assert!(snapshot_has_nonterminal_jobs(&marked_hot).unwrap());
 
         let archived_without_event = snapshot
             .pointer("/collections/_cognigraph_jobs")
@@ -607,7 +629,7 @@ mod tests {
             .values_mut()
             .next()
             .unwrap()["archived_at_ms"] = json!(1);
-        assert!(snapshot_has_nonterminal_jobs(&archived_without_event));
+        assert!(snapshot_has_nonterminal_jobs(&archived_without_event).unwrap());
 
         for malformed in [
             json!({"status": "succeeded"}),
@@ -619,11 +641,20 @@ mod tests {
                     "_cognigraph_jobs": {"documents": {"job-1": malformed}}
                 }
             });
-            assert!(snapshot_has_nonterminal_jobs(&snapshot));
+            let error = snapshot_has_nonterminal_jobs(&snapshot).unwrap_err();
+            assert!(error.to_string().contains("`_cognigraph_jobs/job-1`"));
         }
-        assert!(!snapshot_has_nonterminal_jobs(&json!({
-            "collections": {"documents": {"documents": {}}}
-        })));
+        for name in ["_cognigraph_jobs", "_cognigraph_job_archive"] {
+            let empty = json!({"collections":{(name):{"type":"document"}}});
+            assert!(!snapshot_has_nonterminal_jobs(&empty).unwrap());
+            let invalid = json!({"collections":{(name):{"documents":null}}});
+            assert!(matches!(
+                snapshot_has_nonterminal_jobs(&invalid),
+                Err(CogniGraphError::ValidationError(_))
+            ));
+        }
+        let no_jobs = json!({"collections": {"documents": {"documents": {}}}});
+        assert!(!snapshot_has_nonterminal_jobs(&no_jobs).unwrap());
         #[cfg(feature = "enterprise")]
         state.jobs.shutdown().await;
     }

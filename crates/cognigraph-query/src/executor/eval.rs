@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use cognigraph_core::{Membership, number_cmp};
 use serde_json::{Map, Value, json};
 
 use crate::ast::{BinaryOp, Expr, UnaryOp};
-use crate::functions;
+use crate::functions::{self, exact_integer, integer_value};
 
 use super::depth::check_depth;
 use super::memory::MemoryMeter;
@@ -32,22 +33,15 @@ pub(super) trait DocumentSource: Send + Sync {
 #[derive(Clone, Copy)]
 pub(super) struct EvalCtx<'a> {
     pub bind_vars: &'a BindVars,
+    pub now: &'a std::sync::OnceLock<Value>,
     pub documents: Option<&'a dyn DocumentSource>,
     /// The query's memory budget, when one applies.
     pub memory: Option<&'a MemoryMeter>,
     /// `IN` lists prepared for the query, when the caller keeps them.
     pub lists: Option<&'a ListCache>,
-}
-
-impl<'a> EvalCtx<'a> {
-    pub fn new(bind_vars: &'a BindVars) -> Self {
-        Self {
-            bind_vars,
-            documents: None,
-            memory: None,
-            lists: None,
-        }
-    }
+    /// Set once this round of a backend read has met a read it could not
+    /// resolve yet; see [`eval_expr`].
+    pub provisional: Option<&'a AtomicBool>,
 }
 
 /// `IN` lists that are the same for every row of a query, hashed once:
@@ -202,6 +196,12 @@ fn eval_document(args: &[Value], ctx: &EvalCtx<'_>) -> Value {
 
 /// Evaluate one top-level expression. Under a memory budget this starts a
 /// fresh count of what the expression reads; see `memory.rs`.
+///
+/// A read that is not fetched yet answers null for its round, and the round
+/// is run again once the read is fetched. A type error in such a round may
+/// stand on that null, so the expression answers null instead and the round
+/// goes on, recording every read it needs. Only a round with nothing left
+/// to fetch is kept, and there the same error is final.
 pub(super) fn eval_expr(
     expr: &Expr,
     env: &Env,
@@ -210,7 +210,20 @@ pub(super) fn eval_expr(
     if let Some(memory) = ctx.memory {
         memory.begin();
     }
-    eval_node(expr, env, ctx)
+    match eval_node(expr, env, ctx) {
+        Err(ExecutionError::ExpectedNumber | ExecutionError::ExpectedBool)
+            if is_provisional(ctx.provisional) =>
+        {
+            Ok(Value::Null)
+        }
+        result => result,
+    }
+}
+
+/// Whether the round has met a read it could not resolve yet, so its values
+/// may be placeholders.
+pub(super) fn is_provisional(flag: Option<&AtomicBool>) -> bool {
+    flag.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
 }
 
 fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, ExecutionError> {
@@ -323,8 +336,8 @@ fn eval_unary(
     let value = eval_node(expr, env, ctx)?;
     match op {
         UnaryOp::Not => Ok(Value::Bool(!bool_from(&value)?)),
-        UnaryOp::Neg => match value.as_i64().and_then(i64::checked_neg) {
-            Some(negated) => Ok(Value::from(negated)),
+        UnaryOp::Neg => match exact_integer(&value).and_then(|n| integer_value(-n)) {
+            Some(negated) => Ok(negated),
             None => Ok(json!(-number_from_value(&value)?)),
         },
     }
@@ -376,13 +389,14 @@ fn eval_binary(
     }
 }
 
-/// Integer operands give an integer result while it is exact: no overflow,
-/// and a division only when it leaves no remainder. Anything else is
-/// computed as doubles, where a division by zero yields null.
+/// Integer operands give an integer result while it is exact: a result
+/// between -2^63 and 2^64 - 1, whichever 64-bit kind each operand is, and a
+/// division only when it leaves no remainder. Anything else is computed as
+/// doubles, where a division by zero yields null.
 fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, ExecutionError> {
     let l = number_from_value(left)?;
     let r = number_from_value(right)?;
-    if let (Some(a), Some(b)) = (left.as_i64(), right.as_i64()) {
+    if let (Some(a), Some(b)) = (exact_integer(left), exact_integer(right)) {
         let exact = match op {
             BinaryOp::Add => a.checked_add(b),
             BinaryOp::Sub => a.checked_sub(b),
@@ -390,8 +404,8 @@ fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, Execut
             _ if a.checked_rem(b) == Some(0) => a.checked_div(b),
             _ => None,
         };
-        if let Some(value) = exact {
-            return Ok(Value::from(value));
+        if let Some(value) = exact.and_then(integer_value) {
+            return Ok(value);
         }
     }
     Ok(json!(match op {
@@ -446,6 +460,13 @@ fn eval_function(
     let Some(def) = functions::lookup(name) else {
         return Err(ExecutionError::UnsupportedFunction(name.to_string()));
     };
+    if name.eq_ignore_ascii_case("NOW") {
+        let value = ctx.now.get_or_init(|| def.call(&[]));
+        if let Some(memory) = ctx.memory {
+            memory.read_value(value)?;
+        }
+        return Ok(value.clone());
+    }
     if name.eq_ignore_ascii_case("DOCUMENT") {
         // Registered in the function table so name and arity validate like any
         // other, but resolved here because it reads documents, not just values.

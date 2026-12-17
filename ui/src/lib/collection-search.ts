@@ -9,6 +9,12 @@ export interface CollectionSearchResult {
   documents: GraphDocument[];
   textLimitReached: boolean;
   errors: string[];
+  // Keep membership separate from the displayed copies updated by writes.
+  exactKey?: string;
+  textKeys?: string[];
+  exactFailed?: boolean;
+  textFailed?: boolean;
+  missingKeys?: string[];
   /** Only the exact-key document so far: the text search is still running. */
   pending?: boolean;
 }
@@ -55,6 +61,7 @@ export async function loadCollectionSearch(
             textLimitReached: false,
             errors: [],
             pending: true,
+            exactKey: query,
           });
       },
       () => {},
@@ -63,6 +70,7 @@ export async function loadCollectionSearch(
   const [key, text] = await Promise.allSettled([keyRequest, textRequest]);
   const hits = text.status === "fulfilled" ? text.value.results : [];
   const documents = hits.map((hit) => normalizeDocument(hit.document, collection));
+  const textKeys = documents.map((doc) => doc._key);
   if (key.status === "fulfilled" && key.value) {
     const exact = normalizeDocument(key.value, collection);
     documents.unshift(exact);
@@ -78,15 +86,73 @@ export async function loadCollectionSearch(
     documents: documents.filter(
       (doc, index) => documents.findIndex((other) => other._key === doc._key) === index,
     ),
+    textKeys,
+    exactKey: key.status === "fulfilled" && key.value ? query : undefined,
+    exactFailed: key.status === "rejected",
+    textFailed: text.status === "rejected",
+    missingKeys: key.status === "fulfilled" && !key.value ? [query] : [],
     textLimitReached: hits.length >= COLLECTION_TEXT_LIMIT,
     errors,
   };
 }
 
+/**
+ * The result of a search that was already on screen. A part that failed says
+ * nothing about the rows it found before, so these stay. The document being
+ * edited stays too, as it is stored now, if it no longer matches; once it is
+ * deleted, it goes.
+ */
+export async function repeatedSearch(
+  api: CogniGraphApi,
+  collection: string,
+  before: () => CollectionSearchResult | undefined,
+  result: CollectionSearchResult,
+  edited: () => string | undefined,
+): Promise<CollectionSearchResult> {
+  const prior = before();
+  if (!prior) return result;
+  const exactKey = result.exactFailed ? prior.exactKey : result.exactKey;
+  const textKeys = result.textFailed ? prior.textKeys : result.textKeys;
+  const missingKeys = [...(result.missingKeys ?? [])];
+  const documents = [...result.documents];
+  for (const old of prior.documents) {
+    if (missingKeys.includes(old._key) || documents.some((doc) => doc._key === old._key)) continue;
+    if (old._key === exactKey) documents.unshift(old);
+    else if (textKeys?.includes(old._key)) documents.push(old);
+  }
+  const merged = {
+    ...result,
+    documents,
+    exactKey,
+    textKeys,
+    missingKeys,
+    textLimitReached: result.textFailed ? prior.textLimitReached : result.textLimitReached,
+  };
+  // The operator may switch editors while a read is outstanding. Resolve
+  // only the current one and read at most once per previously shown row.
+  const checked = new Map<string, GraphDocument>();
+  for (;;) {
+    const key = edited();
+    if (!key || missingKeys.includes(key) || documents.some((doc) => doc._key === key))
+      return merged;
+    const open = before()?.documents.find((doc) => doc._key === key);
+    if (!open) return merged;
+    const known = checked.get(key);
+    if (known) return { ...merged, documents: [...documents, known] };
+    const path = `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
+    try {
+      checked.set(key, normalizeDocument(await api.getExact<JsonObject>(path), collection));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) missingKeys.push(key);
+      else checked.set(key, open);
+    }
+  }
+}
+
 export function collectionView(
   documents: GraphDocument[],
   filters: Omit<DocumentFilters, "search">,
-  paging: { page: number; pageSize: number; search: boolean; total?: number },
+  paging: { page: number; pageSize: number; search: boolean; total?: number; hasNext?: boolean },
 ) {
   const filtered = filterDocuments(documents, { ...filters, search: "" });
   const isFiltered = filters.category !== "all" || filters.embedding !== "all";
@@ -112,8 +178,7 @@ export function collectionView(
     summary,
     hasNext: search
       ? page * pageSize < filtered.length
-      : total === undefined
-        ? documents.length >= pageSize
-        : page * pageSize < total,
+      : (paging.hasNext ??
+        (total === undefined ? documents.length >= pageSize : page * pageSize < total)),
   };
 }

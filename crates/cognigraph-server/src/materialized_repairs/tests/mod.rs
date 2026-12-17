@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use super::*;
 use crate::jobs::JobManager;
-use crate::promotions::now_millis;
 
 mod fixtures;
 use fixtures::*;
@@ -17,3 +16,5 @@ mod generation_capacity;
 mod backend_boundary;
 
 mod read_only_queries;
+
+mod fixture_isolation;

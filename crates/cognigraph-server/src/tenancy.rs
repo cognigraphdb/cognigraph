@@ -40,16 +40,20 @@ mod pool;
 mod pool_tests;
 mod recovery;
 #[cfg(test)]
+mod recovery_retry_tests;
+#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 #[path = "tenancy/recovery_unreadable_tests.rs"]
 mod recovery_unreadable_tests;
+mod recovery_waiting;
 mod request;
 pub use lifecycle::complete_interrupted_deletions;
 pub(crate) use lifecycle::{begin_tenant_deletion, check_store_files, delete_tenant_durably};
 pub use pool::PoolLimits;
 pub use recovery::{
-    RecoveryLedger, ensure_recovered, mark_pending_work, recover_at_startup, retry_failed_recovery,
+    RecoveryLedger, clear_pending_work, ensure_recovered, jobs_recovered_by_import,
+    mark_pending_work, recover_at_startup, retry_failed_recovery, stored_authority_error,
 };
 pub use request::{TenantContext, request_incarnation};
 

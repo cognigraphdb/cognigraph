@@ -3,6 +3,23 @@
 use super::*;
 
 impl JobManager {
+    /// `recover_tenant_and_marker` as one result, for tests of the jobs alone.
+    #[cfg(test)]
+    pub(crate) async fn recover_tenant(
+        self: &Arc<Self>,
+        state: AppState,
+        tenant: String,
+        incarnation: String,
+    ) -> Result<usize, CogniGraphError> {
+        match self
+            .recover_tenant_and_marker(state, tenant.clone(), incarnation)
+            .await?
+        {
+            JobRecovery::Complete { count, marker } => marker.map(|()| count),
+            JobRecovery::Busy => Err(Self::worker_busy(&tenant)),
+        }
+    }
+
     /// Fail the next `count` job-record writes whose new status is one of
     /// `statuses` (`usize::MAX`: until stopped).
     #[cfg(test)]
@@ -38,7 +55,8 @@ impl JobManager {
     /// claims paused, nothing else sets it).
     #[cfg(test)]
     pub(crate) fn pretend_running(&self, tenant: Option<&str>) {
-        *self.running_tenant.lock().recover() = tenant.map(Into::into);
+        self.active_jobs.lock().recover().executing =
+            tenant.map(|name| (name.into(), String::new()));
     }
 
     #[cfg(test)]
@@ -52,7 +70,7 @@ impl JobManager {
     }
 
     #[cfg(test)]
-    pub(super) fn panic_worker_once(&self) {
+    pub(crate) fn panic_worker_once(&self) {
         self.panic_next_worker.store(true, Ordering::Release);
     }
 
@@ -135,5 +153,37 @@ impl JobManager {
             tokio::task::yield_now().await;
         }
         panic!("M21 worker never entered artifact consumption");
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Gate {
+    armed: AtomicBool,
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+impl Gate {
+    pub(crate) fn arm(&self) {
+        self.armed.store(true, Ordering::Release);
+    }
+
+    pub(crate) async fn wait(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), self.arrived.notified())
+            .await
+            .expect("worker did not reach test gate");
+    }
+
+    pub(super) async fn stop_if_armed(&self) {
+        if self.armed.swap(false, Ordering::AcqRel) {
+            self.arrived.notify_one();
+            self.release.notified().await;
+        }
+    }
+
+    pub(crate) fn release(&self) {
+        self.release.notify_one();
     }
 }

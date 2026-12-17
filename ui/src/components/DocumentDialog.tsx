@@ -1,17 +1,22 @@
 import { CircleNotch, Trash } from "@phosphor-icons/react";
 import { Form, Input, Modal, Select } from "antd";
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
+import type { DeleteTarget } from "../lib/collection-selection.ts";
+import { returnFocus } from "../lib/focus.ts";
 import type { DocumentDraft } from "../types.ts";
 
-interface DocumentDialogProps {
-  mode: "create" | "delete";
-  /// The collection the action applies to (named in the dialog copy).
-  collection: string;
-  title?: string;
+type DocumentDialogProps = {
   onCancel: () => void;
-  onCreate?: (draft: DocumentDraft) => Promise<void> | void;
-  onDelete?: () => Promise<void> | void;
-}
+  /** Takes the focus when the element that opened the dialog is gone. */
+  fallbackFocus?: RefObject<HTMLElement | null>;
+} & (
+  | { mode: "create"; collection: string; onCreate: (draft: DocumentDraft) => Promise<void> | void }
+  | {
+      mode: "delete";
+      target: DeleteTarget;
+      onDelete: (target: DeleteTarget) => Promise<void> | void;
+    }
+);
 
 const emptyDraft: DocumentDraft = { title: "", category: "documentation", summary: "" };
 
@@ -21,17 +26,10 @@ export function DocumentDialog(props: DocumentDialogProps) {
   // Capture before the conditionally mounted Modal moves focus inside itself.
   // Its unmount skips the normal close animation's focus-restoration callback.
   const [opener] = useState(() => document.activeElement);
-  useEffect(
-    () => () => {
-      requestAnimationFrame(() => {
-        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-      });
-    },
-    [opener],
-  );
+  const { fallbackFocus } = props;
+  useEffect(() => () => returnFocus(opener, fallbackFocus), [opener, fallbackFocus]);
 
-  const run = async (action: (() => Promise<void> | void) | undefined) => {
-    if (!action) return;
+  const run = async (action: () => Promise<void> | void) => {
     setSubmitting(true);
     try {
       await action();
@@ -44,6 +42,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
     return (
       <Modal
         centered
+        cancelText={submitting ? "Dismiss" : "Cancel"}
         okButtonProps={{ danger: true, disabled: submitting }}
         okText={
           submitting ? (
@@ -55,7 +54,7 @@ export function DocumentDialog(props: DocumentDialogProps) {
           )
         }
         onCancel={props.onCancel}
-        onOk={() => void run(props.onDelete)}
+        onOk={() => void run(() => props.onDelete(props.target))}
         open
         title="Delete document?"
       >
@@ -64,8 +63,13 @@ export function DocumentDialog(props: DocumentDialogProps) {
             <Trash aria-hidden="true" size={22} />
           </span>
           <p>
-            <strong>{props.title}</strong> will be removed from the{" "}
-            <strong>{props.collection}</strong> collection. This action cannot be undone.
+            Delete <strong>{props.target.title}</strong>?
+            <code>
+              {props.target.collection}/{props.target.key}
+            </code>
+            {submitting
+              ? "Dismissing this dialog leaves the deletion in progress."
+              : "This action cannot be undone."}
           </p>
         </div>
       </Modal>
@@ -75,12 +79,13 @@ export function DocumentDialog(props: DocumentDialogProps) {
   const submit = () => {
     void form
       .validateFields()
-      .then((draft) => run(() => props.onCreate?.(draft)))
+      .then((draft) => run(() => props.onCreate(draft)))
       .catch(() => undefined);
   };
 
   return (
     <Modal
+      cancelText={submitting ? "Dismiss" : "Cancel"}
       centered
       okButtonProps={{ disabled: submitting }}
       okText={
@@ -98,7 +103,13 @@ export function DocumentDialog(props: DocumentDialogProps) {
       title="Create document"
     >
       <p className="dialog-description">
-        Add a JSON document to the <strong>{props.collection}</strong> collection.
+        {submitting ? (
+          "Dismissing this dialog leaves the creation in progress."
+        ) : (
+          <>
+            Add a JSON document to the <strong>{props.collection}</strong> collection.
+          </>
+        )}
       </p>
       <Form<DocumentDraft>
         form={form}

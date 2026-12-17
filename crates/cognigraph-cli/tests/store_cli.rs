@@ -108,6 +108,43 @@ fn check_lists_the_unreadable_row_and_exits_three() {
 }
 
 #[test]
+fn an_option_shaped_key_can_be_exported_and_removed_from_a_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = store(temp.path(), false);
+    let exported = temp.path().join("row.json");
+    let repaired = temp.path().join("repaired.redb");
+    let text = too_deep_text().replace("\"bad\"", "\"--reason\"");
+    {
+        let db = Database::create(&source).unwrap();
+        let txn = db.begin_write().unwrap();
+        txn.open_table(DOCUMENTS)
+            .unwrap()
+            .insert("docs\u{0}--reason", text.as_str())
+            .unwrap();
+        txn.commit().unwrap();
+    }
+    for (action, flag, destination) in [
+        ("export-row", "--out", &exported),
+        ("remove-row", "--output", &repaired),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_cognigraph"))
+            .args(["store", action])
+            .arg(&source)
+            .args(["docs", "--reason", flag])
+            .arg(destination)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
+    }
+    assert_eq!(std::fs::read_to_string(exported).unwrap(), text);
+    assert_eq!(cli(&["store", "check"], &[&source]).status.code(), Some(3));
+    assert_eq!(
+        cli(&["store", "check"], &[&repaired]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
 fn export_row_writes_the_stored_text_owner_only_and_never_replaces() {
     let temp = tempfile::tempdir().unwrap();
     let path = store(temp.path(), true);
@@ -175,10 +212,19 @@ fn leftovers(dir: &Path) -> Vec<String> {
 
 #[test]
 fn remove_row_publishes_a_store_that_opens_and_leaves_the_source_alone() {
+    for name in [
+        "repaired.redb".to_string(),
+        format!("{}.redb", "r".repeat(250)),
+    ] {
+        check_repair(&name);
+    }
+}
+
+fn check_repair(name: &str) {
     let temp = tempfile::tempdir().unwrap();
     let path = store(temp.path(), true);
     let before = std::fs::read(&path).unwrap();
-    let output = temp.path().join("repaired.redb");
+    let output = temp.path().join(name);
 
     let readable = remove_row(&path, "ok", &output);
     assert_eq!(readable.status.code(), Some(1), "{}", stderr(&readable));
@@ -218,7 +264,11 @@ fn remove_row_publishes_a_store_that_opens_and_leaves_the_source_alone() {
     let check = cli(&["store", "check"], &[&output]);
     assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
 
+    let copy = std::fs::read(&output).unwrap();
     let again = remove_row(&path, "bad", &output);
+    assert!(std::fs::read(&output).unwrap() == copy);
+    assert!(std::fs::read(&path).unwrap() == before);
+    assert_eq!(leftovers(temp.path()), Vec::<String>::new());
     assert_eq!(again.status.code(), Some(2), "{}", stderr(&again));
     assert!(stderr(&again).contains("already exists"));
 }
@@ -260,4 +310,49 @@ fn a_store_left_by_a_killed_server_is_recovered_and_said_so() {
     let again = cli(&["store", "check"], &[&image]);
     assert_eq!(again.status.code(), Some(3), "{}", stderr(&again));
     assert!(!stderr(&again).contains("recovered"), "{}", stderr(&again));
+}
+
+/// A limit on the size of files this process may write stands in for a full
+/// disk: the write fails part-way.
+#[test]
+fn a_failed_row_export_leaves_nothing_and_can_be_repeated() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("store");
+    std::fs::create_dir(&dir).unwrap();
+    let path = store(&dir, false);
+    let text = format!(r#"{{"_key":"bad","text":"{}"}}"#, "x".repeat(16 << 20));
+    let db = Database::create(&path).unwrap();
+    let txn = db.begin_write().unwrap();
+    txn.open_table(DOCUMENTS)
+        .unwrap()
+        .insert("docs\u{0}bad", text.as_str())
+        .unwrap();
+    txn.commit().unwrap();
+    drop(db);
+    let out = temp.path().join("row.json");
+    let export = |limited: bool| {
+        let limit = if limited {
+            "trap '' XFSZ; ulimit -f 8192; "
+        } else {
+            ""
+        };
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                r#"{limit}exec "$0" store export-row "$1" docs bad --out "$2""#
+            ))
+            .arg(env!("CARGO_BIN_EXE_cognigraph"))
+            .args([&path, &out])
+            .output()
+            .unwrap()
+    };
+    let failed = export(true);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(stderr(&failed).contains("row.json"), "{}", stderr(&failed));
+    let left = std::fs::read_dir(temp.path()).unwrap();
+    let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["store"]);
+    let repeated = export(false);
+    assert_eq!(repeated.status.code(), Some(0), "{}", stderr(&repeated));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
 }

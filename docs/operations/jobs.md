@@ -39,7 +39,7 @@ GET  /api/jobs/{id}                  detail, result/error, and audit events
 POST /api/jobs/{id}/cancel           cooperatively cancel live work
 POST /api/jobs/{id}/retry            resume or restart eligible live work
 GET  /api/admin/jobs/status          tenant queue, limits, and catalog state
-POST /api/admin/jobs/recover         finish jobs stranded Running with no worker
+POST /api/admin/jobs/recover         finish jobs stranded with no worker
 POST /api/admin/jobs/reconcile       inspect or repair catalog/archive drift
 POST /api/admin/jobs/archive         copy terminal records out of the hot queue
 POST /api/tenants/{name}/admin       HostAdmin provisions the first tenant Admin
@@ -152,30 +152,39 @@ cognigraph job submit construct.ingest @chunks.json --idempotency-key import-202
 cognigraph job submit construct.evaluate @eval.json --idempotency-key eval-2026-07
 cognigraph job submit construct.draft @draft-input.json --idempotency-key draft-1
 cognigraph job submit sideviews.generate @sideviews-input.json --idempotency-key sideviews-1
-cognigraph job list --status running --archived exclude
-cognigraph job list --archived include --cursor NEXT_CURSOR
+cognigraph job list --status queued --archived exclude --limit 1
+cognigraph job list --status queued --archived exclude --limit 1 --cursor NEXT_CURSOR
 cognigraph job status JOB_ID
 cognigraph job cancel JOB_ID --reason 'superseded source snapshot'
 cognigraph job retry JOB_ID --mode resume --idempotency-key retry-1
 cognigraph job queue-status
-cognigraph job reconcile --dry-run --limit 100
-cognigraph job reconcile --limit 100 --cursor NEXT_CURSOR
+cognigraph job reconcile --dry-run --limit 1
+cognigraph job reconcile --dry-run --limit 1 --cursor NEXT_CURSOR
+# Start apply from the beginning. Continue only with a cursor from apply.
+cognigraph job reconcile --limit 1
+cognigraph job reconcile --limit 1 --cursor APPLY_CURSOR
 cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100
-cognigraph job archive --dry-run --limit 100 --cursor NEXT_CURSOR
+cognigraph job archive --before-ms 1780000000000 --dry-run --limit 100 --cursor NEXT_CURSOR
 ```
+
+Use the previous reply's `next_cursor` only with the same filters and
+mode. Stop when there is no cursor. Listing scans current rows after the
+position in the cursor. A job changing state does not expire the cursor.
+Rows can enter or leave the filter between pages. To see the latest list
+from the beginning, request a fresh first page without a cursor.
 
 The equivalent Admin requests expose the same bounded controls and return a
 `next_cursor` when another slice remains:
 
 ```sh
 curl -H "Authorization: Bearer $ADMIN_TOKEN" \
-  :3000/api/admin/jobs/status
+  http://127.0.0.1:3000/api/admin/jobs/status
 curl -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/admin/jobs/reconcile -d '{"dry_run":true,"limit":100}'
+  http://127.0.0.1:3000/api/admin/jobs/reconcile -d '{"dry_run":true,"limit":100}'
 curl -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/admin/jobs/archive \
+  http://127.0.0.1:3000/api/admin/jobs/archive \
   -d '{"before_ms":1780000000000,"dry_run":true,"limit":100,"reason":"retention review"}'
 ```
 
@@ -186,11 +195,11 @@ admission policy through the separate TenantAdmin endpoint. For example:
 ```sh
 curl -H "Authorization: Bearer $HOST_ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/tenants/acme/admin \
+  http://127.0.0.1:3000/api/tenants/acme/admin \
   -d '{"username":"acme-admin","password":"use-a-separate-secret"}'
 curl -H "Authorization: Bearer $HOST_ADMIN_TOKEN" \
   -H 'content-type: application/json' -X POST \
-  :3000/api/tenants/acme/quotas -d '{"max_active_jobs":25}'
+  http://127.0.0.1:3000/api/tenants/acme/quotas -d '{"max_active_jobs":25}'
 ```
 
 `POST /api/tenants/{name}/admin` is a narrow bootstrap/recovery operation: it
@@ -202,6 +211,12 @@ data or governance scopes.
 The CLI equivalent is `cognigraph tenant bootstrap-admin acme acme-admin`
 (password from `COGNIGRAPH_PASSWORD` or stdin).
 
+The process exposes one `cognigraph_jobs_active` count per status. A locally
+requested cancellation stays in `cancel_requested` until the terminal record
+is saved or the tenant is retired. This also covers a cancellation requested
+after startup recovery failed, before the process reconstructed its capacity
+slot. Other slots count as `running` during execution and `queued` otherwise.
+
 `max_active_jobs` counts `queued`, `running`, and `cancel_requested` jobs in the
 tenant incarnation. It may be any non-negative integer up to
 `COGNIGRAPH_JOB_MAX_ACTIVE_PER_TENANT`; zero blocks new admission. Sending null
@@ -211,6 +226,12 @@ drains. The process-wide `COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL` limit applies in
 addition. A capacity rejection is HTTP 429 with `Retry-After: 1`; replaying an
 accepted submission or an already applied retry on a live job remains allowed
 while full.
+
+When startup cannot open a store that may contain unfinished work, the
+global count is incomplete. Until recovery can count that work, new
+submissions and retries in any tenant receive 429. This includes work in
+suspended tenants. Already accepted requests can still be replayed.
+Tenants known to have no pending work do not delay admission.
 
 Quota merge/write and final job-slot reservation share one transition barrier.
 If a lowering request succeeds first, an in-flight candidate must observe the
@@ -239,8 +260,14 @@ request's admission takes only to record the change and fence the tenant;
 they wait for its running step after releasing it, for at most
 `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` (30). A suspension returns after that
 wait either way (the step still stops at its next checkpoint); a deletion
-whose step has not ended answers 409 and stays marked and suspended, and the
-next DELETE or the next start finishes it. Activating a tenant while a step
+whose step is still running at the drain deadline answers 409. If the
+outer request deadline (`COGNIGRAPH_REQUEST_TIMEOUT_SECS`) expires first,
+the client may receive 408 even after the deletion intent was recorded.
+After either response, list tenants and compare the incarnation and
+`deleting_since` with the original operation. A missing record may mean
+deletion finished. Never retry against a replacement. For the same suspended
+incarnation with the same pending intent, let the step finish before retrying
+DELETE. Startup also resumes pending deletions. Activating a tenant while a step
 from before its suspension is still finishing is refused with 409.
 
 Ingest recovers **at least once**: a forced stop can replay the last uncertain
@@ -252,31 +279,136 @@ views) at a batch boundary only while work remains. A job whose final batch
 commits during the suspension or shutdown finishes there. A cancellation that
 arrived during that batch is kept on the success event as "cancellation
 arrived after the final operation committed".
+
+An accepted retry during worker cleanup keeps its place in the scheduler.
+When all tenant stores are in use, the worker waits between attempts to
+acquire one. This does not start another job attempt or block ready tenants.
+Suspension and shutdown still park pending work.
+
 Restart recovery rebuilds active counts and schedules existing durable work
 without discarding it merely because a quota was later lowered. Suspended
 tenants are also rebuilt into the global active count but remain fenced and
 unscheduled. In multi-tenant mode the control store records which tenants have
-durable work that is not finished; startup opens and recovers only those
-tenants, and any other tenant is checked when its first request arrives. The
+durable work that is not finished, a submission or a retry recording it
+before the job is queued (a retry whose record cannot be written is refused
+and changes nothing); startup opens and recovers only those tenants, and any
+other tenant is checked when its first request arrives. The
 first start after an upgrade, before that record exists, recovers every tenant
 once. Startup aborts before binding HTTP only if the tenant list cannot be
-read. A tenant whose job or promotion records cannot be recovered is fenced
-instead: its durable jobs are neither admitted nor run, `GET /health/jobs`
-(and `GET /health/promotions` for promotion records) names it with the error,
-its other requests are served, and so are the other tenants. A deferred
-tenant whose recovery fails on its first request is fenced the same way and
-that request is served. `POST /api/admin/jobs/recover` or
-`POST /api/admin/promotions/recover` runs the tenant's whole recovery again
-and lifts the fences when it succeeds; so does a restart. A worker error or panic clears stale
-running/scheduler state and attempts a durable failed transition; its slot is
-released only when that terminal write succeeds.
+read. A tenant whose records cannot be recovered is fenced instead. When its
+job records fail, its durable jobs are neither admitted nor run; when its
+promotion records are refused, its promotion and governance changes are. Its
+other requests are served, and so are the other tenants. A deferred tenant
+whose recovery fails on its first request is fenced the same way and that
+request is served. The health routes show that a tenant is fenced, not which
+one: see [finding the fenced tenant](#finding-the-fenced-tenant).
+
+A tenant is not fenced because every open tenant store was in use
+(`COGNIGRAPH_MAX_OPEN_TENANT_STORES`) when its turn came: that says nothing
+about its records. Startup logs `tenant recovery waits for a store`, finishes,
+and recovers the tenant in the background as soon as a store can be closed,
+without waiting for a request. A first request that meets a full pool answers
+429 with `Retry-After`, and the next one recovers the tenant.
+
+Two Admin routes run the whole recovery of a tenant fenced this way again,
+jobs and promotion records, and lift the fences when it succeeds; so does a
+restart. Either one writes records and resumes queued work. Only the jobs
+route has a preview. Both apply routes can answer 409 if a worker is still
+active when retrying recovery of a fenced tenant. Wait for that worker to
+finish and retry. A busy response alone does not establish a conflict in
+the stored authority. Both also answer 409 when the stored promotion records
+contradict each other or their digests; the message says which check failed,
+and a retry answers the same until the records are repaired.
+
+| Request | CLI | Tenant fenced by a failed recovery | Any other tenant |
+|---|---|---|---|
+| `POST /api/admin/jobs/recover` with `{}` | `cognigraph job recover` | recovers it again | finishes stranded jobs |
+| the same with `{"dry_run": true}` | `cognigraph job recover --dry-run` | refused with 409, nothing changes | lists stranded jobs, writes nothing ([first request](#the-first-request-after-a-start)) |
+| `POST /api/admin/promotions/recover`, no body | `cognigraph promotion recover` | recovers it again | validates the promotion records and repairs their heads |
+
+The preview of a fenced tenant is refused because only the retry could show
+what recovery would do. `POST /api/admin/promotions/recover` always applies
+and reads no body: a `dry_run` sent to it is ignored, not refused. To look at
+a fenced tenant without changing it, read its two Admin status routes below.
+
+A worker error or panic clears stale running/scheduler state and attempts a
+durable failed transition; its slot is released only when that terminal write
+succeeds. If that write panics too, only this job is affected: job health names
+it until its tenant's jobs are recovered or the server restarts.
+
+#### Finding the fenced tenant
+
+`GET /health/jobs` and `GET /health/promotions` need no credential, so they
+name no tenant and give no cause. The tenant and the error are in the server
+log and, for that tenant's own Admin, in the two status routes:
+
+| Where | Job records failed | Promotion records refused |
+|---|---|---|
+| `GET /health/jobs` | 503, `"jobs": "unavailable"` | 200 |
+| `GET /health/promotions` | 200 | 503, `"promotions": "unavailable"` and the fixed text `promotion repository unavailable` |
+| server log, when the recovery fails | `tenant recovery failed` with `tenant` and `error` | the same |
+| server log, at each failing probe | `jobs readiness probe failed` with every affected tenant and its error | no tenant |
+| `GET /api/admin/jobs/status`, `cognigraph job queue-status` | `paused: true`, the error in `pause_reason`, naming a record that does not parse | not reported |
+| `GET /api/admin/promotions/status`, `cognigraph promotion status` | not reported | 503 naming the record that does not parse, or `healthy: false` with the cause in `health_error` |
+
+Start with the log: search it for `tenant recovery failed`. When both parts of
+a tenant's recovery failed, that line has both errors, the one of the jobs
+first. `pause_reason` has the job error only, and the promotion status the
+other. A record that does not parse, whichever part it belongs to, is named by
+collection and key:
+
+```text
+durable job recovery failed for tenant `acme`: Stored record cannot be read: stored record `_cognigraph_jobs/4f1c…` does not parse: invalid type: string, expected u32
+```
+
+The part after "does not parse" says what is wrong with the record's shape and
+does not quote the value found there. Recovery stops at the first such record
+of each part, so after a repair the next attempt may name another one.
+
+A store file that cannot be opened or read is logged the same way, and both
+status routes answer 500 with the storage error. `GET /health/promotions` stays
+at 200 then, because it reports refused records and not a store that failed to
+answer; `GET /health/jobs` answers 503.
+
+#### The first request after a start
+
+A tenant that startup deferred is recovered when the first request of one of
+its users is admitted, before the route reads the request. So the first
+request can write to the tenant's store even when it is a read or has
+`dry_run` set: missing or stale catalog rows are written, duplicate and orphan
+ones removed, and promotion and deployment heads repaired. A recovery preview
+sent first reports the state after those repairs. Its promise covers the
+route's own work: it writes no record beyond that recovery, and a later
+preview writes none at all. When a record cannot be recovered at that moment,
+the tenant is fenced and that first preview is already refused with 409; a
+store that cannot be opened answers with its own error (500), and later
+previews with 409 until a recovery succeeds. When every open tenant store is
+in use, nothing is recovered and nothing is fenced: the answer is 429.
+
+To compare a store before and after a preview, send any other authenticated
+request for the tenant first, for example `GET /api/admin/jobs/status`, and
+take the first copy after it. To see what the recovery itself changes, copy
+the stopped store before the start. A store that is not split by tenant, and
+a tenant with unfinished durable work, are recovered at startup instead, with
+the same repairs.
 
 ### Stranded jobs
 
 When the store refuses the failed transition, the write is retried twice
-(after 50 ms and 250 ms). If it still fails, the server logs an error naming
-the job, health degrades, and the record keeps saying `Running` with its slot
-held, so capacity stays conservatively occupied. `GET /api/admin/jobs/status`
+(after 50 ms and 250 ms). If it still fails, what follows depends on whether
+the worker had begun.
+
+A job the store refused before the worker claimed it has done nothing, and its
+record still says `Queued`. It stays scheduled and is tried again: the
+tenant's queue waits 500 ms, twice as long after each further refusal of the
+same job, and at most 30 seconds. The tenant's other jobs are tried in between,
+and other tenants are not delayed. Each refusal is logged with the job and the
+error. Nothing has to be done once the store accepts writes again.
+
+A job that had begun is stranded, and so is one whose record does not parse.
+The server logs an error naming the job and its stored status, and the record
+keeps that status, usually `Running`, with its slot held, so capacity stays
+conservatively occupied. `GET /api/admin/jobs/status`
 counts these jobs as `stranded_jobs`. A failed requeue at a pause or shutdown
 boundary is counted the same way.
 
@@ -290,12 +422,18 @@ cognigraph job recover
 
 or `POST /api/admin/jobs/recover` with `{"dry_run": true}` to inspect and `{}`
 to apply. Recovery considers only records of the current tenant incarnation
-that say `Running` or `CancelRequested` while no worker holds or has scheduled
-them. A remembered failure is written as `Failed` (retryable as usual), a
-pending cancellation is finished as `Canceled`, and any other `Running` record
-is requeued and scheduled, as a restart would. Each recovered job reports its
-`id`, `from` and `to`. If the store still refuses the write, the request
-fails and the remaining jobs stay as they were. A restart requeues stranded
+that are not finished while no worker holds or has scheduled them. A
+remembered failure of a `Running` record is written as `Failed` (retryable as
+usual), a pending cancellation is finished as `Canceled`, and any other
+`Running` record is requeued and scheduled, as a restart would. A `Queued`
+record is scheduled as it is, reported with `from` and `to` both `queued`;
+while the tenant is suspended it is left alone, because activation schedules
+it. Each recovered job reports its `id`, `from` and `to`. If the store still refuses the write, the request
+fails and the remaining jobs stay as they were. A dry run writes no
+record, schedules nothing and lifts no fence; for a tenant fenced by a failed
+recovery it answers 409 instead of a list. Recovery that the
+[first request after a start](#the-first-request-after-a-start) triggers is
+not part of the preview and does write. A restart requeues stranded
 `Running` records as before; the remembered failure is held in memory only.
 
 ### Catalog reconciliation and archival
@@ -332,7 +470,9 @@ run used for a real run or the reverse. Omitted `limit` uses
 request scans at most 16 rows per requested job (at least 64), so a page can
 report `eligible: 0` with a `next_cursor` when that window holds no eligible
 record; follow `next_cursor` (HTTP `cursor`, CLI `--cursor`) until it is null.
-Use `dry_run: true` first, then follow the cursor of a real run.
+Repeat `dry_run: true` on every preview page. Omitting it selects apply mode.
+To apply, start a fresh first page without a cursor. Follow only the cursors
+returned by that apply run.
 
 Archival is copy-first: it writes the terminal header and an attributed
 `archived` event to protected `_cognigraph_job_archive`, updates the catalog,
@@ -345,28 +485,51 @@ separate operator decision.
 `_cognigraph_jobs` is the reserved collection for durable jobs. Persistent
 Native stores include the live records, bodies, catalog, and archive in
 snapshots and cold backups. A snapshot import validates each job with its
-body, and refuses a body for a job whose stored body differs unless the
-snapshot also carries that job's record. In-memory mode executes the API but cannot provide restart recovery.
+body. The input and execution data must agree across all inline and detached
+copies of a job, including records from earlier requests. Supplying a header
+does not permit replacing a frozen body. On a conflict, compare the export
+with the intended backup and restore a consistent history to a clean target.
 
-`GET /health/jobs` reports collection, data, catalog and tenant-recovery
-errors latched by startup recovery or queue/list/archive/reconciliation
-operations; it is not a
-full catalog scan on every health request. `GET /metrics`
+The exception is a stored body that is missing or does not parse, which makes
+the job's details unreadable. When recovery needs that body, the recovery API
+returns 503 and names the collection and key. Restore the matching backup before
+retrying recovery. If unfinished work prevents hot import, restore the stopped
+store from a matching backup. A refused store write instead returns 500.
+
+Importing a backup that carries the job's body,
+with or without its header, writes the body back. The stored header keeps a
+digest of the input the job was submitted with: a body with another input is
+refused with 409. The execution data has no such digest, so import only a
+backup you trust. The body of a job that promotion evidence refers to is not
+repaired this way. The import is refused; restore that store from a backup.
+
+In-memory mode executes the API but cannot provide restart recovery.
+
+`GET /health/jobs` answers 503 while a collection, data, catalog or
+tenant-recovery error is latched by startup recovery or
+queue/list/archive/reconciliation operations. A tenant store that could not be
+opened because all were in use is not such an error. The errors go to the
+server log, not into the answer. It is not a full catalog scan on every health
+request. `GET /metrics`
 exposes fixed-label lifecycle, backpressure, scheduler, archive, and
 reconciliation counters and gauges. Tenant, user, job, idempotency-key, space,
 cursor, and error values stay out of labels; use `job queue-status` and the
 tenant-scoped event history for detailed diagnosis.
 
-Hot snapshot import atomically fences an idle target tenant; it rejects a
-target with nonterminal jobs without interrupting or stranding them, and also
-rejects malformed/nonterminal live or archive records. Complete or cancel
-active work first. When an import is refused or fails, the fence is lifted
+Hot snapshot import atomically fences an idle target tenant. It refuses the
+import before writing if a job is still active or a worker is finishing cleanup,
+even if that job already shows a terminal status. Retry after cleanup finishes.
+It also rejects nonterminal live or archive records (409). A job record or body that
+does not parse is refused with 400, which names its collection and key and does
+not quote its values. Complete or cancel active work first. When an import is refused or fails, the fence is lifted
 again unless the importing tenant's own promotion authority is degraded (the
 health of other tenants plays no part). Then the tenant keeps a job fence of
 its own: `GET /api/admin/jobs/status` reports `paused: true` with a
 `pause_reason` naming the import error and the degraded authority, and a
 successful `POST /api/admin/promotions/recover` lifts it. A later successful
-import or a suspend and activate cycle lifts it too. Tenant suspension checkpoints active work and parks queued
+import or a suspend and activate cycle lifts it too. A successful import also
+ends a failed job recovery, because it rebuilds the job queue; a degraded
+promotion authority stays reported until it is recovered. Tenant suspension checkpoints active work and parks queued
 work; activation reconciles and reschedules it. Tenant deletion suspends and
 drains the worker before quarantining the entire tenant store.
 

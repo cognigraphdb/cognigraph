@@ -51,14 +51,17 @@ impl JobManager {
         self.save_raw(tenant, &job).await?;
         self.metrics.cancel_requests.fetch_add(1, Ordering::Relaxed);
         if job.status == JobStatus::CancelRequested {
-            self.metrics
-                .cancel_requested
-                .fetch_add(1, Ordering::Relaxed);
+            self.active_jobs.lock().recover().cancellations.insert((
+                tenant.into(),
+                incarnation.into(),
+                id.into(),
+            ));
         }
         if job.status == JobStatus::Canceled {
             self.metrics.canceled.fetch_add(1, Ordering::Relaxed);
             self.release_active(tenant, incarnation, id);
             self.remove_scheduled(tenant, id);
+            self.forget_stranded(tenant, id);
         }
         Ok(Mutation { job, changed: true })
     }
@@ -125,8 +128,15 @@ impl JobManager {
                 job.status
             )));
         }
-        let tenant_limit = self.tenant_active_limit(&state, tenant).await?;
+        let tenant_limit = self.admission_limit(&state, tenant).await?;
         self.reserve_active(tenant, incarnation, id, tenant_limit)?;
+        // Marked before the queued record is written, as on submission:
+        // recovery may have cleared the marker while the job was finished,
+        // and an unmarked tenant is not recovered at the next startup.
+        if let Err(error) = crate::tenancy::mark_pending_work(&state, tenant).await {
+            self.release_active(tenant, incarnation, id);
+            return Err(error);
+        }
         let from = job.status;
         job.retry_requests.push(RetryRequestRecord {
             key_hash: retry_hash,

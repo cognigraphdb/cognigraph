@@ -42,9 +42,17 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
   stages beside `STORE` exactly as the import would, so it needs the same
   space and write access there, removes the staging when it ends and opens no
   network connection. `STORE` must still be an absent path in an existing
-  directory.
-- `--report` must name another file than `STORE`; paths are compared after
-  resolving `..` and symbolic links in their directories.
+  directory. Both modes recheck the file fingerprints and directory layout
+  after staging. Keep the dump unchanged until the command exits.
+- Neither `STORE` nor `--report` may lie inside `DUMP_DIR`, and `--report`
+  must name another file than `STORE`. Directories are compared by identity
+  (device and inode), so a symbolic link or another spelling of the same
+  directory counts as that directory, and two names in one directory are
+  compared the way that directory's filesystem compares them, so `Store.redb`
+  and `store.redb` are one file where the filesystem folds case. A collision
+  is a usage error (exit 2) before anything is read or written. Any other
+  name the directory can hold is accepted for the report, however long: the
+  comparison and the report's temporary file use names of their own length.
 - The existing `cognigraph import SNAPSHOT.json` (HTTP snapshot restore) is
   unchanged; the two forms cannot be combined.
 
@@ -53,8 +61,9 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
 | 0 | Accepted (dry run) or published |
 | 2 | Usage error, including an existing `STORE` |
 | 3 | Rejected by this contract; nothing published |
-| 4 | I/O, staging or publication failure, or the dump changed during the run (`source_changed`); nothing published |
-| 5 | Published, but the report could not be written; the store is complete |
+| 4 | Failed before publication, including a changed dump (`source_changed`) or an I/O failure such as a closed report pipe during `--dry-run`. This run published no store. |
+| 5 | The store is complete and published. Writing the requested report failed. |
+| 6 | Published with durability unconfirmed. The destination directory could not be synced. |
 
 ## Limits
 
@@ -76,14 +85,17 @@ files, data files and `<name>.view.json` files. Anything else is refused:
 - a symbolic link: `unsafe_path`;
 - a subdirectory: `multiple_databases` if it holds `dump.json`, else `unknown_layout`;
 - any other file, or a data file without a structure file: `unknown_layout`;
-- files starting with `.` (for example `.DS_Store`) are not read and are listed as ignored.
+- regular files starting with `.` (for example `.DS_Store` or `.catalog.view.json`) are
+  listed as ignored before checking suffixes, even if the name resembles a data
+  file. They still count toward the file limit. Path checks apply to every entry.
 
 Every non-system collection needs a data file, except in a split dump, where
 ArangoDB writes none for an empty collection (`missing_data_file`).
 
 ## Mapping
 
-- **Collections.** Structure `type` 2 is a document collection, 3 an edge
+- **Collections.** Structure type must be a JSON number. A string such as "2"
+  gives `corrupt_structure_file`. Type 2 is a document collection, 3 an edge
   collection; both are created, including empty ones. System collections
   (`_` prefix or `isSystem`) are excluded and listed.
 - **Names.** A collection name must be a CGQL identifier
@@ -116,7 +128,9 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
   plain field paths of a document collection becomes an enforced CogniGraph
   unique constraint with the same fields and `sparse` flag; the data is
   checked against it first (`unique_violation`). A constraint keeps the
-  ArangoDB index name. Unique indexes on edge collections are reported
+  ArangoDB index name. A unique index of these types with a missing, empty
+  or non-array field list or a blank field name gives `corrupt_structure_file` even on an empty
+  collection. Unique indexes on edge collections are reported
   `edge_unique_unsupported`.
 - **Everything else is reported, never enforced:** non-unique indexes
   (`non_unique_index`), TTL, geo, fulltext, inverted, multi-dimensional and
@@ -143,18 +157,37 @@ structure with the documents themselves in place of counts.
 
 ## Publication
 
-The importer builds a paged staging store in `.STORE.cg-import-<uuid>/`
+The importer checks the bytes used to interpret `dump.json` and any `ENCRYPTION`
+marker against the first file hashes. A mismatch fails preview and publication
+with `source_changed`. Keep the source stable throughout the run. The checks
+compare reads at specific times and do not lock the dump directory.
+
+The importer builds a paged staging store in `.cg-import-<uuid>/`
 beside `STORE`, a directory only its owner can open (0700, with the store
 file 0600 from the moment it is created), declares each collection's carried
 constraints, streams its documents in bounded transactions, resolves every
 edge against the staged store, re-hashes every source file and re-lists the
 directory against the first read, closes the store, gives it the mode any new
 file gets under the process umask, syncs it and hard-links it to `STORE`,
-which fails rather than replacing a store that appeared meanwhile. A
-rejection, a changed source or any I/O error removes this invocation's
-staging directory and leaves `STORE` absent. A process killed mid-run leaves
-its staging directory behind but never a `STORE`; delete the leftover by
-hand, the importer never removes another run's staging.
+without replacing an existing file. Before that link succeeds, rejection,
+source changes and I/O errors leave the destination untouched. The importer
+cleans up its own staging directory on return.
+
+After the link succeeds, the store is visible. If syncing the parent
+directory fails, the importer preserves the store and exits 6. The report
+has `status: "published"`, the destination and a `durability_unconfirmed`
+warning. Every published report includes the destination, including
+stdout-only reports. If a report file or stdout fails after publication,
+stderr reports the failure and the exit code is 5. An unconfirmed directory
+sync takes precedence with exit 6 even if the stdout reader has closed.
+Check the published store before retrying. The directory
+entry may be lost after a crash. Keep the dump, inspect the destination with
+`cognigraph store check STORE` and resolve the filesystem error. A clean
+check confirms readability but cannot confirm crash durability. To repeat
+the import use a fresh path. An existing output is always refused.
+
+A process killed mid-run can leave staging behind. Check whether the final
+store was already linked before cleaning up that run's staging directory.
 
 ## Qualification
 

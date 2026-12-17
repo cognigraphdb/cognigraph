@@ -41,6 +41,15 @@ pub(super) async fn draft_accept(
             "draft `{id}` no longer parses as a space type (edited?): {e}"
         )))
     })?;
+    // The key addresses the space and the embedded id is the space every
+    // construction step writes under: an edit that makes them differ would
+    // direct this space's ingestion into another one.
+    if space.id != id {
+        return Err(AppError(CogniGraphError::ValidationError(format!(
+            "draft `{id}` names space `{}` in its `id`; the id must equal the draft key",
+            space.id
+        ))));
+    }
     let accepted_by = actor(&user);
     let now = now_secs();
     let mut accepted = serde_json::to_value(&space).map_err(CogniGraphError::from)?;

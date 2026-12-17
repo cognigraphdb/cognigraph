@@ -120,6 +120,11 @@ impl EmbeddingProvider for OpenAiProvider {
         &self.model
     }
 
+    fn query_identity(&self) -> String {
+        let mark = crate::input_hints::instruction_query_mark(self.input_hints, &self.model);
+        crate::input_hints::query_identity(&self.model, mark.as_deref())
+    }
+
     fn dimension(&self) -> Option<usize> {
         self.dimension.get()
     }

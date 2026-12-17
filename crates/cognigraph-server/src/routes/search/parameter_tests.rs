@@ -154,15 +154,16 @@ async fn hybrid_refuses_a_rank_constant_or_weight_that_inverts_the_fusion() {
 }
 
 /// At the edges of what is accepted (a tiny `rrf_k`, zero and large
-/// weights, the lowest threshold) every fused score is a finite number.
+/// weights, the lowest threshold) every fused score is a finite number. When
+/// both legs weigh nothing, no leg adds a row and the answer is empty.
 #[tokio::test]
 async fn accepted_hybrid_parameters_give_finite_scores() {
     let state = AppState::new(backend().await).with_embedder(FixedEmbedder);
-    for (rrf_k, bm25_weight, vector_weight) in [
-        (1e-9, 0.0, 1.0),
-        (1e-9, 1.0, 0.0),
-        (60.0, 0.0, 0.0),
-        (0.5, 1e6, 1e6),
+    for (rrf_k, bm25_weight, vector_weight, expected) in [
+        (1e-9, 0.0, 1.0, 2),
+        (1e-9, 1.0, 0.0, 2),
+        (60.0, 0.0, 0.0, 0),
+        (0.5, 1e6, 1e6, 2),
     ] {
         let Json(found) = hybrid::hybrid_search(
             State(state.clone()),
@@ -172,7 +173,7 @@ async fn accepted_hybrid_parameters_give_finite_scores() {
         .await
         .unwrap();
         let rows = found["results"].as_array().unwrap();
-        assert_eq!(rows.len(), 2, "{found}");
+        assert_eq!(rows.len(), expected, "{found}");
         for row in rows {
             assert!(row["score"].as_f64().is_some_and(f64::is_finite), "{row}");
         }

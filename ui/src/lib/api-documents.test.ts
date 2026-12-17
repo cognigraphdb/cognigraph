@@ -83,7 +83,7 @@ describe("embedDocumentRequest", () => {
         },
       ],
       text_field: "embedding_text",
-      upsert: true,
+      update: true,
     });
   });
 

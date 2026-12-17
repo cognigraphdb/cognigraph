@@ -2,6 +2,7 @@
 //! search scores.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use crate::error::{CogniGraphError, Result};
 
@@ -40,6 +41,12 @@ pub fn embedding_in_range(vector: &[f64]) -> bool {
         return true;
     }
     let norm = vector.iter().map(|value| value * value).sum::<f64>().sqrt();
+    searchable_magnitudes(largest, norm)
+}
+
+/// Check a nonzero embedding from the same magnitudes used by the sidecar.
+/// Reranking can collect both while reading the JSON row for the dot product.
+pub fn searchable_magnitudes(largest: f64, norm: f64) -> bool {
     normal_f32(largest / 127.0) && normal_f32(norm)
 }
 
@@ -49,10 +56,45 @@ pub fn check_query_vector_range(vector: &[f64]) -> Result<()> {
         return Ok(());
     }
     Err(CogniGraphError::ValidationError(
-        "the query vector is out of range: its components must be finite, and its largest \
-         component and Euclidean norm must fit a 32-bit float"
+        "the query vector is out of range: components must be finite. For a nonzero vector, \
+         its Euclidean norm and its largest absolute component divided by 127 must both be normal 32-bit floats"
             .into(),
     ))
+}
+
+/// Refuse an empty query vector: it has no direction to score against.
+pub fn check_query_vector_not_empty(vector: &[f64]) -> Result<()> {
+    if vector.is_empty() {
+        return Err(CogniGraphError::ValidationError(
+            "the query vector is empty".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a query whose length differs from that of every stored vector,
+/// naming the stored lengths. `stored` holds the lengths of the vectors the
+/// search scores (in range, see [`embedding_in_range`]). A collection that
+/// holds no vector accepts any length (and finds nothing); an empty stored
+/// vector matches nothing and is not counted.
+pub fn check_query_vector_length(
+    collection_name: &str,
+    query_len: usize,
+    stored: impl IntoIterator<Item = usize>,
+) -> Result<()> {
+    let stored: BTreeSet<usize> = stored.into_iter().filter(|len| *len > 0).collect();
+    if stored.is_empty() || stored.contains(&query_len) {
+        return Ok(());
+    }
+    let lengths: Vec<String> = stored.iter().map(usize::to_string).collect();
+    let lengths = match lengths.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => lengths.concat(),
+    };
+    Err(CogniGraphError::ValidationError(format!(
+        "the query vector's dimension is {query_len}; the vectors in `{collection_name}` \
+         have dimension {lengths}"
+    )))
 }
 
 #[cfg(test)]

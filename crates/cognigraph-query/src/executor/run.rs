@@ -63,13 +63,31 @@ pub(super) enum SiteRows {
     },
 }
 
-/// One traversal result, already shaped into the three variables a traversal
-/// binds. Kept separate from `Env` so a source can be shared by both engines.
-#[derive(Clone)]
+/// One traversal result, already shaped into the variables a traversal binds,
+/// held by pointer so the rows that bind it share it. The edge and the path
+/// are absent when the query does not name them. Kept separate from `Env` so
+/// a source can be shared by both engines.
 pub(super) struct TraversalHit {
-    pub vertex: Value,
-    pub edge: Value,
-    pub path: Value,
+    pub vertex: Arc<Value>,
+    pub edge: Option<Arc<Value>>,
+    pub path: Option<Arc<Value>>,
+}
+
+/// Approximate memory of what `hits` hold for the variables the query names.
+/// A value several of them point at is held, and counted, once.
+pub(super) fn hits_weight(hits: &[TraversalHit], bind_edge: bool, bind_path: bool) -> u64 {
+    let mut counted = std::collections::HashSet::new();
+    hits.iter()
+        .flat_map(|hit| {
+            [
+                Some(&hit.vertex),
+                hit.edge.as_ref().filter(|_| bind_edge),
+                hit.path.as_ref().filter(|_| bind_path),
+            ]
+        })
+        .flatten()
+        .filter(|value| counted.insert(Arc::as_ptr(value)))
+        .fold(0u64, |total, value| total.saturating_add(weight(value)))
 }
 
 /// Resolves a correlated traversal for one start vertex.
@@ -84,8 +102,13 @@ pub(super) trait TraversalSource: Send + Sync {
         site: usize,
         start: &str,
         opts: &cognigraph_core::TraversalOpts,
-    ) -> Option<Vec<TraversalHit>>;
+    ) -> Result<Option<Arc<Vec<TraversalHit>>>, ExecutionError>;
     fn miss(&self, _site: usize, _start: &str) {}
+    /// Whether the source keeps what it returns and has counted it against
+    /// the memory budget. Rows are then charged for their bindings only.
+    fn counts_hits(&self) -> bool {
+        false
+    }
 }
 
 /// Hold each document by pointer. Moves the documents; copies none.
@@ -151,6 +174,8 @@ pub(super) struct AnalyzeState {
 #[derive(Clone)]
 pub(super) struct RunCx<'a> {
     pub bind_vars: &'a BindVars,
+    /// One clock sample for this execution, shared across resolution rounds.
+    now: Arc<std::sync::OnceLock<Value>>,
     /// Documents `DOCUMENT()` may read, when the caller supplies them.
     pub documents: Option<&'a dyn super::eval::DocumentSource>,
     /// Resolver for correlated traversals, when the caller supplies one.
@@ -167,12 +192,15 @@ pub(super) struct RunCx<'a> {
     pub lists: std::sync::Arc<super::eval::ListCache>,
     /// Present under EXPLAIN ANALYZE; None costs one branch per stage.
     pub analyze: Option<std::sync::Arc<std::sync::Mutex<AnalyzeState>>>,
+    /// Set once this round met a read it could not resolve yet.
+    pub provisional: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl<'a> RunCx<'a> {
     pub fn new(bind_vars: &'a BindVars, deadline: Deadline, budget: &ExecutionBudget) -> Self {
         Self {
             bind_vars,
+            now: Arc::default(),
             documents: None,
             traversals: None,
             deadline,
@@ -183,7 +211,15 @@ impl<'a> RunCx<'a> {
             memory: MemoryMeter::new(budget.max_memory_bytes),
             lists: std::sync::Arc::default(),
             analyze: None,
+            provisional: None,
         }
+    }
+
+    /// Let this run's values stand on reads not fetched yet: the backend
+    /// read loop sets the flag when a read misses, and runs the round again.
+    pub fn with_provisional(mut self, flag: &'a std::sync::atomic::AtomicBool) -> Self {
+        self.provisional = Some(flag);
+        self
     }
 
     pub fn with_documents(mut self, source: &'a dyn super::eval::DocumentSource) -> Self {
@@ -200,9 +236,11 @@ impl<'a> RunCx<'a> {
     pub fn eval(&self) -> super::eval::EvalCtx<'_> {
         super::eval::EvalCtx {
             bind_vars: self.bind_vars,
+            now: &self.now,
             documents: self.documents,
             memory: self.memory.enabled().then_some(&self.memory),
             lists: Some(&self.lists),
+            provisional: self.provisional,
         }
     }
 
@@ -278,6 +316,23 @@ impl<'a> RunCx<'a> {
             return Err(ExecutionError::RowBudgetExceeded(max));
         }
         Ok(())
+    }
+
+    /// Called before a scan, a traversal or an `UPSERT` search starts. A
+    /// read in progress cannot be interrupted, so a query that ran out of
+    /// time or was cancelled during one stops here instead of starting the
+    /// next. (A vector search is always the query's first source, so no read
+    /// comes before it.) Returns how many rows the read may fetch: `wanted`,
+    /// the read's own limit, but no more than [`Self::fetch_allowance`].
+    pub fn begin_source_read(
+        &self,
+        wanted: Option<usize>,
+    ) -> Result<Option<usize>, ExecutionError> {
+        self.deadline.check()?;
+        Ok(match (wanted, self.fetch_allowance()) {
+            (Some(wanted), Some(allowed)) => Some(wanted.min(allowed)),
+            (wanted, allowed) => wanted.or(allowed),
+        })
     }
 
     /// How many rows a scan may fetch: what the source-row cap has left
@@ -729,6 +784,9 @@ fn run_ops(
                             // Null is falsy in filters so missing attributes
                             // exclude the row instead of failing the query.
                             Ok(Value::Bool(false)) | Ok(Value::Null) => None,
+                            // The value may stand on a read not fetched yet;
+                            // the round runs again once it is.
+                            Ok(_) if super::eval::is_provisional(cx.provisional) => None,
                             Ok(_) => Some(Err(ExecutionError::ExpectedBool)),
                             Err(err) => Some(Err(err)),
                         }
@@ -1042,6 +1100,18 @@ fn expand_for(
                     "a correlated traversal needs a traversal source".into(),
                 ));
             };
+            // Each row binds pointers to the hits.
+            let per_row = binding_weight(var)
+                .saturating_add(if *bind_edge {
+                    binding_weight(edge_var)
+                } else {
+                    0
+                })
+                .saturating_add(if *bind_path {
+                    binding_weight(path_var)
+                } else {
+                    0
+                });
             let mut out = Vec::new();
             for env in &rows {
                 cx.deadline.check()?;
@@ -1055,30 +1125,31 @@ fn expand_for(
                 else {
                     continue;
                 };
-                let Some(hits) = source.get(this_site, &start_id, opts) else {
+                let Some(hits) = source.get(this_site, &start_id, opts)? else {
                     source.miss(this_site, &start_id);
                     continue;
                 };
                 cx.charge(hits.len())?;
-                let bytes = if cx.memory.enabled() {
-                    hits.iter().fold(0u64, |total, hit| {
-                        total
-                            .saturating_add(weight(&hit.vertex))
-                            .saturating_add(if *bind_edge { weight(&hit.edge) } else { 0 })
-                            .saturating_add(if *bind_path { weight(&hit.path) } else { 0 })
-                    })
+                let values = if cx.memory.enabled() && !source.counts_hits() {
+                    hits_weight(&hits, *bind_edge, *bind_path)
                 } else {
                     0
                 };
-                cx.charge_joined(env, hits.len(), bytes)?;
-                for hit in hits {
+                cx.charge_joined(
+                    env,
+                    hits.len(),
+                    per_row
+                        .saturating_mul(hits.len() as u64)
+                        .saturating_add(values),
+                )?;
+                for hit in hits.iter() {
                     let mut next = env.clone();
-                    next.insert(var.to_string(), hit.vertex.into());
-                    if *bind_edge {
-                        next.insert(edge_var.to_string(), hit.edge.into());
+                    next.insert(var.to_string(), Binding::Row(Arc::clone(&hit.vertex)));
+                    if *bind_edge && let Some(edge) = &hit.edge {
+                        next.insert(edge_var.to_string(), Binding::Row(Arc::clone(edge)));
                     }
-                    if *bind_path {
-                        next.insert(path_var.to_string(), hit.path.into());
+                    if *bind_path && let Some(path) = &hit.path {
+                        next.insert(path_var.to_string(), Binding::Row(Arc::clone(path)));
                     }
                     out.push(next);
                 }
@@ -1156,7 +1227,10 @@ fn expand_for(
 
 /// Iterate an array value into per-element environments. Null iterates as
 /// empty (missing fields are common in documents); any other non-array is
-/// an error rather than a silent skip.
+/// an error rather than a silent skip, except in a round that met a read not
+/// fetched yet: there the value may stand on that read's placeholder, so the
+/// source iterates as empty and the round runs again once the read is
+/// fetched. In the settled round the same scalar is final.
 fn expand_array(
     var: &str,
     value: Value,
@@ -1183,6 +1257,7 @@ fn expand_array(
             Ok(())
         }
         Value::Null => Ok(()),
+        _ if super::eval::is_provisional(cx.provisional) => Ok(()),
         _ => Err(ExecutionError::ExpectedArraySource),
     }
 }

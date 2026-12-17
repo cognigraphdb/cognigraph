@@ -780,7 +780,7 @@ fn executes_casts_and_regex() {
         .unwrap()
     };
 
-    assert_eq!(one("TO_NUMBER(r.n) + 1"), vec![json!(43.0)]);
+    assert_eq!(one("TO_NUMBER(r.n) + 1"), vec![json!(43)]);
     assert_eq!(one("TO_NUMBER(\"abc\")"), vec![json!(null)]);
     assert_eq!(one("TO_STRING(42)"), vec![json!("42")]);
     assert_eq!(one("TO_BOOL(0)"), vec![json!(false)]);

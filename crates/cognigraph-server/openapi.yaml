@@ -85,8 +85,8 @@ components:
         at: { type: integer, format: int64, description: Unix timestamp in milliseconds }
         attempt: { type: integer, minimum: 0 }
         actor: { $ref: '#/components/schemas/JobActor' }
-        from_status: { type: string, enum: [queued, running, cancel_requested, succeeded, failed, canceled], nullable: true }
-        to_status: { type: string, enum: [queued, running, cancel_requested, succeeded, failed, canceled], nullable: true }
+        from_status: { type: string, enum: [queued, running, cancel_requested, succeeded, failed, canceled] }
+        to_status: { type: string, enum: [queued, running, cancel_requested, succeeded, failed, canceled] }
         message: { type: string, nullable: true }
     JobSummary:
       type: object
@@ -294,13 +294,13 @@ components:
       properties:
         space_type: { type: string, minLength: 1 }
         eval:
-          allOf:
+          oneOf:
             - { $ref: '#/components/schemas/EvalSpec' }
-          nullable: true
+            - { type: object, nullable: true, enum: [null] }
         promotion_context:
-          allOf:
+          oneOf:
             - { $ref: '#/components/schemas/PromotionContext' }
-          nullable: true
+            - { type: object, nullable: true, enum: [null] }
       additionalProperties: false
     ConstructDraftJobInput:
       type: object
@@ -488,14 +488,8 @@ components:
         issued_at_ms: { type: integer, format: int64, minimum: 1 }
         verification_uri: { type: string, minLength: 1, maxLength: 2048 }
         verification_digest: { $ref: '#/components/schemas/Sha256Digest' }
-        candidate_digest:
-          allOf:
-            - { $ref: '#/components/schemas/Sha256Digest' }
-          nullable: true
-        configuration_digest:
-          allOf:
-            - { $ref: '#/components/schemas/Sha256Digest' }
-          nullable: true
+        candidate_digest: { type: string, nullable: true, pattern: '^sha256:[0-9a-f]{64}$' }
+        configuration_digest: { type: string, nullable: true, pattern: '^sha256:[0-9a-f]{64}$' }
         immutable: { type: boolean, enum: [true] }
       additionalProperties: false
     PromotionRevisionSet:
@@ -1076,7 +1070,7 @@ components:
       properties:
         schema_version: { type: integer, enum: [1] }
         materializer_id: { type: string, enum: [cognigraph.semantic-repair-materializer] }
-        materializer_version: { type: string, enum: ['1'] }
+        materializer_version: { type: string, enum: ['1', '2'] }
         materializer_semantics_digest: { $ref: '#/components/schemas/Sha256Digest' }
         materialization_abi_digest: { $ref: '#/components/schemas/Sha256Digest' }
         max_chunks: { type: integer, format: int64, enum: [1000] }
@@ -1317,15 +1311,17 @@ components:
         semantic_repair_review_id: { $ref: '#/components/schemas/GovernanceRecordId' }
         semantic_repair_review_digest: { $ref: '#/components/schemas/Sha256Digest' }
         expected_deployment_head_decision_id:
-          allOf:
-            - { $ref: '#/components/schemas/SemanticRepairDeploymentDecisionId' }
+          type: string
+          pattern: '^[0-9a-f]{64}$'
           nullable: true
           description: Explicit null only when there is no currently deployed generation.
         rollback_target_generation_id:
-          allOf:
-            - { $ref: '#/components/schemas/SemanticRepairGenerationId' }
+          type: string
+          pattern: '^[0-9a-f]{64}$'
           nullable: true
-          description: Explicit null for activate; exact retained one-step prior generation for rollback.
+          description: >-
+            Explicit null for activation. A new rollback names the last generation deployed under the preceding distinct promotion.
+            An exact replay of an older signed rollback can retain the immediate predecessor, including a rebuild under the same promotion.
         reason: { type: string, minLength: 1, maxLength: 1024, description: Nonblank and control-free. }
         idempotency_key_hash: { $ref: '#/components/schemas/Sha256Digest' }
         promoter_registration_id: { $ref: '#/components/schemas/GovernanceRecordId' }
@@ -1368,8 +1364,9 @@ components:
         target: { $ref: '#/components/schemas/PromotionTarget' }
         candidate_digest: { $ref: '#/components/schemas/Sha256Digest' }
         prior_semantic_repair_generation_id:
-          allOf:
-            - { $ref: '#/components/schemas/SemanticRepairGenerationId' }
+          description: Immediate deployment predecessor, including upgrades under the same promotion.
+          type: string
+          pattern: '^[0-9a-f]{64}$'
           nullable: true
       additionalProperties: false
     SemanticRepairDeploymentDecision:
@@ -1393,12 +1390,12 @@ components:
         promotion_head_projection_digest: { $ref: '#/components/schemas/Sha256Digest' }
         candidate_digest: { $ref: '#/components/schemas/Sha256Digest' }
         expected_deployment_head_decision_id:
-          allOf:
-            - { $ref: '#/components/schemas/SemanticRepairDeploymentDecisionId' }
+          type: string
+          pattern: '^[0-9a-f]{64}$'
           nullable: true
         predecessor_deployment_decision_id:
-          allOf:
-            - { $ref: '#/components/schemas/SemanticRepairDeploymentDecisionId' }
+          type: string
+          pattern: '^[0-9a-f]{64}$'
           nullable: true
         resulting_selection: { $ref: '#/components/schemas/SemanticRepairDeploymentSelection' }
         deployment_intent: { $ref: '#/components/schemas/SignedSemanticRepairDeploymentIntent' }
@@ -1436,9 +1433,9 @@ components:
       properties:
         space_type: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
         deployment_head:
-          allOf:
+          oneOf:
             - { $ref: '#/components/schemas/SemanticRepairDeploymentHead' }
-          nullable: true
+            - { type: object, nullable: true, enum: [null] }
           description: Null when this tenant incarnation has no deployed generation for the space type.
       additionalProperties: false
     ArtifactKind:
@@ -1939,10 +1936,11 @@ components:
     ArtifactConsumptionPlanV2:
       type: object
       description: >-
-        One of exactly three pinned plans, differing only in the nested deriver
-        (version 1; version 2, in which a blank line ends a negation clause; or
-        version 3, which also reads a contraction written with a typographic
-        apostrophe, `neither`, and a word-local `non` prefix as negation).
+        Four pinned plans differ by deriver version. Version 1 is the original.
+        Version 2 ends a negation clause at a blank line. Version 3 also treats
+        typographic contractions, `neither` and a word-local `non` prefix as
+        negation. Version 4 additionally requires word boundaries for entity
+        matches in the sentence gate and at template edges.
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [2] }
@@ -1966,10 +1964,10 @@ components:
     ArtifactConsumptionPlanV3:
       type: object
       description: >-
-        One of exactly three pinned plans: preparer version 1 with deriver
-        version 1, the line-aware preparer version 2 with deriver version 2, or
-        the same preparer with deriver version 3 (negation forms). Any other
-        pairing is rejected.
+        Four pinned plans are accepted. Preparer version 1 pairs only with
+        deriver version 1. The line-aware preparer version 2 pairs with deriver
+        version 2, version 3 (additional negation forms) or version 4
+        (word-bounded entity matching). Any other pairing is rejected.
       required: [schema_version, resolver, loader_id, loader_version, loader_semantics_digest, scorer_abi_digest, verifier_abi_digest, corpus, graph, oracle, scorer, verifier, derivation, preparation, plan_digest]
       properties:
         schema_version: { type: integer, enum: [3] }
@@ -2105,7 +2103,6 @@ components:
         derivation:
           allOf:
             - { $ref: '#/components/schemas/CorpusGraphDerivationReceipt' }
-          nullable: true
           description: Required for M22/M23 receipt schemas 2/3 and forbidden for M21 receipt schema 1.
         started_at_ms: { type: integer, format: int64, minimum: 1 }
         completed_at_ms: { type: integer, format: int64, minimum: 1 }
@@ -2240,7 +2237,6 @@ components:
           description: Historical M22 observation; required for receipt schema 1 and forbidden for address-durable M23 receipt schema 2.
         preparation:
           allOf: [{ $ref: '#/components/schemas/RawCorpusPreparationReceipt' }]
-          nullable: true
           description: Required only for M23 derivation receipt schema 2.
         candidate_blob_digest: { $ref: '#/components/schemas/Sha256Digest' }
         candidate_semantic_digest: { $ref: '#/components/schemas/Sha256Digest' }
@@ -2320,7 +2316,6 @@ components:
         derivation_plan_digest: { $ref: '#/components/schemas/Sha256Digest' }
         preparation:
           allOf: [{ $ref: '#/components/schemas/EvidencePreparationAuthority' }]
-          nullable: true
           description: Required only for M23 authority.
         authority_digest: { $ref: '#/components/schemas/Sha256Digest' }
       additionalProperties: false
@@ -2355,7 +2350,6 @@ components:
         derivation:
           allOf:
             - { $ref: '#/components/schemas/EvidenceDerivationAuthority' }
-          nullable: true
           description: Required for M22/M23 evidence and absent from M21 evidence.
         authority_digest:
           allOf:
@@ -2725,28 +2719,24 @@ components:
         evidence_id: { type: string, minLength: 1 }
         evidence_digest: { $ref: '#/components/schemas/Sha256Digest' }
         policy_revision_id: { type: string, nullable: true }
-        policy_revision_digest: { allOf: [{ $ref: '#/components/schemas/Sha256Digest' }], nullable: true }
+        policy_revision_digest: { type: string, nullable: true, pattern: '^sha256:[0-9a-f]{64}$' }
         approval_id: { type: string, nullable: true }
-        approval_digest: { allOf: [{ $ref: '#/components/schemas/Sha256Digest' }], nullable: true }
+        approval_digest: { type: string, nullable: true, pattern: '^sha256:[0-9a-f]{64}$' }
         artifact_authority_digest:
           allOf:
             - { $ref: '#/components/schemas/Sha256Digest' }
-          nullable: true
           description: Required for M20-M23 evidence decisions and absent from historical M18/M19 signed intents.
         consumption_authority_digest:
           allOf:
             - { $ref: '#/components/schemas/Sha256Digest' }
-          nullable: true
           description: Required for M21-M23 evidence decisions; later domains additionally bind derivation and preparation authority.
         derivation_authority_digest:
           allOf:
             - { $ref: '#/components/schemas/Sha256Digest' }
-          nullable: true
           description: Required for M22/M23 evidence decisions under promotion-intent domains v3/v4.
         preparation_authority_digest:
           allOf:
             - { $ref: '#/components/schemas/Sha256Digest' }
-          nullable: true
           description: Required only for M23 evidence decisions under promotion-intent domain v4.
         gate_assessment_digest: { $ref: '#/components/schemas/Sha256Digest' }
         expected_head_decision_id: { type: string, nullable: true }
@@ -3041,17 +3031,14 @@ components:
         governance:
           allOf:
             - { $ref: '#/components/schemas/PolicyGovernanceBinding' }
-          nullable: true
           description: Required for schemas 2-6 and forbidden for schema 1.
         artifact_attestations:
           allOf:
             - { $ref: '#/components/schemas/ArtifactAttestationSet' }
-          nullable: true
           description: Required for schemas 3-6 and forbidden for schemas 1 and 2.
         consumption_plan:
           allOf:
             - { $ref: '#/components/schemas/ArtifactConsumptionPlan' }
-          nullable: true
           description: Required for M21-M23 schemas 4-6 and forbidden for schemas 1-3; the complete value must equal its pinned generation.
         reproducibility: { $ref: '#/components/schemas/PromotionReproducibilityContext' }
         oracle_separation: { $ref: '#/components/schemas/PromotionOracleSeparationAttestation' }
@@ -3242,7 +3229,6 @@ components:
         artifact_consumption:
           allOf:
             - { $ref: '#/components/schemas/ArtifactConsumptionReceipt' }
-          nullable: true
           description: Required when context.schema_version is 4, 5, or 6 and forbidden for schemas 1-3.
         context: { $ref: '#/components/schemas/PromotionContext' }
         recall: { $ref: '#/components/schemas/PromotionCountMetric' }
@@ -3408,17 +3394,14 @@ components:
         governance:
           allOf:
             - { $ref: '#/components/schemas/PolicyGovernanceBinding' }
-          nullable: true
           description: Present on M19-M23 governed evidence; absent on diagnostic legacy M18 evidence.
         artifact_attestations:
           allOf:
             - { $ref: '#/components/schemas/EvidenceArtifactAuthority' }
-          nullable: true
           description: Present on M20-M23 evidence; absent on historical M18/M19 evidence.
         artifact_consumption:
           allOf:
             - { $ref: '#/components/schemas/EvidenceConsumptionAuthority' }
-          nullable: true
           description: Required on M21-M23 schemas 4-6 and forbidden on schemas 1-3; later generations include nested derivation and preparation authority.
         runs:
           type: array
@@ -3639,13 +3622,11 @@ components:
         governance:
           allOf:
             - { $ref: '#/components/schemas/SignedGovernancePromotionIntent' }
-          nullable: true
           description: Exact signed promoter authority for M19-M23 decisions; absent on historical M18 decisions. M21 uses domain v2, M22 v3, and M23 v4 with explicit preparation authority.
         resulting_selection:
-          type: object
-          allOf:
+          oneOf:
             - { $ref: '#/components/schemas/PromotionSelection' }
-          nullable: true
+            - { type: object, nullable: true, enum: [null] }
         created_at_ms: { type: integer, format: int64 }
       additionalProperties: false
     PromotionDecision:
@@ -3705,7 +3686,7 @@ components:
         applied_decision_id: { type: string }
         selection: { $ref: '#/components/schemas/PromotionSelection' }
         updated_at_ms: { type: integer, format: int64 }
-        unsigned_legacy: { type: boolean, description: Present and true when the applied decision is an unsigned M18 decision, so no signed promoter intent selected this head. Absent on a signed head. }
+        unsigned_legacy: { type: boolean, description: 'Present and true when the applied decision is an unsigned M18 decision, so no signed promoter intent selected this head. Absent on a signed head.' }
         projection_digest: { $ref: '#/components/schemas/Sha256Digest' }
       additionalProperties: false
     PromotionCurrent:
@@ -3713,10 +3694,9 @@ components:
       required: [head]
       properties:
         head:
-          type: object
-          allOf:
+          oneOf:
             - { $ref: '#/components/schemas/PromotionHead' }
-          nullable: true
+            - { type: object, nullable: true, enum: [null] }
           description: Null when this tenant incarnation has no promoted head for the target.
     PromotionOperatorStatus:
       type: object
@@ -3774,10 +3754,9 @@ components:
         decisions_scanned: { type: integer, minimum: 0 }
         head_changed: { type: boolean }
         head:
-          type: object
-          allOf:
+          oneOf:
             - { $ref: '#/components/schemas/PromotionHead' }
-          nullable: true
+            - { type: object, nullable: true, enum: [null] }
     PromotionRecoveryResult:
       type: object
       required: [tenant, tenant_incarnation, repaired_heads, healthy]
@@ -4010,9 +3989,11 @@ paths:
                 embedding_field: { type: string, default: embedding }
                 batch_size: { type: integer, default: 64 }
                 upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert. Decided inside the atomic batch; a key repeated in one request merges into the earlier item' }
+                update: { type: boolean, default: false, description: 'Every item merges into the stored document its _key names (re-embed) and none is created. Decided inside the atomic batch, so a document deleted while the provider worked answers 404. Not together with upsert' }
       responses:
         '200': { description: '{stored, keys, model, batches}' }
-        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; refused before any provider call" }
+        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; or update is set and an item has no _key or upsert is set too; refused before any provider call" }
+        '404': { description: 'update is set and a document is not stored, or was deleted while the provider worked; nothing stored', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
         '409': { description: Key conflict (upsert false) — nothing stored }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -4131,7 +4112,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
-        '400': { description: 'Empty vector, a vector whose length matches no stored vector (the message names the stored length), a vector out of range (a non-finite component, or a largest component or norm that does not fit a 32-bit float), threshold outside [-1, 1], or limit above 1000' }
+        '400': { description: 'Empty vector, threshold outside [-1, 1], or limit above 1000. A query vector must have finite components. For nonzero vectors the largest absolute component divided by 127 and the Euclidean norm must both be normal 32-bit floats. A length outside the indexed dimensions is refused unless the index is empty. An empty index returns no hits for a valid query. In resident and paged sidecar modes, base dimensions can remain indexed after replacement or deletion until rebuild.' }
         '404': { description: 'The collection does not exist (in every storage mode; nothing is built for it)' }
   /api/search/text:
     post:
@@ -4165,7 +4146,7 @@ paths:
               properties:
                 query: { type: string, example: 'FOR d IN docs FILTER d.score >= 2 LIMIT 10 RETURN d.title' }
                 bind_vars: { type: object, additionalProperties: true }
-                language: { type: string, nullable: true, enum: [cgql], description: 'Optional; omitted and cgql both select the parsed read-only path. Public opaque backend-native query text is disabled.' }
+                language: { type: string, nullable: true, enum: [cgql, null], description: 'Optional; omitted and cgql both select the parsed read-only path. Public opaque backend-native query text is disabled.' }
       responses:
         '200': { description: Rows, content: { application/json: { schema: { $ref: '#/components/schemas/Results' } } } }
         '400': { description: "Invalid request, CGQL syntax or validation failure, a missing or unexpected bind variable, or a value of the wrong type computed by the query" }
@@ -4195,6 +4176,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: Hits; may be cache-direct or cache-assisted }
+        '400': { description: 'Invalid search parameters or embedded query. A query vector must have finite components. For nonzero vectors the largest absolute component divided by 127 and the Euclidean norm must both be normal 32-bit floats. A length outside the indexed dimensions is refused unless the index is empty. An empty index returns no hits for a valid query. In resident and paged sidecar modes, base dimensions can remain indexed after replacement or deletion until rebuild.' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/hybrid:
@@ -4225,7 +4207,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: 'Fused hits, with bm25_weight_applied (the text leg''s weight in the fusion) and bm25_term_coverage (0 to 1); a cached answer reports the values it was fused with' }
-        '400': { description: 'threshold outside [-1, 1], rrf_k of 0 or less, a negative weight, or limit above 1000 (checked before embedding); an embedded query whose length matches no stored vector' }
+        '400': { description: 'Threshold outside [-1, 1], nonpositive rrf_k, negative weight or limit above 1000. These parameters are checked before embedding. A query vector must have finite components. For nonzero vectors the largest absolute component divided by 127 and the Euclidean norm must both be normal 32-bit floats. A length outside the indexed dimensions is refused unless the index is empty. An empty index contributes no hits from the primary vector leg. Text and eligible side-view matches can still appear in the fused results. In resident and paged sidecar modes, base dimensions can remain indexed after replacement or deletion until rebuild.' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/search/graph-augmented:
@@ -4277,6 +4259,7 @@ paths:
                 include_embedding: { type: boolean, default: false, description: 'Must be false or absent: rows never carry a document''s stored embedding, and true is refused with 400' }
       responses:
         '200': { description: 'results + graph_facts [{source, relation, target, evidence_chunk_id, fact}]; warnings [{code: unexpanded_seeds, message, seeds: [{document_id, reason}]}] when a seed was not expanded; Enterprise adds warnings [{code: inert_rank_hints, message, accepted_rank_hints, edge_collection}] when present' }
+        '400': { description: 'Invalid search parameters or embedded query. A query vector must have finite components. For nonzero vectors the largest absolute component divided by 127 and the Euclidean norm must both be normal 32-bit floats. A length outside the indexed dimensions is refused unless the index is empty. An empty index returns no hits for a valid query. In resident and paged sidecar modes, base dimensions can remain indexed after replacement or deletion until rebuild.' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/query:
@@ -4384,17 +4367,21 @@ paths:
       responses:
         '200': { description: '{collection, count, indexes[{index_type, fields, unique, sparse, name, used_for_reads}]}' }
     post:
-      summary: Declare a unique constraint (idempotent ensure; DocumentsWrite scope)
+      summary: Declare a unique or non-unique index (DocumentsWrite scope)
       description: >-
         Unique persistent/hash definitions on document collections are enforced
         constraints on every write path (documents, batch, CGQL INSERT/UPSERT,
         import), inside the same store transaction as the document. `unique`
-        defaults to true on this route; a non-unique definition is no constraint
-        but answers equality filters that cover all of its fields. `sparse: true` exempts documents where any
-        indexed field is absent or null; otherwise absent fields index as null.
-        Field paths may be dotted. Declaring over existing duplicates is refused
-        with 409 and stores nothing; the same definition again succeeds; a
-        different definition under an existing name is a 400.
+        defaults to true. A single-field unique or a non-unique index can
+        serve equality filters on all its fields for strings, booleans and
+        numbers. Null, array and object comparisons scan. Above 256 combinations
+        of equivalent numeric spellings the planner uses a narrower index or
+        scans. `used_for_reads` indicates eligibility for lookups.
+        With `sparse: true`, rows missing an indexed field or containing null
+        there are exempt. Otherwise absent fields index as null. Field paths
+        may be dotted. A unique declaration over duplicate values returns 409
+        and stores nothing. Repeating a definition succeeds. Reusing its name
+        for a different definition returns 400.
       requestBody:
         required: true
         content:
@@ -4406,13 +4393,35 @@ paths:
                 fields: { type: array, items: { type: string }, example: ['email'] }
                 unique: { type: boolean, default: true }
                 sparse: { type: boolean, default: false }
-                name: { type: string, nullable: true, description: 'Defaults to `<fields joined by _>_unique`' }
+                name:
+                  type: string
+                  nullable: true
+                  description: >-
+                    By default the server joins the fields with `_` and appends
+                    `_unique` for a unique index or `_idx` for a non-unique index.
+                    Names must be nonempty and cannot equal `.` or `..` or
+                    contain a slash or NUL. Dots within a name are allowed.
+                    Use the returned `index.name` when dropping the index.
                 index_type: { type: string, enum: [persistent, hash], default: persistent }
       responses:
         '200': { description: '{collection, index}' }
         '400': { description: 'Unique constraint on an edge collection, unsupported type, malformed fields or name, or a different definition under an existing name' }
         '403': { description: "Name is a protected M25 semantic-control, construction-derived, generated, or system collection" }
         '409': { description: 'Existing documents violate the constraint: {error, code: unique_violation}; nothing stored' }
+    delete:
+      summary: Drop a legacy dot-named index (DocumentsWrite scope)
+      description: >-
+        Only for existing names that URL clients remove from a path.
+        Use the normal index path for all other names.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string, enum: ['.', '..'] }
+      responses:
+        '200': { description: '{collection, index, dropped}' }
+        '400': { description: 'Missing, repeated or invalid legacy index name' }
+        '403': { description: 'Protected collection or insufficient scope' }
   /api/collections/{name}/indexes/{index}:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -4477,14 +4486,20 @@ paths:
         '404': { description: Tenant not found }
         '409': { description: 'Activation while a job step from before the suspension is still finishing; retry once it ends' }
     delete:
-      summary: Suspend the tenant and record the deletion, quarantine its store files (database last), then delete its users, tokens and record. A failed deletion stays suspended and is finished by the next DELETE or the next start.
+      summary: Suspend the tenant, record deletion, quarantine its files, then remove its users, tokens and record.
+      description: >-
+        The database file moves last. After a timeout or conflict, list tenants.
+        A missing record can mean deletion completed. Never retry against a replacement.
+        Retry only after the step finishes and the same suspended incarnation still
+        has the original deletion intent. Startup also resumes pending deletions.
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
-        '200': { description: '{deleted: bool, quarantined: [string]}' }
+        '200': { description: '{deleted: bool, quarantined: [string]}. If a concurrent request already removed the original tenant, deleted is false and quarantined is empty.' }
         '400': { description: The default tenant cannot be deleted; suspend it instead }
-        '409': { description: 'The tenant is marked for deletion and suspended, but its running job step did not end within COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS; a repeated DELETE finishes it' }
-        '500': { description: A step failed; the tenant stays suspended and a repeated DELETE finishes it }
+        '408': { description: 'COGNIGRAPH_REQUEST_TIMEOUT_SECS expired before the response, possibly after the intent was recorded. Check incarnation and deleting_since before retrying.' }
+        '409': { description: 'A running step exceeded COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS, or the tenant identity or deletion marker changed during the wait. A replacement tenant is left untouched. Verify the original tenant is still marked for deletion before retrying.' }
+        '500': { description: A step failed. Check whether the original deletion intent is pending before retrying. }
   /api/tenants/{name}/quotas:
     post:
       summary: Merge tenant quota keys (TenantAdmin); null removes a key and max_active_jobs is enforced immediately for new admissions
@@ -4633,10 +4648,13 @@ paths:
         Chunk text is NFC before prompting, hashes, and byte spans. Quote matching
         tolerates ASCII case and whitespace runs after NFC, while endpoints and
         affirmative restraint must survive the evidence gates. Malformed model
-        envelopes fail without occurrence replacement; a valid empty facts array
-        (or all proposals rejected) DOES replace the supplied chunks' earlier
-        occurrences with zero. Reconciliation covers every supplied chunk and
-        preserves other chunks; it is not append-only or taxonomy-filtered.
+        envelopes fail before replacement. For each supplied chunk with
+        unchanged text, the run replaces only directed facts for the requested
+        taxonomy's relations. An empty valid result or rejection of every
+        proposal clears those facts. Rule facts and directed facts for other
+        relations survive. Changed text invalidates all prior occurrences for
+        that chunk because their evidence spans refer to the old text.
+        Chunks outside the request are unchanged.
         Replays are idempotent only for a fixed extraction result; model results
         can differ. A missing space is created as accepted and rule-less after
         the completion succeeds, so a failed completion creates none. Active
@@ -4772,7 +4790,7 @@ paths:
                       items: { type: string }
                       description: Document keys in collection; all of its side views when omitted (at most 10000 side views per request)
                     min_support: { type: integer, minimum: 1, default: 1, description: Distinct side views a candidate needs }
-                    max_candidates: { type: integer, minimum: 1, maximum: 100, default: 20, description: Candidates proposed, strongest support first; the rest are reported as over_max_candidates }
+                    max_candidates: { type: integer, minimum: 1, maximum: 100, default: 20, description: 'Candidates proposed, strongest support first. The rest are reported as over_max_candidates.' }
                     dry_run: { type: boolean, default: false, description: Report the candidates only; no provider needed and nothing is written }
       responses:
         '200': { description: '{source (gaps, evaluation or side_views), gaps, stored, proposed[], skipped[], proposed_by, side_views?, refusals[], refusals_stored, refusals_dropped, refusals_error?}. skipped keeps its {fact, reason} form; refusals are the same skips as structured rows with gate codes (proposal_rejected, forbidden_fact_not_grounded, blocker_rejected, blocker_round_failed, blocker_round_dry, validation_failed, duplicate_id) written to the construction_refusals ledger. side_views is the detection report {collection, scanned, min_support, candidates[{fact, support, side_views[]}], skipped[{reason, source, target, detail?, side_views[]}]} with reasons no_matching_rule, ambiguous_relation, endpoints_connected, below_min_support and over_max_candidates. A side_views dry run returns {space_type, source, dry_run, gaps, side_views}.' }
@@ -5115,6 +5133,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Job' }
         '404': { description: Job not found in the authenticated tenant }
+        '503': { description: An unreadable stored job header or body is identified by collection and key }
   /api/jobs/{id}/cancel:
     post:
       summary: Request cancellation of a queued or running job
@@ -5779,9 +5798,11 @@ paths:
         ABA-safe expected deployment head. In one native atomic batch it
         replaces the target space's chunks, mentions, and fact occurrences,
         validates or inserts shared entities, appends the immutable deployment
-        decision, and advances the repairable head. Rollback is limited to the
-        retained one-step prior generation and requires the corresponding
-        signed control-plane promotion rollback first.
+        decision, and advances the repairable head. A new rollback targets
+        the last generation deployed under the preceding distinct promotion and
+        requires the corresponding signed control-plane promotion rollback first.
+        An exact replay returns the original signed decision, which can name the
+        immediate predecessor under the historical rollback rule.
       parameters:
         - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/SemanticRepairGenerationId' } }
         - { $ref: '#/components/parameters/PromotionIdempotencyKey' }
@@ -5923,7 +5944,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: "Stale head, idempotency conflict, divergent authoritative chain, evidence already rejected (a rejection is final; register new evidence), or evidence older than the minimum authority generation its signed policy pins" }
+        '409': { description: "Stale head, idempotency conflict, divergent authoritative chain, evidence already rejected (a rejection is final; register new evidence), evidence older than the minimum authority generation its signed policy pins, or a stored source job that contradicts itself or the evidence. The last stores no decision and blocks promotion writes until recovery" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/evidence/{id}/reject:
     post:
@@ -5946,7 +5967,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Promoter signature or ownership is invalid, separation of duties fails, or referenced Artifact Attestor authority is inactive or revoked" }
         '404': { description: Evidence absent from this tenant incarnation }
-        '409': { description: "Idempotency or immutable decision conflict, or the evidence was already rejected (a rejection is final; register new evidence)" }
+        '409': { description: "Idempotency or immutable decision conflict, the evidence was already rejected (a rejection is final; register new evidence), or a stored source job contradicts itself or the evidence. The last stores no decision and blocks promotion writes until recovery" }
         '503': { description: Promotion repository is degraded or unavailable }
   /api/promotions/decisions:
     get:
@@ -6036,18 +6057,46 @@ paths:
           application/json:
             schema:
               type: object
-              required: [space_type, id, type, source, relation, target]
+              required: [space_type, id, type, evidence]
               properties:
                 space_type: { type: string }
-                id: { type: string, description: kebab-case }
+                id: { type: string, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' }
                 type: { type: string, enum: [alias, relation_hint, relation_rank_hint, relation_blocker] }
+                evidence:
+                  type: array
+                  description: At least one entry must contain non-whitespace text.
+                  minItems: 1
+                  items: { type: string }
+                  not: { items: { pattern: '^\s*$' } }
+                confidence: { type: number, minimum: 0, maximum: 1 }
+                rationale: { type: string }
+                entity: { type: string, description: Entity name in the space }
+                aliases: { type: array, items: { type: string } }
                 source: { type: string }
                 relation: { type: string }
                 target: { type: string }
                 triggers: { type: array, items: { type: string } }
-                evidence: { type: array, items: { type: string } }
-                confidence: { type: number }
-                boost: { type: number, description: rank hints only }
+                when_any: { type: array, items: { type: string }, description: Alternate spelling of triggers }
+                boost: { type: number, description: Additive rank hint for a known relation. Negative values demote it. }
+              not: { required: [triggers, when_any] }
+              oneOf:
+                - required: [entity, aliases]
+                  properties:
+                    type: { enum: [alias] }
+                    aliases: { type: array, minItems: 1, items: { type: string, pattern: '\S' } }
+                - required: [relation, boost]
+                  properties:
+                    type: { enum: [relation_rank_hint] }
+                    boost: { not: { enum: [0] } }
+                - required: [source, relation, target]
+                  description: Known endpoints and relation with grounding phrases for a hint or veto phrases for a blocker.
+                  properties:
+                    type: { enum: [relation_hint, relation_blocker] }
+                    triggers: { type: array, minItems: 1, items: { type: string, pattern: '\S' } }
+                    when_any: { type: array, minItems: 1, items: { type: string, pattern: '\S' } }
+                  oneOf:
+                    - required: [triggers]
+                    - required: [when_any]
       responses:
         '200': { description: '{_key, status: proposed, space_type}' }
         '400': { description: Ontology validation failure }
@@ -6134,19 +6183,25 @@ paths:
     get:
       summary: Tenant-local durable queue, admission, scheduler, retention, and catalog status (Admin)
       responses:
-        '200': { description: '{tenant, tenant_incarnation, paused, pause_reason, shutting_down, queue, stranded_jobs, limits, catalog}; pause_reason is null when the tenant is not paused and otherwise names each cause (a suspension or running import, failed job recovery, a failed snapshot import while its promotion authority was degraded); stranded_jobs counts jobs this process could not move out of Running or CancelRequested because the store refused the write' }
+        '200': { description: '{tenant, tenant_incarnation, paused, pause_reason, shutting_down, queue, stranded_jobs, limits, catalog}; pause_reason is null when the tenant is not paused and otherwise names each cause (a suspension or running import, failed job recovery, a failed snapshot import while its promotion authority was degraded); stranded_jobs counts unfinished jobs no worker holds because the store refused a write or the record could not be read; a job refused before its worker began stays queued and is not counted' }
   /api/admin/jobs/recover:
     post:
-      summary: Finish jobs left Running or CancelRequested with no worker (Admin)
+      summary: Finish or schedule unfinished jobs no worker holds (Admin)
       description: >-
         A job whose worker failure could not be written keeps its Running
         record and its concurrency slot. Recovery writes the remembered
         failure as Failed, finishes a pending cancellation as Canceled, and
         requeues any other Running record no worker holds, as a restart
-        would. Jobs a worker holds or has scheduled are never touched. With
-        dry_run the jobs are reported and nothing is written.
+        would. A Queued record nothing has scheduled is scheduled as it is
+        and reported with from and to both queued, unless the tenant is
+        suspended. Jobs a worker holds or has scheduled are never touched. With
+        dry_run the jobs are reported and nothing is written. A tenant
+        fenced by a failed recovery is recovered again first, jobs and
+        promotion records; with dry_run that is refused with 409. The first
+        request to a tenant after a start runs the recovery that startup
+        deferred before this operation, also when it is a dry run.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -6156,8 +6211,10 @@ paths:
                 dry_run: { type: boolean, default: false }
       responses:
         '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
+        '409': { description: 'A fenced preview makes no changes. On apply a busy worker can delay recovery of a fenced tenant: wait for the worker to finish and retry. Recovery of a fenced tenant also answers 409 when its stored records are divergent or malformed (a record that parses but fails its digest, for example); a retry then fails the same way until the records are repaired.' }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
+        '503': { description: Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)
@@ -6186,9 +6243,11 @@ paths:
         Copy-first and resumable. No purge is performed: detail lookup,
         idempotency replay, and audit events remain available after archival.
         Omit before_ms to use COGNIGRAPH_JOB_RETENTION_SECS. The response
-        reports the cutoff it used, and next_cursor carries it, so later pages
-        need only the cursor; a cursor sent with a different before_ms is
-        refused.
+        reports the cutoff it used. On continuation send next_cursor as cursor.
+        Omit before_ms or repeat the exact cutoff. Keep the same mode on every
+        page. Preview requires dry_run true on every request because omission
+        defaults to false. To apply after preview, start a fresh first page
+        without a cursor and follow the apply cursors.
       requestBody:
         required: true
         content:
@@ -6203,7 +6262,7 @@ paths:
                 reason: { type: string, maxLength: 1024 }
       responses:
         '200': { description: '{dry_run, before_ms, scanned, eligible, archived, next_cursor}' }
-        '400': { description: "Invalid limit, reason, or stale cursor, or a cursor sent with a different before_ms" }
+        '400': { description: "Invalid limit, reason or cursor, including a change to before_ms or dry_run" }
   /api/admin/artifact-custody/evidence/{id}:
     get:
       summary: Derive a deterministic artifact recovery plan from immutable M21-M23 promotion evidence (Admin)
@@ -6279,8 +6338,10 @@ paths:
         Runs full tenant-incarnation recovery from immutable evidence and
         decisions. The health latch is cleared only after every authority
         record and decision chain validates and all repairable head projections
-        are reconciled. Authentication remains mandatory and fails closed when
-        server-wide auth is disabled.
+        are reconciled. A tenant fenced by a failed recovery has its durable
+        jobs recovered again too. The operation always applies: it reads no
+        request body and has no dry run. Authentication remains mandatory and
+        fails closed when server-wide auth is disabled.
       responses:
         '200':
           description: Promotion authority validated, projections repaired, and tenant mutations re-enabled
@@ -6289,7 +6350,7 @@ paths:
               schema: { $ref: '#/components/schemas/PromotionRecoveryResult' }
         '401': { description: Authenticated Admin identity is required }
         '403': { description: "Authentication is disabled, no authenticated user was resolved, or the caller is not an Admin in this tenant" }
-        '409': { description: Immutable promotion authority or a decision chain is divergent or malformed; the health latch remains set }
+        '409': { description: A busy worker can delay recovery. Wait for the worker to finish and retry. Divergent or malformed immutable authority or decision chains keep the health latch set. }
         '503': { description: Promotion repository is unavailable; the health latch remains set }
   /api/admin/export:
     get:
@@ -6318,8 +6379,26 @@ paths:
             schema: { type: object }
       responses:
         '200': { description: '{status: imported, collections: n}' }
-        '400': { description: 'A document states a different `_key` or `_id`, or is not an object; nothing was written' }
+        '400': { description: 'Invalid snapshot shape, conflicting `_key` or `_id`, or malformed incoming job or governance record. The error names the incoming record by collection and key when available. This request wrote nothing.' }
         '413': { description: The body is larger than 1 GiB; nothing was written }
+        '409':
+          description: >-
+            A unique index conflict returns unique_violation. Enterprise also
+            refuses nonterminal snapshot jobs, queued or running tenant jobs,
+            a paused tenant or a worker still finishing cleanup, conflicting
+            frozen job bodies and evaluation digest mismatches. Retry a busy
+            import after pending work and worker cleanup finish.
+            A collection that exists with the other type and an index
+            definition that conflicts with a declared one are refused too.
+            All these refusals write nothing in this request, and leave
+            promotions and jobs available.
+            Enterprise also checks the stored promotion and governance
+            records after the commit. If they are inconsistent, the request
+            is stored and answers 409, promotions are blocked and the
+            tenant's jobs stay paused until
+            `/api/admin/promotions/recover` succeeds.
+            Earlier successful requests remain committed.
+        '503': { description: A stored record could not be read during preflight or after commit during recovery. A missing job body is identified by collection and key. Verify the stored state before retrying. }
   /api/admin/logs:
     get:
       summary: >-

@@ -32,6 +32,28 @@ export function parseExactJson(text: string): unknown {
   } as (this: unknown, key: string, value: unknown) => unknown);
 }
 
+/** Whether this runtime keeps a number's JSON text through parse and
+ * stringify (`JSON.rawJSON` and the reviver's source text). */
+export function exactNumbersSupported(): boolean {
+  if (!exactJson.rawJSON) return false;
+  let source: string | undefined;
+  JSON.parse("1", function (this: unknown, _key, value, context?: { source?: string }) {
+    source = context?.source;
+    return value;
+  } as (this: unknown, key: string, value: unknown) => unknown);
+  return source === "1";
+}
+
+/** The first number in JSON `text` whose spelling a JavaScript number would
+ * change (an integer past 2^53, `1.0`, `1e3`), or undefined. */
+export function firstInexactNumber(text: string): string | undefined {
+  for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    const token = match[0];
+    if (!token.startsWith('"') && String(Number(token)) !== token) return token;
+  }
+  return undefined;
+}
+
 /** A number kept with its original JSON text. */
 export function isExactNumber(value: unknown): value is RawJson {
   return exactJson.isRawJSON?.(value) ?? false;

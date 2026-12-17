@@ -4,6 +4,38 @@
 
 ### M26 verified Semantic Repair generation and deployment
 
+New generations use materializer version 2. A name or alias must occur at
+Unicode word boundaries to produce a mention. For example, “Art” no longer
+matches “heart”. This changes navigation edges. Semantic facts still use
+the grounding revision pinned by the evaluation receipts.
+
+Stored version 1 generations keep their substring matches, plan and digests.
+Verification, deployment, recovery and rollback use the recorded version.
+An upgrade leaves the deployed graph in place. Reusing the original build
+key replays its record. Before adopting version 2, check both the current
+promotion decision and the current deployment for the space.
+
+- With a signed `promote` head, build with a fresh idempotency key and sign
+  an `activate` intent for the new generation against the current deployment.
+- With a signed `rollback` head and an existing deployment, keep serving the
+  restored generation. A fresh build on this head cannot be activated.
+  A deployment rollback can select only the retained target described below.
+  To upgrade, promote a candidate whose digest differs from the restored one.
+  Check this before you start: the restored candidate is now the baseline, so
+  evidence for the same candidate fails its comparison (`candidate digest is
+  identical to baseline`) and its signed promotion is recorded as blocked. If
+  the construction content should stay the same, give the candidate artifact a
+  new `id` or `revision`, which changes its digest, and attest and evaluate
+  it like any other candidate.
+  Then use the restored promotion decision as the base for the
+  candidate’s M25 revision and obtain independent approval. An approval
+  tied to an earlier base cannot authorize that revision. Register matching
+  M22 or M23 evidence against the restored head and complete a new signed
+  promotion. Read back the accepted head, build against that decision with
+  a fresh key, then sign and submit an activation against the current
+  deployment. Verify the deployed generation ID matches the build.
+- If the space has never been deployed, use the bootstrap activation below.
+
 M26 leaves every M18-M25 promotion, evidence, job, artifact, preparation,
 derivation, revision, review, and head generation unchanged. It adds one
 separate explicit graph generation and deployment chain:
@@ -64,7 +96,14 @@ Rollback cannot choose policy authority. First complete the ordinary signed
 promotion rollback so the prior M22/M23 evidence and approved M25 candidate
 are current again. Then sign a new M26 `rollback` intent whose expected
 deployed decision is the current M26 head and whose
-`rollback_target_generation_id` is the retained one-step-prior generation.
+`rollback_target_generation_id` is the last generation deployed under the preceding
+distinct promotion. For example, after A → B v1 → B v2 under two promotions,
+roll back to A. The deployment history still records B v1 as B v2’s immediate
+predecessor in `prior_semantic_repair_generation_id`.
+Recovery, replay and import also recognize older signed rollbacks to
+the immediate prior generation, including a rebuild under the same promotion.
+That compatibility applies only to recorded decisions. A new rollback
+still requires the preceding distinct promotion and the exact signed target.
 The same Native atomic replacement creates another immutable deployment
 decision; it does not modify either retained generation.
 
@@ -420,7 +459,9 @@ promotion head from the contiguous decision chain. M26 deployment commits its
 target projection, immutable decision, and derived deployment head in one
 Native transaction. A stored record that is read and fails validation (a
 malformed or forked authoritative chain, tampered evidence, a job record that
-contradicts itself) latches tenant promotion health. A store read or write
+contradicts itself) latches tenant promotion health. A promote or reject reads
+the source jobs of its evidence before the decision is stored: over a damaged
+job it is refused, stores nothing and latches. A store read or write
 that fails is returned to the caller and does not latch: it says nothing about
 the records, and a lasting store fault fails the next read the same way. While
 the latch is set, new evidence, promote/reject, rollback, governance and
@@ -441,7 +482,10 @@ M25 semantic revision/review signatures and candidate/head bindings, and signed
 intents, plus M26 immutable generations, impact, signed deployment chains,
 derived deployment heads, and currently materialized target projections; it
 removes malformed or orphan head projections, reconciles every target, and clears the
-mutation fence only after the entire pass succeeds.
+mutation fence only after the entire pass succeeds. It applies at once and has
+no dry run: a `dry_run` in a request body is ignored. To see the head recovery
+would write for one target, send `"dry_run": true` to
+`POST /api/admin/promotions/reconcile`.
 
 Native snapshot export/import is an authenticated-Admin restore boundary.
 Import validates the existing-plus-incoming union of public key registrations,

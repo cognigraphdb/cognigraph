@@ -237,6 +237,39 @@ struct EmbedBatchRequest {
     /// inspector). New keys still insert.
     #[serde(default)]
     upsert: bool,
+    /// When true, every item names an existing document by `_key` and merges
+    /// into it. A key that is not stored when the batch is written answers
+    /// 404 and stores nothing, so a document deleted while the provider
+    /// worked is not created again.
+    #[serde(default)]
+    update: bool,
+}
+
+/// The keys an `update` request names, one for each item, and none for any
+/// other request. Refused before the provider is called.
+fn update_keys(req: &EmbedBatchRequest) -> Result<Vec<String>, AppError> {
+    use cognigraph_core::CogniGraphError;
+
+    if !req.update {
+        return Ok(Vec::new());
+    }
+    if req.upsert {
+        return Err(AppError(CogniGraphError::ValidationError(
+            "update and upsert exclude each other: update never creates a document".into(),
+        )));
+    }
+    let key = |(index, item): (usize, &serde_json::Value)| {
+        item.get("_key")
+            .and_then(serde_json::Value::as_str)
+            .filter(|key| !key.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                AppError(CogniGraphError::ValidationError(format!(
+                    "items[{index}] has no `_key`; update needs the key of a stored document"
+                )))
+            })
+    };
+    req.items.iter().enumerate().map(key).collect()
 }
 
 async fn embed_documents(
@@ -280,6 +313,8 @@ async fn embed_documents(
             }
         }
     }
+
+    let update_keys = update_keys(&req)?;
 
     // Embed in provider batches, at most EMBED_CONCURRENCY calls in flight.
     // The JoinSet owns every call: returning early (a failed batch) or the
@@ -333,12 +368,19 @@ async fn embed_documents(
     // Store: one atomic transaction for the whole batch (H4: this is the
     // fast persistent-write path — one commit, not one per document).
     let mut ops: Vec<cognigraph_core::BatchOp> = Vec::with_capacity(req.items.len());
+    let mut update_keys = update_keys.into_iter();
     for (mut item, vector) in req.items.into_iter().zip(vectors) {
         item[req.embedding_field.as_str()] = serde_json::json!(vector);
         let collection = req.collection.clone();
-        // Upsert is decided inside the batch transaction, so a concurrent
-        // insert or delete of the same key cannot slip in between.
-        ops.push(if req.upsert {
+        // Whether a key exists is decided inside the batch transaction, so a
+        // concurrent insert or delete of it cannot slip in between.
+        ops.push(if let Some(key) = update_keys.next() {
+            cognigraph_core::BatchOp::Update {
+                collection,
+                key,
+                merge: item,
+            }
+        } else if req.upsert {
             cognigraph_core::BatchOp::Upsert {
                 collection,
                 doc: item,
@@ -408,6 +450,7 @@ mod tests {
             embedding_field: "embedding".into(),
             batch_size,
             upsert: false,
+            update: false,
         }
     }
 
@@ -434,6 +477,7 @@ mod tests {
             State(state.clone()),
             Json(EmbedBatchRequest {
                 upsert: true,
+                update: false,
                 ..request(vec![json!({"_key": "doc1", "text": "alpha"})], 64)
             }),
         )
@@ -770,6 +814,7 @@ mod tests {
                     embedding_field: "embedding".into(),
                     batch_size: 64,
                     upsert: false,
+                    update: false,
                 }),
             )
             .await

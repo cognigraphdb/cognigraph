@@ -108,3 +108,43 @@ fn release_and_marks_never_underflow_or_wrap() {
     assert!(meter.retain(u64::MAX).is_err());
     assert_eq!(weight(&json!("a")).saturating_mul(u64::MAX), u64::MAX);
 }
+
+#[test]
+fn an_update_reserves_the_larger_of_the_stored_and_proposed_identity() {
+    let stored = json!({"_id": "m/long-key", "_key": "long-key"});
+    let short = json!({"_id": "m/a", "_key": "a"});
+    assert_eq!(merged_weight(&stored, &short), weight(&stored));
+    assert_eq!(merged_weight(&short, &stored), weight(&stored));
+}
+
+#[test]
+fn a_merged_weight_is_the_weight_of_the_merged_document() {
+    let wide = |from: usize, to: usize| {
+        serde_json::Value::Object((from..to).map(|n| (format!("f{n}"), json!("v"))).collect())
+    };
+    for (base, patch) in [
+        (json!({"a": 1, "b": "text"}), json!({"a": [1, 2, 3]})),
+        (json!({"a": 1}), json!({"b": {"c": "nested"}})),
+        (json!({"a": {"deep": "text"}}), json!({"a": {}})),
+        (json!({"a": 1}), json!({})),
+        (json!({}), json!({"a": "x"})),
+        (json!({}), json!({})),
+        // Overlapping fields are counted once, also where a node is added.
+        (wide(0, 6), wide(3, 6)),
+        (wide(0, 6), wide(3, 7)),
+        (wide(0, 7), wide(7, 13)),
+        // A missing document, and a patch that is refused later.
+        (json!(null), json!({"a": 1})),
+        (json!({"a": 1}), json!("text")),
+    ] {
+        let mut merged = base.clone();
+        if let (Some(fields), Some(patch)) = (merged.as_object_mut(), patch.as_object()) {
+            fields.extend(patch.clone());
+        }
+        assert_eq!(
+            merged_weight(&base, &patch),
+            weight(&merged),
+            "{base} + {patch}"
+        );
+    }
+}

@@ -6,16 +6,21 @@
 //!
 //! Collections are written in name order, each with its type and index
 //! definitions before its documents. A collection with documents but no
-//! type row is written as a document collection, as `load` treats it.
+//! type row is written as a document collection, as `load` treats it. A
+//! definition over the `_vector` read marker, which a store written before
+//! v2.9.45 can hold, is left out: it holds nothing and answers nothing, and
+//! no release accepts it as a declaration, so an export carrying it would
+//! not import.
 
 use std::collections::HashMap;
 use std::iter::Peekable;
 
 use cognigraph_core::snapshot::{CHUNK_BYTES, DocumentFilter};
-use cognigraph_core::{CollectionType, Result};
+use cognigraph_core::{CollectionType, IndexDef, Result};
 use redb::{ReadableDatabase, ReadableTable};
 use serde_json::Value;
 
+use crate::memory::reads_marker;
 use crate::storage::{
     COLLECTIONS, DOCUMENTS, INDEXES, RedbStore, SEP, collection_type_from_u8, store_err,
 };
@@ -65,6 +70,9 @@ impl RedbStore {
                 return Err(store_err(format!("malformed index key `{}`", key.value())));
             };
             let definition: Value = serde_json::from_str(definition.value()).map_err(store_err)?;
+            if obsolete(&definition) {
+                continue;
+            }
             indexes
                 .entry(collection.to_string())
                 .or_default()
@@ -207,6 +215,11 @@ impl Iterator for StoreChunks {
             }
         }
     }
+}
+
+/// Whether a stored definition reads the `_vector` read marker.
+fn obsolete(definition: &Value) -> bool {
+    serde_json::from_value::<IndexDef>(definition.clone()).is_ok_and(|def| reads_marker(&def))
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ impl JobManager {
     /// Suspended, or fenced because its jobs could not be recovered.
     pub(crate) fn tenant_paused(&self, tenant: &str) -> bool {
         self.paused_tenants.lock().recover().contains(tenant)
+            || self.importing_tenants.lock().recover().contains(tenant)
             || self
                 .unrecovered_tenants
                 .lock()
@@ -19,10 +20,10 @@ impl JobManager {
     pub(crate) fn pause_reason(&self, tenant: &str) -> Option<String> {
         let mut reasons = Vec::new();
         if self.paused_tenants.lock().recover().contains(tenant) {
-            reasons.push(
-                "the tenant is suspended or being retired, or a snapshot import is running"
-                    .to_string(),
-            );
+            reasons.push("the tenant is suspended or being retired".to_string());
+        }
+        if self.importing_tenants.lock().recover().contains(tenant) {
+            reasons.push("a snapshot import is running".to_string());
         }
         if let Some(error) = self.unrecovered_tenants.lock().recover().get(tenant) {
             reasons.push(format!(
@@ -33,6 +34,24 @@ impl JobManager {
             reasons.push(reason.clone());
         }
         (!reasons.is_empty()).then(|| reasons.join("; "))
+    }
+
+    /// Called only for new reservations, after the replay check. Queue
+    /// status and cancellation stay available while stores are busy.
+    pub(super) async fn admission_limit(
+        &self,
+        state: &AppState,
+        tenant: &str,
+    ) -> Result<usize, CogniGraphError> {
+        if state.tenant_recovery.awaiting_job_count() {
+            self.metrics
+                .backpressured_global
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(CogniGraphError::CapacityExceeded(
+                "global durable-job capacity awaits startup recovery".into(),
+            ));
+        }
+        self.tenant_active_limit(state, tenant).await
     }
 
     pub(super) async fn tenant_active_limit(
@@ -69,8 +88,8 @@ impl JobManager {
         incarnation: &str,
         tenant_limit: usize,
     ) -> Result<(), CogniGraphError> {
-        let active = self.active_jobs.lock().recover();
-        self.check_capacity_locked(&active, tenant, incarnation, tenant_limit)
+        let active = &self.active_jobs.lock().recover().slots;
+        self.check_capacity_locked(active, tenant, incarnation, tenant_limit)
     }
 
     pub(super) fn check_capacity_locked(
@@ -113,31 +132,20 @@ impl JobManager {
         id: &str,
         tenant_limit: usize,
     ) -> Result<(), CogniGraphError> {
-        let mut active = self.active_jobs.lock().recover();
+        let active = &mut self.active_jobs.lock().recover().slots;
         let key = (tenant.to_string(), incarnation.to_string(), id.to_string());
         if active.contains(&key) {
             return Ok(());
         }
-        self.check_capacity_locked(&active, tenant, incarnation, tenant_limit)?;
+        self.check_capacity_locked(active, tenant, incarnation, tenant_limit)?;
         active.insert(key);
         Ok(())
     }
 
     pub(super) fn release_active(&self, tenant: &str, incarnation: &str, id: &str) {
-        self.active_jobs.lock().recover().remove(&(
-            tenant.to_string(),
-            incarnation.to_string(),
-            id.to_string(),
-        ));
-    }
-
-    pub(super) fn release_cancel_requested(&self, from: JobStatus) {
-        if from == JobStatus::CancelRequested {
-            self.metrics
-                .cancel_requested
-                .update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                    value.saturating_sub(1)
-                });
-        }
+        let key = (tenant.to_owned(), incarnation.to_owned(), id.to_owned());
+        let mut active = self.active_jobs.lock().recover();
+        active.slots.remove(&key);
+        active.cancellations.remove(&key);
     }
 }

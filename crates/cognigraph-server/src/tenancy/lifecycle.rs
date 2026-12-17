@@ -13,10 +13,11 @@
 //! Creation cannot tell them apart, so it attaches such files only when the
 //! request asks to adopt them.
 
-use cognigraph_auth::{AuthProvider, DEFAULT_TENANT};
+use cognigraph_auth::{AuthProvider, DEFAULT_TENANT, Tenant, TenantStatus};
 use cognigraph_core::{CogniGraphError, Result};
 
 use super::{TenantRegistry, safe_tenant_file};
+use crate::jobs::effective_incarnation;
 use crate::state::AppState;
 
 /// Moves one tenant entry into quarantine. Production renames in place;
@@ -75,29 +76,51 @@ impl TenantRegistry {
 /// The first phase of a deletion requested over HTTP, under the lifecycle
 /// lock: record the intent and fence the tenant's jobs and promotions. The
 /// caller then waits for a running step outside the lock and finishes with
-/// `delete_tenant_durably`. Returns whether a record existed.
+/// `delete_tenant_durably`. Keep the marked record across the unlocked drain.
 pub(crate) async fn begin_tenant_deletion(
     state: &AppState,
     auth: &AuthProvider,
     name: &str,
-) -> Result<bool> {
-    let existed = auth.begin_tenant_deletion(name).await?.is_some();
+) -> Result<Option<Tenant>> {
+    let original = auth.begin_tenant_deletion(name).await?;
     state.jobs.fence_tenant(name).await;
     state.promotions.pause_tenant(name).await;
-    Ok(existed)
+    Ok(original)
 }
 
-/// Delete `name` so that a failure at any step leaves it suspended, marked
-/// and finishable: intent, fence, quarantine (database last), then the
-/// record and users. Process-local job and promotion state is retired on
-/// every call, so a retry after a partial failure still clears it. Returns
-/// whether a record existed and the quarantined entry names.
+/// Finish the original deletion under the lifecycle lock. Never start a new
+/// deletion here: a concurrent retry may have retired the tenant and freed
+/// its name while this request was waiting for the worker.
 pub(crate) async fn delete_tenant_durably(
     state: &AppState,
     auth: &AuthProvider,
     name: &str,
+    original: Option<&Tenant>,
 ) -> Result<(bool, Vec<String>)> {
-    let existed = auth.begin_tenant_deletion(name).await?.is_some();
+    if name == DEFAULT_TENANT {
+        return Err(CogniGraphError::ValidationError(
+            "the default tenant cannot be deleted — suspend it instead".into(),
+        ));
+    }
+    // Validate before touching any by-name state, including local fences.
+    match (original, auth.get_tenant(name).await?) {
+        // A fresh DELETE of an unclaimed name still quarantines historical orphans.
+        (None, None) => {}
+        // Another request finished this deletion. Leave any later files alone.
+        (Some(_), None) => return Ok((false, Vec::new())),
+        (Some(before), Some(now))
+            if before.name == name
+                && now.name == name
+                && effective_incarnation(before) == effective_incarnation(&now)
+                && now.status == TenantStatus::Suspended
+                && now.deleting_since.is_some()
+                && now.deleting_since == before.deleting_since => {}
+        _ => {
+            return Err(CogniGraphError::DocumentConflict(format!(
+                "tenant `{name}` or its deletion intent changed during the drain. Check the current tenant before requesting another deletion"
+            )));
+        }
+    }
     // Wait until the worker has checkpointed and released this tenant. Only
     // then may the store be quarantined.
     state.jobs.pause_tenant(name).await;
@@ -109,7 +132,8 @@ pub(crate) async fn delete_tenant_durably(
     let removed = auth.delete_tenant(name).await?;
     state.jobs.retire_tenant(name);
     state.promotions.retire_tenant(name);
-    Ok((existed || removed, quarantined))
+    state.tenant_recovery.retire(name);
+    Ok((removed, quarantined))
 }
 
 /// Finish every deletion a previous process began but did not complete.
@@ -127,7 +151,7 @@ pub async fn complete_interrupted_deletions(
         if tenant.deleting_since.is_none() {
             continue;
         }
-        let outcome = delete_tenant_durably(state, auth, &tenant.name)
+        let outcome = delete_tenant_durably(state, auth, &tenant.name, Some(&tenant))
             .await
             .map(|(_, quarantined)| quarantined);
         outcomes.push((tenant.name, outcome));

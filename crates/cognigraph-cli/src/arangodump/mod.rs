@@ -16,7 +16,6 @@ mod report;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -43,6 +42,12 @@ pub(crate) enum Stage {
     Staged,
     /// Append to the source's dump.json after staging, as a concurrent writer would.
     ChangeSource,
+    #[cfg(test)]
+    ChangeLayout,
+    #[cfg(test)]
+    ReplaceMetadata(&'static str),
+    #[cfg(test)]
+    ReplaceEncryption,
     Verified,
     Report,
     /// Leave the staging directory behind after loading, as a killed run would.
@@ -58,19 +63,39 @@ pub(crate) struct Outcome {
 /// Run from `main`: prints the report and returns the process exit code.
 pub fn run_cli(options: &Options) -> i32 {
     let outcome = import(options, Stage::Never);
-    if let Some(report) = &outcome.report {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(report).unwrap_or_default()
-        );
-    }
+    use std::io::Write;
     if let Some(message) = &outcome.message {
-        eprintln!("error: {message}");
+        let _ = writeln!(std::io::stderr().lock(), "error: {message}");
+    }
+    if let Some(report) = &outcome.report {
+        let mut out = std::io::stdout().lock();
+        let write = serde_json::to_writer_pretty(&mut out, report)
+            .map_err(std::io::Error::other)
+            .and_then(|_| out.write_all(b"\n"))
+            .and_then(|_| out.flush());
+        if let Err(error) = write {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "error: {}: write report to stdout: {error}",
+                report.status
+            );
+            if outcome.code == EXIT_OK {
+                return if options.dry_run {
+                    EXIT_FAILED
+                } else {
+                    EXIT_REPORT_FAILED
+                };
+            }
+        }
     }
     outcome.code
 }
 
-fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, Vec<NotCarried>) {
+fn dispositions(
+    name: &str,
+    edge: bool,
+    indexes: &[Value],
+) -> Option<(Vec<Constraint>, Vec<NotCarried>)> {
     let mut carried = Vec::new();
     let mut reported = Vec::new();
     for index in indexes {
@@ -81,20 +106,27 @@ fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, 
         if IMPLICIT_INDEXES.contains(&kind) {
             continue;
         }
-        let fields: Vec<String> = index
+        let unique = layout::flag(index, "unique");
+        let listed = index
             .get("fields")
             .and_then(Value::as_array)
-            .map(|f| {
-                f.iter()
-                    .map(|v| v.as_str().map(str::to_string))
-                    .collect::<Option<_>>()
-            })
-            .unwrap_or(Some(Vec::new()))
+            .map_or(&[][..], Vec::as_slice);
+        if unique
+            && UNIQUE_TYPES.contains(&kind)
+            && (listed.is_empty()
+                || listed
+                    .iter()
+                    .any(|field| field.as_str().is_some_and(|s| s.trim().is_empty())))
+        {
+            // An empty tuple or field cannot represent a declared unique constraint.
+            return None;
+        }
+        let fields = listed
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
             .unwrap_or_default();
-        let plain = !fields.is_empty()
-            && fields.len() == index["fields"].as_array().map_or(0, Vec::len)
-            && fields.iter().all(|f| !f.contains("[*]"));
-        let unique = index.get("unique").and_then(Value::as_bool) == Some(true);
+        let plain = !fields.is_empty() && fields.iter().all(|f| !f.contains("[*]"));
         let label = index
             .get("name")
             .and_then(Value::as_str)
@@ -102,7 +134,7 @@ fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, 
         let reason = match (UNIQUE_TYPES.contains(&kind) && plain, unique, edge) {
             (true, true, true) => "edge_unique_unsupported",
             (true, true, false) => {
-                let sparse = index.get("sparse").and_then(Value::as_bool) == Some(true);
+                let sparse = layout::flag(index, "sparse");
                 let index_name = label
                     .filter(|n| !n.is_empty() && !n.contains('/') && !n.contains('\0'))
                     .unwrap_or_else(|| format!("{}_unique", fields.join("_")));
@@ -125,7 +157,7 @@ fn dispositions(name: &str, edge: bool, indexes: &[Value]) -> (Vec<Constraint>, 
             reason,
         });
     }
-    (carried, reported)
+    Some((carried, reported))
 }
 
 fn metadata_not_carried(name: &str, parameters: &Value) -> Vec<NotCarried> {
@@ -136,16 +168,10 @@ fn metadata_not_carried(name: &str, parameters: &Value) -> Vec<NotCarried> {
         detail: Some(detail.to_string()),
         reason: "unsupported_metadata",
     };
-    if parameters
-        .get("schema")
-        .is_some_and(|v| !v.is_null() && v != &json!({}))
-    {
+    if layout::flag(parameters, "schema") {
         reported.push(item("schema", "validation rule"));
     }
-    if parameters
-        .get("computedValues")
-        .is_some_and(|v| !v.is_null() && v != &json!([]))
-    {
+    if layout::flag(parameters, "computedValues") {
         reported.push(item("computed_values", "computedValues"));
     }
     let generator = parameters
@@ -165,6 +191,8 @@ fn finish(
     fail: Stage,
     message: Option<String>,
 ) -> Outcome {
+    report.destination =
+        (report.status == "published").then(|| options.output.display().to_string());
     let Some(path) = &options.report else {
         return Outcome {
             code,
@@ -172,8 +200,6 @@ fn finish(
             message,
         };
     };
-    report.destination =
-        (report.status == "published").then(|| options.output.display().to_string());
     let body = serde_json::to_vec_pretty(&report).unwrap_or_default();
     let written = if fail == Stage::Report {
         Err(std::io::Error::other("injected report failure"))
@@ -185,6 +211,15 @@ fn finish(
             code,
             report: Some(report),
             message,
+        },
+        Err(e) if code == publish::EXIT_DURABILITY_UNCONFIRMED => Outcome {
+            code,
+            report: Some(report),
+            message: Some(format!(
+                "{} The report {} could not be written: {e}",
+                message.unwrap_or_default(),
+                path.display()
+            )),
         },
         Err(e) if report.status == "published" => Outcome {
             code: EXIT_REPORT_FAILED,
@@ -227,16 +262,31 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         Ok(layout) => layout,
         Err(problem) => return finish(options, report.reject(problem), EXIT_REJECTED, fail, None),
     };
-    report.database = layout
-        .metadata
-        .get("database")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    #[cfg(test)]
+    match fail {
+        Stage::ReplaceMetadata(bytes) => fs::write(dump.join("dump.json"), bytes).unwrap(),
+        Stage::ReplaceEncryption => fs::write(dump.join("ENCRYPTION"), b"changed").unwrap(),
+        _ => {}
+    }
     report.ignored = layout.ignored.clone();
     report.files = match publish::fingerprint(dump, &layout.files) {
         Ok(files) => files,
         Err(e) => return failed(options, report, fail, format!("read dump: {e}")),
     };
+    // Never combine an earlier database or encoding decision with a
+    // fingerprint of replacement bytes, even if the second pass agrees.
+    if !layout
+        .interpreted
+        .iter()
+        .all(|file| report.files.contains(file))
+    {
+        return source_changed(options, report, fail);
+    }
+    report.database = layout
+        .metadata
+        .get("database")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     for view in &layout.views {
         report.not_carried.push(NotCarried {
             collection: None,
@@ -260,7 +310,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         Ok(loader) => loader,
         Err(e) => return failed(options, report, fail, format!("open staging store: {e}")),
     };
-    let envelope = layout.metadata.get("useEnvelope").and_then(Value::as_bool) == Some(true);
+    let envelope = layout::flag(&layout.metadata, "useEnvelope");
     let (mut loaded, mut failed_names, mut edges) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
     let mut budget = Budget::default();
     for (stem, structure_file) in &layout.structures {
@@ -270,9 +320,9 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         let parsed = structure.as_ref().and_then(|s| {
             let parameters = s.get("parameters")?;
             let name = parameters.get("name")?.as_str()?;
-            let edge = match parameters.get("type")?.as_u64()? {
-                2 => false,
-                3 => true,
+            let edge = match parameters.get("type")?.as_f64()? {
+                2.0 => false,
+                3.0 => true,
                 _ => return None,
             };
             Some((parameters, name, edge))
@@ -283,9 +333,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
                 .push(Problem::new("corrupt_structure_file").file(structure_file));
             continue;
         };
-        if name.starts_with('_')
-            || parameters.get("isSystem").and_then(Value::as_bool) == Some(true)
-        {
+        if name.starts_with('_') || layout::flag(parameters, "isSystem") {
             report
                 .excluded
                 .push(json!({"collection": name, "reason": "system_collection"}));
@@ -318,8 +366,15 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             .as_ref()
             .and_then(|s| s.get("indexes"))
             .and_then(Value::as_array);
-        let (constraints, not_carried) =
-            dispositions(name, edge, indexes.map_or(&[][..], Vec::as_slice));
+        let Some((constraints, not_carried)) =
+            dispositions(name, edge, indexes.map_or(&[][..], Vec::as_slice))
+        else {
+            report
+                .errors
+                .push(Problem::new("corrupt_structure_file").file(structure_file));
+            failed_names.insert(name.to_string());
+            continue;
+        };
         let collection = Collection {
             name,
             edge,
@@ -392,22 +447,28 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
             .open(dump.join("dump.json"))
             .and_then(|mut f| f.write_all(b"\n"));
     }
-    if options.dry_run {
-        return finish(options, report, EXIT_OK, fail, None);
+    #[cfg(test)]
+    if fail == Stage::ChangeLayout {
+        fs::write(dump.join("extra.data.json"), b"{}").unwrap();
+    }
+    let unchanged = || {
+        layout::entries(dump, &options.limits).is_ok_and(|names| {
+            names
+                .iter()
+                .filter(|name| !name.starts_with('.'))
+                .eq(&layout.files)
+        })
+    };
+    if !unchanged() {
+        return source_changed(options, report, fail);
     }
     match publish::fingerprint(dump, &layout.files) {
-        Ok(again)
-            if again == report.files && layout_unchanged(dump, &layout.files, &layout.ignored) => {}
-        Ok(_) => {
-            report.errors.push(Problem::new("source_changed"));
-            return failed(
-                options,
-                report,
-                fail,
-                "the dump changed during the import".into(),
-            );
-        }
+        Ok(again) if again == report.files && unchanged() => {}
+        Ok(_) => return source_changed(options, report, fail),
         Err(e) => return failed(options, report, fail, format!("re-read dump: {e}")),
+    }
+    if options.dry_run {
+        return finish(options, report, EXIT_OK, fail, None);
     }
     if fail == Stage::Verified {
         return failed(
@@ -419,31 +480,43 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
     }
     let store = staging.store();
     drop(loader);
-    if let Err(e) = publish::publish(&store, &options.output) {
-        return failed(
-            options,
-            report,
-            fail,
-            format!("publish {}: {e}", options.output.display()),
-        );
-    }
+    let publication = publish::publish(&store, &options.output);
     drop(staging);
+    let publication = match publication {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            return failed(
+                options,
+                report,
+                fail,
+                format!("publish {}: {e}", options.output.display()),
+            );
+        }
+    };
     report.status = "published";
-    finish(options, report, EXIT_OK, fail, None)
+    match publication {
+        publish::Publication::Durable => finish(options, report, EXIT_OK, fail, None),
+        publish::Publication::Unconfirmed(error) => {
+            report.warnings.push("durability_unconfirmed");
+            finish(
+                options,
+                report,
+                publish::EXIT_DURABILITY_UNCONFIRMED,
+                fail,
+                Some(publish::sync_warning(&options.output, &error)),
+            )
+        }
+    }
 }
 
-fn layout_unchanged(dump: &Path, files: &[String], ignored: &[String]) -> bool {
-    let Ok(entries) = fs::read_dir(dump) else {
-        return false;
-    };
-    let mut now: Vec<String> = entries
-        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .filter(|name| !ignored.contains(name) && !name.starts_with('.'))
-        .collect();
-    now.sort();
-    let mut before = files.to_vec();
-    before.sort();
-    now == before
+fn source_changed(options: &Options, mut report: Report, fail: Stage) -> Outcome {
+    report.errors.push(Problem::new("source_changed"));
+    failed(
+        options,
+        report,
+        fail,
+        "the dump changed during the import".into(),
+    )
 }
 
 #[cfg(test)]
@@ -455,9 +528,20 @@ mod fixtures_tests;
 mod publication_tests;
 
 #[cfg(test)]
+mod source_tests;
+
+#[cfg(test)]
 #[path = "staging_tests.rs"]
 mod staging_tests;
 
 #[cfg(test)]
 #[path = "resolution_tests.rs"]
 mod resolution_tests;
+
+#[cfg(test)]
+#[path = "report_paths_tests.rs"]
+mod report_paths_tests;
+
+#[cfg(test)]
+#[path = "report_name_tests.rs"]
+mod report_name_tests;

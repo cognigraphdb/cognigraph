@@ -138,13 +138,12 @@ async fn recovery_reconciliation_and_idle_check_read_no_terminal_bodies() {
         .await
         .unwrap();
     assert_eq!(recovered, 0);
-    assert!(
-        state
-            .jobs
-            .pause_tenant_if_idle("default", "default")
-            .await
-            .unwrap()
-    );
+    let _pause = state
+        .jobs
+        .pause_tenant_if_idle("default", "default")
+        .await
+        .unwrap()
+        .unwrap();
     let mut cursor = None;
     loop {
         let result = state
@@ -181,6 +180,8 @@ async fn legacy_inline_record_stays_readable_and_moves_its_body_on_first_write()
     let job = state.jobs.get_raw("default", &id).await.unwrap().unwrap();
     let mut inline = serde_json::to_value(&job).unwrap();
     inline["_key"] = json!(id);
+    inline["_execution"]["extra"] = json!({"future":[1,"two"]});
+    let frozen = inline["_execution"].clone();
     assert!(inline.get("_execution").is_some());
     raw.inner
         .replace_document(JOBS_COLLECTION, &id, inline)
@@ -190,6 +191,11 @@ async fn legacy_inline_record_stays_readable_and_moves_its_body_on_first_write()
 
     let read = state.jobs.get("default", "default", &id).await.unwrap();
     assert_eq!(read.public_value()["input"], input);
+    state.jobs.save_raw("default", &read).await.unwrap();
+    assert_eq!(
+        raw.inner.get_document(BODIES, &id).await.unwrap().unwrap()["_execution"],
+        frozen
+    );
 
     state.jobs.shutdown().await;
     let state = AppState::new_shared(raw.clone());

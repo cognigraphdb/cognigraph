@@ -22,6 +22,8 @@ import { split } from "./lib/pystd";
 import { output, returncode, run } from "./lib/subprocess";
 
 const OID = /^[0-9a-f]{40}$/;
+/** The release branch: a release tag may name a commit on it or on the default branch. */
+const RELEASE_BRANCH = "refs/heads/main";
 const GITHUB =
   /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?$/;
 
@@ -207,7 +209,8 @@ export const gate: Gate & {
       }
     }
     const branchUpdate = updates.some(([, , ref]) => ref.startsWith("refs/heads/"));
-    for (const base of baselines) {
+    // A tag-only push publishes a version that is already pushed: no bump.
+    for (const base of branchUpdate ? baselines : []) {
       if (base === head) continue;
       gate.require(
         compareVersions(version, gate.versionAt(base)) > 0,
@@ -215,8 +218,11 @@ export const gate: Gate & {
       );
     }
     if (!branchUpdate) {
+      const release = defaultRef !== RELEASE_BRANCH && Object.hasOwn(state, RELEASE_BRANCH);
+      if (release) run(gate.ROOT, ["git", "fetch", "--quiet", "--no-tags", remote, RELEASE_BRANCH]);
       gate.require(
-        gate.ancestor(head, state[defaultRef] as string),
+        gate.ancestor(head, state[defaultRef] as string) ||
+          (release && gate.ancestor(head, state[RELEASE_BRANCH] as string)),
         "Tag-only publication must identify an integrated commit",
       );
     }
@@ -245,6 +251,8 @@ export const gate: Gate & {
     );
     const head = gate.output("git", "rev-parse", "HEAD");
     const input = stdin ?? readStdin();
+    // Set below for a tag-only push only; a caller cannot set it.
+    pop("COGNIGRAPH_RELEASE_TAG");
     const removalManifest = pop("COGNIGRAPH_HISTORY_REMOVAL_MANIFEST");
     const initialManifest = pop("COGNIGRAPH_INITIAL_PUBLICATION_MANIFEST");
     gate.require(
@@ -263,8 +271,17 @@ export const gate: Gate & {
     if (!updates.length) return;
     const { repository, state, prs } = gate.preflight(remote, updates, head);
     gate.reviewIncoming("snapshot");
-    gate.suite("ci");
-    gate.suite("docker");
+    // A tag names an already qualified commit, which cannot take a dependency
+    // released since: its suites skip the freshness gate, not the advisories.
+    if (updates.every(([, , ref]) => ref.startsWith("refs/tags/"))) {
+      process.env.COGNIGRAPH_RELEASE_TAG = "1";
+    }
+    try {
+      gate.suite("ci");
+      gate.suite("docker");
+    } finally {
+      delete process.env.COGNIGRAPH_RELEASE_TAG;
+    }
     gate.clean();
     gate.require(
       gate.output("git", "rev-parse", "HEAD") === head,

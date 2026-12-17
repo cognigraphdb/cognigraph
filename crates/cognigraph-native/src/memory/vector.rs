@@ -143,39 +143,46 @@ impl NativeBackend {
                 })
                 .collect());
         }
+        // Resident: the stored row holds the exact vector, and the model
+        // filter, the score and the returned document all come from that one
+        // row, as a whole-document read does. The published document can be
+        // a revision older than the row (a write is durable before it is
+        // published), so taking the model or the document from it could
+        // pair one revision with another's vector. A key the published state
+        // does not hold is skipped; a row that cannot be read fails the
+        // search rather than dropping the candidate.
         let state = self.read_state()?;
         let docs = collection(&state, collection_name)?;
-        let mut scored: Vec<(f64, &Value)> = Vec::new();
+        let mut scored: Vec<(f64, Value)> = Vec::new();
         for (_, key) in candidates {
-            let Some(doc) = docs.get(&key) else {
+            if !docs.contains_key(&key) {
+                continue;
+            }
+            let Some(row) = store.get_document_raw(collection_name, &key)? else {
                 continue;
             };
             if !opts.model_name.as_ref().is_none_or(|model| {
-                doc.get("model_name").and_then(Value::as_str) == Some(model.as_str())
+                row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
             }) {
                 continue;
             }
-            // The stored row holds the exact vector; a row that cannot be
-            // read fails the search rather than dropping the candidate.
-            let Some(truth) = store.get_document_raw(collection_name, &key)? else {
-                continue;
-            };
-            let score = truth
+            let score = row
                 .get("embedding")
                 .and_then(Value::as_array)
                 .and_then(|embedding| cosine_from_values(query_vector, embedding));
             if let Some(score) = score
                 && opts.threshold.is_none_or(|t| score >= t)
             {
-                scored.push((score, doc));
+                scored.push((score, row));
             }
         }
+        drop(state);
         scored.sort_by(|a, b| score_descending(a.0, b.0));
         scored.truncate(opts.limit);
         Ok(scored
             .into_iter()
-            .map(|(score, doc)| SearchHit {
-                document: doc.clone(),
+            .map(|(score, row)| SearchHit {
+                document: self.without_vector(row),
                 score,
                 source: Some("native".into()),
             })
@@ -240,40 +247,17 @@ fn searchable(doc: &Value) -> Option<(Vec<f64>, Option<&str>)> {
     embedding_in_range(&vector).then(|| (vector, doc.get("model_name").and_then(Value::as_str)))
 }
 
-/// Refuse an empty query vector.
-pub(super) fn check_query_not_empty(query_vector: &[f64]) -> Result<()> {
-    if query_vector.is_empty() {
-        return Err(CogniGraphError::ValidationError(
-            "the query vector is empty".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Refuse a query whose length differs from that of every stored vector,
-/// naming the stored lengths. A collection that holds no vector accepts any
-/// length (and finds nothing); an empty stored vector matches nothing and is
-/// not counted.
-pub(super) fn check_query_length(
-    collection_name: &str,
-    query_len: usize,
-    stored: impl IntoIterator<Item = usize>,
-) -> Result<()> {
-    let stored: BTreeSet<usize> = stored.into_iter().filter(|len| *len > 0).collect();
-    if stored.is_empty() || stored.contains(&query_len) {
-        return Ok(());
-    }
-    let lengths: Vec<String> = stored.iter().map(usize::to_string).collect();
-    let lengths = match lengths.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
-        _ => lengths.concat(),
-    };
-    Err(CogniGraphError::ValidationError(format!(
-        "the query vector's dimension is {query_len}; the vectors in `{collection_name}` \
-         have dimension {lengths}"
-    )))
-}
+// The query checks are shared with the CGQL reference engine, so both refuse
+// the same vectors with the same message.
+pub(super) use cognigraph_core::scoring::{
+    check_query_vector_length as check_query_length,
+    check_query_vector_not_empty as check_query_not_empty,
+};
 
 #[cfg(test)]
 #[path = "vector_rerank_tests.rs"]
 mod rerank_tests;
+
+#[cfg(test)]
+#[path = "vector_revision_tests.rs"]
+mod revision_tests;

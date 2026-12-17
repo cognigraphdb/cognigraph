@@ -300,6 +300,59 @@ describe("tags", () => {
     box.git("push", "-q", "origin", "main");
     expect(() => gate.preflight("origin", tagOnly, head)).not.toThrow();
   });
+
+  // A release tag names a version that is already pushed, so it needs no bump
+  // above the remote branches; it must still name a commit on the integration
+  // (default) branch or on the release branch `main`.
+  const tagOnly = (version: string) => {
+    box.git("tag", "-a", `v${version}`, "-m", "Synthetic release");
+    const oid = box.git("rev-parse", `v${version}`);
+    return gate.parseUpdates(`refs/tags/v${version} ${oid} refs/tags/v${version} ${ZERO}`, head);
+  };
+  const defaultBranch = (name: string) =>
+    (gate.output as unknown as ReturnType<typeof spyOn>).mockImplementation((...args: string[]) =>
+      args[0] === "gh" && args[1] === "api" ? name : realOutput(...args),
+    );
+
+  test("a tag-only push of an earlier integrated version needs no bump", () => {
+    box.git("push", "-q", "origin", "main");
+    const released = head;
+    box.writeVersion("1.0.2");
+    recommit("next version");
+    box.git("push", "-q", "origin", "main");
+    box.git("checkout", "-q", "--detach", released);
+    head = released;
+    expect(() => gate.preflight("origin", tagOnly("1.0.1"), head)).not.toThrow();
+  });
+
+  test("a tag-only push may name main's promotion merge when develop is the default", () => {
+    defaultBranch("develop");
+    box.git("push", "-q", "origin", `${head}:refs/heads/develop`);
+    box.git("checkout", "-q", "-b", "promote", base);
+    box.git("merge", "-q", "--no-ff", "-m", "Release 1.0.1", head);
+    head = box.git("rev-parse", "HEAD");
+    box.git("push", "-q", "origin", `${head}:refs/heads/main`);
+    expect(() => gate.preflight("origin", tagOnly("1.0.1"), head)).not.toThrow();
+  });
+
+  test("a tag-only push of a commit only on a topic branch is refused", () => {
+    defaultBranch("develop");
+    box.git("push", "-q", "origin", `${base}:refs/heads/develop`);
+    box.git("push", "-q", "origin", `${head}:refs/heads/topic`);
+    expect(() => gate.preflight("origin", tagOnly("1.0.1"), head)).toThrow(
+      "Tag-only publication must identify an integrated commit",
+    );
+  });
+
+  test("a tag pushed with its branch still needs the bump", () => {
+    box.git("push", "-q", "origin", "main");
+    const pushed = head;
+    box.git("commit", "--allow-empty", "-qm", "same version");
+    head = box.git("rev-parse", "HEAD");
+    const branch = gate.parseUpdates(`refs/heads/main ${head} refs/heads/main ${pushed}\n`, head);
+    const all = [...branch, ...tagOnly("1.0.1")];
+    expect(() => gate.preflight("origin", all, head)).toThrow("Bump the product version");
+  });
 });
 
 describe("parseUpdates", () => {
@@ -395,6 +448,28 @@ describe("main", () => {
       expect(env.GIT_SSH_COMMAND).toBe(kept.GIT_SSH_COMMAND);
       expect(env.GIT_TERMINAL_PROMPT).toBe("0");
     }
+  });
+
+  // A tag names a commit that was already qualified; a dependency released
+  // since cannot be taken into it, so its suites skip the freshness gate. A
+  // caller cannot set the variable to skip the gate on a branch push.
+  test("a tag-only push runs the suites without the freshness gate; a branch push keeps it", () => {
+    const seen: (string | undefined)[] = [];
+    spyOn(gate, "suite").mockImplementation(() => {
+      seen.push(process.env.COGNIGRAPH_RELEASE_TAG);
+    });
+    spyOn(console, "log").mockImplementation(() => {});
+    process.env.COGNIGRAPH_RELEASE_TAG = "1";
+    main();
+    expect(seen).toEqual([undefined, undefined]);
+    expect(process.env.COGNIGRAPH_RELEASE_TAG).toBeUndefined();
+    box.git("push", "-q", "origin", "main");
+    box.git("tag", "-a", "v1.0.1", "-m", "Synthetic release");
+    const oid = box.git("rev-parse", "v1.0.1");
+    seen.length = 0;
+    gate.main(["origin", box.remote], `refs/tags/v1.0.1 ${oid} refs/tags/v1.0.1 ${ZERO}\n`);
+    expect(seen).toEqual(["1", "1"]);
+    expect(process.env.COGNIGRAPH_RELEASE_TAG).toBeUndefined();
   });
 
   test("no updates means nothing to check", () => {

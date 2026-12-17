@@ -186,17 +186,24 @@ fn failures_before_publication_leave_no_store_and_no_staging() {
 
 #[test]
 fn a_source_changed_during_the_import_is_not_published() {
-    let temp = tempfile::tempdir().unwrap();
-    let dump = copy_fixture("3.12/shop-plain", temp.path());
-    let output = temp.path().join("store.redb");
-    let outcome = import(&options(&dump, &output), Stage::ChangeSource);
-    assert_eq!(outcome.code, EXIT_FAILED);
-    let report = outcome.report.unwrap();
-    assert_eq!(
-        report.errors.iter().map(|e| e.code).collect::<Vec<_>>(),
-        ["source_changed"]
-    );
-    assert_eq!(entries(temp.path()), ["dump"]);
+    for dry_run in [true, false] {
+        for stage in [Stage::ChangeSource, Stage::ChangeLayout] {
+            let temp = tempfile::tempdir().unwrap();
+            let dump = copy_fixture("3.12/shop-plain", temp.path());
+            let output = temp.path().join("store.redb");
+            let mut run = options(&dump, &output);
+            run.dry_run = dry_run;
+            let outcome = import(&run, stage);
+            assert_eq!(outcome.code, EXIT_FAILED);
+            let report = outcome.report.unwrap();
+            assert_eq!(
+                report.errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+                ["source_changed"]
+            );
+            assert_eq!(report.status, "failed");
+            assert_eq!(entries(temp.path()), ["dump"]);
+        }
+    }
 }
 
 #[test]
@@ -347,4 +354,96 @@ fn record_expansion_and_file_count_limits_reject() {
     }
 }
 
+#[test]
+fn successful_stdout_report_identifies_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = temp.path().join("store.redb");
+    let result = import(&options(&fixture("3.12/shop-plain"), &output), Stage::Never);
+    assert_eq!(result.code, 0);
+    assert_eq!(
+        result.report.unwrap().destination.as_deref(),
+        output.to_str()
+    );
+}
+
 use super::options::Limits;
+
+#[test]
+fn directory_sync_failure_after_import_keeps_the_published_report_and_store() {
+    for (write_report, stage) in [
+        (false, Stage::Never),
+        (true, Stage::Never),
+        (true, Stage::Report),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("store.redb");
+        let mut run = options(&fixture("3.12/shop-plain"), &output);
+        run.report = write_report.then(|| temp.path().join("report.json"));
+        publish::FAIL_DIRECTORY_SYNC.set(true);
+        let outcome = import(&run, stage);
+        assert_eq!(outcome.code, 6);
+        let message = outcome.message.unwrap();
+        assert!(message.contains("durability unconfirmed"));
+        let report = outcome.report.unwrap();
+        assert_eq!(report.status, "published");
+        assert_eq!(report.destination.as_deref(), output.to_str());
+        assert!(report.warnings.contains(&"durability_unconfirmed"));
+        if write_report && stage != Stage::Report {
+            let saved: Value =
+                serde_json::from_slice(&fs::read(run.report.as_ref().unwrap()).unwrap()).unwrap();
+            assert_eq!(saved, serde_json::to_value(report).unwrap());
+            assert_eq!(entries(temp.path()), ["report.json", "store.redb"]);
+        } else {
+            assert_eq!(entries(temp.path()), ["store.redb"]);
+            if stage == Stage::Report {
+                assert!(message.contains("report.json"));
+            }
+        }
+        drop(NativeBackend::open(&output).unwrap());
+        let published = fs::read(&output).unwrap();
+        assert_eq!(import(&run, Stage::Never).code, EXIT_USAGE);
+        assert_eq!(fs::read(output).unwrap(), published);
+    }
+}
+
+#[test]
+fn directory_sync_failure_after_repair_preserves_the_new_copy_and_the_source() {
+    use crate::store_repair::{StoreCommand, run};
+    use cognigraph_native::repair::OfflineStore;
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.redb");
+    let output = temp.path().join("new.redb");
+    drop(NativeBackend::open(&source).unwrap());
+    {
+        let db = redb::Database::create(&source).unwrap();
+        let txn = db.begin_write().unwrap();
+        txn.open_table(redb::TableDefinition::<&str, &str>::new("documents"))
+            .unwrap()
+            .insert("docs\0bad", "{")
+            .unwrap();
+        txn.commit().unwrap();
+    }
+    let before = fs::read(&source).unwrap();
+    let command = |key: &str| StoreCommand::RemoveRow {
+        store: source.display().to_string(),
+        collection: "docs".into(),
+        key: key.into(),
+        output: output.display().to_string(),
+    };
+    assert_eq!(run(&command("absent")), 1);
+    assert_eq!(entries(temp.path()), ["source.redb"]);
+    publish::FAIL_DIRECTORY_SYNC.set(true);
+    assert_eq!(run(&command("bad")), 6);
+    assert_eq!(entries(temp.path()), ["new.redb", "source.redb"]);
+    assert!(
+        OfflineStore::open(&output)
+            .unwrap()
+            .raw_row("docs", "bad")
+            .unwrap()
+            .is_none()
+    );
+    let published = fs::read(&output).unwrap();
+    assert_eq!(run(&command("bad")), 2);
+    assert_eq!(fs::read(output).unwrap(), published);
+    assert_eq!(fs::read(source).unwrap(), before);
+}

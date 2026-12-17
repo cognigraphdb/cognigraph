@@ -6,21 +6,31 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
 
 ### How It Works
 
-1. **Embedding cache**: Maps (exact query text, model) → embedding vector,
-   avoiding redundant API calls. The key is the text the provider embedded:
-   "IT strategy" and "it strategy" are separate entries, because the
-   provider embeds them differently. A cached vector is used only when it is
+1. **Embedding cache**: Maps (exact query text, query identity) → embedding
+   vector, avoiding redundant API calls. The key is the text the provider
+   embedded: "IT strategy" and "it strategy" are separate entries, because
+   the provider embeds them differently. The query identity is the model
+   name plus, when `COGNIGRAPH_EMBEDDING_INPUT_HINTS` marks queries for that
+   model, the mark (a prefix or a task type); without a mark it is the model
+   name alone. Turning input hints on or off therefore embeds each query
+   afresh rather than replaying a vector made the other way. A cached vector is used only when it is
    non-empty and, when the provider states a dimension, has that length;
    otherwise it is a miss, and such a vector is never cached. With
    `COGNIGRAPH_QUERY_CACHE_BACKEND=persistent` the embeddings are also kept in
    the redb file: each stored vector carries its dimension and a row whose
    bytes disagree with it is a miss; the file keeps at most
    `COGNIGRAPH_QUERY_CACHE_MAX_ENTRIES` embeddings and removes the oldest
-   written first; a file written by an earlier release is emptied when it is
+   written first, on every write and when it is opened with a lower limit; a
+   file written by an earlier release is emptied when it is
    opened. Its reads and writes (a write commits with an fsync) run on the
    blocking thread pool, not on the request workers.
 2. **Result cache**: Maps (collection, search_mode, parameters, normalized query)
    → search results. Similarity lookup requires exact parameter identity.
+   The normalized query alone does not make two searches the same: an entry
+   is served for its own key only when the new query vector is as similar to
+   the one it was stored with as the thresholds below require. "IT" and
+   "it" share a key, but when the provider embeds them apart, each gets the
+   answer its own vector finds; an exact repeat is a hit with similarity 1.
    Hybrid, semantic, and graph-augmented search use versioned JSON parameters,
    preserving collection/view names, ordered field arrays, and optional values.
    An omitted/null semantic model filter accepts every model;

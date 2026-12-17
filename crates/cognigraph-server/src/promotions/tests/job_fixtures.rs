@@ -70,7 +70,37 @@ pub(super) async fn submit_delayed_evaluation(
     // Complete a real evaluation beyond the former 500 x 5 ms polling allowance.
     state.jobs.set_artifact_consumption_delay_ms(4_000);
     let started = tokio::time::Instant::now();
-    let id = submit_evaluation(state, idempotency_key, context).await;
+    // An import that discovers this active evaluation must not interrupt
+    // consumption, even if the scan spans a cancellation poll.
+    use tower::ServiceExt;
+    let (id, ()) = tokio::join!(submit_evaluation(state, idempotency_key, context), async {
+        state.jobs.wait_for_artifact_consumption_started().await;
+        state.jobs.idle_scan.arm();
+        let request = axum::http::Request::post("/import")
+            .header("content-type", "application/json")
+            .extension(User {
+                username: "admin".into(),
+                role: Role::Admin,
+                tenant: TENANT.into(),
+                key: "admin".into(),
+            })
+            .body(axum::body::Body::from(r#"{"collections":{}}"#))
+            .unwrap();
+        let (response, ()) = tokio::join!(
+            crate::routes::admin::router()
+                .with_state(state.clone())
+                .oneshot(request),
+            async {
+                state.jobs.idle_scan.wait().await;
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                state.jobs.idle_scan.release();
+            }
+        );
+        assert_eq!(response.unwrap().status(), axum::http::StatusCode::CONFLICT);
+    });
+    let job = wait_terminal(state, &id).await;
+    assert_eq!(job.attempt, 1);
+    assert!(!job.events.iter().any(|e| e.event == "interrupted"));
     assert!(started.elapsed() >= Duration::from_secs(4));
     state.jobs.set_artifact_consumption_delay_ms(0);
     id

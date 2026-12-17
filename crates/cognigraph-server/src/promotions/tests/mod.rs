@@ -129,6 +129,7 @@ use cas_fixtures::*;
 
 mod executable_fixtures;
 use executable_fixtures::*;
+mod executable_fixtures_tests;
 
 mod consumption_fixtures;
 use consumption_fixtures::*;
@@ -176,15 +177,19 @@ mod raw_materialization;
 
 mod chain_read_cost;
 mod import_in_parts;
+mod legacy_rollback;
 mod materialization_lifecycle;
+mod upgrade_after_rollback;
 
 mod repair_lifecycle;
 
 mod governed_lifecycle;
 
 mod durable_lifecycle;
+mod recovery_checks;
 
 mod mutation_latch;
+mod mutation_latch_source_jobs;
 
 mod idempotency_fixtures;
 use idempotency_fixtures::*;

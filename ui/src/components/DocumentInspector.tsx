@@ -9,12 +9,13 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { Button, Input, Tabs, Tooltip } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../hooks/useCopy.ts";
 import { embeddingSourceText } from "../lib/api-documents.ts";
 import { copyFailure, selectText } from "../lib/clipboard.ts";
 import { type DocumentEdit, editedDocument } from "../lib/document-edit.ts";
 import { documentDisplayJson, documentJson } from "../lib/documents.ts";
+import { returnFocus } from "../lib/focus.ts";
 import type { GraphDocument, InspectorTab } from "../types.ts";
 import { useAccess } from "./AccessBoundary.tsx";
 import { ErrorAlert } from "./ErrorAlert.tsx";
@@ -22,24 +23,41 @@ import { JsonCode } from "./JsonCode.tsx";
 
 interface DocumentInspectorProps {
   document: GraphDocument;
+  onEditing: (id: string | undefined) => void;
   onClose: () => void;
   onDelete: () => void;
   onUpdate: (edit: DocumentEdit) => Promise<void>;
   /// Embeds the document server-side; resolves when the refreshed
   /// document has replaced this one.
   onEmbed: () => Promise<void>;
+  /** Takes the focus when the inspector is removed while it has it. */
+  fallbackFocus?: RefObject<HTMLElement | null>;
 }
 
 export function DocumentInspector({
   document,
+  onEditing,
   onClose,
   onDelete,
   onUpdate,
   onEmbed,
+  fallbackFocus,
 }: DocumentInspectorProps) {
   const { dataWrite } = useAccess();
   const [tab, setTab] = useState<InspectorTab>("json");
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const own = panel.current;
+    return () => {
+      if (own?.contains(window.document.activeElement)) returnFocus(null, fallbackFocus);
+    };
+  }, [fallbackFocus]);
   const [editing, setEditing] = useState(false);
+  useLayoutEffect(() => {
+    if (!editing) return;
+    onEditing(document._id);
+    return () => onEditing(undefined);
+  }, [editing, document._id, onEditing]);
   const [editBase, setEditBase] = useState(document);
   const [draft, setDraft] = useState(() => documentJson(document));
   const displayJson = useMemo(() => documentDisplayJson(document), [document]);
@@ -105,6 +123,9 @@ export function DocumentInspector({
       <Input.TextArea
         aria-label="Document JSON"
         onChange={(event) => setDraft(event.target.value)}
+        // What is typed after Save would not be sent, and success closes the
+        // editor.
+        readOnly={saving}
         spellCheck={false}
         value={draft}
       />
@@ -113,7 +134,7 @@ export function DocumentInspector({
   );
 
   return (
-    <aside className="inspector">
+    <aside className="inspector" ref={panel}>
       <header className="inspector-header">
         <div className="key-block">
           <span>KEY</span>

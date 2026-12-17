@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Release only this import's pause, including on early return or unwind.
+/// A concurrent suspension and any degraded-authority fence have other owners.
+pub(crate) struct ImportPause<'a> {
+    jobs: &'a JobManager,
+    tenant: String,
+}
+
+impl Drop for ImportPause<'_> {
+    fn drop(&mut self) {
+        self.jobs
+            .importing_tenants
+            .lock()
+            .recover()
+            .remove(&self.tenant);
+    }
+}
+
 impl JobManager {
     /// Fence the tenant and wait, without a bound, until its running step
     /// has ended. Only for callers that hold no lock other work needs.
@@ -23,7 +40,14 @@ impl JobManager {
 
     /// Whether a step of the tenant is running or scheduled to run.
     pub(crate) fn tenant_worker_active(&self, tenant: &str) -> bool {
-        self.running_tenant.lock().recover().as_deref() == Some(tenant)
+        let running = self
+            .active_jobs
+            .lock()
+            .recover()
+            .executing
+            .as_ref()
+            .is_some_and(|(owner, _)| owner == tenant);
+        running
             || self
                 .scheduled
                 .lock()
@@ -82,7 +106,6 @@ impl JobManager {
                 "a snapshot import failed ({import}) while the tenant's promotion authority was degraded ({degraded}); a successful POST /api/admin/promotions/recover lifts this fence"
             ),
         );
-        self.paused_tenants.lock().recover().remove(tenant);
     }
 
     /// Lift the fence set by `fence_failed_import` once promotion recovery
@@ -97,10 +120,16 @@ impl JobManager {
     /// incarnation with the same name is explicitly resumed.
     pub fn retire_tenant(&self, tenant: &str) {
         self.park_scheduled_tenant(tenant);
-        self.active_jobs
+        {
+            let mut active = self.active_jobs.lock().recover();
+            active.slots.retain(|(owner, _, _)| owner != tenant);
+            active.cancellations.retain(|(owner, _, _)| owner != tenant);
+        }
+        self.stranded
             .lock()
             .recover()
-            .retain(|(active_tenant, _, _)| active_tenant != tenant);
+            .retain(|(owner, _), _| owner != tenant);
+        self.forget_bodies(tenant);
         self.collection_errors.lock().recover().remove(tenant);
         self.data_errors.lock().recover().remove(tenant);
         self.unrecovered_tenants.lock().recover().remove(tenant);
@@ -125,6 +154,10 @@ impl JobManager {
         }
     }
 
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
     pub fn begin_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
         let mut scheduler = self.scheduler.lock().recover();
@@ -147,30 +180,37 @@ impl JobManager {
     }
 
     /// Fence an idle tenant for snapshot replacement without disturbing live
-    /// work. The pause and active-job check share the transition lock, so a
-    /// submission cannot slip between them. If work exists, the pause is
-    /// rolled back before the worker can observe it.
+    /// work. The transition lock excludes submissions during the scan.
+    /// Consumption polls the pause without that lock, so never expose a
+    /// speculative pause, even on a failed scan.
     pub async fn pause_tenant_if_idle(
         &self,
         tenant: &str,
         incarnation: &str,
-    ) -> Result<bool, CogniGraphError> {
+    ) -> Result<Option<ImportPause<'_>>, CogniGraphError> {
         self.ensure_repository(tenant).await?;
         let _guard = self.transition_lock.lock().await;
-        self.paused_tenants.lock().recover().insert(tenant.into());
-        let jobs = match self.list_headers(tenant).await {
-            Ok(jobs) => jobs,
-            Err(error) => {
-                self.paused_tenants.lock().recover().remove(tenant);
-                return Err(error);
-            }
-        };
-        let active = jobs.into_iter().any(|job| {
+        #[cfg(test)]
+        self.idle_scan.stop_if_armed().await;
+        let active = self.list_headers(tenant).await?.into_iter().any(|job| {
             job.tenant == tenant && job.tenant_incarnation == incarnation && !job.status.terminal()
         });
-        if active {
-            self.paused_tenants.lock().recover().remove(tenant);
+        // A terminal record can still have a scheduled worker. Match the
+        // post-import recovery guard before replacing any data.
+        if active
+            || self.tenant_worker_active(tenant)
+            || self.paused_tenants.lock().recover().contains(tenant)
+            || !self
+                .importing_tenants
+                .lock()
+                .recover()
+                .insert(tenant.into())
+        {
+            return Ok(None);
         }
-        Ok(!active)
+        Ok(Some(ImportPause {
+            jobs: self,
+            tenant: tenant.into(),
+        }))
     }
 }

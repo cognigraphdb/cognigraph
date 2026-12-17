@@ -125,6 +125,15 @@ impl MaterializedGraphProjection {
     /// that the facts came from a particular governed configuration; callers
     /// must bind those external authorities separately.
     pub fn validate(&self) -> Result<(), MaterializationError> {
+        self.validate_mentions(true)
+    }
+
+    /// Check a frozen version 1 projection with its original substring rule.
+    pub fn validate_v1(&self) -> Result<(), MaterializationError> {
+        self.validate_mentions(false)
+    }
+
+    fn validate_mentions(&self, word_bounded: bool) -> Result<(), MaterializationError> {
         if sanitize(&self.space_id).is_empty() {
             return Err(MaterializationError::InvalidSpaceId);
         }
@@ -218,7 +227,17 @@ impl MaterializedGraphProjection {
             for entity in &self.entities {
                 let mentioned = std::iter::once(&entity.name)
                     .chain(entity.aliases.iter())
-                    .any(|surface| text_cf.contains(&surface.to_lowercase()));
+                    .any(|surface| {
+                        if word_bounded {
+                            !surface.trim().is_empty()
+                                && crate::grounding::contains_word_bounded(
+                                    &text_cf,
+                                    &surface.to_lowercase(),
+                                )
+                        } else {
+                            text_cf.contains(&surface.to_lowercase())
+                        }
+                    });
                 if !mentioned {
                     continue;
                 }
@@ -461,8 +480,8 @@ fn invalid_row(collection: &'static str, key: &str, reason: &'static str) -> Mat
 /// target, without reading or mutating a graph backend.
 ///
 /// Keys, endpoints, content hashes, grounding, provenance, and attribution use
-/// the same algorithms as [`crate::ingest_chunks`]; mentions keep materializer
-/// version 1's substring rule, so a name inside a longer word still counts. Output vectors are sorted
+/// the same algorithms as [`crate::ingest_chunks`]; version 2 matches whole words
+/// in names and aliases. Output vectors are sorted
 /// by key and unique; a same-key/different-row collision fails closed.
 /// Evidence text is canonical NFC before grounding or byte-sensitive derivation.
 pub async fn derive_materialized_graph(
@@ -546,8 +565,7 @@ pub async fn derive_materialized_graph(
     let mut semantic_facts = BTreeSet::<DerivedFactRow>::new();
 
     let plan = GroundingPlan::new(options.grounding, effective_space_type, vetoes);
-    // Materializer version 1 pins substring mentions on every revision.
-    let mention_matcher = MentionMatcher::substring(&effective_space_type.entities);
+    let mention_matcher = MentionMatcher::new(&effective_space_type.entities);
     for (index, chunk) in chunk_rows.values().enumerate() {
         let text = PreparedText::new(&chunk.text);
         for entity in mention_matcher.mentioned(&text) {

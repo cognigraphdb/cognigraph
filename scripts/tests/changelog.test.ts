@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, hasVersion, sections, versions } from "../lib/changelog";
 
-let root: string | undefined;
+// Every checkout a test makes is removed after it, even when one test makes several.
+const roots: string[] = [];
 afterEach(() => {
-  if (root) rmSync(root, { recursive: true, force: true });
-  root = undefined;
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const checkout = (text?: string) => {
-  root = mkdtempSync(join(tmpdir(), "changelog-"));
+  const root = mkdtempSync(join(tmpdir(), "changelog-"));
+  roots.push(root);
   if (text !== undefined) writeFileSync(join(root, "CHANGELOG.md"), text);
   return root;
 };

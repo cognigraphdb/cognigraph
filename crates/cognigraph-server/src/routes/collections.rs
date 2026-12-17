@@ -2,7 +2,7 @@
 //! implicitly on the first document write; POST makes the empty-collection
 //! case reachable from the console (GET = catalog, POST = ensure).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use cognigraph_core::{CogniGraphError, CollectionType, IndexDef, IndexType};
@@ -16,7 +16,12 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
         .route("/{name}", axum::routing::delete(remove))
-        .route("/{name}/indexes", get(list_indexes).post(ensure_index))
+        .route(
+            "/{name}/indexes",
+            get(list_indexes)
+                .post(ensure_index)
+                .delete(drop_legacy_index),
+        )
         .route("/{name}/indexes/{index}", axum::routing::delete(drop_index))
 }
 
@@ -108,6 +113,11 @@ pub(super) async fn ensure_index(
             "only persistent and hash indexes are supported".into(),
         )));
     }
+    if matches!(req.name.as_deref(), Some("." | "..")) {
+        return Err(AppError(CogniGraphError::ValidationError(
+            "index names cannot be `.` or `..`".into(),
+        )));
+    }
     if let Some(index_name) = req.name.as_deref()
         && (index_name.is_empty() || index_name.contains('/') || index_name.contains('\u{0}'))
     {
@@ -123,14 +133,40 @@ pub(super) async fn ensure_index(
         name: req.name,
     };
     state.backend.ensure_index(&name, &def).await?;
+    // The backend stores and drops a definition by its resolved name; other
+    // definitions may share its fields, uniqueness and sparsity.
+    let resolved = def.resolved_name();
     let stored = state
         .backend
         .list_indexes(&name)
         .await?
         .into_iter()
-        .find(|d| d.fields == def.fields && d.unique == def.unique && d.sparse == def.sparse)
-        .unwrap_or(def);
+        .find(|d| d.name.as_deref() == Some(resolved.as_str()))
+        .unwrap_or(IndexDef {
+            name: Some(resolved),
+            ..def
+        });
     Ok(Json(json!({ "collection": name, "index": stored })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyIndex {
+    name: String,
+}
+
+/// Old stores can contain dot names, which URLs normalize out of a path.
+async fn drop_legacy_index(
+    state: State<AppState>,
+    Path(collection): Path<String>,
+    Query(index): Query<LegacyIndex>,
+) -> Result<Json<Value>, AppError> {
+    if !matches!(index.name.as_str(), "." | "..") {
+        return Err(AppError(CogniGraphError::ValidationError(
+            "only legacy indexes named `.` or `..` can be dropped by query".into(),
+        )));
+    }
+    drop_index(state, Path((collection, index.name))).await
 }
 
 /// DELETE /{name}/indexes/{index} — `dropped: false` when absent.
@@ -162,11 +198,7 @@ async fn create(
     Json(req): Json<CreateRequest>,
 ) -> Result<Json<Value>, AppError> {
     let name = req.name.trim();
-    if name.is_empty() || name.contains('/') {
-        return Err(AppError(CogniGraphError::ValidationError(
-            "collection names must be non-empty and must not contain `/`".into(),
-        )));
-    }
+    cognigraph_core::validate_collection_name(name)?;
     if name.starts_with('_') {
         return Err(AppError(CogniGraphError::ValidationError(
             "names starting with `_` are reserved for system collections".into(),

@@ -6,6 +6,17 @@ import {
   TimeoutError,
 } from "./errors.js";
 import { backoff, parseRetryAfter, type RetryOptions, retryPolicy, sleep } from "./retry.js";
+import {
+  arrayOf,
+  boolean,
+  count,
+  indexDescription,
+  nonEmptyString,
+  objectWith,
+  optional,
+  shaped,
+  string,
+} from "./shape.js";
 import type {
   BatchOp,
   BindVars,
@@ -94,15 +105,20 @@ export class CogniGraph {
     return new CogniGraph({ ...this.options, token });
   }
 
-  /** Exchange credentials for a short-lived JWT. The client itself is unchanged. */
+  /**
+   * Exchange credentials for a short-lived JWT. The client itself is
+   * unchanged. One attempt, never retried, even when `options` carries
+   * `idempotent: true` (a flag for raw `request` calls only).
+   */
   async login(username: string, password: string, options?: LoginOptions): Promise<LoginResult> {
     const { tenant, ...call } = options ?? {};
     const credentials =
       tenant === undefined ? { username, password } : { username, password, tenant };
-    const body = (await this.call("POST", "/api/auth/login", credentials, call)) as {
-      token: string;
-      expires_in: number;
-    };
+    const reply = await this.send("POST", "/api/auth/login", credentials, noRetry(call));
+    const body = shaped<{ token: string; expires_in: number }>("login", reply.status, reply.body, {
+      token: nonEmptyString,
+      expires_in: count,
+    });
     return { token: body.token, expiresIn: body.expires_in };
   }
 
@@ -110,19 +126,19 @@ export class CogniGraph {
   async query<T = unknown>(query: string, bindVars: BindVars = {}, options?: CallOptions) {
     const body = { query, bind_vars: bindVars };
     return results<T>(
-      await this.call("POST", "/api/search/query", body, { ...options, idempotent: true }),
+      await this.send("POST", "/api/search/query", body, { ...options, idempotent: true }),
     );
   }
 
   /** CGQL mutations (`POST /api/query`); never retried automatically. */
   async mutate<T = unknown>(query: string, bindVars: BindVars = {}, options?: CallOptions) {
     const body = { query, bind_vars: bindVars };
-    return results<T>(await this.call("POST", "/api/query", body, noRetry(options)));
+    return results<T>(await this.send("POST", "/api/query", body, noRetry(options)));
   }
 
   /** Atomic multi-operation write: every op applies or none does. */
   async batch<T = unknown>(ops: BatchOp[], options?: CallOptions) {
-    return results<T>(await this.call("POST", "/api/batch", { ops }, noRetry(options)));
+    return results<T>(await this.send("POST", "/api/batch", { ops }, noRetry(options)));
   }
 
   readonly documents = {
@@ -138,7 +154,8 @@ export class CogniGraph {
         idempotent: true,
         accept: 404,
       });
-      return reply.status === 404 ? null : (reply.body as StoredDocument<T>);
+      if (reply.status === 404) return null;
+      return shaped<StoredDocument<T>>("documents.get", reply.status, reply.body, STORED);
     },
     /** One page; the server sends 100 documents when `limit` is omitted. */
     list: async <T extends object = Record<string, unknown>>(
@@ -149,14 +166,33 @@ export class CogniGraph {
       const query = new URLSearchParams({ collection });
       if (page.limit !== undefined) query.set("limit", String(page.limit));
       if (page.offset !== undefined) query.set("offset", String(page.offset));
-      const body = await this.call("GET", `/api/documents?${query}`, undefined, {
+      const reply = await this.send("GET", `/api/documents?${query}`, undefined, {
         ...options,
         idempotent: true,
       });
-      const rows = results<StoredDocument<T>>(body);
-      const next = (body as { next_offset?: unknown }).next_offset;
+      const rows = results<StoredDocument<T>>(reply);
+      // The whole page is checked before any row is returned, so a walk never
+      // yields part of a page it then refuses.
+      const bad = rows.findIndex((row) => !isStored(row));
+      if (bad !== -1) {
+        throw new ProtocolError(
+          `documents.list: row ${bad} is not a document with a string \`_id\` and \`_key\``,
+          reply,
+        );
+      }
+      const next = (reply.body as { next_offset?: unknown }).next_offset;
       if (next !== null && !Number.isSafeInteger(next)) {
-        throw new ProtocolError("list response has no `next_offset`", { status: 200, body });
+        throw new ProtocolError("list response has no `next_offset`", reply);
+      }
+      // The server sends a next offset only after a full page, as the
+      // requested offset plus its rows. Anything else would make a walk
+      // repeat, skip or go back, so it is refused before another request.
+      const start = page.offset ?? 0;
+      if (next !== null && (rows.length === 0 || next !== start + rows.length)) {
+        throw new ProtocolError(
+          `list response's \`next_offset\` ${next} does not follow offset ${start} and its ${rows.length} rows`,
+          reply,
+        );
       }
       return { results: rows, count: rows.length, nextOffset: next as number | null };
     },
@@ -187,12 +223,17 @@ export class CogniGraph {
           "documents.create: `collection` is reserved by the API; rename the field",
         );
       }
-      return (await this.call(
+      const reply = await this.send(
         "POST",
         "/api/documents",
         { collection, ...doc },
         noRetry(options),
-      )) as CreatedDocument;
+      );
+      return shaped<CreatedDocument>("documents.create", reply.status, reply.body, {
+        _id: string,
+        _key: string,
+        collection: string,
+      });
     },
     /** Partial update (merge). */
     update: async <T extends object = Record<string, unknown>>(
@@ -200,64 +241,71 @@ export class CogniGraph {
       key: string,
       patch: Record<string, unknown>,
       options?: CallOptions,
-    ) =>
-      (await this.call(
-        "PATCH",
-        docPath(collection, key),
-        patch,
-        noRetry(options),
-      )) as StoredDocument<T>,
+    ) => {
+      const reply = await this.send("PATCH", docPath(collection, key), patch, noRetry(options));
+      return shaped<StoredDocument<T>>("documents.update", reply.status, reply.body, STORED);
+    },
     /** Full replacement; fields not in `doc` are removed. */
     replace: async <T extends object = Record<string, unknown>>(
       collection: string,
       key: string,
       doc: Record<string, unknown>,
       options?: CallOptions,
-    ) =>
-      (await this.call(
-        "PUT",
-        docPath(collection, key),
-        doc,
-        noRetry(options),
-      )) as StoredDocument<T>,
-    delete: async (collection: string, key: string, options?: CallOptions) =>
-      (await this.call(
+    ) => {
+      const reply = await this.send("PUT", docPath(collection, key), doc, noRetry(options));
+      return shaped<StoredDocument<T>>("documents.replace", reply.status, reply.body, STORED);
+    },
+    delete: async (collection: string, key: string, options?: CallOptions) => {
+      const reply = await this.send(
         "DELETE",
         docPath(collection, key),
         undefined,
         noRetry(options),
-      )) as DeletedDocument,
+      );
+      return shaped<DeletedDocument>("documents.delete", reply.status, reply.body, {
+        _id: string,
+        deleted: boolean,
+        side_views_deleted: optional(count),
+      });
+    },
   };
 
   readonly indexes = {
     list: async (collection: string, options?: CallOptions): Promise<IndexDescription[]> => {
-      const body = (await this.call("GET", indexPath(collection), undefined, {
+      const reply = await this.send("GET", indexPath(collection), undefined, {
         ...options,
         idempotent: true,
-      })) as { indexes: IndexDescription[] };
-      return body.indexes;
+      });
+      return shaped<{ indexes: IndexDescription[] }>("indexes.list", reply.status, reply.body, {
+        indexes: arrayOf(indexDescription),
+      }).indexes;
     },
     /** Declare a unique constraint (unless `unique: false`); idempotent on the server. */
-    ensure: async (collection: string, definition: IndexDefinition, options?: CallOptions) =>
-      (await this.call("POST", indexPath(collection), definition, noRetry(options))) as {
-        collection: string;
-        index: IndexDescription;
-      },
-    drop: async (collection: string, name: string, options?: CallOptions) =>
-      (await this.call(
-        "DELETE",
-        `${indexPath(collection)}/${segment(name)}`,
-        undefined,
-        noRetry(options),
-      )) as { collection: string; index: string; dropped: boolean },
+    ensure: async (collection: string, definition: IndexDefinition, options?: CallOptions) => {
+      const reply = await this.send("POST", indexPath(collection), definition, noRetry(options));
+      return shaped<{ collection: string; index: IndexDescription }>(
+        "indexes.ensure",
+        reply.status,
+        reply.body,
+        { collection: string, index: indexDescription },
+      );
+    },
+    drop: async (collection: string, name: string, options?: CallOptions) => {
+      const path = `${indexPath(collection)}/${segment(name)}`;
+      const reply = await this.send("DELETE", path, undefined, noRetry(options));
+      return shaped<{ collection: string; index: string; dropped: boolean }>(
+        "indexes.drop",
+        reply.status,
+        reply.body,
+        { collection: string, index: string, dropped: boolean },
+      );
+    },
   };
 
   /** `GET /health`: liveness, version and edition. */
   async health(options?: CallOptions): Promise<Record<string, unknown>> {
-    return (await this.call("GET", "/health", undefined, {
-      ...options,
-      idempotent: true,
-    })) as Record<string, unknown>;
+    const reply = await this.send("GET", "/health", undefined, { ...options, idempotent: true });
+    return shaped<Record<string, unknown>>("health", reply.status, reply.body);
   }
 
   /** `GET /health/database`: a 503 is reported as `ok: false`, not thrown,
@@ -375,14 +423,19 @@ export class CogniGraph {
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 1000;
 
+/** The identity fields of a stored document; its other fields are the caller's. */
+const STORED = { _id: string, _key: string };
+const isStored = objectWith(STORED);
+
 function noRetry(options?: CallOptions): Send {
   return { ...options, idempotent: false };
 }
 
-function results<T>(body: unknown): T[] {
-  const rows = (body as { results?: unknown } | null)?.results;
+/** The rows of a reply; a refused one keeps the status and body it came with. */
+function results<T>(reply: Received): T[] {
+  const rows = (reply.body as { results?: unknown } | null)?.results;
   if (!Array.isArray(rows)) {
-    throw new ProtocolError("response has no `results` array", { status: 200, body });
+    throw new ProtocolError("response has no `results` array", reply);
   }
   return rows as T[];
 }

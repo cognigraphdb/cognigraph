@@ -9,6 +9,59 @@ use super::{
     spec_method_map, unlisted_merges,
 };
 
+#[test]
+fn import_and_job_responses_distinguish_incoming_and_stored_records() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let paths = &spec["paths"];
+    let import = &paths["/api/admin/import"]["post"]["responses"];
+    let bad_input = import["400"]["description"].as_str().unwrap();
+    assert!(bad_input.contains("_key") && bad_input.contains("_id"));
+    let enterprise = cfg!(feature = "enterprise");
+    assert_eq!(bad_input.contains("job"), enterprise);
+    let conflict = import["409"]["description"].as_str().unwrap();
+    assert!(conflict.contains("unique_violation"));
+    assert!(conflict.to_lowercase().contains("this request"));
+    for phrase in [
+        "frozen",
+        "digest",
+        "nonterminal",
+        "queued",
+        "worker cleanup",
+    ] {
+        assert_eq!(conflict.contains(phrase), enterprise, "{conflict}");
+    }
+    assert_eq!(import.get("503").is_some(), enterprise);
+    for path in ["/api/admin/jobs/recover", "/api/admin/promotions/recover"] {
+        if enterprise {
+            let conflict = paths[path]["post"]["responses"]["409"]["description"]
+                .as_str()
+                .unwrap();
+            assert!(
+                conflict.contains("worker") && conflict.contains("retry"),
+                "{path}"
+            );
+        } else {
+            assert!(paths.get(path).is_none());
+        }
+    }
+    for (path, method) in [
+        ("/api/jobs/{id}", "get"),
+        ("/api/admin/jobs/recover", "post"),
+        ("/api/admin/import", "post"),
+    ] {
+        let responses = &paths[path][method]["responses"];
+        if enterprise {
+            let reason = responses["503"]["description"].as_str().unwrap_or_default();
+            assert!(
+                reason.contains("stored") && reason.contains("key"),
+                "{path}: {reason}"
+            );
+        } else {
+            assert!(responses.get("503").is_none(), "{path}");
+        }
+    }
+}
+
 fn rust_files(directory: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).expect("routes directory is readable") {
         let path = entry.expect("routes entry").path();
@@ -122,4 +175,130 @@ fn community_tenant_stubs_mirror_the_enterprise_tenant_routes() {
     let enterprise = table(include_str!("../routes/tenants.rs"));
     assert_eq!(stubs, enterprise);
     assert_eq!(stubs.len(), 4, "tenant route extraction broke");
+}
+
+#[test]
+fn generation_schema_covers_historical_and_current_plans() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let plan = &spec["components"]["schemas"]["SemanticRepairMaterializationPlan"];
+    if cfg!(feature = "enterprise") {
+        assert_eq!(
+            plan["properties"]["materializer_version"]["enum"],
+            serde_json::json!(["1", "2"])
+        );
+    } else {
+        assert!(plan.is_null());
+    }
+}
+
+#[test]
+fn search_range_and_continuation_contracts() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let paths = &spec["paths"];
+    for name in ["vector", "semantic", "hybrid", "graph-augmented"] {
+        let description =
+            paths[format!("/api/search/{name}")]["post"]["responses"]["400"]["description"]
+                .as_str()
+                .unwrap();
+        for term in [
+            "indexed dimensions",
+            "empty index",
+            "sidecar",
+            "127",
+            "norm",
+        ] {
+            assert!(description.contains(term), "{name}: {term}");
+        }
+    }
+    let hybrid = paths["/api/search/hybrid"]["post"]["responses"]["400"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(hybrid.contains("empty index contributes no hits from the primary vector leg"));
+    assert!(hybrid.contains("Text and eligible side-view matches"));
+    let tenant = &paths["/api/tenants/{name}"]["delete"];
+    let archive = &paths["/api/admin/jobs/archive"]["post"];
+    if cfg!(feature = "enterprise") {
+        let responses = &tenant["responses"];
+        let timeout = responses["408"]["description"].as_str().unwrap();
+        for term in [
+            "COGNIGRAPH_REQUEST_TIMEOUT_SECS",
+            "incarnation",
+            "deleting_since",
+        ] {
+            assert!(timeout.contains(term));
+        }
+        assert!(
+            responses["409"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS")
+        );
+        for term in ["before_ms", "dry_run true", "fresh first page"] {
+            assert!(archive["description"].as_str().unwrap().contains(term));
+        }
+    } else {
+        assert!(tenant.is_null() && archive.is_null());
+    }
+}
+
+#[test]
+fn deployment_identifiers_are_required_nullable_hex_strings() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let schemas = &spec["components"]["schemas"];
+    for (name, field, target) in [
+        (
+            "IntentPayload",
+            "expected_deployment_head_decision_id",
+            "DeploymentDecisionId",
+        ),
+        (
+            "IntentPayload",
+            "rollback_target_generation_id",
+            "GenerationId",
+        ),
+        (
+            "Selection",
+            "prior_semantic_repair_generation_id",
+            "GenerationId",
+        ),
+        (
+            "Decision",
+            "expected_deployment_head_decision_id",
+            "DeploymentDecisionId",
+        ),
+        (
+            "Decision",
+            "predecessor_deployment_decision_id",
+            "DeploymentDecisionId",
+        ),
+    ] {
+        let component = &schemas[format!("SemanticRepairDeployment{name}")];
+        if !cfg!(feature = "enterprise") {
+            assert!(component.is_null());
+            continue;
+        }
+        let property = &component["properties"][field];
+        assert!(
+            component["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|key| key == field)
+        );
+        assert_eq!(property["type"], "string");
+        assert_eq!(property["nullable"], true);
+        assert_eq!(property["pattern"], "^[0-9a-f]{64}$");
+        assert_eq!(
+            property["pattern"],
+            schemas[format!("SemanticRepair{target}")]["pattern"]
+        );
+        assert!(property.get("allOf").is_none());
+        if field == "rollback_target_generation_id" {
+            let description = property["description"].as_str().unwrap();
+            assert!(description.contains("preceding distinct promotion"));
+            assert!(
+                description.contains("replay") && description.contains("immediate predecessor")
+            );
+        }
+    }
 }

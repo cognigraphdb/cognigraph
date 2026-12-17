@@ -1,27 +1,65 @@
 import type { Diagnostic } from "@codemirror/lint";
+import { exactNumbersSupported, firstInexactNumber, parseExactJson } from "./exact-json.ts";
 
-export interface PreparedCgqlValidation {
-  query: string;
-  lineOffset: number;
+/**
+ * The request the editor sends to validate a query. It asks the server for
+ * the plan and never executes it: an ANALYZE after EXPLAIN is blanked. A query
+ * that starts with ANALYZE or repeats it, which the server refuses as typed,
+ * gets a local diagnostic instead of a request: prefixing or blanking would
+ * turn it into a query that runs.
+ */
+export type PreparedCgqlValidation =
+  { query: string; lineOffset: number } | { diagnostic: Diagnostic };
+
+/** Skips what the CGQL grammar ignores between tokens: spaces, tabs, line ends and `//` comments. */
+function skipTrivia(query: string, from: number) {
+  let at = from;
+  while (at < query.length) {
+    const char = query[at];
+    if (char === " " || char === "\t" || char === "\n" || char === "\r") {
+      at += 1;
+    } else if (query.startsWith("//", at)) {
+      at += 2;
+      while (at < query.length && query[at] !== "\n" && query[at] !== "\r") at += 1;
+    } else {
+      break;
+    }
+  }
+  return at;
+}
+
+// The grammar's keywords: ASCII letters in any case, not followed by an
+// identifier character. Without the `u` flag, `i` folds ASCII letters only.
+const EXPLAIN = /EXPLAIN(?![A-Za-z0-9_])/iy;
+const ANALYZE = /ANALYZE(?![A-Za-z0-9_])/iy;
+
+function keywordAt(query: string, at: number, keyword: RegExp) {
+  keyword.lastIndex = at;
+  return keyword.test(query);
+}
+
+function misplacedAnalyze(from: number, message: string): { diagnostic: Diagnostic } {
+  const to = from + "ANALYZE".length;
+  return { diagnostic: { from, to, severity: "error", source: "CGQL", message } };
 }
 
 export function prepareCgqlValidation(query: string): PreparedCgqlValidation {
-  const leadingTrivia = query.match(/^(?:(?:\s+)|(?:\/\/[^\n]*(?:\n|$)))*/)?.[0] ?? "";
-  const body = query.slice(leadingTrivia.length);
-  const analyze = /^EXPLAIN(\s+)(ANALYZE)\b/i.exec(body);
-  if (analyze) {
-    const whitespace = analyze[1] ?? "";
-    const analyzeKeyword = analyze[2] ?? "ANALYZE";
-    const analyzeStart = leadingTrivia.length + "EXPLAIN".length + whitespace.length;
-    return {
-      query: `${query.slice(0, analyzeStart)}${" ".repeat(analyzeKeyword.length)}${query.slice(
-        analyzeStart + analyzeKeyword.length,
-      )}`,
-      lineOffset: 0,
-    };
+  const first = skipTrivia(query, 0);
+  if (keywordAt(query, first, ANALYZE)) {
+    return misplacedAnalyze(first, "ANALYZE must follow EXPLAIN");
   }
-  if (/^EXPLAIN\b/i.test(body)) return { query, lineOffset: 0 };
-  return { query: `EXPLAIN\n${query}`, lineOffset: 1 };
+  if (!keywordAt(query, first, EXPLAIN)) return { query: `EXPLAIN\n${query}`, lineOffset: 1 };
+  const second = skipTrivia(query, first + "EXPLAIN".length);
+  if (!keywordAt(query, second, ANALYZE)) return { query, lineOffset: 0 };
+  const end = second + "ANALYZE".length;
+  const third = skipTrivia(query, end);
+  if (keywordAt(query, third, ANALYZE)) {
+    return misplacedAnalyze(third, "ANALYZE may be given only once");
+  }
+  return {
+    query: `${query.slice(0, second)}${" ".repeat(end - second)}${query.slice(end)}`,
+    lineOffset: 0,
+  };
 }
 
 export function diagnosticFromCgqlError(
@@ -67,18 +105,29 @@ export function unavailableDiagnostic(query: string, message: string): Diagnosti
   };
 }
 
+/** Bind variables keep each number's text as typed (an integer past 2^53,
+ * `1.0`), so the request sends the value CGQL will compare. A runtime that
+ * cannot keep that text refuses such a number instead of rounding it. */
 export function parseBindVariables(
   source: string,
+  exactNumbers = exactNumbersSupported(),
 ): { value: Record<string, unknown> } | { error: string } {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(source);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      return { error: "Bind variables must be a JSON object" };
-    }
-    return { value: value as Record<string, unknown> };
+    value = exactNumbers ? parseExactJson(source) : JSON.parse(source);
   } catch {
     return { error: "Bind variables must be valid JSON" };
   }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { error: "Bind variables must be a JSON object" };
+  }
+  if (!exactNumbers) {
+    const inexact = firstInexactNumber(source);
+    if (inexact !== undefined) {
+      return { error: `Bind variable ${inexact} cannot be sent exactly in this browser` };
+    }
+  }
+  return { value: value as Record<string, unknown> };
 }
 
 export function missingBindVariableDiagnostics(

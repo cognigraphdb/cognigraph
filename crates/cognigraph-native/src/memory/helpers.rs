@@ -190,8 +190,6 @@ pub(super) fn confidence(edge: &Value) -> f64 {
         .unwrap_or(1.0)
 }
 
-/// Cosine similarity straight over the JSON array — no per-document
-/// Vec<f64> allocation on the scoring hot path.
 /// Exact cosine of two vectors of equal length; `None` when either is zero.
 pub(super) fn cosine(query: &[f64], values: &[f64]) -> Option<f64> {
     if query.is_empty() || query.len() != values.len() {
@@ -211,20 +209,24 @@ pub(super) fn cosine(query: &[f64], values: &[f64]) -> Option<f64> {
     Some(dot / (query_norm * doc_norm))
 }
 
+/// Exact score from the stored JSON, including the range check on this
+/// revision of the embedding, without allocating a vector for each hit.
 pub(super) fn cosine_from_values(query: &[f64], values: &[Value]) -> Option<f64> {
     if query.is_empty() || query.len() != values.len() {
         return None;
     }
     let mut dot = 0.0;
     let mut doc_norm = 0.0;
+    let mut largest = 0.0_f64;
     for (q, v) in query.iter().zip(values) {
         let v = v.as_f64()?;
+        largest = largest.max(v.abs());
         dot += q * v;
         doc_norm += v * v;
     }
     let query_norm = query.iter().map(|v| v * v).sum::<f64>().sqrt();
     let doc_norm = doc_norm.sqrt();
-    if query_norm == 0.0 || doc_norm == 0.0 {
+    if query_norm == 0.0 || !cognigraph_core::scoring::searchable_magnitudes(largest, doc_norm) {
         return None;
     }
     Some(dot / (query_norm * doc_norm))

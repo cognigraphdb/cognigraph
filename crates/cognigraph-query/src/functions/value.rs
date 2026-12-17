@@ -56,14 +56,19 @@ pub(super) fn fn_coalesce(args: &[Value]) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The `collection/key` string an argument denotes: the value itself when it is
-/// an id string, or its `_id` when it is a document.
-fn identifier_of(value: &Value) -> Option<&str> {
-    match value {
-        Value::String(id) => Some(id.as_str()),
-        Value::Object(_) => value.get("_id").and_then(Value::as_str),
-        _ => None,
-    }
+/// The `(collection, key)` an argument identifies: the value itself when it is
+/// an id string, or its `_id` when it is a document. An identifier is a
+/// non-empty collection, `/` and a non-empty key; the key may itself contain
+/// `/`, so the split is once from the left. Anything else is not an
+/// identifier, and the helpers that take one return null for it.
+fn identifier_of(value: &Value) -> Option<(&str, &str)> {
+    let id = match value {
+        Value::String(id) => id.as_str(),
+        Value::Object(_) => value.get("_id").and_then(Value::as_str)?,
+        _ => return None,
+    };
+    id.split_once('/')
+        .filter(|(collection, key)| !collection.is_empty() && !key.is_empty())
 }
 
 /// `IS_SAME_COLLECTION(collection, doc_or_id)` → bool.
@@ -75,10 +80,7 @@ pub(super) fn fn_is_same_collection(args: &[Value]) -> Value {
     let Some(expected) = args[0].as_str() else {
         return Value::Null;
     };
-    let Some(id) = identifier_of(&args[1]) else {
-        return Value::Null;
-    };
-    match id.split_once('/') {
+    match identifier_of(&args[1]) {
         Some((collection, _)) => Value::Bool(collection == expected),
         None => Value::Null,
     }
@@ -87,15 +89,9 @@ pub(super) fn fn_is_same_collection(args: &[Value]) -> Value {
 /// `PARSE_IDENTIFIER(doc_or_id)` → `{ collection, key }`, or null when the
 /// argument is not a `collection/key` identifier.
 pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
-    let Some(id) = identifier_of(&args[0]) else {
-        return Value::Null;
-    };
-    match id.split_once('/') {
-        // A key may itself contain '/', so split once from the left only.
-        Some((collection, key)) if !collection.is_empty() && !key.is_empty() => {
-            json!({ "collection": collection, "key": key })
-        }
-        _ => Value::Null,
+    match identifier_of(&args[0]) {
+        Some((collection, key)) => json!({ "collection": collection, "key": key }),
+        None => Value::Null,
     }
 }
 
@@ -187,12 +183,13 @@ fn clamp_index(raw: f64, len: usize) -> usize {
 }
 
 /// `SLICE(array, start [, length])`. Negative `start` counts from the end; a
-/// negative `length` drops that many elements from the end instead.
+/// negative `length` drops that many elements from the end instead. Both
+/// truncate toward zero first, so `-1.5` is `-1` and `-0.5` is `0`.
 pub(super) fn fn_slice(args: &[Value]) -> Value {
     let Some(items) = args[0].as_array() else {
         return Value::Null;
     };
-    let Some(start_raw) = args[1].as_f64() else {
+    let Some(start_raw) = args[1].as_f64().map(f64::trunc) else {
         return Value::Null;
     };
     let len = items.len();
@@ -200,7 +197,7 @@ pub(super) fn fn_slice(args: &[Value]) -> Value {
     let end = match args.get(2) {
         None | Some(Value::Null) => len,
         Some(value) => {
-            let Some(count) = value.as_f64() else {
+            let Some(count) = value.as_f64().map(f64::trunc) else {
                 return Value::Null;
             };
             if count < 0.0 {
@@ -348,7 +345,9 @@ pub(super) fn fn_minus(args: &[Value]) -> Value {
     distinct_where(first, |key| !others.iter().any(|other| other.contains(key)))
 }
 
-/// `TO_NUMBER(v)` — number as-is, numeric string parsed, bool as 1/0.
+/// `TO_NUMBER(v)` — number as-is, numeric string parsed, bool as 1/0. A
+/// string of digits that fits 64 bits is an integer, as the literal is; any
+/// other numeric string is a double.
 ///
 /// Anything else is null rather than 0. AQL returns 0 for unconvertible input;
 /// CGQL's own convention throughout this registry is "wrong type → null", and a
@@ -357,10 +356,19 @@ pub(super) fn fn_to_number(args: &[Value]) -> Value {
     match &args[0] {
         Value::Number(_) => args[0].clone(),
         Value::Bool(b) => json!(if *b { 1 } else { 0 }),
-        Value::String(s) => match s.trim().parse::<f64>() {
-            Ok(n) if n.is_finite() => json!(n),
-            _ => Value::Null,
-        },
+        Value::String(s) => {
+            let text = s.trim();
+            if let Ok(integer) = text.parse::<i64>() {
+                return json!(integer);
+            }
+            if let Ok(integer) = text.parse::<u64>() {
+                return json!(integer);
+            }
+            match text.parse::<f64>() {
+                Ok(n) if n.is_finite() => json!(n),
+                _ => Value::Null,
+            }
+        }
         _ => Value::Null,
     }
 }

@@ -13,9 +13,13 @@ redb-durable**:
   key → JSON document), exactly as in the pure in-memory backend. A
   document's stored vector (its top-level `embedding`) is not part of that
   tree: embedded vector mode holds it packed beside it, one 64-bit float per
-  component, and sidecar mode leaves it to the store and the sidecar. All reads —
-  document lookups, listing, traversal, vector search, CGQL execution — are
-  served from memory and never touch disk.
+  component, and sidecar mode leaves it to the store and the sidecar. Resident
+  document lookups, listings and traversals use the in-memory tree.
+  Embedded search uses resident vectors. Persistent sidecar search scans
+  quantized candidates from the mapped index and in-memory changes. It
+  reads each candidate's full redb row for exact reranking, even in
+  resident mode. Using the vector and returned document from that one
+  row keeps their revisions together. CGQL uses the same search path.
 - When a storage path is configured, every write operation is **written
   through** to a [redb](https://github.com/cberner/redb) database and
   committed *before* the in-memory state is mutated. If the commit fails, the
@@ -45,7 +49,11 @@ unreadable value) fails the search, traversal or edge upsert that needs it;
 only a row that no longer exists is skipped: a text hit or vector candidate
 deleted since its index was built, or the vertex at the end of a dangling
 edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
-revision check to their publication. Derived structures (text indexes,
+revision check to their publication. A sidecar vector search re-ranks each candidate
+from its stored row and takes the model filter and the returned document
+from that same row, so a hit never pairs one revision of a document with
+another revision's vector; a candidate the published state does not hold
+yet is left out, as a document read leaves it out. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.
 
@@ -83,7 +91,9 @@ Notes:
   `"{name}\u{1}"`) give per-collection iteration in key order, which matches
   the in-memory `BTreeMap` ordering exactly.
 - Consequently, collection names and document keys **must not contain
-  `\u{0}`**. Writes reject offending names with a validation error.
+  `\u{0}`**. Writes reject offending names with a validation error in
+  every storage mode, the in-memory one included, so an export of any store
+  imports into a persistent one.
 - A new collection, created explicitly or by the first write into it
   (document, batch, edge, embedding, snapshot import), also needs a name a
   document id can address: not empty and without `/`, which separates an
@@ -96,7 +106,8 @@ Notes:
   on every write path (create, update, replace, edge upsert, atomic batch,
   bulk insert and snapshot import): update and replace check the document
   they would store, so a rewrite cannot take an edge's endpoints away, an
-  update's merge must itself be an object, and edge upsert data must be an
+  update's merge must itself be an object (in an atomic batch too, where
+  any other value refuses the whole batch), and edge upsert data must be an
   object. A refused write changes nothing.
 - A read returns a document without its `embedding` in every mode (point
   reads, listings, update and replace results, batch results, search hits,
@@ -121,8 +132,18 @@ Notes:
   so a read-modify-write keeps it.
 - Unique constraints are persisted, not derived: the definition and
   every entry are written in the same transaction as the document they
-  describe, so the constraint is exact after reopen in every mode without
-  scanning bodies, and paged mode enforces it from the resident entry mirror.
+  describe, so the constraint is exact after reopen in every mode from its
+  stored entries, and paged mode enforces it from the resident entry mirror.
+  One kind is verified instead: a unique constraint with a field on
+  `embedding` (the field itself or a path under it). On every open, each
+  such constraint costs one pass over its collection's stored rows (paged
+  mode reads each row from redb), which rebuilds its entries and records
+  rows that share a value. A resident store written before v2.9.45 could
+  persist such a constraint without the entries of the vectors it was
+  declared over (see the index entries section below). A store without such
+  a constraint reads no bodies for its constraints when it opens; with
+  several, each one adds its own pass, even when they cover the same
+  collection.
   The value key is the canonical JSON array of the indexed values. Dropping a
   collection removes its definitions and entries in the same transaction.
   Version 2 files upgrade additively; the metadata-only upgrade path
@@ -148,8 +169,10 @@ Notes:
   the next open then sets every collection's revision to the current
   `data_revision`, so no saved derivative survives such a write.
 - Persistent derivative filenames include the database identity in their
-  hashed input. Warm text loading additionally validates the collection's
-  committed revision, warm vector loading the database's. Reopening an unchanged database preserves both IDs.
+  hashed input. Warm text and vector loads also validate the indexed
+  collection's committed revision. A write to another collection leaves
+  that revision intact. On stores without current collection revisions
+  the compatibility step above establishes them before warm loading.
 
 ### Collection ensure idempotency
 
@@ -221,6 +244,22 @@ back with the same digits.
   transaction when there is a file).
 - `import_json(value)` creates the collections and inserts the documents
   (write-through when persistent), overwriting existing keys.
+- New index names must be nonempty, free of `/` and NUL, and different
+  from `.` and `..`. The same rules apply to names generated from fields.
+  The following migration steps apply only to active legacy indexes with
+  invalid names. Startup warns about each such index.
+  To migrate a snapshot, rename the definition in the exported JSON before
+  import. To migrate a live store, first declare a replacement with an
+  explicit valid name and the same type, ordered fields, uniqueness and
+  sparsity. List and verify both definitions before dropping the legacy
+  index by its exact name. Use the [CLI](../operations/cli.md) for dot
+  names. If both definitions cannot coexist, pause writes before dropping
+  the old index and keep them paused through replacement and verification.
+- An index definition over the `_vector` read marker, which only a store
+  written before v2.9.45 can hold, is not exported, and an import skips it
+  with a warning. This inactive definition can be dropped without replacement,
+  even if its name also breaks the naming rules. Other definitions are exported
+  as declared.
 
 JSON remains the portable migration path. Export omits physical database and
 revision identity; import writes into the destination's own identity and
@@ -270,10 +309,19 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    Query vectors outside the same range are refused. A collection may hold
    embeddings of several lengths (a model change, for instance): the file
    holds the most common length, and the rows of other lengths are
-   quantized the same way and held in memory until the next rebuild. A
-   query finds the rows of its own length in every vector mode; a length
-   that no row has is refused naming the stored lengths. An empty
-   embedding is never searchable.
+   quantized the same way and held in memory until the next rebuild.
+   Queries search only vectors of the requested length. A nonempty index
+   refuses an unknown length and lists the dimensions it holds. An empty
+   index accepts any valid query vector and returns no hits.
+
+   In both resident and paged sidecar modes, the base file still contributes
+   its dimensions after its rows are replaced or deleted, until the next
+   rebuild. For example, after replacing the only 2D vector with a 3D
+   vector, a 2D query can succeed with no hits. Even after deleting the 3D
+   vector, the empty collection can still report dimension 2. Once rebuilt
+   with no vectors, the sidecar behaves like an empty index. Empty
+   embeddings are never searchable.
+
    The file is stamped with its collection's revision and carries each
    slot's key and model name and the rows of other lengths, so a store
    reopened on the same data maps the file without reading the collection,
@@ -320,6 +368,15 @@ index never names an older revision than the data it holds. One write therefore 
 build per index of a collection it changed that is searched afterwards; the
 indexes of other collections stay current. Indexes of different collections or
 field sets build side by side.
+
+A paged search reads the documents of its hits from one store snapshot, and
+only from a snapshot at the revision its index is stamped with, so every hit
+is the version its score was computed from. When a write has committed since
+the index was built, the search starts again from the index of the newer
+revision; after three such attempts it builds the index from one snapshot and
+reads the hits from that same snapshot, inside the gate. A hit therefore
+never carries text written after it was scored, and the next search sees the
+write.
 
 In a persistent store a background thread then saves a copy of the new index
 for warm starts: it writes the whole index into `<directory>.tantivy.tmp`
@@ -368,6 +425,18 @@ left out as it is from `get_document`. `get_edges_page` walks the same keys
 from its cursor in key order and reads, re-checks and clones only the page's
 edges plus one, to learn whether more remain.
 
+A traversal expands each vertex from the same index: it takes the keys
+listed for the vertex on the asked side (both sides for `any`), follows
+each key once per expansion, so a self-loop listed on both sides is one
+step, and keeps a step only when the edge's stored `_from` and `_to`
+still connect the vertex in the asked direction. One-way walks skip the opposite list entirely.
+Before and after using projected endpoints, a paged walk checks the stamp of
+the traversed edge collection and whether a commit touching it is in progress.
+If either check finds such a commit or a changed stamp, the walk checks
+endpoints and confidence using the same rows it returns as evidence. Writes
+to unrelated collections leave projected filtering available, so rejected
+edges and dead ends below the minimum depth need no evidence reads.
+
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the
 constraint's entries (`unique` in `NativeState`, mirrored from
@@ -380,6 +449,11 @@ a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
 serves reads, for the index listing. Compound unique constraints are
 enforced only, never read.
 
+A declaration whose collection does not exist, which a store written before
+v2.9.82 can hold, answers no read and reports that it serves none; opening
+the store leaves it as it is, and declaring the same index again creates the
+collection, as a first declaration does.
+
 A non-unique index answers a filtered listing when every one of its fields
 has such an equality; the candidates are the union over every combination
 of equal values, in key order, and every predicate is applied to them. Its
@@ -390,7 +464,61 @@ use the index, and from then on every write path that keeps unique entries
 keeps them too, edge creation and edge upserts included. Dropping the index
 or the collection forgets them; a reopened store builds them again on first
 use. Among the indexes that can answer, a non-unique one with more fields
-is preferred; `_key` and a single-field unique constraint come first.
+is preferred; `_key` and a single-field unique constraint come first. The
+combinations multiply with every numeric field (eight zero-valued fields
+have 6,561), so they are counted before any is listed, and an index whose
+lookup would read more than 256 value keys (`MAX_LOOKUP_KEYS` in
+`lookup_keys.rs`) does not answer and is not built for that filter: a
+narrower index answers, or the listing scans.
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.
+
+Index entries, unique or not, are derived from each row in its stored form:
+with its `embedding` and without the read-only `_vector` marker, which is
+the document every write path holds. A resident tree keeps the vector beside
+the row, so building entries over existing rows (a new declaration, a
+snapshot that declares one, the first lookup) reads each row through the
+same stored-document path the writes use, in every mode. `_vector` is
+derived on reads and never stored, so a declaration over it is refused. A
+definition over `_vector` that an earlier version recorded holds no entries,
+answers no lookup and enforces nothing: filters on the marker scan, and
+opening the store logs a warning naming it so it can be dropped. An export
+leaves it out and an import skips it with a warning (an export taken before
+v2.9.96 still carries it), so a backup of such a store restores without it.
+Opening a store rebuilds, from the stored rows, the entries of any unique
+constraint over `embedding`: one pass over the collection per such
+constraint on every open (the startup cost noted under the storage model
+above). Rows that already share a value under such a constraint (possible
+in a resident store written before v2.9.45) are logged as a warning naming
+the collection, the index and the keys. Their value stays
+reserved until the last of them leaves: the resident state records every
+holder of such a value (`shared` in `NativeState`), a holder that changes
+or leaves, directly or inside a batch, hands the entry to one that remains,
+a holder may rewrite its own value, and no other row can take it. Because
+these entries are rebuilt at every open, the stored entry of a shared value
+may name any of its holders, or none once the recorded one has left.
+
+## Offline scale measurements
+
+Build with `cargo build --locked --release -p cognigraph-native --example native_scale`.
+On macOS or Linux with GNU time, run
+`sh crates/cognigraph-native/examples/native_scale.sh target/release/examples/native_scale /tmp 100000`.
+Replace `target` if you set `CARGO_TARGET_DIR`. The second argument is a
+writable scratch directory. The third accepts 100000 or 1000000. A fourth
+argument caps the resident dimension at 0, 384, 768 or 1536 (default).
+Choose a cap that fits available memory. For one million rows the packed
+1,536-dimensional resident vectors alone require over 12 GB. Use a
+dedicated machine with substantial additional memory for that case.
+
+The harness seeds a disposable store per case. A separate process reports
+open time and the first operation, then warm latency percentiles and
+throughput. The OS page cache is left intact. The first traversal builds
+the index for all five depths. System time output includes peak RSS and
+page faults. Search checks recall at ten for five deterministic queries
+against exhaustive cosine order on equal-norm sign vectors. The graph
+has four outgoing edges per vertex, two above the confidence cutoff.
+Point reads cycle through 64 keys on a paged store. The first read of key
+zero is reported separately. The harness primes every other sampled key
+before timing the warm reads. A warm document cache says nothing about
+the OS page cache or the cost of the first disk access.

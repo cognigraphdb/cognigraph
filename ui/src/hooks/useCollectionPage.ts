@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, type CogniGraphApi } from "../api/client.ts";
+import { withWrites } from "../lib/acknowledged-writes.ts";
+import { normalizeDocument } from "../lib/api-documents.ts";
+import { type PageRows, pageTotal, readCollectionPage } from "../lib/collection-paging.ts";
+import type { GraphDocument, JsonObject } from "../types.ts";
+
+interface PageRequest {
+  page: number;
+  pageSize: number;
+  connected: boolean;
+  /** A search is on screen instead: the page is not read. */
+  searching: boolean;
+  /** The document to keep on screen when a change moves its row to another
+   * page: one that is being edited or that the operator chose. A row that
+   * was only selected with its page does not move the reader. */
+  followedKey?: () => string | undefined;
+  createdKey?: string;
+  /** A refresh already read the destination page. */
+  onPage: (page: number) => void;
+  /** Rows were read from the server. */
+  onLoaded: (documents: GraphDocument[], offPage?: GraphDocument, missing?: string) => void;
+}
+
+interface PageSource {
+  api: CogniGraphApi;
+  collection: string;
+}
+
+function pageOwner(collection: string, page: number, size: number, revision: number) {
+  return JSON.stringify([collection, page, size, revision]);
+}
+
+/** The document with this key that was last shown with the page. */
+function heldDocument(page: LoadedPage | undefined, key: string) {
+  if (page?.offPage?._key === key) return page.offPage;
+  return page?.documents.find((document) => document._key === key);
+}
+
+/** One page of a collection in server order, and the collection's size. */
+export function useCollectionPage(api: CogniGraphApi, collection: string, request: PageRequest) {
+  const { page, pageSize, connected, searching } = request;
+  const latest = useRef(request);
+  latest.current = request;
+
+  const [revision, setRevision] = useState(0);
+  const [refreshes, setRefreshes] = useState(0);
+  const owner = pageOwner(collection, page, pageSize, revision);
+  const [loaded, setLoaded] = useState<LoadedPage>();
+  // What `loaded` was last set to. A write that finds no rows shown sets no
+  // state, which would keep its document until the next render.
+  const shown = useRef<LoadedPage>(undefined);
+  const settle = useCallback((next: LoadedPage | undefined) => {
+    shown.current = next;
+    setLoaded(next);
+  }, []);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState("");
+  // The writes acknowledged while the page is being read, as in a search:
+  // the rows may have been read before them.
+  const awaiting = useRef<PageSource & { writes: Map<string, GraphDocument | null> }>(undefined);
+  const refreshed = useRef(refreshes);
+  const disconnected = useRef(false);
+  const corrected = useRef<string>(undefined);
+
+  useEffect(() => {
+    // The correction already read the destination page. Consume this once,
+    // so a later visit or a concurrent refresh still gets a fresh read.
+    const correction = corrected.current;
+    corrected.current = undefined;
+    if (
+      correction === owner &&
+      shown.current?.api === api &&
+      refreshed.current === refreshes &&
+      connected &&
+      !searching
+    ) {
+      setReading(false);
+      return;
+    }
+    // A refresh, or the first read after the server was unreachable, reads
+    // the rows on screen again without taking them away: a document open in
+    // the editor stays open.
+    const quiet =
+      (refreshed.current !== refreshes || disconnected.current) &&
+      shown.current?.owner === owner &&
+      shown.current.api === api;
+    refreshed.current = refreshes;
+    disconnected.current = !connected;
+    if (!connected || searching) {
+      setReading(false);
+      return;
+    }
+    let active = true;
+    const own = { api, collection, writes: new Map<string, GraphDocument | null>() };
+    awaiting.current = own;
+    const release = () => {
+      active = false;
+      own.writes.clear();
+      if (awaiting.current === own) awaiting.current = undefined;
+    };
+    setError("");
+    setReading(true);
+    if (!quiet) settle(undefined);
+    const read = async (at: number) => {
+      const offset = (at - 1) * pageSize;
+      const { results, next_offset } = await api.getExact<{
+        results: JsonObject[];
+        next_offset?: number | null;
+      }>(
+        `/documents?collection=${encodeURIComponent(collection)}&limit=${pageSize}&offset=${offset}`,
+      );
+      return {
+        rows: results,
+        hasNext: next_offset === undefined ? undefined : next_offset !== null,
+      };
+    };
+    void readCollectionPage(page, read, () => active)
+      .then(async (result) => {
+        if (!active || !result) return;
+        // A late deletion can shift a row backwards. Concurrent inserts can
+        // move it forwards, even during a retry. Bound page reads to the
+        // neighbours, then resolve larger moves by key outside the table.
+        let offPage: GraphDocument | undefined;
+        let missing: string | undefined;
+        // A new selection can itself have moved while a neighbour was in
+        // flight. Reuse the same reads for the latest selection.
+        const adjacent = new Map<number, PageRows<JsonObject>>();
+        while (quiet && active) {
+          const key = latest.current.followedKey?.();
+          if (key === undefined || result.rows.some((row) => row._key === key)) break;
+          if (!heldDocument(shown.current, key) && latest.current.createdKey !== key) break;
+          const stillSelected = () => active && latest.current.followedKey?.() === key;
+          const neighbours = [];
+          if (result.page > 1) neighbours.push(result.page - 1);
+          if (result.rows.length === pageSize && result.page === page) neighbours.push(page + 1);
+          // These reads only look for the document in the inspector. If one
+          // fails, the page that was read is shown all the same.
+          for (const at of neighbours) {
+            const neighbour =
+              adjacent.get(at) ??
+              (await read(at).catch((): PageRows<JsonObject> => ({ rows: [] })));
+            adjacent.set(at, neighbour);
+            if (!stillSelected() || own.writes.get(key) === null) break;
+            if (neighbour.rows.some((row) => row._key === key)) {
+              result = { page: at, ...neighbour };
+              break;
+            }
+          }
+          if (stillSelected() && !result.rows.some((row) => row._key === key)) {
+            let stored: GraphDocument | undefined;
+            let unread = false;
+            if (!own.writes.has(key)) {
+              try {
+                const exact = await api.getExact<JsonObject>(
+                  `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`,
+                );
+                stored = normalizeDocument(exact, collection);
+              } catch (error) {
+                // Not known to be gone: keep what is in the inspector. The
+                // screen itself keeps a document that was just created.
+                unread = !(error instanceof ApiError && error.status === 404);
+                if (unread) stored = heldDocument(shown.current, key);
+              }
+            }
+            if (stillSelected()) {
+              offPage = own.writes.has(key) ? (own.writes.get(key) ?? undefined) : stored;
+              if (!offPage && !unread) missing = key;
+            }
+          }
+          if (stillSelected()) break;
+        }
+        if (!active) return;
+        const rows = result.rows.map((item) => normalizeDocument(item, collection));
+        const documents = withWrites(rows, own.writes);
+        const destination = pageOwner(collection, result.page, pageSize, revision);
+        // Change the offset and its rows in one render. An intermediate
+        // empty page would unmount the inspector and lose a surviving draft.
+        if (result.page !== page) {
+          corrected.current = destination;
+          latest.current.onPage(result.page);
+        }
+        settle({
+          owner: destination,
+          api,
+          collection,
+          documents,
+          offPage,
+          hasNext: result.hasNext,
+        });
+        latest.current.onLoaded(documents, offPage, missing);
+      })
+      .catch((cause: Error) => {
+        if (active) setError(`Documents: ${cause.message}`);
+      })
+      .finally(() => {
+        if (active) setReading(false);
+        release();
+      });
+    return release;
+  }, [api, collection, connected, page, pageSize, searching, owner, refreshes, revision, settle]);
+
+  // The catalog and the list can observe different commits.
+  const [total, setTotal] = useState<{ collection: string; count?: number }>();
+  const [counts, setCounts] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `counts` and `refreshes` read the count again.
+  useEffect(() => {
+    if (!connected) return;
+    let active = true;
+    api
+      .get<{ collections: Array<{ name: string; count: number }> }>("/collections")
+      .then(({ collections }) => {
+        if (!active) return;
+        setTotal({ collection, count: collections.find((c) => c.name === collection)?.count });
+      })
+      .catch(() => {
+        if (active) setTotal(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, collection, connected, counts, refreshes]);
+
+  const currentPage =
+    loaded?.owner === owner && loaded.api === api && !searching ? loaded : undefined;
+  const catalog = total?.collection === collection ? total.count : undefined;
+  return {
+    documents: currentPage?.documents ?? [],
+    offPage: currentPage?.offPage,
+    hasNext: currentPage?.hasNext,
+    total: currentPage
+      ? pageTotal(
+          catalog,
+          (page - 1) * pageSize + currentPage.documents.length,
+          currentPage.hasNext,
+        )
+      : catalog,
+    /** The page is being read and there is no row to show meanwhile. */
+    loading: reading && !currentPage?.documents.length,
+    error,
+    /** Reads the page again from empty: after a change that moves its rows. */
+    reload: () => setRevision((current) => current + 1),
+    /** Reads the count again. Adding to it would count a document twice that
+     * was already stored when the count was last read. */
+    recount: () => {
+      // The create receipt supersedes any earlier end-of-list observation.
+      const current = shown.current;
+      if (current?.api === api && current.collection === collection) {
+        settle({ ...current, hasNext: undefined });
+      }
+      setCounts((count) => count + 1);
+    },
+    /** Retry in place if rows are still shown. A first load has no draft to keep. */
+    refresh: () => setRefreshes((current) => current + 1),
+    /** Shows an acknowledged write: the stored document, or null once deleted. */
+    applyWrite: (key: string, document: GraphDocument | null) => {
+      const reads = (source: PageSource | undefined) =>
+        source?.collection === collection && source.api === api;
+      if (reads(awaiting.current)) awaiting.current?.writes.set(key, document);
+      const current = shown.current;
+      if (!current || !reads(current)) return;
+      const documents = withWrites(current.documents, new Map([[key, document]]));
+      const offPage = current.offPage?._key === key ? (document ?? undefined) : current.offPage;
+      settle({ ...current, documents, offPage });
+    },
+  };
+}
+
+interface LoadedPage extends PageSource {
+  hasNext?: boolean;
+  offPage?: GraphDocument;
+  owner: string;
+  documents: GraphDocument[];
+}

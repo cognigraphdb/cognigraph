@@ -85,8 +85,8 @@ export function embeddingSourceText(document: GraphDocument): string {
 
 /// POST /documents/embed body that re-embeds one existing document: the
 /// derived text is recorded under `embedding_text` (provenance of what was
-/// embedded) rather than overwriting any document field, and upsert merges
-/// into the existing document instead of conflicting.
+/// embedded) rather than overwriting any document field. `update` merges into
+/// the stored document only: one deleted meanwhile is not created again.
 export function embedDocumentRequest(collection: string, document: GraphDocument): JsonObject {
   return {
     collection,
@@ -98,7 +98,7 @@ export function embedDocumentRequest(collection: string, document: GraphDocument
       },
     ],
     text_field: "embedding_text",
-    upsert: true,
+    update: true,
   };
 }
 

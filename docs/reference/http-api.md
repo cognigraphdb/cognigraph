@@ -23,12 +23,13 @@ fails when this page and `openapi.yaml` list different routes.
 | GET | `/api/collections` | Collection catalog: names, types ("document"/"edge"), counts; system (`_`-prefixed) collections hidden |
 | POST | `/api/collections` | Idempotently create an empty document or edge collection; one that exists with the other type is 409, naming the stored type (a collection keeps its type until dropped). A name must not be empty or contain `/`, and must not start with `_`; the routes that create a collection by writing into it refuse an empty name or one containing `/` with 400 as well |
 | DELETE | `/api/collections/{name}` | Drop a non-system collection and all of its contents |
-| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing). Each carries `used_for_reads`: `true` for a single-field unique constraint and for every non-unique declaration, which answer equality filters (on all of their fields) without a scan; `false` for compound unique constraints |
-| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; unique constraints on edge collections and unsupported types are 400; `unique: false` declares a non-unique index, which is not a constraint but answers equality filters on all of its fields. |
-| DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name; `dropped: false` when absent |
+| GET | `/api/collections/{name}/indexes` | Declared indexes of a document collection (unknown collections list nothing). Each carries `used_for_reads`, whether the index can answer equality filters at all: `true` for a single-field unique constraint and for a non-unique declaration; `false` for a compound unique constraint (enforced, never read), for a definition over the read-only `_vector` field that a store written before v2.9.45 can hold (it holds no entries, and filters on the field scan), and for a declaration that a store written before v2.9.82 holds without its collection (it answers no read until a declaration creates the collection). Whether one filter uses an index that can answer is decided per query, with the same rows either way: it needs `==` on every field of the index with a string, boolean or number (`null`, arrays and objects scan), and each number is looked up under every stored spelling that equals it (`0`, `0.0` and `-0.0` for zero), so the combinations multiply across numeric fields; a lookup that would read more than 256 of them (six zero-valued fields give 729) leaves the filter to a narrower index or a scan. See [index lookups](cgql.md#pushdown-collection-scans) |
+| POST | `/api/collections/{name}/indexes` | Declare a unique constraint: `{fields[], unique=true, sparse=false, name?, index_type=persistent}`. Enforced on every write path; 409 `code: "unique_violation"` when existing documents violate it; idempotent; returns `{collection, index}`, the definition stored under the request's `name` or, without one, the fields joined by `_` with `_unique` (`_idx` when not unique), the name `DELETE` takes; an empty `name`, `.`, `..` or a name containing `/` or NUL returns 400, as does a declaration whose generated name would contain `/` or NUL, which then needs a `name`; unique constraints on edge collections, unsupported types and the read-only `_vector` field are 400; `unique: false` declares a non-unique index, which is not a constraint but can answer a filter with `==` on every one of its fields (see the `GET` row above for when a filter uses it). Declaring an index of either kind on a collection that does not exist creates it as an empty document collection, which the catalog, reads and exports then show. That includes repeating a declaration that a store written before v2.9.82 holds without its collection. |
+| DELETE | `/api/collections/{name}/indexes/{index}` | Drop a declared index by name, including names such as `email.v1`. Returns `dropped: false` when absent. |
+| DELETE | `/api/collections/{name}/indexes` | Remove an existing index named `.` or `..` using `?name=.` or `?name=..`. Only these two names are accepted here because clients normalize them out of URL paths. Requires the same write scope and returns the same result as a drop by path. |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
-| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction |
+| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction; `update: true` only merges into stored documents and answers 404, storing nothing, when one is missing |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
 | PUT | `/api/documents/{collection}/{key}` | Replace document |
@@ -53,7 +54,7 @@ both reads and writes.
 | POST | `/api/search/text` | Plain BM25 full-text search over string fields (`GraphBackend::text_search`); no embedder required — backs the document browser's search box |
 | POST | `/api/search/query` | Parsed, read-only CGQL; `language` may be omitted or set to `cgql`. Opaque backend-native text is disabled. |
 | POST | `/api/search/semantic` | Text → embed → vector search → fetch docs |
-| POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"`. Defaults: `bm25_weight` and `vector_weight` 0.5, `rrf_k` 60, `threshold` 0.7, `limit` 10 (at most 1,000); `limit: 0` answers `{"results": [], "count": 0}` without the `bm25_*` fields |
+| POST | `/api/search/hybrid` | Native BM25 + vector with RRF fusion. An error in either leg fails the request with that error's status (404 for a collection that does not exist, 403 for a system collection); an empty collection is not an error. Only the opt-in side-view leg is best-effort and reports `side_views: "skipped: …"`; such a partial answer is never stored in the query cache, so a repeat runs the side-view leg again and reports again if it still fails. Defaults: `bm25_weight` and `vector_weight` 0.5, `rrf_k` 60, `threshold` 0.7, `limit` 10 (at most 1,000); `limit: 0` answers `{"results": [], "count": 0}` without the `bm25_*` fields |
 | POST | `/api/search/graph-augmented` | Semantic seeds + multi-hop graph traversal. `edge_collection` defaults to the application-written `document_relations`; pass `"facts"` to rank construct-built facts, which is the only collection where accepted `relation_rank_hint` neurons can apply. Responses computed in the request (fresh or cache-assisted) add `warnings` with code `unexpanded_seeds` when a seed was not expanded through the graph (see the traversal budget below), and Enterprise adds code `inert_rank_hints` when accepted rank hints exist but `edge_collection` is not exactly `facts`; strong cache hits omit `warnings`. Rank hints are read only from the managed `neurons` collection: Enterprise accepts `neurons_collection` only as `"neurons"` and refuses any other name with 400. |
 
 No read returns a document's stored vector (its top-level `embedding`
@@ -75,23 +76,32 @@ drop it. A replace with neither removes the vector, and a partial update that
 does not name `embedding` keeps it. `_vector` is reserved: a document field
 of that name is not stored.
 
-The vector route refuses an empty `vector`, and one whose length matches no
-vector stored in the collection, with 400 naming the stored length (a
-collection that holds no vector answers with no results). The semantic,
+The vector route rejects an empty `vector` with 400. A nonempty index
+rejects an unknown length with 400 and lists its indexed dimensions. An
+empty index returns no hits for a valid query. In both resident and paged
+[sidecar modes](../architecture/native-storage.md#migration-path-beyond-v1),
+a replaced or deleted vector's base dimension can remain indexed until
+rebuild, even in an empty collection. The semantic,
 hybrid and graph-augmented routes refuse their embedded query the same way,
 which shows up as a 400 when the embedding model's dimension differs from
 the collection's. A query vector outside the range vector search scores
 (below) is refused with 400 on the same routes. `threshold` must lie between -1 and 1 on all four routes.
 
 Vector search scores an embedding only when every component is finite and,
-unless it is all zeros, its largest component divided by 127 and its
-Euclidean norm both fit a 32-bit float without overflow or underflow (about
+unless it is all zeros, its largest absolute component divided by 127 and its
+Euclidean norm are both normal 32-bit floats (about
 1.2e-38 to 3.4e38). A document whose stored embedding falls outside that
 range is kept and readable but is never a vector hit, in every storage
 mode.
 Hybrid search also requires `rrf_k` greater than 0 and `bm25_weight`,
 `vector_weight` and `side_view_weight` of at least 0. These numbers are
-checked before the query is embedded.
+checked before the query is embedded. A leg whose weight is 0 adds no rows:
+a document only it found is left out, a document another leg also found
+keeps that leg's score, and when every leg weighs 0 the answer is empty.
+Each fused term is finite, but weights near the largest double, or a very
+small `rrf_k`, can make a document's summed score overflow; such a request
+is refused with 400 and nothing is cached, while any finite score, however
+large, is answered.
 
 When the embedding provider fails or answers with something unusable (an
 error status, a missing, empty or repeated vector, vectors of different
@@ -143,13 +153,23 @@ never reach the caller. The server log keeps them as a `provider failed`
 warning naming the provider and the step, cut to 1 KiB; the server reads at
 most 8 KiB of a provider's error body.
 
-Results are ordered best score first, and equal scores by document id
-(semantic and vector search: by the embedding row's key), so identical
-requests against unchanged data return the same documents in the same
-order, including when a tie falls on the `limit` boundary. Equal fused
-scores are ordinary in hybrid search: with equal weights, a document found
-only by the text leg and one found only by the vector leg at the same rank
-score exactly the same.
+Fresh vector and semantic results use descending exact score. Equal
+exact scores retain the first-stage order, including at the `limit`
+boundary. That stage ranks quantized candidates by approximate score
+and uses the embedding row key for equal first-stage scores. A sidecar
+delta row can outrank a base row at that stage even if their exact scores
+tie. For example, with query `[1, 1, 1]`, row `z = [6, 0, 0]` can precede
+`a = [4, 4, -2]` despite equal exact scores.
+
+Fresh hybrid results use descending fusion score and break ties by
+document id. Two documents found by different legs at the same rank can
+tie when the legs have equal weight.
+
+For semantic, hybrid and graph-augmented search, a weak cache hit can
+change that order even when the documents are unchanged. An assisted
+answer keeps each fresh `score` and sorts by descending `fused_score`.
+Ties keep the fresh order. A strong hit replays the stored order, including
+any `fused_score`. See the [graph retrieval example](../dataops/03-retrieval.md).
 
 In hybrid search a chunk row or side view counts for the parent document its
 `document_id` names, so the vector and side-view legs can return one parent
@@ -295,11 +315,11 @@ with `include_side_views: true`.
 |---|---|---|
 | POST | `/api/jobs` | Idempotently submit `construct.ingest`, `construct.evaluate`, `construct.draft`, or `sideviews.generate` work; M21 context v4 selects verified local-CAS evaluation/job v2, M22 context v5 selects prepared-corpus derivation/job v3, and M23 context v6 selects raw-document preparation plus derivation/job v4 |
 | GET | `/api/jobs` | List projected job summaries with a tenant/filter-bound cursor and `archived=exclude\|include\|only`; `offset` is refused |
-| GET | `/api/jobs/{id}` | Read immutable input, result/error, and transition history; successful M21-M23 results include a durable `artifact_consumption` receipt, with a derivation receipt for M22/M23 and a nested preparation receipt for M23 |
+| GET | `/api/jobs/{id}` | Read immutable input, result/error, and transition history; successful M21-M23 results include a durable `artifact_consumption` receipt, with a derivation receipt for M22/M23 and a nested preparation receipt for M23. A stored job record that does not parse answers 503 naming its collection and key, here and on every job route that reads it |
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
 | POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |
 | GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, whether the tenant is paused and why (`pause_reason`), stranded job count, and catalog reconciliation health |
-| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record) |
+| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record). `{"dry_run": true}` never retries it: for a fenced tenant it answers 409 and changes nothing. The first request to a tenant after a start can [run its recovery first](../operations/jobs.md#the-first-request-after-a-start), also when it is a preview. The JSON body is required, `{}` to apply |
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
@@ -353,7 +373,7 @@ health.
 | POST | `/api/promotions/current/{space_type}/{channel}/rollback` | `promoter` submits an exact signed rollback intent |
 | GET | `/api/admin/promotions/status` | Admin authority/recovery status. A stored promotion, evidence, key or attestation record that does not parse answers 503 naming its collection and key, here and on every promotion route that reads it, and fences the tenant's promotion mutations |
 | POST | `/api/admin/promotions/reconcile` | Admin dry-run/apply derived-head reconciliation |
-| POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery; a tenant fenced by a failed recovery has its jobs recovered again too |
+| POST | `/api/admin/promotions/recover` | Admin full signed-authority validation and recovery; a tenant fenced by a failed recovery has its jobs recovered again too. Always applies: it reads no body and has no dry run |
 | GET | `/api/admin/artifact-custody/evidence/{id}` | Live Admin-only deterministic M24 recovery plan for one immutable M21-M23 evidence record; metadata only, no CAS mutation |
 | GET | `/api/semantic-repairs/revisions` | Cursor-list compact immutable revision summaries (default/max 8); candidate and signature stay on detail |
 | POST | `/api/semantic-repairs/revisions` | `policy-author` submits one pre-signed revision embedding the exact unchanged M22 typed candidate |
@@ -439,9 +459,11 @@ BOM, rejects invalid UTF-8 and controls other than CR/LF/TAB, maps CRLF and
 bare CR to LF, normalizes to NFC, and enforces the per-document normalized-byte
 cap at that post-newline/NFC stage before whitespace collapse. It trims
 line-edge Unicode whitespace, collapses interior whitespace runs, treats blank
-lines as paragraph boundaries, rejects documents with no non-blank paragraph,
-joins other lines and packed paragraphs with one ASCII space, and enforces the
-aggregate normalized-byte cap after this full collapse. It greedily emits
+lines as paragraph boundaries, and rejects documents with no non-blank paragraph.
+Preparer version 1 joins lines and packed paragraphs with one ASCII space.
+Version 2 joins lines with one LF and packed paragraphs with two LFs.
+The separators count toward the chunk and aggregate normalized-byte limits.
+See the [split and rejoin rules](../operations/governance/raw-documents.md#line-aware-preparation). It greedily emits
 byte-bounded chunks without overlap, preferring a `.`, `!`, or `?` boundary
 only when followed by whitespace or paragraph end, then a whitespace boundary,
 then the largest fitting UTF-8 boundary. A chunk id is
@@ -688,14 +710,14 @@ trust boundary.
 | POST | `/api/tenants` | Create a tenant record. A name whose store files are already in `COGNIGRAPH_DATA_DIR` is refused (409) unless `adopt_existing_store` is `true`; adopting with no `{name}.redb` is refused (400) |
 | POST | `/api/tenants/{name}/admin` | Provision the tenant's first Admin (host-admin only); refused once the tenant has an Admin; the password needs at least 8 characters |
 | POST | `/api/tenants/{name}` | Suspend or activate a tenant. A suspension fences the tenant at once and returns once its running job step has checkpointed, or after `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`; an activation while a step from before the suspension is still finishing is refused (409) |
-| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. A deletion whose running job step does not end within `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS` answers 409, and one that fails stays suspended; either is finished by the next DELETE or the next start. The default tenant cannot be deleted |
+| DELETE | `/api/tenants/{name}` | Suspend the tenant and record the deletion, evict the store, quarantine its files (database last), then delete its credentials and record. If the running job step exceeds `COGNIGRAPH_TENANT_DRAIN_TIMEOUT_SECS`, the request returns 409. The outer request deadline can return 408 first, even with a persisted deletion intent. After either response, check the original incarnation and `deleting_since` with GET before retrying. A pending deletion can finish on retry or at startup. A concurrent delete that already removed the record leaves the delayed request with `deleted: false`. A changed tenant identity or deletion marker returns 409 without touching the replacement. Check the current tenant before retrying. The default tenant cannot be deleted |
 
 ### Batch (documents:write scope)
 **Edition:** Community and Enterprise
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). At most 10,000 operations; a larger batch answers 400 and writes nothing |
+| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). An `update` merges a JSON object; any other `merge` value answers 400 and the whole batch writes nothing. At most 10,000 operations; a larger batch answers 400 and writes nothing |
 
 ### Cache
 **Edition:** Community and Enterprise
@@ -717,9 +739,9 @@ Both routes need the Admin scope.
 | GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) for the whole process; with authentication enabled it needs a credential with the Admin scope, or in multi-tenant mode the host administrator's |
 | GET | `/openapi.yaml` | Current OpenAPI specification |
 | POST | `/api/lua/execute` | Execute Lua script |
-| GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does). Host-level rows are left out: host-admin users, their tokens, tenant records and tenant work markers. Other users and their tokens are kept with their hashes |
+| GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does). Host-level rows are left out: host-admin users, their tokens, tenant records and tenant work markers. Other users and their tokens are kept with their hashes. An index definition over the read-only `_vector` field, which only a store written before v2.9.45 can hold, is left out too: it holds nothing and no release accepts it |
 | GET | `/api/admin/logs` | Recent non-2xx responses (ring buffer): method, path, status, latency, message, tenant. Scoped to the caller's tenant: a rejected request belongs to the tenant of the caller who made it. Requests with no identifiable caller are listed too; on a multi-tenant server their path is reduced to the route (`/api/documents/…`) |
-| POST | `/api/admin/import` | Import an additive JSON snapshot of at most 1 GiB per request (413 above it; `cognigraph import` sends a larger snapshot in parts). Each request is checked whole and stored in one commit: a document that is not an object or states another identity, an edge without `_from`/`_to`, a collection of the other type, a conflicting index definition or a taken unique value refuses the request with nothing written. Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true`. A snapshot that holds a host-level row (a host-admin user or its token, a tenant record or work marker), a user row with an existing host-admin's key, or a default-tenant user named `host-admin` is refused (400, naming the row) before anything else |
+| POST | `/api/admin/import` | Import an additive JSON snapshot of at most 1 GiB per request (413 above it; `cognigraph import` sends a larger snapshot in parts). Each request is checked whole and stored in one commit: a collection entry that is not an object or gives `type` other than `"document"` or `"edge"`, `indexes` that is not an array or `documents` that is not an object keyed by `_key` (each may be left out, never null), a document that is not an object or states another identity, an edge without `_from`/`_to`, a collection of the other type, a conflicting index definition or a taken unique value refuses the request with nothing written. An index definition over `_vector`, which exports taken before v2.9.96 can carry, is skipped with a warning. Enterprise verifies signed promotion and governance records first and refuses unsigned M18 promotion evidence or decisions that the store does not already hold (403) unless `COGNIGRAPH_ALLOW_LEGACY_PROMOTION_IMPORT=true`. A job, promotion, governance or Semantic Repair document that does not parse refuses the request (400, naming its collection and key and what is wrong with its shape, without its values); a record already in the store that does not parse answers 503 instead. A snapshot that holds a host-level row (a host-admin user or its token, a tenant record or work marker), a user row with an existing host-admin's key, or a default-tenant user named `host-admin` is refused (400, naming the row) before anything else |
 
 `/api/lua/execute` needs the `lua:execute` scope; the `/api/admin/*` routes need the Admin scope.
 

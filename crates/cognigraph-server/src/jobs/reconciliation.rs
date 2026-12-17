@@ -16,6 +16,7 @@ impl JobManager {
             .await;
         if let Err(error) = &result
             && !matches!(error, CogniGraphError::ValidationError(_))
+            && !catalog_listing::store_busy(error)
         {
             self.mark_catalog_error(tenant, format!("reconciliation: {error}"));
         }
@@ -79,9 +80,10 @@ impl JobManager {
                             ))
                         })?
                         .to_string();
-                    last_key = Some(key);
                     result.scanned += 1;
-                    let job: JobHeader = serde_json::from_value(document)?;
+                    let job: JobHeader = serde_json::from_value(document)
+                        .map_err(|error| unparseable(collection, &key, error))?;
+                    last_key = Some(key);
                     if job.tenant != tenant || job.tenant_incarnation != incarnation {
                         continue;
                     }
@@ -95,7 +97,10 @@ impl JobManager {
                             .get_header_from(tenant, JOB_ARCHIVE_COLLECTION, &job.id)
                             .await?
                         {
-                            Some(archived) if archive_matches_hot(&job, &archived)? => {
+                            Some(archived)
+                                if archive_matches_hot(&job, &archived)?
+                                    && self.duplicate_bodies_match(tenant, &job.id).await? =>
+                            {
                                 result.duplicates_resolved += 1;
                                 if !dry_run {
                                     CURRENT_TENANT
@@ -109,7 +114,7 @@ impl JobManager {
                                 archived
                             }
                             Some(_) => {
-                                return Err(CogniGraphError::BackendError(format!(
+                                return Err(CogniGraphError::DocumentConflict(format!(
                                     "job `{}` has an unsafe archive duplicate",
                                     job.id
                                 )));
@@ -198,7 +203,7 @@ impl JobManager {
                         Err(error) => {
                             self.mark_catalog_error(
                                 tenant,
-                                format!("malformed catalog row `{key}`: {error}"),
+                                format!("malformed catalog row `{key}`: {}", shape_problem(&error)),
                             );
                             result.catalog_deleted += 1;
                             if !dry_run {
@@ -237,7 +242,10 @@ impl JobManager {
                         validate_archive_record(archived)?;
                     }
                     let expected = match (live, archived) {
-                        (Some(live), Some(archived)) if archive_matches_hot(&live, &archived)? => {
+                        (Some(live), Some(archived))
+                            if archive_matches_hot(&live, &archived)?
+                                && self.duplicate_bodies_match(tenant, &live.id).await? =>
+                        {
                             result.duplicates_resolved += 1;
                             if !dry_run {
                                 CURRENT_TENANT
@@ -250,7 +258,7 @@ impl JobManager {
                             Some(archived)
                         }
                         (Some(_), Some(_)) => {
-                            return Err(CogniGraphError::BackendError(format!(
+                            return Err(CogniGraphError::DocumentConflict(format!(
                                 "job `{}` has an unsafe archive duplicate",
                                 catalog.job.id
                             )));

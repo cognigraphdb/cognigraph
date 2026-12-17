@@ -20,16 +20,22 @@ use crate::state::AppState;
 
 /// Tenant stores that outlive one "process".
 #[derive(Clone, Default)]
-struct Disk(Arc<Mutex<HashMap<String, Arc<NativeBackend>>>>);
+pub(super) struct Disk(Arc<Mutex<HashMap<String, Arc<NativeBackend>>>>);
 
 impl Disk {
-    fn store(&self, tenant: &str) -> Arc<NativeBackend> {
+    pub(super) fn store(&self, tenant: &str) -> Arc<NativeBackend> {
         self.0
             .lock()
             .unwrap()
             .entry(tenant.to_string())
             .or_insert_with(|| Arc::new(NativeBackend::new()))
             .clone()
+    }
+
+    /// Lose the tenant's store, as a retired file would be.
+    #[cfg(feature = "enterprise")]
+    pub(super) fn erase(&self, tenant: &str) {
+        self.0.lock().unwrap().remove(tenant);
     }
 
     fn registry(&self) -> Arc<TenantRegistry> {
@@ -41,7 +47,7 @@ impl Disk {
     }
 }
 
-async fn start(control: &Arc<NativeBackend>, disk: &Disk) -> AppState {
+pub(super) async fn start(control: &Arc<NativeBackend>, disk: &Disk) -> AppState {
     let registry = disk.registry();
     let mut state = AppState::new_shared(Arc::new(super::RoutedBackend::new(registry.clone())));
     state.tenant_registry = Some(registry);
@@ -51,7 +57,7 @@ async fn start(control: &Arc<NativeBackend>, disk: &Disk) -> AppState {
 }
 
 /// Two tenants, `tbad` and `tgood`, with their incarnations.
-async fn two_tenants(control: &Arc<NativeBackend>, disk: &Disk) -> (String, String) {
+pub(super) async fn two_tenants(control: &Arc<NativeBackend>, disk: &Disk) -> (String, String) {
     let auth = AuthProvider::new(control.clone()).await.unwrap();
     auth.create_tenant("tbad", None).await.unwrap();
     auth.create_tenant("tgood", None).await.unwrap();
@@ -66,7 +72,7 @@ async fn two_tenants(control: &Arc<NativeBackend>, disk: &Disk) -> (String, Stri
     (bad, good)
 }
 
-async fn plant(disk: &Disk, tenant: &str, collection: &str, doc: Value) {
+pub(super) async fn plant(disk: &Disk, tenant: &str, collection: &str, doc: Value) {
     let store = disk.store(tenant);
     store
         .ensure_collection(collection, CollectionType::Document)
@@ -88,7 +94,7 @@ async fn corrupt_decision(disk: &Disk, incarnation: &str) {
 }
 
 /// A job record that does not deserialize.
-async fn corrupt_job(disk: &Disk) {
+pub(super) async fn corrupt_job(disk: &Disk) {
     plant(
         disk,
         "tbad",

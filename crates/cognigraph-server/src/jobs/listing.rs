@@ -74,7 +74,7 @@ impl JobManager {
                     Err(error) => {
                         self.mark_catalog_error(
                             tenant,
-                            format!("listing catalog row `{key}`: {error}"),
+                            format!("listing catalog row `{key}`: {}", shape_problem(&error)),
                         );
                         continue;
                     }

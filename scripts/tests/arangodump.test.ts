@@ -119,6 +119,20 @@ describe("unique values", () => {
 });
 
 describe("layout", () => {
+  test("hidden regular files are ignored before format checks", async () => {
+    const { dump } = copy("3.12/shop-plain");
+    const names = [
+      ".catalog.view.json",
+      ".x_00000000000000000000000000000000.data.json",
+      ".x_00000000000000000000000000000000.data.vpack",
+      ".x_00000000000000000000000000000000.structure.json",
+    ];
+    for (const name of names) writeFileSync(join(dump, name), "invalid");
+    const result = await read(dump);
+    expect(result.status).toBe("accepted");
+    expect(result.ignored).toEqual(names);
+    expect(result.files.some((f) => f.path.startsWith("."))).toBe(false);
+  });
   test("symlinks and unknown directories are refused before reading", async () => {
     const dump = copy("3.12/shop-plain");
     symlinkSync(dump.file("customers"), join(dump.dump, "link.data.json"));
@@ -841,4 +855,35 @@ describe("generator definitions", () => {
     writeFileSync(join(dir, "dump.json"), '{"database":"shop","useEnvelope":false}');
     expect(observations(dir)).toEqual({ database: "shop", useEnvelope: false, useVPack: null });
   });
+});
+
+test("structure collection types are numbers, including for edge collections", async () => {
+  for (const [name, type] of [
+    ["customers", 2],
+    ["empty_edges", 3],
+  ] as const) {
+    const dump = copy("3.12/shop-plain");
+    const path = dump.file(name, "structure");
+    const structure = JSON.parse(readFileSync(path, "utf8"));
+    for (const value of [String(type), [type], type]) {
+      structure.parameters.type = value;
+      writeFileSync(path, JSON.stringify(structure));
+      const report = await read(dump.dump);
+      if (value === type) expect(report.status).toBe("accepted");
+      else expect(report.errors[0]?.code).toBe("corrupt_structure_file");
+    }
+  }
+});
+test("a unique index needs fields even on an empty collection", async () => {
+  for (const name of ["customers", "empty_docs"]) {
+    const dump = copy("3.12/shop-plain");
+    const path = dump.file(name, "structure");
+    const structure = JSON.parse(readFileSync(path, "utf8"));
+    for (const fields of [[], null, "", [" "], ["email", ""], ["\u0085"]]) {
+      structure.indexes = [{ type: "persistent", unique: true, fields }];
+      writeFileSync(path, JSON.stringify(structure));
+      const report = await read(dump.dump);
+      expect(report.errors[0]?.code).toBe("corrupt_structure_file");
+    }
+  }
 });

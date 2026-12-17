@@ -322,11 +322,20 @@ pub(crate) async fn load_space(
                 "space type `{space_id}` not found in `{SPACE_TYPES}` (author and accept a dedicated space-type draft, or use governed candidate construction)"
             )))
         })?;
-    serde_json::from_value(doc).map_err(|e| {
+    let space: SpaceType = serde_json::from_value(doc).map_err(|e| {
         AppError(CogniGraphError::ValidationError(format!(
             "bad space type: {e}"
         )))
-    })
+    })?;
+    // A record whose embedded id differs from its key would write under
+    // another space; refuse it rather than choose one of the two.
+    if space.id != space_id {
+        return Err(AppError(CogniGraphError::ValidationError(format!(
+            "space type `{space_id}` names space `{}` in its `id`; the id must equal the key",
+            space.id
+        ))));
+    }
+    Ok(space)
 }
 
 pub(crate) async fn load_accepted(

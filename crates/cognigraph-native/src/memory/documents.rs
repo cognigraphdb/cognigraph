@@ -105,7 +105,13 @@ impl NativeBackend {
         key: &str,
     ) -> Result<Option<Value>> {
         if self.paged() {
-            return self.fetch_paged(collection_name, key);
+            return Ok(self.fetch_paged(collection_name, key)?.map(|doc| {
+                #[cfg(test)]
+                if std::sync::Arc::strong_count(&doc) > 1 {
+                    OWNED_READS.set(OWNED_READS.get() + 1);
+                }
+                std::sync::Arc::unwrap_or_clone(doc)
+            }));
         }
         let state = self.read_state()?;
         Ok(state
@@ -492,8 +498,12 @@ impl NativeBackend {
             }
         }
         let index = self.edge_adjacency(collection_name)?;
-        let side = if outbound { &index.from } else { &index.to };
-        Ok(Some(side.get(&vertex).cloned().unwrap_or_default()))
+        Ok(Some(
+            index
+                .adjacent(&vertex, outbound)
+                .map(|edge| edge.key.clone())
+                .collect(),
+        ))
     }
 
     pub(super) fn list_documents_filtered_impl(
@@ -543,22 +553,37 @@ impl NativeBackend {
             let offset = offset.unwrap_or(0);
             let limit = limit.unwrap_or(usize::MAX);
             for key in candidates {
-                let Some(doc) = self.get_document_impl(collection_name, &key)? else {
+                // The limit is checked before a row is read, as the scan's
+                // `take` does, so a limit of zero returns nothing.
+                if rows.len() >= limit {
+                    break;
+                }
+                // Keep the candidate borrowed through rejection, offset and
+                // projection. Only a selected full row needs its own copy.
+                let (shared, state);
+                let candidate = if self.paged() {
+                    shared = self.fetch_paged(collection_name, &key)?;
+                    shared.as_deref()
+                } else {
+                    state = self.read_state()?;
+                    state
+                        .collections
+                        .get(collection_name)
+                        .and_then(|rows| rows.get(&key))
+                };
+                let Some(doc) = candidate else {
                     continue;
                 };
                 // An index narrows by one predicate only; every predicate is
                 // still applied, so results are identical to the scan path.
-                if !prepared.matches(&doc) {
+                if !prepared.matches(doc) {
                     continue;
                 }
                 if skipped < offset {
                     skipped += 1;
                     continue;
                 }
-                rows.push(select(&doc));
-                if rows.len() >= limit {
-                    break;
-                }
+                rows.push(select(doc));
             }
             return Ok(rows);
         }
@@ -617,3 +642,6 @@ pub(super) fn check_patch(update: &Value) -> Result<()> {
         ))
     }
 }
+
+#[cfg(test)]
+thread_local! {pub(super) static OWNED_READS:std::cell::Cell<usize> =const {std::cell::Cell::new(0)};}

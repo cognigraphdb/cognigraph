@@ -30,3 +30,18 @@ pub(crate) fn is_qwen3(model: &str) -> bool {
 pub(crate) fn prefixed(prefix: &str, texts: &[&str]) -> Vec<String> {
     texts.iter().map(|text| format!("{prefix}{text}")).collect()
 }
+
+/// The query identity of `model` when queries are marked with `mark` (see
+/// [`crate::EmbeddingProvider::query_identity`]): the model name alone when
+/// nothing marks them, so unmarked keys stay as they were.
+pub(crate) fn query_identity(model: &str, mark: Option<&str>) -> String {
+    match mark {
+        None => model.to_string(),
+        Some(mark) => format!("{model} [query {mark:?}]"),
+    }
+}
+
+/// How OpenAI-compatible and Ollama servers mark a query for `model`.
+pub(crate) fn instruction_query_mark(input_hints: bool, model: &str) -> Option<String> {
+    (input_hints && is_qwen3(model)).then(|| format!("prefix {QWEN3_QUERY}"))
+}

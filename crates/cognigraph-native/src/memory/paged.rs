@@ -2,10 +2,8 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use cognigraph_core::{Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath};
+use cognigraph_core::{Result, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
-
-use crate::text_index::TextIndex;
 
 use super::{NativeBackend, VectorMode};
 
@@ -47,13 +45,13 @@ impl DocCache {
     /// Insert or overwrite as the most recently used entry, then evict the
     /// least recently used until the cache fits. An entry larger than the
     /// whole cache is not kept and evicts nothing.
-    fn put(&mut self, collection: &str, key: &str, value: Value, size: usize) {
+    fn put(&mut self, collection: &str, key: &str, value: impl Into<Arc<Value>>, size: usize) {
         self.remove(collection, key);
         if size > self.cap {
             return;
         }
         self.entries
-            .put(entry_key(collection, key), (Arc::new(value), size));
+            .put(entry_key(collection, key), (value.into(), size));
         self.bytes += size;
         while self.bytes > self.cap {
             let Some((_, (_, size))) = self.entries.pop_lru() else {
@@ -96,60 +94,6 @@ impl DocCache {
 }
 
 impl NativeBackend {
-    pub(super) fn text_search_paged(
-        &self,
-        collection_name: &str,
-        query: &str,
-        fields: &[String],
-        limit: usize,
-    ) -> Result<TextSearchResult> {
-        let store = self.require_store()?;
-        let version = store.collection_revision(collection_name)?.to_string();
-        #[cfg(test)]
-        self.pause_paged_test(super::paged_tests::PausePoint::TextRevision);
-        let cache_key =
-            crate::text_index::index_identity(Some(store.database_id()), collection_name, fields);
-        let db_path = self.db_path.as_ref().expect("paged backend has a path");
-        let dir = crate::derivative::derivative_path(db_path, &cache_key, "tantivy");
-        // The revision read above may predate a write whose index another
-        // search has since built; inside the build gate the revision is read
-        // again, and a build stamps its index with the revision of the
-        // snapshot it scanned, so the stamp never names older data.
-        let index = self.current_text_index(
-            &cache_key,
-            &version,
-            fields,
-            Some(&dir),
-            || Ok(store.collection_revision(collection_name)?.to_string()),
-            || {
-                TextIndex::build_from_rows(fields, |add| {
-                    let revision =
-                        store.for_each_document(collection_name, |key, doc| add(&key, &doc))?;
-                    Ok(revision.to_string())
-                })
-            },
-        )?;
-        // A hit deleted since the index was built is skipped; one that
-        // exists and cannot be read fails the search.
-        let mut hits = Vec::new();
-        for (score, key) in index.search(query, limit)? {
-            if hits.len() == limit {
-                break;
-            }
-            if let Some(document) = self.fetch_paged(collection_name, &key)? {
-                hits.push(SearchHit {
-                    document,
-                    score,
-                    source: Some("text".into()),
-                });
-            }
-        }
-        Ok(TextSearchResult {
-            hits,
-            term_coverage: Some(index.term_coverage(query)),
-        })
-    }
-
     /// Paged traversal: adjacency built from a redb scan (stamped per edge
     /// collection), vertex/edge documents resolved through the LRU cache.
     pub(super) fn traverse_paged(
@@ -158,6 +102,8 @@ impl NativeBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         let index = self.adjacency_index(&opts.edge_collection)?;
+        #[cfg(test)]
+        self.pause_paged_test(super::paged_tests::PausePoint::TraversalEdges);
         let source = PagedSource {
             backend: self,
             index: &index,
@@ -168,7 +114,11 @@ impl NativeBackend {
 
     /// Read one document in paged mode: LRU cache, then redb (embedding
     /// stripped — paged implies sidecar).
-    pub(super) fn fetch_paged(&self, collection_name: &str, key: &str) -> Result<Option<Value>> {
+    pub(super) fn fetch_paged(
+        &self,
+        collection_name: &str,
+        key: &str,
+    ) -> Result<Option<Arc<Value>>> {
         // Keep catalog validation, the redb snapshot, and any cache fill in
         // one read section. Writers retain the exclusive lock through cache
         // and sidecar publication, so old fills cannot outlive writes/drops.
@@ -180,28 +130,34 @@ impl NativeBackend {
         {
             return Ok(None);
         }
-        // The hit is a shared entry; its copy is made after the cache's
-        // mutex is released.
         let hit = self
             .doc_cache
             .as_ref()
             .and_then(|cache| cache.lock().ok()?.get(collection_name, key));
         if let Some(doc) = hit {
-            return Ok(Some((*doc).clone()));
+            return Ok(Some(doc));
         }
-        let Some(doc) = self
+        let Some((doc, stored_bytes)) = self
             .require_store()?
-            .get_document_raw(collection_name, key)?
+            .get_document_sized(collection_name, key)?
         else {
             return Ok(None);
         };
-        let doc = self.without_vector(doc);
+        // Unchanged rows already have an exact encoded length. Only a
+        // stripped embedding or marker requires recounting the smaller view.
+        let stripped = doc.get(super::vectors::EMBEDDING).is_some()
+            || doc.get(super::vectors::MARKER).is_some();
+        let doc = Arc::new(self.without_vector(doc));
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::ReadFill);
         if let Some(cache) = &self.doc_cache {
-            let (entry, size) = (doc.clone(), doc.to_string().len());
+            let size = if stripped {
+                cognigraph_core::json_text_len(&doc)
+            } else {
+                stored_bytes
+            };
             if let Ok(mut cache) = cache.lock() {
-                cache.put(collection_name, key, entry, size);
+                cache.put(collection_name, key, doc.clone(), size);
             }
         }
         Ok(Some(doc))
@@ -235,7 +191,7 @@ impl NativeBackend {
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::WritePublication);
         if let Some(cache) = &self.doc_cache {
-            let (entry, size) = (doc.clone(), doc.to_string().len());
+            let (entry, size) = (doc.clone(), cognigraph_core::json_text_len(doc));
             if let Ok(mut cache) = cache.lock() {
                 cache.put(collection_name, key, entry, size);
             }
@@ -289,19 +245,28 @@ struct PagedSource<'a> {
 }
 
 impl super::traversal::TraversalSource for PagedSource<'_> {
-    fn vertex(&self, vertex_id: &str) -> Result<Value> {
+    fn vertex(&self, vertex_id: &str) -> Result<Arc<Value>> {
         let found = match vertex_id.split_once('/') {
             Some((collection, key)) => self.backend.fetch_paged(collection, key)?,
             None => None,
         };
-        Ok(found.unwrap_or_else(|| json!({ "_id": vertex_id })))
+        Ok(found.unwrap_or_else(|| Arc::new(json!({ "_id": vertex_id }))))
     }
 
-    fn edge_keys(&self, vertex_id: &str) -> Vec<String> {
-        super::traversal::adjacent_keys(self.index, vertex_id, self.opts.direction)
+    fn index(&self) -> &super::AdjacencyIndex {
+        self.index
+    }
+    fn current(&self) -> bool {
+        // A commit can reach redb before its stamp is published. Only a
+        // change to this edge collection can invalidate the projection.
+        let collection = &self.opts.edge_collection;
+        self.backend.read_state().is_ok_and(|state| {
+            !state.committing.contains(collection)
+                && self.backend.collection_version(collection) == self.index.version
+        })
     }
 
-    fn edge(&self, key: &str) -> Result<Option<Value>> {
+    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>> {
         self.backend.fetch_paged(&self.opts.edge_collection, key)
     }
 }

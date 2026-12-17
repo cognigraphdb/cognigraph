@@ -2,12 +2,54 @@
 
 use super::*;
 
+/// Capacity and activity must be observed together. A local cancellation
+/// can precede reconstruction of its slot after a failed startup recovery.
+#[derive(Default)]
+pub(super) struct ActiveJobs {
+    pub(super) slots: HashSet<(String, String, String)>,
+    pub(super) cancellations: HashSet<(String, String, String)>,
+    pub(super) executing: Option<(String, String)>,
+}
+
+impl ActiveJobs {
+    fn counts(&self) -> [usize; 3] {
+        let mut queued = 0;
+        let mut running = 0;
+        for key in self.slots.difference(&self.cancellations) {
+            if self
+                .executing
+                .as_ref()
+                .is_some_and(|(tenant, id)| tenant == &key.0 && id == &key.2)
+            {
+                running += 1;
+            } else {
+                queued += 1;
+            }
+        }
+        [queued, running, self.cancellations.len()]
+    }
+}
+
+pub(super) struct StrandedJobState {
+    pub(super) failure: Option<String>,
+    pub(super) panicked: bool,
+}
+
 pub struct JobManager {
+    #[cfg(test)]
+    pub(crate) claimed: super::test_controls::Gate,
+    #[cfg(test)]
+    pub(crate) cleanup: super::test_controls::Gate,
+    #[cfg(test)]
+    pub(crate) handoff: super::test_controls::Gate,
+    #[cfg(test)]
+    pub(crate) idle_scan: super::test_controls::Gate,
     pub(super) raw_backend: Arc<dyn GraphBackend>,
     pub(super) transition_lock: AsyncMutex<()>,
     pub(super) scheduler: Mutex<FairQueue>,
     pub(super) scheduled: Mutex<HashSet<(String, String)>>,
-    pub(super) active_jobs: Mutex<HashSet<(String, String, String)>>,
+    pub(super) active_jobs: Mutex<ActiveJobs>,
+    pub(super) importing_tenants: Mutex<HashSet<String>>,
     pub(super) paused_tenants: Mutex<HashSet<String>>,
     /// Tenants whose durable jobs could not be recovered, with the error.
     /// Fenced like a paused tenant, but lifted only by a successful
@@ -18,7 +60,6 @@ pub struct JobManager {
     pub(super) import_fences: Mutex<HashMap<String, String>>,
     /// Bodies of recently stepped jobs, newest last, keyed by tenant and id.
     pub(super) step_bodies: Mutex<VecDeque<(String, String, Arc<JobBody>)>>,
-    pub(super) running_tenant: Mutex<Option<String>>,
     pub(super) shutting_down: AtomicBool,
     pub(super) batch_size: AtomicUsize,
     /// Documents per checkpoint of the model-bound kinds (`construct.draft`,
@@ -38,7 +79,7 @@ pub struct JobManager {
     pub(super) last_reconciliation: Mutex<HashMap<String, ReconcileResult>>,
     /// Jobs whose failure or requeue could not be written, keyed by tenant
     /// and id; `Some` carries the failure message to record.
-    pub(super) stranded: Mutex<HashMap<(String, String), Option<String>>>,
+    pub(super) stranded: Mutex<HashMap<(String, String), StrandedJobState>>,
     #[cfg(test)]
     pub(super) injected_write_faults: Mutex<Option<(Vec<JobStatus>, usize)>>,
     #[cfg(test)]
@@ -69,16 +110,24 @@ pub struct JobManager {
 impl JobManager {
     pub fn new(raw_backend: Arc<dyn GraphBackend>, batch_size: usize) -> Self {
         Self {
+            #[cfg(test)]
+            claimed: Default::default(),
+            #[cfg(test)]
+            cleanup: Default::default(),
+            #[cfg(test)]
+            handoff: Default::default(),
+            #[cfg(test)]
+            idle_scan: Default::default(),
             raw_backend,
             transition_lock: AsyncMutex::new(()),
             scheduler: Mutex::new(FairQueue::default()),
             scheduled: Mutex::new(HashSet::new()),
-            active_jobs: Mutex::new(HashSet::new()),
+            active_jobs: Mutex::new(ActiveJobs::default()),
+            importing_tenants: Mutex::new(HashSet::new()),
             paused_tenants: Mutex::new(HashSet::new()),
             unrecovered_tenants: Mutex::new(HashMap::new()),
             import_fences: Mutex::new(HashMap::new()),
             step_bodies: Mutex::new(VecDeque::new()),
-            running_tenant: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             batch_size: AtomicUsize::new(batch_size.max(1)),
             model_batch_size: AtomicUsize::new(1),
@@ -219,7 +268,7 @@ impl JobManager {
         let ready_tenants = scheduler.rotation.len();
         let scheduled = self.scheduled.lock().recover().len();
         drop(scheduler);
-        let active = self.active_jobs.lock().recover().len();
+        let active = self.active_jobs.lock().recover().counts();
         self.metrics.render(active, scheduled, ready_tenants)
     }
 
@@ -237,6 +286,11 @@ impl JobManager {
                 .recover()
                 .iter()
                 .map(|(tenant, error)| format!("tenant `{tenant}` data: {error}")),
+        );
+        errors.extend(
+            self.stranded.lock().recover().iter()
+                .filter(|(_, state)| state.panicked)
+                .map(|((tenant, id), _)| format!("tenant `{tenant}` job `{id}` could not be updated after a panic; see the server log")),
         );
         errors.extend(
             self.unrecovered_tenants

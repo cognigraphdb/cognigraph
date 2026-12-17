@@ -11,7 +11,7 @@ RUN bun run build
 
 # Build stage. Alpine's Rust targets musl and links both binaries statically,
 # so the runtime image needs no C library.
-FROM rust:1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS builder
+FROM rust:1-alpine@sha256:b8769b1979dc43609b76fbdedeef1cf9eab05958d18dea18cf8a73e6f50a4ba8 AS builder
 WORKDIR /app
 # build-base: mlua vendors LuaJIT and the server's allocator is C (cc + make).
 RUN apk add --no-cache build-base

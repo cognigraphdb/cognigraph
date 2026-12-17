@@ -241,10 +241,16 @@ fn restore(lua: &Lua, floats: &LuaTable, value: &LuaValue, json: &mut Value) -> 
         match json {
             Value::Number(number) if !number.is_f64() => {
                 let recorded = match &keys {
-                    Some(keys) => keys.raw_get::<bool>(key)?,
+                    Some(keys) => keys.raw_get::<bool>(key.clone())?,
                     None => false,
                 };
-                if recorded && let Some(float) = number.as_f64().and_then(Number::from_f64) {
+                // The record says the key held a whole float when it was
+                // read. A script may since have put an exact integer there:
+                // that value carries its own digits and stays an integer.
+                if recorded
+                    && !holds_exact_integer(&table.raw_get::<LuaValue>(key)?)
+                    && let Some(float) = number.as_f64().and_then(Number::from_f64)
+                {
                     *number = float;
                 }
             }
@@ -256,6 +262,10 @@ fn restore(lua: &Lua, floats: &LuaTable, value: &LuaValue, json: &mut Value) -> 
         }
     }
     Ok(())
+}
+
+fn holds_exact_integer(value: &LuaValue) -> bool {
+    matches!(value, LuaValue::UserData(data) if data.is::<ExactInteger>())
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use crate::functions::{Running, write_canonical};
 use crate::planner::LogicalPlan;
 
 use super::eval::eval_expr;
+use super::materialize::is_synthetic_var;
 use super::memory::weight;
 use super::run::RunCx;
 use super::{Deadline, Env, ExecutionError};
@@ -56,10 +57,13 @@ pub(super) fn apply_collect_sort_limit(
             let captured = match &collect.into {
                 Some(into) => Some(match &into.projection {
                     Some(projection) => eval_expr(projection, env, &eval_ctx)?,
-                    // Bare INTO captures all in-scope variables, sorted by
-                    // name for deterministic output.
+                    // Bare INTO captures the in-scope variables a query can
+                    // name, sorted for deterministic output. The names the
+                    // parser invented (an inline subquery's result, an
+                    // unnamed edge or path) are left out.
                     None => Value::Object(
                         env.iter()
+                            .filter(|(name, _)| !is_synthetic_var(name))
                             .collect::<std::collections::BTreeMap<_, _>>()
                             .into_iter()
                             .map(|(k, v)| (k.clone(), Value::clone(v)))
@@ -153,6 +157,29 @@ pub(super) fn apply_collect_sort_limit(
     Ok(())
 }
 
+/// `RETURN DISTINCT`: drop each value equal to an earlier one. The same
+/// canonical-key dedup as COLLECT, so equality is CGQL's (`2` and `2.0` are
+/// one value) and the first occurrence wins, both in order and in value
+/// shape (int 2 survives over a later 2.0). `check` runs before each value.
+pub(super) fn distinct_values(
+    values: Vec<Value>,
+    mut check: impl FnMut() -> Result<(), ExecutionError>,
+) -> Result<Vec<Value>, ExecutionError> {
+    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+    let mut unique: Vec<Value> = Vec::new();
+    let mut canonical = Vec::new();
+    for value in values {
+        check()?;
+        canonical.clear();
+        write_canonical(&value, &mut canonical);
+        if !seen.contains(&canonical) {
+            seen.insert(canonical.clone());
+            unique.push(value);
+        }
+    }
+    Ok(unique)
+}
+
 /// RETURN (and DISTINCT), over rows that already survived the tail.
 pub(super) fn apply_projection(
     plan: &LogicalPlan,
@@ -177,21 +204,8 @@ pub(super) fn apply_projection(
         .collect::<Result<Vec<_>, ExecutionError>>()?;
 
     if plan.distinct {
-        // Same canonical-key dedup as COLLECT: first occurrence wins, both
-        // in order and in value shape (int 2 survives over a later 2.0).
-        let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
-        let mut unique: Vec<Value> = Vec::new();
-        let mut canonical = Vec::new();
         let mut ticks = 0u32;
-        for value in projected {
-            deadline.check_every(&mut ticks)?;
-            canonical.clear();
-            write_canonical(&value, &mut canonical);
-            if !seen.contains(&canonical) {
-                seen.insert(canonical.clone());
-                unique.push(value);
-            }
-        }
+        let unique = distinct_values(projected, || deadline.check_every(&mut ticks))?;
         cx.record_stage(*stage, unique.len());
         *stage += 1;
         return Ok(unique);

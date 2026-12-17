@@ -184,9 +184,7 @@ async fn rows_serialize_as_the_existing_logical_ingest_documents() {
 }
 
 #[tokio::test]
-async fn materialized_mentions_keep_the_substring_rule_that_live_ingest_left() {
-    // The pinned materializer counts a name inside a longer word, so earlier
-    // generations stay verifiable; live ingest counts whole words only.
+async fn materialized_mentions_follow_live_word_boundaries() {
     let backend = NativeBackend::new();
     let config = config();
     let chunks = vec![Chunk {
@@ -204,7 +202,17 @@ async fn materialized_mentions_keep_the_substring_rule_that_live_ingest_left() {
         .map(|row| row.to.as_str())
         .collect();
     materialized.sort_unstable();
-    assert_eq!(materialized, ["entities/alpha", "entities/beta"]);
+    assert_eq!(materialized, ["entities/beta"]);
+    assert!(projection.validate_v1().is_err());
+    // Version 1 also issued an Alpha edge for "Alphabet".
+    let mut legacy = projection.clone();
+    let mut alpha = legacy.mentions[0].clone();
+    alpha.to = "entities/alpha".into();
+    alpha.key = "mention-f2e7caa01c45f6f6ec7309e0eeb75e82386709d7478ec0655fd26f9342772bf7".into();
+    legacy.mentions.push(alpha);
+    legacy.mentions.sort_by(|a, b| a.key.cmp(&b.key));
+    legacy.validate_v1().unwrap();
+    assert!(legacy.validate().is_err());
 
     ingest_chunks(&backend, "target-space", &config, &chunks, &[])
         .await

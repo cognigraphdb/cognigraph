@@ -28,7 +28,7 @@ impl PromotionManager {
                     .unwrap_or("?")
                     .to_string();
                 let record: PromotionDecision = serde_json::from_value(value).map_err(|error| {
-                    let error = super::storage::unparseable(DECISIONS_COLLECTION, &key, error);
+                    let error = unparseable(DECISIONS_COLLECTION, &key, error);
                     self.record_integrity_error(tenant, &error);
                     error
                 })?;
@@ -71,7 +71,7 @@ impl PromotionManager {
                     .unwrap_or("?")
                     .to_string();
                 let record: PromotionEvidence = serde_json::from_value(value).map_err(|error| {
-                    let error = super::storage::unparseable(EVIDENCE_COLLECTION, &key, error);
+                    let error = unparseable(EVIDENCE_COLLECTION, &key, error);
                     self.record_integrity_error(tenant, &error);
                     error
                 })?;

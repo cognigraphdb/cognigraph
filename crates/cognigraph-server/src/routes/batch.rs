@@ -56,6 +56,10 @@ async fn execute_batch(
 mod limit_tests;
 
 #[cfg(test)]
+#[path = "batch_merge_tests.rs"]
+mod merge_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cognigraph_core::CogniGraphError;

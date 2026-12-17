@@ -36,18 +36,19 @@ pub(super) fn deployment_payload_value() -> Value {
         "signed_at_ms": 1,
     })
 }
+/// A capability CAS root of its own: `tempfile` creates the directory under
+/// a fresh random name and refuses one that exists, so fixtures that
+/// parallel tests create at the same moment never share a path, and each
+/// fixture removes only its own directory.
 pub(super) struct TestCasRoot(pub(super) PathBuf);
 impl TestCasRoot {
     pub(super) fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "cognigraph-m26-capability-cas-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        if root.exists() {
-            fs::remove_dir_all(&root).expect("remove stale M26 capability CAS fixture");
-        }
-        fs::create_dir_all(root.join("tenants")).expect("create M26 capability CAS fixture");
+        let root = tempfile::Builder::new()
+            .prefix("cognigraph-m26-capability-cas-")
+            .tempdir()
+            .expect("create M26 capability CAS fixture")
+            .keep();
+        fs::create_dir(root.join("tenants")).expect("create M26 capability CAS tenant root");
         Self(root)
     }
 }
