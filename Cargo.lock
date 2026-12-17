@@ -346,7 +346,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "cognigraph-artifacts"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "cognigraph-core",
  "cognigraph-governance",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-auth"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "argon2",
  "async-trait",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cache"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-cli"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "cognigraph-artifacts",
  "cognigraph-core",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-construct"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-core"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "async-trait",
  "serde",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-embeddings"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-governance"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-lua"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "cognigraph-core",
  "cognigraph-native",
@@ -494,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-native"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-query"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "async-trait",
  "cognigraph-core",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "cognigraph-server"
-version = "2.10.0"
+version = "2.10.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1699,9 +1699,9 @@ dependencies = [
 
 [[package]]
 name = "inventory"
-version = "0.3.26"
+version = "0.3.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f6a34cdc93c0207f6866c9d06c997c5d1dba66f39aac2866d351f5911f67da1"
+checksum = "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe"
 dependencies = [
  "rustversion",
 ]

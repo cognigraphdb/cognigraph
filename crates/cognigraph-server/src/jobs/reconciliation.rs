@@ -16,6 +16,7 @@ impl JobManager {
             .await;
         if let Err(error) = &result
             && !matches!(error, CogniGraphError::ValidationError(_))
+            && !catalog_listing::store_busy(error)
         {
             self.mark_catalog_error(tenant, format!("reconciliation: {error}"));
         }

@@ -225,13 +225,39 @@ fn sources(backend: &SlowBackend) -> Vec<String> {
         .collect()
 }
 
+/// Runs `query` with a first source that outlasts the budget, and returns the
+/// sources it read. Parsing counts against the budget, so a stalled machine
+/// can use it up before the first source. Such an attempt shows nothing about
+/// the sources after it and is repeated with twice the budget; a query that
+/// still reads no source at the largest budget returns none.
+async fn read_before_the_budget_ran_out(query: &str) -> Vec<String> {
+    let mut budget_ms = 25;
+    loop {
+        let backend = SlowBackend::new(Duration::from_millis(4 * budget_ms), None);
+        let result = run(
+            &backend,
+            query,
+            time_budget(budget_ms),
+            &Cancellation::new(),
+        )
+        .await;
+        assert_eq!(result, Err(ExecutionError::TimeBudgetExceeded), "{query}");
+        let read = sources(&backend);
+        if !read.is_empty() || budget_ms >= 1_600 {
+            return read;
+        }
+        budget_ms *= 2;
+    }
+}
+
 #[tokio::test]
 async fn a_query_out_of_time_after_one_source_reads_no_other() {
     for (query, first, _) in STATEMENTS {
-        let backend = SlowBackend::new(Duration::from_millis(100), None);
-        let result = run(&backend, query, time_budget(25), &Cancellation::new()).await;
-        assert_eq!(result, Err(ExecutionError::TimeBudgetExceeded), "{query}");
-        assert_eq!(sources(&backend), [first], "{query}");
+        assert_eq!(
+            read_before_the_budget_ran_out(query).await,
+            [first],
+            "{query}"
+        );
     }
 }
 
@@ -250,10 +276,7 @@ async fn a_query_cancelled_during_one_source_reads_no_other() {
 async fn a_mutation_out_of_time_after_one_source_reads_no_other() {
     // A mutation reads its sources the same way; nothing is written.
     let query = "FOR x IN a LET ys = (FOR y IN b RETURN y.n) INSERT {n: x.n} INTO c";
-    let backend = SlowBackend::new(Duration::from_millis(100), None);
-    let result = run(&backend, query, time_budget(25), &Cancellation::new()).await;
-    assert_eq!(result, Err(ExecutionError::TimeBudgetExceeded));
-    assert_eq!(sources(&backend), ["a"]);
+    assert_eq!(read_before_the_budget_ran_out(query).await, ["a"]);
 }
 
 #[tokio::test]

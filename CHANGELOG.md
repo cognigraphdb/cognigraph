@@ -3,6 +3,30 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.4 - 2026-12-17
+
+- Fix (Enterprise): `GET /health/jobs` no longer answers 503 after a job met
+  the limit of open tenant stores (`COGNIGRAPH_MAX_OPEN_TENANT_STORES`). The
+  refusal was kept as a storage error until the tenant was recovered.
+- Tests only: more timing tests no longer fail on a machine that stalls.
+  2.10.0 to 2.10.3 have no published image; this version replaces them.
+
+## v2.10.3 - 2026-12-17
+
+- Tests only: two query deadline tests no longer fail on a machine that stalls.
+  No product change. 2.10.0 to 2.10.2 have no published image; this version
+  replaces them.
+
+## v2.10.2 - 2026-12-17
+
+- Dependencies: `inventory` 0.3.27. No behaviour change intended. 2.10.0 and
+  2.10.1 have no published image; this version replaces them.
+
+## v2.10.1 - 2026-12-16
+
+- Dependencies: `react-router` 8.5.5 in the Console. No behaviour change
+  intended. 2.10.0 has no published image; this version replaces it.
+
 ## v2.10.0 - 2026-12-16
 
 Enterprise and stored data:

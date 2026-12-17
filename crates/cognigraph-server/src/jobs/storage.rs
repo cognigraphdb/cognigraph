@@ -34,10 +34,12 @@ impl JobManager {
                 Ok(())
             }
             Err(error) => {
-                self.collection_errors
-                    .lock()
-                    .recover()
-                    .insert(tenant.into(), error.to_string());
+                if !catalog_listing::store_busy(&error) {
+                    self.collection_errors
+                        .lock()
+                        .recover()
+                        .insert(tenant.into(), error.to_string());
+                }
                 Err(error)
             }
         }
