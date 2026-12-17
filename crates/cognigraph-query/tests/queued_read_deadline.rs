@@ -175,17 +175,40 @@ fn time_budget(ms: u64) -> ExecutionBudget {
     }
 }
 
+/// Runs `query` with a first read that outlasts the budget, and returns the
+/// reads it started. Parsing counts against the budget, so a stalled machine
+/// can use it up before the first read. Such an attempt shows nothing about
+/// the reads after it and is repeated with twice the budget; a query that
+/// still starts no read at the largest budget returns none.
+async fn started_before_the_budget_ran_out(query: &str) -> Vec<String> {
+    let mut budget_ms = 25;
+    loop {
+        // The sleep is four times the budget, so the budget has passed when
+        // the read returns, however the clock runs.
+        let backend = Reads::new(First::Sleep(Duration::from_millis(4 * budget_ms)));
+        let result = run(
+            &backend,
+            query,
+            time_budget(budget_ms),
+            &Cancellation::new(),
+        )
+        .await;
+        assert_eq!(result, Err(ExecutionError::TimeBudgetExceeded), "{query}");
+        let started = backend.started();
+        if !started.is_empty() || budget_ms >= 1_600 {
+            return started;
+        }
+        budget_ms *= 2;
+    }
+}
+
 #[tokio::test]
 async fn a_first_read_that_uses_up_the_budget_starts_no_other() {
     let mut wrong = Vec::new();
     for (query, first) in ROUNDS {
-        // The first read sleeps four times the budget, so the budget has
-        // passed when it returns, however the clock runs.
-        let backend = Reads::new(First::Sleep(Duration::from_millis(100)));
-        let result = run(&backend, query, time_budget(25), &Cancellation::new()).await;
-        assert_eq!(result, Err(ExecutionError::TimeBudgetExceeded), "{query}");
-        if backend.started() != [first] {
-            wrong.push(format!("{query}: started {:?}", backend.started()));
+        let started = started_before_the_budget_ran_out(query).await;
+        if started != [first] {
+            wrong.push(format!("{query}: started {started:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -3,6 +3,12 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.3 - 2026-12-17
+
+- Tests only: two query deadline tests no longer fail on a machine that stalls.
+  No product change. 2.10.0 to 2.10.2 have no published image; this version
+  replaces them.
+
 ## v2.10.2 - 2026-12-17
 
 - Dependencies: `inventory` 0.3.27. No behaviour change intended. 2.10.0 and
