@@ -1,7 +1,12 @@
 // The standard gunzip stream accepts padding and may discard all output in
 // a buffer if the trailer fails. Native instead consumes each completed row
 // before checking the trailer, then requires another member or EOF.
-import { crc32, createInflateRaw } from "node:zlib";
+//
+// zlib drops the output of a write that fails. For damaged deflate data,
+// hand on what the bytes before the damaged byte decode to, whatever the
+// compression level or write size: a shadow inflater one write behind
+// replays the failing write one byte at a time. The CLI does the same.
+import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
 function corrupt(message: string, code = "Z_DATA_ERROR"): never {
   throw Object.assign(new Error(message), { code });
@@ -36,6 +41,17 @@ function headerLength(data: Buffer): number | undefined {
   return offset;
 }
 
+/** Write to an inflater; resolve to the error if this write fails. */
+function write(inflater: InflateRaw, part: Buffer): Promise<Error | undefined> {
+  return new Promise((resolve) => {
+    inflater.once("error", resolve);
+    inflater.write(part, (error) => {
+      inflater.off("error", resolve);
+      resolve(error ?? undefined);
+    });
+  });
+}
+
 export async function* gzipMembers(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
   const input = source[Symbol.asyncIterator]();
   let pending: Buffer = Buffer.alloc(0);
@@ -53,8 +69,13 @@ export async function* gzipMembers(source: AsyncIterable<Buffer>): AsyncGenerato
     }
     pending = pending.subarray(header);
     const inflater = createInflateRaw();
+    const shadow = createInflateRaw();
     const output: Buffer[] = [];
+    const replayed: Buffer[] = [];
     inflater.on("data", (chunk: Buffer) => output.push(chunk));
+    shadow.on("data", (chunk: Buffer) => replayed.push(chunk));
+    // write() reports each failure; these keep a late error event harmless.
+    for (const stream of [inflater, shadow]) stream.on("error", () => {});
     let checksum = 0,
       size = 0;
     try {
@@ -63,13 +84,14 @@ export async function* gzipMembers(source: AsyncIterable<Buffer>): AsyncGenerato
         // Keep read-ahead bounded even for a highly compressed member.
         const part = pending.subarray(0, 2048);
         const before = inflater.bytesWritten;
-        await new Promise<void>((resolve, reject) => {
-          inflater.once("error", reject);
-          inflater.write(part, () => {
-            inflater.off("error", reject);
-            resolve();
-          });
-        });
+        const damage = await write(inflater, part);
+        if (damage) {
+          replayed.length = 0;
+          for (let at = 0; at < part.length; at++)
+            if (await write(shadow, part.subarray(at, at + 1))) break;
+          yield* replayed;
+          throw damage;
+        }
         for (const chunk of output) {
           checksum = crc32(chunk, checksum);
           size = (size + chunk.length) >>> 0;
@@ -79,11 +101,14 @@ export async function* gzipMembers(source: AsyncIterable<Buffer>): AsyncGenerato
         // A raw inflater stops at the end of one deflate stream. Bytes it
         // didn't consume begin the trailer, even at a buffer boundary.
         const used = inflater.bytesWritten - before;
+        if (used) await write(shadow, part.subarray(0, used));
+        replayed.length = 0;
         pending = pending.subarray(used);
         if (used < part.length) break;
       }
     } finally {
       inflater.destroy();
+      shadow.destroy();
     }
     while (pending.length < 8) await fill();
     if (pending.readUInt32LE(0) !== checksum || pending.readUInt32LE(4) !== size)

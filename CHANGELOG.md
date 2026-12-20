@@ -20,9 +20,11 @@ fixes are named as such.
   temporary 429 with `Retry-After`.
 - Data integrity: `cognigraph import --from-arangodump` refuses, with the file
   and line and exit 3, duplicate declarations, keys containing NUL, documents
-  nested deeper than 100 levels, integers it cannot store exactly and fields
-  or names it would change. Multi-member gzip files read the same in preview
-  and import.
+  nested deeper than 100 levels, integers beyond the 64-bit range whose digits
+  do not name a double (ArangoDB writes large whole-number doubles as plain
+  digits; those import as doubles) and fields or names it would change.
+  Multi-member gzip files read the same in preview and import, and damaged
+  compressed data gives the same error at any compression level.
 - Build: publishing images from `main` no longer fails when a dependency is
   released after the version was integrated. Security advisories and the image
   vulnerability scan still block it.

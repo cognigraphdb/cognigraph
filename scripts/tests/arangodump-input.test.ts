@@ -16,8 +16,15 @@ const cases: {
   field?: string;
   error?: string;
   line?: number;
-}[] = JSON.parse(
-  readFileSync(join(import.meta.dir, "../../crates/cognigraph-cli/tests/dump_input.json"), "utf8"),
+  stored?: Record<string, unknown>;
+}[] = plain(
+  parseWithTypedNumbers(
+    readFileSync(
+      join(import.meta.dir, "../../crates/cognigraph-cli/tests/dump_input.json"),
+      "utf8",
+    ),
+    "float",
+  ),
 );
 let dir: string;
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,6 +67,8 @@ for (const sample of cases) {
     if (!error)
       for (const row of rows.filter((r) => r.trim())) {
         const expected = plain(parseWithTypedNumbers(row, "float"));
+        if (sample.stored && Object.hasOwn(sample.stored, expected._key))
+          expected.n = sample.stored[expected._key];
         expect(report.collections.items?.documents[expected._key]).toEqual(expected);
       }
   });

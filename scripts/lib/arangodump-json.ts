@@ -1,6 +1,20 @@
 // serde_json checks every input token, even in a field that a later member
 // replaces. Check those limits before JSON.parse loses the earlier spelling.
-import { type Json, parseWithTypedNumbers } from "./pyjson";
+import { namesDouble } from "./arangodump-doubles";
+import { type Json, PyFloat, parseWithTypedNumbers } from "./pyjson";
+
+const I64_MIN = -(2n ** 63n);
+const U64_MAX = 2n ** 64n - 1n;
+
+// An integer outside the 64-bit range is stored as the double it names.
+function outsideAsDouble(value: Json): Json {
+  if (typeof value === "bigint")
+    return value < I64_MIN || value > U64_MAX ? new PyFloat(Number(value)) : value;
+  if (Array.isArray(value)) return value.map(outsideAsDouble);
+  if (value !== null && typeof value === "object" && !(value instanceof PyFloat))
+    for (const key of Object.keys(value)) value[key] = outsideAsDouble(value[key]);
+  return value;
+}
 
 // Keep any BOM as input to the parser, which rejects it outside a string.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -22,6 +36,7 @@ export function parseDumpJson(bytes: Uint8Array): Json {
   const number = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
   let depth = 0;
   let quoted = false;
+  let outside = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] as string;
     if (quoted && ch === "\\") i = escapeEnd(text, i);
@@ -37,10 +52,15 @@ export function parseDumpJson(bytes: Uint8Array): Json {
       if (token.length >= 20 && !/[.eE]/.test(token)) {
         // Compare equal-length digits without constructing an arbitrary-size integer.
         const limit = token.startsWith("-") ? "-9223372036854775808" : "18446744073709551615";
-        if (token.length > 20 || token > limit) throw new Error("Integer outside Native range");
+        if (token.length > 20 || token > limit) {
+          // Refuse a token whose conversion to a double would change its value.
+          if (!namesDouble(token)) throw new Error("Integer changed by conversion to a double");
+          outside = true;
+        }
       }
       i = number.lastIndex - 1;
     }
   }
-  return parseWithTypedNumbers(text, "float");
+  const value = parseWithTypedNumbers(text, "float");
+  return outside ? outsideAsDouble(value) : value;
 }

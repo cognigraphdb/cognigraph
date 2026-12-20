@@ -81,13 +81,26 @@ A line can span members. Padding, intervening bytes and invalid headers,
 checksums or lengths give `corrupt_data_file`. The reader processes complete
 lines before checking the member trailer. An earlier row error takes
 precedence, and a final line without a newline requires a clean end of file.
+When the compressed data itself is damaged, the importer first processes the
+complete lines that the bytes before the damaged byte decode to, at any
+compression level, and then gives `corrupt_data_file`. A row error among
+those lines, such as `invalid_document` or `unique_violation`, takes
+precedence. The preview and the import read the file the same way.
 
 For dump metadata, structures and individual data lines, use UTF-8 JSON
 without a byte-order mark. The parser accepts up to 127 nested objects and
 arrays, including any envelope. It rejects unpaired surrogate escapes and
-non-finite numbers. Integer literals must fit the range `-9223372036854775808`
-through `18446744073709551615`. Outside that range, conversion to a double
-can lose precision. Write arbitrary-precision identifiers as strings.
+non-finite numbers. Integer literals in the range `-9223372036854775808`
+through `18446744073709551615` are stored exactly. Outside that range an
+integer literal is stored as the nearest double, and only when its digits name
+that double without changing it: the double's exact value
+(`18446744073709551616`), its shortest round-trip spelling
+(`18446744073709552000`), or the digits ArangoDB's own dump writes for it
+(`99999999999999990000000` for 1e23). Any other literal gives the error
+below, for example `18446744073709551617` and `18446744073709551618`, which
+would both silently become 2^64, and `-9223372036854775809`. Two spellings of
+one double are the same value, so a unique index refuses the second. Write
+arbitrary-precision identifiers as strings.
 Numbers with a fraction or exponent use double precision. These checks also
 apply to overwritten fields. The error is `corrupt_dump_metadata`,
 `corrupt_structure_file` or `corrupt_data_file` according to the source.

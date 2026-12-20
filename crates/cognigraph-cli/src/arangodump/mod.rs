@@ -6,6 +6,8 @@
 //! invocation's staging directory until publication links a finished store
 //! to a path that did not exist.
 
+mod doubles;
+mod gzip;
 mod input;
 mod layout;
 mod load;

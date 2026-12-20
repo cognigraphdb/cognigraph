@@ -76,6 +76,9 @@ fn shared_raw_inputs() {
             for row in rows.into_iter().filter(|row| !row.trim().is_empty()) {
                 let mut expected: Value = serde_json::from_str(row).unwrap();
                 let key = expected["_key"].as_str().unwrap().to_string();
+                if let Some(stored) = case["stored"].get(&key) {
+                    expected["n"] = stored.clone();
+                }
                 let output = temp.path().join(format!("{key}.json"));
                 let run = cli()
                     .args(["store", "export-row"])

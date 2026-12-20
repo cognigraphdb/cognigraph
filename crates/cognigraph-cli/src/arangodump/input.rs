@@ -2,8 +2,10 @@
 
 use serde_json::Value;
 
-/// serde_json falls back to a rounded double for integer literals beyond
-/// i64::MIN..=u64::MAX. Check the original tokens, including overwritten
+/// serde_json reads an integer literal beyond i64::MIN..=u64::MAX as the
+/// nearest double. Accept that only when the token names the double without
+/// changing a written value: its exact value, its shortest spelling or the
+/// dumper's spelling. Check the original tokens, including overwritten
 /// fields, before their spelling disappears. Leave JSON syntax, decimal and
 /// exponent parsing and the container limit to serde_json.
 pub(super) fn parse(bytes: &[u8]) -> Option<Value> {
@@ -32,7 +34,9 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Value> {
                     } else {
                         b"18446744073709551615"
                     };
-                    if token.len() > bound.len() || token > bound {
+                    if (token.len() > bound.len() || token > bound)
+                        && !std::str::from_utf8(token).is_ok_and(super::doubles::names_double)
+                    {
                         return None;
                     }
                 }

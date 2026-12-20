@@ -745,3 +745,6 @@ fn dump_depth_counts_the_stored_document_only() {
 
 #[path = "arangodump_cli/input.rs"]
 mod input;
+
+#[path = "arangodump_cli/gzip.rs"]
+mod gzip;

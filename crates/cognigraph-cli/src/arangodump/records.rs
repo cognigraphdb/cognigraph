@@ -9,7 +9,6 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-use flate2::read::MultiGzDecoder;
 use serde_json::Value;
 
 use super::load::Failure;
@@ -32,11 +31,10 @@ pub(crate) struct Budget {
 }
 
 fn reader(path: &Path) -> std::io::Result<Box<dyn BufRead>> {
-    let file = File::open(path)?;
     Ok(if path.extension().is_some_and(|e| e == "gz") {
-        Box::new(BufReader::new(MultiGzDecoder::new(BufReader::new(file))))
+        Box::new(BufReader::new(super::gzip::Members::open(path)?))
     } else {
-        Box::new(BufReader::new(file))
+        Box::new(BufReader::new(File::open(path)?))
     })
 }
 
