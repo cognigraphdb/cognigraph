@@ -51,6 +51,12 @@ interface PendingRead {
   latest?: GraphDocument | null;
 }
 
+/** Whether rows read from the server show a key last seen deleted. Each such
+ * key is then known to be stored again. */
+function storedAgain(deleted: Set<string>, rows: readonly GraphDocument[]) {
+  return rows.filter((row) => deleted.delete(row._key)).length > 0;
+}
+
 interface CollectionsScreenProps {
   api: CogniGraphApi;
   connection: ConnectionStatus;
@@ -94,8 +100,12 @@ export function CollectionsScreen({
   /** A page or search may observe a newer version while an exact read
    * after creation or an embedding request is in flight. */
   const pendingReads = useRef(new Set<PendingRead>());
+  /** Keys last seen deleted or missing. The count was read after that, or is
+   * read again when the document is seen stored again. */
+  const deletedKeys = useRef(new Set<string>());
   const beginObservation = () => {
     return (rows: readonly GraphDocument[], missing?: readonly string[]) => {
+      for (const key of missing ?? []) deletedKeys.current.add(key);
       for (const pending of pendingReads.current) {
         if (!pending.read.onScreen()) continue;
         const match = rows.find((row) => row._key === pending.key);
@@ -143,12 +153,14 @@ export function CollectionsScreen({
   const beginRequest = useViewOrigin(collection, api);
   const elsewhere = ` in ${collection}`;
   // A new search result selects its first hit unless the selection is among
-  // the hits or is the document just created.
+  // the hits, is the document just created or is held back until a read
+  // confirms it.
   const hits = searchState.result?.documents;
+  const heldHits = searchState.unsettled;
   useEffect(() => {
     if (!hits) return;
-    setSelectedKey((current) => keptSelection(current, hits, createdKey.current));
-  }, [hits]);
+    setSelectedKey((current) => keptSelection(current, hits, createdKey.current, heldHits));
+  }, [hits, heldHits]);
   const browsed = useCollectionPage(api, collection, {
     page,
     pageSize,
@@ -158,14 +170,38 @@ export function CollectionsScreen({
     createdKey: created?._key,
     onPage: setPage,
     beginObservation,
-    onLoaded: (rows, offPage) => {
+    onLoaded: (rows, offPage, unsettled) => {
       const retained = offPage?._key ?? createdKey.current;
-      setSelectedKey((current) => keptSelection(current, rows, retained));
+      setSelectedKey((current) => keptSelection(current, rows, retained, unsettled));
+      if (storedAgain(deletedKeys.current, offPage ? [...rows, offPage] : rows))
+        browsed.readCount();
     },
   });
+  // A search shows what other writers did since the count was read. More hits
+  // than the count, or a document seen deleted, reads the count again. More
+  // hits ask once per count and number of hits: a catalog that trails the
+  // list is not asked again for every rendering of the same result.
+  const countNow = useRef(browsed.total);
+  countNow.current = browsed.total;
+  const readCount = useRef(browsed.readCount);
+  readCount.current = browsed.readCount;
+  const countAsked = useRef<{ count: number; hits: number }>(undefined);
+  useEffect(() => {
+    if (!hits) return;
+    const counted = countNow.current;
+    const asked = countAsked.current;
+    const exceeds =
+      counted !== undefined &&
+      hits.length > counted &&
+      (asked?.count !== counted || hits.length > asked.hits);
+    if (exceeds) countAsked.current = { count: counted, hits: hits.length };
+    if (storedAgain(deletedKeys.current, hits) || exceeds) readCount.current();
+  }, [hits]);
 
   if (pagedCollection !== collection) {
     conflicted.current.clear();
+    deletedKeys.current.clear();
+    countAsked.current = undefined;
     setPagedCollection(collection);
     setPage(1);
     setSearch(targetKey ?? "");
@@ -287,6 +323,8 @@ export function CollectionsScreen({
       if (pending.key === key && pending.read.onScreen()) pending.latest = document;
     }
     conflicted.current.delete(key);
+    if (document) deletedKeys.current.delete(key);
+    else deletedKeys.current.add(key);
     const confirm = readBack ? refreshChanged : undefined;
     browsed.applyWrite(key, document, confirm);
     searchState.applyWrite(key, document, confirm);

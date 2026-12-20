@@ -19,6 +19,11 @@ export function withWrites(rows: GraphDocument[], writes: AcknowledgedWrites): G
 
 export type ConfirmRead = (key: string) => Promise<void>;
 
+/** How long a page or search result waits for its confirmation reads before
+ * it shows the rows they do not dispute. A read of one key can take up to the
+ * request timeout; the rest of the result does not wait that long. */
+export const CONFIRMATION_WAIT_MS = 1000;
+
 /** One page or search in flight. A write receipt supersedes a late result.
  * An exact read that completed meanwhile may itself be older than that result.
  * Resolve only disagreements, before making the late result actionable. */
@@ -31,6 +36,11 @@ export class OverlappingWrites {
   private readonly asked = new Set<string>();
   /** Keys another answer said were stored in a version not read yet. */
   private readonly disputed = new Set<string>();
+  /** Keys whose confirmation the current round asked for: their own read
+   * lands among `landed` and settles them. */
+  private confirming?: ReadonlySet<string>;
+  /** Keys whose confirmation read has not finished, whatever landed since. */
+  private readonly outstanding = new Set<string>();
 
   record(key: string, value: GraphDocument | null, confirm?: ConfirmRead) {
     this.rows.set(key, value);
@@ -60,7 +70,36 @@ export class OverlappingWrites {
     return this.asked.has(key);
   }
 
+  /** The keys a confirmation is still to settle: its read is out or recorded
+   * nothing, another answer disputed the key, or it was read again while the
+   * confirmations were out. */
+  unsettled(): ReadonlySet<string> {
+    const again = [...(this.landed ?? [])].filter((key) => !this.confirming?.has(key));
+    return new Set([...this.outstanding, ...this.asked, ...this.disputed, ...again]);
+  }
+
+  /** Confirms the keys on which the result and the reads recorded meanwhile
+   * disagree. If that takes longer than `CONFIRMATION_WAIT_MS`, `early` is
+   * called once with the keys still unsettled, so the rest can be shown. */
   async reconcile(
+    rows: GraphDocument[],
+    missing?: string[],
+    disputedKey?: string,
+    confirmDispute?: ConfirmRead,
+    early?: (unsettled: ReadonlySet<string>) => void,
+  ) {
+    const timer = early
+      ? setTimeout(() => early(this.unsettled()), CONFIRMATION_WAIT_MS)
+      : undefined;
+    try {
+      await this.confirmDisagreements(rows, missing, disputedKey, confirmDispute);
+    } finally {
+      clearTimeout(timer);
+      this.confirming = undefined;
+    }
+  }
+
+  private async confirmDisagreements(
     rows: GraphDocument[],
     missing?: string[],
     disputedKey?: string,
@@ -70,9 +109,10 @@ export class OverlappingWrites {
     // A direct save/delete supersedes both branches. An overlapping lookup
     // needs just one confirmation, even when both branches also disagree.
     const confirmed = new Set<string>();
+    this.confirming = confirmed;
     if (disputedKey && confirmDispute && !this.rows.has(disputedKey)) {
       this.asked.add(disputedKey);
-      checks.push(confirmDispute(disputedKey));
+      checks.push(this.ask(disputedKey, confirmDispute));
       confirmed.add(disputedKey);
     }
     let compare: string[] = [...this.reads.keys()];
@@ -90,7 +130,7 @@ export class OverlappingWrites {
           (row && JSON.stringify(prior?.raw) !== JSON.stringify(row.raw))
         ) {
           this.asked.add(key);
-          checks.push(confirm(key));
+          checks.push(this.ask(key, confirm));
           confirmed.add(key);
         }
       }
@@ -110,8 +150,14 @@ export class OverlappingWrites {
     }
   }
 
+  private ask(key: string, confirm: ConfirmRead) {
+    this.outstanding.add(key);
+    return confirm(key).finally(() => this.outstanding.delete(key));
+  }
+
   clear() {
     this.rows.clear();
+    this.outstanding.clear();
     this.reads.clear();
     this.asked.clear();
     this.disputed.clear();

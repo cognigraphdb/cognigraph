@@ -19,8 +19,13 @@ interface PageRequest {
   /** A refresh already read the destination page. */
   onPage: (page: number) => void;
   beginObservation?: () => (rows: GraphDocument[], missing?: string[]) => void;
-  /** Rows were read from the server. */
-  onLoaded: (documents: GraphDocument[], offPage?: GraphDocument) => void;
+  /** Rows were read from the server. `unsettled`: keys held back until a
+   * read confirms them; the full rows follow. */
+  onLoaded: (
+    documents: GraphDocument[],
+    offPage?: GraphDocument,
+    unsettled?: ReadonlySet<string>,
+  ) => void;
 }
 
 interface PageSource {
@@ -180,38 +185,80 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
           if (stillSelected()) break;
         }
         if (!active) return;
-        const rows = result.rows.map((item) => normalizeDocument(item, collection));
+        const answer = result;
+        const rows = answer.rows.map((item) => normalizeDocument(item, collection));
+        // What was reported as read, so an early showing is not repeated.
+        const reported = new Set<GraphDocument | string>();
+        // `unsettled`: shown before these keys' confirmations land. Each shows
+        // no more than the screen already shows of it, so the early rows never
+        // carry a version the pending read could prove outdated or deleted.
+        const present = (unsettled?: ReadonlySet<string>) => {
+          let shownOffPage = offPage;
+          let kept = retained;
+          if (offPageKey && own.writes.rows.has(offPageKey)) {
+            shownOffPage = own.writes.rows.get(offPageKey) ?? undefined;
+            kept = true;
+          }
+          let documents = withWrites(rows, own.writes.rows);
+          let gone = missing;
+          if (unsettled?.size) {
+            const before = (key: string) =>
+              shown.current?.owner === owner ? heldDocument(shown.current, key) : undefined;
+            documents = documents.flatMap((doc) => {
+              if (!unsettled.has(doc._key)) return [doc];
+              const held = before(doc._key);
+              return held ? [held] : [];
+            });
+            if (offPageKey && unsettled.has(offPageKey)) {
+              shownOffPage = before(offPageKey);
+              kept = true;
+            }
+            if (gone && unsettled.has(gone)) gone = undefined;
+          }
+          const destination = pageOwner(collection, answer.page, pageSize, revision);
+          // Change the offset and its rows in one render. An intermediate
+          // empty page would unmount the inspector and lose a surviving draft.
+          if (answer.page !== page) {
+            corrected.current = destination;
+            latest.current.onPage(answer.page);
+          }
+          settle({
+            owner: destination,
+            api,
+            collection,
+            documents,
+            offPage: shownOffPage,
+            hasNext: answer.hasNext,
+          });
+          // A failed exact lookup keeps the inspector open without confirming
+          // the cached document still exists.
+          const fresh = rows.filter(
+            (row) =>
+              !own.writes.rows.has(row._key) && !unsettled?.has(row._key) && !reported.has(row),
+          );
+          if (shownOffPage && !kept && !reported.has(shownOffPage)) fresh.push(shownOffPage);
+          const lost =
+            gone && !own.writes.rows.has(gone) && !reported.has(gone) ? [gone] : undefined;
+          for (const item of [...fresh, ...(lost ?? [])]) reported.add(item);
+          observed?.(fresh, lost);
+          latest.current.onLoaded(documents, shownOffPage, unsettled);
+        };
+        // A slow confirmation holds back only the keys it is to settle. A
+        // read that moved to another page waits for it: showing that page
+        // first would end this read before its confirmations land.
         await own.writes.reconcile(
           offPage && !retained ? [...rows, offPage] : rows,
           missing ? [missing] : undefined,
+          undefined,
+          undefined,
+          answer.page === page
+            ? (unsettled) => {
+                if (active) present(unsettled);
+              }
+            : undefined,
         );
         if (!active) return;
-        if (offPageKey && own.writes.rows.has(offPageKey)) {
-          offPage = own.writes.rows.get(offPageKey) ?? undefined;
-          retained = true;
-        }
-        const documents = withWrites(rows, own.writes.rows);
-        const destination = pageOwner(collection, result.page, pageSize, revision);
-        // Change the offset and its rows in one render. An intermediate
-        // empty page would unmount the inspector and lose a surviving draft.
-        if (result.page !== page) {
-          corrected.current = destination;
-          latest.current.onPage(result.page);
-        }
-        settle({
-          owner: destination,
-          api,
-          collection,
-          documents,
-          offPage,
-          hasNext: result.hasNext,
-        });
-        // A failed exact lookup keeps the inspector open without confirming
-        // the cached document still exists.
-        const fresh = rows.filter((row) => !own.writes.rows.has(row._key));
-        if (offPage && !retained) fresh.push(offPage);
-        observed?.(fresh, missing && !own.writes.rows.has(missing) ? [missing] : undefined);
-        latest.current.onLoaded(documents, offPage);
+        present();
       })
       .catch((cause: Error) => {
         if (active) setError(`Documents: ${cause.message}`);
@@ -273,6 +320,9 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       }
       setCounts((count) => count + 1);
     },
+    /** Reads the count again and nothing else: rows read just now showed a
+     * document the count may not include. */
+    readCount: () => setCounts((count) => count + 1),
     /** Another answer said the document is stored in a version not read yet:
      * a page still to come confirms the key before showing it. */
     dispute: (key: string, confirm: ConfirmRead) => {

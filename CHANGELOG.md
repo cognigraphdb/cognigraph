@@ -13,8 +13,9 @@ fixes are named as such.
 - Console: overlapping page and search reads, reconnects, late saves,
   refused embeddings and deletions no longer embed outdated text, bring back
   or keep a deleted row, drop a replacement or its draft, report a live
-  document as deleted or leave a stale count. After a failed reload, Generate
-  reloads the document first.
+  document as deleted or leave a stale count. One slow reread no longer holds
+  back a whole page or search. After a failed reload, Generate reloads the
+  document first.
 - Data integrity (Enterprise): snapshot import, repair and reconciliation of
   evaluation jobs check the stored copies of a job before changing storage and
   answer 409 or 503 naming the job. The job admission routes document their

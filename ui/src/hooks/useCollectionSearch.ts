@@ -56,7 +56,12 @@ export function useCollectionSearch(
     setRunning(true);
     const own: AwaitedSearch = { api, collection, writes: new OverlappingWrites() };
     let observed: ReturnType<NonNullable<typeof beginObservation>> | undefined;
-    const show = (result: CollectionSearchResult) => {
+    // Missing keys already reported: an early showing is not repeated.
+    const reportedMissing = new Set<string>();
+    // `unsettled`: shown before these keys' confirmations land. Each shows no
+    // more than the screen already shows of it, so the early rows never
+    // carry a version the pending read could prove outdated or deleted.
+    const show = (result: CollectionSearchResult, unsettled?: ReadonlySet<string>) => {
       if (!active) return;
       // Wait for the full result if an overlapping read already answered.
       if (result.pending && own.writes.needsConfirmation(query)) return;
@@ -75,25 +80,46 @@ export function useCollectionSearch(
         : editing && (unconfirmed || result.disputedKey === query)
           ? shown.current?.result.documents.find((doc) => doc._key === query)
           : undefined;
-      const missingKeys = result.missingKeys?.filter(
+      let missingKeys = result.missingKeys?.filter(
         (key) => (key !== query || !exact) && !own.writes.rows.get(key),
       );
       let rows = exact
         ? result.documents.map((doc) => (doc._key === query ? exact : doc))
         : result.documents;
       if (exact && !rows.includes(exact)) rows = [exact, ...rows];
-      const documents = withWrites(rows, own.writes.rows).filter(
+      let documents = withWrites(rows, own.writes.rows).filter(
         (doc) => !missingKeys?.includes(doc._key),
       );
+      let exactKey = exact ? query : result.exactKey;
+      if (unsettled?.size) {
+        const before = (key: string) =>
+          shown.current?.result.documents.find((doc) => doc._key === key);
+        documents = documents.flatMap((doc) => {
+          if (!unsettled.has(doc._key)) return [doc];
+          const held = before(doc._key);
+          return held ? [held] : [];
+        });
+        const held = unsettled.has(query) ? before(query) : undefined;
+        if (held && !documents.includes(held)) documents = [held, ...documents];
+        if (unsettled.has(query)) exactKey = held ? query : undefined;
+        missingKeys = missingKeys?.filter((key) => !unsettled.has(key));
+      }
       // Only fresh results supersede a pending read. A retry can retain
       // earlier rows and a late text result can repeat the initial exact hit.
       const prior = new Set(shown.current?.result.documents);
+      const lost = missingKeys?.filter((key) => !reportedMissing.has(key));
+      for (const key of lost ?? []) reportedMissing.add(key);
       observed?.(
         documents.filter((doc) => !prior.has(doc) && !own.writes.rows.has(doc._key)),
-        missingKeys,
+        lost,
       );
-      const exactKey = exact ? query : result.exactKey;
-      settle({ owner, api, collection, result: { ...result, documents, exactKey, missingKeys } });
+      settle({
+        owner,
+        api,
+        collection,
+        result: { ...result, documents, exactKey, missingKeys },
+        unsettled,
+      });
     };
     const search = async () => {
       if (!repeated) return loadCollectionSearch(api, collection, query, show);
@@ -119,11 +145,13 @@ export function useCollectionSearch(
       void search()
         .then(async (result) => {
           if (!active) return;
+          // A slow confirmation holds back only the keys it is to settle.
           await own.writes.reconcile(
             result.documents,
             result.missingKeys,
             result.disputedKey,
             confirm.current,
+            (unsettled) => show(result, unsettled),
           );
           show(result);
         })
@@ -147,6 +175,8 @@ export function useCollectionSearch(
     query && settled?.owner === owner && settled.api === api ? settled.result : undefined;
   return {
     result,
+    /** Keys this result holds back until a read confirms them. */
+    unsettled: result ? settled?.unsettled : undefined,
     searching: Boolean(query && connected && (!result || result.pending || running)),
     retry: () => setRevision((current) => current + 1),
     /** Another answer said the document is stored in a version not read yet:
@@ -185,4 +215,6 @@ interface AwaitedSearch extends SearchSource {
 interface SettledSearch extends SearchSource {
   owner: string;
   result: CollectionSearchResult;
+  /** Keys held back until a read confirms them; the full result follows. */
+  unsettled?: ReadonlySet<string>;
 }

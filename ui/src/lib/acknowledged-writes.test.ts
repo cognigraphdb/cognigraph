@@ -258,3 +258,41 @@ describe("OverlappingWrites.reconcile", () => {
     expect(writes.rows.has("alpha")).toBe(false);
   });
 });
+
+describe("the keys a slow confirmation holds back", () => {
+  test("a key stays unsettled while its confirmation is out, even when another read of it lands", async () => {
+    const writes = new OverlappingWrites();
+    const gate = held();
+    const confirm = async () => {
+      await gate.done;
+    };
+    writes.record("k", doc("k", "first read"), confirm);
+    const early: ReadonlySet<string>[] = [];
+    const settled = writes.reconcile(
+      [doc("k", "result")],
+      undefined,
+      undefined,
+      undefined,
+      (keys) => early.push(keys),
+    );
+    // A read that started earlier lands now, carrying a confirmation too.
+    writes.record("k", doc("k", "older read"), confirm);
+    expect(writes.unsettled().has("k")).toBe(true);
+    await Bun.sleep(1100);
+    expect(early.map((keys) => [...keys])).toEqual([["k"]]);
+    gate.open();
+    await settled;
+  });
+
+  test("a confirmation answered within the wait shows nothing early", async () => {
+    const writes = new OverlappingWrites();
+    writes.record("k", doc("k", "read"), async () => {});
+    const early: ReadonlySet<string>[] = [];
+    await writes.reconcile([doc("k", "result")], undefined, undefined, undefined, (keys) =>
+      early.push(keys),
+    );
+    await Bun.sleep(1100);
+    expect(early).toEqual([]);
+    expect(writes.unsettled().size).toBe(1);
+  });
+});
