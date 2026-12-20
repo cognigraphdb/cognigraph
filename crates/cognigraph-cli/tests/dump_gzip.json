@@ -2,6 +2,10 @@
   "about": "Gzip data files shared by the CLI and the reference reader. A member is gzip with stored deflate blocks; a number in a member or stored block stands for that many spaces. Every case runs in both readers and, for the CLI, in both modes.",
   "structure": {"parameters":{"name":"items","type":2},"indexes":[{"type":"persistent","unique":true,"fields":["n"]}]},
   "cases": [
+    {"case":"damage after a pending match","parts":[{"header":{}},{"stored":[227,"{\"_key\":\"a\",\"_rev\":1,\"n\":1}\n",32491]},{"hex":"0282d1cbfec700"}],"error":"duplicate_key","dropped":1},
+    {"case":"missing final byte after a pending match","parts":[{"header":{}},{"stored":[227,"{\"_key\":\"a\",\"_rev\":1,\"n\":1}\n",32491]},{"hex":"0282d1cbfec7"}],"error":"duplicate_key","dropped":1},
+    {"case":"a duplicate crossing byte 8192 with 1 trailer bytes","parts":[{"hex":"1f8b0800000000000013edd9b10980300004c0de29c2d736b6592658a4b24b214870f72ce002c2dd1a37d3aefea4e6cc9e36fa9d7abc5b0100000000000000ca6fcccffe5f7c"}],"error":"duplicate_key","dropped":1},
+    {"case":"a duplicate crossing byte 8192 with 0 trailer bytes","parts":[{"hex":"1f8b0800000000000013edd9b10980300004c0de29c2d736b6592658a4b24b214870f72ce002c2dd1a37d3aefea4e6cc9e36fa9d7abc5b0100000000000000ca6fcccffe5f"}],"error":"duplicate_key","dropped":1},
     {"case":"padding after the last member","parts":[{"member":["{\"_key\":\"one\",\"_rev\":\"1\",\"n\":1}\n"]},{"hex":"00"}],"error":"corrupt_data_file","dropped":1},
     {"case":"padding before another member","parts":[{"member":["{\"_key\":\"one\",\"_rev\":\"1\",\"n\":1}\n"]},{"hex":"00"},{"member":["{\"_key\":\"two\",\"_rev\":\"1\",\"n\":2}\n"]}],"error":"corrupt_data_file","dropped":1},
     {"case":"members split a line and may be empty","parts":[{"member":["{\"_key\""]},{"member":[]},{"member":[":\"one\",\"_rev\":\"1\",\"n\":1}\n{\"_key\":\"two\",\"_rev\":\"1\",\"n\":2}\n"]}],"keys":["one","two"],"dropped":2},

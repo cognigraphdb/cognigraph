@@ -345,6 +345,7 @@ impl PromotionManager {
                         body: body_origin,
                     },
                 )?;
+                self.jobs.validate_snapshot_body(&job, body_origin)?;
                 continue 'bodies;
             }
             if let Some(body) = detached {

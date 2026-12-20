@@ -35,6 +35,7 @@ let editing: string | undefined;
 let missingReports: string[][] = [];
 /** Whether the exact read of the searched key finds it missing. */
 let exactMissing = false;
+let confirmMoved: ((key: string) => Promise<void>) | undefined;
 function Probe() {
   seen = useCollectionSearch(
     api,
@@ -45,6 +46,7 @@ function Probe() {
     () => (_rows, missing) => {
       if (missing?.length) missingReports.push([...missing]);
     },
+    confirmMoved,
   );
   return null;
 }
@@ -67,6 +69,7 @@ async function heldSearch(hits: string[]) {
     if (exactMissing) return Response.json({ error: "not found" }, { status: 404 });
     return Response.json(original.nebula);
   }) as typeof fetch;
+  confirmMoved = undefined;
   missingReports = [];
   const { unmount } = await env.mount(env.React.createElement(Probe));
   unmounts.push(unmount);
@@ -228,4 +231,52 @@ describe("a search result whose confirmation read is slow", () => {
       exactMissing = false;
     }
   });
+});
+
+for (const outcome of ["missing", "unknown", "cancelled"]) {
+  test(`a draft opened while another search hit is checked survives a lost match: ${outcome}`, async () => {
+    editing = undefined;
+    const release = await heldSearch(["other"]);
+    await release();
+    const moved = heldConfirmation();
+    const check = heldConfirmation();
+    globalThis.fetch = (async (url) =>
+      new URL(String(url)).pathname === "/api/search/text"
+        ? Response.json({ results: [{ document: { ...original.nebula, title: "new" } }] })
+        : Response.json(original.nebula)) as typeof fetch;
+    confirmMoved = (key) => (key === "nebula" ? check.confirm(key) : moved.confirm(key));
+    await env.React.act(async () => seen?.retry());
+    await wait(400);
+    expect(check.asked).toEqual(["nebula"]);
+    editing = "other";
+    if (outcome !== "missing") {
+      await wait(CONFIRMATION_WAIT_MS + 100);
+      expect(rows()).toContain("other:Mentions nebula");
+      if (outcome === "cancelled") editing = undefined;
+    }
+    await check.land("nebula", doc("nebula", "verified"));
+    expect(rows()).toEqual(
+      outcome === "cancelled" ? ["nebula:verified"] : ["nebula:verified", "other:Mentions nebula"],
+    );
+    expect(moved.asked).toEqual(["other"]);
+    if (outcome === "missing") await moved.land("other", null);
+    else await moved.fail();
+    expect(rows()?.includes("other:Mentions nebula")).toBe(outcome === "unknown");
+  });
+}
+
+test("a repeated search does not keep the edited row its exact read found missing", async () => {
+  editing = undefined;
+  const release = await heldSearch(["nebula"]);
+  await release();
+  expect(rows()).toEqual(["nebula:Nebula original"]);
+  editing = "nebula";
+  globalThis.fetch = (async (url) =>
+    new URL(String(url)).pathname === "/api/search/text"
+      ? Response.json({ results: [] })
+      : Response.json({ error: "not found" }, { status: 404 })) as typeof fetch;
+  await env.React.act(async () => seen?.retry());
+  await wait(400);
+  expect(rows()).toEqual([]);
+  expect(missingReports).toContainEqual(["nebula"]);
 });

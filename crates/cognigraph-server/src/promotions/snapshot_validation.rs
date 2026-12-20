@@ -183,6 +183,7 @@ impl PromotionManager {
                 let existing = self
                     .validate_job_lineage(snapshot, collection, key, &value, &job)
                     .await?;
+                self.jobs.validate_snapshot_body(&job, body_origin)?;
                 if !referenced_job_ids.contains(key.as_str()) {
                     continue;
                 }

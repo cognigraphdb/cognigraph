@@ -1,7 +1,11 @@
 //! Recovery validation.
 
 use super::evaluation_source::JobOrigin;
+use super::validation::INPUT_TOO_LARGE;
 use super::*;
+
+/// The refusal of a body whose execution is not that of its submitted input.
+const EXECUTION_MISMATCH: &str = "the body's execution differs from its submitted input";
 
 /// Split snapshots can carry either half, both halves, or neither.
 pub(crate) struct JobOrigins {
@@ -71,104 +75,101 @@ impl JobManager {
     /// admission took from the submitted input, by copy or by a fixed default.
     /// What admission read from the store at the time (accepted neurons, the
     /// loaded space, a stored evaluation spec, frozen side-view keys) and the
-    /// draft grouping and default sample cap cannot be checked again.
+    /// default sample cap cannot be checked again. Draft groups, however,
+    /// are a deterministic projection of the submitted chunks.
     pub(crate) fn validate_detached_body(&self, body: &JobBody) -> Result<(), CogniGraphError> {
-        let submitted_context = !body.input["promotion_context"].is_null();
-        let mismatch = || {
-            CogniGraphError::ValidationError(
-                "the body's execution differs from its submitted input".into(),
-            )
-        };
-        let input_field = |field: &str| body.input.get(field).and_then(Value::as_str);
-        let JobPayload::Evaluate {
-            eval,
-            promotion_context,
-        } = &body.payload
-        else {
-            // Only evaluation submissions accept a promotion context.
-            if submitted_context {
-                return Err(mismatch());
+        validate_input_size(&body.input)?;
+        let mismatch = || CogniGraphError::ValidationError(EXECUTION_MISMATCH.into());
+        // Use the same input shapes as admission. Checking only copied fields
+        // would let an evaluation without chunks masquerade as a draft.
+        let matches = match &body.payload {
+            JobPayload::Ingest { chunks, .. } => {
+                let input: IngestInput =
+                    Deserialize::deserialize(&body.input).map_err(|_| mismatch())?;
+                // Older stores could load a space whose id differed from the lookup key.
+                (1..=MAX_INGEST_CHUNKS).contains(&input.chunks.len()) && input.chunks == *chunks
             }
-            let copied = match &body.payload {
-                JobPayload::Ingest { chunks, .. } => {
-                    let submitted = body
-                        .input
-                        .get("chunks")
-                        .cloned()
-                        .and_then(|chunks| serde_json::from_value::<Vec<Chunk>>(chunks).ok());
-                    submitted.is_some_and(|submitted| {
-                        serde_json::to_value(submitted).ok() == serde_json::to_value(chunks).ok()
-                    })
+            JobPayload::Draft {
+                space_type,
+                documents,
+                sample_cap,
+                ..
+            } => {
+                let input: DraftInput =
+                    Deserialize::deserialize(&body.input).map_err(|_| mismatch())?;
+                !input.chunks.is_empty()
+                    && input.space_type == *space_type
+                    && input.sample_cap.is_none_or(|cap| cap == *sample_cap)
+                    && documents.len() <= MAX_DRAFT_DOCUMENTS
+                    && crate::routes::construct::group_chunks_by_title(input.chunks) == *documents
+            }
+            JobPayload::SideviewsGenerate {
+                collection,
+                keys,
+                text_field,
+                count,
+                regenerate,
+                ..
+            } => {
+                let input: SideviewInput =
+                    Deserialize::deserialize(&body.input).map_err(|_| mismatch())?;
+                keys.len() <= MAX_SIDEVIEW_DOCS
+                    && input.collection == *collection
+                    && input.text_field() == text_field
+                    && input.count() == *count
+                    && input.regenerate.unwrap_or(false) == *regenerate
+            }
+            JobPayload::Evaluate {
+                eval,
+                promotion_context,
+            } => {
+                let input = parse_evaluation_input(&body.input)?;
+                if input.space_type != eval.space_id
+                    || input.promotion_context.as_ref() != promotion_context.as_deref()
+                {
+                    return Err(mismatch());
                 }
-                JobPayload::Draft {
-                    space_type,
-                    sample_cap,
-                    ..
-                } => {
-                    input_field("space_type") == Some(space_type.as_str())
-                        && stated(&body.input, "sample_cap")
-                            .is_none_or(|cap| cap.as_u64() == Some(*sample_cap as u64))
+                if let Some(context) = promotion_context {
+                    self.validate_evaluation_execution(eval, context)?;
                 }
-                JobPayload::SideviewsGenerate {
-                    collection,
-                    text_field,
-                    count,
-                    regenerate,
-                    ..
-                } => {
-                    let submitted_count = match stated(&body.input, "count") {
-                        Some(count) => count.as_u64(),
-                        None => Some(12),
-                    };
-                    let submitted_field = input_field("text_field")
-                        .filter(|field| !field.trim().is_empty())
-                        .unwrap_or("text");
-                    let submitted_regenerate = match stated(&body.input, "regenerate") {
-                        Some(regenerate) => regenerate.as_bool(),
-                        None => Some(false),
-                    };
-                    input_field("collection") == Some(collection.as_str())
-                        && submitted_count.map(|count| count.clamp(1, 50)) == Some(*count as u64)
-                        && submitted_field == text_field
-                        && submitted_regenerate == Some(*regenerate)
-                }
-                JobPayload::Evaluate { .. } => unreachable!("handled above"),
-            };
-            return if copied { Ok(()) } else { Err(mismatch()) };
+                // Omitted and null eval both use the frozen resolution. Compare
+                // explicit facts exactly as scoring does. A promotion digest
+                // normalizes Unicode and can merge distinct fact strings.
+                input
+                    .eval
+                    .as_ref()
+                    .is_none_or(|submitted| submitted == eval)
+            }
         };
-        if promotion_context.is_none() && !submitted_context {
-            // A legacy diagnostic: admission refused another space and froze
-            // an inline spec as submitted.
-            let same_spec = match stated(&body.input, "eval") {
-                Some(submitted) => serde_json::from_value::<EvalSpec>(submitted.clone())
-                    .ok()
-                    .map(|submitted| crate::promotions::canonical_digest(&submitted))
-                    .transpose()?
-                    .is_some_and(|submitted| {
-                        crate::promotions::canonical_digest(eval).is_ok_and(|own| own == submitted)
-                    }),
-                None => true,
-            };
-            return if input_field("space_type") == Some(eval.space_id.as_str()) && same_spec {
-                Ok(())
-            } else {
-                Err(mismatch())
-            };
-        }
-        let input = parse_evaluation_input(&body.input)?;
-        let context = promotion_context.as_deref().ok_or_else(mismatch)?;
-        if input.space_type != eval.space_id || input.promotion_context.as_ref() != Some(context) {
-            return Err(mismatch());
-        }
-        let digest = self.validate_evaluation_execution(eval, context)?;
-        // An omitted or null eval was resolved at admission. Never consult
-        // the current stored spec while restoring that frozen execution.
-        if let Some(submitted) = input.eval
-            && crate::promotions::canonical_digest(&submitted)? != digest
-        {
-            return Err(mismatch());
-        }
-        Ok(())
+        if matches { Ok(()) } else { Err(mismatch()) }
+    }
+
+    /// Check the assembled record after comparing it with any frozen copies.
+    /// A header-only import cannot correct a contradiction already in storage.
+    pub(crate) fn validate_snapshot_body(
+        &self,
+        job: &JobRecord,
+        origin: JobOrigin,
+    ) -> Result<(), CogniGraphError> {
+        self.validate_detached_body(&job.body)
+            .map_err(|error| match (origin, error) {
+                // Name the cause without echoing stored values: a parse or
+                // fact error quotes the stored input. Only the status says
+                // the body is already stored.
+                (JobOrigin::Stored, CogniGraphError::ValidationError(cause)) => {
+                    let cause = if cause == EXECUTION_MISMATCH || cause.starts_with(INPUT_TOO_LARGE)
+                    {
+                        cause
+                    } else {
+                        "its submitted input or frozen evaluation is invalid".into()
+                    };
+                    CogniGraphError::DocumentConflict(format!(
+                        "stored body of job `{}` cannot be kept: {cause}",
+                        job.id
+                    ))
+                }
+                (_, error) => error,
+            })
     }
 
     pub(super) fn validate_evaluation_execution(
@@ -322,11 +323,6 @@ impl JobManager {
         }
         self.validate_job(tenant, incarnation, job, origins)
     }
-}
-
-/// A field of a job input that the request stated: present and not null.
-fn stated<'a>(input: &'a Value, field: &str) -> Option<&'a Value> {
-    input.get(field).filter(|value| !value.is_null())
 }
 
 fn kind_mismatch(id: &str, kind: JobKind, actual: JobKind) -> CogniGraphError {

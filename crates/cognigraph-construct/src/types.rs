@@ -216,7 +216,7 @@ impl Fact {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvalSpec {
     pub space_id: String,
     #[serde(default)]
@@ -248,7 +248,7 @@ impl EvalSpec {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvalQuestion {
     pub id: String,
     #[serde(default)]
@@ -259,7 +259,7 @@ pub struct EvalQuestion {
     pub forbidden_facts: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chunk {
     pub id: String,
     #[serde(default)]

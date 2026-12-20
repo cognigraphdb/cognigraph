@@ -157,3 +157,37 @@ fn shared_gzip_cases() {
         }
     }
 }
+
+#[test]
+fn completed_rows_and_limits_precede_truncated_deflate() {
+    // Two rows with revisions, with the second crossing byte 8192. The
+    // incomplete final block already decodes to both newline delimiters.
+    let bytes = part(
+        &serde_json::json!({"hex": "1f8b0800000000000013edd9b10980300004c0de29c2d736b6592628a4b2b31024b8bb95e00816776bdc48dbfb959a3573dad1cfd4e59e0a00000000000000507e6bbcddbf7dbbff"}),
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let dump = temp.path().join("dump");
+    fs::create_dir(&dump).unwrap();
+    fs::write(dump.join("dump.json"), "{}").unwrap();
+    fs::write(
+        dump.join(format!("{STEM}.structure.json")),
+        r#"{"parameters":{"name":"items","type":2}}"#,
+    )
+    .unwrap();
+    fs::write(dump.join(format!("{STEM}.data.json.gz")), bytes).unwrap();
+    let dest = temp.path().join("store.redb");
+    for (limits, code, dropped) in [
+        (&[][..], "corrupt_data_file", 2),
+        (&["--max-expanded-bytes", "8192"], "dump_too_large", 1),
+        (&["--max-record-bytes", "8170"], "record_too_large", 1),
+    ] {
+        for mode in [&["--dry-run"][..], &[]] {
+            let out = import(&dump, &dest, &[mode, limits].concat());
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(out.status.code(), Some(3), "{report}");
+            assert!(!dest.exists());
+            assert_eq!(report["errors"][0]["code"], code, "{report}");
+            assert_eq!(report["dropped"]["_rev"], dropped, "{report}");
+        }
+    }
+}

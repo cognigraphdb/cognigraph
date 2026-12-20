@@ -167,6 +167,7 @@ export function CollectionsScreen({
     connected,
     searching: Boolean(serverQuery),
     followedKey: () => (inspected.current.followed ? inspected.current.key : undefined),
+    confirmMoved: (key) => refreshChanged(key),
     createdKey: created?._key,
     onPage: setPage,
     beginObservation,
@@ -177,26 +178,46 @@ export function CollectionsScreen({
         browsed.readCount();
     },
   });
-  // A search shows what other writers did since the count was read. More hits
-  // than the count, or a document seen deleted, reads the count again. More
-  // hits ask once per count and number of hits: a catalog that trails the
-  // list is not asked again for every rendering of the same result.
-  const countNow = useRef(browsed.total);
-  countNow.current = browsed.total;
-  const readCount = useRef(browsed.readCount);
-  readCount.current = browsed.readCount;
-  const countAsked = useRef<{ count: number; hits: number }>(undefined);
+  // The catalog can arrive before or after a search. A fresh search may
+  // reveal the same excess as an earlier one, even with different keys.
+  // Within one search, retry only on additional hits or a known recreation.
+  const { observation, searching, rechecked, recheck } = searchState;
+  const { total, countSettled, countedSearch, readCount } = browsed;
+  const excess = hits && total !== undefined && hits.length > total;
+
+  const countAsked = useRef<{ observation: symbol; hits: number }>(undefined);
   useEffect(() => {
-    if (!hits) return;
-    const counted = countNow.current;
+    if (!connected || !hits || !observation) return;
     const asked = countAsked.current;
-    const exceeds =
-      counted !== undefined &&
-      hits.length > counted &&
-      (asked?.count !== counted || hits.length > asked.hits);
-    if (exceeds) countAsked.current = { count: counted, hits: hits.length };
-    if (storedAgain(deletedKeys.current, hits) || exceeds) readCount.current();
-  }, [hits]);
+    // After a catalog failure, allow one retry per search. The text hits
+    // can arrive after the initial exact hit but before its recount.
+    const fresh = asked?.observation !== observation;
+    const recount =
+      total === undefined
+        ? countSettled && fresh && hits.length > 0
+        : excess && (fresh || hits.length > asked.hits);
+    if (storedAgain(deletedKeys.current, hits) || recount) {
+      countAsked.current = { observation, hits: hits.length };
+      readCount(observation);
+    } else if (excess && countedSearch === observation && !searching && !rechecked) {
+      // The exact and text reads can straddle a deletion. A successful
+      // recount still below the combined result cannot tell which row
+      // disappeared. Repeat both reads once, preserving any open draft.
+      recheck(observation);
+    }
+  }, [
+    hits,
+    observation,
+    total,
+    countSettled,
+    countedSearch,
+    readCount,
+    connected,
+    searching,
+    rechecked,
+    recheck,
+    excess,
+  ]);
 
   if (pagedCollection !== collection) {
     conflicted.current.clear();
@@ -242,11 +263,16 @@ export function CollectionsScreen({
     },
   );
   const busy = serverQuery ? searchState.searching : browsed.loading;
-  const errors = serverQuery
+  const failures = serverQuery
     ? (searchState.result?.errors ?? [])
     : browsed.error
       ? [browsed.error]
       : [];
+  const inconsistent =
+    connected && rechecked && !searching && countedSearch === observation && excess;
+  const errors = inconsistent
+    ? ["Some rows may be out of date. The results exceed the collection count.", ...failures]
+    : failures;
   const status = collectionStatus({
     unreachable: !connected,
     busy,

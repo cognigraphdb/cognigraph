@@ -155,7 +155,7 @@ impl Members {
                 _ => 1,
             };
             let mut piece = &buffer[..take];
-            while !piece.is_empty() {
+            loop {
                 let (read, made) = (inflate.total_in(), inflate.total_out());
                 if inflate
                     .decompress(piece, &mut sink, FlushDecompress::None)
@@ -164,10 +164,17 @@ impl Members {
                     return Ok(made);
                 }
                 let used = (inflate.total_in() - read) as usize;
-                if used == 0 && inflate.total_out() == made {
+                let produced = inflate.total_out() - made;
+                if used == 0 && produced == 0 && !piece.is_empty() {
                     return Ok(made);
                 }
                 piece = &piece[used..];
+                // A match may span several writes even when its last input
+                // byte was consumed. Drain it before attributing any output
+                // to the next byte, which could be the damaged one.
+                if piece.is_empty() && produced < sink.len() as u64 {
+                    break;
+                }
             }
             input.consume(take);
             position += take as u64;
@@ -178,12 +185,9 @@ impl Members {
         loop {
             let from = self.offset;
             let input = self.input.fill_buf()?;
-            if input.is_empty() {
-                return Err(failure(
-                    io::ErrorKind::UnexpectedEof,
-                    "Incomplete gzip member",
-                ));
-            }
+            // A full output buffer can leave a back-reference in progress
+            // even after the last input byte. Drain it before reporting EOF.
+            let eof = input.is_empty();
             let (read, made) = (self.inflate.total_in(), self.inflate.total_out());
             let status = self.inflate.decompress(input, out, FlushDecompress::None);
             let used = (self.inflate.total_in() - read) as usize;
@@ -199,6 +203,12 @@ impl Members {
                     }
                     if produced > 0 {
                         return Ok(produced);
+                    }
+                    if eof {
+                        return Err(failure(
+                            io::ErrorKind::UnexpectedEof,
+                            "Incomplete gzip member",
+                        ));
                     }
                     if used == 0 {
                         return Err(failure(io::ErrorKind::InvalidData, "Stalled deflate data"));

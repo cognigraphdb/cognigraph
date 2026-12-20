@@ -328,3 +328,29 @@ fn deployment_identifiers_are_required_nullable_hex_strings() {
         }
     }
 }
+
+#[cfg(feature = "enterprise")]
+#[test]
+fn evidence_conflicts_distinguish_refusal_from_a_write_block() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let reason =
+        spec["paths"]["/api/promotions/evidence"]["post"]["responses"]["409"]["description"]
+            .as_str()
+            .unwrap();
+    // The runtime side: `registration.rs` in the promotion latch tests shows
+    // a damaged job blocking writes and a missing result, another result
+    // space or a failed job refused with writes still available.
+    for term in [
+        "Only damage to the stored source job",
+        "blocks promotion writes until recovery",
+        "answers 503",
+        "Every other refusal",
+        "missing or malformed result",
+        "result space",
+        "not a succeeded evaluation",
+        "without a frozen promotion context",
+        "leaves them available",
+    ] {
+        assert!(reason.contains(term), "{reason}");
+    }
+}

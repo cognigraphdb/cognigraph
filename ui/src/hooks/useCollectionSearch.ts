@@ -21,7 +21,8 @@ export function useCollectionSearch(
   // A manual health refresh briefly reports "checking". They do not invalidate
   // authenticated data or restart the current search.
   const connected = connection !== "offline";
-  const [revision, setRevision] = useState(0);
+  const [revision, setRevision] = useState<{ recheckOf?: symbol }>({});
+  const recheck = useCallback((observation: symbol) => setRevision({ recheckOf: observation }), []);
   const owner = JSON.stringify([collection, query]);
   const [running, setRunning] = useState(false);
   const edited = useRef(editedKey);
@@ -44,7 +45,6 @@ export function useCollectionSearch(
   // a late text result never restores a version older than a save, or a
   // document that was deleted. Nothing is kept once no result is awaited.
   const awaiting = useRef<AwaitedSearch>(undefined);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `revision` repeats the search.
   useEffect(() => {
     // The same search again, after a retry or a reconnect, leaves its rows on
     // screen until the new ones are there: an open editor stays open. While
@@ -56,6 +56,11 @@ export function useCollectionSearch(
     setRunning(true);
     const own: AwaitedSearch = { api, collection, writes: new OverlappingWrites() };
     let observed: ReturnType<NonNullable<typeof beginObservation>> | undefined;
+    const observation = Symbol();
+    // Only the automatic repeat of this exact result spends its retry.
+    // A changed query, reconnect or manual retry gets a fresh observation.
+    const rechecked = repeated && revision.recheckOf === shown.current?.observation;
+    let checking: string | undefined;
     // Missing keys already reported: an early showing is not repeated.
     const reportedMissing = new Set<string>();
     // `unsettled`: shown before these keys' confirmations land. Each shows no
@@ -70,7 +75,8 @@ export function useCollectionSearch(
       // miss can be the older answer. While answers about the key disagree
       // and no read has confirmed one, only an open editor keeps its version;
       // a disputed miss and a failed confirmation cannot close it.
-      const editing = edited.current?.() === query;
+      const editor = edited.current?.();
+      const editing = editor === query;
       const unconfirmed = own.writes.unconfirmed(query);
       const recorded = own.writes.rows.get(query);
       const exact = own.writes.rows.has(query)
@@ -104,6 +110,17 @@ export function useCollectionSearch(
         if (unsettled.has(query)) exactKey = held ? query : undefined;
         missingKeys = missingKeys?.filter((key) => !unsettled.has(key));
       }
+      // A retry can lose a text match while the operator starts editing
+      // it during another key's confirmation. Keep the current editor on
+      // both displays unless an exact read or write proved it missing.
+      const moved =
+        repeated &&
+        editor &&
+        !missingKeys?.includes(editor) &&
+        !documents.some((doc) => doc._key === editor)
+          ? shown.current?.result.documents.find((doc) => doc._key === editor)
+          : undefined;
+      if (moved) documents.push(moved);
       // Only fresh results supersede a pending read. A retry can retain
       // earlier rows and a late text result can repeat the initial exact hit.
       const prior = new Set(shown.current?.result.documents);
@@ -115,11 +132,17 @@ export function useCollectionSearch(
       );
       settle({
         owner,
+        observation,
+        rechecked,
         api,
         collection,
         result: { ...result, documents, exactKey, missingKeys },
         unsettled,
       });
+      if (moved && checking !== moved._key) {
+        checking = moved._key;
+        void confirm.current?.(checking);
+      }
     };
     const search = async () => {
       if (!repeated) return loadCollectionSearch(api, collection, query, show);
@@ -175,10 +198,13 @@ export function useCollectionSearch(
     query && settled?.owner === owner && settled.api === api ? settled.result : undefined;
   return {
     result,
+    observation: result ? settled?.observation : undefined,
     /** Keys this result holds back until a read confirms them. */
     unsettled: result ? settled?.unsettled : undefined,
     searching: Boolean(query && connected && (!result || result.pending || running)),
-    retry: () => setRevision((current) => current + 1),
+    retry: () => setRevision({}),
+    recheck,
+    rechecked: Boolean(result && settled?.rechecked),
     /** Another answer said the document is stored in a version not read yet:
      * a result still to come confirms the key before showing it. */
     dispute: (key: string, confirm: ConfirmRead) => {
@@ -214,6 +240,9 @@ interface AwaitedSearch extends SearchSource {
 
 interface SettledSearch extends SearchSource {
   owner: string;
+  /** One search, including both displays and updates by local writes. */
+  observation: symbol;
+  rechecked: boolean;
   result: CollectionSearchResult;
   /** Keys held back until a read confirms them; the full result follows. */
   unsettled?: ReadonlySet<string>;

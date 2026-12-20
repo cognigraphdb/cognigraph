@@ -15,6 +15,8 @@ interface PageRequest {
    * page: one that is being edited or that the operator chose. A row that
    * was only selected with its page does not move the reader. */
   followedKey?: () => string | undefined;
+  /** Read an inspector row that left the page while confirming another key. */
+  confirmMoved?: ConfirmRead;
   createdKey?: string;
   /** A refresh already read the destination page. */
   onPage: (page: number) => void;
@@ -187,6 +189,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
         if (!active) return;
         const answer = result;
         const rows = answer.rows.map((item) => normalizeDocument(item, collection));
+        let checking: string | undefined;
         // What was reported as read, so an early showing is not repeated.
         const reported = new Set<GraphDocument | string>();
         // `unsettled`: shown before these keys' confirmations land. Each shows
@@ -215,6 +218,15 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
             }
             if (gone && unsettled.has(gone)) gone = undefined;
           }
+          // The operator may have opened a different document during
+          // reconciliation. Its absence from a page says nothing about a
+          // deletion. Keep it in the inspector until the exact read answers.
+          const followed = quiet ? latest.current.followedKey?.() : undefined;
+          const moved =
+            followed && followed !== offPageKey && !documents.some((doc) => doc._key === followed)
+              ? heldDocument(shown.current, followed)
+              : undefined;
+          const inspector = moved ?? shownOffPage;
           const destination = pageOwner(collection, answer.page, pageSize, revision);
           // Change the offset and its rows in one render. An intermediate
           // empty page would unmount the inspector and lose a surviving draft.
@@ -227,7 +239,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
             api,
             collection,
             documents,
-            offPage: shownOffPage,
+            offPage: inspector,
             hasNext: answer.hasNext,
           });
           // A failed exact lookup keeps the inspector open without confirming
@@ -241,7 +253,11 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
             gone && !own.writes.rows.has(gone) && !reported.has(gone) ? [gone] : undefined;
           for (const item of [...fresh, ...(lost ?? [])]) reported.add(item);
           observed?.(fresh, lost);
-          latest.current.onLoaded(documents, shownOffPage, unsettled);
+          latest.current.onLoaded(documents, inspector, unsettled);
+          if (moved && checking !== moved._key) {
+            checking = moved._key;
+            void latest.current.confirmMoved?.(checking);
+          }
         };
         // A slow confirmation holds back only the keys it is to settle. A
         // read that moved to another page waits for it: showing that page
@@ -271,9 +287,13 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
   }, [api, collection, connected, page, pageSize, searching, owner, refreshes, revision, settle]);
 
   // The catalog and the list can observe different commits.
-  const [total, setTotal] = useState<{ collection: string; count?: number }>();
-  const [counts, setCounts] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `counts` and `refreshes` read the count again.
+  const [countRequest, setCountRequest] = useState<{ search?: symbol }>({});
+  const [total, setTotal] = useState<{
+    collection: string;
+    count?: number;
+    request: typeof countRequest;
+  }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refreshes` reads the count again.
   useEffect(() => {
     if (!connected) return;
     let active = true;
@@ -281,23 +301,37 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       .get<{ collections: Array<{ name: string; count: number }> }>("/collections")
       .then(({ collections }) => {
         if (!active) return;
-        setTotal({ collection, count: collections.find((c) => c.name === collection)?.count });
+        setTotal({
+          collection,
+          request: countRequest,
+          count: collections.find((c) => c.name === collection)?.count,
+        });
       })
       .catch(() => {
-        if (active) setTotal(undefined);
+        if (active) setTotal({ collection, request: countRequest });
       });
     return () => {
       active = false;
     };
-  }, [api, collection, connected, counts, refreshes]);
+  }, [api, collection, connected, countRequest, refreshes]);
 
   const currentPage =
     loaded?.owner === owner && loaded.api === api && !searching ? loaded : undefined;
-  const catalog = total?.collection === collection ? total.count : undefined;
+  const countSettled = total?.collection === collection;
+  const catalog = countSettled ? total.count : undefined;
+  // A recount without a tag (a confirmation, a create) is read after the
+  // tagged search was observed, so it answers for that search too. Dropping
+  // the tag would leave the search's excess without a recheck or warning.
+  const readCount = useCallback(
+    (search?: symbol) => setCountRequest((current) => ({ search: search ?? current.search })),
+    [],
+  );
   return {
     documents: currentPage?.documents ?? [],
     offPage: currentPage?.offPage,
     hasNext: currentPage?.hasNext,
+    countSettled,
+    countedSearch: countSettled && total.request === countRequest ? countRequest.search : undefined,
     total: currentPage
       ? pageTotal(
           catalog,
@@ -318,11 +352,11 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       if (current?.api === api && current.collection === collection) {
         settle({ ...current, hasNext: undefined });
       }
-      setCounts((count) => count + 1);
+      readCount();
     },
     /** Reads the count again and nothing else: rows read just now showed a
      * document the count may not include. */
-    readCount: () => setCounts((count) => count + 1),
+    readCount,
     /** Another answer said the document is stored in a version not read yet:
      * a page still to come confirms the key before showing it. */
     dispute: (key: string, confirm: ConfirmRead) => {

@@ -371,3 +371,6 @@ async fn a_legacy_evaluation_repair_refuses_the_questions_of_another_evaluation(
     assert_eq!(replayed.job.id, id);
     state.jobs.shutdown().await;
 }
+
+#[path = "snapshot_binding.rs"]
+mod binding;

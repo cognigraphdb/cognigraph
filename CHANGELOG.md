@@ -8,8 +8,9 @@ fixes are named as such.
 - Data integrity: `POST /api/documents/embed` with `update: true` accepts
   `expected`, the documents as the client read them. A document that changed
   since answers 409 before the provider is called; a write during embedding is
-  refused at commit. The Console sends it and leaves `created_at` and
-  `updated_at` out of the embedding text.
+  refused at commit. A large integer and a float that round to each other do
+  not count as the same value. The Console sends it and leaves `created_at`
+  and `updated_at` out of the embedding text.
 - Console: overlapping page and search reads, reconnects, late saves,
   refused embeddings and deletions no longer embed outdated text, bring back
   or keep a deleted row, drop a replacement or its draft, report a live
@@ -30,7 +31,10 @@ fixes are named as such.
   do not name a double (ArangoDB writes large whole-number doubles as plain
   digits; those import as doubles) and fields or names it would change.
   Multi-member gzip files read the same in preview and import, and damaged
-  compressed data gives the same error at any compression level.
+  compressed data gives the same error at any compression level. A
+  truncated or damaged gzip stream reports the first error in the rows it
+  completed wherever the stream ends, and split dump parts numbered beyond the
+  64-bit range are read in numeric order.
 - Build: publishing images from `main` no longer fails when a dependency is
   released after the version was integrated. Security advisories and the image
   vulnerability scan still block it.

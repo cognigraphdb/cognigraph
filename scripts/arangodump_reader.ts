@@ -190,7 +190,7 @@ export function valueKey(document: Json, fields: string[], sparse: boolean): str
 
 type Layout = {
   structures: Map<string, string>;
-  data: Map<string, [number, string][]>;
+  data: Map<string, [bigint, string][]>;
   views: string[];
   ignored: string[];
 };
@@ -247,7 +247,7 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
     else if (data) {
       const stem = data.groups?.stem as string;
       const part = data.groups?.part;
-      layout.data.set(stem, [...(layout.data.get(stem) ?? []), [part ? Number(part) : -1, name]]);
+      layout.data.set(stem, [...(layout.data.get(stem) ?? []), [part ? BigInt(part) : -1n, name]]);
     } else if (view) layout.views.push(view.groups?.name as string);
     else throw new Rejected(error("unknown_layout", { file: name }));
   }
@@ -372,7 +372,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
       return { path: name, bytes: statSync(path).size, sha256: sha256(path) };
     });
   const envelope = truthy(metadata.useEnvelope);
-  const split = [...layout.data.values()].some((parts) => parts.some(([part]) => part >= 0));
+  const split = [...layout.data.values()].some((parts) => parts.some(([part]) => part >= 0n));
   const reserved = reservedNames();
   const budget = { expanded: 0 };
   const errors = report.errors;
@@ -448,8 +448,9 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
         reason: "unsupported_metadata",
       });
     }
-    const parts = [...(layout.data.get(stem) ?? [])].sort(
-      (a, b) => a[0] - b[0] || byCodePoint(a[1], b[1]),
+    // Compare the full decimal part numbers before breaking ties by filename.
+    const parts = [...(layout.data.get(stem) ?? [])].sort(([a, first], [b, second]) =>
+      a === b ? byCodePoint(first, second) : a < b ? -1 : 1,
     );
     if (!parts.length && !split) {
       errors.push(error("missing_data_file", { collection: name }));

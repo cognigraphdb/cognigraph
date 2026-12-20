@@ -92,6 +92,19 @@ impl JobRecord {
     }
 }
 
+/// Use the same serialized representation for submitted and restored inputs.
+/// The start of the refusal of an input over the size limit.
+pub(super) const INPUT_TOO_LARGE: &str = "job input exceeds";
+
+pub(super) fn validate_input_size(input: &Value) -> Result<(), CogniGraphError> {
+    if serde_json::to_vec(input)?.len() > MAX_JOB_INPUT_BYTES {
+        return Err(CogniGraphError::ValidationError(format!(
+            "{INPUT_TOO_LARGE} {MAX_JOB_INPUT_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn digest_json(value: &Value) -> Result<String, CogniGraphError> {
     let canonical = canonical_json(value);
     Ok(digest_bytes(&serde_json::to_vec(&canonical)?))

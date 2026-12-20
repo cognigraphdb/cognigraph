@@ -495,7 +495,9 @@ separate operator decision.
 Native stores include the live records, bodies, catalog, and archive in
 snapshots and cold backups. A snapshot import validates each job with its
 body. The input and execution data must agree across all inline and detached
-copies of a job, including records from earlier requests. Supplying a header
+copies of a job, including records from earlier requests. Object field order
+is immaterial. Numeric representations that affect replay, including the sign
+of floating zero, must agree even in nested metadata. Supplying a header
 does not permit replacing a frozen body. On a conflict, compare the export
 with the intended backup and restore a consistent history to a clean target.
 
@@ -504,6 +506,15 @@ the job's details unreadable. When recovery needs that body, the recovery API
 returns 503 and names the collection and key. Restore the matching backup before
 retrying recovery. If unfinished work prevents hot import, restore the stopped
 store from a matching backup. A refused store write instead returns 500.
+
+Import checks the submitted input against the execution before storing a
+complete job, whether inline or split, hot or archived. A body arriving alone
+must also have the input shape accepted by its execution kind. An execution
+that contradicts an explicit input returns 400 for an incoming body or 409
+for a body already stored when its header arrives. Neither writes any part
+of the snapshot. Explicit evaluation facts retain the exact strings used
+for scoring. A compatible input shape alone does not establish a job's
+kind. The header must still match when it arrives.
 
 You can restore a body before its header. If the body carries a promotion
 context, import requires an evaluation execution and checks its questions
@@ -516,14 +527,24 @@ that encounters invalid questions in a stored verified evaluation returns
 To repair a missing or unreadable body, import a matching backup with or
 without the header. Import checks the proposed execution against the retained
 header and any archive counterpart. A different input, or an execution of
-another kind or schema generation than the header's, returns 409. The
-execution must also carry what admission took from the input: the chunks of
-an ingest job; the space and any stated sample cap of a draft job; the source
-collection, text field, count and regenerate flag of a side-view job, with
-their defaults when the input omits them; the space and any inline questions
-of an evaluation job; and the promotion context of a verified evaluation.
-Otherwise import returns 400. Either way it writes nothing, and the matching
-backup can still repair the job.
+another kind or schema generation than the header's, returns 409. Complete
+restores and repairs both compare the values copied at admission.
+
+Every submitted input must fit the 16 MiB admission limit after JSON serialization.
+
+- Ingest checks the submitted chunks and the 100,000-chunk limit.
+- Draft checks the space, any explicit sample cap and the frozen copies of
+  the submitted chunks. It groups by trimmed title in first-seen order and
+  preserves the order and multiplicity of chunks within each group. The
+  2,000-document limit applies to groups.
+- Side-view generation checks the source collection, text field, count and
+  regenerate flag, applying the admission defaults to omitted options.
+  The frozen list may contain up to 10,000 source keys.
+- Evaluation checks the space, any inline questions and, for verified jobs,
+  the promotion context.
+
+When a proposed repair contradicts these values, import returns 400 and
+writes nothing. The matching backup can still repair the job.
 
 Import refuses a job whose header's input digest is not the digest of its
 kind and input, whatever its kind and status, and writes nothing (409). A

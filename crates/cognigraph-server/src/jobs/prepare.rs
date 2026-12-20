@@ -4,6 +4,43 @@ use super::*;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct IngestInput {
+    pub(super) space_type: String,
+    pub(super) chunks: Vec<Chunk>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DraftInput {
+    pub(super) space_type: String,
+    pub(super) chunks: Vec<Chunk>,
+    pub(super) sample_cap: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SideviewInput {
+    pub(super) collection: String,
+    pub(super) text_field: Option<String>,
+    pub(super) count: Option<usize>,
+    pub(super) regenerate: Option<bool>,
+}
+
+impl SideviewInput {
+    pub(super) fn count(&self) -> usize {
+        self.count.unwrap_or(12).clamp(1, 50)
+    }
+
+    pub(super) fn text_field(&self) -> &str {
+        self.text_field
+            .as_deref()
+            .filter(|field| !field.trim().is_empty())
+            .unwrap_or("text")
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct EvaluationInput {
     pub(super) space_type: String,
     pub(super) eval: Option<EvalSpec>,
@@ -43,13 +80,7 @@ pub(super) async fn prepare_payload(
 ) -> Result<JobPayload, CogniGraphError> {
     match kind {
         JobKind::ConstructIngest => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Input {
-                space_type: String,
-                chunks: Vec<Chunk>,
-            }
-            let input: Input = serde_json::from_value(input.clone()).map_err(|error| {
+            let input: IngestInput = serde_json::from_value(input.clone()).map_err(|error| {
                 CogniGraphError::ValidationError(format!("invalid construct.ingest input: {error}"))
             })?;
             if input.chunks.is_empty() {
@@ -137,14 +168,7 @@ pub(super) async fn prepare_payload(
             })
         }
         JobKind::ConstructDraft => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Input {
-                space_type: String,
-                chunks: Vec<Chunk>,
-                sample_cap: Option<usize>,
-            }
-            let input: Input = serde_json::from_value(input.clone()).map_err(|error| {
+            let input: DraftInput = serde_json::from_value(input.clone()).map_err(|error| {
                 CogniGraphError::ValidationError(format!("invalid construct.draft input: {error}"))
             })?;
             if input.chunks.is_empty() {
@@ -174,7 +198,7 @@ pub(super) async fn prepare_payload(
             }
             // The SAME grouping the synchronous route applies, from the one
             // implementation, so async and sync drafting see identical documents.
-            let documents = crate::routes::construct::group_chunks_by_title(&input.chunks);
+            let documents = crate::routes::construct::group_chunks_by_title(input.chunks);
             if documents.len() > MAX_DRAFT_DOCUMENTS {
                 return Err(CogniGraphError::ValidationError(format!(
                     "construct.draft accepts at most {MAX_DRAFT_DOCUMENTS} documents; this \
@@ -190,15 +214,7 @@ pub(super) async fn prepare_payload(
             })
         }
         JobKind::SideviewsGenerate => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Input {
-                collection: String,
-                text_field: Option<String>,
-                count: Option<usize>,
-                regenerate: Option<bool>,
-            }
-            let input: Input = serde_json::from_value(input.clone()).map_err(|error| {
+            let input: SideviewInput = serde_json::from_value(input.clone()).map_err(|error| {
                 CogniGraphError::ValidationError(format!(
                     "invalid sideviews.generate input: {error}"
                 ))
@@ -229,11 +245,8 @@ pub(super) async fn prepare_payload(
                 &input.collection,
                 "",
             ))?;
-            let count = input.count.unwrap_or(12).clamp(1, 50);
-            let text_field = input
-                .text_field
-                .filter(|field| !field.trim().is_empty())
-                .unwrap_or_else(|| "text".into());
+            let count = input.count();
+            let text_field = input.text_field().to_owned();
             // Freeze the source key set at submission (like Ingest freezes its
             // chunks) so the job is a durable, resumable per-document unit.
             // Keys only, and one past the cap so an oversized source is

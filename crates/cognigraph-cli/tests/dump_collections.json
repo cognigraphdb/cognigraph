@@ -1,5 +1,65 @@
 [
   {
+    "case": "numeric part order",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.10.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "above exact double range",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9999999999999999.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.10000000000000000.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9999999999999999.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "above signed 64 bits",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9500000000000000000.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.12345678901234567890.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9500000000000000000.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "zero padded equal parts use file name",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.09.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.9.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.09.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "unsplit precedes part zero",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.0.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "padded larger part follows smaller",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9007199254740992.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.09007199254740993.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9007199254740992.data.json","line":2}],
+    "dropped": 1
+  },
+  {
     "case": "NUL in a document key",
     "files": {
       "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},

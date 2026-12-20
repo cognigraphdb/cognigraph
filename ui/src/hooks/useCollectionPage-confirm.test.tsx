@@ -31,12 +31,16 @@ let loaded: string[][] = [];
 /** The keys each `onLoaded` said were held back. */
 let heldBack: string[][] = [];
 let observed: string[] = [];
+let followed: string | undefined;
+let confirmMoved: ((key: string) => Promise<void>) | undefined;
 function Probe() {
   seen = useCollectionPage(api, "alpha", {
     page: 1,
     pageSize: 25,
     connected: true,
     searching: false,
+    followedKey: () => followed,
+    confirmMoved,
     onPage: () => {},
     beginObservation: () => (rows) => {
       observed.push(...rows.map((row) => `${row._key}:${row.title}`));
@@ -57,6 +61,8 @@ const rows = () => seen?.documents.map((doc) => `${doc._key}:${doc.title}`);
 const wait = (ms: number) => env.React.act(() => Bun.sleep(ms));
 
 async function mount(initial: Record<string, string>, hold = false) {
+  followed = undefined;
+  confirmMoved = undefined;
   store = initial;
   loaded = [];
   heldBack = [];
@@ -168,3 +174,37 @@ describe("a page whose confirmation read is slow", () => {
     expect(loaded).toEqual([["a", "b"]]);
   });
 });
+
+for (const outcome of ["missing", "unknown", "changed selection"]) {
+  test(`a row followed during another page confirmation moves off-page until verified: ${outcome}`, async () => {
+    await mount({ a: "one", b: "two" });
+    await wait(20);
+    const check = heldConfirmation();
+    const moved = heldConfirmation();
+    confirmMoved = moved.confirm;
+    let release = () => {};
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    store = { a: "changed", c: "new" };
+    await env.React.act(async () => seen?.refresh());
+    await env.React.act(async () => seen?.applyWrite("a", written("a", "read"), check.confirm));
+    release();
+    await wait(30);
+    expect(check.asked).toEqual(["a"]);
+    followed = "b";
+    if (outcome !== "missing") {
+      await wait(CONFIRMATION_WAIT_MS + 100);
+      expect(rows()).toEqual(["a:read", "c:new"]);
+      expect(seen?.offPage?._key).toBe("b");
+      if (outcome === "changed selection") followed = "c";
+    }
+    await check.land(written("a", "verified"));
+    expect(rows()).toEqual(["a:verified", "c:new"]);
+    expect(seen?.offPage?._key).toBe(outcome === "changed selection" ? undefined : "b");
+    expect(moved.asked).toEqual(["b"]);
+    expect(observed.filter((row) => row === "b:two")).toHaveLength(1);
+    await moved.land(outcome === "missing" ? null : undefined);
+    expect(seen?.offPage?._key).toBe(outcome === "unknown" ? "b" : undefined);
+  });
+}

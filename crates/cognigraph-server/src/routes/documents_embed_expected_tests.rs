@@ -288,3 +288,71 @@ async fn a_write_right_after_the_check_is_refused_at_commit() {
     assert_eq!(stored["title"], "second");
     assert!(stored.get("_vector").is_none(), "{stored}");
 }
+
+#[test]
+fn comparing_numbers_preserves_integer_precision_and_float_sign() {
+    use super::super::same_json;
+
+    for (integer, float, equal) in [
+        (json!(0), -0.0, false),
+        (json!(0), 0.0, true),
+        (json!(0), f64::from_bits(1), false),
+        (json!(-1), -1.25, false),
+        (
+            json!(9_007_199_254_740_993u64),
+            9_007_199_254_740_992.0,
+            false,
+        ),
+        (
+            json!(-9_007_199_254_740_993i64),
+            -9_007_199_254_740_992.0,
+            false,
+        ),
+        (json!(i64::MAX), 9_223_372_036_854_775_808.0, false),
+        (json!(i64::MIN), -9_223_372_036_854_775_808.0, true),
+        (json!(i64::MIN), -9_223_372_036_854_777_856.0, false),
+        (json!(u64::MAX), 18_446_744_073_709_551_616.0, false),
+        (json!(u64::MAX - 2047), 18_446_744_073_709_549_568.0, true),
+    ] {
+        let other = json!(float);
+        assert_eq!(same_json(&integer, &other), equal, "{integer}, {other}");
+        assert_eq!(same_json(&other, &integer), equal, "{other}, {integer}");
+    }
+}
+
+#[tokio::test]
+async fn a_rounded_number_in_the_last_copy_refuses_the_whole_batch() {
+    let (state, calls) = state(Duration::ZERO);
+    for key in ["a", "b"] {
+        state
+            .backend
+            .create_document(
+                "documents",
+                json!({"_key":key, "nested":[{"amount":u64::MAX}]}),
+            )
+            .await
+            .unwrap();
+    }
+    let before = rows(&state).await;
+    let items = vec![
+        json!({"_key":"a","text":"one"}),
+        json!({"_key":"b","text":"two"}),
+    ];
+    let copies = vec![read(&state, "a").await, read(&state, "b").await];
+    let mut rounded = copies.clone();
+    rounded[1]["nested"][0]["amount"] = json!(u64::MAX as f64);
+    let err = embed_documents(
+        State(state.clone()),
+        Json(update(items.clone(), Some(rounded))),
+    )
+    .await
+    .unwrap_err()
+    .0;
+    assert!(matches!(err, CogniGraphError::DocumentConflict(_)));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(rows(&state).await, before);
+    let Json(response) = embed_documents(State(state), Json(update(items, Some(copies))))
+        .await
+        .unwrap();
+    assert_eq!(response["stored"], 2);
+}

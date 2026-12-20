@@ -71,27 +71,8 @@ async fn damage_candidate(f: &Fixture, damage: Damage) -> Rows {
     sound
 }
 
-async fn register_over(
-    f: &Fixture,
-    candidate: &str,
-    key: &str,
-) -> Result<PromotionMutation<PromotionEvidence>, CogniGraphError> {
-    f.manager
-        .register_evidence(
-            TENANT,
-            INCARNATION,
-            admin(),
-            key,
-            RegisterEvidenceRequest {
-                candidate_original_job_id: candidate.into(),
-                candidate_replay_job_id: "a".repeat(64),
-                baseline_original_job_id: "b".repeat(64),
-                baseline_replay_job_id: "c".repeat(64),
-                expected_head_decision_id: None,
-            },
-        )
-        .await
-}
+#[path = "mutation_latch_source_jobs/registration.rs"]
+mod registration;
 
 async fn stored_decisions(f: &Fixture) -> usize {
     f.raw
@@ -99,60 +80,6 @@ async fn stored_decisions(f: &Fixture) -> usize {
         .await
         .unwrap()
         .len()
-}
-
-#[test]
-fn registering_evidence_over_a_damaged_job_fences() {
-    for damage in [
-        Damage::UnmarkedArchive,
-        Damage::MissingBody,
-        Damage::UnreadableBody,
-        Damage::InputDigest,
-        Damage::EmptyQuestions,
-    ] {
-        lifecycle(move || async move {
-            let f = fixture().await;
-            damage_candidate(&f, damage).await;
-            let refused = register_over(&f, &f.candidate_job_id, "latch-damaged").await;
-            let error = refused.map(|_| ()).unwrap_err();
-            // Contradictions are conflicts, absent or unreadable bodies are unavailable.
-            assert_eq!(
-                matches!(error, CogniGraphError::DocumentConflict(_)),
-                matches!(
-                    damage,
-                    Damage::UnmarkedArchive | Damage::InputDigest | Damage::EmptyQuestions
-                ),
-                "{damage:?}: {error:?}"
-            );
-            assert_fenced(&f);
-            f.state.jobs.shutdown().await;
-        });
-    }
-}
-
-#[test]
-fn registering_evidence_over_the_wrong_job_or_a_failed_read_does_not_fence() {
-    lifecycle(|| async {
-        let f = fixture().await;
-        let unknown = register_over(&f, &"d".repeat(64), "latch-unknown").await;
-        assert!(matches!(
-            unknown,
-            Err(CogniGraphError::DocumentNotFound { .. })
-        ));
-        // A sound job that is no evaluation to promote: the caller's mistake.
-        let sound = candidate_rows(&f).await;
-        let mut failed = sound.clone();
-        failed[0].1.as_mut().unwrap()["status"] = json!("failed");
-        put_candidate_rows(&f, failed).await;
-        let wrong = register_over(&f, &f.candidate_job_id, "latch-failed").await;
-        assert!(matches!(wrong, Err(CogniGraphError::DocumentConflict(_))));
-        put_candidate_rows(&f, sound).await;
-        f.faults.fail_next_read(JOB_ARCHIVE_COLLECTION);
-        let unread = register_over(&f, &f.candidate_job_id, "latch-unread").await;
-        assert!(matches!(unread, Err(CogniGraphError::BackendError(_))));
-        assert_mutations_accepted(&f, "latch-reject-after-mistakes").await;
-        f.state.jobs.shutdown().await;
-    });
 }
 
 #[test]

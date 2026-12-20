@@ -655,6 +655,9 @@ fn dump_collection_declarations_and_nested_paths() {
                 "{case}: {report}"
             );
             assert_eq!(dest.exists(), !rejected && args.is_empty(), "{case}");
+            if let Some(dropped) = case.get("dropped") {
+                assert_eq!(report["dropped"]["_rev"], *dropped, "{case}");
+            }
             if rejected {
                 assert_eq!(report["status"], "rejected");
                 assert_eq!(report["errors"], case["errors"], "{case}");

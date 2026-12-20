@@ -38,12 +38,7 @@ impl JobManager {
         input: Value,
     ) -> Result<Submission, CogniGraphError> {
         validate_idempotency_key(idempotency_key)?;
-        let input_bytes = serde_json::to_vec(&input)?;
-        if input_bytes.len() > MAX_JOB_INPUT_BYTES {
-            return Err(CogniGraphError::ValidationError(format!(
-                "job input exceeds {MAX_JOB_INPUT_BYTES} bytes"
-            )));
-        }
+        validate_input_size(&input)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
         let id = digest_bytes(format!("{tenant}\0{tenant_incarnation}\0{key_hash}").as_bytes());
         let input_digest = digest_json(&json!({ "kind": kind, "input": input }))?;

@@ -318,18 +318,14 @@ fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
         }
-        (Value::Number(a), Value::Number(b)) => {
-            if let (Some(a), Some(b)) = (a.as_i64(), b.as_i64()) {
-                a == b
-            } else if let (Some(a), Some(b)) = (a.as_u64(), b.as_u64()) {
-                a == b
-            } else if a.is_f64() || b.is_f64() {
-                // Bit-exact, so -0.0 and 0.0 differ as their text does.
-                a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits)
-            } else {
-                false
-            }
-        }
+        (Value::Number(a), Value::Number(b)) => match (a.as_i128(), b.as_i128()) {
+            (Some(a), Some(b)) => a == b,
+            // A mixed pair can match only if the integer survives conversion
+            // exactly. Use i128 so even a u64 rounded up to 2^64 fits.
+            (Some(i), None) | (None, Some(i)) if i as f64 as i128 != i => false,
+            // Compare bits to keep negative zero distinct, including from integer zero.
+            _ => a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits),
+        },
         _ => a == b,
     }
 }

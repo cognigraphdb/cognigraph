@@ -977,6 +977,7 @@ const collections = JSON.parse(
 ) as Array<{
   case: string;
   files: Record<string, object | { _key: string }[]>;
+  dropped?: number;
   errors?: { code: string; collection?: string; file?: string; key?: string; line?: number }[];
 }>;
 for (const sample of collections) {
@@ -992,6 +993,7 @@ for (const sample of collections) {
     }
     const report = await read(dir);
     expect(report.errors).toEqual(sample.errors ?? []);
+    if (sample.dropped !== undefined) expect(report.dropped._rev).toBe(sample.dropped);
     expect(report.status).toBe(sample.errors ? "rejected" : "accepted");
     if (!sample.errors)
       expect(report.collections.items?.documents).toEqual(Object.fromEntries(rows));
