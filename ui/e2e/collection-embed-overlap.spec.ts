@@ -234,6 +234,20 @@ for (const [observed, recheckFails] of [
       await expect(inspector(page)).toContainText("Second title");
       await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
       expect((await alpha.read()).status()).toBe(200);
+    } else if (observed === "edit" && recheckFails) {
+      // An edited copy shares the creation time of the original, as a
+      // replacement can. A failed recheck leaves it unconfirmed, not deleted.
+      await expect(notice).not.toContainText("deleted");
+      await expect(page.getByText(/Could not confirm the current version of alpha/)).toBeVisible();
+      await expect(inspector(page)).toContainText("Second title");
+      // Generate reads it first, and that read finds the deletion.
+      await generate(page).click();
+      await expect(
+        page.getByText("Refreshing the document. Review it before generating its embedding."),
+      ).toBeVisible();
+      await expectRows(page, []);
+      await expect(inspector(page)).toHaveCount(0);
+      expect((await alpha.read()).status()).toBe(404);
     } else {
       await expectRows(page, []);
       await expect(inspector(page)).toHaveCount(0);

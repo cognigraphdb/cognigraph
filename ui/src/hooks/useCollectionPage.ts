@@ -273,6 +273,13 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       }
       setCounts((count) => count + 1);
     },
+    /** Another answer said the document is stored in a version not read yet:
+     * a page still to come confirms the key before showing it. */
+    dispute: (key: string, confirm: ConfirmRead) => {
+      const source = awaiting.current;
+      if (source?.collection === collection && source.api === api)
+        source.writes.dispute(key, confirm);
+    },
     /** Retry in place if rows are still shown. A first load has no draft to keep. */
     refresh: () => setRefreshes((current) => current + 1),
     /** Shows an acknowledged write: the stored document, or null once deleted. */

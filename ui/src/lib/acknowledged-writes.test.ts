@@ -165,4 +165,96 @@ describe("OverlappingWrites.reconcile", () => {
     await writes.reconcile(rows);
     expect(titles(rows, writes)).toEqual(["alpha:alpha 2"]);
   });
+
+  test("a confirmation that reads nothing leaves its key unconfirmed", async () => {
+    // The result missed alpha after a read had seen it. A fresh read that
+    // fails records nothing: neither version is known to be the newer one.
+    const writes = new OverlappingWrites();
+    let reads = 0;
+    const failing = async () => {
+      reads += 1;
+    };
+    writes.record("alpha", doc("alpha", "alpha 1"), failing);
+    writes.record("beta", doc("beta", "beta 1"), failing);
+    expect(writes.unconfirmed("alpha")).toBe(false);
+    await writes.reconcile([doc("beta", "beta 1")], ["alpha"]);
+    expect(reads).toBe(1);
+    expect(writes.unconfirmed("alpha")).toBe(true);
+    // A key that needed no comparison is not in doubt.
+    expect(writes.unconfirmed("beta")).toBe(false);
+    // A later read or write of the key settles it.
+    writes.record("alpha", doc("alpha", "alpha 2"));
+    expect(writes.unconfirmed("alpha")).toBe(false);
+  });
+
+  test("a confirmation that lands settles its key", async () => {
+    const writes = new OverlappingWrites();
+    const stored = new Map([["alpha", doc("alpha", "alpha 2")]]);
+    const { gates, confirm } = confirmations(writes, stored);
+    writes.record("alpha", doc("alpha", "alpha 1"), confirm);
+    const reconciled = writes.reconcile([], ["alpha"]);
+    await Bun.sleep(0);
+    expect(writes.unconfirmed("alpha")).toBe(true);
+    gates.get("alpha")?.open();
+    await reconciled;
+    expect(writes.unconfirmed("alpha")).toBe(false);
+    expect(writes.rows.get("alpha")?.title).toBe("alpha 2");
+    writes.clear();
+    expect(writes.unconfirmed("alpha")).toBe(false);
+  });
+
+  test("a disputed key whose confirmation fails stays unconfirmed", async () => {
+    const writes = new OverlappingWrites();
+    await writes.reconcile([doc("alpha", "alpha 1")], [], "alpha", async () => {});
+    expect(writes.unconfirmed("alpha")).toBe(true);
+  });
+
+  test("a disputed key is confirmed once, whatever the result says of it", async () => {
+    // A conflict said the document is stored in a version not read yet.
+    for (const [rows, missing] of [
+      [[], ["alpha"]],
+      [[doc("alpha", "alpha 1")], []],
+      [[], []],
+    ] as const) {
+      const writes = new OverlappingWrites();
+      const stored = new Map([["alpha", doc("alpha", "alpha 2")]]);
+      const { calls, gates, confirm } = confirmations(writes, stored);
+      writes.dispute("alpha", confirm);
+      expect(writes.needsConfirmation("alpha")).toBe(true);
+      const reconciled = writes.reconcile([...rows], [...missing], "alpha", confirm);
+      await Bun.sleep(0);
+      gates.get("alpha")?.open();
+      await reconciled;
+      expect(calls).toEqual(["alpha"]);
+      expect(writes.rows.get("alpha")?.title).toBe("alpha 2");
+      expect(writes.unconfirmed("alpha")).toBe(false);
+    }
+  });
+
+  test("a dispute landing during a confirmation is confirmed in the next round", async () => {
+    const writes = new OverlappingWrites();
+    const stored = new Map([
+      ["alpha", doc("alpha", "alpha 2")],
+      ["beta", doc("beta", "beta 2")],
+    ]);
+    const { calls, gates, confirm } = confirmations(writes, stored);
+    writes.record("alpha", doc("alpha", "alpha 1"), confirm);
+    const reconciled = writes.reconcile([doc("alpha", "alpha 2"), doc("beta", "beta 1")]);
+    await Bun.sleep(0);
+    writes.dispute("beta", confirm);
+    gates.get("alpha")?.open();
+    await Bun.sleep(0);
+    expect(calls).toEqual(["alpha", "beta"]);
+    gates.get("beta")?.open();
+    await reconciled;
+    expect(writes.rows.get("beta")?.title).toBe("beta 2");
+  });
+
+  test("a dispute whose confirmation fails leaves the key unconfirmed", async () => {
+    const writes = new OverlappingWrites();
+    writes.dispute("alpha", async () => {});
+    await writes.reconcile([], ["alpha"]);
+    expect(writes.unconfirmed("alpha")).toBe(true);
+    expect(writes.rows.has("alpha")).toBe(false);
+  });
 });

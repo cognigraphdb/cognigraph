@@ -2,7 +2,9 @@ import { useEffect, useRef } from "react";
 import type { CogniGraphApi } from "../api/client.ts";
 import type { GraphDocument } from "../types.ts";
 
-type Outcome = "written" | "conflict" | { missing: GraphDocument };
+/** What a late write found: it stored the document ("written"), deleted it,
+ * was refused because the document changed, or found it missing. */
+type Outcome = "written" | "deleted" | "conflict" | { missing: GraphDocument };
 type Listener = (collection: string, key: string, outcome: Outcome) => void;
 
 const listeners = new WeakMap<CogniGraphApi, Set<Listener>>();

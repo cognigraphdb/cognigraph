@@ -27,9 +27,15 @@ export class OverlappingWrites {
   private readonly reads = new Map<string, ConfirmRead>();
   /** Reads recorded while `reconcile` waits for its confirmations. */
   private landed?: Set<string>;
+  /** Keys whose confirmation was asked for and has not landed. */
+  private readonly asked = new Set<string>();
+  /** Keys another answer said were stored in a version not read yet. */
+  private readonly disputed = new Set<string>();
 
   record(key: string, value: GraphDocument | null, confirm?: ConfirmRead) {
     this.rows.set(key, value);
+    this.asked.delete(key);
+    this.disputed.delete(key);
     if (confirm) {
       this.reads.set(key, confirm);
       this.landed?.add(key);
@@ -38,6 +44,20 @@ export class OverlappingWrites {
 
   needsConfirmation(key: string) {
     return this.reads.has(key);
+  }
+
+  /** An answer such as a conflict said the document is stored in a version
+   * not read yet. Whatever the result says of the key, confirm it. */
+  dispute(key: string, confirm: ConfirmRead) {
+    this.disputed.add(key);
+    this.reads.set(key, confirm);
+    this.landed?.add(key);
+  }
+
+  /** A fresh read of the key was asked for and recorded nothing: the version
+   * recorded before it is not known to be newer than the result. */
+  unconfirmed(key: string) {
+    return this.asked.has(key);
   }
 
   async reconcile(
@@ -51,6 +71,7 @@ export class OverlappingWrites {
     // needs just one confirmation, even when both branches also disagree.
     const confirmed = new Set<string>();
     if (disputedKey && confirmDispute && !this.rows.has(disputedKey)) {
+      this.asked.add(disputedKey);
       checks.push(confirmDispute(disputedKey));
       confirmed.add(disputedKey);
     }
@@ -58,15 +79,17 @@ export class OverlappingWrites {
     for (let first = true; ; first = false) {
       for (const key of compare) {
         const confirm = this.reads.get(key);
-        if (!confirm) continue;
+        if (!confirm || confirmed.has(key)) continue;
         const row = rows.find((doc) => doc._key === key);
         const prior = this.rows.get(key);
         // The exact and text branches can themselves disagree.
         if (
+          this.disputed.delete(key) ||
           (first && key === disputedKey) ||
           (prior && missing?.includes(key)) ||
           (row && JSON.stringify(prior?.raw) !== JSON.stringify(row.raw))
         ) {
+          this.asked.add(key);
           checks.push(confirm(key));
           confirmed.add(key);
         }
@@ -90,5 +113,7 @@ export class OverlappingWrites {
   clear() {
     this.rows.clear();
     this.reads.clear();
+    this.asked.clear();
+    this.disputed.clear();
   }
 }

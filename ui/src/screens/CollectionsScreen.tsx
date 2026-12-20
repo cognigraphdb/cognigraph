@@ -34,6 +34,15 @@ import type {
   Notify,
 } from "../types.ts";
 
+/** A request the server refused because the document was missing. */
+interface Refusal {
+  /** No write that left the document stored was acknowledged since the
+   * request began, so the refusal still proves it absent. */
+  proves: () => boolean;
+  /** A version read while the request was out, if any. */
+  latest?: GraphDocument | null;
+}
+
 interface PendingRead {
   key: string;
   read: DocumentRequest;
@@ -295,7 +304,7 @@ export function CollectionsScreen({
     context: {
       creation?: boolean;
       original?: GraphDocument;
-      refusal?: { overtaken: boolean; latest?: GraphDocument | null };
+      refusal?: Refusal;
       fallback?: "keep" | "missing";
     } = {},
     remaining = 2,
@@ -335,9 +344,9 @@ export function CollectionsScreen({
     if (pending.disputed) return recheck(context);
 
     // A failed refresh proves nothing. An earlier refusal already proved
-    // absence unless another write was acknowledged meanwhile.
+    // absence unless a write has left the document stored since.
     let seen = pending.latest;
-    if (stored === undefined && refusal && !refusal.overtaken) {
+    if (stored === undefined && refusal?.proves()) {
       stored = null;
       if (seen === undefined) seen = refusal.latest;
     }
@@ -363,17 +372,14 @@ export function CollectionsScreen({
       stored !== undefined &&
       JSON.stringify(seen?.raw) !== JSON.stringify(stored?.raw)
     ) {
-      // Only a fallback if the recheck fails. An embedding or concurrent
-      // edit can change the original's contents before its deletion. Use
-      // the Native creation stamp if present, exact data for unstamped rows.
-      const stamp = original?.raw.created_at;
+      // Only a fallback if the recheck fails. A copy identical to the one
+      // the request carried was read before the deletion. Anything else,
+      // even with the same creation time, may be a replacement.
       const reread =
         stored === null &&
         original &&
         seen &&
-        (typeof stamp === "string"
-          ? stamp === seen.raw.created_at
-          : JSON.stringify(seen.raw) === JSON.stringify(original.raw));
+        JSON.stringify(seen.raw) === JSON.stringify(original.raw);
       conflicted.current.add(key);
       return recheck({ original, fallback: reread || seen === null ? "missing" : "keep" });
     }
@@ -412,15 +418,21 @@ export function CollectionsScreen({
     document: GraphDocument | null,
   ) => {
     const overtaken = write.overtaken();
-    write.acknowledge();
+    write.acknowledge(document ? "stored" : "missing");
     if (overtaken) await showStored(key);
     else applyWrite(key, document);
   };
 
-  const refreshMissing = async (
-    original: GraphDocument,
-    refusal: { overtaken: boolean; latest?: GraphDocument | null },
-  ) => {
+  /** A conflict says the document is stored in a version not read yet. A
+   * page or search still out may answer with an older one, or miss the key:
+   * it confirms the key first. Then the document is read now. */
+  const refreshConflicted = (key: string) => {
+    browsed.dispute(key, refreshChanged);
+    searchState.dispute(key, refreshChanged);
+    return refreshChanged(key);
+  };
+
+  const refreshMissing = async (original: GraphDocument, refusal: Refusal) => {
     const current = beginRequest(original._key);
     conflicted.current.add(original._key);
     await showStored(original._key, { original, refusal });
@@ -431,18 +443,20 @@ export function CollectionsScreen({
   // was stored, and the document may have been saved again since.
   useLateWrites(api, (written, key, outcome) => {
     if (written !== collection) return;
-    beginRequest(key).acknowledge();
+    const late = beginRequest(key);
+    // A late deletion or refusal agrees with a refusal still out here.
+    late.acknowledge(typeof outcome === "object" || outcome === "deleted" ? "missing" : "stored");
     if (typeof outcome === "object") {
       // The new visit can already have seen a replacement. Preserve that
       // observation when applying the same refusal rule as the first visit.
       const latest =
         activeDocs.find((doc) => doc._key === key) ??
         (selected?._key === key ? selected : undefined);
-      void refreshMissing(outcome.missing, { overtaken: false, latest });
+      void refreshMissing(outcome.missing, { proves: () => !late.rewritten(), latest });
       return;
     }
     if (outcome === "conflict") {
-      void refreshChanged(key);
+      void refreshConflicted(key);
       return;
     }
     browsed.refresh();
@@ -544,10 +558,11 @@ export function CollectionsScreen({
           reportLateWrite(api, collection, selected._key, { missing: selected });
           return;
         }
-        // Snapshot what preceded the refusal before invalidating outstanding
-        // writes. An already acknowledged edit still outranks this fallback.
-        const refusal = { overtaken: write.overtaken(), latest: post.latest };
-        write.acknowledge();
+        // Snapshot what was read before the refusal, then invalidate
+        // outstanding writes. A refusal of another request agrees with this
+        // one; a save acknowledged since either began outranks both.
+        const refusal = { proves: () => !write.rewritten(), latest: post.latest };
+        write.acknowledge("missing");
         await refreshMissing(selected, refusal);
         return;
       }
@@ -560,7 +575,7 @@ export function CollectionsScreen({
         // A PATCH may have committed earlier but still be waiting for its
         // response. Force it to read back instead of restoring stale text.
         write.acknowledge();
-        await refreshChanged(selected._key);
+        await refreshConflicted(selected._key);
       }
       return;
     } finally {
@@ -588,7 +603,7 @@ export function CollectionsScreen({
     try {
       await api.delete(documentPath(target.key, target.collection));
       if (!write.onScreen()) {
-        reportLateWrite(api, target.collection, target.key);
+        reportLateWrite(api, target.collection, target.key, "deleted");
         notify(`Document deleted through the API${elsewhere}`);
         return;
       }

@@ -8,8 +8,12 @@ export interface DocumentRequest {
   /** Another write of the same document was acknowledged since this request
    * began. Its answer may be the older version of the two. */
   overtaken: () => boolean;
-  /** Records that the server acknowledged this write. */
-  acknowledge: () => void;
+  /** Of those, one left the document stored. A refusal that found it missing
+   * then no longer proves it is absent; another such refusal does not count. */
+  rewritten: () => boolean;
+  /** Records that the server acknowledged this write, and whether it left the
+   * document stored or found or left it missing. */
+  acknowledge: (outcome?: "stored" | "missing") => void;
 }
 
 /** One visit to a collection: from showing it until showing something else. */
@@ -18,12 +22,15 @@ interface Visit {
   api: CogniGraphApi;
   /** Acknowledged writes by document key. */
   acknowledged: Map<string, number>;
+  /** Those of them that left the document stored. */
+  stored: Map<string, number>;
 }
 
 const visit = (collection: string, api: CogniGraphApi): Visit => ({
   collection,
   api,
   acknowledged: new Map(),
+  stored: new Map(),
 });
 
 /**
@@ -56,13 +63,17 @@ export function useViewOrigin(collection: string, api: CogniGraphApi) {
   );
   return useCallback((key = ""): DocumentRequest => {
     const origin = view.current;
-    const count = () => origin?.acknowledged.get(key) ?? 0;
-    const before = count();
+    const count = (counts?: Map<string, number>) => counts?.get(key) ?? 0;
+    const before = count(origin?.acknowledged);
+    const storedBefore = count(origin?.stored);
     return {
       onScreen: () => view.current === origin,
-      overtaken: () => count() !== before,
-      acknowledge: () => {
-        origin?.acknowledged.set(key, count() + 1);
+      overtaken: () => count(origin?.acknowledged) !== before,
+      rewritten: () => count(origin?.stored) !== storedBefore,
+      acknowledge: (outcome = "stored") => {
+        if (!origin) return;
+        origin.acknowledged.set(key, count(origin.acknowledged) + 1);
+        if (outcome === "stored") origin.stored.set(key, count(origin.stored) + 1);
       },
     };
   }, []);

@@ -10,9 +10,10 @@ fixes are named as such.
   since answers 409 before the provider is called; a write during embedding is
   refused at commit. The Console sends it and leaves `created_at` and
   `updated_at` out of the embedding text.
-- Console: overlapping page and search reads, reconnects, late saves and
-  deletions no longer embed outdated text, bring back a deleted row, drop a
-  replacement draft or leave a stale count. After a failed reload, Generate
+- Console: overlapping page and search reads, reconnects, late saves,
+  refused embeddings and deletions no longer embed outdated text, bring back
+  or keep a deleted row, drop a replacement or its draft, report a live
+  document as deleted or leave a stale count. After a failed reload, Generate
   reloads the document first.
 - Data integrity (Enterprise): snapshot import, repair and reconciliation of
   evaluation jobs check the stored copies of a job before changing storage and

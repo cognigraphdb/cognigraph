@@ -60,19 +60,28 @@ export function useCollectionSearch(
       if (!active) return;
       // Wait for the full result if an overlapping read already answered.
       if (result.pending && own.writes.needsConfirmation(query)) return;
-      // A disputed miss and a failed confirmation cannot close an editor.
-      // Keep its prior row until a confirmed read or write replaces it.
-      const disputed = result.disputedKey;
-      const keep =
-        disputed && !own.writes.rows.has(disputed) && edited.current?.() === disputed
-          ? shown.current?.result.documents.find((doc) => doc._key === disputed)
+      // The searched key. A version that a write or a confirmed read left
+      // meanwhile is its exact hit, also when this result missed the key: the
+      // miss can be the older answer. While answers about the key disagree
+      // and no read has confirmed one, only an open editor keeps its version;
+      // a disputed miss and a failed confirmation cannot close it.
+      const editing = edited.current?.() === query;
+      const unconfirmed = own.writes.unconfirmed(query);
+      const recorded = own.writes.rows.get(query);
+      const exact = own.writes.rows.has(query)
+        ? recorded && (editing || !unconfirmed)
+          ? recorded
+          : undefined
+        : editing && (unconfirmed || result.disputedKey === query)
+          ? shown.current?.result.documents.find((doc) => doc._key === query)
           : undefined;
       const missingKeys = result.missingKeys?.filter(
-        (key) => key !== keep?._key && !own.writes.rows.get(key),
+        (key) => (key !== query || !exact) && !own.writes.rows.get(key),
       );
-      const rows = keep
-        ? result.documents.map((doc) => (doc._key === disputed ? keep : doc))
+      let rows = exact
+        ? result.documents.map((doc) => (doc._key === query ? exact : doc))
         : result.documents;
+      if (exact && !rows.includes(exact)) rows = [exact, ...rows];
       const documents = withWrites(rows, own.writes.rows).filter(
         (doc) => !missingKeys?.includes(doc._key),
       );
@@ -83,7 +92,8 @@ export function useCollectionSearch(
         documents.filter((doc) => !prior.has(doc) && !own.writes.rows.has(doc._key)),
         missingKeys,
       );
-      settle({ owner, api, collection, result: { ...result, documents, missingKeys } });
+      const exactKey = exact ? query : result.exactKey;
+      settle({ owner, api, collection, result: { ...result, documents, exactKey, missingKeys } });
     };
     const search = async () => {
       if (!repeated) return loadCollectionSearch(api, collection, query, show);
@@ -139,6 +149,13 @@ export function useCollectionSearch(
     result,
     searching: Boolean(query && connected && (!result || result.pending || running)),
     retry: () => setRevision((current) => current + 1),
+    /** Another answer said the document is stored in a version not read yet:
+     * a result still to come confirms the key before showing it. */
+    dispute: (key: string, confirm: ConfirmRead) => {
+      const search = awaiting.current;
+      if (search?.collection === collection && search.api === api)
+        search.writes.dispute(key, confirm);
+    },
     /** Shows an acknowledged write: the stored document, or null once it is
      * deleted. A result still to come shows it too. The search on screen may
      * have started while the write was under way: what counts is that it
