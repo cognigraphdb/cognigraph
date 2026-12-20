@@ -59,6 +59,8 @@ mod vector;
 #[cfg(test)]
 mod vector_marker_lookup_tests;
 mod vectors;
+#[cfg(test)]
+mod watch_write_paths_tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;

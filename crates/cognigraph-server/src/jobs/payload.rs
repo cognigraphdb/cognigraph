@@ -38,3 +38,15 @@ pub(super) enum JobPayload {
         batch_size: usize,
     },
 }
+
+impl JobPayload {
+    /// The job kind this execution belongs to.
+    pub(super) fn kind(&self) -> JobKind {
+        match self {
+            Self::Ingest { .. } => JobKind::ConstructIngest,
+            Self::Evaluate { .. } => JobKind::ConstructEvaluate,
+            Self::SideviewsGenerate { .. } => JobKind::SideviewsGenerate,
+            Self::Draft { .. } => JobKind::ConstructDraft,
+        }
+    }
+}

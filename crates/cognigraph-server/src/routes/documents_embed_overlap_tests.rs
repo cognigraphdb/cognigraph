@@ -19,11 +19,11 @@ impl cognigraph_embeddings::EmbeddingProvider for Paused {
 #[tokio::test]
 async fn stale_embedding_refuses_the_whole_batch() {
     for case in [
+        "recreate-other",
         "recreate",
         "identical",
         "edit",
         "vector",
-        "delete",
         "unrelated",
     ] {
         let started = Arc::new(tokio::sync::Notify::new());
@@ -51,16 +51,22 @@ async fn stale_embedding_refuses_the_whole_batch() {
             .await
             .unwrap();
         match case {
-            "delete" | "identical" | "recreate" => {
+            "identical" | "recreate" => {
                 db.delete_document("documents", "a").await.unwrap();
-                if case != "delete" {
-                    let replacement = if case == "identical" {
-                        original
-                    } else {
-                        json!({"_key":"a","title":"replacement"})
-                    };
-                    db.create_document("documents", replacement).await.unwrap();
-                }
+                let replacement = if case == "identical" {
+                    original
+                } else {
+                    json!({"_key":"a","title":"replacement"})
+                };
+                db.create_document("documents", replacement).await.unwrap();
+            }
+            "recreate-other" => {
+                // The other key of the batch, removed and written back as it
+                // was. Both keys exist again, so only the watch refuses.
+                db.delete_document("documents", "b").await.unwrap();
+                db.create_document("documents", json!({"_key":"b"}))
+                    .await
+                    .unwrap();
             }
             "edit" | "vector" => {
                 let patch = if case == "edit" {
@@ -89,14 +95,10 @@ async fn stale_embedding_refuses_the_whole_batch() {
             continue;
         }
         let err = result.expect_err(case).0;
-        if case == "delete" {
-            assert!(matches!(err, CogniGraphError::DocumentNotFound { .. }));
-        } else {
-            assert!(
-                matches!(err, CogniGraphError::DocumentConflict(_)),
-                "{case}: {err:?}"
-            );
-        }
+        assert!(
+            matches!(err, CogniGraphError::DocumentConflict(_)),
+            "{case}: {err:?}"
+        );
         assert_eq!(
             db.export_snapshot().await.unwrap()["collections"]["documents"]["documents"].clone(),
             before,
@@ -138,4 +140,53 @@ async fn missing_update_skips_provider_and_repeated_keys_merge_in_order() {
         .unwrap();
     assert_eq!(doc["text"], "second");
     assert_eq!(doc["kept"], 1);
+}
+
+/// A request cancelled while the provider runs releases its watch, and the
+/// same keys embed afterwards, also after a write that the cancelled request
+/// would have had to refuse.
+#[tokio::test]
+async fn a_request_cancelled_during_the_provider_call_leaves_the_keys_embeddable() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let resume = Arc::new(tokio::sync::Notify::new());
+    let state = AppState::new(NativeBackend::new()).with_embedder(Paused {
+        started: started.clone(),
+        resume: resume.clone(),
+    });
+    let db = &state.backend;
+    db.create_document("documents", json!({"_key":"a"}))
+        .await
+        .unwrap();
+    db.create_document("documents", json!({"_key":"b"}))
+        .await
+        .unwrap();
+    let req = || {
+        let mut req = request(vec![
+            json!({"_key":"b","text":"other"}),
+            json!({"_key":"a","text":"first"}),
+        ]);
+        req.batch_size = 2;
+        req.update = true;
+        req
+    };
+    let task = tokio::spawn(embed_documents(State(state.clone()), Json(req())));
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    db.update_document("documents", "a", json!({"note": 1}))
+        .await
+        .unwrap();
+    // The next provider call answers at once.
+    resume.notify_one();
+    let Json(response) = embed_documents(State(state.clone()), Json(req()))
+        .await
+        .unwrap();
+    assert_eq!(response["keys"], json!(["b", "a"]));
+    let snapshot = db.export_snapshot().await.unwrap();
+    let rows = &snapshot["collections"]["documents"]["documents"];
+    assert_eq!(rows["a"]["embedding"], json!([1.0, 0.0]));
+    assert_eq!(rows["a"]["note"], json!(1));
+    assert_eq!(rows["b"]["embedding"], json!([0.0, 1.0]));
 }

@@ -329,9 +329,12 @@ with `include_side_views: true`.
 queue/catalog operations as `jobs: unavailable`; the failures themselves name
 tenants, so they go to the server log, not to the unauthenticated caller. It
 does not rescan all job history per health request. It is an operational root endpoint alongside
-`/health` and `/metrics`. Capacity exhaustion rejects new submission
-or retry admissions with HTTP 429 and `Retry-After: 1`; replaying an existing
-idempotent request does not need another slot. Quota updates and final slot
+`/health` and `/metrics`. New submissions and retries answer 429 with
+`Retry-After: 1` when tenant or process-wide job capacity is full, or while
+startup recovery has not yet counted all unfinished jobs. An accepted
+submission or retry can replay despite these job limits. A full tenant store
+pool can also answer 429 before replay is checked; retry with the same key
+once a store is free ([job capacity](../operations/jobs.md)). Quota updates and final slot
 reservation share the job transition barrier. Suspended jobs remain counted
 globally while their tenant queue is fenced, and worker panic cleanup clears
 in-process running/scheduler occupancy after attempting a durable failed

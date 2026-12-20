@@ -20,6 +20,10 @@ fixes are named as such.
   evaluation jobs check the stored copies of a job before changing storage and
   answer 409 or 503 naming the job. The job admission routes document their
   temporary 429 with `Retry-After`.
+- Data integrity (Enterprise): snapshot import refuses a restored job body of
+  another kind or another input than its header, and a job header whose input
+  digest contradicts its body, so a restored request still replays. A store
+  that already holds such a job reports it at recovery.
 - Data integrity: `cognigraph import --from-arangodump` refuses, with the file
   and line and exit 3, duplicate declarations, keys containing NUL, documents
   nested deeper than 100 levels, integers beyond the 64-bit range whose digits

@@ -41,6 +41,7 @@ mod fairness;
 
 mod archival;
 mod snapshot_frozen;
+mod snapshot_original_schema;
 
 mod archive_paging;
 

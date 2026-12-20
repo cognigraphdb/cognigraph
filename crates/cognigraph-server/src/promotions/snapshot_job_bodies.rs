@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::jobs::{
-    JOB_BODIES_COLLECTION, JobBody, JobDocumentError, JobOrigin, JobOrigins, JobRecord,
+    JOB_BODIES_COLLECTION, JobBody, JobDocumentError, JobHeader, JobOrigin, JobOrigins, JobRecord,
     inline_body, join_body,
 };
 use crate::stored_record::Unparseable;
@@ -12,19 +12,6 @@ use crate::stored_record::Unparseable;
 /// missing, or it does not parse, so no read of the job works.
 fn damaged(body: Option<&Value>) -> bool {
     body.is_none_or(|body| JobBody::deserialize(body).is_err())
-}
-
-/// The stored `header` of job `key` joined with `incoming` in place of its
-/// damaged body. The header keeps the digest of the input the job was
-/// submitted with, so a body of another input is refused.
-fn repaired(key: &str, header: Value, incoming: &Value) -> Result<Value, CogniGraphError> {
-    let input = incoming.get("input").unwrap_or(&Value::Null);
-    if !crate::jobs::input_matches_header(&header, input)? {
-        return Err(conflict(format!(
-            "job `{key}` has a missing or unreadable body, and the snapshot's body is not the input the stored job was submitted with"
-        )));
-    }
-    join_body(header, incoming)
 }
 
 fn snapshot_documents<'a>(
@@ -51,6 +38,32 @@ fn matching_pair(
 }
 
 impl PromotionManager {
+    /// The stored `header` of job `key` joined with `incoming` in place of
+    /// its damaged body. The header keeps the digest of the input the job was
+    /// submitted with, so a body of another input is refused, and its kind,
+    /// so the execution must be one of that kind and belong to that input.
+    /// `collection` names where the stored header was read.
+    fn repaired(
+        &self,
+        collection: &str,
+        key: &str,
+        header: Value,
+        incoming: &Value,
+    ) -> Result<Value, CogniGraphError> {
+        let input = incoming.get("input").unwrap_or(&Value::Null);
+        if !crate::jobs::input_matches_header(&header, input)? {
+            return Err(conflict(format!(
+                "job `{key}` has a missing or unreadable body, and the snapshot's body is not the input the stored job was submitted with"
+            )));
+        }
+        let stored =
+            JobHeader::deserialize(&header).map_err(|error| unparseable(collection, key, error))?;
+        let body = JobBody::deserialize(incoming)
+            .map_err(|error| unparseable_import(JOB_BODIES_COLLECTION, key, error))?;
+        self.jobs.validate_repair_body(key, &stored, &body)?;
+        join_body(header, incoming)
+    }
+
     /// Restore a split job from an older inline backup in the same commit.
     /// Keep the original JSON (including unknown execution fields). The
     /// usual preflight checks both halves against the original store, any
@@ -201,7 +214,7 @@ impl PromotionManager {
                 let (existing, record) = if !inline_body(&stored)
                     && damaged(self.stored_body(key).await?.as_ref())
                 {
-                    let joined = repaired(key, stored, value)?;
+                    let joined = self.repaired(candidate, key, stored, value)?;
                     let record = serde_json::from_value(joined.clone())
                         .map_err(|error| unparseable(candidate, key, error))?;
                     (joined, record)
@@ -309,7 +322,10 @@ impl PromotionManager {
                     }
                     (row, JobOrigin::Stored)
                 } else if repair {
-                    (repaired(key, row, body)?, JobOrigin::Incoming)
+                    (
+                        self.repaired(collection, key, row, body)?,
+                        JobOrigin::Incoming,
+                    )
                 } else {
                     (join_body(row, body)?, JobOrigin::Incoming)
                 };

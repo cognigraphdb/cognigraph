@@ -515,12 +515,30 @@ that encounters invalid questions in a stored verified evaluation returns
 
 To repair a missing or unreadable body, import a matching backup with or
 without the header. Import checks the proposed execution against the retained
-header and any archive counterpart. A different input returns 409. For a
-verified evaluation, import and reconciliation check the header's input
-digest even when the job failed or was canceled. The digest can be bare
-hexadecimal or prefixed with `sha256:`. A mismatch returns 409. Restore the
+header and any archive counterpart. A different input, or an execution of
+another kind or schema generation than the header's, returns 409. The
+execution must also carry what admission took from the input: the chunks of
+an ingest job; the space and any stated sample cap of a draft job; the source
+collection, text field, count and regenerate flag of a side-view job, with
+their defaults when the input omits them; the space and any inline questions
+of an evaluation job; and the promotion context of a verified evaluation.
+Otherwise import returns 400. Either way it writes nothing, and the matching
+backup can still repair the job.
+
+Import refuses a job whose header's input digest is not the digest of its
+kind and input, whatever its kind and status, and writes nothing (409). A
+replay of the original request compares that digest, so such a job would
+answer the replay with 409 after the restore. Reconciliation makes the same
+check for every job it reads whole: unfinished jobs and evaluations. The
+digest can be bare hexadecimal or prefixed with `sha256:`. Restore the
 matching header and body, then run reconciliation to clear the job health
 error if reconciliation found the mismatch.
+
+On upgrade, a store that already holds such a job, or a body of another
+kind than its header, reports it where an earlier version did not: an
+unfinished one stops recovery of its tenant with a 409 that names the job,
+and a finished evaluation is reported by reconciliation as a job health
+error. Restore that job's matching header and body from a backup.
 
 The job header has no separate digest for the execution data. Use a trusted
 backup. If promotion evidence refers to a job with a damaged body, import

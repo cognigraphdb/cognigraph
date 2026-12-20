@@ -15,9 +15,9 @@ use uuid::Uuid;
 
 use super::{NativeBackend, StorageMode, VectorMode};
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 impl TempDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cg-batch-merge-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
@@ -29,7 +29,7 @@ impl Drop for TempDir {
     }
 }
 
-fn modes(dir: &TempDir) -> Vec<(&'static str, NativeBackend)> {
+pub(super) fn modes(dir: &TempDir) -> Vec<(&'static str, NativeBackend)> {
     vec![
         ("in-memory", NativeBackend::new()),
         (

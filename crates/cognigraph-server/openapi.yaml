@@ -5890,7 +5890,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Caller is not a Promoter, does not own the governed principal, or referenced governance authority is inactive/revoked" }
         '404': { description: A source job is absent from this tenant incarnation }
-        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, or evidence older than the minimum authority generation its signed policy pins" }
+        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, evidence older than the minimum authority generation its signed policy pins, or a stored source job that contradicts itself. The last stores no evidence and blocks promotion writes until recovery" }
         '503': { description: Promotion repository is degraded or unavailable }
     get:
       summary: List immutable evaluation evidence in the authenticated tenant (governance reader)

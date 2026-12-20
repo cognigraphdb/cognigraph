@@ -2,6 +2,7 @@
 use super::*;
 use crate::jobs::JOB_BODIES_COLLECTION as BODIES;
 
+mod header_repair;
 mod partial;
 
 struct Fixture {
@@ -10,6 +11,9 @@ struct Fixture {
     id: String,
     header: Value,
     body: Value,
+    cas_root: TestArtifactCasRoot,
+    attestor: TestGovernancePrincipal,
+    policy: PolicyGovernanceBinding,
 }
 
 impl Fixture {
@@ -55,6 +59,9 @@ impl Fixture {
             id,
             header,
             body,
+            cas_root,
+            attestor,
+            policy,
         }
     }
 
