@@ -16,3 +16,79 @@ export function withWrites(rows: GraphDocument[], writes: AcknowledgedWrites): G
     return written === null ? [] : [written];
   });
 }
+
+export type ConfirmRead = (key: string) => Promise<void>;
+
+/** One page or search in flight. A write receipt supersedes a late result.
+ * An exact read that completed meanwhile may itself be older than that result.
+ * Resolve only disagreements, before making the late result actionable. */
+export class OverlappingWrites {
+  readonly rows = new Map<string, GraphDocument | null>();
+  private readonly reads = new Map<string, ConfirmRead>();
+  /** Reads recorded while `reconcile` waits for its confirmations. */
+  private landed?: Set<string>;
+
+  record(key: string, value: GraphDocument | null, confirm?: ConfirmRead) {
+    this.rows.set(key, value);
+    if (confirm) {
+      this.reads.set(key, confirm);
+      this.landed?.add(key);
+    } else this.reads.delete(key);
+  }
+
+  needsConfirmation(key: string) {
+    return this.reads.has(key);
+  }
+
+  async reconcile(
+    rows: GraphDocument[],
+    missing?: string[],
+    disputedKey?: string,
+    confirmDispute?: ConfirmRead,
+  ) {
+    let checks: Promise<void>[] = [];
+    // A direct save/delete supersedes both branches. An overlapping lookup
+    // needs just one confirmation, even when both branches also disagree.
+    const confirmed = new Set<string>();
+    if (disputedKey && confirmDispute && !this.rows.has(disputedKey)) {
+      checks.push(confirmDispute(disputedKey));
+      confirmed.add(disputedKey);
+    }
+    let compare: string[] = [...this.reads.keys()];
+    for (let first = true; ; first = false) {
+      for (const key of compare) {
+        const confirm = this.reads.get(key);
+        if (!confirm) continue;
+        const row = rows.find((doc) => doc._key === key);
+        const prior = this.rows.get(key);
+        // The exact and text branches can themselves disagree.
+        if (
+          (first && key === disputedKey) ||
+          (prior && missing?.includes(key)) ||
+          (row && JSON.stringify(prior?.raw) !== JSON.stringify(row.raw))
+        ) {
+          checks.push(confirm(key));
+          confirmed.add(key);
+        }
+      }
+      // A read that lands during the wait may be older than the result too.
+      // A key's own confirmation is the newest read of it: not compared again.
+      const landed = new Set<string>();
+      this.landed = landed;
+      try {
+        await Promise.all(checks);
+      } finally {
+        if (this.landed === landed) this.landed = undefined;
+      }
+      compare = [...landed].filter((key) => !confirmed.has(key));
+      if (compare.length === 0) return;
+      checks = [];
+      confirmed.clear();
+    }
+  }
+
+  clear() {
+    this.rows.clear();
+    this.reads.clear();
+  }
+}

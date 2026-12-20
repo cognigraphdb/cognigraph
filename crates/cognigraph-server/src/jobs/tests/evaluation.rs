@@ -80,8 +80,44 @@ async fn promotion_source_recomputes_and_latches_tampered_job_input_digest() {
             .jobs
             .promotion_evaluation_source("default", "default", &job.id)
             .await,
-        Err(CogniGraphError::BackendError(_))
+        Err(CogniGraphError::DocumentConflict(message))
+            if message.contains(&job.id) && message.contains("input digest mismatch")
     ));
     assert!(state.jobs.health().is_err());
     state.jobs.shutdown().await;
+}
+
+#[tokio::test]
+async fn detached_evaluation_accepts_legacy_promotion_and_diagnostic_bodies() {
+    let source = seeded().await;
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/m18/promotion-evaluation.json"
+    ))
+    .unwrap();
+    let mut diagnostic = fixture["input"].clone();
+    diagnostic
+        .as_object_mut()
+        .unwrap()
+        .remove("promotion_context");
+    diagnostic["eval"]["questions"] = json!([]);
+    for input in [fixture["input"].clone(), diagnostic] {
+        let payload = prepare_payload(&source, JobKind::ConstructEvaluate, &input, 1)
+            .await
+            .unwrap();
+        let body = json!({"_execution": payload, "input": input});
+        let target = AppState::new_shared(Arc::new(NativeBackend::new()));
+        target
+            .promotions
+            .import_snapshot(
+                "default",
+                "default",
+                json!({"collections": {(JOB_BODIES_COLLECTION): {
+                    "type":"document", "documents":{"legacy":body}
+                }}}),
+            )
+            .await
+            .unwrap();
+        target.jobs.shutdown().await;
+    }
+    source.jobs.shutdown().await;
 }

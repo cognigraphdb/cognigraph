@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::jobs::{
-    JOB_BODIES_COLLECTION, JobBody, JobDocumentError, JobRecord, inline_body, join_body,
+    JOB_BODIES_COLLECTION, JobBody, JobDocumentError, JobOrigin, JobOrigins, JobRecord,
+    inline_body, join_body,
 };
 use crate::stored_record::Unparseable;
 
@@ -121,14 +122,15 @@ impl PromotionManager {
     /// one, from the store: in the inline form, the header joined with its
     /// body, and as a record. The body is taken from the snapshot when it
     /// carries one, else from the store. The document that does not parse is
-    /// named, as the caller's when it came in the snapshot.
+    /// named, as the caller's when it came in the snapshot. Keep the body
+    /// origin for validation of the decoded execution as well.
     pub(super) async fn whole_job(
         &self,
         snapshot: Option<&Value>,
         collection: &str,
         key: &str,
         value: Value,
-    ) -> Result<(Value, JobRecord), CogniGraphError> {
+    ) -> Result<(Value, JobRecord, JobOrigin), CogniGraphError> {
         let unparseable_header: Unparseable = match snapshot {
             Some(_) => unparseable_import,
             None => unparseable,
@@ -148,14 +150,19 @@ impl PromotionManager {
                     "inline job `{key}` conflicts with its stored body"
                 )));
             }
-            return Ok((value, job));
+            let origin = if snapshot.is_some() {
+                JobOrigin::Incoming
+            } else {
+                JobOrigin::Stored
+            };
+            return Ok((value, job, origin));
         }
         let carried = snapshot
             .and_then(|snapshot| snapshot_documents(snapshot, JOB_BODIES_COLLECTION))
             .and_then(|bodies| bodies.get(key));
-        let unparseable_body: Unparseable = match carried {
-            Some(_) => unparseable_import,
-            None => unparseable,
+        let (unparseable_body, origin): (Unparseable, _) = match carried {
+            Some(_) => (unparseable_import, JobOrigin::Incoming),
+            None => (unparseable, JobOrigin::Stored),
         };
         let body = match carried {
             Some(body) => body.clone(),
@@ -163,13 +170,16 @@ impl PromotionManager {
                 .backend
                 .get_document(JOB_BODIES_COLLECTION, key)
                 .await?
-                .ok_or_else(|| conflict(format!("job `{key}` has no stored body")))?,
+                .ok_or_else(|| match snapshot {
+                    None => crate::jobs::missing_body(key),
+                    Some(_) => conflict(format!("job `{key}` has no stored body")),
+                })?,
         };
         let job = JobRecord::from_documents(&value, &body).map_err(|error| match error {
             JobDocumentError::Header(error) => unparseable_header(collection, key, error),
             JobDocumentError::Body(error) => unparseable_body(JOB_BODIES_COLLECTION, key, error),
         })?;
-        Ok((join_body(value, &body)?, job))
+        Ok((join_body(value, &body)?, job, origin))
     }
 
     /// Compare against the pre-import state. In particular, never join an
@@ -188,15 +198,17 @@ impl PromotionManager {
         let mut previous = None;
         for candidate in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
             if let Some(stored) = self.backend.get_document(candidate, key).await? {
-                let (existing, record) =
-                    if !inline_body(&stored) && damaged(self.stored_body(key).await?.as_ref()) {
-                        let joined = repaired(key, stored, value)?;
-                        let record = serde_json::from_value(joined.clone())
-                            .map_err(|error| unparseable(candidate, key, error))?;
-                        (joined, record)
-                    } else {
-                        self.whole_job(None, candidate, key, stored).await?
-                    };
+                let (existing, record) = if !inline_body(&stored)
+                    && damaged(self.stored_body(key).await?.as_ref())
+                {
+                    let joined = repaired(key, stored, value)?;
+                    let record = serde_json::from_value(joined.clone())
+                        .map_err(|error| unparseable(candidate, key, error))?;
+                    (joined, record)
+                } else {
+                    let (inline, record, _) = self.whole_job(None, candidate, key, stored).await?;
+                    (inline, record)
+                };
                 if !crate::jobs::same_frozen_body(&existing, value) {
                     return Err(conflict(format!(
                         "snapshot would replace the frozen body of job `{key}`"
@@ -215,7 +227,7 @@ impl PromotionManager {
             && let Some(hot) =
                 snapshot_documents(snapshot, JOBS_COLLECTION).and_then(|docs| docs.get(key))
         {
-            let (inline, record) = self
+            let (inline, record, _) = self
                 .whole_job(Some(snapshot), JOBS_COLLECTION, key, hot.clone())
                 .await?;
             if !crate::jobs::same_frozen_body(&inline, value)
@@ -240,6 +252,8 @@ impl PromotionManager {
     /// unless it was joined with its header before.
     pub(super) async fn validate_snapshot_job_bodies(
         &self,
+        tenant: &str,
+        incarnation: &str,
         snapshot: &Value,
     ) -> Result<(), CogniGraphError> {
         let Some(bodies) = snapshot_documents(snapshot, JOB_BODIES_COLLECTION) else {
@@ -249,12 +263,13 @@ impl PromotionManager {
             .into_iter()
             .filter_map(|collection| snapshot_documents(snapshot, collection))
             .collect::<Vec<_>>();
-        for (key, body) in bodies {
+        'bodies: for (key, body) in bodies {
             let header = headers.iter().find_map(|documents| documents.get(key));
-            if header.is_none_or(inline_body) {
-                JobBody::deserialize(body)
-                    .map_err(|error| unparseable_import(JOB_BODIES_COLLECTION, key, error))?;
-            }
+            let detached = header
+                .is_none_or(inline_body)
+                .then(|| JobBody::deserialize(body))
+                .transpose()
+                .map_err(|error| unparseable_import(JOB_BODIES_COLLECTION, key, error))?;
             for inline in headers
                 .iter()
                 .filter_map(|docs| docs.get(key))
@@ -266,32 +281,58 @@ impl PromotionManager {
                     )));
                 }
             }
-            // Conversely the detached body may arrive after an inline row.
-            if header.is_none() {
-                for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
-                    if let Some(row) = self.backend.get_document(collection, key).await?
-                        && inline_body(&row)
-                        && !crate::jobs::same_frozen_body(&row, body)
-                    {
+            let stored = self.stored_body(key).await?;
+            let repair = damaged(stored.as_ref());
+            if !repair && stored.is_some_and(|stored| !crate::jobs::same_frozen_body(body, &stored))
+            {
+                return Err(conflict(format!(
+                    "snapshot would replace the frozen body of job `{key}` in storage"
+                )));
+            }
+            if header.is_some() {
+                // Both the whole job and its hot/archive lineage were
+                // checked while processing the incoming header.
+                continue;
+            }
+            // A detached repair changes the job read through a stored
+            // header. Validate that job and its counterpart before commit,
+            // just as for a snapshot that carries the header as well.
+            for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
+                let Some(row) = self.backend.get_document(collection, key).await? else {
+                    continue;
+                };
+                let (joined, body_origin) = if inline_body(&row) {
+                    if !crate::jobs::same_frozen_body(&row, body) {
                         return Err(conflict(format!(
                             "body of job `{key}` conflicts with its stored inline record"
                         )));
                     }
-                }
+                    (row, JobOrigin::Stored)
+                } else if repair {
+                    (repaired(key, row, body)?, JobOrigin::Incoming)
+                } else {
+                    (join_body(row, body)?, JobOrigin::Incoming)
+                };
+                // The supplied body already parsed on its own above.
+                let job = JobRecord::deserialize(&joined)
+                    .map_err(|error| unparseable(collection, key, error))?;
+                self.validate_job_lineage(snapshot, collection, key, &joined, &job)
+                    .await?;
+                self.jobs.validate_snapshot_job(
+                    tenant,
+                    incarnation,
+                    key,
+                    &job,
+                    collection == JOB_ARCHIVE_COLLECTION,
+                    JobOrigins {
+                        header: JobOrigin::Stored,
+                        body: body_origin,
+                    },
+                )?;
+                continue 'bodies;
             }
-            let stored = self.stored_body(key).await?;
-            if damaged(stored.as_ref()) {
-                for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
-                    if let Some(row) = self.backend.get_document(collection, key).await?
-                        && !inline_body(&row)
-                    {
-                        repaired(key, row, body)?;
-                    }
-                }
-            } else if stored.is_some_and(|stored| !crate::jobs::same_frozen_body(body, &stored)) {
-                return Err(conflict(format!(
-                    "snapshot would replace the frozen body of job `{key}` in storage"
-                )));
+            if let Some(body) = detached {
+                self.jobs.validate_detached_body(&body)?;
             }
         }
         Ok(())

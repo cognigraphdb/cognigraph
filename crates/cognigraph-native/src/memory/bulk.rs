@@ -71,6 +71,37 @@ impl From<CogniGraphError> for BulkInsertRefusal {
 }
 
 impl NativeBackend {
+    /// Check unique values as an offline importer fills one bulk insert.
+    /// The returned closure prepares each row (including the canonical ID)
+    /// and tracks values held by preceding rows in this chunk. The caller
+    /// checks duplicate primary keys separately and starts a fresh closure
+    /// after every flush. No lock is held between calls. This is advisory:
+    /// bulk insertion still validates the entire chunk under its write lock.
+    pub fn bulk_unique_checker<'a>(
+        &'a self,
+        collection: &'a str,
+    ) -> impl FnMut(Value) -> Result<Value> + 'a {
+        let mut shadow = indexes::Shadow::default();
+        move |doc| {
+            let state = self.read_state()?;
+            let kind = *state
+                .collection_types
+                .get(collection)
+                .ok_or_else(|| CogniGraphError::CollectionNotFound(collection.to_string()))?;
+            let (key, doc) = prepare(collection, kind, doc)?;
+            let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
+            indexes::shadow_write(
+                &mut shadow,
+                &state,
+                collection,
+                &key,
+                &indexes::NONE,
+                &added,
+            );
+            Ok(doc)
+        }
+    }
+
     /// Insert `docs` into an existing collection exactly as given, in one
     /// store transaction. Refuses (and writes nothing) if any document is
     /// malformed, its key already exists or repeats within the call, or it

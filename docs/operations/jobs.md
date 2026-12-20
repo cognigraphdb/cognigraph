@@ -225,13 +225,19 @@ drops accepted work—it blocks new submissions and retries until the queue
 drains. The process-wide `COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL` limit applies in
 addition. A capacity rejection is HTTP 429 with `Retry-After: 1`; replaying an
 accepted submission or an already applied retry on a live job remains allowed
-while full.
+while the job quota is full.
 
 When startup cannot open a store that may contain unfinished work, the
 global count is incomplete. Until recovery can count that work, new
 submissions and retries in any tenant receive 429. This includes work in
-suspended tenants. Already accepted requests can still be replayed.
+suspended tenants. Already accepted requests can still be replayed during counting.
 Tenants known to have no pending work do not delay admission.
+
+A replay still needs an open tenant store. If all slots are in use and
+the requested store is closed, the server can return 429 with
+`Retry-After: 1` before checking the idempotency key, even after recovery
+has finished. Retry the same request with the same key once a slot is
+available. A full store pool does not consume another job slot.
 
 Quota merge/write and final job-slot reservation share one transition barrier.
 If a lowering request succeeds first, an in-flight candidate must observe the
@@ -457,6 +463,9 @@ and copy-first duplicate rows are repaired. Catalog schema, archive marker,
 tenant scope, and canonical key are validated; malformed scoped aliases are
 skipped by listing, degrade `/health/jobs`, and are removed by an applied full
 reconciliation. Malformed authoritative records fail closed.
+If a stored verified evaluation contradicts its promotion context, both
+preview and applied reconciliation return 409 identifying the job. Repair
+the record before completing an applied pass to clear the catalog error.
 
 `POST /api/admin/jobs/archive` accepts only terminal records whose
 `finished_at` is at or before `before_ms`. If the request omits `before_ms`
@@ -496,12 +505,26 @@ returns 503 and names the collection and key. Restore the matching backup before
 retrying recovery. If unfinished work prevents hot import, restore the stopped
 store from a matching backup. A refused store write instead returns 500.
 
-Importing a backup that carries the job's body,
-with or without its header, writes the body back. The stored header keeps a
-digest of the input the job was submitted with: a body with another input is
-refused with 409. The execution data has no such digest, so import only a
-backup you trust. The body of a job that promotion evidence refers to is not
-repaired this way. The import is refused; restore that store from a backup.
+You can restore a body before its header. If the body carries a promotion
+context, import requires an evaluation execution and checks its questions
+against that context and the submitted input before writing any part of
+the backup. An omitted or null `eval` uses the resolved execution from the
+backup. Invalid incoming evaluations return 400. A header-only import
+that encounters invalid questions in a stored verified evaluation returns
+409 and identifies the job.
+
+To repair a missing or unreadable body, import a matching backup with or
+without the header. Import checks the proposed execution against the retained
+header and any archive counterpart. A different input returns 409. For a
+verified evaluation, import and reconciliation check the header's input
+digest even when the job failed or was canceled. The digest can be bare
+hexadecimal or prefixed with `sha256:`. A mismatch returns 409. Restore the
+matching header and body, then run reconciliation to clear the job health
+error if reconciliation found the mismatch.
+
+The job header has no separate digest for the execution data. Use a trusted
+backup. If promotion evidence refers to a job with a damaged body, import
+refuses the repair. Restore that store from a backup.
 
 In-memory mode executes the API but cannot provide restart recovery.
 

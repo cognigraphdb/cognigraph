@@ -2,6 +2,39 @@
 
 use super::*;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EvaluationInput {
+    pub(super) space_type: String,
+    pub(super) eval: Option<EvalSpec>,
+    pub(super) promotion_context: Option<crate::promotions::PromotionContext>,
+}
+
+pub(super) fn parse_evaluation_input(input: &Value) -> Result<EvaluationInput, CogniGraphError> {
+    let raw_eval = input.get("eval").filter(|value| !value.is_null()).cloned();
+    let mut input: EvaluationInput = serde_json::from_value(input.clone()).map_err(|error| {
+        CogniGraphError::ValidationError(format!("invalid construct.evaluate input: {error}"))
+    })?;
+    if input.promotion_context.as_ref().is_some_and(|context| {
+        matches!(
+            context.schema_version,
+            crate::promotions::M21_PROMOTION_CONTEXT_SCHEMA_VERSION
+                | crate::promotions::M22_PROMOTION_CONTEXT_SCHEMA_VERSION
+                | crate::promotions::M23_PROMOTION_CONTEXT_SCHEMA_VERSION
+        )
+    }) && let Some(raw_eval) = raw_eval
+    {
+        input.eval = Some(
+            crate::artifact_consumption::parse_strict_eval_spec(raw_eval).map_err(|error| {
+                CogniGraphError::ValidationError(format!(
+                    "invalid verified-artifact construct.evaluate eval: {error}"
+                ))
+            })?,
+        );
+    }
+    Ok(input)
+}
+
 pub(super) async fn prepare_payload(
     state: &AppState,
     kind: JobKind,
@@ -46,38 +79,7 @@ pub(super) async fn prepare_payload(
             })
         }
         JobKind::ConstructEvaluate => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Input {
-                space_type: String,
-                eval: Option<EvalSpec>,
-                promotion_context: Option<crate::promotions::PromotionContext>,
-            }
-            let raw_eval = input.get("eval").filter(|value| !value.is_null()).cloned();
-            let mut input: Input = serde_json::from_value(input.clone()).map_err(|error| {
-                CogniGraphError::ValidationError(format!(
-                    "invalid construct.evaluate input: {error}"
-                ))
-            })?;
-            if input.promotion_context.as_ref().is_some_and(|context| {
-                matches!(
-                    context.schema_version,
-                    crate::promotions::M21_PROMOTION_CONTEXT_SCHEMA_VERSION
-                        | crate::promotions::M22_PROMOTION_CONTEXT_SCHEMA_VERSION
-                        | crate::promotions::M23_PROMOTION_CONTEXT_SCHEMA_VERSION
-                )
-            }) && let Some(raw_eval) = raw_eval
-            {
-                input.eval = Some(
-                    crate::artifact_consumption::parse_strict_eval_spec(raw_eval).map_err(
-                        |error| {
-                            CogniGraphError::ValidationError(format!(
-                                "invalid verified-artifact construct.evaluate eval: {error}"
-                            ))
-                        },
-                    )?,
-                );
-            }
+            let input = parse_evaluation_input(input)?;
             let eval = crate::routes::construct::resolve_spec(state, &input.space_type, input.eval)
                 .await
                 .map_err(|error| error.0)?;

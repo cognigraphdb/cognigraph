@@ -54,7 +54,10 @@ pub(crate) fn same_frozen_body(left: &Value, right: &Value) -> bool {
 /// submitted with.
 pub(crate) fn input_matches_header(header: &Value, input: &Value) -> Result<bool, CogniGraphError> {
     let digest = digest_json(&json!({ "kind": header.get("kind"), "input": input }))?;
-    Ok(header.get("input_digest").and_then(Value::as_str) == Some(digest.as_str()))
+    Ok(header
+        .get("input_digest")
+        .and_then(Value::as_str)
+        .is_some_and(|stored| same_input_digest(stored, &digest)))
 }
 
 impl JobManager {

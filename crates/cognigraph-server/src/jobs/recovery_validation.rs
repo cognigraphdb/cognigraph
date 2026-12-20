@@ -3,6 +3,12 @@
 use super::evaluation_source::JobOrigin;
 use super::*;
 
+/// Split snapshots can carry either half, both halves, or neither.
+pub(crate) struct JobOrigins {
+    pub(crate) header: JobOrigin,
+    pub(crate) body: JobOrigin,
+}
+
 impl JobManager {
     /// Validate a stored record during reconciliation. A terminal job other
     /// than an evaluation can never become promotion authority, so its
@@ -25,7 +31,7 @@ impl JobManager {
                 collection: collection.into(),
                 key: header.id.clone(),
             })?;
-        self.validate_recoverable_job(tenant, incarnation, &job, JobOrigin::Stored)
+        self.validate_recoverable_job(tenant, incarnation, &job)
     }
 
     pub(super) fn validate_recoverable_job(
@@ -33,7 +39,78 @@ impl JobManager {
         tenant: &str,
         incarnation: &str,
         job: &JobRecord,
-        origin: JobOrigin,
+    ) -> Result<(), CogniGraphError> {
+        self.validate_job(
+            tenant,
+            incarnation,
+            job,
+            JobOrigins {
+                header: JobOrigin::Stored,
+                body: JobOrigin::Stored,
+            },
+        )
+    }
+
+    /// Check the execution before freezing a body with no header. Legacy
+    /// diagnostics without a promotion context have no such binding.
+    pub(crate) fn validate_detached_body(&self, body: &JobBody) -> Result<(), CogniGraphError> {
+        let submitted_context = !body.input["promotion_context"].is_null();
+        let mismatch = || {
+            CogniGraphError::ValidationError(
+                "detached evaluation execution differs from its submitted input".into(),
+            )
+        };
+        let JobPayload::Evaluate {
+            eval,
+            promotion_context,
+        } = &body.payload
+        else {
+            // Only evaluation submissions accept a promotion context.
+            return if submitted_context {
+                Err(mismatch())
+            } else {
+                Ok(())
+            };
+        };
+        if promotion_context.is_none() && !submitted_context {
+            return Ok(());
+        }
+        let input = parse_evaluation_input(&body.input)?;
+        let context = promotion_context.as_deref().ok_or_else(mismatch)?;
+        if input.space_type != eval.space_id || input.promotion_context.as_ref() != Some(context) {
+            return Err(mismatch());
+        }
+        let digest = self.validate_evaluation_execution(eval, context)?;
+        // An omitted or null eval was resolved at admission. Never consult
+        // the current stored spec while restoring that frozen execution.
+        if let Some(submitted) = input.eval
+            && crate::promotions::canonical_digest(&submitted)? != digest
+        {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_evaluation_execution(
+        &self,
+        eval: &EvalSpec,
+        context: &crate::promotions::PromotionContext,
+    ) -> Result<String, CogniGraphError> {
+        let (expected, forbidden) = validate_promotion_eval_spec(eval)?;
+        let digest = crate::promotions::canonical_digest(eval)?;
+        context.validate(&eval.space_id, &digest, expected, forbidden)?;
+        context.validate_runtime_backend(self.raw_backend.backend_name())?;
+        Ok(digest)
+    }
+
+    // A snapshot can supply a header and use execution data already in storage.
+    // Never attribute an incoming digest or result to the stored job.
+    fn validate_job(
+        &self,
+        tenant: &str,
+        incarnation: &str,
+        job: &JobRecord,
+        origins: JobOrigins,
     ) -> Result<(), CogniGraphError> {
         match (&job.body.payload, job.schema_version) {
             (
@@ -42,30 +119,29 @@ impl JobManager {
                     promotion_context: Some(context),
                 },
                 schema_version,
-            ) if matches!(
-                (schema_version, context.schema_version),
-                (
-                    M21_JOB_SCHEMA_VERSION,
-                    crate::promotions::M21_PROMOTION_CONTEXT_SCHEMA_VERSION
-                ) | (
-                    M22_JOB_SCHEMA_VERSION,
-                    crate::promotions::M22_PROMOTION_CONTEXT_SCHEMA_VERSION
-                ) | (
-                    M23_JOB_SCHEMA_VERSION,
-                    crate::promotions::M23_PROMOTION_CONTEXT_SCHEMA_VERSION
-                )
-            ) =>
+            ) if job.kind == JobKind::ConstructEvaluate
+                && matches!(
+                    (schema_version, context.schema_version),
+                    (
+                        M21_JOB_SCHEMA_VERSION,
+                        crate::promotions::M21_PROMOTION_CONTEXT_SCHEMA_VERSION
+                    ) | (
+                        M22_JOB_SCHEMA_VERSION,
+                        crate::promotions::M22_PROMOTION_CONTEXT_SCHEMA_VERSION
+                    ) | (
+                        M23_JOB_SCHEMA_VERSION,
+                        crate::promotions::M23_PROMOTION_CONTEXT_SCHEMA_VERSION
+                    )
+                ) =>
             {
-                let (expected, forbidden) = validate_promotion_eval_spec(eval)?;
-                let eval_digest = crate::promotions::canonical_digest(eval)?;
-                context.validate(&eval.space_id, &eval_digest, expected, forbidden)?;
-                context.validate_runtime_backend(self.raw_backend.backend_name())?;
+                self.validate_evaluation_execution(eval, context)
+                    .map_err(|error| origins.body.evaluation_error(&job.id, error))?;
                 if job.status == JobStatus::Succeeded {
                     self.promotion_evaluation_source_from_job(
                         tenant,
                         incarnation,
                         job.clone(),
-                        origin,
+                        origins.header,
                     )
                     .map_err(|error| match error {
                         // This verifies the record already read. A digest
@@ -73,8 +149,13 @@ impl JobManager {
                         CogniGraphError::BackendError(reason) => {
                             CogniGraphError::DocumentConflict(reason)
                         }
-                        other => other,
+                        other => origins.header.evaluation_error(&job.id, other),
                     })?;
+                } else if !job.input_digest_matches()? {
+                    return Err(CogniGraphError::DocumentConflict(format!(
+                        "evaluation job `{}` input digest mismatch",
+                        job.id
+                    )));
                 } else if job
                     .result
                     .as_ref()
@@ -139,6 +220,7 @@ impl JobManager {
         key: &str,
         job: &JobRecord,
         archived: bool,
+        origins: JobOrigins,
     ) -> Result<(), CogniGraphError> {
         if job.id != key || job.tenant != tenant || job.tenant_incarnation != incarnation {
             return Err(CogniGraphError::DocumentConflict(format!(
@@ -152,7 +234,7 @@ impl JobManager {
                 "hot snapshot job `{key}` is marked archived"
             )));
         }
-        self.validate_recoverable_job(tenant, incarnation, job, JobOrigin::Incoming)
+        self.validate_job(tenant, incarnation, job, origins)
     }
 }
 

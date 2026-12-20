@@ -12,6 +12,7 @@ use std::path::Path;
 use flate2::read::MultiGzDecoder;
 use serde_json::Value;
 
+use super::load::Failure;
 use super::options::Limits;
 use super::report::Problem;
 
@@ -50,7 +51,7 @@ fn document(
         return Err(Problem::new("invalid_document").file(file).line(line));
     };
     let key = match object.get("_key") {
-        Some(Value::String(key)) if !key.is_empty() => key.clone(),
+        Some(Value::String(key)) if !key.is_empty() && !key.contains('\0') => key.clone(),
         _ => return Err(Problem::new("invalid_document").file(file).line(line)),
     };
     let problem = |code| Problem::new(code).collection(collection.name).key(&key);
@@ -73,8 +74,18 @@ fn document(
     {
         return Err(problem("invalid_edge"));
     }
+    // Native derives this read marker. Bulk insertion would discard the
+    // source value, including null, without reporting the loss.
+    if object.contains_key("_vector") {
+        return Err(problem("reserved_document_field").detail("_vector"));
+    }
     object.remove("_rev");
-    Ok((key, Value::Object(object)))
+    // Check the retained row before staging so a refusal has its source
+    // location and takes precedence over any later row in the same chunk.
+    let doc = Value::Object(object);
+    cognigraph_native::check_document_depth(collection.name, &key, &doc)
+        .map_err(|_| Problem::new("document_too_deep").file(file).line(line))?;
+    Ok((key, doc))
 }
 
 /// Read every part of one collection in order, handing each document, its
@@ -86,8 +97,8 @@ pub(crate) fn read(
     collection: &Collection<'_>,
     limits: &Limits,
     budget: &mut Budget,
-    mut sink: impl FnMut(String, Value, u64) -> Result<(), Problem>,
-) -> Result<(), Problem> {
+    mut sink: impl FnMut(String, Value, u64) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     let mut seen = HashSet::new();
     for file in files {
         let corrupt = |e: std::io::Error| {
@@ -110,19 +121,25 @@ pub(crate) fn read(
             line += 1;
             budget.expanded += read;
             if read > limits.max_record_bytes {
-                return Err(Problem::new("record_too_large").file(file).line(line));
+                return Err(Problem::new("record_too_large")
+                    .file(file)
+                    .line(line)
+                    .into());
             }
             if budget.expanded > limits.max_expanded_bytes {
-                return Err(Problem::new("dump_too_large").file(file));
+                return Err(Problem::new("dump_too_large").file(file).into());
             }
             if buffer.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let mut record: Value = serde_json::from_slice(&buffer)
-                .map_err(|_| Problem::new("corrupt_data_file").file(file).line(line))?;
+            let mut record = super::input::parse(&buffer)
+                .ok_or_else(|| Problem::new("corrupt_data_file").file(file).line(line))?;
             if collection.envelope {
                 if record.get("type").and_then(Value::as_f64) != Some(MARKER_DOCUMENT) {
-                    return Err(Problem::new("unsupported_marker").file(file).line(line));
+                    return Err(Problem::new("unsupported_marker")
+                        .file(file)
+                        .line(line)
+                        .into());
                 }
                 record = record
                     .get_mut("data")

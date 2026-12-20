@@ -243,6 +243,11 @@ struct EmbedBatchRequest {
     /// worked is not created again.
     #[serde(default)]
     update: bool,
+    /// With `update`: one document per item, in item order, as the client
+    /// read it from this server. Any difference from the stored document
+    /// answers 409 before the provider is called.
+    #[serde(default)]
+    expected: Option<Vec<serde_json::Value>>,
 }
 
 /// The keys an `update` request names, one for each item, and none for any
@@ -270,6 +275,94 @@ fn update_keys(req: &EmbedBatchRequest) -> Result<Vec<String>, AppError> {
             })
     };
     req.items.iter().enumerate().map(key).collect()
+}
+
+/// Refuse a malformed `expected` before any other work: it needs `update`
+/// and one document (an object) per item.
+fn check_expected(req: &EmbedBatchRequest) -> Result<(), AppError> {
+    use cognigraph_core::CogniGraphError;
+
+    let Some(expected) = &req.expected else {
+        return Ok(());
+    };
+    let reason = if !req.update {
+        Some("expected needs update: it names stored documents".to_string())
+    } else if expected.len() != req.items.len() {
+        Some(format!(
+            "expected has {} documents for {} items",
+            expected.len(),
+            req.items.len()
+        ))
+    } else {
+        expected
+            .iter()
+            .position(|doc| !doc.is_object())
+            .map(|index| format!("expected[{index}] is not an object"))
+    };
+    match reason {
+        Some(reason) => Err(AppError(CogniGraphError::ValidationError(reason))),
+        None => Ok(()),
+    }
+}
+
+/// Whether two JSON values are the same document data: object key order is
+/// ignored and numbers compare by value, so `1` matches `1.0`.
+fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, value)| b.get(key).is_some_and(|other| same_json(value, other)))
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b))
+        }
+        (Value::Number(a), Value::Number(b)) => {
+            if let (Some(a), Some(b)) = (a.as_i64(), b.as_i64()) {
+                a == b
+            } else if let (Some(a), Some(b)) = (a.as_u64(), b.as_u64()) {
+                a == b
+            } else if a.is_f64() || b.is_f64() {
+                // Bit-exact, so -0.0 and 0.0 differ as their text does.
+                a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits)
+            } else {
+                false
+            }
+        }
+        _ => a == b,
+    }
+}
+
+/// Refuse with 409 when a stored target differs from the copy the client
+/// read. Called after the watch is registered, so a write after this read
+/// is refused at commit instead.
+async fn require_expected(
+    state: &AppState,
+    req: &EmbedBatchRequest,
+    keys: &[String],
+) -> Result<(), AppError> {
+    use cognigraph_core::CogniGraphError;
+
+    let Some(expected) = &req.expected else {
+        return Ok(());
+    };
+    for (key, copy) in keys.iter().zip(expected) {
+        let stored = state.backend.get_document(&req.collection, key).await?;
+        let Some(stored) = stored else {
+            return Err(AppError(CogniGraphError::DocumentNotFound {
+                collection: req.collection.clone(),
+                key: key.clone(),
+            }));
+        };
+        if !same_json(&stored, copy) {
+            return Err(AppError(CogniGraphError::DocumentConflict(format!(
+                "document `{key}` in `{}` changed after it was read; read it again before embedding",
+                req.collection
+            ))));
+        }
+    }
+    Ok(())
 }
 
 async fn embed_documents(
@@ -314,7 +407,18 @@ async fn embed_documents(
         }
     }
 
-    let update_keys = update_keys(&req)?;
+    let keys = update_keys(&req)?;
+    check_expected(&req)?;
+    let watch = if req.update {
+        let watch = state
+            .backend
+            .watch_updates(&req.collection, keys.clone())
+            .await?;
+        require_expected(&state, &req, &keys).await?;
+        Some(watch)
+    } else {
+        None
+    };
 
     // Embed in provider batches, at most EMBED_CONCURRENCY calls in flight.
     // The JoinSet owns every call: returning early (a failed batch) or the
@@ -367,32 +471,29 @@ async fn embed_documents(
 
     // Store: one atomic transaction for the whole batch (H4: this is the
     // fast persistent-write path — one commit, not one per document).
-    let mut ops: Vec<cognigraph_core::BatchOp> = Vec::with_capacity(req.items.len());
-    let mut update_keys = update_keys.into_iter();
-    for (mut item, vector) in req.items.into_iter().zip(vectors) {
-        item[req.embedding_field.as_str()] = serde_json::json!(vector);
-        let collection = req.collection.clone();
-        // Whether a key exists is decided inside the batch transaction, so a
-        // concurrent insert or delete of it cannot slip in between.
-        ops.push(if let Some(key) = update_keys.next() {
-            cognigraph_core::BatchOp::Update {
-                collection,
-                key,
-                merge: item,
-            }
-        } else if req.upsert {
-            cognigraph_core::BatchOp::Upsert {
-                collection,
-                doc: item,
-            }
-        } else {
-            cognigraph_core::BatchOp::Insert {
-                collection,
-                doc: item,
-            }
+    let items = req
+        .items
+        .into_iter()
+        .zip(vectors)
+        .map(|(mut item, vector)| {
+            item[req.embedding_field.as_str()] = serde_json::json!(vector);
+            item
         });
-    }
-    let stored = state.backend.execute_batch(ops).await?;
+    let stored = if let Some(watch) = watch {
+        state.backend.apply_updates(watch, items.collect()).await?
+    } else {
+        let ops = items
+            .map(|doc| {
+                let collection = req.collection.clone();
+                if req.upsert {
+                    cognigraph_core::BatchOp::Upsert { collection, doc }
+                } else {
+                    cognigraph_core::BatchOp::Insert { collection, doc }
+                }
+            })
+            .collect();
+        state.backend.execute_batch(ops).await?
+    };
     invalidate_cache(&state, &req.collection).await;
 
     let keys: Vec<serde_json::Value> = stored
@@ -451,6 +552,7 @@ mod tests {
             batch_size,
             upsert: false,
             update: false,
+            expected: None,
         }
     }
 
@@ -815,6 +917,7 @@ mod tests {
                     batch_size: 64,
                     upsert: false,
                     update: false,
+                    expected: None,
                 }),
             )
             .await

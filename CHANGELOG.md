@@ -3,11 +3,29 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
-## v2.10.5 - 2026-12-17
+## v2.10.5 - 2026-12-20
 
-- Build only: publishing images from `main` no longer fails when a dependency
-  is released after the version was integrated. Security advisories and the
-  image vulnerability scan still block it. No product change.
+- Data integrity: `POST /api/documents/embed` with `update: true` accepts
+  `expected`, the documents as the client read them. A document that changed
+  since answers 409 before the provider is called; a write during embedding is
+  refused at commit. The Console sends it and leaves `created_at` and
+  `updated_at` out of the embedding text.
+- Console: overlapping page and search reads, reconnects, late saves and
+  deletions no longer embed outdated text, bring back a deleted row, drop a
+  replacement draft or leave a stale count. After a failed reload, Generate
+  reloads the document first.
+- Data integrity (Enterprise): snapshot import, repair and reconciliation of
+  evaluation jobs check the stored copies of a job before changing storage and
+  answer 409 or 503 naming the job. The job admission routes document their
+  temporary 429 with `Retry-After`.
+- Data integrity: `cognigraph import --from-arangodump` refuses, with the file
+  and line and exit 3, duplicate declarations, keys containing NUL, documents
+  nested deeper than 100 levels, integers it cannot store exactly and fields
+  or names it would change. Multi-member gzip files read the same in preview
+  and import.
+- Build: publishing images from `main` no longer fails when a dependency is
+  released after the version was integrated. Security advisories and the image
+  vulnerability scan still block it.
 
 ## v2.10.4 - 2026-12-17
 

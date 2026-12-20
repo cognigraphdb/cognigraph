@@ -3989,13 +3989,17 @@ paths:
                 embedding_field: { type: string, default: embedding }
                 batch_size: { type: integer, default: 64 }
                 upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert. Decided inside the atomic batch; a key repeated in one request merges into the earlier item' }
-                update: { type: boolean, default: false, description: 'Every item merges into the stored document its _key names (re-embed) and none is created. Decided inside the atomic batch, so a document deleted while the provider worked answers 404. Not together with upsert' }
+                update: { type: boolean, default: false, description: 'Every item merges into the stored document its _key names (re-embed) and none is created. Keys must exist before provider calls. The atomic batch rejects a missing key with 404 or a changed or recreated document with 409. Not together with upsert' }
+                expected:
+                  type: array
+                  items: { type: object }
+                  description: 'With update only: one document per item, in item order, as the client read it from this server. Each is compared with the stored document before any provider call (object key order ignored; 1 matches 1.0, but -0.0 does not match 0.0); any difference answers 409 and nothing is stored. The check covers the stored document, not the item''s own fields, which merge after it. Without expected the request is not checked against what the client read'
       responses:
         '200': { description: '{stored, keys, model, batches}' }
-        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; or update is set and an item has no _key or upsert is set too; refused before any provider call" }
+        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; or update is set and an item has no _key or upsert is set too; or expected is sent without update, with another length than items, or with an entry that is not an object; refused before any provider call" }
         '404': { description: 'update is set and a document is not stored, or was deleted while the provider worked; nothing stored', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
-        '409': { description: Key conflict (upsert false) — nothing stored }
+        '409': { description: 'Key conflict on insert; or, with update, a stored document differs from its expected copy (refused before any provider call) or was changed or recreated while the provider worked — nothing stored' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/{collection}/{key}:
@@ -4902,7 +4906,7 @@ paths:
         '409': { description: "Async idempotency key already names different input, or a synchronous draft while a construct.draft job for the same space is queued or running" }
         '413': { description: HTTP body exceeds 16 MiB + 64 KiB }
         '422': { description: JSON field types do not match the request }
-        '429': { description: Async job capacity is full; Retry-After is returned }
+        '429': { description: "Async job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
         '500': { description: "Missing synchronous completion provider, completion failure, or storage error" }
   /api/construct/draft/{id}/accept:
     post:
@@ -5042,7 +5046,7 @@ paths:
         '401': { description: Authentication is required when enabled }
         '403': { description: Caller lacks graph-write scope }
         '409': { description: Idempotency key was already used for different input }
-        '429': { description: Tenant or process-wide durable-job capacity is full; Retry-After is returned }
+        '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
   /api/jobs:
     post:
       summary: Submit a durable governed operation
@@ -5095,7 +5099,7 @@ paths:
               schema: { $ref: '#/components/schemas/JobSubmission' }
         '400': { description: 'Invalid or missing idempotency key or operation input' }
         '409': { description: Idempotency key was already used for different input }
-        '429': { description: Tenant or process-wide durable-job capacity is full; Retry-After is returned }
+        '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
         '503': { description: "M21-M23 verified artifact consumption, preparation, or derivation is unavailable because the local CAS or startup-pinned executable identity is not configured" }
     get:
       summary: List jobs in the authenticated tenant
@@ -5192,7 +5196,7 @@ paths:
         '403': { description: Caller is neither the submitter nor an Admin }
         '404': { description: Job not found in the authenticated tenant }
         '409': { description: 'Job is not failed or canceled, retry audit limit reached, archived, or the retry key was used with a different mode/reason' }
-        '429': { description: Tenant or process-wide durable-job capacity is full; a replay of the same retry key is still allowed }
+        '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted retry can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
   /api/governance/status:
     get:
       summary: Inspect tenant signed-governance trust-anchor readiness
@@ -6236,6 +6240,7 @@ paths:
       responses:
         '200': { description: '{dry_run, phase, scanned, catalog_created, catalog_updated, catalog_deleted, duplicates_resolved, next_cursor}' }
         '400': { description: Invalid limit or stale/cross-tenant cursor }
+        '409': { description: Contradictory stored job including an invalid verified evaluation specification }
   /api/admin/jobs/archive:
     post:
       summary: Copy terminal jobs into the immutable tenant archive and remove them from the hot collection (Admin)

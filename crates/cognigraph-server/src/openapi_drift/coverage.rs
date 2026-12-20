@@ -9,6 +9,32 @@ use super::{
     spec_method_map, unlisted_merges,
 };
 
+#[cfg(feature = "enterprise")]
+#[test]
+fn job_admission_describes_deferred_startup() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    for path in [
+        "/api/jobs",
+        "/api/jobs/{id}/retry",
+        "/api/construct/draft",
+        "/api/sideviews/generate",
+    ] {
+        let message = spec["paths"][path]["post"]["responses"]["429"]["description"]
+            .as_str()
+            .unwrap();
+        for term in [
+            "capacity",
+            "startup",
+            "Retry-After",
+            "replay",
+            "tenant store",
+            "before",
+        ] {
+            assert!(message.contains(term), "{path}: {message}");
+        }
+    }
+}
+
 #[test]
 fn import_and_job_responses_distinguish_incoming_and_stored_records() {
     let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();

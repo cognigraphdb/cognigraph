@@ -29,7 +29,7 @@ fails when this page and `openapi.yaml` list different routes.
 | DELETE | `/api/collections/{name}/indexes` | Remove an existing index named `.` or `..` using `?name=.` or `?name=..`. Only these two names are accepted here because clients normalize them out of URL paths. Requires the same write scope and returns the same result as a drop by path. |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
-| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction; `update: true` only merges into stored documents and answers 404, storing nothing, when one is missing |
+| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction; `update: true` checks stored keys before provider calls and at commit, returning 404 for a missing key or 409 for a changed or recreated document without storing any of the batch; with `update`, `expected` carries the documents as the client read them, and any difference from the stored document answers 409 before provider calls |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
 | PUT | `/api/documents/{collection}/{key}` | Replace document |

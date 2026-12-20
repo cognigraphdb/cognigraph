@@ -292,6 +292,12 @@ async fn a_store_that_cannot_be_opened_still_fences() {
 
 #[tokio::test]
 async fn deferred_suspended_work_still_limits_admission() {
+    for limit in [1, 10] {
+        check_deferred_admission(limit).await;
+    }
+}
+
+async fn check_deferred_admission(limit: usize) {
     let control = Arc::new(NativeBackend::new());
     let disk = Disk::default();
     let (bad, good) = two_tenants(&control, &disk).await;
@@ -309,7 +315,7 @@ async fn deferred_suspended_work_still_limits_admission() {
         .await
         .unwrap();
     let state = one_slot(&control, &disk).await;
-    state.jobs.configure_governance(1, 1, 86_400, 100);
+    state.jobs.configure_governance(limit, limit, 86_400, 100);
     state.jobs.pause_worker_claims();
     let registry = state.tenant_registry.clone().unwrap();
     let pin = registry.store("tgood").unwrap();
@@ -329,22 +335,29 @@ async fn deferred_suspended_work_still_limits_admission() {
             json!({"space_type":"pharma","eval":{"space_id":"pharma","expected":[],"forbidden":[]}}),
         )
     };
-    assert!(matches!(
-        submit_fresh().await,
-        Err(CogniGraphError::CapacityExceeded(_))
-    ));
+    use axum::response::IntoResponse;
+    let err = submit_fresh().await.expect_err("admitted before counting");
+    assert!(err.to_string().contains("startup recovery"));
+    let response = crate::error::AppError(err).into_response();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["retry-after"], "1");
     drop(pin);
     ensure_recovered(&state, "tbad", &bad).await.unwrap();
-    assert!(matches!(
-        submit_fresh().await,
-        Err(CogniGraphError::CapacityExceeded(_))
-    ));
-    state
-        .jobs
-        .cancel("tbad", &bad, &old, JobActor::request(None), None)
-        .await
-        .unwrap();
+    if limit == 1 {
+        assert!(matches!(
+            submit_fresh().await,
+            Err(CogniGraphError::CapacityExceeded(_))
+        ));
+        state
+            .jobs
+            .cancel("tbad", &bad, &old, JobActor::request(None), None)
+            .await
+            .unwrap();
+    }
     assert!(!submit_fresh().await.unwrap().replayed);
     assert!(submit_fresh().await.unwrap().replayed);
     state.jobs.shutdown().await;
 }
+
+#[path = "replay_pool_tests.rs"]
+mod replay_pool_tests;

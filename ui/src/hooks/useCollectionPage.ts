@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type CogniGraphApi } from "../api/client.ts";
-import { withWrites } from "../lib/acknowledged-writes.ts";
+import { type ConfirmRead, OverlappingWrites, withWrites } from "../lib/acknowledged-writes.ts";
 import { normalizeDocument } from "../lib/api-documents.ts";
 import { type PageRows, pageTotal, readCollectionPage } from "../lib/collection-paging.ts";
 import type { GraphDocument, JsonObject } from "../types.ts";
@@ -18,8 +18,9 @@ interface PageRequest {
   createdKey?: string;
   /** A refresh already read the destination page. */
   onPage: (page: number) => void;
+  beginObservation?: () => (rows: GraphDocument[], missing?: string[]) => void;
   /** Rows were read from the server. */
-  onLoaded: (documents: GraphDocument[], offPage?: GraphDocument, missing?: string) => void;
+  onLoaded: (documents: GraphDocument[], offPage?: GraphDocument) => void;
 }
 
 interface PageSource {
@@ -58,7 +59,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
   const [error, setError] = useState("");
   // The writes acknowledged while the page is being read, as in a search:
   // the rows may have been read before them.
-  const awaiting = useRef<PageSource & { writes: Map<string, GraphDocument | null> }>(undefined);
+  const awaiting = useRef<PageSource & { writes: OverlappingWrites }>(undefined);
   const refreshed = useRef(refreshes);
   const disconnected = useRef(false);
   const corrected = useRef<string>(undefined);
@@ -92,7 +93,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       return;
     }
     let active = true;
-    const own = { api, collection, writes: new Map<string, GraphDocument | null>() };
+    const own = { api, collection, writes: new OverlappingWrites() };
     awaiting.current = own;
     const release = () => {
       active = false;
@@ -115,6 +116,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
         hasNext: next_offset === undefined ? undefined : next_offset !== null,
       };
     };
+    const observed = latest.current.beginObservation?.();
     void readCollectionPage(page, read, () => active)
       .then(async (result) => {
         if (!active || !result) return;
@@ -122,7 +124,9 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
         // move it forwards, even during a retry. Bound page reads to the
         // neighbours, then resolve larger moves by key outside the table.
         let offPage: GraphDocument | undefined;
+        let offPageKey: string | undefined;
         let missing: string | undefined;
+        let retained = false;
         // A new selection can itself have moved while a neighbour was in
         // flight. Reuse the same reads for the latest selection.
         const adjacent = new Map<number, PageRows<JsonObject>>();
@@ -141,7 +145,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
               adjacent.get(at) ??
               (await read(at).catch((): PageRows<JsonObject> => ({ rows: [] })));
             adjacent.set(at, neighbour);
-            if (!stillSelected() || own.writes.get(key) === null) break;
+            if (!stillSelected() || own.writes.rows.get(key) === null) break;
             if (neighbour.rows.some((row) => row._key === key)) {
               result = { page: at, ...neighbour };
               break;
@@ -150,7 +154,8 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
           if (stillSelected() && !result.rows.some((row) => row._key === key)) {
             let stored: GraphDocument | undefined;
             let unread = false;
-            if (!own.writes.has(key)) {
+            const lookup = !own.writes.rows.has(key) || own.writes.needsConfirmation(key);
+            if (lookup) {
               try {
                 const exact = await api.getExact<JsonObject>(
                   `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`,
@@ -164,15 +169,28 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
               }
             }
             if (stillSelected()) {
-              offPage = own.writes.has(key) ? (own.writes.get(key) ?? undefined) : stored;
-              if (!offPage && !unread) missing = key;
+              // Compare the actual lookup with any exact read that completed
+              // while it was waiting, before applying the acknowledged version.
+              offPageKey = key;
+              retained = unread || !lookup;
+              offPage = stored;
+              if (!stored && !retained) missing = key;
             }
           }
           if (stillSelected()) break;
         }
         if (!active) return;
         const rows = result.rows.map((item) => normalizeDocument(item, collection));
-        const documents = withWrites(rows, own.writes);
+        await own.writes.reconcile(
+          offPage && !retained ? [...rows, offPage] : rows,
+          missing ? [missing] : undefined,
+        );
+        if (!active) return;
+        if (offPageKey && own.writes.rows.has(offPageKey)) {
+          offPage = own.writes.rows.get(offPageKey) ?? undefined;
+          retained = true;
+        }
+        const documents = withWrites(rows, own.writes.rows);
         const destination = pageOwner(collection, result.page, pageSize, revision);
         // Change the offset and its rows in one render. An intermediate
         // empty page would unmount the inspector and lose a surviving draft.
@@ -188,7 +206,12 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
           offPage,
           hasNext: result.hasNext,
         });
-        latest.current.onLoaded(documents, offPage, missing);
+        // A failed exact lookup keeps the inspector open without confirming
+        // the cached document still exists.
+        const fresh = rows.filter((row) => !own.writes.rows.has(row._key));
+        if (offPage && !retained) fresh.push(offPage);
+        observed?.(fresh, missing && !own.writes.rows.has(missing) ? [missing] : undefined);
+        latest.current.onLoaded(documents, offPage);
       })
       .catch((cause: Error) => {
         if (active) setError(`Documents: ${cause.message}`);
@@ -253,10 +276,10 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
     /** Retry in place if rows are still shown. A first load has no draft to keep. */
     refresh: () => setRefreshes((current) => current + 1),
     /** Shows an acknowledged write: the stored document, or null once deleted. */
-    applyWrite: (key: string, document: GraphDocument | null) => {
+    applyWrite: (key: string, document: GraphDocument | null, confirm?: ConfirmRead) => {
       const reads = (source: PageSource | undefined) =>
         source?.collection === collection && source.api === api;
-      if (reads(awaiting.current)) awaiting.current?.writes.set(key, document);
+      if (reads(awaiting.current)) awaiting.current?.writes.record(key, document, confirm);
       const current = shown.current;
       if (!current || !reads(current)) return;
       const documents = withWrites(current.documents, new Map([[key, document]]));

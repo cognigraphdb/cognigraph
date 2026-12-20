@@ -1,0 +1,21 @@
+[
+  {"collection":"customers","row":{"_vector":{"source":"north"}},"error":"reserved_document_field"},
+  {"collection":"referrals","row":{"_vector":null},"error":"reserved_document_field"},
+  {"collection":"customers","row":{"meta":{"_vector":1}}},
+  {"collection":"customers","field":"_id","omitId":true,"name":"identity.unique"},
+  {"collection":"customers","field":"_id","omitId":true,"sparse":true},
+  {"collection":"customers","field":"_rev","error":"corrupt_structure_file"},
+  {"collection":"customers","field":"_rev","sparse":true,"error":"corrupt_structure_file"},
+  {"collection":"empty_docs","field":"_vector.dimension","sparse":true,"error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":".","error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":"..","error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":"email/group","error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":"","error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":null,"error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":"a\u0000b","error":"corrupt_structure_file"},
+  {"collection":"customers","field":"email","name":"portable.email"},
+  {"collection":"customers","field":"email"},
+  {"collection":"empty_docs","field":"name/part","error":"corrupt_structure_file"},
+  {"collection":"empty_docs","field":"a_b","second":["a","b"],"error":"corrupt_structure_file"},
+  {"collection":"empty_docs","field":"c","name":"a_b_unique","second":["a","b"],"error":"corrupt_structure_file"}
+]

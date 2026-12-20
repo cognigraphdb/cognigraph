@@ -62,6 +62,15 @@ impl NativeBackend {
 
     /// Stamp every collection a write batch names. Called by `persist`.
     pub(super) fn record_collection_writes(&self, ops: &[StoreOp<'_>]) {
+        self.update_watches
+            .invalidate(ops.iter().filter_map(|op| match op {
+                StoreOp::PutDocument {
+                    collection, key, ..
+                }
+                | StoreOp::DeleteDocument { collection, key } => Some((*collection, Some(*key))),
+                StoreOp::DropCollection { name } => Some((*name, None)),
+                _ => None,
+            }));
         let version = self.write_version.fetch_add(1, AtomicOrdering::SeqCst) + 1;
         if let Ok(mut versions) = self.collection_versions.write() {
             for op in ops {

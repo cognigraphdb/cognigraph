@@ -135,7 +135,7 @@ impl PromotionManager {
                 let Some(value) = self.backend.get_document(collection, job_id).await? else {
                     continue;
                 };
-                let (_, job) = self.whole_job(None, collection, job_id, value).await?;
+                let (_, job, _) = self.whole_job(None, collection, job_id, value).await?;
                 let source = self.jobs.promotion_evaluation_source_from_snapshot_job(
                     tenant,
                     incarnation,
@@ -166,11 +166,20 @@ impl PromotionManager {
                 continue;
             };
             for (key, value) in documents {
-                let (value, job) = self
+                let (value, job, body_origin) = self
                     .whole_job(Some(snapshot), collection, key, value.clone())
                     .await?;
-                self.jobs
-                    .validate_snapshot_job(tenant, incarnation, key, &job, archived)?;
+                self.jobs.validate_snapshot_job(
+                    tenant,
+                    incarnation,
+                    key,
+                    &job,
+                    archived,
+                    crate::jobs::JobOrigins {
+                        header: crate::jobs::JobOrigin::Incoming,
+                        body: body_origin,
+                    },
+                )?;
                 let existing = self
                     .validate_job_lineage(snapshot, collection, key, &value, &job)
                     .await?;
@@ -213,7 +222,8 @@ impl PromotionManager {
             }
         }
 
-        self.validate_snapshot_job_bodies(snapshot).await?;
+        self.validate_snapshot_job_bodies(tenant, incarnation, snapshot)
+            .await?;
 
         for record in evidence.values() {
             for run in &record.runs {

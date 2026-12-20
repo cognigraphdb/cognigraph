@@ -161,6 +161,46 @@ bun scripts/check-public-distribution.ts
   script or publishing validation. A changed runnable example needs a real run;
   a wording or navigation edit does not require the full Rust suite.
 
+## Fixes and Review Before Closure
+
+- Group work by the behaviour that must stay true. Five tickets is a ceiling
+  for a validation batch. Keep one owner for a shared state transition, even
+  when several tickets describe its symptoms. If the same failure recurs,
+  trace the competing paths and revisit the shared rule before adding a guard.
+- Before editing, identify the starting revision and any local changes.
+  Describe the failure, the opposite case that must keep working, and how to
+  observe both. For asynchronous work, vary when reads actually happen and
+  when replies arrive. Include deletion, key reuse and failed reads where
+  relevant. For writes, check stored state independently of the response.
+- Before fixing the defect, show the failure on the starting candidate and
+  verify the opposite case. Keep the distinguishing tests in the suite.
+  Compare new failures with the starting candidate as well as the review
+  base when the two differ. Apply the verification depth below.
+- Before resolving issues, review the combined change through its callers
+  and consumers. Try to break the proposed rule with a case the author did
+  not use to design it. When `changes-review` is requested alongside fixes,
+  include the uncommitted candidate and finish that review before closure.
+  Fix regressions in scope, rerun affected checks and qualify the final
+  candidate. A failing variant of the same requirement keeps the issue
+  open. Record unrelated findings separately and assess their impact
+  without silently extending the batch.
+
+### Solo or Parallel Work
+
+- Start solo for a bounded change with a clear check. Keep tightly coupled
+  implementation with one writer. For a recurring or high-risk fix, use an
+  independent subagent when available. Start it during design and ask it
+  to derive counterexamples from the contract before seeing the author's
+  tests or conclusions. Check those cases against the integrated result.
+- Use multiple subagents when independent questions justify parallel work,
+  such as console behaviour, persistence and import compatibility. Split by
+  responsibility. Give each agent the baseline, expected behaviour and a
+  distinct question or disjoint edit scope. Reviewers return evidence only.
+- The lead owns shared interfaces, cross-component scenarios, integration,
+  final verification and issue dispositions. Coordinate resource-heavy
+  suites and mutation runs. If working alone, derive the counterexamples
+  separately and state when there was no independent review.
+
 ## Feature Verification
 
 - Unit and route tests are necessary but not sufficient. After implementing a feature, live test it first — run the real binary and exercise the feature end to end (e.g. a release-build server over real HTTP with the relevant env/config) — and only then declare it done or suggest next steps and possible directions.

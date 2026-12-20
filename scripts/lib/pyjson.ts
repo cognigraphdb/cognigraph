@@ -13,9 +13,15 @@ export type Json = any;
 
 /** Integers as numbers (BigInt past 2^53), float syntax as PyFloat. */
 export function parseTyped(text: string): Json {
+  return parseWithTypedNumbers(text, "integer");
+}
+
+/** Decode the bare -0 token as Python's integer or Native's signed float. */
+export function parseWithTypedNumbers(text: string, negativeZero: "integer" | "float"): Json {
   return JSON.parse(text, (_key, value, context?: { source?: string }) => {
     if (typeof value !== "number") return value;
     const source = context?.source ?? String(value);
+    if (negativeZero === "float" && source === "-0") return new PyFloat(-0);
     // Python reads "-0" as the integer 0, which has no sign.
     if (/^-?\d+$/.test(source)) return Number.isSafeInteger(value) ? value + 0 : BigInt(source);
     return new PyFloat(value);

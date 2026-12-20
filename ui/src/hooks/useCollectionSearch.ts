@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CogniGraphApi } from "../api/client.ts";
-import { withWrites } from "../lib/acknowledged-writes.ts";
+import { type ConfirmRead, OverlappingWrites, withWrites } from "../lib/acknowledged-writes.ts";
 import {
   type CollectionSearchResult,
   loadCollectionSearch,
@@ -15,6 +15,8 @@ export function useCollectionSearch(
   connection: ConnectionStatus,
   /** The document open in the editor: a repeated search keeps it. */
   editedKey?: () => string | undefined,
+  beginObservation?: () => (rows: GraphDocument[], missing?: string[]) => void,
+  confirmDispute?: ConfirmRead,
 ) {
   // A manual health refresh briefly reports "checking". They do not invalidate
   // authenticated data or restart the current search.
@@ -24,6 +26,10 @@ export function useCollectionSearch(
   const [running, setRunning] = useState(false);
   const edited = useRef(editedKey);
   edited.current = editedKey;
+  const observe = useRef(beginObservation);
+  observe.current = beginObservation;
+  const confirm = useRef(confirmDispute);
+  confirm.current = confirmDispute;
   const [settled, setSettled] = useState<SettledSearch>();
   // What `settled` was last set to. A write that finds nothing shown sets no
   // state: React would keep the update, and the document in it, until the next
@@ -48,12 +54,34 @@ export function useCollectionSearch(
     if (!query || !connected) return;
     let active = true;
     setRunning(true);
-    const own: AwaitedSearch = { api, collection, writes: new Map() };
+    const own: AwaitedSearch = { api, collection, writes: new OverlappingWrites() };
+    let observed: ReturnType<NonNullable<typeof beginObservation>> | undefined;
     const show = (result: CollectionSearchResult) => {
       if (!active) return;
-      const missingKeys = result.missingKeys?.filter((key) => !own.writes.get(key));
-      const documents = withWrites(result.documents, own.writes).filter(
+      // Wait for the full result if an overlapping read already answered.
+      if (result.pending && own.writes.needsConfirmation(query)) return;
+      // A disputed miss and a failed confirmation cannot close an editor.
+      // Keep its prior row until a confirmed read or write replaces it.
+      const disputed = result.disputedKey;
+      const keep =
+        disputed && !own.writes.rows.has(disputed) && edited.current?.() === disputed
+          ? shown.current?.result.documents.find((doc) => doc._key === disputed)
+          : undefined;
+      const missingKeys = result.missingKeys?.filter(
+        (key) => key !== keep?._key && !own.writes.rows.get(key),
+      );
+      const rows = keep
+        ? result.documents.map((doc) => (doc._key === disputed ? keep : doc))
+        : result.documents;
+      const documents = withWrites(rows, own.writes.rows).filter(
         (doc) => !missingKeys?.includes(doc._key),
+      );
+      // Only fresh results supersede a pending read. A retry can retain
+      // earlier rows and a late text result can repeat the initial exact hit.
+      const prior = new Set(shown.current?.result.documents);
+      observed?.(
+        documents.filter((doc) => !prior.has(doc) && !own.writes.rows.has(doc._key)),
+        missingKeys,
       );
       settle({ owner, api, collection, result: { ...result, documents, missingKeys } });
     };
@@ -75,10 +103,20 @@ export function useCollectionSearch(
     };
     const timer = setTimeout(() => {
       awaiting.current = own;
+      observed = observe.current?.();
       // The exact-key document shows (and a ?doc= link opens it) while the
       // text search is still running; the full result replaces it.
       void search()
-        .then(show)
+        .then(async (result) => {
+          if (!active) return;
+          await own.writes.reconcile(
+            result.documents,
+            result.missingKeys,
+            result.disputedKey,
+            confirm.current,
+          );
+          show(result);
+        })
         .catch((error: unknown) =>
           show({
             ...(repeated && shown.current
@@ -105,10 +143,10 @@ export function useCollectionSearch(
      * deleted. A result still to come shows it too. The search on screen may
      * have started while the write was under way: what counts is that it
      * reads the same collection through the same client. */
-    applyWrite: (key: string, document: GraphDocument | null) => {
+    applyWrite: (key: string, document: GraphDocument | null, confirm?: ConfirmRead) => {
       const reads = (search: SearchSource | undefined) =>
         search?.collection === collection && search.api === api;
-      if (reads(awaiting.current)) awaiting.current?.writes.set(key, document);
+      if (reads(awaiting.current)) awaiting.current?.writes.record(key, document, confirm);
       const current = shown.current;
       if (!current || !reads(current)) return;
       const documents = withWrites(current.result.documents, new Map([[key, document]]));
@@ -124,7 +162,7 @@ interface SearchSource {
 }
 
 interface AwaitedSearch extends SearchSource {
-  writes: Map<string, GraphDocument | null>;
+  writes: OverlappingWrites;
 }
 
 interface SettledSearch extends SearchSource {

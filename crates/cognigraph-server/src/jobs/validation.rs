@@ -79,6 +79,19 @@ pub(super) fn validate_reason(reason: Option<&str>) -> Result<(), CogniGraphErro
     }
     Ok(())
 }
+/// Stored evaluation headers can carry a qualified digest. Admission
+/// computes bare hex, as do body repair and recovery.
+pub(super) fn same_input_digest(stored: &str, computed: &str) -> bool {
+    stored.strip_prefix("sha256:").unwrap_or(stored) == computed
+}
+
+impl JobRecord {
+    pub(super) fn input_digest_matches(&self) -> Result<bool, CogniGraphError> {
+        let digest = digest_json(&json!({"kind": self.kind, "input": &self.body.input}))?;
+        Ok(same_input_digest(&self.input_digest, &digest))
+    }
+}
+
 pub(super) fn digest_json(value: &Value) -> Result<String, CogniGraphError> {
     let canonical = canonical_json(value);
     Ok(digest_bytes(&serde_json::to_vec(&canonical)?))

@@ -127,8 +127,7 @@ pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Prob
     }
     let bytes =
         fs::read(directory.join("dump.json")).map_err(|_| Problem::new("corrupt_dump_metadata"))?;
-    let metadata: Value = serde_json::from_slice(&bytes)
-        .ok()
+    let metadata: Value = super::input::parse(&bytes)
         .filter(Value::is_object)
         .ok_or_else(|| Problem::new("corrupt_dump_metadata"))?;
     interpreted_files.push(interpreted("dump.json", &bytes));

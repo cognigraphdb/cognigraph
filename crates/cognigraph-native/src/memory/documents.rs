@@ -413,7 +413,16 @@ impl NativeBackend {
     /// holds nothing.
     pub fn contains_document(&self, collection: &str, key: &str) -> Result<bool> {
         let state = self.read_state()?;
-        Ok(if self.paged() {
+        Ok(self.contains_in(&state, collection, key))
+    }
+
+    pub(super) fn contains_in(
+        &self,
+        state: &super::NativeState,
+        collection: &str,
+        key: &str,
+    ) -> bool {
+        if self.paged() {
             state
                 .keys
                 .get(collection)
@@ -423,7 +432,7 @@ impl NativeBackend {
                 .collections
                 .get(collection)
                 .is_some_and(|documents| documents.contains_key(key))
-        })
+        }
     }
 
     pub(super) fn list_documents_after_key_impl(

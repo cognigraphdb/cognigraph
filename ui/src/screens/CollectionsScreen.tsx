@@ -37,6 +37,7 @@ import type {
 interface PendingRead {
   key: string;
   read: DocumentRequest;
+  disputed?: boolean;
   // A later read can see an edit, a deletion (null), or a recreation.
   latest?: GraphDocument | null;
 }
@@ -78,24 +79,29 @@ export function CollectionsScreen({
   const [created, setCreated] = useState<GraphDocument>();
   const createdKey = useRef<string | undefined>(undefined);
   createdKey.current = created?._key;
+  // A conflict invalidates the input. If reading the new document fails,
+  // the next Generate action must refresh it before another POST is allowed.
+  const conflicted = useRef(new Set<string>());
   /** A page or search may observe a newer version while an exact read
-   * after creation or a refused write is in flight. */
+   * after creation or an embedding request is in flight. */
   const pendingReads = useRef(new Set<PendingRead>());
-  const observeRows = (rows: readonly GraphDocument[], missing?: readonly string[]) => {
-    for (const pending of pendingReads.current) {
-      if (!pending.read.onScreen()) continue;
-      const match = rows.find((row) => row._key === pending.key);
-      if (match) pending.latest = match;
-      else if (missing?.includes(pending.key)) pending.latest = null;
-    }
-    const key = createdKey.current;
-    if (!key) return;
-    const stored = rows.find((row) => row._key === key);
-    if (stored) setCreated(stored);
-    else if (missing?.includes(key)) {
-      createdKey.current = undefined;
-      setCreated(undefined);
-    }
+  const beginObservation = () => {
+    return (rows: readonly GraphDocument[], missing?: readonly string[]) => {
+      for (const pending of pendingReads.current) {
+        if (!pending.read.onScreen()) continue;
+        const match = rows.find((row) => row._key === pending.key);
+        if (match) pending.latest = match;
+        else if (missing?.includes(pending.key)) pending.latest = null;
+      }
+      const key = createdKey.current;
+      if (!key) return;
+      const stored = rows.find((row) => row._key === key);
+      if (stored) setCreated(stored);
+      else if (missing?.includes(key)) {
+        createdKey.current = undefined;
+        setCreated(undefined);
+      }
+    };
   };
   const tableRegion = useRef<HTMLElement>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -113,8 +119,14 @@ export function CollectionsScreen({
   // search request is sent; the screen says so instead of showing an empty
   // result.
   const connected = connection !== "offline";
-  const searchState = useCollectionSearch(api, collection, serverQuery, connection, () =>
-    inspected.current.editing ? inspected.current.key : undefined,
+  const searchState = useCollectionSearch(
+    api,
+    collection,
+    serverQuery,
+    connection,
+    () => (inspected.current.editing ? inspected.current.key : undefined),
+    beginObservation,
+    (key) => refreshChanged(key),
   );
   // A write that completes after the route moved to another collection keeps
   // its server effect but leaves the new view alone. If the screen came back
@@ -124,13 +136,10 @@ export function CollectionsScreen({
   // A new search result selects its first hit unless the selection is among
   // the hits or is the document just created.
   const hits = searchState.result?.documents;
-  const missingKeys = searchState.result?.missingKeys;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `observeRows` reads only a ref.
   useEffect(() => {
     if (!hits) return;
-    observeRows(hits, missingKeys);
     setSelectedKey((current) => keptSelection(current, hits, createdKey.current));
-  }, [hits, missingKeys]);
+  }, [hits]);
   const browsed = useCollectionPage(api, collection, {
     page,
     pageSize,
@@ -139,14 +148,15 @@ export function CollectionsScreen({
     followedKey: () => (inspected.current.followed ? inspected.current.key : undefined),
     createdKey: created?._key,
     onPage: setPage,
-    onLoaded: (rows, offPage, missing) => {
-      observeRows(offPage ? [...rows, offPage] : rows, missing ? [missing] : undefined);
+    beginObservation,
+    onLoaded: (rows, offPage) => {
       const retained = offPage?._key ?? createdKey.current;
       setSelectedKey((current) => keptSelection(current, rows, retained));
     },
   });
 
   if (pagedCollection !== collection) {
+    conflicted.current.clear();
     setPagedCollection(collection);
     setPage(1);
     setSearch(targetKey ?? "");
@@ -263,54 +273,134 @@ export function CollectionsScreen({
   };
 
   /** Shows an acknowledged write: the stored document, or null once deleted. */
-  const applyWrite = (key: string, document: GraphDocument | null) => {
+  const applyWrite = (key: string, document: GraphDocument | null, readBack = false) => {
     for (const pending of pendingReads.current) {
       if (pending.key === key && pending.read.onScreen()) pending.latest = document;
     }
-    browsed.applyWrite(key, document);
-    searchState.applyWrite(key, document);
+    conflicted.current.delete(key);
+    const confirm = readBack ? refreshChanged : undefined;
+    browsed.applyWrite(key, document, confirm);
+    searchState.applyWrite(key, document, confirm);
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
   };
 
   const documentPath = (key: string, name = collection) =>
     `/documents/${encodeURIComponent(name)}/${encodeURIComponent(key)}`;
 
-  /** Reads a document back and shows it as it is stored now, or drops it when
-   * it is gone; again if another write was acknowledged during the read. */
+  /** A disagreeing search can read before or after an exact GET, even during
+   * a recheck. Read again after both replies. Bound automatic work under
+   * constant churn and require a fresh read before another embedding. */
   const showStored = async (
     key: string,
-    refusal?: DocumentRequest,
-  ): Promise<"missing" | undefined> => {
+    context: {
+      creation?: boolean;
+      original?: GraphDocument;
+      refusal?: { overtaken: boolean; latest?: GraphDocument | null };
+      fallback?: "keep" | "missing";
+    } = {},
+    remaining = 2,
+  ): Promise<GraphDocument | "missing" | undefined> => {
+    const { creation, original, refusal, fallback } = context;
     const read = beginRequest(key);
+    // Until a read of the document succeeds, the version on screen is
+    // unconfirmed: Generate reads it again instead of embedding its text.
+    // Applying a read or a write receipt lifts this.
+    conflicted.current.add(key);
     const pending: PendingRead = { key, read };
-    if (refusal) pendingReads.current.add(pending);
-    let stored: GraphDocument | null;
+    pendingReads.current.add(pending);
+    let stored: GraphDocument | null | undefined;
     try {
       stored = normalizeDocument(await api.getExact<JsonObject>(documentPath(key)), collection);
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 404)) {
-        // A refused update already proved absence. A failed follow-up cannot
-        // establish a recreation or invalidate a later acknowledged write.
-        if (refusal) {
-          if (pending.latest === undefined && refusal.onScreen() && !refusal.overtaken()) {
-            applyWrite(key, null);
-          }
-          return;
-        }
+      if (error instanceof ApiError && error.status === 404) stored = null;
+      else if (!refusal && (creation || pending.latest === undefined) && fallback === undefined) {
         notify(
-          `Document ${key} was changed, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
+          `Document ${key} was ${creation ? "created" : "changed"}, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
           "warning",
         );
-        return;
       }
-      stored = null;
     } finally {
-      if (refusal) pendingReads.current.delete(pending);
+      pendingReads.current.delete(pending);
     }
-    if (!read.onScreen() || pending.latest !== undefined) return;
-    if (read.overtaken()) return showStored(key, refusal);
-    applyWrite(key, stored);
-    if (!stored) return "missing";
+    if (!read.onScreen()) return;
+    const recheck = (next: typeof context) => {
+      if (remaining > 0) return showStored(key, next, remaining - 1);
+      conflicted.current.add(key);
+      notify(
+        `Document ${key} keeps changing. Refresh the collection before continuing.`,
+        "warning",
+      );
+    };
+    if (read.overtaken()) return creation ? undefined : recheck({});
+    if (pending.disputed) return recheck(context);
+
+    // A failed refresh proves nothing. An earlier refusal already proved
+    // absence unless another write was acknowledged meanwhile.
+    let seen = pending.latest;
+    if (stored === undefined && refusal && !refusal.overtaken) {
+      stored = null;
+      if (seen === undefined) seen = refusal.latest;
+    }
+    if (stored === undefined && (seen || fallback)) {
+      conflicted.current.add(key);
+      if (
+        !creation &&
+        (seen ||
+          fallback === "keep" ||
+          (inspected.current.editing && inspected.current.key === key))
+      ) {
+        notify(
+          `Could not confirm the current version of ${key}. Refresh before generating its embedding.`,
+          "warning",
+        );
+      }
+    }
+    if (seen !== undefined && stored === undefined) {
+      return seen === null ? "missing" : undefined;
+    }
+    if (
+      seen !== undefined &&
+      stored !== undefined &&
+      JSON.stringify(seen?.raw) !== JSON.stringify(stored?.raw)
+    ) {
+      // Only a fallback if the recheck fails. An embedding or concurrent
+      // edit can change the original's contents before its deletion. Use
+      // the Native creation stamp if present, exact data for unstamped rows.
+      const stamp = original?.raw.created_at;
+      const reread =
+        stored === null &&
+        original &&
+        seen &&
+        (typeof stamp === "string"
+          ? stamp === seen.raw.created_at
+          : JSON.stringify(seen.raw) === JSON.stringify(original.raw));
+      conflicted.current.add(key);
+      return recheck({ original, fallback: reread || seen === null ? "missing" : "keep" });
+    }
+    if (stored === undefined) {
+      if (fallback !== "missing") return;
+      // A replacement may carry a caller-supplied creation stamp. A failed
+      // recheck cannot justify discarding an active draft on that evidence.
+      if (inspected.current.editing && inspected.current.key === key) return;
+      stored = null;
+    }
+    applyWrite(key, stored, true);
+    return stored ?? "missing";
+  };
+
+  const refreshChanged = async (key: string) => {
+    const current = beginRequest(key);
+    conflicted.current.add(key);
+    // An older read cannot clear the retry gate if confirmation fails.
+    for (const pending of pendingReads.current) {
+      if (pending.key === key && pending.read.onScreen()) pending.disputed = true;
+    }
+    const result = await showStored(key);
+    if (!current.onScreen()) return;
+    if (result === "missing") browsed.refresh();
+    // A late positive answer can supersede an earlier confirmed deletion.
+    // Ask the catalog again, even if its old reply is still in flight.
+    else if (result) browsed.recount();
   };
 
   /** Shows what a write's answer says it left, unless another write of the
@@ -327,11 +417,34 @@ export function CollectionsScreen({
     else applyWrite(key, document);
   };
 
+  const refreshMissing = async (
+    original: GraphDocument,
+    refusal: { overtaken: boolean; latest?: GraphDocument | null },
+  ) => {
+    const current = beginRequest(original._key);
+    conflicted.current.add(original._key);
+    await showStored(original._key, { original, refusal });
+    if (current.onScreen()) browsed.refresh();
+  };
+
   // The rows and the count of this visit were read before or after the write
   // was stored, and the document may have been saved again since.
-  useLateWrites(api, (written, key) => {
+  useLateWrites(api, (written, key, outcome) => {
     if (written !== collection) return;
     beginRequest(key).acknowledge();
+    if (typeof outcome === "object") {
+      // The new visit can already have seen a replacement. Preserve that
+      // observation when applying the same refusal rule as the first visit.
+      const latest =
+        activeDocs.find((doc) => doc._key === key) ??
+        (selected?._key === key ? selected : undefined);
+      void refreshMissing(outcome.missing, { overtaken: false, latest });
+      return;
+    }
+    if (outcome === "conflict") {
+      void refreshChanged(key);
+      return;
+    }
     browsed.refresh();
     void showStored(key);
   });
@@ -361,34 +474,21 @@ export function CollectionsScreen({
       setDialog(null);
       const key = String(created._key);
       const read = beginRequest(key);
-      const pending: PendingRead = { key, read };
-      pendingReads.current.add(pending);
-      let stored: JsonObject;
-      try {
-        stored = await api.getExact<JsonObject>(documentPath(key));
-      } catch (error) {
-        if (read.overtaken()) return;
-        // Creation succeeded. The page's continuation can have changed
-        // even though the exact read did not return the new document.
-        if (read.onScreen()) browsed.refresh();
-        notify(
-          `Document ${key} was created, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
-          "warning",
-        );
-        return;
-      } finally {
-        pendingReads.current.delete(pending);
-      }
+      const document = await showStored(key, { creation: true });
       if (!onScreen()) {
         notify(`Document created through the API${elsewhere}`);
         return;
       }
-      // An exact-key search can expose the row before its first read
-      // returns. Keep any later acknowledged edit or deletion in force.
-      if (read.overtaken() || pending.latest === null) return;
+      // A lookup can expose the key for an edit or delete before this reply.
+      if (read.overtaken()) return;
+      if (!document || document === "missing") {
+        browsed.refresh();
+        if (document === "missing")
+          notify(`Document ${key} was deleted after creation.`, "warning");
+        return;
+      }
       const dialogNow = currentDialog.current;
       if (inspected.current.editing || (dialogNow && dialogNow !== opened)) return announce();
-      const document = pending.latest ?? normalizeDocument(stored, collection);
       // Shown from its read-back; the page is read again rather than having
       // the document spliced in, so it keeps `pageSize` rows in server order.
       createdKey.current = document._key;
@@ -418,7 +518,16 @@ export function CollectionsScreen({
   const embedDocument = async () => {
     if (!selected) return;
     setChosenKey(selected._key);
+    if (conflicted.current.has(selected._key)) {
+      notify("Refreshing the document. Review it before generating its embedding.", "warning");
+      await refreshChanged(selected._key);
+      return;
+    }
     const write = beginRequest(selected._key);
+    // A replacement may already be visible when a late refusal arrives.
+    // Only fall back to that refusal if the refresh fails and nothing newer was seen.
+    const post: PendingRead = { key: selected._key, read: write };
+    pendingReads.current.add(post);
     let response: { model?: string };
     try {
       response = await api.post<{ model?: string }>(
@@ -431,13 +540,31 @@ export function CollectionsScreen({
           `Document ${selected._key} was deleted meanwhile. No embedding was stored.`,
           "warning",
         );
-        if (!write.onScreen()) return;
-        await showStored(selected._key, write);
-        if (write.onScreen()) browsed.refresh();
+        if (!write.onScreen()) {
+          reportLateWrite(api, collection, selected._key, { missing: selected });
+          return;
+        }
+        // Snapshot what preceded the refusal before invalidating outstanding
+        // writes. An already acknowledged edit still outranks this fallback.
+        const refusal = { overtaken: write.overtaken(), latest: post.latest };
+        write.acknowledge();
+        await refreshMissing(selected, refusal);
         return;
       }
       notify(error instanceof Error ? error.message : "Embedding failed", "error");
+      if (error instanceof ApiError && error.status === 409) {
+        if (!write.onScreen()) {
+          reportLateWrite(api, collection, selected._key, "conflict");
+          return;
+        }
+        // A PATCH may have committed earlier but still be waiting for its
+        // response. Force it to read back instead of restoring stale text.
+        write.acknowledge();
+        await refreshChanged(selected._key);
+      }
       return;
+    } finally {
+      pendingReads.current.delete(post);
     }
     const embedded = `Embedded through ${response.model ?? "the configured provider"}`;
     if (!write.onScreen()) {
@@ -447,7 +574,7 @@ export function CollectionsScreen({
     }
     // Acknowledge the POST independently of its subsequent read.
     write.acknowledge();
-    const outcome = await showStored(selected._key);
+    const outcome = await showStored(selected._key, { original: selected });
     if (!write.onScreen()) notify(`${embedded}${elsewhere}`);
     else if (outcome === "missing") {
       browsed.refresh();

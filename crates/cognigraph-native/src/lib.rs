@@ -14,5 +14,5 @@ mod text_index;
 mod topk;
 
 pub use memory::{BulkInsertRefusal, NativeBackend, StorageMode, UniqueConflict, VectorMode};
-pub use storage::MAX_DOCUMENT_DEPTH;
+pub use storage::{MAX_DOCUMENT_DEPTH, check_document_depth};
 pub use text_index::validate_text_search_fields;

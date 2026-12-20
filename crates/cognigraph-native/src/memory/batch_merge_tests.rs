@@ -183,3 +183,65 @@ async fn an_object_update_in_a_batch_still_merges_in_every_mode() {
         assert_eq!(doc["code"], "x", "{mode}");
     }
 }
+
+#[tokio::test]
+async fn watched_updates_detect_identical_reinsertion_and_competing_writes_in_every_mode() {
+    let dir = TempDir::new();
+    for (mode, backend) in modes(&dir) {
+        backend
+            .ensure_collection("docs", CollectionType::Document)
+            .await
+            .unwrap();
+        let same = json!({"_key":"a","embedding":[1,0]});
+        backend.bulk_insert("docs", vec![same.clone()]).unwrap();
+        let watch = || backend.watch_updates("docs", vec!["a".into()]);
+        let stale = watch().await.unwrap();
+        let first = backend.get_document("docs", "a").await.unwrap();
+        backend.delete_document("docs", "a").await.unwrap();
+        backend.bulk_insert("docs", vec![same]).unwrap();
+        assert_eq!(backend.get_document("docs", "a").await.unwrap(), first);
+        let patch = || vec![json!({"embedding":[0,1]})];
+        assert!(
+            matches!(
+                backend.apply_updates(stale, patch()).await,
+                Err(CogniGraphError::DocumentConflict(_))
+            ),
+            "{mode}"
+        );
+        let slow = watch().await.unwrap();
+        let fast = watch().await.unwrap();
+        if backend.store.is_some() {
+            backend
+                .fail_next_commit
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(
+                backend
+                    .update_document("docs", "a", json!({"attempt":1}))
+                    .await
+                    .is_err()
+            );
+        }
+        backend.apply_updates(fast, patch()).await.unwrap();
+        assert!(
+            matches!(
+                backend
+                    .apply_updates(slow, vec![json!({"late":true})])
+                    .await,
+                Err(CogniGraphError::DocumentConflict(_))
+            ),
+            "{mode}"
+        );
+        let row = backend.get_document("docs", "a").await.unwrap().unwrap();
+        assert!(row.get("late").is_none() && row.get("attempt").is_none());
+        let dropped = watch().await.unwrap();
+        backend.drop_collection("docs").await.unwrap();
+        seed(&backend).await;
+        assert!(
+            matches!(
+                backend.apply_updates(dropped, patch()).await,
+                Err(CogniGraphError::DocumentConflict(_))
+            ),
+            "{mode}"
+        );
+    }
+}

@@ -456,22 +456,13 @@ async fn durable_promotion_lifecycle_inner() {
         None
     );
 
-    let mut collision_collection = None;
-    let mut collision_job = None;
-    for collection in [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION] {
-        if let Some(job) = snapshot
-            .pointer(&format!(
-                "/collections/{collection}/documents/{referenced_job_id}"
-            ))
-            .cloned()
-        {
-            collision_collection = Some(collection);
-            collision_job = Some(job);
-            break;
-        }
-    }
-    let collision_collection = collision_collection.expect("snapshot source collection");
-    let mut collision_job = collision_job.expect("snapshot source job");
+    let (collision_collection, mut collision_job) = [JOBS_COLLECTION, JOB_ARCHIVE_COLLECTION]
+        .into_iter()
+        .find_map(|collection| {
+            let job = snapshot["collections"][collection]["documents"].get(referenced_job_id)?;
+            Some((collection, job.clone()))
+        })
+        .expect("snapshot source job");
     let original_finished_at = collision_job["finished_at_ms"].as_u64().unwrap();
     collision_job["finished_at_ms"] = json!(original_finished_at + 1);
     let collision_raw: Arc<dyn GraphBackend> = Arc::new(NativeBackend::new());
@@ -480,7 +471,7 @@ async fn durable_promotion_lifecycle_inner() {
         .await
         .unwrap();
     collision_raw
-        .create_document(collision_collection, collision_job.clone())
+        .create_document(collision_collection, collision_job)
         .await
         .unwrap();
     let collision_state = legacy_restore_target(collision_raw.clone());
@@ -489,6 +480,13 @@ async fn durable_promotion_lifecycle_inner() {
         "type": "document",
         "documents": {"marker": {"_key": "marker", "value": 1}}
     });
+    restore_collision_body(
+        &collision_state,
+        collision_raw.as_ref(),
+        &collision_snapshot,
+        referenced_job_id,
+    )
+    .await;
     assert!(matches!(
         collision_state
             .promotions

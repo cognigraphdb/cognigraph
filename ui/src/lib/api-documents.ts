@@ -27,6 +27,10 @@ export function normalizeDocument(value: JsonObject, collection = "documents"): 
     "tags",
     "createdAt",
     "updatedAt",
+    // Stored by the server on every write, not content: in the text they
+    // would make each embedding describe a version its own write replaces.
+    "created_at",
+    "updated_at",
     "embedding_status",
     "embeddingState",
     // Embedding infrastructure, not document content: keeping the vector
@@ -87,6 +91,8 @@ export function embeddingSourceText(document: GraphDocument): string {
 /// derived text is recorded under `embedding_text` (provenance of what was
 /// embedded) rather than overwriting any document field. `update` merges into
 /// the stored document only: one deleted meanwhile is not created again.
+/// `expected` is the copy the text was derived from; the server refuses with
+/// 409 when the stored document no longer matches it.
 export function embedDocumentRequest(collection: string, document: GraphDocument): JsonObject {
   return {
     collection,
@@ -99,6 +105,7 @@ export function embedDocumentRequest(collection: string, document: GraphDocument
     ],
     text_field: "embedding_text",
     update: true,
+    expected: [document.raw],
   };
 }
 

@@ -6,6 +6,7 @@
 //! invocation's staging directory until publication links a finished store
 //! to a path that did not exist.
 
+mod input;
 mod layout;
 mod load;
 mod names;
@@ -96,6 +97,7 @@ fn dispositions(
     edge: bool,
     indexes: &[Value],
 ) -> Option<(Vec<Constraint>, Vec<NotCarried>)> {
+    let mut names = std::collections::HashSet::new();
     let mut carried = Vec::new();
     let mut reported = Vec::new();
     for index in indexes {
@@ -135,9 +137,24 @@ fn dispositions(
             (true, true, true) => "edge_unique_unsupported",
             (true, true, false) => {
                 let sparse = layout::flag(index, "sparse");
-                let index_name = label
-                    .filter(|n| !n.is_empty() && !n.contains('/') && !n.contains('\0'))
-                    .unwrap_or_else(|| format!("{}_unique", fields.join("_")));
+                // Native derives _vector and import drops _rev. Neither can
+                // enforce a source constraint, even on an empty collection.
+                if fields
+                    .iter()
+                    .any(|field| matches!(field.split('.').next(), Some("_vector" | "_rev")))
+                {
+                    return None;
+                }
+                let index_name = match index.get("name") {
+                    None => format!("{}_unique", fields.join("_")),
+                    Some(value) => value.as_str()?.to_owned(),
+                };
+                if matches!(index_name.as_str(), "" | "." | "..")
+                    || index_name.contains(['/', '\0'])
+                    || !names.insert(index_name.clone())
+                {
+                    return None;
+                }
                 carried.push(Constraint {
                     collection: name.to_string(),
                     name: index_name,
@@ -316,7 +333,7 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
     for (stem, structure_file) in &layout.structures {
         let structure: Option<Value> = fs::read(dump.join(structure_file))
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            .and_then(|bytes| input::parse(&bytes));
         let parsed = structure.as_ref().and_then(|s| {
             let parameters = s.get("parameters")?;
             let name = parameters.get("name")?.as_str()?;
@@ -342,6 +359,17 @@ pub(crate) fn import(options: &Options, fail: Stage) -> Outcome {
         if let Some(problem) = names::check(name) {
             report.errors.push(problem);
             // Edges into it are not reported again as unresolved.
+            failed_names.insert(name.to_string());
+            continue;
+        }
+        // File stems group parts, but parameters.name identifies the collection.
+        // Even a refused structure may have staged part of its data.
+        if loaded.contains(name) || failed_names.contains(name) {
+            report.errors.push(
+                Problem::new("duplicate_collection")
+                    .collection(name)
+                    .file(structure_file),
+            );
             failed_names.insert(name.to_string());
             continue;
         }

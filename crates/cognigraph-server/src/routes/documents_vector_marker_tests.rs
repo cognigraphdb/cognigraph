@@ -53,6 +53,7 @@ async fn an_embedded_document_reads_back_marked_and_a_put_of_it_keeps_the_vector
             batch_size: 2,
             upsert: false,
             update: false,
+            expected: None,
         }),
     )
     .await

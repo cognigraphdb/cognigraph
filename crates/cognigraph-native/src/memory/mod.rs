@@ -119,6 +119,7 @@ pub struct NativeBackend {
     /// indexes of a collection are current while their stamp matches.
     write_version: AtomicU64,
     collection_versions: RwLock<HashMap<String, u64>>,
+    update_watches: cognigraph_core::UpdateWatches,
     quantized_gates: crate::build_gate::BuildGates,
     adjacency_gates: crate::build_gate::BuildGates,
     quantized: RwLock<HashMap<String, std::sync::Arc<QuantizedIndex>>>,
@@ -394,6 +395,7 @@ impl NativeBackend {
         let published = Published::load(&store, collection_types.keys().cloned())?;
         lifecycle::sweep_derivatives(path.as_ref(), store.database_id(), collection_types.keys());
         let backend = Self {
+            update_watches: Default::default(),
             writer: Default::default(),
             state: RwLock::new(NativeState {
                 collections,

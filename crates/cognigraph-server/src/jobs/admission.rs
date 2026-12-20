@@ -214,7 +214,7 @@ impl JobManager {
     ) -> Result<Submission, CogniGraphError> {
         if existing.tenant == tenant
             && existing.tenant_incarnation == incarnation
-            && existing.input_digest == input_digest
+            && same_input_digest(&existing.input_digest, input_digest)
         {
             self.metrics.replayed.fetch_add(1, Ordering::Relaxed);
             Ok(Submission {

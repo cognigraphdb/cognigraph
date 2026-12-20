@@ -14,15 +14,43 @@ use super::helpers::{
 use super::{NativeBackend, NativeState, VectorMode, indexes, vectors};
 
 impl NativeBackend {
+    pub(super) fn require_keys(
+        &self,
+        state: &NativeState,
+        collection: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        for key in keys {
+            if !self.contains_in(state, collection, key) {
+                return Err(CogniGraphError::DocumentNotFound {
+                    collection: collection.to_owned(),
+                    key: key.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Atomic batch: everything validated and prepared under the write
     /// lock, persisted in ONE redb transaction, and only then applied to
     /// memory/cache/sidecar — all-or-nothing by construction.
-    pub(super) fn execute_batch_impl(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
+    pub(super) fn execute_batch_impl(
+        &self,
+        ops: Vec<BatchOp>,
+        watch: Option<&cognigraph_core::UpdateWatch>,
+    ) -> Result<Vec<Value>> {
         enum Effect {
             Put { doc: Value },
             Delete,
         }
         let mut state = self.write_state()?;
+
+        // Validate once against the pre-batch state. Repeated keys still
+        // merge in order. The writer lock stays held through commit.
+        if let Some(watch) = watch {
+            self.require_keys(&state, watch.collection(), watch.keys())?;
+            self.update_watches.check(watch)?;
+        }
 
         // Phase 1: validate every op and compute its final document. Unique
         // index deltas are computed in order against a batch shadow so an
@@ -66,17 +94,7 @@ impl NativeBackend {
             if let Some(index) = earlier(latest, collection, key) {
                 return matches!(planned[index].3, Effect::Put { .. });
             }
-            if self.paged() {
-                state
-                    .keys
-                    .get(collection)
-                    .is_some_and(|keys| keys.contains(key))
-            } else {
-                state
-                    .collections
-                    .get(collection)
-                    .is_some_and(|docs| docs.contains_key(key))
-            }
+            self.contains_in(state, collection, key)
         };
         let base_doc = |state: &NativeState,
                         planned: &[(String, String, CollectionType, Effect)],
