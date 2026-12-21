@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.6 - 2026-12-21
+
+- Maintenance: CI on GitHub no longer repeats the Console's browser suites.
+  They run in the push gate on the machine that pushes, for both editions,
+  before a commit reaches the repository. `develop` is pushed directly
+  through that gate; `main` still takes changes only through a pull request
+  with passing CI. The product is unchanged.
+
 ## v2.10.5 - 2026-12-20
 
 - Data integrity: `POST /api/documents/embed` with `update: true` accepts

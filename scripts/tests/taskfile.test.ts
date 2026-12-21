@@ -12,13 +12,14 @@ function planned(name: string, env: Record<string, string | undefined> = {}): [s
   // pattern below; NO_COLOR keeps the plain form on every runner.
   const result = Bun.spawnSync(["task", "--dry", name], {
     cwd: root,
-    // GitHub sets GITHUB_EVENT_NAME and GITHUB_REF in every step, and the CI
-    // step that runs these tests sets PUBLISH_IMAGES; cleared here so a push or
-    // publishing run of these tests plans what a local run plans, unless a test
-    // sets them.
+    // GitHub sets GITHUB_ACTIONS, GITHUB_EVENT_NAME and GITHUB_REF in every
+    // step, and the CI step that runs these tests sets PUBLISH_IMAGES; cleared
+    // here so a push or publishing run of these tests plans what a local run
+    // plans, unless a test sets them.
     env: {
       ...process.env,
       NO_COLOR: "1",
+      GITHUB_ACTIONS: "",
       GITHUB_EVENT_NAME: "",
       GITHUB_REF: "",
       PUBLISH_IMAGES: "",
@@ -80,6 +81,42 @@ describe("ci", () => {
     ]) {
       expect(ci).toContain(command);
     }
+  });
+
+  // The browser suites run in the push hook, on the machine that pushes. A
+  // GitHub runner would repeat them on the same commit, so it runs the rest.
+  const BROWSER = "bun scripts/ui_browser.ts";
+  test("a GitHub runner leaves the browser suite out and says so, whatever the event", () => {
+    for (const event of ["push", "pull_request", "workflow_dispatch", "schedule"]) {
+      const runner = commands("ci", { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event });
+      const local = commands("ci", { GITHUB_EVENT_NAME: event });
+      expect(runner, event).not.toContain(BROWSER);
+      expect(runner.at(-1), event).toMatch(/^echo .*[Bb]rowser suite not run/);
+      // Nothing else changes: the same commands, with the suite replaced by the note.
+      expect(runner.slice(0, -1), event).toEqual(local.slice(0, -1));
+      expect(local.at(-1), event).toBe(BROWSER);
+    }
+  });
+
+  test("a GitHub runner still checks, tests and builds the console", () => {
+    const runner = commands("ci", { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request" });
+    expect(runner.slice(0, 4)).toEqual(commands("ui"));
+  });
+
+  test("only GitHub's own value leaves the browser suite out", () => {
+    for (const value of ["", "false", "1", "TRUE"]) {
+      expect(commands("ci", { GITHUB_ACTIONS: value }).at(-1), value).toBe(BROWSER);
+    }
+  });
+
+  test("the browser task itself runs wherever it is called", () => {
+    expect(commands("ui-browser", { GITHUB_ACTIONS: "true" })).toEqual([BROWSER]);
+  });
+
+  test("the workflow installs no browser for a suite it does not run", async () => {
+    const workflow = await Bun.file(resolve(root, ".github/workflows/ci.yml")).text();
+    expect(workflow).not.toContain("playwright");
+    expect(workflow).not.toContain("ui/test-results");
   });
 
   test("the freshness gate also reports base images behind their tags", () => {

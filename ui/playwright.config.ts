@@ -18,9 +18,9 @@ export default defineConfig({
   forbidOnly: true,
   timeout: 30_000,
   // The whole suite, on one worker: about 570 s for 291 tests on a
-  // development machine, and CI takes up to 1.8 times as long for the same
-  // checks. The limit leaves that room and more, so that a slow runner
-  // finishes and a hung run still ends. Raise it as the suite grows.
+  // development machine. It runs in the push gate, not on CI. The limit
+  // leaves room for a loaded or slower machine and still ends a hung run.
+  // Raise it as the suite grows.
   globalTimeout: 1_800_000,
   expect: { timeout: 8_000 },
   outputDir: `./test-results/${edition}/artifacts`,

@@ -242,9 +242,13 @@ bun scripts/check-public-distribution.ts
 
 ## Push Workflow
 
-Use `develop` for integration and dependency PRs; `main` is the production release
-branch. Follow `docs/private/operations/ci.md`. Promote to main only when the user authorizes
-that release. Keep only main/develop as permanent branches; remove included topic
+Use `develop` for integration; `main` is the production release
+branch. Follow `docs/private/operations/ci.md`. An authorized push of
+`develop` goes directly to the remote branch through the push hook
+(`git push origin develop:develop`): no integration branch and no pull
+request, and CI reports on the push afterwards. Dependency bots still open
+pull requests against `develop`. Promote to main only when the user authorizes
+that release, through a pull request with passing CI. Keep only main/develop as permanent branches; remove included topic
 branches, locally and on the remote, after verifying their work is preserved.
 The local checkout keeps `develop` alone: no local `main` (promotions go
 through pull requests and the hook fetches `main` when it needs it), no backup
@@ -321,6 +325,7 @@ download.
    task ci       # UI, formatting, tooling tests, policy and record checks,
                  # advisories, dependencies, clippy and tests for both editions,
                  # Helm rendering, Native qualification, client and browser suites
+                 # (a GitHub runner leaves the browser suites out)
    task docker   # both images, their checks and the live Helm checks
    ```
 
@@ -332,11 +337,15 @@ download.
    blocks the push; report intentional CI service skips separately from executed
    live coverage. Local success does not establish a remote CI result.
 
-   The shared CI suite includes both UI suites above on every run.
+   The shared suite includes the console checks, unit tests and build on every
+   run. The browser suites run in the push hook and in a local `task ci`, not on
+   GitHub's runners, so a push from a checkout without the hook leaves the
+   console's behaviour untested: install the hook first.
    `docs/private/operations/ui-testing.md` covers Bun/Chromium setup and
    the browser suite's disposable Community/Enterprise scope.
 4. Re-check incoming PRs and the target remote head immediately before pushing,
-   and repeat incoming/dependency/advisory checks immediately before merging to develop.
+   and repeat incoming/dependency/advisory checks immediately before merging a
+   pull request into develop or main.
    If new incoming work changes the candidate, process it and repeat the checks
    affected by that change. Report the final version, commit, PR dispositions and
    validation results; push only the authorized refs. An uncertain push result

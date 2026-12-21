@@ -16,8 +16,8 @@ tasks:
       # Why this run does not check dependency freshness; empty when it does.
       # Each case is a commit that already passed the gate and cannot take a
       # later release, which would fail the run without a change in it:
-      # - a push to develop or main is a merged pull request whose run passed
-      #   the gate on the same tree;
+      # - a push to main is a merged pull request whose run passed the gate on
+      #   the same tree, and a push to develop passed it in the push hook;
       # - a release tag push (the hook sets COGNIGRAPH_RELEASE_TAG) names an
       #   integrated commit;
       # - an image publishing run (CI sets PUBLISH_IMAGES) takes main's head,
@@ -32,6 +32,14 @@ tasks:
             echo "on a publishing run from main; its commit passed the gate when it was promoted."
           elif [ -n "${COGNIGRAPH_RELEASE_TAG:-}" ]; then
             echo "for a release tag; its commit passed the gate when it was integrated."
+          fi
+      # Why this run leaves the browser suite out; empty when it runs. The
+      # push hook runs both editions' suites on the machine that pushes, and a
+      # GitHub runner would repeat them on the same commit.
+      BROWSER_SKIPPED:
+        sh: |
+          if [ "${GITHUB_ACTIONS:-}" = true ]; then
+            echo "on a GitHub runner; the push hook ran it before this commit was pushed."
           fi
     cmds:
       - task: ui
@@ -58,6 +66,9 @@ tasks:
       - task: native
       - task: client
       - task: ui-browser
+        if: '[ -z "{{.BROWSER_SKIPPED}}" ]'
+      - cmd: echo "Browser suite not run {{.BROWSER_SKIPPED}}"
+        if: '[ -n "{{.BROWSER_SKIPPED}}" ]'
 
   rust:
     desc: Clippy and tests for both editions; live-LLM loop tests stay off
