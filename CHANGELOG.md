@@ -69,6 +69,9 @@ fixes are named as such.
   linted, formatted and type-checked with Bun 1.5's built-in `bun lint`,
   `bun fmt` and `bun check`. Biome and the `typescript` package are no
   longer installed; contributors need Bun 1.5 or later.
+- Maintenance: the Console's browser suite may take 30 minutes instead of 10.
+  It has grown to about 570 seconds on a development machine, so a loaded or
+  slower one stopped it before its last checks. The product is unchanged.
 
 ## v2.10.4 - 2026-12-17
 
