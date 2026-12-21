@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page, Request } from "@playwright/test";
-import { expect, login, test } from "./fixtures.ts";
+import { expect, fillQuery, login, test } from "./fixtures.ts";
 
 // Every row carries a 30-entry list, so the join below runs rows × 30 × rows
 // regular-expression tests over a long concatenation: seconds on a release
@@ -37,7 +37,7 @@ test.afterEach(async ({ request, admin, collection }) => {
  * promise of that request failing. */
 async function runSlowQuery(page: Page, collection: string) {
   const query = slowQuery(collection);
-  await page.getByRole("textbox", { name: "CGQL query", exact: true }).fill(query);
+  await fillQuery(page, query);
   const sent = page.waitForRequest(
     (request) =>
       request.url().endsWith("/api/search/query") &&
@@ -71,7 +71,7 @@ test("Cancel aborts a running query and the console runs the next one", async ({
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
 
-  await page.getByRole("textbox", { name: "CGQL query", exact: true }).fill("RETURN 41 + 1");
+  await fillQuery(page, "RETURN 41 + 1");
   await page.getByRole("button", { name: "Run query", exact: true }).click();
   await expect(page.locator(".result-body")).toContainText("42");
 });

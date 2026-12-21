@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, login, test } from "./fixtures.ts";
+import { expect, fillQuery, login, test } from "./fixtures.ts";
 
 // The console renders at most this many lines of one JSON result.
 const LINE_BUDGET = 1_000;
@@ -22,7 +22,7 @@ test("a result over the line budget renders the budget and downloads in full", a
   await page.goto("/query");
   await login(page);
   const query = `FOR d IN ${collection} SORT d.ordinal RETURN d`;
-  await page.getByRole("textbox", { name: "CGQL query", exact: true }).fill(query);
+  await fillQuery(page, query);
   const queried = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/search/query") && response.request().method() === "POST",

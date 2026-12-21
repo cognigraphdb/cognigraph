@@ -1,4 +1,4 @@
-import { expect, login, test } from "./fixtures.ts";
+import { expect, fillQuery, login, test } from "./fixtures.ts";
 
 // Bind values typed in the query console reach the server with their exact
 // number text, on the automatic validation request and on Run, and CGQL
@@ -24,7 +24,7 @@ test("bind integers past 2^53 and at the 64-bit limits are sent and returned exa
     }
   });
   await page.getByRole("textbox", { name: "Bind variables", exact: true }).fill(BINDS);
-  await page.getByRole("textbox", { name: "CGQL query", exact: true }).fill(QUERY);
+  await fillQuery(page, QUERY);
   // The automatic validation request carries the same values.
   await expect.poll(() => bodies.length, { timeout: 5_000 }).toBeGreaterThan(0);
 
