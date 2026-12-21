@@ -331,6 +331,10 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
     offPage: currentPage?.offPage,
     hasNext: currentPage?.hasNext,
     countSettled,
+    // A confirmation can request another count in the same render that
+    // publishes this one. Retain the completed read's tag as evidence,
+    // but only the latest request may trigger an automatic retry.
+    observedSearch: countSettled ? total.request.search : undefined,
     countedSearch: countSettled && total.request === countRequest ? countRequest.search : undefined,
     total: currentPage
       ? pageTotal(

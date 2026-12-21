@@ -63,6 +63,127 @@ pub(super) fn fact_lines(facts: &[cognigraph_construct::Fact]) -> Vec<String> {
         .map(|fact| format!("{} --{}--> {}", fact.source, fact.relation, fact.target))
         .collect()
 }
+/// Submission and replay both look up this exact tenant-scoped key.
+pub(super) fn submission_id(tenant: &str, incarnation: &str, key_hash: &str) -> String {
+    digest_bytes(format!("{tenant}\0{incarnation}\0{key_hash}").as_bytes())
+}
+
+impl JobHeader {
+    pub(super) fn validate_submission_key(&self, key: &str) -> Result<(), CogniGraphError> {
+        let hash = &self.idempotency_key_hash;
+        // Only input digests have a historical prefixed spelling. Key hashes
+        // have always been the bare lowercase output of digest_bytes.
+        if self.id != key
+            || hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            || submission_id(&self.tenant, &self.tenant_incarnation, hash) != key
+        {
+            return Err(CogniGraphError::DocumentConflict(format!(
+                "job {} has a mismatched submission identity",
+                key
+            )));
+        }
+        Ok(())
+    }
+
+    /// A final checkpoint can precede the terminal status transition.
+    /// Check against the frozen work, never today's collection contents.
+    pub(super) fn validate_progress(&self, payload: &JobPayload) -> Result<(), CogniGraphError> {
+        let Some((total, width)) = payload.batch() else {
+            return Ok(());
+        };
+        let done = self.progress.completed;
+        // The last batch can be short. No positive checkpoint precedes
+        // the first worker claim, even on a job canceled while queued.
+        if width == 0
+            || self.progress.total != total
+            || done > total
+            || (done != total && !done.is_multiple_of(width))
+            || (done > 0 && self.attempt == 0)
+            || (done == 0
+                && (self.progress.facts_grounded != 0 || self.progress.side_views_written != 0))
+            || (self.status == JobStatus::Succeeded && done != total)
+        {
+            return Err(CogniGraphError::DocumentConflict(format!(
+                "job {} has progress inconsistent with its frozen work",
+                self.id
+            )));
+        }
+        if self.status != JobStatus::Succeeded {
+            return Ok(());
+        }
+        // Older results may omit counters. When present each one must
+        // match its own unit, including writes that need not equal inputs.
+        let check = |field: &str, expected: usize| {
+            if let Some(value) = self.result.as_ref().and_then(|r| r.get(field))
+                && value.as_u64() != Some(expected as u64)
+            {
+                return Err(CogniGraphError::DocumentConflict(format!(
+                    "job {} reports an inconsistent {field} count",
+                    self.id
+                )));
+            }
+            Ok(())
+        };
+        match payload {
+            JobPayload::Ingest {
+                accepted_neurons, ..
+            } => {
+                check("chunks", total)?;
+                check("accepted_neurons", accepted_neurons.len())?;
+                check("facts_grounded", self.progress.facts_grounded)
+            }
+            JobPayload::SideviewsGenerate { .. } => {
+                check("documents", total)?;
+                check("side_views_written", self.progress.side_views_written)
+            }
+            JobPayload::Draft { .. } => check("documents", total),
+            JobPayload::Evaluate { .. } => Ok(()),
+        }
+    }
+}
+
+/// A collection enumerates each key once. Do not normalize identifiers or
+/// consult today's collection to reconstruct historical membership.
+pub(super) fn validate_sideview_source(
+    collection: &str,
+    keys: &[String],
+) -> Result<(), CogniGraphError> {
+    // Apply stable identity rules even to an empty detached list. Current
+    // generated names can be newer than the job (construction_refusals).
+    if is_system_collection(collection)
+        || is_managed_collection(collection)
+        || matches!(
+            collection,
+            crate::system_collections::SIDE_VIEWS_COLLECTION | "fact_semantics"
+        )
+    {
+        return Err(CogniGraphError::ValidationError(
+            "invalid side-view source collection".into(),
+        ));
+    }
+    crate::side_views::require_source_identity(&cognigraph_core::DocumentId::new(collection, ""))?;
+    let mut seen = HashSet::new();
+    if keys.len() > MAX_SIDEVIEW_DOCS || !keys.iter().all(|key| seen.insert(key)) {
+        return Err(CogniGraphError::ValidationError(format!(
+            "side-view generation requires at most {MAX_SIDEVIEW_DOCS} distinct source keys"
+        )));
+    }
+    Ok(())
+}
+
+impl JobRecord {
+    /// A successful replay can come from an older, less strict import.
+    pub(super) fn validate_replayed_success(&self) -> Result<(), CogniGraphError> {
+        if self.status == JobStatus::Succeeded {
+            self.validate_progress(&self.body.payload)?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn validate_idempotency_key(key: &str) -> Result<(), CogniGraphError> {
     if key.is_empty() || key.len() > 128 || !key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
         return Err(CogniGraphError::ValidationError(

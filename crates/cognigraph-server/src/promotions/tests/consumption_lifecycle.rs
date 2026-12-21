@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod receipt_conflicts;
+
 #[test]
 fn m21_verified_artifacts_drive_evaluation_evidence_and_promotion() {
     lifecycle(flow);
@@ -147,6 +149,15 @@ async fn flow() {
     assert_eq!(receipt.tenant_incarnation, INCARNATION);
     receipt.validate(&candidate_context).unwrap();
 
+    let bundle = RegisterEvidenceRequest {
+        candidate_original_job_id: candidate_original.clone(),
+        candidate_replay_job_id: candidate_replay,
+        baseline_original_job_id: baseline_original,
+        baseline_replay_job_id: baseline_replay,
+        expected_head_decision_id: None,
+    };
+    receipt_conflicts::check(raw.as_ref(), &manager, &promoter, &bundle).await;
+
     // Archive all four otherwise-unreferenced successful jobs, then prove
     // Native snapshot preflight validates an M21 receipt even before any
     // evidence record names it. The marker demonstrates rejection occurs
@@ -193,13 +204,7 @@ async fn flow() {
             INCARNATION,
             promoter_actor(&promoter),
             "m21-evidence",
-            RegisterEvidenceRequest {
-                candidate_original_job_id: candidate_original.clone(),
-                candidate_replay_job_id: candidate_replay,
-                baseline_original_job_id: baseline_original,
-                baseline_replay_job_id: baseline_replay,
-                expected_head_decision_id: None,
-            },
+            bundle,
         )
         .await
         .unwrap()

@@ -108,6 +108,7 @@ impl JobManager {
             .find(|request| request.key_hash == retry_hash)
         {
             if existing.request_digest == request_digest {
+                job.validate_replayed_success()?;
                 return Ok(RetryMutation {
                     job,
                     replayed: true,
@@ -128,6 +129,14 @@ impl JobManager {
                 job.status
             )));
         }
+        // Restart discards the whole checkpoint. Both modes still require
+        // valid frozen work, a positive batch width and the correct total.
+        if mode == RetryMode::Restart {
+            job.progress.completed = 0;
+            job.progress.facts_grounded = 0;
+            job.progress.side_views_written = 0;
+        }
+        self.validate_stored_work(&job)?;
         let tenant_limit = self.admission_limit(&state, tenant).await?;
         self.reserve_active(tenant, incarnation, id, tenant_limit)?;
         // Marked before the queued record is written, as on submission:
@@ -144,11 +153,6 @@ impl JobManager {
         });
         job.status = JobStatus::Queued;
         job.progress.phase = "queued".into();
-        if mode == RetryMode::Restart {
-            job.progress.completed = 0;
-            job.progress.facts_grounded = 0;
-            job.progress.side_views_written = 0;
-        }
         job.result = None;
         job.error = None;
         job.finished_at_ms = None;

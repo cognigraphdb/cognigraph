@@ -223,17 +223,17 @@
     display: none;
   }
 
+  .nav-item,
+  .collapse-button {
+    justify-content: center;
+    padding: 0;
+  }
+
   .nav-item span,
   .sidebar-footer > .health-line span,
   .sidebar-footer > small,
   .collapse-button:not(svg) {
     font-size: 0;
-  }
-
-  .nav-item,
-  .collapse-button {
-    justify-content: center;
-    padding: 0;
   }
 
   .sidebar-footer > .health-line {

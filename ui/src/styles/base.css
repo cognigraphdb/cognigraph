@@ -65,6 +65,10 @@ button {
   color: inherit;
 }
 
+select {
+  appearance: none;
+}
+
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
@@ -94,10 +98,6 @@ h1 {
 h2 {
   font-size: 20px;
   line-height: 1.25;
-}
-
-select {
-  appearance: none;
 }
 
 .sr-only {
@@ -142,13 +142,6 @@ select {
   background: var(--accent-dark);
 }
 
-.primary-button:active,
-.outline-button:active,
-.danger-button:active,
-.secondary-button:active {
-  transform: translateY(1px);
-}
-
 .primary-button.simple {
   min-width: 132px;
 }
@@ -180,6 +173,13 @@ select {
 
 .secondary-button:hover {
   background: var(--surface-muted);
+}
+
+.primary-button:active,
+.outline-button:active,
+.danger-button:active,
+.secondary-button:active {
+  transform: translateY(1px);
 }
 
 .solid-danger-button {

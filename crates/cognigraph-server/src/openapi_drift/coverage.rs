@@ -337,19 +337,24 @@ fn evidence_conflicts_distinguish_refusal_from_a_write_block() {
         spec["paths"]["/api/promotions/evidence"]["post"]["responses"]["409"]["description"]
             .as_str()
             .unwrap();
-    // The runtime side: `registration.rs` in the promotion latch tests shows
-    // a damaged job blocking writes and a missing result, another result
-    // space or a failed job refused with writes still available.
+    // The promotion registration test compares the result examples with
+    // observed health and subsequent writes. Keep the other cases explicit.
     for term in [
-        "Only damage to the stored source job",
-        "blocks promotion writes until recovery",
-        "answers 503",
-        "Every other refusal",
-        "missing or malformed result",
+        "No evidence is stored",
+        "invalid frozen evaluation or archive copy",
+        "input digest mismatch",
+        "answers 503 and also blocks writes",
+        "GET /api/admin/promotions/status",
+        "POST /api/admin/promotions/recover",
+        "missing result",
         "result space",
         "not a succeeded evaluation",
         "without a frozen promotion context",
-        "leaves them available",
+        "receipt that cannot be parsed or names another tenant or incarnation",
+        "invalid receipt timestamps",
+        "explicit recall_ok or restraint_ok flags that are non-boolean or disagree with the counts",
+        "receipt whose digest contradicts the stored score",
+        "status check can itself block writes",
     ] {
         assert!(reason.contains(term), "{reason}");
     }

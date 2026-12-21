@@ -4903,7 +4903,7 @@ paths:
         '400': { description: "Existing space, empty corpus, too many async document groups, missing async key/provider, or invalid queued input" }
         '403': { description: Caller lacks graph-write scope }
         '408': { description: Configured request deadline exceeded }
-        '409': { description: "Async idempotency key already names different input, or a synchronous draft while a construct.draft job for the same space is queued or running" }
+        '409': { description: "Async idempotency key already names different input or a stored job that cannot be replayed (stored under another key's ID, or a recorded success that contradicts its work), or a synchronous draft while a construct.draft job for the same space is queued or running" }
         '413': { description: HTTP body exceeds 16 MiB + 64 KiB }
         '422': { description: JSON field types do not match the request }
         '429': { description: "Async job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
@@ -5045,7 +5045,7 @@ paths:
         '400': { description: "Missing idempotency key, ineligible source collection or ambiguous collection name, unconfigured provider, missing atomic batch support, or too many source documents" }
         '401': { description: Authentication is required when enabled }
         '403': { description: Caller lacks graph-write scope }
-        '409': { description: Idempotency key was already used for different input }
+        '409': { description: "Idempotency key was already used for different input, or the job stored under this key cannot be replayed: it was stored under another key's ID, or its recorded success contradicts its work" }
         '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
   /api/jobs:
     post:
@@ -5098,7 +5098,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/JobSubmission' }
         '400': { description: 'Invalid or missing idempotency key or operation input' }
-        '409': { description: Idempotency key was already used for different input }
+        '409': { description: "Idempotency key was already used for different input, or the job stored under this key cannot be replayed: it was stored under another key's ID, or its recorded success contradicts its work" }
         '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
         '503': { description: "M21-M23 verified artifact consumption, preparation, or derivation is unavailable because the local CAS or startup-pinned executable identity is not configured" }
     get:
@@ -5890,7 +5890,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Caller is not a Promoter, does not own the governed principal, or referenced governance authority is inactive/revoked" }
         '404': { description: A source job is absent from this tenant incarnation }
-        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, evidence older than the minimum authority generation its signed policy pins, or a source job that cannot be used. No evidence is stored. Only damage to the stored source job, an invalid frozen evaluation or archive copy or an input digest mismatch, blocks promotion writes until recovery; an unreadable source job answers 503 and blocks them too. Every other refusal, including a missing or malformed result, a mismatched result space, a job that is not a succeeded evaluation and one without a frozen promotion context, leaves them available" }
+        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, evidence older than the minimum authority generation its signed policy pins, or a source job that cannot be used. No evidence is stored. At registration, a job that is not a succeeded evaluation, one without a frozen promotion context, a missing result and a receipt that cannot be parsed or names another tenant or incarnation leave writes available. When no earlier check fails, a count of the wrong type, a fact list of the wrong type and a mismatched result space also leave writes available. Stored contradictions such as counts above their totals, fact lists inconsistent with their counts, explicit recall_ok or restraint_ok flags that are non-boolean or disagree with the counts, an invalid frozen evaluation or archive copy, an input digest mismatch, invalid receipt timestamps or a receipt whose digest contradicts the stored score block new promotion writes for this tenant. Receipt checks can detect a contradiction before result fields are read. A missing or unparseable stored job body answers 503 and also blocks writes. While blocked, new registrations return 503. Check healthy and health_error in GET /api/admin/promotions/status for this tenant. This status check can itself block writes if a source job invalidates existing evidence. Repair the damaged data and run POST /api/admin/promotions/recover successfully to lift the block." }
         '503': { description: Promotion repository is degraded or unavailable }
     get:
       summary: List immutable evaluation evidence in the authenticated tenant (governance reader)
@@ -6198,8 +6198,13 @@ paths:
         requeues any other Running record no worker holds, as a restart
         would. A Queued record nothing has scheduled is scheduled as it is
         and reported with from and to both queued, unless the tenant is
-        suspended. Jobs a worker holds or has scheduled are never touched. With
-        dry_run the jobs are reported and nothing is written. A tenant
+        suspended. Jobs a worker holds or has scheduled are never touched. A
+        job whose stored work cannot be scheduled (a checkpoint its frozen
+        work cannot reach, or a body that contradicts its input) is left as
+        it is and reported with from and to equal and a refused reason; the
+        other jobs are still recovered. With
+        dry_run the jobs are reported and nothing is written; a preview
+        reports the same jobs and refusals as its apply. A tenant
         fenced by a failed recovery is recovered again first, jobs and
         promotion records; with dry_run that is refused with 409. The first
         request to a tenant after a start runs the recovery that startup
@@ -6214,11 +6219,11 @@ paths:
               properties:
                 dry_run: { type: boolean, default: false }
       responses:
-        '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
+        '200': { description: '{dry_run, count, jobs: [{id, from, to, refused?}]}; count is the number of jobs listed, refused ones included; refused is the reason a job was left as it is, absent otherwise' }
         '409': { description: 'A fenced preview makes no changes. On apply a busy worker can delay recovery of a fenced tenant: wait for the worker to finish and retry. Recovery of a fenced tenant also answers 409 when its stored records are divergent or malformed (a record that parses but fails its digest, for example); a retry then fails the same way until the records are repaired.' }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
-        '503': { description: Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. }
+        '503': { description: Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. A preview reads the body of each job it would requeue and fails the same way. }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)

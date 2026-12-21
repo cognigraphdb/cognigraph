@@ -16,7 +16,14 @@ fixes are named as such.
   or keep a deleted row, drop a replacement or its draft, report a live
   document as deleted or leave a stale count. One slow reread no longer holds
   back a whole page or search. After a failed reload, Generate reloads the
-  document first.
+  document first. If a repeat search cannot confirm an edited row or
+  reconcile a count mismatch, the Console offers a retry and keeps the
+  draft until it can confirm deletion. Switching drafts while a lookup is
+  pending now checks the selected document before using its text. A failed
+  recount preserves an earlier warning about extra rows even when reads
+  finish together. A canceled lookup cannot discard a replacement's draft,
+  and a failed repeat keeps unverified documents gated before Generate, also
+  when a read that began under an earlier search lands afterwards.
 - Data integrity (Enterprise): snapshot import, repair and reconciliation of
   evaluation jobs check the stored copies of a job before changing storage and
   answer 409 or 503 naming the job. The job admission routes document their
@@ -24,7 +31,20 @@ fixes are named as such.
 - Data integrity (Enterprise): snapshot import refuses a restored job body of
   another kind or another input than its header, and a job header whose input
   digest contradicts its body, so a restored request still replays. A store
-  that already holds such a job reports it at recovery.
+  that already holds such a job reports it at recovery. Import also
+  rejects a job ID that disagrees with its submission key hash,
+  ineligible side-view sources, duplicate keys and inconsistent counters.
+  Ingest, draft and side-view jobs refuse checkpoints between batch
+  boundaries. Restart can discard a bad cursor on otherwise valid work.
+  The evidence API distinguishes receipt refusals from contradictions
+  that block promotion writes and explains when checking tenant status
+  can reveal damage to existing evidence.
+- Enterprise: `POST /api/admin/jobs/recover` lists a job whose stored work
+  cannot be scheduled with a `refused` reason and leaves it as it is, in the
+  preview and on apply alike, and still recovers the other jobs. A pending
+  cancellation finishes at startup and in recovery whatever its checkpoint
+  says. A job that an earlier import stored under another submission key's ID
+  is not replayed for that key: the submission answers 409.
 - Data integrity: `cognigraph import --from-arangodump` refuses, with the file
   and line and exit 3, duplicate declarations, keys containing NUL, documents
   nested deeper than 100 levels, integers beyond the 64-bit range whose digits

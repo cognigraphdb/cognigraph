@@ -40,6 +40,24 @@ pub(super) enum JobPayload {
 }
 
 impl JobPayload {
+    /// Work units and width frozen at admission, independent of today's settings.
+    pub(super) fn batch(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Ingest {
+                chunks, batch_size, ..
+            } => Some((chunks.len(), *batch_size)),
+            Self::Draft {
+                documents,
+                batch_size,
+                ..
+            } => Some((documents.len(), *batch_size)),
+            Self::SideviewsGenerate {
+                keys, batch_size, ..
+            } => Some((keys.len(), *batch_size)),
+            Self::Evaluate { .. } => None,
+        }
+    }
+
     /// The job kind this execution belongs to.
     pub(super) fn kind(&self) -> JobKind {
         match self {

@@ -150,3 +150,96 @@ fn a_job_without_a_usable_context_refuses_evidence_without_blocking_writes() {
         f.state.jobs.shutdown().await;
     });
 }
+
+// Exercise the served contract and the write block on the same legacy
+// evaluation. A verified artifact receipt can itself contradict a result.
+#[test]
+fn evidence_result_conflicts_match_the_served_contract() {
+    use axum::response::IntoResponse;
+    for (field, value, condition, blocks) in [
+        (
+            "/recall/found",
+            json!("bad"),
+            "a count of the wrong type",
+            false,
+        ),
+        (
+            "/missing",
+            json!([false]),
+            "a fact list of the wrong type",
+            false,
+        ),
+        (
+            "/recall/found",
+            json!(10_000),
+            "counts above their totals",
+            true,
+        ),
+        (
+            "/missing",
+            json!(["extra"]),
+            "fact lists inconsistent with their counts",
+            true,
+        ),
+    ] {
+        lifecycle(move || async move {
+            let f = fixture().await;
+            let evidence = || f.raw.list_documents(EVIDENCE_COLLECTION, None, None);
+            let before = evidence().await.unwrap();
+            let original = candidate_rows(&f).await;
+            let mut rows = original.clone();
+            *rows[0].1.as_mut().unwrap()["result"]
+                .pointer_mut(field)
+                .unwrap() = value;
+            put_candidate_rows(&f, rows).await;
+            let status = |err| {
+                crate::error::AppError(err)
+                    .into_response()
+                    .status()
+                    .as_u16()
+            };
+            let refused = register_over(&f, &f.candidate_job_id, "invalid-result").await;
+            assert_eq!(status(refused.map(|_| ()).unwrap_err()), 409);
+            assert_eq!(evidence().await.unwrap(), before);
+            assert_eq!(f.manager.health().is_err(), blocks);
+            let next = register_over(&f, &"d".repeat(64), "absent").await;
+            let code = status(next.map(|_| ()).unwrap_err());
+            assert_eq!(code, if blocks { 503 } else { 404 });
+            let admin = f
+                .manager
+                .operator_status(TENANT, INCARNATION)
+                .await
+                .unwrap();
+            let later = register_over(&f, &"d".repeat(64), "absent-2").await;
+            let after = status(later.map(|_| ()).unwrap_err());
+            assert_eq!(evidence().await.unwrap(), before);
+            // The status scan also validates the evidence that already names this job.
+            assert_eq!(admin["healthy"], false);
+            assert!(admin["health_error"].is_string());
+            assert_eq!(after, 503);
+            put_candidate_rows(&f, original).await;
+            assert_fenced(&f);
+            f.manager.recover_tenant(TENANT, INCARNATION).await.unwrap();
+            f.manager.health().unwrap();
+            let next = register_over(&f, &"d".repeat(64), "after-recovery").await;
+            assert_eq!(status(next.map(|_| ()).unwrap_err()), 404);
+            f.state.jobs.shutdown().await;
+            let api: Value = serde_json::from_str(crate::edition::OPENAPI).unwrap();
+            let description = api["paths"]["/api/promotions/evidence"]["post"]["responses"]["409"]
+                ["description"]
+                .as_str()
+                .unwrap();
+            let outcome = if code == 503 {
+                "block new promotion writes"
+            } else {
+                "leave writes available"
+            };
+            assert!(
+                description
+                    .split(". ")
+                    .any(|sentence| sentence.contains(condition) && sentence.contains(outcome)),
+                "{condition} should {outcome}: {description}"
+            );
+        });
+    }
+}

@@ -354,6 +354,21 @@ impl JobManager {
             })?,
         };
         source.validate()?;
+        // Before receipts, workers could omit the derived flags. Keep the
+        // original result digest, but reject contradictory claims even if
+        // an independent replay repeats the same error.
+        for (field, expected) in [
+            ("recall_ok", source.recall.found == source.recall.total),
+            ("restraint_ok", source.restraint.violations == 0),
+        ] {
+            if let Some(value) = result.get(field)
+                && value.as_bool() != Some(expected)
+            {
+                return Err(CogniGraphError::ValidationError(format!(
+                    "evaluation job `{id}` has an invalid {field} flag"
+                )));
+            }
+        }
         Ok(source)
     }
 }

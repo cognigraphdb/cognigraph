@@ -182,8 +182,26 @@ export function CollectionsScreen({
   // reveal the same excess as an earlier one, even with different keys.
   // Within one search, retry only on additional hits or a known recreation.
   const { observation, searching, rechecked, recheck } = searchState;
-  const { total, countSettled, countedSearch, readCount } = browsed;
+  const { total, countSettled, countedSearch, observedSearch, readCount } = browsed;
   const excess = hits && total !== undefined && hits.length > total;
+
+  // A failed count cannot settle a mismatch that a successful recount
+  // already established. Keep that evidence across same-query retries,
+  // separately from the one automatic repeat allowed per observation.
+  const [disputedCount, setDisputedCount] = useState<number>();
+  useEffect(() => {
+    if (!hits || !observation) {
+      setDisputedCount(undefined);
+    } else if (connected) {
+      // Early rows can be counted before an outstanding confirmation
+      // finishes. Its own recount may then fail.
+      if (total !== undefined && observedSearch === observation) {
+        setDisputedCount(hits.length > total ? total : undefined);
+      } else if (!searching && disputedCount !== undefined && hits.length <= disputedCount) {
+        setDisputedCount(undefined);
+      }
+    }
+  }, [hits, observation, connected, searching, total, observedSearch, disputedCount]);
 
   const countAsked = useRef<{ observation: symbol; hits: number }>(undefined);
   useEffect(() => {
@@ -268,11 +286,23 @@ export function CollectionsScreen({
     : browsed.error
       ? [browsed.error]
       : [];
-  const inconsistent =
-    connected && rechecked && !searching && countedSearch === observation && excess;
-  const errors = inconsistent
-    ? ["Some rows may be out of date. The results exceed the collection count.", ...failures]
-    : failures;
+  const errors = [...failures];
+  if (
+    connected &&
+    !searching &&
+    countedSearch === observation &&
+    ((rechecked && excess) ||
+      (total === undefined && disputedCount !== undefined && hits && hits.length > disputedCount))
+  ) {
+    errors.unshift(
+      total === undefined
+        ? "Some rows may be out of date. The new count could not be verified."
+        : "Some rows may be out of date. The results exceed the collection count.",
+    );
+  }
+  if (searchState.unverifiedEditor) {
+    errors.unshift(`The current version of ${searchState.unverifiedEditor} is unconfirmed.`);
+  }
   const status = collectionStatus({
     unreachable: !connected,
     busy,
@@ -343,8 +373,16 @@ export function CollectionsScreen({
     if (serverQuery) setPage(1);
   };
 
-  /** Shows an acknowledged write: the stored document, or null once deleted. */
-  const applyWrite = (key: string, document: GraphDocument | null, readBack = false) => {
+  /** Shows an acknowledged write: the stored document, or null once deleted.
+   * A `stale` read began under a search since replaced: it is shown, and a
+   * hit that search lost stays held, so Generate reads it first. */
+  const applyWrite = (
+    key: string,
+    document: GraphDocument | null,
+    readBack = false,
+    readObservation?: symbol,
+    stale = false,
+  ) => {
     for (const pending of pendingReads.current) {
       if (pending.key === key && pending.read.onScreen()) pending.latest = document;
     }
@@ -353,7 +391,7 @@ export function CollectionsScreen({
     else deletedKeys.current.add(key);
     const confirm = readBack ? refreshChanged : undefined;
     browsed.applyWrite(key, document, confirm);
-    searchState.applyWrite(key, document, confirm);
+    searchState.applyWrite(key, document, confirm, readObservation, stale);
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
   };
 
@@ -367,6 +405,7 @@ export function CollectionsScreen({
     key: string,
     context: {
       creation?: boolean;
+      confirmation?: boolean;
       original?: GraphDocument;
       refusal?: Refusal;
       fallback?: "keep" | "missing";
@@ -379,6 +418,7 @@ export function CollectionsScreen({
     // unconfirmed: Generate reads it again instead of embedding its text.
     // Applying a read or a write receipt lifts this.
     conflicted.current.add(key);
+    const readObservation = searchState.readObservation();
     const pending: PendingRead = { key, read };
     pendingReads.current.add(pending);
     let stored: GraphDocument | null | undefined;
@@ -404,7 +444,20 @@ export function CollectionsScreen({
         "warning",
       );
     };
-    if (read.overtaken()) return creation ? undefined : recheck({});
+    // A canceled search cannot close a draft or authorize Generate.
+    // Keep write receipts and their read-backs independent of the search.
+    if (readObservation.cancelled()) {
+      if (context.confirmation) {
+        if (stored) searchState.preview(key, stored);
+        return;
+      }
+      // A receipt still stands, but its subsequent GET can predate a
+      // replacement. Verify before unmounting a surviving editor.
+      if (inspected.current.editing && inspected.current.key === key)
+        return recheck({ original, creation });
+    }
+    if (read.overtaken())
+      return creation ? undefined : recheck({ confirmation: context.confirmation });
     if (pending.disputed) return recheck(context);
 
     // A failed refresh proves nothing. An earlier refusal already proved
@@ -445,7 +498,11 @@ export function CollectionsScreen({
         seen &&
         JSON.stringify(seen.raw) === JSON.stringify(original.raw);
       conflicted.current.add(key);
-      return recheck({ original, fallback: reread || seen === null ? "missing" : "keep" });
+      return recheck({
+        original,
+        confirmation: context.confirmation,
+        fallback: reread || seen === null ? "missing" : "keep",
+      });
     }
     if (stored === undefined) {
       if (fallback !== "missing") return;
@@ -454,7 +511,7 @@ export function CollectionsScreen({
       if (inspected.current.editing && inspected.current.key === key) return;
       stored = null;
     }
-    applyWrite(key, stored, true);
+    applyWrite(key, stored, true, readObservation.answered, readObservation.cancelled());
     return stored ?? "missing";
   };
 
@@ -465,7 +522,7 @@ export function CollectionsScreen({
     for (const pending of pendingReads.current) {
       if (pending.key === key && pending.read.onScreen()) pending.disputed = true;
     }
-    const result = await showStored(key);
+    const result = await showStored(key, { confirmation: true });
     if (!current.onScreen()) return;
     if (result === "missing") browsed.refresh();
     // A late positive answer can supersede an earlier confirmed deletion.
@@ -596,7 +653,11 @@ export function CollectionsScreen({
   const embedDocument = async () => {
     if (!selected) return;
     setChosenKey(selected._key);
-    if (conflicted.current.has(selected._key)) {
+    if (
+      conflicted.current.has(selected._key) ||
+      searchState.unverifiedEditor === selected._key ||
+      heldHits?.has(selected._key)
+    ) {
       notify("Refreshing the document. Review it before generating its embedding.", "warning");
       await refreshChanged(selected._key);
       return;

@@ -45,22 +45,36 @@ export function useCollectionSearch(
   // a late text result never restores a version older than a save, or a
   // document that was deleted. Nothing is kept once no result is awaited.
   const awaiting = useRef<AwaitedSearch>(undefined);
+  // A confirmation can outlive the request that launched it. Its authority
+  // ends on cancellation (including disconnect), not on normal completion.
+  const currentSearch = useRef<symbol>(undefined);
   useEffect(() => {
     // The same search again, after a retry or a reconnect, leaves its rows on
     // screen until the new ones are there: an open editor stays open. While
     // the server is unreachable they stay too.
     const repeated = shown.current?.owner === owner && shown.current.api === api;
     if (!repeated) settle(undefined);
+    // Even while offline an operator can request a gated document read.
+    // Reconnecting starts a new search and supersedes those reads too.
+    const observation = Symbol();
+    currentSearch.current = query ? observation : undefined;
     if (!query || !connected) return;
     let active = true;
     setRunning(true);
     const own: AwaitedSearch = { api, collection, writes: new OverlappingWrites() };
+    // Protect an existing warning even during the debounce before requests start.
+    awaiting.current = own;
     let observed: ReturnType<NonNullable<typeof beginObservation>> | undefined;
-    const observation = Symbol();
+
     // Only the automatic repeat of this exact result spends its retry.
     // A changed query, reconnect or manual retry gets a fresh observation.
     const rechecked = repeated && revision.recheckOf === shown.current?.observation;
-    let checking: string | undefined;
+    // A GET that landed during this search can predate it. Only a write
+    // receipt or a confirmation asked for after this result settles a lost hit.
+    const needsRead = (key: string) =>
+      !own.writes.rows.has(key) || own.writes.needsConfirmation(key);
+    const unresolved = (key: string) =>
+      own.checking === key ? shown.current?.unverifiedEditor === key : needsRead(key);
     // Missing keys already reported: an early showing is not repeated.
     const reportedMissing = new Set<string>();
     // `unsettled`: shown before these keys' confirmations land. Each shows no
@@ -110,9 +124,10 @@ export function useCollectionSearch(
         if (unsettled.has(query)) exactKey = held ? query : undefined;
         missingKeys = missingKeys?.filter((key) => !unsettled.has(key));
       }
-      // A retry can lose a text match while the operator starts editing
-      // it during another key's confirmation. Keep the current editor on
-      // both displays unless an exact read or write proved it missing.
+      // An editor can be open before the repeat or opened while a different
+      // hit is being confirmed. Show unrelated rows immediately. Keep the
+      // draft and ask the screen to confirm its row through the same read
+      // that gates Generate. Only an observed version or deletion settles it.
       const moved =
         repeated &&
         editor &&
@@ -123,7 +138,18 @@ export function useCollectionSearch(
       if (moved) documents.push(moved);
       // Only fresh results supersede a pending read. A retry can retain
       // earlier rows and a late text result can repeat the initial exact hit.
-      const prior = new Set(shown.current?.result.documents);
+      const previous = shown.current;
+      const prior = new Set(previous?.result.documents);
+      // A failed branch reuses the same row objects. Reusing the display
+      // cannot verify a key that was lost by the preceding search.
+      const held = new Set(unsettled);
+      for (const doc of documents) {
+        if (
+          prior.has(doc) &&
+          (previous?.unsettled?.has(doc._key) || previous?.unverifiedEditor === doc._key)
+        )
+          held.add(doc._key);
+      }
       const lost = missingKeys?.filter((key) => !reportedMissing.has(key));
       for (const key of lost ?? []) reportedMissing.add(key);
       observed?.(
@@ -137,21 +163,56 @@ export function useCollectionSearch(
         api,
         collection,
         result: { ...result, documents, exactKey, missingKeys },
-        unsettled,
+        unsettled: held.size ? held : undefined,
+        unverifiedEditor: moved && unresolved(moved._key) ? moved._key : undefined,
       });
-      if (moved && checking !== moved._key) {
-        checking = moved._key;
-        void confirm.current?.(checking);
+      if (moved && needsRead(moved._key) && own.checking !== moved._key) {
+        own.checking = moved._key;
+        void confirm.current?.(moved._key);
       }
     };
     const search = async () => {
       if (!repeated) return loadCollectionSearch(api, collection, query, show);
       // The exact-key document alone would take the other rows away.
       const result = await loadCollectionSearch(api, collection, query);
-      const before = () => shown.current?.result;
-      return repeatedSearch(api, collection, before, result, () =>
-        active ? edited.current?.() : undefined,
-      );
+      if (!active) return result;
+      own.answered = observation;
+      const previous = shown.current;
+      const prior = previous?.result;
+      const merged = repeatedSearch(prior, result);
+      // The old rows remain actionable while any disputed result waits.
+      // Gate every lost key, including a different row selected in that window.
+      if (previous) {
+        const present = new Set(merged.documents.map((doc) => doc._key));
+        const lost = new Set(
+          previous.result.documents
+            .map((doc) => doc._key)
+            .filter((key) => !present.has(key) && needsRead(key)),
+        );
+        if (lost.size)
+          settle({ ...previous, unsettled: new Set([...(previous.unsettled ?? []), ...lost]) });
+      }
+      // When all text hits drop out together there may be no new rows
+      // or confirmed deletions to publish. Leave the other hits available
+      // for a draft switch until the current editor's read settles. show()
+      // checks whichever editor is active then, including a second draft.
+      const editor = edited.current?.();
+      if (
+        active &&
+        editor &&
+        confirm.current &&
+        !merged.documents.length &&
+        prior &&
+        prior.documents.length > 1 &&
+        prior.documents.some((doc) => doc._key === editor) &&
+        !prior.documents.some((doc) => merged.missingKeys?.includes(doc._key)) &&
+        needsRead(editor)
+      ) {
+        own.checking = editor;
+        if (shown.current) settle({ ...shown.current, unverifiedEditor: editor });
+        await confirm.current(editor);
+      }
+      return merged;
     };
     // Every end of the search: its last result, its failure, its cancellation.
     const release = () => {
@@ -161,7 +222,7 @@ export function useCollectionSearch(
       if (awaiting.current === own) awaiting.current = undefined;
     };
     const timer = setTimeout(() => {
-      awaiting.current = own;
+      own.started = true;
       observed = observe.current?.();
       // The exact-key document shows (and a ?doc= link opens it) while the
       // text search is still running; the full result replaces it.
@@ -190,6 +251,7 @@ export function useCollectionSearch(
         .finally(release);
     }, 300);
     return () => {
+      currentSearch.current = undefined;
       clearTimeout(timer);
       release();
     };
@@ -198,6 +260,7 @@ export function useCollectionSearch(
     query && settled?.owner === owner && settled.api === api ? settled.result : undefined;
   return {
     result,
+    unverifiedEditor: result ? settled?.unverifiedEditor : undefined,
     observation: result ? settled?.observation : undefined,
     /** Keys this result holds back until a read confirms them. */
     unsettled: result ? settled?.unsettled : undefined,
@@ -212,19 +275,67 @@ export function useCollectionSearch(
       if (search?.collection === collection && search.api === api)
         search.writes.dispute(key, confirm);
     },
+    /** Capture when the GET starts. A reply can outlive a whole search. */
+    readObservation: () => {
+      const search = currentSearch.current;
+      return {
+        answered: awaiting.current?.answered,
+        cancelled: () => search !== undefined && search !== currentSearch.current,
+      };
+    },
+    /** A reply to a canceled lookup is only a preview for the same
+     * unverified editor while its new search waits. It cannot remove a
+     * row, confirm a key, or override the new result. */
+    preview: (key: string, document: GraphDocument) => {
+      const current = shown.current;
+      const pending = awaiting.current;
+      if (
+        !pending ||
+        pending.answered ||
+        current?.owner !== owner ||
+        current.api !== api ||
+        current.unverifiedEditor !== key
+      )
+        return;
+      const documents = withWrites(current.result.documents, new Map([[key, document]]));
+      settle({ ...current, result: { ...current.result, documents } });
+    },
     /** Shows an acknowledged write: the stored document, or null once it is
      * deleted. A result still to come shows it too. The search on screen may
      * have started while the write was under way: what counts is that it
-     * reads the same collection through the same client. */
-    applyWrite: (key: string, document: GraphDocument | null, confirm?: ConfirmRead) => {
+     * reads the same collection through the same client. `stale` marks a read
+     * that began under a search since replaced: it is shown, but with or
+     * without a search pending it settles no lost hit and no editor. */
+    applyWrite: (
+      key: string,
+      document: GraphDocument | null,
+      confirm?: ConfirmRead,
+      readObservation?: symbol,
+      stale = false,
+    ) => {
       const reads = (search: SearchSource | undefined) =>
         search?.collection === collection && search.api === api;
-      if (reads(awaiting.current)) awaiting.current?.writes.record(key, document, confirm);
+      const pending = awaiting.current;
+      const overlapping =
+        confirm && pending && (!pending.answered || readObservation !== pending.answered);
+      const unproven = stale || overlapping;
+      if (pending?.started && reads(pending))
+        pending.writes.record(key, document, overlapping ? confirm : undefined);
       const current = shown.current;
       if (!current || !reads(current)) return;
       const documents = withWrites(current.result.documents, new Map([[key, document]]));
       const missingKeys = current.result.missingKeys?.filter((missing) => missing !== key);
-      settle({ ...current, result: { ...current.result, documents, missingKeys } });
+      // A lookup from the preceding search can still land while the next
+      // search is waiting for text. It cannot settle the next result.
+      const unsettled = current.unsettled && new Set(current.unsettled);
+      if (!unproven) unsettled?.delete(key);
+      settle({
+        ...current,
+        unsettled: unsettled?.size ? unsettled : undefined,
+        unverifiedEditor:
+          current.unverifiedEditor === key && !unproven ? undefined : current.unverifiedEditor,
+        result: { ...current.result, documents, missingKeys },
+      });
     },
   };
 }
@@ -236,12 +347,16 @@ interface SearchSource {
 
 interface AwaitedSearch extends SearchSource {
   writes: OverlappingWrites;
+  checking?: string;
+  started?: boolean;
+  answered?: symbol;
 }
 
 interface SettledSearch extends SearchSource {
   owner: string;
   /** One search, including both displays and updates by local writes. */
   observation: symbol;
+  unverifiedEditor?: string;
   rechecked: boolean;
   result: CollectionSearchResult;
   /** Keys held back until a read confirms them; the full result follows. */

@@ -280,3 +280,82 @@ test("a repeated search does not keep the edited row its exact read found missin
   expect(rows()).toEqual([]);
   expect(missingReports).toContainEqual(["nebula"]);
 });
+
+for (const outcome of ["missing", "unknown", "renamed"]) {
+  test(`an editor already open when a text hit disappears: ${outcome}`, async () => {
+    editing = undefined;
+    const release = await heldSearch(["other"]);
+    await release();
+    editing = "other";
+    const moved = heldConfirmation();
+    confirmMoved = moved.confirm;
+    globalThis.fetch = (async (url) =>
+      new URL(String(url)).pathname === "/api/search/text"
+        ? Response.json({ results: [] })
+        : Response.json(original.nebula)) as typeof fetch;
+    await env.React.act(async () => seen?.retry());
+    await wait(400);
+    expect(moved.asked).toEqual(["other"]);
+    expect(rows()).toContain("other:Mentions nebula");
+    if (outcome === "missing") await moved.land("other", null);
+    else if (outcome === "renamed") await moved.land("other", doc("other", "Renamed"));
+    else await moved.fail();
+    expect(rows()).toEqual(
+      outcome === "missing"
+        ? ["nebula:Nebula original"]
+        : [
+            "nebula:Nebula original",
+            outcome === "renamed" ? "other:Renamed" : "other:Mentions nebula",
+          ],
+    );
+    expect(seen?.unverifiedEditor).toBe(outcome === "unknown" ? "other" : undefined);
+    editing = undefined;
+  });
+}
+
+test("an edited hit that a repeat still finds is listed once and not read again", async () => {
+  editing = undefined;
+  const release = await heldSearch(["other"]);
+  await release();
+  editing = "other";
+  const moved = heldConfirmation();
+  confirmMoved = moved.confirm;
+  await env.React.act(async () => seen?.retry());
+  await wait(400);
+  expect(rows()).toEqual(["nebula:Nebula original", "other:Mentions nebula"]);
+  expect(moved.asked).toEqual([]);
+  expect(seen?.unverifiedEditor).toBeUndefined();
+  editing = undefined;
+});
+
+test("a read begun under an earlier search does not verify an editor its repeat left unconfirmed", async () => {
+  editing = undefined;
+  const release = await heldSearch(["other"]);
+  await release();
+  const early = seen?.readObservation();
+  editing = "other";
+  const moved = heldConfirmation();
+  confirmMoved = moved.confirm;
+  globalThis.fetch = (async (url) =>
+    new URL(String(url)).pathname === "/api/search/text"
+      ? Response.json({ results: [] })
+      : Response.json(original.nebula)) as typeof fetch;
+  await env.React.act(async () => seen?.retry());
+  await wait(400);
+  await moved.fail();
+  expect(seen?.searching).toBe(false);
+  expect(seen?.unverifiedEditor).toBe("other");
+  expect(early?.cancelled()).toBe(true);
+
+  await env.React.act(async () =>
+    seen?.applyWrite("other", doc("other", "Read earlier"), moved.confirm, early?.answered, true),
+  );
+  expect(rows()).toContain("other:Read earlier");
+  expect(seen?.unverifiedEditor).toBe("other");
+  const current = seen?.readObservation();
+  await env.React.act(async () =>
+    seen?.applyWrite("other", doc("other", "Read now"), moved.confirm, current?.answered),
+  );
+  expect(seen?.unverifiedEditor).toBeUndefined();
+  editing = undefined;
+});

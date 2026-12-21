@@ -434,7 +434,20 @@ usual), a pending cancellation is finished as `Canceled`, and any other
 `Running` record is requeued and scheduled, as a restart would. A `Queued`
 record is scheduled as it is, reported with `from` and `to` both `queued`;
 while the tenant is suspended it is left alone, because activation schedules
-it. Each recovered job reports its `id`, `from` and `to`. If the store still refuses the write, the request
+it. Each job is listed with its `id`, `from` and `to`, and `count` is the
+number listed.
+
+Before a job is requeued or scheduled, its stored work is checked
+[as resume and startup recovery check it](#catalog-reconciliation-and-archival).
+A job that fails the check is listed with `from` and `to` equal
+and a `refused` reason, stays stranded, and the other jobs are still
+recovered. The command exits successfully in that case, so read the list:
+cancel a refused job, run recovery again so the cancellation finishes, and
+retry it with a restart. The preview makes the same check and reads the
+same job bodies. A body that is missing or does not parse ends the preview
+or the apply with 503 naming it.
+
+If the store still refuses the write, the request
 fails and the remaining jobs stay as they were. A dry run writes no
 record, schedules nothing and lifts no fence; for a tenant fenced by a failed
 recovery it answers 409 instead of a list. Recovery that the
@@ -539,12 +552,63 @@ Every submitted input must fit the 16 MiB admission limit after JSON serializati
   2,000-document limit applies to groups.
 - Side-view generation checks the source collection, text field, count and
   regenerate flag, applying the admission defaults to omitted options.
-  The frozen list may contain up to 10,000 source keys.
+  The frozen list may contain up to 10,000 distinct source keys. Comparison
+  preserves case, whitespace and Unicode spelling. A genuine empty list is
+  valid. Even a body imported on its own must name a valid source. A slash
+  in the collection name, a control or governed collection, `side_views`
+  and `fact_semantics` are refused. Import does not enumerate the current
+  source collection or require it to still exist.
 - Evaluation checks the space, any inline questions and, for verified jobs,
   the promotion context.
 
 When a proposed repair contradicts these values, import returns 400 and
 writes nothing. The matching backup can still repair the job.
+
+For ingest, drafting and side-view jobs, the progress total must match
+the frozen chunk, document group or key count. The batch size frozen at
+submission must be positive, even on a detached body. A checkpoint is at
+zero, a whole batch boundary or the exact end of the list. The last batch
+can be short. No work can have completed before the first attempt, and
+zero completed work cannot carry grounded facts or side-view writes.
+A final checkpoint can precede a failure.
+
+Successful jobs must have completed the list. If reported, ingest chunk
+and accepted neuron counts must match the frozen lists, and the grounded
+fact count must match progress. Draft and side-view document counts must
+match the groups or keys examined. Side-view writes must agree with the
+checkpoint, even when they differ from the document count. Older results
+can omit these fields. A contradictory successful result also prevents
+idempotent replay of that success.
+
+An invalid incoming batch size returns 400. A checkpoint or counter
+conflict returns 409. The checks apply to live and archived jobs, including
+a header restored over a previously imported body and a body repaired
+under a retained header. Refusal leaves earlier imports in place. If you
+already restored the wrong body, use the matching backup on a clean target.
+
+Recovery and resume validate stored work before scheduling it. If an
+older import left an impossible cursor, an explicit restart discards the
+cursor and counters and starts from zero. It still requires a valid body
+and matching total. These checks do not establish that all previously
+written data is still present. Restore the corresponding data as well.
+
+Operator recovery (`POST /api/admin/jobs/recover`) lists a job whose
+stored work it refuses with `from` and `to` equal and a `refused` reason,
+in the preview and on apply alike, leaves that job as it is and goes on to
+the other jobs. To move such a job, cancel it, run recovery again so the
+cancellation finishes, then retry it with a restart. A pending
+cancellation finishes at startup and in operator recovery whatever its
+checkpoint says, because it schedules no work. A queued or running job
+with refused work still stops its tenant's recovery at startup, like any
+other record recovery cannot use.
+
+For both live and archived jobs, the header ID must be the submission ID
+for that tenant, its incarnation and the stored idempotency key hash.
+Import rejects a mismatch with 409. The key hash is 64 lowercase hexadecimal
+digits. Import does not reassign an ID or repair earlier misidentified jobs.
+A job that an earlier import stored under another key's ID is not replayed:
+a submission whose key leads to it answers 409 and creates nothing. Use
+another idempotency key, or restore the matching backup on a clean target.
 
 Import refuses a job whose header's input digest is not the digest of its
 kind and input, whatever its kind and status, and writes nothing (409). A

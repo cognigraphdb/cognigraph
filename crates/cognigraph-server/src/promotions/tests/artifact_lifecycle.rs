@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod outcome_flags;
+
 #[test]
 fn signed_m20_artifact_authority_drives_full_promotion_lifecycle() {
     lifecycle(flow);
@@ -77,21 +79,30 @@ async fn flow() {
     let candidate_original =
         submit_evaluation(&state, "m20-candidate-original", candidate_context.clone()).await;
     let candidate_replay =
-        submit_evaluation(&state, "m20-candidate-replay", candidate_context).await;
+        submit_evaluation(&state, "m20-candidate-replay", candidate_context.clone()).await;
 
+    let request = RegisterEvidenceRequest {
+        candidate_original_job_id: candidate_original,
+        candidate_replay_job_id: candidate_replay,
+        baseline_original_job_id: baseline_original,
+        baseline_replay_job_id: baseline_replay,
+        expected_head_decision_id: None,
+    };
+    outcome_flags::check(
+        &state,
+        raw.as_ref(),
+        &promoter,
+        &request,
+        &candidate_context,
+    )
+    .await;
     let evidence = manager
         .register_evidence(
             TENANT,
             INCARNATION,
             promoter_actor(&promoter),
             "m20-evidence",
-            RegisterEvidenceRequest {
-                candidate_original_job_id: candidate_original,
-                candidate_replay_job_id: candidate_replay,
-                baseline_original_job_id: baseline_original,
-                baseline_replay_job_id: baseline_replay,
-                expected_head_decision_id: None,
-            },
+            request,
         )
         .await
         .unwrap()

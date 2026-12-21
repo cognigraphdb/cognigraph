@@ -112,18 +112,13 @@ export async function loadCollectionSearch(
 
 /**
  * The result of a search that was already on screen. A part that failed says
- * nothing about the rows it found before, so these stay. The document being
- * edited stays too, as it is stored now, if it no longer matches; once it is
- * deleted, it goes.
+ * nothing about the rows it found before, so these stay. The hook handles
+ * a moved editor separately so other rows do not wait for its exact read.
  */
-export async function repeatedSearch(
-  api: CogniGraphApi,
-  collection: string,
-  before: () => CollectionSearchResult | undefined,
+export function repeatedSearch(
+  prior: CollectionSearchResult | undefined,
   result: CollectionSearchResult,
-  edited: () => string | undefined,
-): Promise<CollectionSearchResult> {
-  const prior = before();
+): CollectionSearchResult {
   if (!prior) return result;
   const exactKey = result.exactFailed ? prior.exactKey : result.exactKey;
   const textKeys = result.textFailed ? prior.textKeys : result.textKeys;
@@ -134,7 +129,7 @@ export async function repeatedSearch(
     if (old._key === exactKey) documents.unshift(old);
     else if (textKeys?.includes(old._key)) documents.push(old);
   }
-  const merged = {
+  return {
     ...result,
     documents,
     exactKey,
@@ -142,25 +137,6 @@ export async function repeatedSearch(
     missingKeys,
     textLimitReached: result.textFailed ? prior.textLimitReached : result.textLimitReached,
   };
-  // The operator may switch editors while a read is outstanding. Resolve
-  // only the current one and read at most once per previously shown row.
-  const checked = new Map<string, GraphDocument>();
-  for (;;) {
-    const key = edited();
-    if (!key || missingKeys.includes(key) || documents.some((doc) => doc._key === key))
-      return merged;
-    const open = before()?.documents.find((doc) => doc._key === key);
-    if (!open) return merged;
-    const known = checked.get(key);
-    if (known) return { ...merged, documents: [...documents, known] };
-    const path = `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
-    try {
-      checked.set(key, normalizeDocument(await api.getExact<JsonObject>(path), collection));
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) missingKeys.push(key);
-      else checked.set(key, open);
-    }
-  }
 }
 
 export function collectionView(

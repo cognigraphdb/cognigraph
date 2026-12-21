@@ -44,6 +44,11 @@ impl JobManager {
         incarnation: &str,
         job: &JobRecord,
     ) -> Result<(), CogniGraphError> {
+        // A pending cancellation schedules nothing. Checking work it will
+        // not run would keep the job from ever finishing.
+        if job.status != JobStatus::CancelRequested {
+            self.validate_stored_work(job)?;
+        }
         self.validate_job(
             tenant,
             incarnation,
@@ -53,6 +58,16 @@ impl JobManager {
                 body: JobOrigin::Stored,
             },
         )
+    }
+
+    /// Old imports may have frozen inconsistent lists, even with a
+    /// matching total. Apply the same body and progress checks before
+    /// scheduling batched work. Evaluations have their own recovery rules.
+    pub(super) fn validate_stored_work(&self, job: &JobRecord) -> Result<(), CogniGraphError> {
+        if job.body.payload.batch().is_some() {
+            self.validate_snapshot_body(job, JobOrigin::Stored)?;
+        }
+        Ok(())
     }
 
     /// Check a body that a snapshot supplies for the stored header of job
@@ -67,8 +82,10 @@ impl JobManager {
         header: &JobHeader,
         body: &JobBody,
     ) -> Result<(), CogniGraphError> {
+        header.validate_submission_key(id)?;
         execution_belongs(id, header.kind, header.schema_version, &body.payload)?;
-        self.validate_detached_body(body)
+        self.validate_detached_body(body)?;
+        header.validate_progress(&body.payload)
     }
 
     /// Check the execution before freezing a body: it must carry what
@@ -79,6 +96,11 @@ impl JobManager {
     /// are a deterministic projection of the submitted chunks.
     pub(crate) fn validate_detached_body(&self, body: &JobBody) -> Result<(), CogniGraphError> {
         validate_input_size(&body.input)?;
+        if let Some((_, 0)) = body.payload.batch() {
+            return Err(CogniGraphError::ValidationError(
+                "job batch size must be positive".into(),
+            ));
+        }
         let mismatch = || CogniGraphError::ValidationError(EXECUTION_MISMATCH.into());
         // Use the same input shapes as admission. Checking only copied fields
         // would let an evaluation without chunks masquerade as a draft.
@@ -113,8 +135,8 @@ impl JobManager {
             } => {
                 let input: SideviewInput =
                     Deserialize::deserialize(&body.input).map_err(|_| mismatch())?;
-                keys.len() <= MAX_SIDEVIEW_DOCS
-                    && input.collection == *collection
+                validate_sideview_source(collection, keys)?;
+                input.collection == *collection
                     && input.text_field() == text_field
                     && input.count() == *count
                     && input.regenerate.unwrap_or(false) == *regenerate
@@ -169,7 +191,10 @@ impl JobManager {
                     ))
                 }
                 (_, error) => error,
-            })
+            })?;
+        // Check the cursor only once this execution belongs to the header
+        // and its own input. Preserve the more specific repair errors.
+        job.validate_progress(&job.body.payload)
     }
 
     pub(super) fn validate_evaluation_execution(
@@ -309,7 +334,8 @@ impl JobManager {
         archived: bool,
         origins: JobOrigins,
     ) -> Result<(), CogniGraphError> {
-        if job.id != key || job.tenant != tenant || job.tenant_incarnation != incarnation {
+        job.validate_submission_key(key)?;
+        if job.tenant != tenant || job.tenant_incarnation != incarnation {
             return Err(CogniGraphError::DocumentConflict(format!(
                 "snapshot job `{key}` has a foreign or mismatched identity"
             )));

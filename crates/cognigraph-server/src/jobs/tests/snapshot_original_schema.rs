@@ -374,3 +374,12 @@ async fn a_legacy_evaluation_repair_refuses_the_questions_of_another_evaluation(
 
 #[path = "snapshot_binding.rs"]
 mod binding;
+
+#[path = "snapshot_identity.rs"]
+mod identity;
+
+#[path = "snapshot_batches.rs"]
+mod batches;
+
+#[path = "snapshot_refused_work.rs"]
+mod refused_work;
