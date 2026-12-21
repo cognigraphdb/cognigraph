@@ -16,7 +16,8 @@ fixes are named as such.
   or keep a deleted row, drop a replacement or its draft, report a live
   document as deleted or leave a stale count. One slow reread no longer holds
   back a whole page or search. After a failed reload, Generate reloads the
-  document first. If a repeat search cannot confirm an edited row or
+  document first. This also protects a newly created document still open
+  after it drops out of search results. If a repeat search cannot confirm an edited row or
   reconcile a count mismatch, the Console offers a retry and keeps the
   draft until it can confirm deletion. Switching drafts while a lookup is
   pending now checks the selected document before using its text. A failed
@@ -35,14 +36,16 @@ fixes are named as such.
   rejects a job ID that disagrees with its submission key hash,
   ineligible side-view sources, duplicate keys and inconsistent counters.
   Ingest, draft and side-view jobs refuse checkpoints between batch
-  boundaries. Restart can discard a bad cursor on otherwise valid work.
+  boundaries and progress counters for writes the job cannot perform.
+  Draft resume checks the stored draft even at the last checkpoint.
+  Restart can discard a bad cursor on otherwise valid work.
   The evidence API distinguishes receipt refusals from contradictions
   that block promotion writes and explains when checking tenant status
   can reveal damage to existing evidence.
 - Enterprise: `POST /api/admin/jobs/recover` lists a job whose stored work
   cannot be scheduled with a `refused` reason and leaves it as it is, in the
   preview and on apply alike, and still recovers the other jobs. A pending
-  cancellation finishes at startup and in recovery whatever its checkpoint
+  cancellation with a readable body finishes at startup and in recovery whatever its checkpoint
   says. A job that an earlier import stored under another submission key's ID
   is not replayed for that key: the submission answers 409.
 - Data integrity: `cognigraph import --from-arangodump` refuses, with the file

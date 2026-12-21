@@ -234,3 +234,71 @@ async fn zero_progress_cannot_carry_writes_into_a_new_attempt() {
         state.jobs.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn writes_must_belong_to_the_job_kind_even_after_a_full_batch() {
+    for (kind, field) in [
+        (JobKind::ConstructIngest, "side_views_written"),
+        (JobKind::ConstructDraft, "side_views_written"),
+        (JobKind::ConstructDraft, "facts_grounded"),
+        (JobKind::SideviewsGenerate, "facts_grounded"),
+    ] {
+        let (id, mut header, body) = batched(kind).await;
+        let (store, state) = identity::target(&id).await;
+        header["progress"][field] = json!(99);
+        let inline = join_body(header.clone(), &body).unwrap();
+        for rows in [
+            vec![(JOBS_COLLECTION, &inline)],
+            vec![(JOBS_COLLECTION, &header), (JOB_BODIES_COLLECTION, &body)],
+        ] {
+            let error = refuse(&store, &state, &id, &rows).await;
+            assert!(
+                matches!(error,CogniGraphError::DocumentConflict(ref reason) if reason.contains(field)),
+                "{error}"
+            );
+        }
+        header["progress"].as_object_mut().unwrap().remove(field);
+        import(
+            &state,
+            &id,
+            &[(JOBS_COLLECTION, &header), (JOB_BODIES_COLLECTION, &body)],
+        )
+        .await
+        .unwrap();
+        state.jobs.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn an_old_success_with_impossible_writes_cannot_replay_or_repair_a_header() {
+    let (store, state, id, mut header, body) = failed_ingest().await;
+    header["status"] = json!(JobStatus::Succeeded);
+    header["result"] = json!({"chunks":1});
+    let mut job = state.jobs.get_raw("default", &id).await.unwrap().unwrap();
+    job.status = JobStatus::Succeeded;
+    job.progress.facts_grounded = 1;
+    job.validate_replayed_success().unwrap();
+    job.kind = JobKind::ConstructDraft;
+    assert!(
+        job.validate_replayed_success()
+            .unwrap_err()
+            .to_string()
+            .contains("facts_grounded")
+    );
+    header["progress"]["side_views_written"] = json!(99);
+    store
+        .replace_document(JOBS_COLLECTION, &id, header)
+        .await
+        .unwrap();
+    let result = replay(&state).await;
+    assert!(
+        matches!(result,Err(CogniGraphError::DocumentConflict(ref reason)) if reason.contains("side_views_written"))
+    );
+    store
+        .delete_document(JOB_BODIES_COLLECTION, &id)
+        .await
+        .unwrap();
+    let error = refuse(&store, &state, &id, &[(JOB_BODIES_COLLECTION, &body)]).await;
+    assert!(error.to_string().contains("side_views_written"), "{error}");
+    state.jobs.shutdown().await;
+}

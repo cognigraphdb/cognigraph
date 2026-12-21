@@ -47,6 +47,7 @@ interface PendingRead {
   key: string;
   read: DocumentRequest;
   disputed?: boolean;
+  creation?: boolean;
   // A later read can see an edit, a deletion (null), or a recreation.
   latest?: GraphDocument | null;
 }
@@ -94,6 +95,9 @@ export function CollectionsScreen({
   const [created, setCreated] = useState<GraphDocument>();
   const createdKey = useRef<string | undefined>(undefined);
   createdKey.current = created?._key;
+  // The inspector keeps one creation even after a repeat drops its row.
+  // Its need for a fresh read outlives that result and any query switch.
+  const lostCreation = useRef<string>(undefined);
   // A conflict invalidates the input. If reading the new document fails,
   // the next Generate action must refresh it before another POST is allowed.
   const conflicted = useRef(new Set<string>());
@@ -104,17 +108,24 @@ export function CollectionsScreen({
    * read again when the document is seen stored again. */
   const deletedKeys = useRef(new Set<string>());
   const beginObservation = () => {
-    return (rows: readonly GraphDocument[], missing?: readonly string[]) => {
+    return (
+      rows: readonly GraphDocument[],
+      missing?: readonly string[],
+      lost?: ReadonlySet<string>,
+    ) => {
       for (const key of missing ?? []) deletedKeys.current.add(key);
       for (const pending of pendingReads.current) {
         if (!pending.read.onScreen()) continue;
+        if (pending.creation && lost?.has(pending.key)) pending.disputed = true;
         const match = rows.find((row) => row._key === pending.key);
         if (match) pending.latest = match;
         else if (missing?.includes(pending.key)) pending.latest = null;
       }
       const key = createdKey.current;
       if (!key) return;
+      if (lost?.has(key)) lostCreation.current = key;
       const stored = rows.find((row) => row._key === key);
+      if (stored || missing?.includes(key)) lostCreation.current = undefined;
       if (stored) setCreated(stored);
       else if (missing?.includes(key)) {
         createdKey.current = undefined;
@@ -239,6 +250,7 @@ export function CollectionsScreen({
 
   if (pagedCollection !== collection) {
     conflicted.current.clear();
+    lostCreation.current = undefined;
     deletedKeys.current.clear();
     countAsked.current = undefined;
     setPagedCollection(collection);
@@ -391,7 +403,8 @@ export function CollectionsScreen({
     else deletedKeys.current.add(key);
     const confirm = readBack ? refreshChanged : undefined;
     browsed.applyWrite(key, document, confirm);
-    searchState.applyWrite(key, document, confirm, readObservation, stale);
+    const verified = searchState.applyWrite(key, document, confirm, readObservation, stale);
+    if (verified && lostCreation.current === key) lostCreation.current = undefined;
     setCreated((shown) => (shown?._key === key ? (document ?? undefined) : shown));
   };
 
@@ -419,14 +432,20 @@ export function CollectionsScreen({
     // Applying a read or a write receipt lifts this.
     conflicted.current.add(key);
     const readObservation = searchState.readObservation();
-    const pending: PendingRead = { key, read };
+    const pending: PendingRead = { key, read, creation };
     pendingReads.current.add(pending);
     let stored: GraphDocument | null | undefined;
     try {
       stored = normalizeDocument(await api.getExact<JsonObject>(documentPath(key)), collection);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) stored = null;
-      else if (!refusal && (creation || pending.latest === undefined) && fallback === undefined) {
+      else if (
+        !refusal &&
+        // A confirmed absence already gets a deletion notice from createDocument.
+        (creation
+          ? pending.latest !== null && (pending.latest !== undefined || fallback !== "missing")
+          : pending.latest === undefined && fallback === undefined)
+      ) {
         notify(
           `Document ${key} was ${creation ? "created" : "changed"}, but could not be loaded. Refresh the collection: ${error instanceof Error ? error.message : "read failed"}`,
           "warning",
@@ -454,7 +473,7 @@ export function CollectionsScreen({
       // A receipt still stands, but its subsequent GET can predate a
       // replacement. Verify before unmounting a surviving editor.
       if (inspected.current.editing && inspected.current.key === key)
-        return recheck({ original, creation });
+        return recheck({ original, creation, fallback: pending.latest ? "keep" : undefined });
     }
     if (read.overtaken())
       return creation ? undefined : recheck({ confirmation: context.confirmation });
@@ -500,6 +519,7 @@ export function CollectionsScreen({
       conflicted.current.add(key);
       return recheck({
         original,
+        creation,
         confirmation: context.confirmation,
         fallback: reread || seen === null ? "missing" : "keep",
       });
@@ -655,6 +675,7 @@ export function CollectionsScreen({
     setChosenKey(selected._key);
     if (
       conflicted.current.has(selected._key) ||
+      lostCreation.current === selected._key ||
       searchState.unverifiedEditor === selected._key ||
       heldHits?.has(selected._key)
     ) {

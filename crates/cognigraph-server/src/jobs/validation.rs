@@ -91,6 +91,27 @@ impl JobHeader {
     /// A final checkpoint can precede the terminal status transition.
     /// Check against the frozen work, never today's collection contents.
     pub(super) fn validate_progress(&self, payload: &JobPayload) -> Result<(), CogniGraphError> {
+        // Each counter has exactly one producer. Evaluations are unbatched
+        // but must still satisfy this rule, as must older records on replay.
+        for (field, count, writer) in [
+            (
+                "facts_grounded",
+                self.progress.facts_grounded,
+                JobKind::ConstructIngest,
+            ),
+            (
+                "side_views_written",
+                self.progress.side_views_written,
+                JobKind::SideviewsGenerate,
+            ),
+        ] {
+            if count != 0 && (self.kind != writer || payload.kind() != writer) {
+                return Err(CogniGraphError::DocumentConflict(format!(
+                    "job {} cannot record {field} for this kind of work",
+                    self.id
+                )));
+            }
+        }
         let Some((total, width)) = payload.batch() else {
             return Ok(());
         };

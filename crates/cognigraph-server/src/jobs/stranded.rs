@@ -207,14 +207,13 @@ impl JobManager {
             // the job is reported: a preview and its apply say the same, and
             // a job refused by that check does not keep the jobs after it
             // from recovery. A body that cannot be read still ends the call.
-            let job = if dry_run && to != JobStatus::Queued {
-                None
-            } else {
-                self.get_raw(tenant, &header.id).await?
+            let Some(mut job) = self.get_raw(tenant, &header.id).await? else {
+                continue;
             };
-            let refused = match &job {
-                Some(job) if to == JobStatus::Queued => self.validate_stored_work(job).err(),
-                _ => None,
+            let refused = if to == JobStatus::Queued {
+                self.validate_stored_work(&job).err()
+            } else {
+                None
             };
             jobs.push(StrandedJob {
                 id: header.id.clone(),
@@ -225,9 +224,6 @@ impl JobManager {
             if dry_run || jobs.last().is_some_and(|job| job.refused.is_some()) {
                 continue;
             }
-            let Some(mut job) = job else {
-                continue;
-            };
             match to {
                 JobStatus::Failed => {
                     self.fail_job_locked(tenant, &job.id, failure.unwrap_or_default())

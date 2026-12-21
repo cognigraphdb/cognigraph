@@ -121,3 +121,54 @@ async fn detached_evaluation_accepts_legacy_promotion_and_diagnostic_bodies() {
     }
     source.jobs.shutdown().await;
 }
+
+#[tokio::test]
+async fn an_evaluation_never_writes_side_views_or_grounded_facts() {
+    let state = seeded().await;
+    let jobs = &state.jobs;
+    let id = jobs
+        .submit(
+            state.clone(),
+            "default".into(),
+            "default".into(),
+            JobActor::request(None),
+            "eval-progress",
+            JobKind::ConstructEvaluate,
+            eval_input("pharma"),
+        )
+        .await
+        .unwrap()
+        .job
+        .id
+        .clone();
+    for field in ["side_views_written", "facts_grounded"] {
+        let mut job = wait_terminal(&state, &id).await;
+        assert_eq!(job.status, JobStatus::Succeeded);
+        job.validate_replayed_success().unwrap();
+        if field == "facts_grounded" {
+            job.progress.facts_grounded = 1
+        } else {
+            job.progress.side_views_written = 1
+        };
+        let refusal = job.validate_replayed_success().unwrap_err();
+        assert!(refusal.to_string().contains(field), "{refusal}");
+        // Historical terminal results do not strand unrelated work on startup.
+        jobs.validate_recoverable_job("default", "default", &job)
+            .unwrap();
+        job.status = JobStatus::Queued;
+        let refusal = jobs.validate_stored_work(&job).unwrap_err();
+        assert!(refusal.to_string().contains(field), "{refusal}");
+        job.kind = if field == "facts_grounded" {
+            JobKind::ConstructIngest
+        } else {
+            JobKind::SideviewsGenerate
+        };
+        assert!(
+            jobs.validate_stored_work(&job)
+                .unwrap_err()
+                .to_string()
+                .contains(field)
+        );
+    }
+    jobs.shutdown().await;
+}

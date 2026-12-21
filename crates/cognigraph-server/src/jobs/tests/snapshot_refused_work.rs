@@ -316,3 +316,48 @@ async fn operator_recovery_cannot_requeue_an_overrun() {
     assert_eq!(before, store.export_snapshot().await.unwrap());
     state.jobs.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_preview_reads_the_body_even_when_the_job_will_not_run_again() {
+    for (status, remembered) in [
+        (JobStatus::CancelRequested, false),
+        (JobStatus::Running, true),
+        (JobStatus::Running, false),
+    ] {
+        let (store, state, id, _, _) = failed_ingest().await;
+        strand(&store, &id, status, false).await;
+        if remembered {
+            state
+                .jobs
+                .remember_stranded("default", &id, Some("failed".into()));
+        }
+        let recover = |dry| {
+            state
+                .jobs
+                .recover_stranded(&state, "default", "default", dry)
+        };
+        let preview = json!(recover(true).await.unwrap().jobs);
+        let expected = if remembered {
+            "failed"
+        } else if status == JobStatus::CancelRequested {
+            "canceled"
+        } else {
+            "queued"
+        };
+        assert_eq!(preview[0]["to"], expected);
+        store
+            .delete_document(JOB_BODIES_COLLECTION, &id)
+            .await
+            .unwrap();
+        let before = store.export_snapshot().await.unwrap();
+        for dry in [true, false] {
+            let refusal = recover(dry).await;
+            assert!(
+                matches!(refusal,Err(CogniGraphError::UnreadableRecord(ref reason)) if reason.contains(&id)),
+                "{expected} dry_run={dry}"
+            );
+            assert_eq!(store.export_snapshot().await.unwrap(), before);
+        }
+        state.jobs.shutdown().await;
+    }
+}

@@ -5169,7 +5169,10 @@ paths:
       summary: Retry a failed or canceled job
       description: >-
         Only the submitting actor or an Admin may retry. Resume continues from
-        the last checkpoint; restart begins again from the immutable input.
+        the last checkpoint. Restart discards the cursor and counters but still
+        requires valid frozen work and a matching batch total. Use a fresh
+        retry key for a new attempt. A draft worker checks the stored draft
+        against its checkpoint before continuing or reporting completion.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - name: Idempotency-Key
@@ -5195,7 +5198,7 @@ paths:
         '400': { description: Invalid or missing idempotency key }
         '403': { description: Caller is neither the submitter nor an Admin }
         '404': { description: Job not found in the authenticated tenant }
-        '409': { description: 'Job is not failed or canceled, retry audit limit reached, archived, or the retry key was used with a different mode/reason' }
+        '409': { description: 'Job is not failed or canceled, retry audit limit reached, archived, retry key reused with a different mode or reason, invalid frozen batch or total, impossible resume checkpoint or counters, or a replayed success contradicts its work' }
         '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted retry can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
   /api/governance/status:
     get:
@@ -6204,7 +6207,10 @@ paths:
         it is and reported with from and to equal and a refused reason; the
         other jobs are still recovered. With
         dry_run the jobs are reported and nothing is written; a preview
-        reports the same jobs and refusals as its apply. A tenant
+        reads the same bodies and reports the same jobs and refusals for
+        unchanged state. Restart with a fresh retry key can discard invalid
+        progress after cancellation finishes. Invalid work or a mismatched
+        total requires repair. A tenant
         fenced by a failed recovery is recovered again first, jobs and
         promotion records; with dry_run that is refused with 409. The first
         request to a tenant after a start runs the recovery that startup
@@ -6223,7 +6229,7 @@ paths:
         '409': { description: 'A fenced preview makes no changes. On apply a busy worker can delay recovery of a fenced tenant: wait for the worker to finish and retry. Recovery of a fenced tenant also answers 409 when its stored records are divergent or malformed (a record that parses but fails its digest, for example); a retry then fails the same way until the records are repaired.' }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
-        '503': { description: Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. A preview reads the body of each job it would requeue and fails the same way. }
+        '503': { description: 'Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. A preview checks every body it would use, including pending cancellations and remembered failures, and fails the same way.' }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)

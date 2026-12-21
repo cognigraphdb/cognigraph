@@ -46,7 +46,10 @@ impl JobManager {
     ) -> Result<(), CogniGraphError> {
         // A pending cancellation schedules nothing. Checking work it will
         // not run would keep the job from ever finishing.
-        if job.status != JobStatus::CancelRequested {
+        // Terminal evaluations are checked below as promotion authority.
+        // Historical progress alone must not block an unrelated tenant job.
+        let terminal_evaluation = job.kind == JobKind::ConstructEvaluate && job.status.terminal();
+        if job.status != JobStatus::CancelRequested && !terminal_evaluation {
             self.validate_stored_work(job)?;
         }
         self.validate_job(
@@ -65,9 +68,10 @@ impl JobManager {
     /// scheduling batched work. Evaluations have their own recovery rules.
     pub(super) fn validate_stored_work(&self, job: &JobRecord) -> Result<(), CogniGraphError> {
         if job.body.payload.batch().is_some() {
-            self.validate_snapshot_body(job, JobOrigin::Stored)?;
+            self.validate_snapshot_body(job, JobOrigin::Stored)
+        } else {
+            job.validate_progress(&job.body.payload)
         }
-        Ok(())
     }
 
     /// Check a body that a snapshot supplies for the stored header of job

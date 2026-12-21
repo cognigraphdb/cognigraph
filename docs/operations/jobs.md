@@ -441,11 +441,17 @@ Before a job is requeued or scheduled, its stored work is checked
 [as resume and startup recovery check it](#catalog-reconciliation-and-archival).
 A job that fails the check is listed with `from` and `to` equal
 and a `refused` reason, stays stranded, and the other jobs are still
-recovered. The command exits successfully in that case, so read the list:
-cancel a refused job, run recovery again so the cancellation finishes, and
-retry it with a restart. The preview makes the same check and reads the
-same job bodies. A body that is missing or does not parse ends the preview
-or the apply with 503 naming it.
+recovered. The command exits successfully in that case, so inspect the list.
+If only the cursor or counters are wrong, cancel the job. Queued work
+cancels immediately. For a pending cancellation run recovery again to
+finish it. Retry with mode `restart` and a fresh retry key. Restart cannot
+repair invalid frozen work or a mismatched total. Restore matching data
+before retrying those jobs.
+
+Preview reads the same job bodies as apply, including pending cancellations
+and remembered failures. A missing or unreadable body ends either call
+with 503 naming the affected record. Apply can already have changed earlier
+jobs. A preview cannot predict a subsequent storage write failure.
 
 If the store still refuses the write, the request
 fails and the remaining jobs stay as they were. A dry run writes no
@@ -570,7 +576,19 @@ submission must be positive, even on a detached body. A checkpoint is at
 zero, a whole batch boundary or the exact end of the list. The last batch
 can be short. No work can have completed before the first attempt, and
 zero completed work cannot carry grounded facts or side-view writes.
-A final checkpoint can precede a failure.
+A final checkpoint can precede a failure. Only ingestion can have a nonzero
+`facts_grounded` counter, and only side-view generation can have a nonzero
+`side_views_written` counter. Older records can omit these counters.
+
+Before continuing a draft from a positive checkpoint, the worker checks
+that the draft belongs to this job and space, covers the same total and
+has the expected status and document count. The sample count must cover
+the completed document groups. A write can be one batch ahead if the
+process stopped before recording progress. In that case the
+worker records the completed batch without repeating its model calls.
+Even at the final checkpoint the draft must be complete. A mismatched
+draft fails the job before more work runs. Restore the matching draft or
+retry with mode `restart` to begin from zero on an unaccepted space.
 
 Successful jobs must have completed the list. If reported, ingest chunk
 and accepted neuron counts must match the frozen lists, and the grounded
@@ -595,12 +613,12 @@ written data is still present. Restore the corresponding data as well.
 Operator recovery (`POST /api/admin/jobs/recover`) lists a job whose
 stored work it refuses with `from` and `to` equal and a `refused` reason,
 in the preview and on apply alike, leaves that job as it is and goes on to
-the other jobs. To move such a job, cancel it, run recovery again so the
-cancellation finishes, then retry it with a restart. A pending
-cancellation finishes at startup and in operator recovery whatever its
-checkpoint says, because it schedules no work. A queued or running job
-with refused work still stops its tenant's recovery at startup, like any
-other record recovery cannot use.
+the other jobs. A restart can clear a bad cursor or counters after
+cancellation. Invalid frozen work or a mismatched total needs matching
+data. A pending cancellation finishes at startup and in operator recovery
+whatever its checkpoint says, because it schedules no work. A queued
+or running job with refused work still stops its tenant's recovery at
+startup, like any other record recovery cannot use.
 
 For both live and archived jobs, the header ID must be the submission ID
 for that tenant, its incarnation and the stored idempotency key hash.

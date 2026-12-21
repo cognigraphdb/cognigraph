@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, login, test } from "./fixtures.ts";
-import { expectRows, holdNext, row, search } from "./held-requests.ts";
+import { expectRows, HeldRequest, holdNext, row, search } from "./held-requests.ts";
 
 // The collection count is read when the collection opens and after the
 // Console's own writes. A search can show what another writer did since:
@@ -153,17 +153,24 @@ test("a late opening catalog is checked against the hits already shown", async (
 }) => {
   const create = writer(request, admin, collection);
   await create("alpha", "Alpha first");
-  // The navigation tree and the page read the catalog independently.
-  const navigation = await holdNext(page, "GET", "/api/collections");
-  const opening = await holdNext(page, "GET", "/api/collections");
+  // Hold every opening catalog response. A production mount can read it
+  // just once. The request after release must be a fresh recount.
+  const opening = new HeldRequest();
+  let released = false;
+  await page.route("**/api/collections", (route) =>
+    released ? route.continue() : opening.run(route),
+  );
   await page.goto(`/collections/${collection}`);
   await login(page);
-  await Promise.all([navigation.commit(), opening.commit()]);
+  await opening.commit();
   await create("beta", "Alpha second");
   await search(page, "alpha");
   await expectRows(page, ["alpha", "beta"]);
   await expect(count(page)).toContainText("Document count unavailable");
-  await Promise.all([navigation.answer(), opening.answer()]);
+  const fresh = page.waitForRequest((r) => r.url().endsWith("/api/collections"));
+  released = true;
+  await opening.answer();
+  await fresh;
   await expect(count(page)).toContainText("2 documents");
 });
 

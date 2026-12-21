@@ -15,7 +15,11 @@ export function useCollectionSearch(
   connection: ConnectionStatus,
   /** The document open in the editor: a repeated search keeps it. */
   editedKey?: () => string | undefined,
-  beginObservation?: () => (rows: GraphDocument[], missing?: string[]) => void,
+  beginObservation?: () => (
+    rows: GraphDocument[],
+    missing?: string[],
+    lost?: ReadonlySet<string>,
+  ) => void,
   confirmDispute?: ConfirmRead,
 ) {
   // A manual health refresh briefly reports "checking". They do not invalidate
@@ -47,7 +51,7 @@ export function useCollectionSearch(
   const awaiting = useRef<AwaitedSearch>(undefined);
   // A confirmation can outlive the request that launched it. Its authority
   // ends on cancellation (including disconnect), not on normal completion.
-  const currentSearch = useRef<symbol>(undefined);
+  const currentSearch = useRef(Symbol());
   useEffect(() => {
     // The same search again, after a retry or a reconnect, leaves its rows on
     // screen until the new ones are there: an open editor stays open. While
@@ -57,8 +61,14 @@ export function useCollectionSearch(
     // Even while offline an operator can request a gated document read.
     // Reconnecting starts a new search and supersedes those reads too.
     const observation = Symbol();
-    currentSearch.current = query ? observation : undefined;
-    if (!query || !connected) return;
+    // A read begun on the ordinary page also predates the next search.
+    // Keep the page stable across health checks, even after clearing a query.
+    if (!query) return;
+    currentSearch.current = observation;
+    const invalidate = () => {
+      currentSearch.current = Symbol();
+    };
+    if (!connected) return invalidate;
     let active = true;
     setRunning(true);
     const own: AwaitedSearch = { api, collection, writes: new OverlappingWrites() };
@@ -189,8 +199,10 @@ export function useCollectionSearch(
             .map((doc) => doc._key)
             .filter((key) => !present.has(key) && needsRead(key)),
         );
-        if (lost.size)
+        if (lost.size) {
+          observed?.([], undefined, lost);
           settle({ ...previous, unsettled: new Set([...(previous.unsettled ?? []), ...lost]) });
+        }
       }
       // When all text hits drop out together there may be no new rows
       // or confirmed deletions to publish. Leave the other hits available
@@ -251,7 +263,7 @@ export function useCollectionSearch(
         .finally(release);
     }, 300);
     return () => {
-      currentSearch.current = undefined;
+      invalidate();
       clearTimeout(timer);
       release();
     };
@@ -280,7 +292,7 @@ export function useCollectionSearch(
       const search = currentSearch.current;
       return {
         answered: awaiting.current?.answered,
-        cancelled: () => search !== undefined && search !== currentSearch.current,
+        cancelled: () => search !== currentSearch.current,
       };
     },
     /** A reply to a canceled lookup is only a preview for the same
@@ -322,7 +334,7 @@ export function useCollectionSearch(
       if (pending?.started && reads(pending))
         pending.writes.record(key, document, overlapping ? confirm : undefined);
       const current = shown.current;
-      if (!current || !reads(current)) return;
+      if (!current || !reads(current)) return !unproven;
       const documents = withWrites(current.result.documents, new Map([[key, document]]));
       const missingKeys = current.result.missingKeys?.filter((missing) => missing !== key);
       // A lookup from the preceding search can still land while the next
@@ -336,6 +348,7 @@ export function useCollectionSearch(
           current.unverifiedEditor === key && !unproven ? undefined : current.unverifiedEditor,
         result: { ...current.result, documents, missingKeys },
       });
+      return !unproven;
     },
   };
 }
