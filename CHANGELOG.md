@@ -10,6 +10,9 @@ fixes are named as such.
   before a commit reaches the repository. `develop` is pushed directly
   through that gate; `main` still takes changes only through a pull request
   with passing CI. The product is unchanged.
+- Maintenance: development and test builds compile the hashing, signature
+  and JSON dependencies with optimization, which roughly halves the server
+  test suites on a four-core machine. Release builds are unchanged.
 
 ## v2.10.5 - 2026-12-20
 

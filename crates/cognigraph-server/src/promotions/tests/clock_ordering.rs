@@ -63,6 +63,13 @@ async fn revocation_effective() {
         "effective-revocation-user",
     )
     .await;
+    // The moment asked about below is one millisecond before the revocation
+    // was recorded. It must not fall before the key's own registration, or
+    // the answer is "not yet active" instead of "revoked": registering and
+    // revoking can both finish within one millisecond.
+    while now_millis() <= key.record.registered_at_ms {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
     let now = now_millis();
     let statement = GovernanceStatement::new(
         KEY_REVOCATION_DOMAIN,
@@ -94,6 +101,7 @@ async fn revocation_effective() {
         .record;
     let between = revocation.recorded_at_ms - 1;
     assert!(revocation.effective_at_ms <= between);
+    assert!(key.record.registered_at_ms <= between);
     let error = manager
         .require_key_locked(
             TENANT,
