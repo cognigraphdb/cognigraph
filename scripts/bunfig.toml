@@ -1,0 +1,8 @@
+[fmt]
+printWidth = 100
+# Fixtures are compared byte for byte, policy files are gate inputs kept as
+# their reviewers wrote them, and prose keeps its hand-set line breaks.
+ignorePatterns = ["tests/fixtures/", "policies/", "**/*.md"]
+
+[lint]
+ignorePatterns = ["tests/fixtures/"]

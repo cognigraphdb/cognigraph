@@ -47,8 +47,8 @@ const VENDORED = "vendor/";
 /** Inputs the checker tests read; their broken links are deliberate. */
 const FIXTURES = "scripts/tests/fixtures/";
 /** A repository path to a Markdown page under docs/, as cited in prose or comments. */
-const CITED = /(?<![A-Za-z0-9_.\/-])docs\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]\.md(?![A-Za-z0-9_\/-])/g;
-const CITED_SPAN = /^docs\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]\.md$/;
+const CITED = /(?<![A-Za-z0-9_./-])docs\/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.md(?![A-Za-z0-9_/-])/g;
+const CITED_SPAN = /^docs\/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.md$/;
 
 const stat = (path: string, follow = true) => {
   try {

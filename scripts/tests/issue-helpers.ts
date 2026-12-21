@@ -30,7 +30,12 @@ export function runWith(root: string, env: Record<string, string>, ...args: stri
     cwd: root,
     env: { ...process.env, COGNIGRAPH_ROOT: dirname(dirname(root)), ...env },
   });
-  return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
+  // A run ended by a signal has no exit code; no caller expects -1.
+  return {
+    code: result.exitCode ?? -1,
+    out: result.stdout.toString(),
+    err: result.stderr.toString(),
+  };
 }
 
 /** Several allocators started at once; resolves when all have exited. */
@@ -58,7 +63,7 @@ export function git(root: string, ...args: string[]): string {
 
 /** git without the success check, for a merge expected to conflict. */
 export function gitStatus(root: string, ...args: string[]): number {
-  return Bun.spawnSync(["git", ...args], { cwd: root }).exitCode;
+  return Bun.spawnSync(["git", ...args], { cwd: root }).exitCode ?? -1;
 }
 
 export function report(out: string) {

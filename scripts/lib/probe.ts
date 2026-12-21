@@ -10,7 +10,7 @@ export const SECRET = "synthetic-probe-jwt-secret-of-at-least-32-bytes";
 const DROPPED = ["COGNIGRAPH_", "OPENAI_", "GEMINI_", "DEEPSEEK_", "ZHIPU_", "OLLAMA_", "ARANGO_"];
 
 // Responses are checked field by field by the callers' assertions.
-// biome-ignore lint/suspicious/noExplicitAny: parsed JSON of any shape
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed JSON of any shape
 export type Json = any;
 type Env = Record<string, string>;
 type Source = Record<string, string | undefined>;

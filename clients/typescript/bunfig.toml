@@ -1,0 +1,4 @@
+[fmt]
+printWidth = 100
+# Prose keeps its hand-set line breaks.
+ignorePatterns = ["**/*.md"]

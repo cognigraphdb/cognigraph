@@ -116,7 +116,7 @@ console uses.
 
 ```sh
 bun install --frozen-lockfile
-bun run check          # Biome + TypeScript
+bun run check          # bun lint, bun fmt --check, bun check
 bun test test/unit
 bun run build          # dist/ with .d.ts
 CG_CLIENT_SERVER_BIN=../../target/release/cognigraph-server bun test test/live

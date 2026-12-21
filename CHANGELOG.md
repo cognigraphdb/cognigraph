@@ -61,6 +61,14 @@ fixes are named as such.
 - Build: publishing images from `main` no longer fails when a dependency is
   released after the version was integrated. Security advisories and the image
   vulnerability scan still block it.
+- Dependencies: `quick-xml` 0.43, `tokio` 1.55.0, TypeScript 7.1.2,
+  Playwright 1.66.1 and current compatible releases of the other Rust
+  dependencies and of the Bun and Rust build images. No behaviour change
+  intended.
+- Build: the Console, the TypeScript client and the repository tooling are
+  linted, formatted and type-checked with Bun 1.5's built-in `bun lint`,
+  `bun fmt` and `bun check`. Biome and the `typescript` package are no
+  longer installed; contributors need Bun 1.5 or later.
 
 ## v2.10.4 - 2026-12-17
 

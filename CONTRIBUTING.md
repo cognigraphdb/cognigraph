@@ -15,7 +15,7 @@ Pull requests without sign-off on every commit are not merged.
 
 - `crates/` — the Rust workspace. `cognigraph-governance`, `cognigraph-construct`
   and `cognigraph-artifacts` are Enterprise Components.
-- `ui/` — the management console (Bun, React, Biome).
+- `ui/` — the management console (Bun, React).
 - `docs/` — developer documentation: reference, architecture, operations,
   DataOps, examples and benchmarks.
 - `fixtures/` — sealed evidence. Do not edit bytes; add a new dated package.

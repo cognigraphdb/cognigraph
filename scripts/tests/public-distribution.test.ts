@@ -29,7 +29,7 @@ import {
 
 const SCRIPT = join(import.meta.dir, "../check-public-distribution.ts");
 const sha = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
-// biome-ignore lint/suspicious/noExplicitAny: test fixtures are loose JSON.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixtures are loose JSON.
 type Loose = any;
 
 let temp: string;

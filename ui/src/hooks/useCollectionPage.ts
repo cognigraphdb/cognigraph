@@ -293,7 +293,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
     count?: number;
     request: typeof countRequest;
   }>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `refreshes` reads the count again.
+  // `refreshes` is a dependency so that a refresh reads the count again.
   useEffect(() => {
     if (!connected) return;
     let active = true;

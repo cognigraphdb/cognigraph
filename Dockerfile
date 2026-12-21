@@ -1,7 +1,7 @@
 # Console assets are served by the Rust binary at the same origin.
 # Base images are pinned by digest; scripts/check-base-images.ts reports a
 # pin that has fallen behind its tag.
-FROM oven/bun:latest@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS console
+FROM oven/bun:latest@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS console
 WORKDIR /ui
 COPY ui/package.json ui/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -11,7 +11,7 @@ RUN bun run build
 
 # Build stage. Alpine's Rust targets musl and links both binaries statically,
 # so the runtime image needs no C library.
-FROM rust:1-alpine@sha256:b8769b1979dc43609b76fbdedeef1cf9eab05958d18dea18cf8a73e6f50a4ba8 AS builder
+FROM rust:1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS builder
 WORKDIR /app
 # build-base: mlua vendors LuaJIT and the server's allocator is C (cc + make).
 RUN apk add --no-cache build-base

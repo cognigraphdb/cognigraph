@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "COGNIGRAPH_UI_DEV_API_PORT=${COGNIGRAPH_UI_DEV_API_PORT:-3001} bun ./index.html",
     "build": "bun ./build.ts",
-    "check": "biome check . && tsc --noEmit",
-    "check:fix": "biome check --write .",
+    "check": "bun lint --max-warnings=0 && bun fmt --check && bun check --no-script",
+    "check:fix": "bun lint --fix && bun fmt",
     "test": "bun test",
     "test:browser": "playwright test"
   },
@@ -28,11 +28,9 @@
     "react-router": "^8.5.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
-    "@playwright/test": "^1.66.0",
-    "@types/bun": "^1.4.5",
+    "@playwright/test": "^1.66.1",
+    "@types/bun": "^1.5.0",
     "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "typescript": "^7.0.2"
+    "@types/react-dom": "^19.3.0"
   }
 }

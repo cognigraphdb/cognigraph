@@ -66,7 +66,6 @@ export function DocumentInspector({
   const keyText = useRef<HTMLElement>(null);
   const copied = copyState === "copied";
   // A copy failure is about the key it was for.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the key changes
   useEffect(() => clearCopy(), [document._key, clearCopy]);
   const [embedding, setEmbedding] = useState(false);
   const [saving, setSaving] = useState(false);

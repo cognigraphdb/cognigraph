@@ -25,7 +25,7 @@ function pendingChunk<P>() {
   const promise = new Promise<ComponentType<P>>((resolve, reject) => {
     settle = { resolve, reject };
   });
-  // biome-ignore lint/style/noNonNullAssertion: assigned by the executor above
+  // The executor above has assigned `settle` by now.
   return { load: () => promise, settle: settle! };
 }
 

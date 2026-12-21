@@ -581,7 +581,9 @@ function createIssue(args: NewArgs): number {
     if (temporary !== undefined) {
       try {
         unlinkSync(temporary);
-      } catch {}
+      } catch {
+        // It was never written.
+      }
     }
   }
   for (const [number, , , branch] of reserved) {

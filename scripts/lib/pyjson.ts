@@ -8,7 +8,7 @@ export class PyFloat {
   constructor(readonly value: number) {}
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: parsed JSON is untyped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed JSON is untyped.
 export type Json = any;
 
 /** Integers as numbers (BigInt past 2^53), float syntax as PyFloat. */
@@ -129,7 +129,7 @@ export function dumps(value: Json, options: Options = {}): string {
 }
 
 // str.splitlines() boundaries: \n \r \r\n \v \f \x1c \x1d \x1e \x85 \u2028 \u2029.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: these controls are the boundaries.
+// eslint-disable-next-line no-control-regex -- these controls are the boundaries.
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
 /** str.splitlines(keepends): no empty last item for a trailing break. */

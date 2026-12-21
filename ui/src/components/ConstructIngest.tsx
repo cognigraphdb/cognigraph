@@ -121,7 +121,7 @@ export function ConstructIngest({ api, space, disabled, onBusy, onComplete }: Pr
           ) : (
             <p>This import adds new source identities. Review the text before grounding.</p>
           )}
-          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: This bounded region must support keyboard scrolling through all source text. */}
+          {/* Focusable so the keyboard can scroll this bounded region through all source text. */}
           <section className="import-preview" tabIndex={0} aria-label="Chunk import preview">
             {review.chunks.map((chunk, index) => (
               <section className="import-preview-chunk" key={chunk.id}>

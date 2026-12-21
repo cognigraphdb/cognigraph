@@ -71,7 +71,7 @@ const INDICATIONS = "34067-9";
 const PASSWORD = "synthetic-recall-password";
 const SECRET = "synthetic-recall-jwt-secret-0123456789";
 const SECRET_SHAPED = /\b(?:(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,})/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colour codes start with ESC.
+// eslint-disable-next-line no-control-regex -- terminal colour codes start with ESC.
 const ANSI = /\x1b\[[0-9;]*m/g;
 const TRANSIENT =
   /429|too many requests|resource exhausted|rate limit|timed out|timeout|overloaded|temporarily unavailable/i;
