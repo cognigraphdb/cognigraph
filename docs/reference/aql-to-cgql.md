@@ -98,7 +98,7 @@ directory into a new Native store.
 |---|---|---|
 | `==` `!=` `<` `<=` `>` `>=` | same; non-associative (`a == b == c` is a parse error) | Supported |
 | `IN` | same | Supported |
-| `NOT IN` | `NOT (x IN arr)` | Rewrite |
+| `NOT IN` | same | Supported |
 | `AND` `OR` `NOT`, `&&` `\|\|` `!` | word forms only | Rewrite symbols to words |
 | `+ - * /` | same | Supported |
 | `%` | none | Not supported; compute client-side or store the remainder |
@@ -117,7 +117,10 @@ directory into a new Native store.
 | `'string'` | `"string"` | Rewrite |
 | `1e6`, `0x1F`, `.5` | not supported; digits with optional fraction only | Rewrite |
 | `1..5` range value | none outside traversal depth | Not supported |
+| `NOT a == b`, `! a == b` | `NOT a == b` is `NOT (a == b)` | Differs: AQL negates `a` first |
 | Null semantics: missing attribute → `null`, `null` is falsy | same | Supported |
+| Arithmetic on `null` or a missing attribute | `null`; write `COALESCE(x, 0)` for AQL's result | Differs: AQL reads `null` as 0 |
+| Arithmetic on a string, array or object | fails the query; convert with `TO_NUMBER` | Differs: AQL converts the operand |
 | Type-mixed comparison (`1 < "a"`) | `false` for ordering ops; `==`/`!=` by type | Differs from AQL's total type order |
 | Numeric equality `2 == 2.0` | true | Same |
 | Unicode: `é` composed vs decomposed | compare unequal; use `NORMALIZE_NFC` | Differs: AQL normalizes some inputs |

@@ -402,12 +402,19 @@ Supported operators, from highest to lowest precedence:
 
 | Precedence | Operators |
 |------------|-----------|
-| 1 | `NOT`, unary `-` |
+| 1 | unary `-` |
 | 2 | `*`, `/` |
 | 3 | `+`, `-` |
-| 4 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN` |
-| 5 | `AND` |
-| 6 | `OR` |
+| 4 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN` |
+| 5 | `NOT` |
+| 6 | `AND` |
+| 7 | `OR` |
+
+A leading `NOT` covers the whole comparison after it: `NOT d.a == 1` is
+`NOT (d.a == 1)`, and `NOT d.a IN @list` is `NOT (d.a IN @list)`, which can
+also be written `d.a NOT IN @list`. `IN` is false when its right side is not
+an array, so `NOT IN` is then true. After an operator, `NOT` applies to the
+one operand that follows: `a == NOT b` is `a == (NOT b)`.
 
 Numbers compare by exact value regardless of their JSON representation: a
 stored integer `2` equals the literal `2` and `2.0`, an integer equals a
@@ -426,6 +433,12 @@ operand is signed or unsigned, and `/` when it also leaves no remainder
 `9223372036854775808`. Otherwise the operation runs on doubles, where
 division by zero yields `null`. Unary `-` keeps an integer in the same
 range.
+
+Arithmetic on `null` gives `null`: `d.price * 2` is `null` for a document
+without a `price`. Use `COALESCE(d.price, 0)` where a missing number counts as
+zero, in particular in an update such as `{ n: COALESCE(d.n, 0) + 1 }`, which
+would otherwise store `null`. An operand that is neither a number nor `null`
+fails the query, whatever the other operand is.
 
 A unique index keys a value by its JSON spelling, so it treats `7` and `7.0`
 as different values although `==` calls them equal; an equality filter
@@ -466,7 +479,7 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | an integer gives an integer, exact over the whole 64-bit range (`ABS(-5)` is `5`, `FLOOR(9007199254740993)` is itself); a double gives a double (`FLOOR(2.5)` is `2.0`); non-number → null; ROUND is half-away-from-zero |
-| `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements, by exact value; returns that element as given (an integer stays an integer, `MAX([2, 2.5])` is 2.5, `MIN([2, 3])` is 2); of equal values the first; none → null |
+| `MIN(arr)` / `MAX(arr)` | 1 | the first and the last element in the [`SORT`](#sort) order, nulls skipped, returned as given: numbers by exact value (an integer stays an integer, `MAX([2, 2.5])` is 2.5), strings by codepoint, so ISO dates in chronological order (`MIN(["2026-02-01", "2025-12-31"])` is `"2025-12-31"`); in a list of several types, bool < number < string < array < object; of equal values the first; none → null |
 | `SUM(arr)` | 1 | sum of numeric elements, as a double; integers are added exactly and the total is rounded once, so `SUM([9007199254740993, -9007199254740992])` is 1, and a total above 2^53 is the nearest double; none → 0; never a negative zero (`SUM([-0.0])` is 0) |
 | `AVG(arr)` | 1 | mean of numeric elements, as a double, from the same total as `SUM`; none → null; never a negative zero |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
@@ -567,9 +580,9 @@ Two behaviours follow from how it executes, and are worth knowing:
   a non-boolean `FILTER` or a `FOR` source that is not an array, built on
   that placeholder (`FOR y IN (DOCUMENT(id).n == 7 ? [1] : 42)`), does not
   fail the query; the round is run again with the document. A type error
-  that remains once every read is fetched (a field that is not a number, a
-  missing document's `null` in arithmetic, a `FOR` source that is still a
-  scalar) still fails, as do the query's budgets.
+  that remains once every read is fetched (a string in arithmetic, a `FOR`
+  source that is still a scalar) still fails, as do the query's budgets. A
+  document that does not exist reads as `null`, so arithmetic on it is `null`.
 
 A traversal start that names no variable (a literal, a bind variable or an
 expression of those) is evaluated once before the query runs, so `DOCUMENT()` is
@@ -698,9 +711,9 @@ built: the second `FOR` of `FOR a IN c FOR b IN c` is charged
 allocating the product. `COLLECT` and `SORT` are charged the rows they read.
 A filter that the scan applies itself leaves only the rows that passed.
 
-A join `FILTER a.x == b.y` is served from a hash index when the key is a
-string. Any other key type expands every inner row for that outer row and is
-charged for all of them.
+A join `FILTER a.x == b.y` is served from a hash index whatever type the key
+has, and is charged for the rows that match. A missing field joins as `null`,
+as `==` compares it, so rows without the field match each other.
 
 `x IN list` costs the same per row however long the list is when the list
 is a bind variable (`IN @ids`), an array of literals, or a variable bound to

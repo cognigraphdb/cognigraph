@@ -27,9 +27,13 @@ fn outer_rows(keys: &[Value]) -> Vec<Env> {
 }
 
 fn inner_docs() -> Vec<Value> {
+    inner_docs_with(json!("x"))
+}
+
+fn inner_docs_with(k: Value) -> Vec<Value> {
     vec![
-        json!({"_key": "b0", "k": "x", "pad": "p".repeat(64)}),
-        json!({"_key": "b1", "k": "x", "pad": "p".repeat(64)}),
+        json!({"_key": "b0", "k": k, "pad": "p".repeat(64)}),
+        json!({"_key": "b1", "k": k, "pad": "p".repeat(64)}),
     ]
 }
 
@@ -129,8 +133,9 @@ fn the_join_index_binds_each_inner_document_by_pointer() {
 }
 
 #[test]
-fn a_non_string_key_falls_back_to_pointers_too() {
-    let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(inner_docs()))]);
+fn a_join_on_a_number_shares_its_documents_too() {
+    let mut materialized: Materialized =
+        HashMap::from([(0, SiteRows::Docs(inner_docs_with(json!(1.0))))]);
     let hint = (
         vec!["k".to_string()],
         Expr::Identifier(vec!["a".into(), "k".into()]),
@@ -198,7 +203,8 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
 /// Bytes a two-row join over the two inner documents charges, read from a
 /// meter that has a limit and so counts.
 fn charged(keys: &[Value], correlated_eq: Option<&(Vec<String>, Expr)>) -> u64 {
-    let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(inner_docs()))]);
+    let docs = inner_docs_with(keys[0].clone());
+    let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(docs))]);
     let bind_vars = HashMap::new();
     let budget = ExecutionBudget {
         max_memory_bytes: Some(u64::MAX / 2),
@@ -244,7 +250,7 @@ fn a_joined_row_is_charged_its_variables_not_the_document_again() {
     assert_eq!(
         charged(&[json!(1), json!(1)], Some(&hint)),
         expected,
-        "non-string fallback"
+        "join index on a number"
     );
 }
 

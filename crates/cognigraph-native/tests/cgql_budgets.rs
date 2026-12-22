@@ -131,7 +131,7 @@ async fn a_nested_for_is_charged_for_every_row_it_produces() {
 }
 
 #[tokio::test]
-async fn a_join_on_a_non_string_key_is_charged_as_the_cross_product_it_is() {
+async fn a_join_is_charged_for_the_pairs_that_match_whatever_type_its_key_has() {
     let backend = NativeBackend::new();
     let numeric = |field: &str| {
         (0..200)
@@ -148,16 +148,15 @@ async fn a_join_on_a_non_string_key_is_charged_as_the_cross_product_it_is() {
     collection(&backend, "text_orders", text("customer_id")).await;
     collection(&backend, "text_customers", text("id")).await;
 
-    // Numeric ids cannot use the join index: every order expands against
-    // every customer, 200 + 200 x 200 rows, for 200 matches.
+    // Numeric ids are served by the join index: 200 + 200 rows.
     row_boundary(
         &backend,
         "FOR o IN orders FOR c IN customers FILTER o.customer_id == c.id RETURN 1",
-        40_200,
+        400,
         200,
     )
     .await;
-    // String ids are served by the index: 200 + 200 rows.
+    // So are string ids.
     row_boundary(
         &backend,
         "FOR o IN text_orders FOR c IN text_customers FILTER o.customer_id == c.id RETURN 1",
@@ -165,14 +164,13 @@ async fn a_join_on_a_non_string_key_is_charged_as_the_cross_product_it_is() {
         200,
     )
     .await;
-    // The cross product is a memory cost too, counted before it is built.
+    // A comparison the index cannot answer is the cross product, 200 + 200 x
+    // 200 rows for 200 matches, and a memory cost counted before it is built.
+    const COMPARED: &str =
+        "FOR o IN orders FOR c IN customers FILTER (o.customer_id == c.id) == true RETURN 1";
+    row_boundary(&backend, COMPARED, 40_200, 200).await;
     assert_eq!(
-        run(
-            &backend,
-            "FOR o IN orders FOR c IN customers FILTER o.customer_id == c.id RETURN 1",
-            memory(64 * 1024),
-        )
-        .await,
+        run(&backend, COMPARED, memory(64 * 1024),).await,
         Err(ExecutionError::MemoryBudgetExceeded(64 * 1024))
     );
 }
@@ -538,9 +536,9 @@ async fn a_join_holds_the_outer_document_once_not_once_per_inner_row() {
 async fn a_join_holds_each_inner_document_once_not_once_per_outer_row() {
     // Forty outer rows, each joined to a hundred padded inner documents,
     // through the ways an inner FOR binds a document it did not move: the
-    // cross product, the join index, the full expansion a non-string key
-    // falls back to, and a traversal materialized before the run. Each query
-    // reads the padding, so the scan cannot leave it out of the inner rows.
+    // cross product, the join index on a string and on a number, and a
+    // traversal materialized before the run. Each query reads the padding, so
+    // the scan cannot leave it out of the inner rows.
     const OUTER: usize = 40;
     const INNER: usize = 100;
     let queries = [

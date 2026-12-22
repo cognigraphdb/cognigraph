@@ -1,0 +1,1 @@
+FOR d IN documents SORT d._key RETURN [d._key, d.score * 2, d.nowhere * 2, -d.nowhere, 1 + d.note]

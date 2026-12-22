@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::eval::eval_expr;
+use super::join_index::JoinIndex;
 use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
 use super::pipeline::{apply_collect_sort_limit, apply_projection};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
@@ -37,14 +38,10 @@ pub(super) enum SiteRows {
     /// them — O(outer x site) environment clones. Grouping once turns the
     /// per-row cost into a hash lookup.
     ///
-    /// Only STRING values are bucketed. A string can never equal a non-string
-    /// under `values_equal`, so restricting the index to strings lets the
-    /// lookup skip every other document without changing which rows survive;
-    /// a non-string correlated key falls back to the full expansion.
+    /// Keys of every type are looked up; see [`JoinIndex`].
     IndexedDocs {
         docs: Vec<Arc<Value>>,
-        path: Vec<String>,
-        buckets: HashMap<String, Vec<usize>>,
+        index: JoinIndex,
     },
     /// Vector-search / traversal results — full environments because those
     /// sources bind more than one variable (score, edge/path vars).
@@ -132,14 +129,6 @@ fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Val
 
 /// Value at `path` inside `doc`, mirroring `eval_identifier`: a missing
 /// segment yields null rather than an error.
-fn doc_path_value<'a>(doc: &'a Value, path: &[String]) -> Option<&'a Value> {
-    let mut value = doc;
-    for part in path {
-        value = value.get(part)?;
-    }
-    Some(value)
-}
-
 pub(super) type Materialized = HashMap<usize, SiteRows>;
 
 /// Per-stage execution statistics: rows/runs from settled phases, plus all
@@ -806,9 +795,10 @@ fn index_site(
     site: usize,
     path: &[String],
     collection: &str,
+    deadline: &Deadline,
 ) -> Result<(), ExecutionError> {
-    if let Some(SiteRows::IndexedDocs { path: existing, .. }) = materialized.get(&site)
-        && existing == path
+    if let Some(SiteRows::IndexedDocs { index, .. }) = materialized.get(&site)
+        && index.is_on(path)
     {
         return Ok(());
     }
@@ -823,20 +813,8 @@ fn index_site(
             return Err(ExecutionError::CollectionNotFound(collection.to_string()));
         }
     };
-    let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, doc) in docs.iter().enumerate() {
-        if let Some(Value::String(key)) = doc_path_value(doc, path) {
-            buckets.entry(key.clone()).or_default().push(i);
-        }
-    }
-    materialized.insert(
-        site,
-        SiteRows::IndexedDocs {
-            docs,
-            path: path.to_vec(),
-            buckets,
-        },
-    );
+    let index = JoinIndex::build(&docs, path, deadline)?;
+    materialized.insert(site, SiteRows::IndexedDocs { docs, index });
     Ok(())
 }
 
@@ -1008,9 +986,8 @@ fn expand_for(
             // serve each outer row by hash lookup instead of expanding the
             // whole site and letting FILTER throw it away.
             if let Some((path, expr)) = correlated_eq {
-                index_site(materialized, this_site, path, collection)?;
-                let Some(SiteRows::IndexedDocs { docs, buckets, .. }) =
-                    materialized.get(&this_site)
+                index_site(materialized, this_site, path, collection, &cx.deadline)?;
+                let Some(SiteRows::IndexedDocs { docs, index }) = materialized.get(&this_site)
                 else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));
                 };
@@ -1020,37 +997,17 @@ fn expand_for(
                 let mut ticks = 0u32;
                 for env in &rows {
                     cx.deadline.check()?;
-                    match eval_expr(expr, env, &cx.eval())? {
-                        Value::String(key) => {
-                            let matches = buckets.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                            cx.charge_joined(
-                                env,
-                                matches.len(),
-                                per_row.saturating_mul(matches.len() as u64),
-                            )?;
-                            for &i in matches {
-                                cx.deadline.check_every(&mut ticks)?;
-                                let mut next = env.clone();
-                                next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[i])));
-                                out.push(next);
-                            }
-                        }
-                        // Non-string key: the index cannot answer it, so fall
-                        // back to the full expansion for this row only. It is
-                        // charged like any other join before it is built.
-                        _ => {
-                            cx.charge_joined(
-                                env,
-                                docs.len(),
-                                per_row.saturating_mul(docs.len() as u64),
-                            )?;
-                            for doc in docs {
-                                cx.deadline.check_every(&mut ticks)?;
-                                let mut next = env.clone();
-                                next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
-                                out.push(next);
-                            }
-                        }
+                    let matches = index.candidates(&eval_expr(expr, env, &cx.eval())?);
+                    cx.charge_joined(
+                        env,
+                        matches.len(),
+                        per_row.saturating_mul(matches.len() as u64),
+                    )?;
+                    for &at in matches {
+                        cx.deadline.check_every(&mut ticks)?;
+                        let mut next = env.clone();
+                        next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[at])));
+                        out.push(next);
                     }
                 }
                 return Ok(out);

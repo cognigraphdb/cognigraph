@@ -27,12 +27,10 @@ fn parse_number(text: &str) -> Result<serde_json::Number, ParseError> {
 pub(super) fn build_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     match pair.as_rule() {
         Rule::ternary_expr => build_ternary(pair),
-        Rule::expr
-        | Rule::or_expr
-        | Rule::and_expr
-        | Rule::comparison_expr
-        | Rule::add_expr
-        | Rule::mul_expr => build_fold_expr(pair),
+        Rule::expr | Rule::or_expr | Rule::and_expr | Rule::add_expr | Rule::mul_expr => {
+            build_fold_expr(pair)
+        }
+        Rule::comparison_expr => build_comparison(pair),
         Rule::unary_expr => build_expr(single_inner(pair, "expression")?),
         Rule::postfix_expr => build_postfix(pair),
         Rule::primary => build_expr(single_inner(pair, "primary expression")?),
@@ -140,6 +138,51 @@ fn build_fold_expr(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
             left: Box::new(expr),
             op,
             right: Box::new(right),
+        };
+    }
+    Ok(expr)
+}
+
+/// `NOT* operand [op operand]`. Each leading `NOT` covers the comparison, and
+/// `a NOT IN b` is `NOT (a IN b)`, so the planner and the executors have no
+/// operator more to know.
+fn build_comparison(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
+    let mut parts = pair.into_inner().peekable();
+    let mut negations = 0;
+    while parts.next_if(|p| p.as_rule() == Rule::kw_not).is_some() {
+        negations += 1;
+    }
+    let left = parts
+        .next()
+        .ok_or_else(|| ParseError::new("missing expression operand"))?;
+    let op = parts.next();
+    let not_in = op.as_ref().is_some_and(|op| {
+        op.clone()
+            .into_inner()
+            .any(|part| part.as_rule() == Rule::not_in)
+    });
+    negations += usize::from(not_in);
+    let _levels = deeper(negations + usize::from(op.is_some()))?;
+    let mut expr = build_expr(left)?;
+    if let Some(op) = op {
+        let op = if not_in {
+            BinaryOp::In
+        } else {
+            build_binary_op(op)?
+        };
+        let right = parts
+            .next()
+            .ok_or_else(|| ParseError::new("missing binary right operand"))?;
+        expr = Expr::Binary {
+            left: Box::new(expr),
+            op,
+            right: Box::new(build_expr(right)?),
+        };
+    }
+    for _ in 0..negations {
+        expr = Expr::Unary {
+            op: UnaryOp::Not,
+            expr: Box::new(expr),
         };
     }
     Ok(expr)
@@ -267,6 +310,5 @@ pub(super) fn is_keyword_rule(rule: Rule) -> bool {
             | Rule::kw_limit
             | Rule::kw_return
             | Rule::kw_sort
-            | Rule::kw_vector_search
     )
 }

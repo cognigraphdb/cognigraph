@@ -87,6 +87,27 @@ fn field_access_chains_are_refused_before_a_deep_tree_exists() {
     assert!(error.contains("depth exceeds"), "{error}");
 }
 
+/// Every bracket starts a new run of prefix `NOT`s, so the scan of the text
+/// never sees more than its limit while the tree holds hundreds.
+#[test]
+fn runs_of_not_at_every_bracket_are_counted_together() {
+    let runs = |longest: usize| {
+        let opened: String = (0..MAX_EXPRESSION_NESTING - 1)
+            .map(|level| "NOT ".repeat((MAX_EXPRESSION_NESTING - 1 - level).min(longest)) + "(")
+            .collect();
+        format!(
+            "RETURN {opened}true{}",
+            ")".repeat(MAX_EXPRESSION_NESTING - 1)
+        )
+    };
+    // The parser itself needs the room: the count is taken on what it read.
+    let error = on_stack(8 * 1024, move || {
+        parse_query(&runs(MAX_EXPRESSION_NESTING)).unwrap_err()
+    });
+    assert!(error.message.contains("expression depth"), "{error}");
+    assert_eq!(run(runs(4)).len(), 1);
+}
+
 #[test]
 fn field_access_chains_at_the_limit_run() {
     let nested = format!(

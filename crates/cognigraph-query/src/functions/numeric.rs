@@ -1,5 +1,8 @@
-use cognigraph_core::number_cmp;
-use serde_json::{Number, Value};
+use std::cmp::Ordering;
+
+use serde_json::Value;
+
+use super::value::total_order;
 
 pub(super) fn fn_cosine_similarity(args: &[Value]) -> Value {
     let (Some(a), Some(b)) = (
@@ -79,21 +82,21 @@ pub(super) fn fn_round(args: &[Value]) -> Value {
     rounded(&args[0], f64::round)
 }
 
-/// `SUM`, `AVG`, `MIN` or `MAX` fed one value at a time. Values that are
-/// not numbers are skipped. The array functions are built on it, so a
-/// grouped aggregate and the function over the group's list cannot differ.
+/// `SUM`, `AVG`, `MIN` or `MAX` fed one value at a time. The array functions
+/// are built on it, so a grouped aggregate and the function over the group's
+/// list cannot differ.
 ///
-/// `MIN` and `MAX` keep the winning number as it was given and compare by
-/// exact value, the order `SORT` uses, so the answer is one of the inputs:
-/// an integer beyond 2^53 is not rounded, and an integer stays an integer.
-/// Of equal values the first is kept. `SUM` and `AVG` return a double: see
-/// [`Total`].
+/// `MIN` and `MAX` skip nulls and keep the first and the last value in the
+/// order `SORT` uses, whatever its type, as it was given: an ISO date is
+/// compared as the text it is, an integer beyond 2^53 is not rounded, and an
+/// integer stays an integer. Of equal values the first is kept. `SUM` and
+/// `AVG` skip what is not a number and return a double: see [`Total`].
 #[derive(Debug, Clone)]
 pub(crate) enum Running {
     Sum(Total),
     Avg { total: Total, count: usize },
-    Min(Option<Number>),
-    Max(Option<Number>),
+    Min(Option<Value>),
+    Max(Option<Value>),
 }
 
 /// A running sum. Integers are added exactly and apart from the doubles, so
@@ -150,26 +153,24 @@ impl Running {
         })
     }
 
-    pub(crate) fn push(&mut self, value: &Value) {
-        let (Value::Number(number), Some(n)) = (value, value.as_f64()) else {
-            return;
-        };
+    /// Feed one value. Returns whether the accumulator now holds a copy of it.
+    pub(crate) fn push(&mut self, value: &Value) -> bool {
         match self {
-            Running::Sum(total) => total.add(value, n),
+            Running::Sum(total) => {
+                if let Some(n) = value.as_f64() {
+                    total.add(value, n);
+                }
+                false
+            }
             Running::Avg { total, count } => {
-                total.add(value, n);
-                *count += 1;
-            }
-            Running::Min(least) => {
-                if least.as_ref().is_none_or(|a| number_cmp(number, a).is_lt()) {
-                    *least = Some(number.clone());
+                if let Some(n) = value.as_f64() {
+                    total.add(value, n);
+                    *count += 1;
                 }
+                false
             }
-            Running::Max(most) => {
-                if most.as_ref().is_none_or(|a| number_cmp(number, a).is_gt()) {
-                    *most = Some(number.clone());
-                }
-            }
+            Running::Min(kept) => keep(kept, value, Ordering::Less),
+            Running::Max(kept) => keep(kept, value, Ordering::Greater),
         }
     }
 
@@ -180,9 +181,22 @@ impl Running {
             // A tiny negative total divided by the count can round to -0.0;
             // adding 0.0 turns that into 0.0 and changes no other value.
             Running::Avg { total, count } => json_number(total.value() / count as f64 + 0.0),
-            Running::Min(found) | Running::Max(found) => found.map_or(Value::Null, Value::Number),
+            Running::Min(found) | Running::Max(found) => found.unwrap_or(Value::Null),
         }
     }
+}
+
+/// Keep `value` when it stands on the `wanted` side of what is kept. A null is
+/// the absence of a value, not the least one.
+fn keep(kept: &mut Option<Value>, value: &Value, wanted: Ordering) -> bool {
+    let better = !value.is_null()
+        && kept
+            .as_ref()
+            .is_none_or(|held| total_order(value, held) == wanted);
+    if better {
+        *kept = Some(value.clone());
+    }
+    better
 }
 
 /// An aggregate over an array argument; anything else is null.

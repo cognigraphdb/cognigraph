@@ -1,4 +1,4 @@
-//! `MIN` and `MAX` return one of their input numbers, chosen by the exact
+//! `MIN` and `MAX` over numbers return one of them, chosen by the exact
 //! numeric order `SORT` uses, never a rounded copy: an integer above 2^53
 //! comes back as itself, and an integer stays an integer. The grouped
 //! aggregate and the function over an array agree, and both match the ends
@@ -74,10 +74,11 @@ fn an_extreme_is_the_input_number_itself() {
         ("RETURN MIN([2, 2.0])", "2"),
         ("RETURN MIN([2.0, 2])", "2.0"),
         ("RETURN MAX([-0.0, 0])", "-0.0"),
-        // What is not a number is skipped; nothing left is null.
-        ("RETURN MIN([\"a\", null, true, [1], 4, {}])", "4"),
-        ("RETURN MAX([\"a\", null, true, [1], 4, {}])", "4"),
-        ("RETURN MIN([\"a\", null])", "null"),
+        // Null is skipped; nothing left is null. Other types take SORT's
+        // place around the numbers.
+        ("RETURN MIN([null, 4, \"a\"])", "4"),
+        ("RETURN MAX([null, 4, true])", "4"),
+        ("RETURN MIN([null])", "null"),
         ("RETURN MIN([])", "null"),
         ("RETURN MAX([])", "null"),
     ] {
@@ -95,7 +96,7 @@ fn grouped_extrema_match_the_functions_and_the_sort() {
         json!(-9007199254740992.0),
         json!(1.5),
         json!(18446744073709551615u64),
-        json!("text"),
+        json!(true),
         json!(null),
     ];
     let mut docs = Vec::new();
@@ -114,18 +115,16 @@ fn grouped_extrema_match_the_functions_and_the_sort() {
     assert_eq!(
         texts,
         [
-            "[1,-9007199254740993,18446744073709551615,-9007199254740993,18446744073709551615]",
+            "[1,true,18446744073709551615,true,18446744073709551615]",
             "[2,9007199254740992,9007199254740993,9007199254740992,9007199254740993]",
-            // Only text and null: no number to choose.
-            "[3,null,null,null,null]",
+            // The one value that is not null.
+            "[3,true,true,true,true]",
         ]
     );
-    // The ends of an exact SORT over the same numbers, group by group.
+    // The ends of an exact SORT over the same values, group by group.
     for group in [1, 2] {
         let sorted = run(
-            &format!(
-                "FOR d IN c FILTER d.g == {group} AND TYPENAME(d.x) == \"number\" SORT d.x RETURN d.x"
-            ),
+            &format!("FOR d IN c FILTER d.g == {group} AND d.x != null SORT d.x RETURN d.x"),
             &data,
         );
         let cells = groups[group - 1].as_array().unwrap();

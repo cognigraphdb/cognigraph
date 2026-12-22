@@ -14,27 +14,27 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let mut inner = source.into_inner();
             let var = next_text(&mut inner, "FOR variable")?;
             let expr = build_expr(next_non_keyword(&mut inner, "FOR source expression")?)?;
-            // A bare single-segment identifier is a name: an in-scope
-            // variable or a collection, resolved at plan time.
-            match expr {
-                Expr::Identifier(parts) if parts.len() == 1 => Ok(ForClause::Collection {
+            Ok(match expr {
+                // A bare single-segment identifier is a name: an in-scope
+                // variable or a collection, resolved at plan time.
+                Expr::Identifier(parts) if parts.len() == 1 => ForClause::Collection {
                     var,
                     collection: parts.into_iter().next().unwrap(),
-                }),
-                expr => Ok(ForClause::Expression { var, expr }),
-            }
-        }
-        Rule::vector_for => {
-            let mut inner = source.into_inner();
-            let var = next_text(&mut inner, "vector variable")?;
-            let vector_source = next_non_keyword(&mut inner, "VECTOR_SEARCH source")?;
-            let mut vector_inner = vector_source.into_inner();
-            let collection = next_text(&mut vector_inner, "vector collection")?;
-            let vector = build_expr(next_non_keyword(&mut vector_inner, "vector expression")?)?;
-            Ok(ForClause::VectorSearch {
-                var,
-                collection,
-                vector,
+                },
+                Expr::FunctionCall { name, args } if is_vector_search(&name, &args) => {
+                    let mut args = args.into_iter();
+                    match (args.next(), args.next()) {
+                        (Some(Expr::Identifier(mut parts)), Some(vector)) => {
+                            ForClause::VectorSearch {
+                                var,
+                                collection: parts.remove(0),
+                                vector,
+                            }
+                        }
+                        _ => return Err(ParseError::new("invalid VECTOR_SEARCH source")),
+                    }
+                }
+                expr => ForClause::Expression { var, expr },
             })
         }
         Rule::traversal_for => {
@@ -79,6 +79,13 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
         }
         _ => Err(ParseError::new("unknown FOR clause form")),
     }
+}
+
+/// `VECTOR_SEARCH(collection, vector)` as a `FOR` source. Any other use of the
+/// name stays a call, which validation refuses as reserved.
+fn is_vector_search(name: &str, args: &[Expr]) -> bool {
+    name.eq_ignore_ascii_case("VECTOR_SEARCH")
+        && matches!(args, [Expr::Identifier(parts), _] if parts.len() == 1)
 }
 
 fn build_depth_range(pair: Pair<'_, Rule>) -> Result<(u32, u32), ParseError> {
@@ -232,16 +239,9 @@ pub(super) fn build_let_clause(pair: Pair<'_, Rule>) -> Result<LetClause, ParseE
     let mut inner = pair.into_inner();
     let name = next_text(&mut inner, "LET variable")?;
     let value = next_non_keyword(&mut inner, "LET expression")?;
-    let expr = match value.as_rule() {
-        Rule::subquery => {
-            let body = value
-                .into_inner()
-                .find(|p| p.as_rule() == Rule::read_query)
-                .ok_or_else(|| ParseError::new("empty subquery"))?;
-            Expr::Subquery(Box::new(super::build_query_body(body)?))
-        }
-        _ => build_expr(value)?,
-    };
+    // A value that is nothing but a parenthesized read query comes back as a
+    // subquery, the one form the planner reads.
+    let expr = build_expr(value)?;
     Ok(LetClause { name, expr })
 }
 

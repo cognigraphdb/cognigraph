@@ -312,7 +312,7 @@ fn explain_analyze_reports_stage_statistics() {
     assert_eq!(stage("FILTER")["rows"], 2, "n >= 2 keeps two rows");
     // The correlated subquery ran once per surviving outer row.
     assert_eq!(stage("FOR x")["runs"], 2);
-    assert_eq!(stage("FOR x")["rows"], 6, "3 scanned rows per run");
+    assert_eq!(stage("FOR x")["rows"], 2, "one document matches per run");
     assert_eq!(stage("RETURN")["rows"], 2);
     assert_eq!(doc["stats"]["result_rows"], 2);
     // Sources: the outer scan and the subquery scan, each materialized once.
@@ -411,8 +411,7 @@ fn correlated_subquery_equality_matches_the_unindexed_expansion() {
     .unwrap();
     assert_eq!(rows, vec![json!(2), json!(1), json!(0)]);
 
-    // A NON-string correlated key must fall back to the full expansion and
-    // still find the numeric endpoint.
+    // A number is looked up the same way and finds the numeric endpoint.
     let rows = parse_and_execute(
         "FOR n IN [7] LET r = (FOR e IN links FILTER e._to == n RETURN e._id) RETURN r",
         &dataset,

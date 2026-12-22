@@ -13,12 +13,16 @@ replace_clause = { kw_replace ~ add_expr ~ kw_with ~ add_expr ~ kw_in ~ ident }
 remove_clause = { kw_remove ~ add_expr ~ kw_in ~ ident }
 upsert_clause = { kw_upsert ~ add_expr ~ kw_insert ~ add_expr ~ kw_update ~ add_expr ~ kw_in ~ ident }
 
-for_clause = { kw_for ~ (traversal_for | vector_for | expr_for) }
+// One rule may not be readable through two alternatives that both reach a
+// nested expression: a failure inside would then be found twice at every level
+// around it, and a short malformed query would take hours to refuse. So
+// `VECTOR_SEARCH(collection, vector)` is read as the call it looks like and
+// recognised when the clause is built, a subquery is read only as a `primary`,
+// and `NOT` is never read as the name of a function.
+for_clause = { kw_for ~ (traversal_for | expr_for) }
 // The source is any expression evaluating to an array: a collection name,
 // an in-scope variable, a document field, an array literal, a function.
 expr_for = { ident ~ kw_in ~ expr }
-vector_for = { ident ~ kw_in ~ vector_source }
-vector_source = { kw_vector_search ~ "(" ~ ident ~ "," ~ expr ~ ")" }
 // AQL binds one, two or three variables; only the vertex is ever required.
 // Requiring all three turned `FOR v IN 1..1 OUTBOUND x edges` into a parse
 // error, which reads as "traversal is unsupported" rather than "name the edge".
@@ -29,9 +33,8 @@ traversal_for = {
 depth_range = { uint ~ ".." ~ uint }
 direction = { kw_outbound | kw_inbound | kw_any }
 
-let_clause = { kw_let ~ ident ~ "=" ~ (subquery | expr) }
-// A parenthesized full read query; tried before expr so `(FOR ...)` is a
-// subquery while `(1 + 2)` remains a parenthesized expression.
+let_clause = { kw_let ~ ident ~ "=" ~ expr }
+// A parenthesized full read query.
 subquery = { "(" ~ read_query ~ ")" }
 filter_clause = { kw_filter ~ expr }
 collect_clause = { kw_collect ~ (collect_binding ~ ("," ~ collect_binding)*)? ~ collect_aggregate? ~ collect_into? ~ collect_count? }
@@ -52,7 +55,11 @@ expr = { ternary_expr }
 ternary_expr = { or_expr ~ ("?" ~ expr ~ ":" ~ expr)? }
 or_expr = { and_expr ~ (or_op ~ and_expr)* }
 and_expr = { comparison_expr ~ (and_op ~ comparison_expr)* }
-comparison_expr = { add_expr ~ (comparison_op ~ add_expr)? }
+// A leading NOT covers the whole comparison after it: `NOT a IN b` is
+// `NOT (a IN b)`. After an operator it applies to the operand, as `-` does.
+// It is a prefix here and not a level of its own, because every level costs
+// the parser stack at every bracket.
+comparison_expr = { kw_not* ~ add_expr ~ (comparison_op ~ add_expr)? }
 add_expr = { mul_expr ~ (add_op ~ mul_expr)* }
 mul_expr = { unary_expr ~ (mul_op ~ unary_expr)* }
 unary_expr = { unary_operation | postfix_expr }
@@ -66,19 +73,21 @@ unary_operation = { unary_op ~ unary_expr }
 unary_op = { kw_not | "-" }
 or_op = { kw_or }
 and_op = { kw_and }
-comparison_op = { "==" | "!=" | "<=" | ">=" | "<" | ">" | kw_in }
+comparison_op = { "==" | "!=" | "<=" | ">=" | "<" | ">" | kw_in | not_in }
+not_in = { kw_not ~ kw_in }
 add_op = { "+" | "-" }
 mul_op = { "*" | "/" }
 
 // `subquery` precedes the parenthesized-expr alternative so `(FOR ...)` is a
-// subquery while `(1 + 2)` stays an expression. Outside LET it is desugared
-// into a synthetic LET by the parser.
+// subquery while `(1 + 2)` stays an expression. Anywhere but as the whole value
+// of a LET it is desugared into a synthetic LET by the parser.
 primary = { function_call | object | array | bind_var | string | number | boolean | null | subquery | path | "(" ~ expr ~ ")" }
-function_call = { ident ~ "(" ~ (expr ~ ("," ~ expr)*)? ~ ")" }
+// `NOT (x)` is an operator and its operand, never a call or a name.
+function_call = { !kw_not ~ ident ~ "(" ~ (expr ~ ("," ~ expr)*)? ~ ")" }
 object = { "{" ~ (object_field ~ ("," ~ object_field)*)? ~ "}" }
 object_field = { ident ~ (":" ~ expr)? }
 array = { "[" ~ (expr ~ ("," ~ expr)*)? ~ "]" }
-path = { ident ~ ("." ~ ident)* }
+path = { !kw_not ~ ident ~ ("." ~ ident)* }
 // One token: no space between `@` and the name.
 bind_var = ${ "@" ~ ident }
 
@@ -123,6 +132,5 @@ kw_outbound = @{ ^"OUTBOUND" ~ !ident_char }
 kw_return = @{ ^"RETURN" ~ !ident_char }
 kw_sort = @{ ^"SORT" ~ !ident_char }
 kw_true = @{ ^"TRUE" ~ !ident_char }
-kw_vector_search = @{ ^"VECTOR_SEARCH" ~ !ident_char }
 
 ident_char = _{ ASCII_ALPHANUMERIC | "_" }

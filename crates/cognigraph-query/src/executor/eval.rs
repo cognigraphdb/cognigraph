@@ -338,7 +338,7 @@ fn eval_unary(
         UnaryOp::Not => Ok(Value::Bool(!bool_from(&value)?)),
         UnaryOp::Neg => match exact_integer(&value).and_then(|n| integer_value(-n)) {
             Some(negated) => Ok(negated),
-            None => Ok(json!(-number_from_value(&value)?)),
+            None => Ok(operand(&value)?.map_or(Value::Null, |n| json!(-n))),
         },
     }
 }
@@ -393,9 +393,13 @@ fn eval_binary(
 /// between -2^63 and 2^64 - 1, whichever 64-bit kind each operand is, and a
 /// division only when it leaves no remainder. Anything else is computed as
 /// doubles, where a division by zero yields null.
+///
+/// A null operand gives null, once the other one is known to be null or a
+/// number: a missing field is no reason to fail the query, a string is.
 fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, ExecutionError> {
-    let l = number_from_value(left)?;
-    let r = number_from_value(right)?;
+    let (Some(l), Some(r)) = (operand(left)?, operand(right)?) else {
+        return Ok(Value::Null);
+    };
     if let (Some(a), Some(b)) = (exact_integer(left), exact_integer(right)) {
         let exact = match op {
             BinaryOp::Add => a.checked_add(b),
@@ -501,6 +505,13 @@ fn eval_function(
     Ok(result)
 }
 
-pub(super) fn number_from_value(value: &Value) -> Result<f64, ExecutionError> {
-    value.as_f64().ok_or(ExecutionError::ExpectedNumber)
+/// An arithmetic operand: a number, or nothing for a null.
+fn operand(value: &Value) -> Result<Option<f64>, ExecutionError> {
+    match value {
+        Value::Null => Ok(None),
+        _ => value
+            .as_f64()
+            .map(Some)
+            .ok_or(ExecutionError::ExpectedNumber),
+    }
 }

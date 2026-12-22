@@ -82,6 +82,23 @@ fn rejects_malformed_vector_source_missing_argument() {
     assert!(err.to_string().contains("reserved"));
 }
 
+/// Only `VECTOR_SEARCH(collection, vector)` is the source; nothing is guessed
+/// from a call that nearly is one.
+#[test]
+fn a_vector_source_that_names_no_collection_is_refused() {
+    for source in [
+        "VECTOR_SEARCH(documents.title, [1, 0])",
+        "VECTOR_SEARCH(\"documents\", [1, 0])",
+        "VECTOR_SEARCH(documents, [1, 0], 5)",
+        "VECTOR_SEARCH()",
+        "VECTOR_SEARCH(documents, [1, 0]).x",
+    ] {
+        let query = parse_query(&format!("FOR d IN {source} RETURN d")).unwrap();
+        let err = cognigraph_query::validate_query(&query).unwrap_err();
+        assert!(err.to_string().contains("reserved"), "{source}: {err}");
+    }
+}
+
 #[test]
 fn rejects_float_without_leading_digit() {
     let err = parse_query("FOR d IN documents FILTER d.score > .5 RETURN d").unwrap_err();

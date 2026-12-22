@@ -1,0 +1,1 @@
+FOR d IN documents FILTER NOT d.nowhere IN ["research"] SORT d._key RETURN [d._key, d.nowhere NOT IN [null]]

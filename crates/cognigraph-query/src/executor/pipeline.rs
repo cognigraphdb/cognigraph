@@ -8,12 +8,38 @@ use crate::planner::LogicalPlan;
 
 use super::eval::eval_expr;
 use super::materialize::is_synthetic_var;
-use super::memory::weight;
+use super::memory::{MemoryMeter, weight};
 use super::run::RunCx;
 use super::{Deadline, Env, ExecutionError};
 
 /// What one running aggregate is charged: a number and its state.
 const RUNNING_BYTES: u64 = 48;
+
+/// One aggregate of one group, and what has been counted for the value it
+/// keeps beyond [`RUNNING_BYTES`]. `MIN` and `MAX` keep a copy of an input,
+/// which may be a long string: the largest one the group has held is counted,
+/// so replacing it does not count it again.
+struct Aggregate {
+    running: Option<Running>,
+    counted: u64,
+}
+
+impl Aggregate {
+    fn push(&mut self, value: &Value, memory: &MemoryMeter) -> Result<(), ExecutionError> {
+        let keeps = self
+            .running
+            .as_mut()
+            .is_some_and(|running| running.push(value));
+        if keeps && memory.enabled() {
+            let held = weight(value) - weight(&Value::Null);
+            if held > self.counted {
+                memory.retain(held - self.counted)?;
+                self.counted = held;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Apply the tail clauses — COLLECT, SORT, LIMIT, RETURN [DISTINCT] — to
 /// the rows the body pipeline produced (see `run.rs`; v2 moved LET/FILTER
@@ -30,7 +56,7 @@ pub(super) fn apply_collect_sort_limit(
     let eval_ctx = cx.eval();
     if let Some(collect) = &plan.collect {
         // Keys, row count, one running value per aggregate, captured values.
-        type Group = (Vec<Value>, usize, Vec<Option<Running>>, Vec<Value>);
+        type Group = (Vec<Value>, usize, Vec<Aggregate>, Vec<Value>);
         let mut groups: Vec<Group> = Vec::new();
         // Hash grouping over a canonical key encoding that mirrors
         // `values_equal` exactly (numbers by value, objects key-order
@@ -91,35 +117,36 @@ pub(super) fn apply_collect_sort_limit(
                 Some(at) => at,
                 None => {
                     group_index.insert(canonical.clone(), groups.len());
-                    let running = collect
+                    let aggregates = collect
                         .aggregates
                         .iter()
-                        .map(|agg| Running::new(&agg.function))
+                        .map(|agg| Aggregate {
+                            running: Running::new(&agg.function),
+                            counted: 0,
+                        })
                         .collect();
-                    groups.push((keys, 0, running, Vec::new()));
+                    groups.push((keys, 0, aggregates, Vec::new()));
                     groups.len() - 1
                 }
             };
-            let (_, count, running, captures) = &mut groups[at];
+            let (_, count, aggregates, captures) = &mut groups[at];
             *count += 1;
-            for (aggregate, value) in running.iter_mut().zip(&agg_values) {
-                if let Some(aggregate) = aggregate {
-                    aggregate.push(value);
-                }
+            for (aggregate, value) in aggregates.iter_mut().zip(&agg_values) {
+                aggregate.push(value, &cx.memory)?;
             }
             captures.extend(captured);
         }
         *rows = groups
             .into_iter()
-            .map(|(keys, count, running, captures)| {
+            .map(|(keys, count, aggregates, captures)| {
                 let mut env = Env::new();
                 for (binding, key) in collect.bindings.iter().zip(keys) {
                     env.insert(binding.name.clone(), key.into());
                 }
-                for (agg, running) in collect.aggregates.iter().zip(running) {
+                for (agg, aggregate) in collect.aggregates.iter().zip(aggregates) {
                     // The array built-ins are the same accumulators, so a
                     // group's value equals the function over its values.
-                    let value = running.map_or(Value::Null, Running::finish);
+                    let value = aggregate.running.map_or(Value::Null, Running::finish);
                     env.insert(agg.name.clone(), value.into());
                 }
                 if let Some(into) = &collect.into {
