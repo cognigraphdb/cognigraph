@@ -1,0 +1,3 @@
+// binds: {"i": -1, "f": "title"}
+FOR d IN documents SORT d._key
+RETURN [d.tags[0], d.tags[@i], d["title"], d[@f], d.meta["source"].name, d.nested.list[1.9]]

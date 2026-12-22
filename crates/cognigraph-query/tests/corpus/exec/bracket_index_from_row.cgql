@@ -1,0 +1,1 @@
+FOR d IN documents SORT d._key RETURN d.nested.list[LENGTH(d.title) - 4]

@@ -86,7 +86,32 @@ FOR d IN documents
 RETURN d
 ```
 
-The variable and collection are identifiers. Collection names are case-sensitive.
+The variable is an identifier. The collection is a name: an identifier, or any
+text between [backticks](#names). Collection names are case-sensitive.
+
+## Names
+
+An identifier is an ASCII letter or `_` followed by ASCII letters, digits and
+`_`. Variables, functions and bind variables are always identifiers.
+Collections and fields are named by the data, so their names can be any text;
+one that is not an identifier, or is a [reserved word](#query-text-limits) and
+names a collection, goes between backticks:
+
+```cgql
+FOR o IN `my-orders`
+FILTER o.`first-name` == "Ann"
+RETURN { "total (EUR)": o.total, `ship-to`: o.address.`post code` }
+```
+
+- Quoting changes nothing but the spelling: `` `orders` `` and `orders` are the
+  same collection, `` d.`title` `` and `d.title` the same field.
+- A backtick in a name is written twice. No other character is special, so
+  `` d.`a.b` `` is one field named `a.b`, not the field `b` of `a`.
+- After a dot, a reserved word needs no quotes: `d.count`, `d.filter`.
+- An empty name is a parse error.
+- An object key can also be a string, `{ "first-name": 1 }`.
+- A variable is declared without quotes. The names the engine gives its own
+  variables, which begin with `$sq`, `$edge_` and `$path_`, cannot be read.
 
 ## Traversal Queries
 
@@ -124,8 +149,10 @@ edges with a score of `1.0`.
 A traversal that expands more than 10,000 paths stops with an error (HTTP
 400), whatever its depth range. The engine enumerates every simple path, so
 the cost follows the number of paths: a dense graph reaches the budget at a
-small depth, a chain never does. Narrow the traversal with a lower depth, one
-direction or a confidence filter in the query's own traversal options.
+small depth, a chain never does. Narrow the traversal with a lower depth or
+one direction instead of `ANY`. A `FILTER` drops paths only after they have
+been expanded, except `e.confidence >= x` on a depth of exactly `1..1`, which
+the traversal applies itself.
 
 ### Where a traversal may appear, and what it may start from
 
@@ -387,7 +414,8 @@ Supported literals:
 Supported references:
 
 - identifiers: `d`
-- paths: `d.title`, `d.metadata.source`
+- paths: `d.title`, `d.metadata.source`, `` d.`first-name` ``
+- elements and computed fields: `d.tags[0]`, `d["title"]`, `d[@field]`
 - bind variables: `@category` (one token: `@ category` does not parse)
 
 A field may also be read off a parenthesised expression or a function result,
@@ -397,6 +425,25 @@ not only off a variable:
 RETURN DOCUMENT(e._to).name
 RETURN (cond ? a : b).label
 ```
+
+Square brackets after any value read one part of it, chosen by an expression:
+
+```cgql
+FOR d IN documents
+FILTER d.tags[0] == "ai"
+RETURN { last: d.tags[-1], chosen: d[@field], total: d.lines[@i].price }
+```
+
+- An array takes a number: `0` is the first element, `-1` the last. A fraction
+  is cut off.
+- An object takes a string, the name of the field.
+- Everything else gives `null`: an index past either end, a field that is not
+  there, a string for an array, a number for an object or any index of another
+  value.
+
+`d["title"]` with a string written in the query is the path `d.title`, with the
+same pushdown and index use. An index that is a number, a bind variable or
+another expression is evaluated per row, after the document is read.
 
 Supported operators, from highest to lowest precedence:
 
@@ -853,7 +900,8 @@ is counted on its own, and the subquery as a whole is one operand of the
 expression it stands in. A long `a == 1 OR a == 2 OR …` chain does count;
 pass the values as a bind variable and test them with `IN`.
 
-Clause and operator keywords are reserved and cannot name a variable:
+Clause and operator keywords are reserved and cannot name a variable, or a
+collection outside [backticks](#names):
 `AGGREGATE`, `ANALYZE`, `AND`, `ANY`, `ASC`, `COLLATE`, `COLLECT`,
 `COUNT`, `DESC`, `DISTINCT`, `EXPLAIN`, `FALSE`, `FILTER`, `FOR`, `IN`,
 `INBOUND`, `INTO`, `LET`, `LIMIT`, `NOT`, `NULL`, `OR`, `OUTBOUND`,
@@ -865,7 +913,7 @@ starts a clause or ends the chain.
 
 A path such as `d.address.city` is one step however many names it has. A
 field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
-level each.
+level each, and so is each `[index]`.
 
 ### Value nesting
 
@@ -881,8 +929,19 @@ expression tree and over values. They are sized from measured stack use.
 
 ## Parse Errors
 
-Parse errors report a 1-based line and column position when the failure comes
-from the grammar, formatted as `parse error at line L, column C: <message>`.
+A parse error names the position (line and column, from 1), the text found
+there, what could stand in its place and, where one is near enough, the word
+that was probably meant:
+
+```text
+parse error at line 1, column 16: unexpected `FLITER`: expected an operator, FOR, LET, FILTER, COLLECT, SORT, LIMIT, RETURN, INSERT, UPDATE, REPLACE, REMOVE or UPSERT; did you mean `FILTER`?
+```
+
+A suggestion is also made for the operators of other languages (`=`, `&&`,
+`||`, `!`), for a string between single quotes and for a misspelt function
+name (`` unknown function `LENGHT`; did you mean `LENGTH`? ``). The form
+`parse error at line L, column C: <message>` is stable; the message is written
+for people and may change.
 
 ## Comments
 
@@ -902,7 +961,6 @@ The validator checks:
 - variables are declared once, and traversal variables are distinct
 - variable names do not use reserved words
 - object projection fields are unique
-- collection names do not use reserved words
 - every function name is known and called with an accepted number of
   arguments; `VECTOR_SEARCH` is not used as a normal function
 - `LIMIT` is greater than zero and at most 10,000; a `LIMIT`
@@ -1340,6 +1398,7 @@ Still unsupported:
 - user-defined functions
 - string interpolation
 - block comments
-- quoted identifiers
+- quoted variable names (collections and fields can be [quoted](#names))
+- computed object keys (`{ [expr]: 1 }`) and ranges in brackets (`xs[1..3]`)
 - wildcard projections
 - backend-specific storage hints

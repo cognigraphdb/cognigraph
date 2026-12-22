@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::ast::*;
 use crate::functions;
+use crate::spelling::nearest;
 
 mod mutation;
 
@@ -37,9 +38,6 @@ pub enum ValidationError {
 
     #[error("identifier `{0}` is not in scope")]
     UnknownIdentifier(String),
-
-    #[error("collection name `{0}` is reserved")]
-    ReservedCollectionName(String),
 
     #[error("function name `{0}` is reserved")]
     ReservedFunctionName(String),
@@ -91,8 +89,11 @@ pub enum ValidationError {
     #[error("invalid COLLATE locale `{0}`")]
     InvalidCollation(String),
 
-    #[error("unknown function `{0}`")]
-    UnknownFunction(String),
+    #[error("unknown function `{name}`{}", did_you_mean(*.nearest))]
+    UnknownFunction {
+        name: String,
+        nearest: Option<&'static str>,
+    },
 
     #[error("function `{name}` expects {expected} argument(s), got {got}")]
     FunctionArity {
@@ -240,7 +241,10 @@ fn validate_query_tail(
                 aggregate.function.to_ascii_uppercase().as_str(),
                 "SUM" | "MIN" | "MAX" | "AVG"
             ) {
-                return Err(ValidationError::UnknownFunction(aggregate.function.clone()));
+                return Err(ValidationError::UnknownFunction {
+                    name: aggregate.function.clone(),
+                    nearest: nearest(&aggregate.function, ["SUM", "MIN", "MAX", "AVG"]),
+                });
             }
             validate_expr(&aggregate.expr, &scope)?;
             insert_var(&mut group_scope, &aggregate.name)?;
@@ -319,25 +323,17 @@ fn validate_for_clause(
     scope: &mut BTreeSet<String>,
 ) -> Result<(), ValidationError> {
     match for_clause {
-        ForClause::Collection { var, collection } => {
-            // A bare name that is an in-scope variable iterates that
-            // variable (resolved at plan time); otherwise it must be a
-            // legal collection name.
-            if !scope.contains(collection) {
-                validate_collection_name(collection)?;
-            }
+        // The name is an in-scope variable or a collection, resolved at plan
+        // time. A reserved word is refused by the parser, which knows whether
+        // it was quoted.
+        ForClause::Collection { var, .. } => {
             insert_var(scope, var)?;
         }
         ForClause::Expression { var, expr } => {
             validate_expr(expr, scope)?;
             insert_var(scope, var)?;
         }
-        ForClause::VectorSearch {
-            var,
-            collection,
-            vector,
-        } => {
-            validate_collection_name(collection)?;
+        ForClause::VectorSearch { var, vector, .. } => {
             validate_vector_input(vector)?;
             insert_var(scope, var)?;
         }
@@ -347,10 +343,8 @@ fn validate_for_clause(
             path_var,
             max_depth,
             start,
-            edge_collection,
             ..
         } => {
-            validate_collection_name(edge_collection)?;
             if *max_depth > options.max_traversal_depth {
                 return Err(ValidationError::TraversalDepthTooLarge {
                     depth: *max_depth,
@@ -369,14 +363,6 @@ fn validate_for_clause(
     }
 
     Ok(())
-}
-
-fn validate_collection_name(name: &str) -> Result<(), ValidationError> {
-    if is_reserved_word(name) {
-        Err(ValidationError::ReservedCollectionName(name.to_string()))
-    } else {
-        Ok(())
-    }
 }
 
 fn validate_vector_input(expr: &Expr) -> Result<(), ValidationError> {
@@ -449,6 +435,7 @@ fn any_expr(expr: &Expr, hit: &impl Fn(&Expr) -> bool) -> bool {
             Expr::Binary { left, right, .. } => any_expr(left, hit) || any_expr(right, hit),
             Expr::FunctionCall { args, .. } => args.iter().any(|arg| any_expr(arg, hit)),
             Expr::Field { base, .. } => any_expr(base, hit),
+            Expr::Index { base, index } => any_expr(base, hit) || any_expr(index, hit),
             Expr::Array(items) => items.iter().any(|item| any_expr(item, hit)),
             Expr::Object(fields) => fields.iter().any(|field| any_expr(&field.value, hit)),
             Expr::Conditional {
@@ -506,6 +493,10 @@ fn validate_expr(expr: &Expr, scope: &BTreeSet<String>) -> Result<(), Validation
             }
         }
         Expr::Field { base, .. } => validate_expr(base, scope)?,
+        Expr::Index { base, index } => {
+            validate_expr(base, scope)?;
+            validate_expr(index, scope)?;
+        }
         Expr::Conditional {
             condition,
             then_branch,
@@ -539,7 +530,10 @@ fn validate_expr(expr: &Expr, scope: &BTreeSet<String>) -> Result<(), Validation
                 return Err(ValidationError::ReservedFunctionName(name.clone()));
             }
             let Some(def) = functions::lookup(name) else {
-                return Err(ValidationError::UnknownFunction(name.clone()));
+                return Err(ValidationError::UnknownFunction {
+                    name: name.clone(),
+                    nearest: nearest(name, functions::FUNCTIONS.iter().map(|f| f.name)),
+                });
             };
             if args.len() < def.min_args || def.max_args.is_some_and(|max| args.len() > max) {
                 return Err(ValidationError::FunctionArity {
@@ -566,7 +560,11 @@ fn is_reserved_function_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("VECTOR_SEARCH")
 }
 
-fn is_reserved_word(word: &str) -> bool {
+fn did_you_mean(nearest: Option<&str>) -> String {
+    nearest.map_or_else(String::new, |name| format!("; did you mean `{name}`?"))
+}
+
+pub(crate) fn is_reserved_word(word: &str) -> bool {
     matches!(
         word.to_ascii_uppercase().as_str(),
         "AGGREGATE"

@@ -151,6 +151,13 @@ export function missingBindVariableDiagnostics(
       inString = true;
       continue;
     }
+    if (character === "`") {
+      // A quoted name may hold anything; one with a doubled backtick reads
+      // as two names side by side, which is the same to this scan.
+      const end = query.indexOf("`", index + 1);
+      index = end < 0 ? query.length : end;
+      continue;
+    }
     if (character === "/" && query[index + 1] === "/") {
       while (index < query.length && query[index] !== "\n") index += 1;
       continue;

@@ -7,11 +7,11 @@ mutation_query = { (for_clause ~ (let_clause | filter_clause)*)? ~ mutation_clau
 mutation_clause = { upsert_clause | insert_clause | update_clause | replace_clause | remove_clause }
 // Mutation operands are additive expressions: a bare IN would be ambiguous
 // with the collection separator. Parenthesize to use comparisons.
-insert_clause = { kw_insert ~ add_expr ~ kw_into ~ ident }
-update_clause = { kw_update ~ add_expr ~ kw_with ~ add_expr ~ kw_in ~ ident }
-replace_clause = { kw_replace ~ add_expr ~ kw_with ~ add_expr ~ kw_in ~ ident }
-remove_clause = { kw_remove ~ add_expr ~ kw_in ~ ident }
-upsert_clause = { kw_upsert ~ add_expr ~ kw_insert ~ add_expr ~ kw_update ~ add_expr ~ kw_in ~ ident }
+insert_clause = { kw_insert ~ add_expr ~ kw_into ~ collection }
+update_clause = { kw_update ~ add_expr ~ kw_with ~ add_expr ~ kw_in ~ collection }
+replace_clause = { kw_replace ~ add_expr ~ kw_with ~ add_expr ~ kw_in ~ collection }
+remove_clause = { kw_remove ~ add_expr ~ kw_in ~ collection }
+upsert_clause = { kw_upsert ~ add_expr ~ kw_insert ~ add_expr ~ kw_update ~ add_expr ~ kw_in ~ collection }
 
 // One rule may not be readable through two alternatives that both reach a
 // nested expression: a failure inside would then be found twice at every level
@@ -27,32 +27,32 @@ expr_for = { ident ~ kw_in ~ expr }
 // Requiring all three turned `FOR v IN 1..1 OUTBOUND x edges` into a parse
 // error, which reads as "traversal is unsupported" rather than "name the edge".
 traversal_for = {
-    ident ~ ("," ~ ident ~ ("," ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr ~ ident
+    ident ~ (comma ~ ident ~ (comma ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr ~ collection
 }
 
 depth_range = { uint ~ ".." ~ uint }
 direction = { kw_outbound | kw_inbound | kw_any }
 
-let_clause = { kw_let ~ ident ~ "=" ~ expr }
+let_clause = { kw_let ~ ident ~ equals ~ expr }
 // A parenthesized full read query.
-subquery = { "(" ~ read_query ~ ")" }
+subquery = { "(" ~ read_query ~ close_paren }
 filter_clause = { kw_filter ~ expr }
-collect_clause = { kw_collect ~ (collect_binding ~ ("," ~ collect_binding)*)? ~ collect_aggregate? ~ collect_into? ~ collect_count? }
-collect_aggregate = { kw_aggregate ~ aggregate_binding ~ ("," ~ aggregate_binding)* }
-aggregate_binding = { ident ~ "=" ~ ident ~ "(" ~ expr ~ ")" }
-collect_binding = { ident ~ "=" ~ expr }
-collect_into = { kw_into ~ ident ~ ("=" ~ expr)? }
+collect_clause = { kw_collect ~ (collect_binding ~ (comma ~ collect_binding)*)? ~ collect_aggregate? ~ collect_into? ~ collect_count? }
+collect_aggregate = { kw_aggregate ~ aggregate_binding ~ (comma ~ aggregate_binding)* }
+aggregate_binding = { ident ~ equals ~ ident ~ open_paren ~ expr ~ close_paren }
+collect_binding = { ident ~ equals ~ expr }
+collect_into = { kw_into ~ ident ~ (equals ~ expr)? }
 collect_count = { kw_with ~ kw_count ~ kw_into ~ ident }
-sort_clause = { kw_sort ~ sort_key ~ ("," ~ sort_key)* ~ (kw_collate ~ string)? }
+sort_clause = { kw_sort ~ sort_key ~ (comma ~ sort_key)* ~ (kw_collate ~ string)? }
 sort_key = { expr ~ sort_direction? }
 sort_direction = { kw_asc | kw_desc }
-limit_clause = { kw_limit ~ limit_value ~ ("," ~ limit_value)? }
+limit_clause = { kw_limit ~ limit_value ~ (comma ~ limit_value)? }
 limit_value = { uint | bind_var }
 return_clause = { kw_return ~ kw_distinct? ~ expr }
 
 expr = { ternary_expr }
 // D3: `cond ? then : else`. Right-associative via `expr` in both branches.
-ternary_expr = { or_expr ~ ("?" ~ expr ~ ":" ~ expr)? }
+ternary_expr = { or_expr ~ ("?" ~ expr ~ colon ~ expr)? }
 or_expr = { and_expr ~ (or_op ~ and_expr)* }
 and_expr = { comparison_expr ~ (and_op ~ comparison_expr)* }
 // A leading NOT covers the whole comparison after it: `NOT a IN b` is
@@ -63,11 +63,12 @@ comparison_expr = { kw_not* ~ add_expr ~ (comparison_op ~ add_expr)? }
 add_expr = { mul_expr ~ (add_op ~ mul_expr)* }
 mul_expr = { unary_expr ~ (mul_op ~ unary_expr)* }
 unary_expr = { unary_operation | postfix_expr }
-// Postfix field access, so a function result can be projected:
-// `DOCUMENT(e._to).name`, `FIRST(xs).year`. A bare `e._to` still parses
-// as `path`, which primary tries first.
-postfix_expr = { primary ~ field_access* }
-field_access = { "." ~ ident }
+// Postfix access, so any value can be read into: `DOCUMENT(e._to).name`,
+// `d.tags[0]`. A bare `e._to` still parses as `path`, which primary tries
+// first; the builder folds what follows it into the same path where it can.
+postfix_expr = { primary ~ (field_access | index_access)* }
+field_access = { "." ~ name }
+index_access = { "[" ~ expr ~ close_bracket }
 
 unary_operation = { unary_op ~ unary_expr }
 unary_op = { kw_not | "-" }
@@ -81,22 +82,48 @@ mul_op = { "*" | "/" }
 // `subquery` precedes the parenthesized-expr alternative so `(FOR ...)` is a
 // subquery while `(1 + 2)` stays an expression. Anywhere but as the whole value
 // of a LET it is desugared into a synthetic LET by the parser.
-primary = { function_call | object | array | bind_var | string | number | boolean | null | subquery | path | "(" ~ expr ~ ")" }
-// `NOT (x)` is an operator and its operand, never a call or a name.
-function_call = { !kw_not ~ ident ~ "(" ~ (expr ~ ("," ~ expr)*)? ~ ")" }
-object = { "{" ~ (object_field ~ ("," ~ object_field)*)? ~ "}" }
-object_field = { ident ~ (":" ~ expr)? }
-array = { "[" ~ (expr ~ ("," ~ expr)*)? ~ "]" }
-path = { !kw_not ~ ident ~ ("." ~ ident)* }
+primary = { function_call | object | array | bind_var | string | number | boolean | null | subquery | path | "(" ~ expr ~ close_paren }
+// `NOT (x)` is an operator and its operand, never a call.
+function_call = { !kw_not ~ ident ~ "(" ~ (expr ~ (comma ~ expr)*)? ~ close_paren }
+object = { "{" ~ (object_field ~ (comma ~ object_field)*)? ~ close_brace }
+object_field = { string ~ colon ~ expr | name ~ (colon ~ expr)? }
+array = { "[" ~ (expr ~ (comma ~ expr)*)? ~ close_bracket }
+path = { (quoted | !reserved ~ ident) ~ ("." ~ name)* }
 // One token: no space between `@` and the name.
 bind_var = ${ "@" ~ ident }
 
+// Variables and functions are named by `ident`. A collection or a field is
+// named in the store, by any text, so a name may be quoted; a backtick in it
+// is written twice.
+name = _{ quoted | ident }
+collection = _{ quoted | !reserved ~ ident }
+quoted = @{ "`" ~ ("``" | !"`" ~ ANY)+ ~ "`" }
 ident = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 uint = @{ ASCII_DIGIT+ }
 number = @{ "-"? ~ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? }
 boolean = { kw_true | kw_false }
 null = { kw_null }
 string = @{ "\"" ~ ( "\\\"" | "\\\\" | "\\/" | "\\b" | "\\f" | "\\n" | "\\r" | "\\t" | "\\u" ~ ASCII_HEX_DIGIT{4} | !("\"" | "\\") ~ ANY )* ~ "\"" }
+
+// A mark that a query can lack is a rule of its own: Pest reports a failure
+// where a rule was tried, and says nothing about a literal.
+equals = { "=" }
+comma = { "," }
+colon = { ":" }
+open_paren = { "(" }
+close_paren = { ")" }
+close_bracket = { "]" }
+close_brace = { "}" }
+
+// Words that name no variable, and no collection unless quoted, so that a
+// clause with an operand left out does not take the next keyword for it. The
+// validator holds the same list for the variables a query declares.
+reserved = {
+    kw_aggregate | kw_analyze | kw_and | kw_any | kw_asc | kw_desc | kw_collate | kw_collect
+    | kw_count | kw_distinct | kw_explain | kw_into | kw_let | kw_with | kw_filter | kw_for
+    | kw_in | kw_inbound | kw_limit | kw_not | kw_null | kw_or | kw_outbound | kw_return
+    | kw_sort | kw_true | kw_false | kw_vector_search
+}
 
 // Keywords are atomic with a word-boundary guard so they never prefix-match
 // into identifiers (e.g. `FORd`, `INitems`).
@@ -131,6 +158,7 @@ kw_or = @{ ^"OR" ~ !ident_char }
 kw_outbound = @{ ^"OUTBOUND" ~ !ident_char }
 kw_return = @{ ^"RETURN" ~ !ident_char }
 kw_sort = @{ ^"SORT" ~ !ident_char }
+kw_vector_search = @{ ^"VECTOR_SEARCH" ~ !ident_char }
 kw_true = @{ ^"TRUE" ~ !ident_char }
 
 ident_char = _{ ASCII_ALPHANUMERIC | "_" }

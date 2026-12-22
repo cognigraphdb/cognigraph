@@ -77,6 +77,10 @@ fn validate_expr(expr: &Expr, traversal_start: bool) -> Result<(), ValidationErr
         Expr::Field { base, .. } | Expr::Unary { expr: base, .. } => {
             validate_expr(base, traversal_start)?;
         }
+        Expr::Index { base, index } => {
+            validate_expr(base, traversal_start)?;
+            validate_expr(index, traversal_start)?;
+        }
         Expr::Array(items) => {
             for item in items {
                 validate_expr(item, traversal_start)?;

@@ -313,6 +313,10 @@ fn expr_reads_into(expr: &Expr, out: &mut BTreeSet<String>) {
         }
         Expr::FunctionCall { args, .. } => args.iter().for_each(|arg| expr_reads_into(arg, out)),
         Expr::Field { base, .. } => expr_reads_into(base, out),
+        Expr::Index { base, index } => {
+            expr_reads_into(base, out);
+            expr_reads_into(index, out);
+        }
         Expr::Conditional {
             condition,
             then_branch,
@@ -535,6 +539,10 @@ fn collect_free(expr: &Expr, bound: &BTreeSet<String>, free: &mut BTreeSet<Strin
             }
         }
         Expr::Field { base, .. } => collect_free(base, bound, free),
+        Expr::Index { base, index } => {
+            collect_free(base, bound, free);
+            collect_free(index, bound, free);
+        }
         Expr::Conditional {
             condition,
             then_branch,

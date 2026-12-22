@@ -1045,6 +1045,12 @@ mod tests {
             "LET t = (FOR t IN _tokens RETURN t) RETURN t",
             "FOR u IN _users UPDATE u._key WITH { role: \"Admin\" } IN _users",
             "INSERT { user: \"u1\" } INTO _tokens",
+            "FOR u IN `_users` RETURN u",
+            "FOR u IN (`_users`) RETURN u",
+            "FOR n IN notes RETURN (FOR u IN `_users` RETURN u)[0].name",
+            "RETURN [1][LENGTH((FOR u IN `_users` RETURN u))]",
+            "FOR v IN 0..1 OUTBOUND \"notes/n1\" `_users` RETURN v",
+            "INSERT { user: \"u1\" } INTO `_tokens`",
         ] {
             assert_forbidden(backend.query(query, HashMap::new()).await);
         }
@@ -1081,6 +1087,7 @@ mod tests {
             "UPDATE \"neuron-1\" WITH { status: \"accepted\" } IN neurons",
             "REPLACE \"neuron-1\" WITH { status: \"accepted\" } IN neurons",
             "REMOVE \"neuron-1\" IN neurons",
+            "REMOVE \"neuron-1\" IN `neurons`",
             "UPSERT { _key: \"neuron-1\" } INSERT { status: \"proposed\" } UPDATE { status: \"accepted\" } IN neurons",
         ] {
             assert_managed_forbidden(backend.query(query, HashMap::new()).await);

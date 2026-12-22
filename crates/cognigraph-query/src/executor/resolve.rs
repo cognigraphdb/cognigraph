@@ -391,6 +391,7 @@ fn expr_reads(expr: &crate::ast::Expr) -> usize {
         // `DOCUMENT(x).name` is a Field over the call, so this arm is what
         // makes the common form detectable at all.
         Expr::Field { base, .. } => expr_reads(base),
+        Expr::Index { base, index } => expr_reads(base) + expr_reads(index),
         Expr::Array(items) => items.iter().map(expr_reads).sum(),
         Expr::Object(fields) => fields.iter().map(|f| expr_reads(&f.value)).sum(),
         Expr::Unary { expr, .. } => expr_reads(expr),
@@ -400,7 +401,13 @@ fn expr_reads(expr: &crate::ast::Expr) -> usize {
             then_branch,
             else_branch,
         } => expr_reads(condition) + expr_reads(then_branch) + expr_reads(else_branch),
-        _ => 0,
+        Expr::Identifier(_)
+        | Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Subquery(_) => 0,
     }
 }
 

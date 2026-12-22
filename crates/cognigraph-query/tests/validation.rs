@@ -144,12 +144,12 @@ fn rejects_vector_search_with_non_numeric_literal_array() {
 
 #[test]
 fn rejects_reserved_collection_name() {
-    let query = parse_query("FOR d IN RETURN RETURN d").unwrap();
-    let err = validate_query(&query).unwrap_err();
+    let err = parse_query("FOR d IN RETURN RETURN d").unwrap_err();
 
     assert_eq!(
-        err,
-        ValidationError::ReservedCollectionName("RETURN".into())
+        err.to_string(),
+        "parse error at line 1, column 10: unexpected `RETURN`: expected an expression; `RETURN` \
+         is a reserved word and names a collection only between backticks"
     );
 }
 
@@ -166,9 +166,48 @@ fn rejects_reserved_vector_function_call() {
 
 #[test]
 fn rejects_reserved_variable_name() {
-    let query = parse_query("FOR filter IN documents RETURN filter").unwrap();
+    let query = parse_query("FOR filter IN documents RETURN 1").unwrap();
     assert!(matches!(
         validate_query(&query),
         Err(ValidationError::ReservedVariableName(name)) if name == "filter"
     ));
+    let err = parse_query("FOR filter IN documents RETURN filter").unwrap_err();
+    assert_eq!(
+        err.message,
+        "unexpected `filter`: expected an expression or DISTINCT; `filter` is a reserved word"
+    );
+}
+
+/// The grammar refuses a reserved word where a variable is read and the
+/// validator where one is declared; the two lists have to be the same.
+#[test]
+fn the_grammar_and_the_validator_reserve_the_same_words() {
+    let grammar = include_str!("../src/grammar.pest");
+    let (_, reserved) = grammar.split_once("\nreserved = {").unwrap();
+    let reserved = reserved.split_once('}').unwrap().0;
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter_map(|name| name.strip_prefix("kw_"))
+            .map(str::to_ascii_uppercase)
+            .collect()
+    };
+    let reserved = words(reserved);
+    let mut all = words(grammar);
+    all.sort();
+    all.dedup();
+    assert!(reserved.len() > 25 && all.len() > reserved.len());
+    for word in all {
+        let read = parse_query(&format!("LET x = 1 RETURN {word}"));
+        let declared = validate_query(&parse_query(&format!("LET {word} = 1 RETURN 1")).unwrap());
+        if reserved.contains(&word) {
+            let constant = ["TRUE", "FALSE", "NULL"].contains(&word.as_str());
+            assert_eq!(read.is_ok(), constant, "{word}");
+            assert!(
+                matches!(declared, Err(ValidationError::ReservedVariableName(_))),
+                "{word}"
+            );
+        } else {
+            assert!(read.is_ok() && declared.is_ok(), "{word}");
+        }
+    }
 }

@@ -124,7 +124,17 @@ FOR v, e, p IN 1..3 OUTBOUND @start document_relations
 ```
 
 (bind `start` to e.g. `"docs/a1"`; directions: `OUTBOUND`, `INBOUND`,
-`ANY`). Vector search as a source:
+`ANY`). `e` is the last edge of each path, so this filter says nothing about
+the edges before it. To ask it of every edge, look for one that fails it in
+the path:
+
+```cgql
+FOR v, e, p IN 1..3 OUTBOUND @start document_relations
+  FILTER LENGTH((FOR x IN p.edges FILTER NOT x.confidence >= 0.8 RETURN 1)) == 0
+  RETURN { vertex: v._id, hops: p.depth }
+```
+
+Vector search as a source:
 
 ```cgql
 FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
@@ -169,9 +179,9 @@ cap first.
 
 ## DataOps queries worth keeping around
 
-(Note the shape: a subquery is only valid as a `LET`'s whole value —
-`LENGTH(FOR ...)` inline does not parse. Bind the subquery first, then
-measure it.)
+(Note the shape: a subquery stands in parentheses of its own, so an inline
+one is `LENGTH((FOR ... RETURN 1))` with two pairs. Binding it with `LET`
+first, as here, reads better and does the same work.)
 
 ```cgql
 // collections' health after a load: docs with no chunks

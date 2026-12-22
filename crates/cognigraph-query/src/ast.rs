@@ -8,6 +8,14 @@ pub(crate) fn is_synthetic_var(name: &str) -> bool {
     name.starts_with('$')
 }
 
+/// The names the engine invents. Any other name starting with `$` is free for
+/// a collection or a field, which are named in the store.
+pub(crate) fn is_generated_var(name: &str) -> bool {
+    ["$sq", "$edge_", "$path_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 /// A parsed CGQL query.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Query {
@@ -95,8 +103,27 @@ impl Query {
                 Expr::FunctionCall { args, .. } => {
                     args.iter().for_each(|arg| walk_expr(arg, scope, out))
                 }
+                Expr::Field { base, .. } => walk_expr(base, scope, out),
+                Expr::Index { base, index } => {
+                    walk_expr(base, scope, out);
+                    walk_expr(index, scope, out);
+                }
+                Expr::Conditional {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    walk_expr(condition, scope, out);
+                    walk_expr(then_branch, scope, out);
+                    walk_expr(else_branch, scope, out);
+                }
                 Expr::Subquery(query) => query.collect_collections(&mut scope.clone(), out),
-                _ => {}
+                Expr::Identifier(_)
+                | Expr::BindVar(_)
+                | Expr::String(_)
+                | Expr::Number(_)
+                | Expr::Bool(_)
+                | Expr::Null => {}
             }
         }
 
@@ -394,6 +421,13 @@ pub enum Expr {
     Field {
         base: Box<Expr>,
         name: String,
+    },
+    /// `base[index]`: an element of an array by position, a field of an object
+    /// by name; null for anything else. A literal name on an identifier is part
+    /// of its path instead, so `d["a"]` and `d.a` are one expression.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
     },
     /// `cond ? then : otherwise`. Only `true` takes the then-branch, matching
     /// how FILTER treats truth — a non-boolean condition is not "truthy".

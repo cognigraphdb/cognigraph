@@ -3,8 +3,9 @@ use pest::iterators::Pair;
 use crate::ast::*;
 
 use super::expr::{
-    build_expr, first_non_keyword, is_keyword_rule, next_non_keyword, next_text, parse_string,
+    build_expr, first_non_keyword, is_fixed, next_non_keyword, next_text, parse_string, parts,
 };
+use super::names::{bare_name, innermost, name_of, root_of};
 use super::{ParseError, Rule};
 
 pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseError> {
@@ -13,29 +14,22 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
         Rule::expr_for => {
             let mut inner = source.into_inner();
             let var = next_text(&mut inner, "FOR variable")?;
-            let expr = build_expr(next_non_keyword(&mut inner, "FOR source expression")?)?;
-            Ok(match expr {
-                // A bare single-segment identifier is a name: an in-scope
-                // variable or a collection, resolved at plan time.
-                Expr::Identifier(parts) if parts.len() == 1 => ForClause::Collection {
+            let source = next_non_keyword(&mut inner, "FOR source expression")?;
+            // A bare name is an in-scope variable or a collection, resolved at
+            // plan time.
+            if let Some(name) = bare_name(source.clone()) {
+                let collection = root_of(&name)?;
+                return Ok(ForClause::Collection { var, collection });
+            }
+            if let Some((collection, vector)) = vector_search(source.clone()) {
+                return Ok(ForClause::VectorSearch {
                     var,
-                    collection: parts.into_iter().next().unwrap(),
-                },
-                Expr::FunctionCall { name, args } if is_vector_search(&name, &args) => {
-                    let mut args = args.into_iter();
-                    match (args.next(), args.next()) {
-                        (Some(Expr::Identifier(mut parts)), Some(vector)) => {
-                            ForClause::VectorSearch {
-                                var,
-                                collection: parts.remove(0),
-                                vector,
-                            }
-                        }
-                        _ => return Err(ParseError::new("invalid VECTOR_SEARCH source")),
-                    }
-                }
-                expr => ForClause::Expression { var, expr },
-            })
+                    collection: name_of(&collection),
+                    vector: build_expr(vector)?,
+                });
+            }
+            let expr = build_expr(source)?;
+            Ok(ForClause::Expression { var, expr })
         }
         Rule::traversal_for => {
             let mut inner = source.into_inner();
@@ -81,11 +75,21 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
     }
 }
 
-/// `VECTOR_SEARCH(collection, vector)` as a `FOR` source. Any other use of the
-/// name stays a call, which validation refuses as reserved.
-fn is_vector_search(name: &str, args: &[Expr]) -> bool {
-    name.eq_ignore_ascii_case("VECTOR_SEARCH")
-        && matches!(args, [Expr::Identifier(parts), _] if parts.len() == 1)
+/// The collection and the vector of a `VECTOR_SEARCH(collection, vector)`
+/// source. Any other use of the name stays a call, which validation refuses as
+/// reserved.
+fn vector_search(source: Pair<'_, Rule>) -> Option<(Pair<'_, Rule>, Pair<'_, Rule>)> {
+    let call = innermost(source);
+    if call.as_rule() != Rule::function_call {
+        return None;
+    }
+    let mut parts = parts(call);
+    if !parts.next()?.as_str().eq_ignore_ascii_case("VECTOR_SEARCH") {
+        return None;
+    }
+    let collection = bare_name(parts.next()?)?;
+    let vector = parts.next()?;
+    parts.next().is_none().then_some((collection, vector))
 }
 
 fn build_depth_range(pair: Pair<'_, Rule>) -> Result<(u32, u32), ParseError> {
@@ -131,7 +135,7 @@ pub(super) fn build_sort_clause(pair: Pair<'_, Rule>) -> Result<SortClause, Pars
                         direction = SortDirection::Desc;
                     }
                 }
-                rule if is_keyword_rule(rule) => {}
+                rule if is_fixed(rule) => {}
                 _ => expr = Some(build_expr(part)?),
             }
         }
@@ -215,7 +219,7 @@ pub(super) fn build_collect_clause(pair: Pair<'_, Rule>) -> Result<CollectClause
                 let mut inner = part.into_inner();
                 let name = next_text(&mut inner, "INTO variable")?;
                 let projection = inner
-                    .find(|p| !is_keyword_rule(p.as_rule()))
+                    .find(|p| !is_fixed(p.as_rule()))
                     .map(build_expr)
                     .transpose()?;
                 into = Some(CollectInto { name, projection });
@@ -248,7 +252,7 @@ pub(super) fn build_let_clause(pair: Pair<'_, Rule>) -> Result<LetClause, ParseE
 pub(super) fn build_limit_clause(pair: Pair<'_, Rule>) -> Result<LimitClause, ParseError> {
     let values = pair
         .into_inner()
-        .filter(|pair| !is_keyword_rule(pair.as_rule()))
+        .filter(|pair| !is_fixed(pair.as_rule()))
         .map(build_limit_value)
         .collect::<Result<Vec<_>, _>>()?;
     match values.as_slice() {

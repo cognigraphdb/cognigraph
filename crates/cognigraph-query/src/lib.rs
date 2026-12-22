@@ -8,6 +8,7 @@ pub mod executor;
 pub mod functions;
 mod parser;
 pub mod planner;
+mod spelling;
 pub mod validation;
 
 pub use ast::*;

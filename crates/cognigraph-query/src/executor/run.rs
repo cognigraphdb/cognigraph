@@ -127,7 +127,7 @@ fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Val
     }
 }
 
-/// Value at `path` inside `doc`, mirroring `eval_identifier`: a missing
+/// Value at `path` inside `doc`, mirroring `identifier_ref`: a missing
 /// segment yields null rather than an error.
 pub(super) type Materialized = HashMap<usize, SiteRows>;
 
@@ -890,6 +890,7 @@ fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
         Expr::Binary { left, right, .. } => bound_in(left, row) && bound_in(right, row),
         Expr::FunctionCall { args, .. } => args.iter().all(|a| bound_in(a, row)),
         Expr::Field { base, .. } => bound_in(base, row),
+        Expr::Index { base, index } => bound_in(base, row) && bound_in(index, row),
         Expr::Conditional {
             condition,
             then_branch,
@@ -914,6 +915,7 @@ pub(super) fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
         Expr::Binary { left, right, .. } => mentions_var(left, var) || mentions_var(right, var),
         Expr::FunctionCall { args, .. } => args.iter().any(|a| mentions_var(a, var)),
         Expr::Field { base, .. } => mentions_var(base, var),
+        Expr::Index { base, index } => mentions_var(base, var) || mentions_var(index, var),
         Expr::Conditional {
             condition,
             then_branch,

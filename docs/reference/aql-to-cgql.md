@@ -18,17 +18,17 @@ directory into a new Native store.
 
 ## Ten things to know before you start
 
-1. **Strings are double-quoted only.** `'single'` quotes and backtick
-   identifiers are parse errors. Object keys in literals are bare identifiers
-   (`{ title: d.title }`), not quoted strings.
+1. **Strings are double-quoted only.** `'single'` quotes are a parse error.
+   Backticks quote collection and field names as in AQL, but not variables;
+   the `´` quotes AQL also accepts are not supported.
 2. **No `LIKE`, no `=~`, no `%`.** Use `CONTAINS`, `STARTS_WITH`, `REGEX_TEST`;
    there is no modulo operator.
 3. **`LIMIT` takes literal integers or bind variables**, not expressions:
    `LIMIT @offset, @count` works (since v2.7.25); `LIMIT @n + 1` does not.
 4. **No `@@collection` bind variables.** Collection names are identifiers in
    the query text.
-5. **No bracket access.** `d.attr` and `d.a.b` work; `d["attr"]`, `d[@key]` and
-   `arr[0]` do not. Use `FIRST`, `LAST`, `SLICE` for arrays.
+5. **Bracket access reads one part.** `d["attr"]`, `d[@key]`, `arr[0]` and
+   `arr[-1]` work; a range (`arr[1..3]`) does not. Use `SLICE`.
 6. **No array operators.** `arr[*]`, `arr[* FILTER …]`, `ALL IN`, `ANY IN`,
    `NONE IN`: rewrite as a subquery or `FOR` over the array.
 7. **One `LIMIT`, one `SORT`, and `FILTER` may not follow them.** AQL lets you
@@ -109,10 +109,13 @@ directory into a new Native store.
 | `ALL ==`, `ANY ==`, `NONE ==`, `ALL IN`, `ANY IN`, `NONE IN` | none | `LENGTH((FOR x IN arr FILTER x == v RETURN 1)) > 0` |
 | `arr[*]`, `arr[*].attr`, `arr[* FILTER …]` | none | `(FOR x IN arr RETURN x.attr)` |
 | `arr[**]` | `FLATTEN(arr, depth)` | Rewrite |
-| `arr[0]`, `arr[-1]`, `arr[1..3]` | `FIRST(arr)`, `LAST(arr)`, `SLICE(arr, 1, 3)` | Rewrite |
-| `doc["attr"]`, `doc[@key]` | none; only `doc.attr` paths | Dynamic attribute access is not expressible; project explicitly |
-| `doc.`attr with spaces`` | none | Not supported |
-| `{ "quoted key": 1 }` | `{ key: 1 }` identifiers only | Rewrite keys |
+| `arr[0]`, `arr[-1]` | same | Supported |
+| `arr[1..3]` | `SLICE(arr, 1, 3)` | Rewrite |
+| `doc["attr"]`, `doc[@key]` | same | Supported |
+| `arr["0"]`, `doc[0]` | `null` | Differs: AQL converts the index |
+| `` doc.`attr with spaces` `` | same; a backtick in a name is doubled | Supported |
+| `{ "quoted key": 1 }` | same | Supported |
+| `{ [expr]: 1 }` computed key | none | Not supported |
 | `{ x }` shorthand | same | Supported |
 | `'string'` | `"string"` | Rewrite |
 | `1e6`, `0x1F`, `.5` | not supported; digits with optional fraction only | Rewrite |

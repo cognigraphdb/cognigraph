@@ -1,0 +1,1 @@
+FOR d IN documents LET at = LENGTH(d.title) - 5 SORT ["p", "q", "r"][at], d._key RETURN d._key

@@ -1,0 +1,62 @@
+import { expect, spyOn, test } from "bun:test";
+import { cgqlLanguage } from "./cgql-language.ts";
+
+const warnings = spyOn(console, "warn");
+
+/// Each piece of `text` with the style the highlighter gives it.
+function tokens(text: string): [string, string][] {
+  const found: [string, string][] = [];
+  cgqlLanguage.language.parser.parse(text).iterate({
+    enter(node) {
+      if (node.name !== "Document") found.push([text.slice(node.from, node.to), node.name]);
+    },
+  });
+  return found;
+}
+
+const source = (path: string) => Bun.file(new URL(`../../../${path}`, import.meta.url)).text();
+const styleOf = (word: string) => tokens(word)[0]?.[1];
+
+test("every function the engine registers is shown as a function", async () => {
+  const registry = await source("crates/cognigraph-query/src/functions/mod.rs");
+  const names = [...registry.matchAll(/^ {8}name: "([A-Z_]+)",$/gm)].map((match) => match[1]!);
+  expect(names.length).toBeGreaterThan(40);
+  const plain = styleOf("some_name");
+  const known = styleOf("LENGTH");
+  expect(known).not.toBe(plain);
+  expect(names.filter((name) => styleOf(name) !== known)).toEqual([]);
+  // And nothing else: a word shown as a function should be callable.
+  const module = await source("ui/src/lib/cgql-language.ts");
+  const list = module.slice(module.indexOf("const functions"), module.indexOf("const parser"));
+  const shown = [...list.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]!);
+  expect(shown.toSorted()).toEqual(names.toSorted());
+});
+
+test("the editor knows every style the highlighter names", () => {
+  tokens('FOR d IN c // note\nRETURN [LENGTH(d.x), @y, "s", -1.5, true, null, { k: 1 } ? 1 : 2]');
+  expect(warnings).not.toHaveBeenCalled();
+});
+
+test("every keyword of the grammar is shown as one", async () => {
+  const grammar = await source("crates/cognigraph-query/src/grammar.pest");
+  const words = [...grammar.matchAll(/^kw_\w+ = @\{ \^"([A-Z]+)"/gm)].map((match) => match[1]!);
+  expect(words.length).toBeGreaterThan(30);
+  const styles = new Set([styleOf("FOR"), styleOf("TRUE"), styleOf("NULL")]);
+  expect(words.filter((word) => !styles.has(styleOf(word)!))).toEqual([]);
+});
+
+test("a name after a dot is a field, whatever it spells", () => {
+  const field = tokens("d.title").at(-1)![1];
+  for (const name of ["count", "length", "not", "null", "true"]) {
+    expect(tokens(`d.${name}`).at(-1)).toEqual([name, field]);
+    // The dot reaches one word only.
+    expect(tokens(`d.${name} AND`).at(-1)).toEqual(["AND", styleOf("FOR")!]);
+  }
+});
+
+test("a quoted name is one name", () => {
+  for (const name of ["`my-items`", "`FOR d IN`", '`a"b`', "`a``b`", "`a // b`"]) {
+    expect(tokens(`FOR d IN ${name} RETURN d`)[3]).toEqual([name, tokens("items")[0]![1]]);
+    expect(tokens(`d.${name}`).at(-1)).toEqual([name, tokens("d.title").at(-1)![1]]);
+  }
+});

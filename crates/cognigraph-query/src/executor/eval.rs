@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::ast::{BinaryOp, Expr, UnaryOp};
 use crate::functions::{self, exact_integer, integer_value};
 
+use super::access::{eval_field, eval_index};
 use super::depth::check_depth;
 use super::memory::MemoryMeter;
 use super::{BindVars, Binding, Env, ExecutionError};
@@ -42,6 +43,14 @@ pub(super) struct EvalCtx<'a> {
     /// Set once this round of a backend read has met a read it could not
     /// resolve yet; see [`eval_expr`].
     pub provisional: Option<&'a AtomicBool>,
+}
+
+impl<'a> EvalCtx<'a> {
+    pub fn bind_var(&self, name: &str) -> Result<&'a Value, ExecutionError> {
+        self.bind_vars
+            .get(name)
+            .ok_or_else(|| ExecutionError::BindVariableNotFound(name.to_string()))
+    }
 }
 
 /// `IN` lists that are the same for every row of a query, hashed once:
@@ -101,10 +110,7 @@ fn cached_list(
     }
     let set = match list {
         Expr::BindVar(name) => {
-            let value = ctx
-                .bind_vars
-                .get(name)
-                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            let value = ctx.bind_var(name)?;
             check_depth(value)?;
             membership_of(value)
         }
@@ -154,10 +160,7 @@ fn eval_in(
     };
     match list {
         Expr::BindVar(name) => {
-            let value = ctx
-                .bind_vars
-                .get(name)
-                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            let value = ctx.bind_var(name)?;
             check_depth(value)?;
             Ok(contains(value))
         }
@@ -226,7 +229,11 @@ pub(super) fn is_provisional(flag: Option<&AtomicBool>) -> bool {
     flag.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
 }
 
-fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, ExecutionError> {
+pub(super) fn eval_node(
+    expr: &Expr,
+    env: &Env,
+    ctx: &EvalCtx<'_>,
+) -> Result<Value, ExecutionError> {
     match expr {
         Expr::Conditional {
             condition,
@@ -241,22 +248,10 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
             };
             eval_node(taken, env, ctx)
         }
-        Expr::Field { base, name } => {
-            let value = eval_node(base, env, ctx)?;
-            Ok(value.get(name).cloned().unwrap_or(Value::Null))
-        }
-        Expr::Identifier(parts) => eval_identifier(parts, env, ctx),
-        Expr::BindVar(name) => {
-            let value = ctx
-                .bind_vars
-                .get(name)
-                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
-            check_depth(value)?;
-            if let Some(memory) = ctx.memory {
-                memory.read_value(value)?;
-            }
-            Ok(value.clone())
-        }
+        Expr::Field { base, name } => eval_field(base, name, env, ctx),
+        Expr::Index { base, index } => eval_index(base, index, env, ctx),
+        Expr::Identifier(parts) => read(identifier_ref(parts, env)?, ctx),
+        Expr::BindVar(name) => read(ctx.bind_var(name)?, ctx),
         Expr::String(value) => {
             if let Some(memory) = ctx.memory {
                 memory.read(48 + value.len() as u64)?;
@@ -290,7 +285,10 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
 }
 
 /// The value an identifier path names, in place.
-fn identifier_ref<'v>(parts: &[String], env: &'v Env) -> Result<&'v Value, ExecutionError> {
+pub(super) fn identifier_ref<'v>(
+    parts: &[String],
+    env: &'v Env,
+) -> Result<&'v Value, ExecutionError> {
     let Some(root) = parts.first() else {
         return Ok(&NULL);
     };
@@ -312,12 +310,8 @@ fn identifier_ref<'v>(parts: &[String], env: &'v Env) -> Result<&'v Value, Execu
     Ok(value)
 }
 
-fn eval_identifier(
-    parts: &[String],
-    env: &Env,
-    ctx: &EvalCtx<'_>,
-) -> Result<Value, ExecutionError> {
-    let value = identifier_ref(parts, env)?;
+/// A copy of a value the query holds.
+pub(super) fn read(value: &Value, ctx: &EvalCtx<'_>) -> Result<Value, ExecutionError> {
     // Checked and counted before the copy, so a value that is too deep or
     // over budget is never duplicated.
     check_depth(value)?;

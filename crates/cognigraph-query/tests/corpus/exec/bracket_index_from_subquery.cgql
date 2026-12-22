@@ -1,0 +1,1 @@
+FOR d IN documents FILTER d._key == "a" RETURN { x: [10, 20][(FOR r IN relationships FILTER r._from == d._id RETURN r.confidence)[1] == null ? 0 : 1] }

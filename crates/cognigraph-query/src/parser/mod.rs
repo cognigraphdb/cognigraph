@@ -1,6 +1,8 @@
 mod clauses;
 mod expr;
 mod limits;
+mod messages;
+mod names;
 
 use std::collections::BTreeSet;
 
@@ -15,7 +17,7 @@ use clauses::{
     build_collect_clause, build_for_clause, build_let_clause, build_limit_clause,
     build_mutation_clause, build_sort_clause,
 };
-use expr::{build_expr, is_keyword_rule, single_inner};
+use expr::{build_expr, is_fixed, single_inner};
 pub use limits::{MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NESTING, MAX_QUERY_BYTES};
 
 #[derive(Parser)]
@@ -38,13 +40,21 @@ impl ParseError {
         }
     }
 
-    fn from_pest(error: pest::error::Error<Rule>) -> Self {
+    /// An error about the text of `pair`.
+    fn at(pair: &Pair<'_, Rule>, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            line_col: Some(pair.as_span().start_pos().line_col()),
+        }
+    }
+
+    fn from_pest(error: &pest::error::Error<Rule>, input: &str) -> Self {
         let (line, column) = match error.line_col {
             LineColLocation::Pos((line, column)) => (line, column),
             LineColLocation::Span((line, column), _) => (line, column),
         };
         Self {
-            message: error.variant.message().into_owned(),
+            message: messages::describe(error, input),
             line_col: Some((line, column)),
         }
     }
@@ -72,7 +82,8 @@ pub fn parse_query(input: &str) -> Result<Query, ParseError> {
     // The grammar and every later pass recurse over the expression tree, so
     // the text is bounded before any of them runs.
     limits::check_query_text(input)?;
-    let mut pairs = CgqlParser::parse(Rule::query, input).map_err(ParseError::from_pest)?;
+    let mut pairs = CgqlParser::parse(Rule::query, input)
+        .map_err(|error| ParseError::from_pest(&error, input))?;
     let query_pair = pairs
         .next()
         .ok_or_else(|| ParseError::new("parser produced no query"))?;
@@ -111,6 +122,7 @@ fn build_query(pair: Pair<'_, Rule>) -> Result<Query, ParseError> {
 /// entry point for parenthesized subqueries (their pair IS a read_query).
 /// Subquery bind_vars stay empty; the top-level query collects them all.
 pub(super) fn build_subquery(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
+    let _level = limits::deeper(1)?;
     let body = pair
         .into_inner()
         .find(|p| p.as_rule() == Rule::read_query)
@@ -231,6 +243,10 @@ fn hoist_expr(
             }
         }
         Expr::Field { base, .. } => hoist_expr(base, counter, out)?,
+        Expr::Index { base, index } => {
+            hoist_expr(base, counter, out)?;
+            hoist_expr(index, counter, out)?;
+        }
         Expr::Unary { expr, .. } => hoist_expr(expr, counter, out)?,
         Expr::Binary { left, right, .. } => {
             hoist_expr(left, counter, out)?;
@@ -250,7 +266,12 @@ fn hoist_expr(
             hoist_expr(then_branch, counter, out)?;
             hoist_expr(else_branch, counter, out)?;
         }
-        _ => {}
+        Expr::Identifier(_)
+        | Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null => {}
     }
     Ok(())
 }
@@ -282,7 +303,7 @@ pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError
                 for part in child.into_inner() {
                     match part.as_rule() {
                         Rule::kw_distinct => distinct = true,
-                        rule if is_keyword_rule(rule) => {}
+                        rule if is_fixed(rule) => {}
                         _ => return_expr = Some(build_expr(part)?),
                     }
                 }
@@ -387,6 +408,10 @@ fn collect_bind_vars_expr(expr: &Expr, vars: &mut BTreeSet<String>) {
         }
         Expr::Subquery(query) => collect_bind_vars_into(query, vars),
         Expr::Field { base, .. } => collect_bind_vars_expr(base, vars),
+        Expr::Index { base, index } => {
+            collect_bind_vars_expr(base, vars);
+            collect_bind_vars_expr(index, vars);
+        }
         Expr::Conditional {
             condition,
             then_branch,

@@ -217,12 +217,26 @@ fn pushdown_json(pushdown: &ScanPushdown) -> Value {
                     PushValue::Literal(value) => value.to_string(),
                     PushValue::Bind(name) => format!("@{name}"),
                 };
-                format!(".{} {op} {value}", p.path.join("."))
+                let path: Vec<String> = p.path.iter().map(|name| spelled(name)).collect();
+                format!(".{} {op} {value}", path.join("."))
             })
             .collect::<Vec<_>>(),
         "all_filters_pushed": pushdown.all_filters_pushed,
         "fetch_limit": pushdown.fetch_limit.as_ref().map(super::limit::render_pushdown),
     })
+}
+
+/// A field name as a query writes it, so that a dot inside one does not read
+/// as two.
+fn spelled(name: &str) -> String {
+    let plain = !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if plain {
+        name.to_string()
+    } else {
+        format!("`{}`", name.replace('`', "``"))
+    }
 }
 
 /// Stage labels in exactly the order `run_body_staged`/`apply_tail` record

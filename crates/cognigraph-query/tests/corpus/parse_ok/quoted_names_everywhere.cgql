@@ -1,0 +1,1 @@
+FOR a IN `my-items` FOR v, e IN 1..2 ANY a.`from-id` `my-links` COLLECT k = a["x y"], m = v.tags[0] RETURN { k, "m n": m }

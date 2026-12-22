@@ -401,6 +401,10 @@ fn collect_attrs(
             }
         }
         Expr::Field { base, .. } => collect_attrs(base, var, attrs, whole),
+        Expr::Index { base, index } => {
+            collect_attrs(base, var, attrs, whole);
+            collect_attrs(index, var, attrs, whole);
+        }
         Expr::Conditional {
             condition,
             then_branch,
