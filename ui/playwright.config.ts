@@ -17,10 +17,11 @@ export default defineConfig({
   maxFailures: 1,
   forbidOnly: true,
   timeout: 30_000,
-  // The whole suite, on one worker: 145 s on a development machine, and CI
-  // takes up to 1.8 times as long for the same checks. The limit is at least
-  // twice that, so that a slow runner finishes and a hung run still ends.
-  globalTimeout: 600_000,
+  // The whole suite, on one worker: about 570 s for 291 tests on a
+  // development machine. It runs in the push gate, not on CI. The limit
+  // leaves room for a loaded or slower machine and still ends a hung run.
+  // Raise it as the suite grows.
+  globalTimeout: 1_800_000,
   expect: { timeout: 8_000 },
   outputDir: `./test-results/${edition}/artifacts`,
   reporter: [["list"], ["json", { outputFile: `./test-results/${edition}/results.json` }]],

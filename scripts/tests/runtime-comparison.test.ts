@@ -44,7 +44,7 @@ afterEach(() => {
   for (const created of spies.splice(0)) created.mockRestore();
 });
 function spy<T extends object, K extends keyof T>(object: T, key: K) {
-  // biome-ignore lint/suspicious/noExplicitAny: spyOn's key type is narrower than keyof.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- spyOn's key type is narrower than keyof.
   const created = spyOn(object, key as any);
   created.mockClear();
   spies.push(created);

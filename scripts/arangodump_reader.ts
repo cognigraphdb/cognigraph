@@ -5,6 +5,7 @@
 // outcome, error codes, collections, documents, carried constraints and
 // reported dispositions. It favors clarity over speed and holds one collection
 // in memory at a time; data files are streamed.
+
 import { createHash } from "node:crypto";
 import {
   createReadStream,
@@ -15,8 +16,9 @@ import {
   statSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { createGunzip } from "node:zlib";
-import { byCodePoint, dumps, type Json, PyFloat, parseTyped, plain, truthy } from "./lib/pyjson";
+import { gzipMembers } from "./lib/arangodump-gzip";
+import { parseDumpJson } from "./lib/arangodump-json";
+import { byCodePoint, dumps, type Json, PyFloat, plain, truthy } from "./lib/pyjson";
 
 const ROOT = resolve(import.meta.dir, "..");
 export const REPORT_SCHEMA = "cognigraph-arangodump-report-v1";
@@ -39,10 +41,24 @@ const KINDS: Record<number, string> = { 2: "document", 3: "edge" };
 type Problem = { code: string } & Record<string, Json>;
 type Reserved = [Set<string>, Set<string>];
 
+// A decimal's PyFloat wrapper is a JSON scalar, even on a path ending in ".value".
 const isObject = (value: Json): value is Record<string, Json> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !(value instanceof PyFloat);
+const optionalString = (value: Json): string | null => (typeof value === "string" ? value : null);
 const get = (value: Json, key: string, fallback: Json = null): Json =>
   isObject(value) && Object.hasOwn(value, key) ? value[key] : fallback;
+
+// Native counts only retained containers, including the document itself.
+// A typed decimal is still a scalar at the last level.
+function exceedsDocumentDepth(value: Json, remaining = 100): boolean {
+  if (!Array.isArray(value) && !isObject(value)) return false;
+  if (remaining === 0) return true;
+  const children = Array.isArray(value) ? value : Object.values(value);
+  return children.some((child: Json) => exceedsDocumentDepth(child, remaining - 1));
+}
 
 /** CGQL reserved words and server-owned collection names, read from the Rust
  * sources so the contract cannot drift from what the server refuses. */
@@ -101,15 +117,17 @@ function failureName(failure: Error & { code?: string }): string {
   return "OSError";
 }
 
-// bytes.strip() removes only these: space, \t, \n, \v, \f, \r.
-const ASCII_SPACE = new Set([9, 10, 11, 12, 13, 32]);
+// Match Rust's u8::is_ascii_whitespace, which excludes vertical tab.
+const ASCII_SPACE = new Set([9, 10, 12, 13, 32]);
 
 /** Yields [line number, raw bytes] with record and expansion bounds. */
 async function* linesOf(path: string, name: string, limits: Limits, budget: { expanded: number }) {
   let number = 0;
   const take = function* (raw: Buffer): Generator<[number, Buffer]> {
     number++;
-    budget.expanded += raw.length;
+    // The CLI stops at the first byte over the record limit. The rest of
+    // this stream buffer must not change another collection's budget.
+    budget.expanded += Math.min(raw.length, limits.max_record_bytes + 1);
     if (raw.length > limits.max_record_bytes)
       throw new Rejected(error("record_too_large", { file: name, line: number }));
     if (budget.expanded > limits.max_expanded_bytes)
@@ -117,26 +135,37 @@ async function* linesOf(path: string, name: string, limits: Limits, budget: { ex
     if (!raw.every((byte) => ASCII_SPACE.has(byte))) yield [number, raw];
   };
   const source = createReadStream(path);
-  let stream: NodeJS.ReadableStream = source;
-  if (name.endsWith(".gz")) {
-    const gunzip = createGunzip();
-    source.on("error", (failure) => gunzip.destroy(failure));
-    stream = source.pipe(gunzip);
+  const stream = name.endsWith(".gz") ? gzipMembers(source) : source;
+  // A line can span many inflater buffers or members. Grow a reusable
+  // buffer so a short fragment never retains a whole inflater buffer.
+  let pending = Buffer.alloc(0);
+  let size = 0;
+  function append(part: Buffer) {
+    if (size + part.length > pending.length) {
+      const larger = Buffer.alloc(Math.max(pending.length * 2, size + part.length));
+      pending.copy(larger, 0, 0, size);
+      pending = larger;
+    }
+    part.copy(pending, size);
+    size += part.length;
+    return pending.subarray(0, size);
   }
-  let pending: Buffer = Buffer.alloc(0);
   try {
     for await (const chunk of stream) {
-      pending = pending.length ? Buffer.concat([pending, chunk as Buffer]) : (chunk as Buffer);
-      let at = pending.indexOf(10);
-      while (at >= 0) {
-        yield* take(pending.subarray(0, at + 1));
-        pending = pending.subarray(at + 1);
-        at = pending.indexOf(10);
+      let start = 0;
+      for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, start)) {
+        const part = chunk.subarray(start, at + 1);
+        yield* take(size ? append(part) : part);
+        size = 0;
+        start = at + 1;
       }
-      // A line already past the record bound fails as that line would once complete.
-      if (pending.length > limits.max_record_bytes) yield* take(pending);
+      if (start < chunk.length) {
+        const partial = append(chunk.subarray(start));
+        // A line already past the record bound fails even without a newline.
+        if (size > limits.max_record_bytes) yield* take(partial);
+      }
     }
-    if (pending.length) yield* take(pending);
+    if (size) yield* take(pending.subarray(0, size));
   } catch (failure) {
     if (failure instanceof Rejected) throw failure;
     throw new Rejected(
@@ -147,14 +176,12 @@ async function* linesOf(path: string, name: string, limits: Limits, budget: { ex
   }
 }
 
-const DECODER = new TextDecoder("utf-8", { fatal: true });
-
 /** Canonical form of a unique constraint's values; null when a sparse constraint skips the document. */
 export function valueKey(document: Json, fields: string[], sparse: boolean): string | null {
   const values: Json[] = [];
   for (const field of fields) {
     let current: Json = document;
-    for (const part of field.split(".")) current = isObject(current) ? get(current, part) : null;
+    for (const part of field.split(".")) current = get(current, part);
     if (current === null && sparse) return null;
     values.push(current);
   }
@@ -163,7 +190,7 @@ export function valueKey(document: Json, fields: string[], sparse: boolean): str
 
 type Layout = {
   structures: Map<string, string>;
-  data: Map<string, [number, string][]>;
+  data: Map<string, [bigint, string][]>;
   views: string[];
   ignored: string[];
 };
@@ -184,13 +211,19 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
   }
   const names = new Set(entries);
   const marker = join(directory, "ENCRYPTION");
-  if (existsSync(marker) && new TextDecoder().decode(readFileSync(marker)).trim() !== "none") {
+  // Match Rust str::trim, including NEL and excluding a byte-order mark.
+  if (
+    existsSync(marker) &&
+    !/^\p{White_Space}*none\p{White_Space}*$/u.test(
+      new TextDecoder("utf-8", { ignoreBOM: true }).decode(readFileSync(marker)),
+    )
+  ) {
     throw new Rejected(error("encrypted_unsupported"));
   }
   if (!names.has("dump.json")) throw new Rejected(error("missing_dump_metadata"));
   let metadata: Json;
   try {
-    metadata = JSON.parse(DECODER.decode(readFileSync(join(directory, "dump.json"))));
+    metadata = plain(parseDumpJson(readFileSync(join(directory, "dump.json"))));
   } catch {
     throw new Rejected(error("corrupt_dump_metadata"));
   }
@@ -214,7 +247,7 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
     else if (data) {
       const stem = data.groups?.stem as string;
       const part = data.groups?.part;
-      layout.data.set(stem, [...(layout.data.get(stem) ?? []), [part ? Number(part) : -1, name]]);
+      layout.data.set(stem, [...(layout.data.get(stem) ?? []), [part ? BigInt(part) : -1n, name]]);
     } else if (view) layout.views.push(view.groups?.name as string);
     else throw new Rejected(error("unknown_layout", { file: name }));
   }
@@ -245,6 +278,7 @@ function indexesOf(
   definitions: Json[],
   notCarried: Json[],
 ): Constraint[] | null {
+  const names = new Set<string>();
   const carried: Constraint[] = [];
   for (const index of definitions) {
     const type = get(index, "type");
@@ -264,6 +298,23 @@ function indexesOf(
     if (UNIQUE_TYPES.has(type) && flat && truthy(get(index, "unique"))) {
       if (kind === "edge") reason = "edge_unique_unsupported";
       else {
+        // Match the fields and index names that Native can store.
+        if (
+          fields.some(
+            (field) => typeof field === "string" && /^(?:_vector|_rev)(?:\.|$)/.test(field),
+          )
+        )
+          return null;
+        const label = get(index, "name", `${fields.join("_")}_unique`);
+        if (
+          typeof label !== "string" ||
+          ["", ".", ".."].includes(label) ||
+          label.includes("/") ||
+          label.includes("\0") ||
+          names.has(label)
+        )
+          return null;
+        names.add(label);
         carried.push({
           collection: name,
           unique: true,
@@ -274,7 +325,12 @@ function indexesOf(
       }
     } else if (UNIQUE_TYPES.has(type) && flat) reason = "non_unique_index";
     else reason = "unsupported_index_type";
-    notCarried.push({ collection: name, kind: "index", detail: get(index, "name"), reason });
+    notCarried.push({
+      collection: name,
+      kind: "index",
+      detail: optionalString(get(index, "name")),
+      reason,
+    });
   }
   return carried;
 }
@@ -306,7 +362,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
     if (!(failure instanceof Rejected)) throw failure;
     return { ...report, status: "rejected", errors: [failure.problem] };
   }
-  report.database = get(metadata, "database");
+  report.database = optionalString(get(metadata, "database"));
   report.ignored = layout.ignored;
   report.files = readdirSync(directory)
     .sort(byCodePoint)
@@ -316,7 +372,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
       return { path: name, bytes: statSync(path).size, sha256: sha256(path) };
     });
   const envelope = truthy(metadata.useEnvelope);
-  const split = [...layout.data.values()].some((parts) => parts.some(([part]) => part >= 0));
+  const split = [...layout.data.values()].some((parts) => parts.some(([part]) => part >= 0n));
   const reserved = reservedNames();
   const budget = { expanded: 0 };
   const errors = report.errors;
@@ -339,7 +395,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
     let name: string;
     let kind: string;
     try {
-      structure = JSON.parse(DECODER.decode(readFileSync(join(directory, structureName))));
+      structure = plain(parseDumpJson(readFileSync(join(directory, structureName))));
       parameters = get(structure, "parameters", undefined);
       name = get(parameters, "name", undefined);
       const type = get(parameters, "type");
@@ -361,6 +417,11 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
       failed.add(name);
       continue;
     }
+    if (loaded.has(name) || failed.has(name)) {
+      errors.push(error("duplicate_collection", { collection: name, file: structureName }));
+      failed.add(name);
+      continue;
+    }
     if (truthy(get(parameters, "schema"))) {
       report.not_carried.push({
         collection: name,
@@ -378,7 +439,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
       });
     }
     const keyOptions = get(parameters, "keyOptions");
-    const keyType = get(truthy(keyOptions) ? keyOptions : {}, "type", "traditional");
+    const keyType = optionalString(get(keyOptions, "type")) ?? "traditional";
     if (keyType !== "traditional") {
       report.not_carried.push({
         collection: name,
@@ -387,8 +448,9 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
         reason: "unsupported_metadata",
       });
     }
-    const parts = [...(layout.data.get(stem) ?? [])].sort(
-      (a, b) => a[0] - b[0] || byCodePoint(a[1], b[1]),
+    // Compare the full decimal part numbers before breaking ties by filename.
+    const parts = [...(layout.data.get(stem) ?? [])].sort(([a, first], [b, second]) =>
+      a === b ? byCodePoint(first, second) : a < b ? -1 : 1,
     );
     if (!parts.length && !split) {
       errors.push(error("missing_data_file", { collection: name }));
@@ -418,7 +480,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
         )) {
           let record: Json;
           try {
-            record = parseTyped(DECODER.decode(raw));
+            record = parseDumpJson(raw);
           } catch {
             throw new Rejected(error("corrupt_data_file", { file: dataName, line: number }));
           }
@@ -433,7 +495,7 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
             record = get(record, "data");
           }
           const key = get(record, "_key");
-          if (typeof key !== "string" || !key) {
+          if (typeof key !== "string" || !key || key.includes("\0")) {
             throw new Rejected(error("invalid_document", { file: dataName, line: number }));
           }
           if (documents.has(key))
@@ -449,8 +511,19 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
           ) {
             throw new Rejected(error("invalid_edge", { collection: name, key }));
           }
+          if (Object.hasOwn(record, "_vector")) {
+            throw new Rejected(
+              error("reserved_document_field", { collection: name, key, detail: "_vector" }),
+            );
+          }
+          const { _id: _ignoredId, _rev: _ignoredRev, ...kept } = record;
+          if (exceedsDocumentDepth(kept)) {
+            throw new Rejected(error("document_too_deep", { file: dataName, line: number }));
+          }
+          // Native assigns the canonical identity even when the dump omitted it.
+          const stored = { ...record, _id: `${name}/${key}` };
           constraints.forEach((constraint, at) => {
-            const value = valueKey(record, constraint.fields, constraint.sparse);
+            const value = valueKey(stored, constraint.fields, constraint.sparse);
             const seen = held[at] as Set<string>;
             if (value !== null && seen.has(value)) {
               throw new Rejected(error("unique_violation", { collection: name, key }));
@@ -458,7 +531,6 @@ export async function read(directoryArg: string, overrides: Partial<Limits> = {}
             if (value !== null) seen.add(value);
           });
           if (Object.hasOwn(record, "_rev")) report.dropped._rev++;
-          const { _id: _ignoredId, _rev: _ignoredRev, ...kept } = record;
           documents.set(key, plain(kept));
         }
       }

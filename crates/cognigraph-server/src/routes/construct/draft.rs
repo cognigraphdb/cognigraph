@@ -125,7 +125,9 @@ pub(super) async fn draft_sync(
     // before any completion is spent, and again just before the write.
     let tenant = current_tenant();
     refuse_active_draft_job(&state, &tenant, &req.space_type).await?;
-    let documents = req.per_document.then(|| group_chunks_by_title(&req.chunks));
+    let documents = req
+        .per_document
+        .then(|| group_chunks_by_title(req.chunks.iter().cloned()));
     let report = match &documents {
         Some(docs) => {
             cognigraph_construct::draft_space_type_per_document(

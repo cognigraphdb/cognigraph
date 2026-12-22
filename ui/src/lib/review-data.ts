@@ -49,7 +49,7 @@ export async function loadSpaceTypes(api: CogniGraphApi, signal: AbortSignal): P
           !Array.isArray(catalog.collections) ||
           catalog.collections.some((entry) => !entry || typeof entry.name !== "string")
         ) {
-          throw new Error("Invalid collection catalog response.");
+          throw new Error("Invalid collection catalog response.", { cause: error });
         }
         if (!catalog.collections.some((entry) => entry.name === "space_types")) return [];
       }

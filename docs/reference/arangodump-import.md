@@ -76,6 +76,41 @@ cognigraph import --from-arangodump DUMP_DIR --output STORE [--dry-run] [--repor
 Data files are streamed line by line. The importer never holds a whole
 collection or dump as one JSON value.
 
+Each gzip file must contain one or more complete, adjacent gzip members.
+A line can span members. Padding, intervening bytes and invalid headers,
+checksums or lengths give `corrupt_data_file`. The reader processes complete
+lines before checking the member trailer. An earlier row error takes
+precedence, and a final line without a newline requires a clean end of file.
+When the compressed data itself is damaged, the importer first processes the
+complete lines that the bytes before the damaged byte decode to, at any
+compression level, and then gives `corrupt_data_file`. A row error among
+those lines, such as `invalid_document` or `unique_violation`, takes
+precedence. The preview and the import read the file the same way.
+
+For dump metadata, structures and individual data lines, use UTF-8 JSON
+without a byte-order mark. The parser accepts up to 127 nested objects and
+arrays, including any envelope. It rejects unpaired surrogate escapes and
+non-finite numbers. Integer literals in the range `-9223372036854775808`
+through `18446744073709551615` are stored exactly. Outside that range an
+integer literal is stored as the nearest double, and only when its digits name
+that double without changing it: the double's exact value
+(`18446744073709551616`), its shortest round-trip spelling
+(`18446744073709552000`), or the digits ArangoDB's own dump writes for it
+(`99999999999999990000000` for 1e23). Any other literal gives the error
+below, for example `18446744073709551617` and `18446744073709551618`, which
+would both silently become 2^64, and `-9223372036854775809`. Two spellings of
+one double are the same value, so a unique index refuses the second. Write
+arbitrary-precision identifiers as strings.
+Numbers with a fraction or exponent use double precision. These checks also
+apply to overwritten fields. The error is `corrupt_dump_metadata`,
+`corrupt_structure_file` or `corrupt_data_file` according to the source.
+
+Native accepts at most 100 levels in the stored document, counting its
+root object as level one. Empty arrays
+and objects count, and scalar values add no level. The envelope and the
+discarded top-level `_rev` do not count toward this second limit.
+A deeper document gives `document_too_deep` with the data file and line.
+
 ## Layout rules
 
 The directory must contain `dump.json` (`missing_dump_metadata`, or
@@ -97,26 +132,36 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
 - **Collections.** Structure type must be a JSON number. A string such as "2"
   gives `corrupt_structure_file`. Type 2 is a document collection, 3 an edge
   collection; both are created, including empty ones. System collections
-  (`_` prefix or `isSystem`) are excluded and listed.
+  (`_` prefix or `isSystem`) are excluded and listed. Only one non-system
+  structure may declare a given `parameters.name`. A second declaration
+  gives `duplicate_collection` with the collection name and the second
+  structure file. Several numbered data parts under one structure are valid.
 - **Names.** A collection name must be a CGQL identifier
   (`[A-Za-z][A-Za-z0-9_]*`, so `order-lines` and extended Unicode names are
   `incompatible_collection_name`) and must not be a CGQL reserved word or a
   collection the server owns (`count`, `facts`, `entities`, `side_views`…:
   `reserved_collection_name`). The reader takes both lists from the server
   sources. V1 does not rename.
-- **Documents.** `_key` must be a non-empty string (`invalid_document`) and
+- **Documents.** `_key` must be a non-empty string without NUL. An invalid
+  key gives `invalid_document` with the data file and line. Keys must be
   unique per collection (`duplicate_key`). `_id`, when present, must equal
   `<collection>/<_key>` (`identity_mismatch`); the stored `_id` is that same
-  value. `_rev` is dropped and counted. Every other field keeps its exact JSON
+  value. `_rev` is dropped and counted. Native reserves the top-level `_vector`
+  field for a marker it derives on reads. A document or edge that supplies it,
+  even as null, is refused with `reserved_document_field` before publication.
+  Rename the source field before exporting. Nested fields named `_vector`
+  are ordinary data. Every other field keeps its exact JSON
   value, including integers above 2^53, `1e+300`, empty objects, arrays and
   strings, and non-ASCII text. Imported documents are stored verbatim: no
   `created_at`/`updated_at` stamps and no edge `relation_type`/`confidence`
   defaults. Later writes through the API follow the ordinary stamping and
   edge-upsert rules.
 - **Order.** Within a collection the first problem in file order is reported
-  and the collection stops there; other collections are still checked. Edge
-  resolution, which runs once every collection has loaded, is the exception
-  below.
+  and the collection stops there. Its failing line counts toward the byte
+  limit. For an oversized line the reader stops after the first byte over
+  the line limit. Only earlier rows count toward dropped revisions. Other
+  collections are still checked. Edge resolution, which runs once every
+  collection has loaded, is the exception below.
 - **Edges.** `_from` and `_to` must both be `<collection>/<key>` strings
   (`invalid_edge`) and resolve to an imported document (`unresolved_edge`).
   An edge collection is checked in key order (code-point order of `_key`, the
@@ -127,8 +172,20 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
 - **Unique indexes.** A unique `persistent`, `hash` or `skiplist` index on
   plain field paths of a document collection becomes an enforced CogniGraph
   unique constraint with the same fields and `sparse` flag; the data is
-  checked against it first (`unique_violation`). A constraint keeps the
-  ArangoDB index name. A unique index of these types with a missing, empty
+  checked against it first (`unique_violation`). A dotted path descends
+  through JSON objects only. A path through a scalar or array counts as
+  missing, so a sparse constraint skips the row and a non-sparse constraint
+  uses null for that field. Keys preserve numeric type and the sign of
+  floating-point zero. Native reads `-0` as `-0.0`, distinct from both the
+  integer `0` and the floating-point `0.0`. A constraint keeps the
+  ArangoDB index name. An omitted name defaults to the fields joined with
+  underscores followed by `_unique`. The resulting name must be a nonempty
+  string other than `.` or `..` and contain neither slash nor NUL. Carried names
+  must be distinct within each collection, including generated names. The
+  reader checks uniqueness against the canonical `_id` even if it was omitted.
+  Paths rooted at `_rev` or `_vector` cannot be enforced. An invalid name or
+  unenforceable reserved path gives `corrupt_structure_file`.
+  A unique index of these types with a missing, empty
   or non-array field list or a blank field name gives `corrupt_structure_file` even on an empty
   collection. Unique indexes on edge collections are reported
   `edge_unique_unsupported`.
@@ -152,8 +209,14 @@ file with bytes and SHA-256, per-collection type and counts, carried
 `excluded` system collections, `ignored` files, `warnings`, `dropped._rev`, and
 `errors` with code and, where known, collection, key, file, line and count.
 Collections report their type and document count. The report never contains
-document bodies or credentials. The reference reader returns the same
-structure with the documents themselves in place of counts.
+document bodies or credentials. The reference reader returns documents in
+place of counts. It validates index names and reports the constraint fields
+and flags. The CLI report also includes each carried index name.
+
+Optional report labels use strings only. An absent or non-string source
+database or name of a non-carried index gives `null` in the report. An absent or
+non-string `keyOptions.type` is treated as the default generator and adds
+no omission entry. Carried index names still follow the validation rules above.
 
 ## Publication
 

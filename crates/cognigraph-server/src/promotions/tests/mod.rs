@@ -168,6 +168,7 @@ mod word_bounded_lifecycle;
 mod derivation_lifecycle;
 
 mod consumption_lifecycle;
+mod snapshot_evaluations;
 
 mod custody_restore_lifecycle;
 

@@ -8,6 +8,24 @@ pub(crate) enum JobOrigin {
     Incoming,
 }
 
+impl JobOrigin {
+    pub(super) fn evaluation_error(self, id: &str, error: CogniGraphError) -> CogniGraphError {
+        match (self, error) {
+            (Self::Stored, CogniGraphError::ValidationError(_)) => invalid_stored_evaluation(id),
+            (_, error) => error,
+        }
+    }
+}
+
+/// This boundary is reached only after reading an authoritative record.
+/// Keep caller validation errors for incoming jobs and avoid echoing stored
+/// questions or fact text in a decision response.
+fn invalid_stored_evaluation(id: &str) -> CogniGraphError {
+    CogniGraphError::DocumentConflict(format!(
+        "authoritative evaluation job `{id}` failed promotion validation"
+    ))
+}
+
 /// Why no promotion evaluation source could be produced.
 #[derive(Debug)]
 pub(crate) enum EvaluationSourceError {
@@ -79,7 +97,7 @@ impl JobManager {
         use EvaluationSourceError::{Damaged, Refused, Store};
         self.ensure_repository(tenant).await.map_err(Store)?;
         let mut stored = None;
-        for (collection, archived) in [(JOB_ARCHIVE_COLLECTION, true), (JOBS_COLLECTION, false)] {
+        for (collection, archived) in storage::JOB_LOOKUP {
             let read = CURRENT_TENANT
                 .scope(tenant.into(), self.raw_backend.get_document(collection, id))
                 .await;
@@ -133,9 +151,13 @@ impl JobManager {
             })?;
         self.promotion_evaluation_source_from_job(tenant, incarnation, job, JobOrigin::Stored)
             .map_err(|error| match error {
-                // Nothing is read here: a stored job whose input digest does
-                // not match is reported this way.
-                CogniGraphError::BackendError(_) => Damaged(error),
+                // This pure projection reports a stored digest mismatch as
+                // a job health error. For promotion it is a durable conflict.
+                // Actual store failures have already returned through Store.
+                CogniGraphError::BackendError(message) => {
+                    Damaged(CogniGraphError::DocumentConflict(message))
+                }
+                CogniGraphError::ValidationError(_) => Damaged(invalid_stored_evaluation(id)),
                 error => Refused(error),
             })
     }
@@ -156,7 +178,15 @@ impl JobManager {
         if archived {
             validate_archive_record(&job)?;
         }
+        let id = job.id.clone();
         self.promotion_evaluation_source_from_job(tenant, incarnation, job, origin)
+            .map_err(|error| match error {
+                // Stored digest damage still records job health inside the projection.
+                CogniGraphError::BackendError(message) => {
+                    CogniGraphError::DocumentConflict(message)
+                }
+                error => origin.evaluation_error(&id, error),
+            })
     }
 
     pub(super) fn promotion_evaluation_source_from_job(
@@ -199,15 +229,7 @@ impl JobManager {
                 )));
             }
         }
-        let (expected_distinct, forbidden_distinct) = validate_promotion_eval_spec(eval)?;
-        let eval_spec_digest = crate::promotions::canonical_digest(eval)?;
-        context.validate(
-            &eval.space_id,
-            &eval_spec_digest,
-            expected_distinct,
-            forbidden_distinct,
-        )?;
-        context.validate_runtime_backend(self.raw_backend.backend_name())?;
+        let eval_spec_digest = self.validate_evaluation_execution(eval, context)?;
         let result = job.result.as_ref().ok_or_else(|| {
             CogniGraphError::DocumentConflict(format!(
                 "succeeded evaluation job `{id}` has no result"
@@ -283,15 +305,7 @@ impl JobManager {
         let context_digest = context.digest()?;
         let execution_payload_digest = crate::promotions::canonical_digest(&job.body.payload)?;
         let result_digest = crate::promotions::canonical_digest(result)?;
-        let recomputed_input_digest = digest_json(&json!({
-            "kind": &job.kind,
-            "input": &job.body.input,
-        }))?;
-        let stored_input_digest = job
-            .input_digest
-            .strip_prefix("sha256:")
-            .unwrap_or(&job.input_digest);
-        if stored_input_digest != recomputed_input_digest {
+        if !job.input_digest_matches()? {
             if matches!(origin, JobOrigin::Incoming) {
                 return Err(CogniGraphError::DocumentConflict(format!(
                     "snapshot evaluation job `{id}` input digest mismatch"
@@ -340,6 +354,21 @@ impl JobManager {
             })?,
         };
         source.validate()?;
+        // Before receipts, workers could omit the derived flags. Keep the
+        // original result digest, but reject contradictory claims even if
+        // an independent replay repeats the same error.
+        for (field, expected) in [
+            ("recall_ok", source.recall.found == source.recall.total),
+            ("restraint_ok", source.restraint.violations == 0),
+        ] {
+            if let Some(value) = result.get(field)
+                && value.as_bool() != Some(expected)
+            {
+                return Err(CogniGraphError::ValidationError(format!(
+                    "evaluation job `{id}` has an invalid {field} flag"
+                )));
+            }
+        }
         Ok(source)
     }
 }

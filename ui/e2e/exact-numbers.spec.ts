@@ -1,4 +1,4 @@
-import { expect, login, test } from "./fixtures.ts";
+import { expect, fillQuery, login, test } from "./fixtures.ts";
 
 // Values a JavaScript number cannot hold (beyond 2^53) and a float with a
 // zero fraction. Written as raw JSON text so nothing on the test side parses them.
@@ -60,9 +60,7 @@ test("stored numbers are shown and kept exactly in the inspector, its edits and 
 
   // CGQL results.
   await page.goto("/query");
-  await page
-    .getByRole("textbox", { name: "CGQL query", exact: true })
-    .fill(`FOR d IN ${collection} FILTER d._key == "wide" RETURN d`);
+  await fillQuery(page, `FOR d IN ${collection} FILTER d._key == "wide" RETURN d`);
   const queried = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/search/query") && response.request().method() === "POST",

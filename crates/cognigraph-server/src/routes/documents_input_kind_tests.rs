@@ -45,6 +45,7 @@ async fn embedded_document_texts_are_embedded_as_documents() {
             batch_size: 1,
             upsert: false,
             update: false,
+            expected: None,
         }),
     )
     .await

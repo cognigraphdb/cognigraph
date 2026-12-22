@@ -1,18 +1,21 @@
-import { expect, login, test } from "./fixtures.ts";
+import { expect, fillQuery, login, test } from "./fixtures.ts";
 
 test("CodeMirror edits execute CGQL and Lua against the real server", async ({ page }) => {
   await page.goto("/query");
   await login(page);
   const query = 'RETURN { label: "Café β", value: 7 }';
-  await page.getByRole("textbox", { name: "CGQL query", exact: true }).fill(query);
+  await fillQuery(page, query);
+  // The editor posts its text to the same endpoint for validation, starting
+  // with the default query when it mounts; that answer can arrive after this
+  // point. Wait for the request that carries the typed query as it is.
   const queryResponse = page.waitForResponse(
     (response) =>
-      response.url().endsWith("/api/search/query") && response.request().method() === "POST",
+      response.url().endsWith("/api/search/query") &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON().query === query,
   );
   await page.getByRole("button", { name: "Run query", exact: true }).click();
-  const queried = await queryResponse;
-  expect(queried.status()).toBe(200);
-  expect(queried.request().postDataJSON().query).toBe(query);
+  expect((await queryResponse).status()).toBe(200);
   await expect(page.locator(".result-body")).toContainText("Café β");
 
   await page.getByRole("link", { name: "Lua", exact: true }).click();

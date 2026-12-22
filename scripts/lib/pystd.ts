@@ -202,7 +202,7 @@ function checkBracketedNetloc(netloc: string): void {
 }
 
 function checkNetloc(netloc: string): void {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII is the whole range.
+  // eslint-disable-next-line no-control-regex -- ASCII is the whole range.
   if (!netloc || /^[\x00-\x7f]*$/.test(netloc)) return;
   const bare = netloc.replace(/[@:#?]/g, "");
   const normal = bare.normalize("NFKC");
@@ -212,7 +212,7 @@ function checkNetloc(netloc: string): void {
 
 /** urllib.parse.urlsplit() with the default scheme and fragments allowed. */
 export function urlsplit(input: string): SplitResult {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: WHATWG C0 controls and space.
+  // eslint-disable-next-line no-control-regex -- WHATWG C0 controls and space.
   let url = input.replace(/^[\x00-\x20]+/, "").replace(/[\t\r\n]/g, "");
   let scheme = "";
   let netloc = "";

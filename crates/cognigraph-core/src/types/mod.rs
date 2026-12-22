@@ -4,6 +4,7 @@ mod number;
 mod predicate;
 mod search;
 mod storage;
+mod update_watch;
 
 pub use document::*;
 pub use graph::*;
@@ -11,3 +12,4 @@ pub use number::*;
 pub use predicate::*;
 pub use search::*;
 pub use storage::*;
+pub use update_watch::*;

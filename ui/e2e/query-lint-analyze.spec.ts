@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page, Response } from "@playwright/test";
-import { expect, headers, login, test } from "./fixtures.ts";
+import { expect, fillQuery, headers, login, test } from "./fixtures.ts";
 
 // The editor validates a query by asking the server for its plan. That
 // request never executes the query, whatever separates EXPLAIN from ANALYZE,
@@ -37,7 +37,7 @@ function queryResponses(page: Page, collection: string) {
 async function queryScreen(page: Page) {
   await page.goto("/query");
   await login(page);
-  return page.getByRole("textbox", { name: "CGQL query", exact: true });
+  await expect(page.getByRole("textbox", { name: "CGQL query", exact: true })).toBeVisible();
 }
 
 test("validation asks for the plan only, whatever separates EXPLAIN from ANALYZE", async ({
@@ -45,7 +45,7 @@ test("validation asks for the plan only, whatever separates EXPLAIN from ANALYZE
   request,
 }) => {
   const collection = await seeded(request);
-  const editor = await queryScreen(page);
+  await queryScreen(page);
   const seen = queryResponses(page, collection);
   const variants = [
     `EXPLAIN // inspect\nANALYZE FOR d IN ${collection} LIMIT 1 RETURN d`,
@@ -54,7 +54,7 @@ test("validation asks for the plan only, whatever separates EXPLAIN from ANALYZE
     `EXPLAIN ANALYZE FOR d IN ${collection} LIMIT 4 RETURN d`,
   ];
   for (const [index, variant] of variants.entries()) {
-    await editor.fill(variant);
+    await fillQuery(page, variant);
     const marker = `LIMIT ${index + 1} `;
     await expect
       .poll(() => seen.filter(({ query }) => query.includes(marker)).length, { timeout: 5_000 })
@@ -73,9 +73,9 @@ test("a query that starts with ANALYZE is marked in the editor and never sent", 
   request,
 }) => {
   const collection = await seeded(request);
-  const editor = await queryScreen(page);
+  await queryScreen(page);
   const seen = queryResponses(page, collection);
-  await editor.fill(`// leading\nANALYZE FOR d IN ${collection} RETURN d`);
+  await fillQuery(page, `// leading\nANALYZE FOR d IN ${collection} RETURN d`);
   const mark = page.locator(".cm-lintRange-error");
   await expect(mark).toBeVisible();
   await mark.hover();
@@ -88,7 +88,7 @@ test("a repeated ANALYZE is marked in the editor and never sent as a plan that r
   request,
 }) => {
   const collection = await seeded(request);
-  const editor = await queryScreen(page);
+  await queryScreen(page);
   const seen = queryResponses(page, collection);
   const mark = page.locator(".cm-lintRange-error");
   for (const prefix of [
@@ -97,9 +97,9 @@ test("a repeated ANALYZE is marked in the editor and never sent as a plan that r
     "explain\n  AnAlYzE\t// again\n\tanalyze",
   ]) {
     // A query without a diagnostic first, so the mark below is this one's.
-    await editor.fill("RETURN 1");
+    await fillQuery(page, "RETURN 1");
     await expect(mark).toHaveCount(0);
-    await editor.fill(`${prefix} FOR d IN ${collection} RETURN d`);
+    await fillQuery(page, `${prefix} FOR d IN ${collection} RETURN d`);
     await expect(mark).toBeVisible();
     await expect(mark).toHaveText(/^analyze$/i);
     await mark.hover();
@@ -110,9 +110,9 @@ test("a repeated ANALYZE is marked in the editor and never sent as a plan that r
 
 test("Run sends EXPLAIN ANALYZE as typed and the server executes it", async ({ page, request }) => {
   const collection = await seeded(request);
-  const editor = await queryScreen(page);
+  await queryScreen(page);
   const typed = `EXPLAIN // inspect\nANALYZE FOR d IN ${collection} LIMIT 1 RETURN d`;
-  await editor.fill(typed);
+  await fillQuery(page, typed);
   const run = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/api/search/query" &&

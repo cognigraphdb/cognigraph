@@ -18,7 +18,8 @@ enterprise = ["dep:cognigraph-artifacts"]
 cognigraph-artifacts = { path = "../cognigraph-artifacts", optional = true }
 cognigraph-core = { path = "../cognigraph-core" }
 cognigraph-native = { path = "../cognigraph-native" }
-flate2 = "1.1.10"
+# zlib-rs detects deflate damage exactly where zlib does, as the reference reader does.
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 reqwest = { workspace = true, features = ["blocking"] }
 rustix = { workspace = true, features = ["termios"] }
 serde = { workspace = true }

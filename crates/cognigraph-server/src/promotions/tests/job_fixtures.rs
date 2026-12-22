@@ -115,3 +115,38 @@ pub(super) fn governed_context(
     context.governance = Some(binding.clone());
     context
 }
+
+/// Check the missing-body refusal before testing a complete, conflicting job.
+pub(super) async fn restore_collision_body(
+    state: &AppState,
+    raw: &dyn GraphBackend,
+    snapshot: &Value,
+    id: &str,
+) {
+    // A header alone cannot establish whether the two complete records
+    // conflict. Import must leave even a supplied replacement body untouched.
+    let bodies = crate::jobs::JOB_BODIES_COLLECTION;
+    let result = state
+        .promotions
+        .import_snapshot(TENANT, INCARNATION, snapshot.clone())
+        .await;
+    assert!(
+        matches!(result, Err(CogniGraphError::UnreadableRecord(message))
+        if message.contains(&format!("{bodies}/{id}")))
+    );
+    assert!(
+        raw.get_document("collision_snapshot_should_not_apply", "marker")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(raw.get_document(bodies, id).await.unwrap().is_none());
+
+    // Restore only the matching detached body. The original conflict over
+    // finished_at_ms must still be detected before the marker is written.
+    raw.ensure_collection(bodies, CollectionType::Document)
+        .await
+        .unwrap();
+    let body = snapshot["collections"][bodies]["documents"][id].clone();
+    raw.create_document(bodies, body).await.unwrap();
+}

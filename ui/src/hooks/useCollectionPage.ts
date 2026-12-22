@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type CogniGraphApi } from "../api/client.ts";
-import { withWrites } from "../lib/acknowledged-writes.ts";
+import { type ConfirmRead, OverlappingWrites, withWrites } from "../lib/acknowledged-writes.ts";
 import { normalizeDocument } from "../lib/api-documents.ts";
 import { type PageRows, pageTotal, readCollectionPage } from "../lib/collection-paging.ts";
 import type { GraphDocument, JsonObject } from "../types.ts";
@@ -15,11 +15,19 @@ interface PageRequest {
    * page: one that is being edited or that the operator chose. A row that
    * was only selected with its page does not move the reader. */
   followedKey?: () => string | undefined;
+  /** Read an inspector row that left the page while confirming another key. */
+  confirmMoved?: ConfirmRead;
   createdKey?: string;
   /** A refresh already read the destination page. */
   onPage: (page: number) => void;
-  /** Rows were read from the server. */
-  onLoaded: (documents: GraphDocument[], offPage?: GraphDocument, missing?: string) => void;
+  beginObservation?: () => (rows: GraphDocument[], missing?: string[]) => void;
+  /** Rows were read from the server. `unsettled`: keys held back until a
+   * read confirms them; the full rows follow. */
+  onLoaded: (
+    documents: GraphDocument[],
+    offPage?: GraphDocument,
+    unsettled?: ReadonlySet<string>,
+  ) => void;
 }
 
 interface PageSource {
@@ -58,7 +66,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
   const [error, setError] = useState("");
   // The writes acknowledged while the page is being read, as in a search:
   // the rows may have been read before them.
-  const awaiting = useRef<PageSource & { writes: Map<string, GraphDocument | null> }>(undefined);
+  const awaiting = useRef<PageSource & { writes: OverlappingWrites }>(undefined);
   const refreshed = useRef(refreshes);
   const disconnected = useRef(false);
   const corrected = useRef<string>(undefined);
@@ -92,7 +100,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       return;
     }
     let active = true;
-    const own = { api, collection, writes: new Map<string, GraphDocument | null>() };
+    const own = { api, collection, writes: new OverlappingWrites() };
     awaiting.current = own;
     const release = () => {
       active = false;
@@ -115,6 +123,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
         hasNext: next_offset === undefined ? undefined : next_offset !== null,
       };
     };
+    const observed = latest.current.beginObservation?.();
     void readCollectionPage(page, read, () => active)
       .then(async (result) => {
         if (!active || !result) return;
@@ -122,7 +131,9 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
         // move it forwards, even during a retry. Bound page reads to the
         // neighbours, then resolve larger moves by key outside the table.
         let offPage: GraphDocument | undefined;
+        let offPageKey: string | undefined;
         let missing: string | undefined;
+        let retained = false;
         // A new selection can itself have moved while a neighbour was in
         // flight. Reuse the same reads for the latest selection.
         const adjacent = new Map<number, PageRows<JsonObject>>();
@@ -141,7 +152,7 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
               adjacent.get(at) ??
               (await read(at).catch((): PageRows<JsonObject> => ({ rows: [] })));
             adjacent.set(at, neighbour);
-            if (!stillSelected() || own.writes.get(key) === null) break;
+            if (!stillSelected() || own.writes.rows.get(key) === null) break;
             if (neighbour.rows.some((row) => row._key === key)) {
               result = { page: at, ...neighbour };
               break;
@@ -150,7 +161,8 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
           if (stillSelected() && !result.rows.some((row) => row._key === key)) {
             let stored: GraphDocument | undefined;
             let unread = false;
-            if (!own.writes.has(key)) {
+            const lookup = !own.writes.rows.has(key) || own.writes.needsConfirmation(key);
+            if (lookup) {
               try {
                 const exact = await api.getExact<JsonObject>(
                   `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`,
@@ -164,31 +176,105 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
               }
             }
             if (stillSelected()) {
-              offPage = own.writes.has(key) ? (own.writes.get(key) ?? undefined) : stored;
-              if (!offPage && !unread) missing = key;
+              // Compare the actual lookup with any exact read that completed
+              // while it was waiting, before applying the acknowledged version.
+              offPageKey = key;
+              retained = unread || !lookup;
+              offPage = stored;
+              if (!stored && !retained) missing = key;
             }
           }
           if (stillSelected()) break;
         }
         if (!active) return;
-        const rows = result.rows.map((item) => normalizeDocument(item, collection));
-        const documents = withWrites(rows, own.writes);
-        const destination = pageOwner(collection, result.page, pageSize, revision);
-        // Change the offset and its rows in one render. An intermediate
-        // empty page would unmount the inspector and lose a surviving draft.
-        if (result.page !== page) {
-          corrected.current = destination;
-          latest.current.onPage(result.page);
-        }
-        settle({
-          owner: destination,
-          api,
-          collection,
-          documents,
-          offPage,
-          hasNext: result.hasNext,
-        });
-        latest.current.onLoaded(documents, offPage, missing);
+        const answer = result;
+        const rows = answer.rows.map((item) => normalizeDocument(item, collection));
+        let checking: string | undefined;
+        // What was reported as read, so an early showing is not repeated.
+        const reported = new Set<GraphDocument | string>();
+        // `unsettled`: shown before these keys' confirmations land. Each shows
+        // no more than the screen already shows of it, so the early rows never
+        // carry a version the pending read could prove outdated or deleted.
+        const present = (unsettled?: ReadonlySet<string>) => {
+          let shownOffPage = offPage;
+          let kept = retained;
+          if (offPageKey && own.writes.rows.has(offPageKey)) {
+            shownOffPage = own.writes.rows.get(offPageKey) ?? undefined;
+            kept = true;
+          }
+          let documents = withWrites(rows, own.writes.rows);
+          let gone = missing;
+          if (unsettled?.size) {
+            const before = (key: string) =>
+              shown.current?.owner === owner ? heldDocument(shown.current, key) : undefined;
+            documents = documents.flatMap((doc) => {
+              if (!unsettled.has(doc._key)) return [doc];
+              const held = before(doc._key);
+              return held ? [held] : [];
+            });
+            if (offPageKey && unsettled.has(offPageKey)) {
+              shownOffPage = before(offPageKey);
+              kept = true;
+            }
+            if (gone && unsettled.has(gone)) gone = undefined;
+          }
+          // The operator may have opened a different document during
+          // reconciliation. Its absence from a page says nothing about a
+          // deletion. Keep it in the inspector until the exact read answers.
+          const followed = quiet ? latest.current.followedKey?.() : undefined;
+          const moved =
+            followed && followed !== offPageKey && !documents.some((doc) => doc._key === followed)
+              ? heldDocument(shown.current, followed)
+              : undefined;
+          const inspector = moved ?? shownOffPage;
+          const destination = pageOwner(collection, answer.page, pageSize, revision);
+          // Change the offset and its rows in one render. An intermediate
+          // empty page would unmount the inspector and lose a surviving draft.
+          if (answer.page !== page) {
+            corrected.current = destination;
+            latest.current.onPage(answer.page);
+          }
+          settle({
+            owner: destination,
+            api,
+            collection,
+            documents,
+            offPage: inspector,
+            hasNext: answer.hasNext,
+          });
+          // A failed exact lookup keeps the inspector open without confirming
+          // the cached document still exists.
+          const fresh = rows.filter(
+            (row) =>
+              !own.writes.rows.has(row._key) && !unsettled?.has(row._key) && !reported.has(row),
+          );
+          if (shownOffPage && !kept && !reported.has(shownOffPage)) fresh.push(shownOffPage);
+          const lost =
+            gone && !own.writes.rows.has(gone) && !reported.has(gone) ? [gone] : undefined;
+          for (const item of [...fresh, ...(lost ?? [])]) reported.add(item);
+          observed?.(fresh, lost);
+          latest.current.onLoaded(documents, inspector, unsettled);
+          if (moved && checking !== moved._key) {
+            checking = moved._key;
+            void latest.current.confirmMoved?.(checking);
+          }
+        };
+        // A slow confirmation holds back only the keys it is to settle. A
+        // read that moved to another page waits for it: showing that page
+        // first would end this read before its confirmations land.
+        await own.writes.reconcile(
+          offPage && !retained ? [...rows, offPage] : rows,
+          missing ? [missing] : undefined,
+          undefined,
+          undefined,
+          answer.page === page
+            ? (unsettled) => {
+                if (active) present(unsettled);
+              }
+            : undefined,
+        );
+        if (!active) return;
+        present();
       })
       .catch((cause: Error) => {
         if (active) setError(`Documents: ${cause.message}`);
@@ -201,9 +287,13 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
   }, [api, collection, connected, page, pageSize, searching, owner, refreshes, revision, settle]);
 
   // The catalog and the list can observe different commits.
-  const [total, setTotal] = useState<{ collection: string; count?: number }>();
-  const [counts, setCounts] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `counts` and `refreshes` read the count again.
+  const [countRequest, setCountRequest] = useState<{ search?: symbol }>({});
+  const [total, setTotal] = useState<{
+    collection: string;
+    count?: number;
+    request: typeof countRequest;
+  }>();
+  // `refreshes` is a dependency so that a refresh reads the count again.
   useEffect(() => {
     if (!connected) return;
     let active = true;
@@ -211,23 +301,41 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       .get<{ collections: Array<{ name: string; count: number }> }>("/collections")
       .then(({ collections }) => {
         if (!active) return;
-        setTotal({ collection, count: collections.find((c) => c.name === collection)?.count });
+        setTotal({
+          collection,
+          request: countRequest,
+          count: collections.find((c) => c.name === collection)?.count,
+        });
       })
       .catch(() => {
-        if (active) setTotal(undefined);
+        if (active) setTotal({ collection, request: countRequest });
       });
     return () => {
       active = false;
     };
-  }, [api, collection, connected, counts, refreshes]);
+  }, [api, collection, connected, countRequest, refreshes]);
 
   const currentPage =
     loaded?.owner === owner && loaded.api === api && !searching ? loaded : undefined;
-  const catalog = total?.collection === collection ? total.count : undefined;
+  const countSettled = total?.collection === collection;
+  const catalog = countSettled ? total.count : undefined;
+  // A recount without a tag (a confirmation, a create) is read after the
+  // tagged search was observed, so it answers for that search too. Dropping
+  // the tag would leave the search's excess without a recheck or warning.
+  const readCount = useCallback(
+    (search?: symbol) => setCountRequest((current) => ({ search: search ?? current.search })),
+    [],
+  );
   return {
     documents: currentPage?.documents ?? [],
     offPage: currentPage?.offPage,
     hasNext: currentPage?.hasNext,
+    countSettled,
+    // A confirmation can request another count in the same render that
+    // publishes this one. Retain the completed read's tag as evidence,
+    // but only the latest request may trigger an automatic retry.
+    observedSearch: countSettled ? total.request.search : undefined,
+    countedSearch: countSettled && total.request === countRequest ? countRequest.search : undefined,
     total: currentPage
       ? pageTotal(
           catalog,
@@ -248,15 +356,25 @@ export function useCollectionPage(api: CogniGraphApi, collection: string, reques
       if (current?.api === api && current.collection === collection) {
         settle({ ...current, hasNext: undefined });
       }
-      setCounts((count) => count + 1);
+      readCount();
+    },
+    /** Reads the count again and nothing else: rows read just now showed a
+     * document the count may not include. */
+    readCount,
+    /** Another answer said the document is stored in a version not read yet:
+     * a page still to come confirms the key before showing it. */
+    dispute: (key: string, confirm: ConfirmRead) => {
+      const source = awaiting.current;
+      if (source?.collection === collection && source.api === api)
+        source.writes.dispute(key, confirm);
     },
     /** Retry in place if rows are still shown. A first load has no draft to keep. */
     refresh: () => setRefreshes((current) => current + 1),
     /** Shows an acknowledged write: the stored document, or null once deleted. */
-    applyWrite: (key: string, document: GraphDocument | null) => {
+    applyWrite: (key: string, document: GraphDocument | null, confirm?: ConfirmRead) => {
       const reads = (source: PageSource | undefined) =>
         source?.collection === collection && source.api === api;
-      if (reads(awaiting.current)) awaiting.current?.writes.set(key, document);
+      if (reads(awaiting.current)) awaiting.current?.writes.record(key, document, confirm);
       const current = shown.current;
       if (!current || !reads(current)) return;
       const documents = withWrites(current.documents, new Map([[key, document]]));

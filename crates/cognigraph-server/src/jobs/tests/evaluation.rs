@@ -80,8 +80,95 @@ async fn promotion_source_recomputes_and_latches_tampered_job_input_digest() {
             .jobs
             .promotion_evaluation_source("default", "default", &job.id)
             .await,
-        Err(CogniGraphError::BackendError(_))
+        Err(CogniGraphError::DocumentConflict(message))
+            if message.contains(&job.id) && message.contains("input digest mismatch")
     ));
     assert!(state.jobs.health().is_err());
     state.jobs.shutdown().await;
+}
+
+#[tokio::test]
+async fn detached_evaluation_accepts_legacy_promotion_and_diagnostic_bodies() {
+    let source = seeded().await;
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/m18/promotion-evaluation.json"
+    ))
+    .unwrap();
+    let mut diagnostic = fixture["input"].clone();
+    diagnostic
+        .as_object_mut()
+        .unwrap()
+        .remove("promotion_context");
+    diagnostic["eval"]["questions"] = json!([]);
+    for input in [fixture["input"].clone(), diagnostic] {
+        let payload = prepare_payload(&source, JobKind::ConstructEvaluate, &input, 1)
+            .await
+            .unwrap();
+        let body = json!({"_execution": payload, "input": input});
+        let target = AppState::new_shared(Arc::new(NativeBackend::new()));
+        target
+            .promotions
+            .import_snapshot(
+                "default",
+                "default",
+                json!({"collections": {(JOB_BODIES_COLLECTION): {
+                    "type":"document", "documents":{"legacy":body}
+                }}}),
+            )
+            .await
+            .unwrap();
+        target.jobs.shutdown().await;
+    }
+    source.jobs.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_evaluation_never_writes_side_views_or_grounded_facts() {
+    let state = seeded().await;
+    let jobs = &state.jobs;
+    let id = jobs
+        .submit(
+            state.clone(),
+            "default".into(),
+            "default".into(),
+            JobActor::request(None),
+            "eval-progress",
+            JobKind::ConstructEvaluate,
+            eval_input("pharma"),
+        )
+        .await
+        .unwrap()
+        .job
+        .id
+        .clone();
+    for field in ["side_views_written", "facts_grounded"] {
+        let mut job = wait_terminal(&state, &id).await;
+        assert_eq!(job.status, JobStatus::Succeeded);
+        job.validate_replayed_success().unwrap();
+        if field == "facts_grounded" {
+            job.progress.facts_grounded = 1
+        } else {
+            job.progress.side_views_written = 1
+        };
+        let refusal = job.validate_replayed_success().unwrap_err();
+        assert!(refusal.to_string().contains(field), "{refusal}");
+        // Historical terminal results do not strand unrelated work on startup.
+        jobs.validate_recoverable_job("default", "default", &job)
+            .unwrap();
+        job.status = JobStatus::Queued;
+        let refusal = jobs.validate_stored_work(&job).unwrap_err();
+        assert!(refusal.to_string().contains(field), "{refusal}");
+        job.kind = if field == "facts_grounded" {
+            JobKind::ConstructIngest
+        } else {
+            JobKind::SideviewsGenerate
+        };
+        assert!(
+            jobs.validate_stored_work(&job)
+                .unwrap_err()
+                .to_string()
+                .contains(field)
+        );
+    }
+    jobs.shutdown().await;
 }

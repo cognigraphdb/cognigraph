@@ -47,15 +47,20 @@ export function selectedDocument(
 }
 
 /** The selection to keep when a new page or search result arrives: the
- * current one if it is among the rows or has a retained read-back,
- * otherwise the first row. */
+ * current one if it is among the rows, has a retained read-back or is held
+ * back until a read confirms it (`unsettled`), otherwise the first row. */
 export function keptSelection(
   current: string | undefined,
   rows: GraphDocument[],
   retainedKey: string | undefined,
+  unsettled?: ReadonlySet<string>,
 ): string | undefined {
   if (current !== undefined) {
-    if (current === retainedKey || rows.some((document) => document._key === current)) {
+    if (
+      current === retainedKey ||
+      unsettled?.has(current) ||
+      rows.some((document) => document._key === current)
+    ) {
       return current;
     }
   }

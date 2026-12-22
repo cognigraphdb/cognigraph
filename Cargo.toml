@@ -16,7 +16,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.10.4"
+version = "2.10.7"
 edition = "2024"
 license = "FSL-1.1-Apache-2.0"
 repository = "https://github.com/cognigraphdb/cognigraph"
@@ -35,7 +35,7 @@ pest_derive = "2"
 
 # HTTP
 reqwest = { version = "0.13", features = ["json", "query", "form"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 
 # Error handling
 thiserror = "2"
@@ -56,3 +56,29 @@ sha2 = "0.11"
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"
 rustix = { version = "1.1.5", features = ["fs"] }
+
+# Development and test builds are unoptimized. The server suites hash, sign
+# and serialize a great deal, and on a four-core runner most of their time
+# went into these crates at opt-level 0. Optimizing just these halves that
+# suite there and adds nothing measurable to a build; overflow checks and
+# debug assertions stay on. Release builds are not affected.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+[profile.dev.package.block-buffer]
+opt-level = 3
+[profile.dev.package.crypto-common]
+opt-level = 3
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.serde_json]
+opt-level = 3
+[profile.dev.package.serde_core]
+opt-level = 3

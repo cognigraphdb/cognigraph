@@ -29,7 +29,7 @@ fails when this page and `openapi.yaml` list different routes.
 | DELETE | `/api/collections/{name}/indexes` | Remove an existing index named `.` or `..` using `?name=.` or `?name=..`. Only these two names are accepted here because clients normalize them out of URL paths. Requires the same write scope and returns the same result as a drop by path. |
 | POST | `/api/documents` | Create document |
 | GET | `/api/documents` | List one page of a collection: `limit` 1 to 1000, 100 when omitted (400 outside that range), `offset` from 0. The reply's `next_offset` is the offset of the following page, `null` on the last one |
-| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction; `update: true` only merges into stored documents and answers 404, storing nothing, when one is missing |
+| POST | `/api/documents/embed` | Provider-batched embedding plus one atomic store transaction; at most four provider calls in flight, none started after a batch fails or the client goes away; `upsert: true` decides insert or merge inside the transaction; `update: true` checks stored keys before provider calls and at commit, returning 404 for a missing key or 409 for a changed or recreated document without storing any of the batch; with `update`, `expected` carries the documents as the client read them, and any difference from the stored document answers 409 before provider calls |
 | GET | `/api/documents/{collection}/{key}` | Get document |
 | PATCH | `/api/documents/{collection}/{key}` | Update document (partial) |
 | PUT | `/api/documents/{collection}/{key}` | Replace document |
@@ -317,9 +317,9 @@ with `include_side_views: true`.
 | GET | `/api/jobs` | List projected job summaries with a tenant/filter-bound cursor and `archived=exclude\|include\|only`; `offset` is refused |
 | GET | `/api/jobs/{id}` | Read immutable input, result/error, and transition history; successful M21-M23 results include a durable `artifact_consumption` receipt, with a derivation receipt for M22/M23 and a nested preparation receipt for M23. A stored job record that does not parse answers 503 naming its collection and key, here and on every job route that reads it |
 | POST | `/api/jobs/{id}/cancel` | Owner-or-Admin cooperative cancellation |
-| POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry |
+| POST | `/api/jobs/{id}/retry` | Owner-or-Admin idempotent resume/restart retry. Invalid work, a mismatched total, an impossible resume checkpoint or a contradictory success on replay can return 409. See [job recovery](../operations/jobs.md#catalog-reconciliation-and-archival). |
 | GET | `/api/admin/jobs/status` | Admin queue limits, active/ready/running state, whether the tenant is paused and why (`pause_reason`), stranded job count, and catalog reconciliation health |
-| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of jobs left `Running` or `CancelRequested` with no worker. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record). `{"dry_run": true}` never retries it: for a fenced tenant it answers 409 and changes nothing. The first request to a tenant after a start can [run its recovery first](../operations/jobs.md#the-first-request-after-a-start), also when it is a preview. The JSON body is required, `{}` to apply |
+| POST | `/api/admin/jobs/recover` | Admin dry-run/apply recovery of unheld `Running` or `CancelRequested` jobs and unscheduled `Queued` jobs unless paused. Preview and apply both return 503 for unreadable job bodies, including pending cancellations. A job whose stored work cannot be scheduled is listed with `from` and `to` equal and a `refused` reason, in the preview and on apply, and the other jobs are still recovered. A tenant fenced by a failed recovery is first recovered again (jobs and promotion records); while that still fails the route answers with its error (503 for an unreadable record). `{"dry_run": true}` never retries it: for a fenced tenant it answers 409 and changes nothing. The first request to a tenant after a start can [run its recovery first](../operations/jobs.md#the-first-request-after-a-start), also when it is a preview. The JSON body is required, `{}` to apply |
 | POST | `/api/admin/jobs/reconcile` | Admin bounded dry-run/apply hot/archive/catalog repair |
 | POST | `/api/admin/jobs/archive` | Admin bounded dry-run/apply terminal archival; no purge |
 | POST | `/api/tenants/{name}/quotas` | Host-admin quota merge; `max_active_jobs` may lower but not exceed the host cap |
@@ -329,9 +329,12 @@ with `include_side_views: true`.
 queue/catalog operations as `jobs: unavailable`; the failures themselves name
 tenants, so they go to the server log, not to the unauthenticated caller. It
 does not rescan all job history per health request. It is an operational root endpoint alongside
-`/health` and `/metrics`. Capacity exhaustion rejects new submission
-or retry admissions with HTTP 429 and `Retry-After: 1`; replaying an existing
-idempotent request does not need another slot. Quota updates and final slot
+`/health` and `/metrics`. New submissions and retries answer 429 with
+`Retry-After: 1` when tenant or process-wide job capacity is full, or while
+startup recovery has not yet counted all unfinished jobs. An accepted
+submission or retry can replay despite these job limits. A full tenant store
+pool can also answer 429 before replay is checked; retry with the same key
+once a store is free ([job capacity](../operations/jobs.md)). Quota updates and final slot
 reservation share the job transition barrier. Suspended jobs remain counted
 globally while their tenant queue is fenced, and worker panic cleanup clears
 in-process running/scheduler occupancy after attempting a durable failed

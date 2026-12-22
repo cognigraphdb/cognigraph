@@ -52,6 +52,7 @@ fn request(items: Vec<Value>) -> EmbedBatchRequest {
         batch_size: 1,
         upsert: false,
         update: false,
+        expected: None,
     }
 }
 
@@ -305,3 +306,9 @@ async fn an_update_without_a_key_or_with_upsert_is_refused_before_any_call() {
     }
     assert_eq!(started.load(Ordering::SeqCst), 0);
 }
+
+#[path = "documents_embed_overlap_tests.rs"]
+mod overlap;
+
+#[path = "documents_embed_expected_tests.rs"]
+mod expected;

@@ -156,7 +156,40 @@ impl GraphBackend for NativeBackend {
     /// lock, persisted in ONE redb transaction, and only then applied to
     /// memory/cache/sidecar — all-or-nothing by construction.
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
-        self.execute_batch_impl(ops)
+        self.execute_batch_impl(ops, None)
+    }
+
+    async fn watch_updates(
+        &self,
+        collection: &str,
+        keys: Vec<String>,
+    ) -> Result<cognigraph_core::UpdateWatch> {
+        let state = self.read_state()?;
+        self.require_keys(&state, collection, &keys)?;
+        Ok(self.update_watches.start(collection, keys))
+    }
+
+    async fn apply_updates(
+        &self,
+        watch: cognigraph_core::UpdateWatch,
+        merges: Vec<Value>,
+    ) -> Result<Vec<Value>> {
+        if merges.len() != watch.keys().len() {
+            return Err(CogniGraphError::ValidationError(
+                "expected one merge per watched key".into(),
+            ));
+        }
+        let ops = watch
+            .keys()
+            .iter()
+            .zip(merges)
+            .map(|(key, merge)| BatchOp::Update {
+                collection: watch.collection().to_owned(),
+                key: key.clone(),
+                merge,
+            })
+            .collect();
+        self.execute_batch_impl(ops, Some(&watch))
     }
 
     async fn traverse(

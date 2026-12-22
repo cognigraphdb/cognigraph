@@ -458,6 +458,33 @@ impl GraphBackend for GuardedBackend {
         Ok(page)
     }
 
+    async fn watch_updates(
+        &self,
+        collection: &str,
+        keys: Vec<String>,
+    ) -> Result<cognigraph_core::UpdateWatch> {
+        deny_public_collection_mutation(collection)?;
+        self.inner.watch_updates(collection, keys).await
+    }
+
+    async fn apply_updates(
+        &self,
+        watch: cognigraph_core::UpdateWatch,
+        merges: Vec<serde_json::Value>,
+    ) -> Result<Vec<serde_json::Value>> {
+        deny_public_collection_mutation(watch.collection())?;
+        for merge in &merges {
+            deny_system_vertices_in_value(merge)?;
+            deny_managed_vertices_in_mutation(merge)?;
+        }
+        // Only merges, so no side-view delete cascade is needed.
+        let results = self.inner.apply_updates(watch, merges).await?;
+        for result in &results {
+            deny_system_vertices_in_value(result)?;
+        }
+        Ok(results)
+    }
+
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>> {
         for op in &ops {
             let (collection, value) = match op {

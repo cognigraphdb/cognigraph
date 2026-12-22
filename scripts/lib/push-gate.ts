@@ -95,10 +95,9 @@ export function b64decode(text: string): Uint8Array {
     const value = ALPHABET.indexOf(char);
     if (value < 0) continue;
     pads = 0;
-    if (position === 0) left = value;
-    else if (position === 1) out.push(((left << 2) | (value >> 4)) & 0xff);
+    if (position === 1) out.push(((left << 2) | (value >> 4)) & 0xff);
     else if (position === 2) out.push(((left << 4) | (value >> 2)) & 0xff);
-    else out.push(((left << 6) | value) & 0xff);
+    else if (position === 3) out.push(((left << 6) | value) & 0xff);
     left = value;
     position = (position + 1) % 4;
   }

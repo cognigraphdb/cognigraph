@@ -298,6 +298,26 @@ pub trait GraphBackend: Send + Sync {
         )))
     }
 
+    /// Observe existing keys before leaving the store for a long-running operation.
+    /// Backends that cannot check this atomically must fail before external work.
+    async fn watch_updates(&self, _collection: &str, _keys: Vec<String>) -> Result<UpdateWatch> {
+        Err(crate::CogniGraphError::BackendError(
+            "conditional updates unavailable".into(),
+        ))
+    }
+
+    /// Merge one object per watched key in input order, in one transaction.
+    /// Refuse all writes on a missing key (not found) or intervening write (conflict).
+    async fn apply_updates(
+        &self,
+        _watch: UpdateWatch,
+        _merges: Vec<serde_json::Value>,
+    ) -> Result<Vec<serde_json::Value>> {
+        Err(crate::CogniGraphError::BackendError(
+            "conditional updates unavailable".into(),
+        ))
+    }
+
     // --- Graph traversal ---
 
     /// Traverse the graph from a starting vertex using the per-edge confidence

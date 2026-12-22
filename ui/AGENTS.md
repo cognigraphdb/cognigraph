@@ -30,8 +30,11 @@ bun test
 bun run build
 ```
 
-- `check` runs Biome and TypeScript. `bun run check:fix` applies Biome fixes;
-  inspect its diff and rerun the checks. Preserve unrelated work.
+- `check` runs Bun's own linter, formatter and type checker (`bun lint`,
+  `bun fmt --check`, `bun check`; Bun 1.5 or later), with their settings in
+  `bunfig.toml`. A lint warning fails it. `bun run check:fix` applies lint
+  fixes and formatting; inspect its diff and rerun the checks. Preserve
+  unrelated work.
 - Verify changed interactions against the real API in the browser, including
   relevant loading, empty, error and authorization states. Check browser console
   and network errors, keyboard operation and affected responsive layouts.

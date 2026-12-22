@@ -44,17 +44,43 @@ pub(crate) fn validate_archive_record(job: &JobHeader) -> Result<(), CogniGraphE
 }
 /// Compare the actual frozen JSON, including fields a typed payload may ignore.
 pub(crate) fn same_frozen_body(left: &Value, right: &Value) -> bool {
-    left.get("input").is_some()
-        && left.get("_execution").is_some()
-        && left.get("input") == right.get("input")
-        && left.get("_execution") == right.get("_execution")
+    ["input", "_execution"].iter().all(|&key| {
+        left.get(key)
+            .zip(right.get(key))
+            .is_some_and(|(a, b)| same_frozen_json(a, b))
+    })
+}
+
+// Replay hashes the canonical JSON, which orders object keys but preserves
+// the sign of a floating zero. Value equality alone collapses the two zeros.
+// Keep integer and float representations distinct, even in nested metadata.
+fn same_frozen_json(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, value)| {
+                    b.get(key)
+                        .is_some_and(|other| same_frozen_json(value, other))
+                })
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_frozen_json(x, y))
+        }
+        (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
+            a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits)
+        }
+        _ => left == right,
+    }
 }
 
 /// Whether `input` is what the job of this stored header document was
 /// submitted with.
 pub(crate) fn input_matches_header(header: &Value, input: &Value) -> Result<bool, CogniGraphError> {
     let digest = digest_json(&json!({ "kind": header.get("kind"), "input": input }))?;
-    Ok(header.get("input_digest").and_then(Value::as_str) == Some(digest.as_str()))
+    Ok(header
+        .get("input_digest")
+        .and_then(Value::as_str)
+        .is_some_and(|stored| same_input_digest(stored, &digest)))
 }
 
 impl JobManager {

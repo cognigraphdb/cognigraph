@@ -18,7 +18,7 @@ const enterprise = Bun.argv.includes("--enterprise");
 type Manifest = {
   kind: string;
   metadata: { name: string; labels?: Record<string, string> };
-  // biome-ignore lint/suspicious/noExplicitAny: rendered Kubernetes manifests are untyped YAML.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- rendered Kubernetes manifests are untyped YAML.
 } & Record<string, any>;
 type EnvVar = {
   name: string;

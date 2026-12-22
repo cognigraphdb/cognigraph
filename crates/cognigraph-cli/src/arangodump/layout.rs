@@ -10,6 +10,10 @@ use super::options::Limits;
 use super::report::{Problem, SourceFile};
 use sha2::{Digest, Sha256};
 
+/// Sort decimal suffixes by significant length, then digits. None precedes
+/// every numbered part, including zero. The full filename breaks numeric ties.
+type PartNumber = Option<(usize, String)>;
+
 #[derive(Debug, Default)]
 pub(crate) struct Layout {
     pub metadata: Value,
@@ -17,8 +21,8 @@ pub(crate) struct Layout {
     pub interpreted: Vec<SourceFile>,
     /// Collection file stem (`<name>_<md5>`) to its structure file name.
     pub structures: BTreeMap<String, String>,
-    /// Stem to its data files in part order; unsplit files use part `-1`.
-    pub data: BTreeMap<String, Vec<(i64, String)>>,
+    /// Stem to its data files in part order.
+    pub data: BTreeMap<String, Vec<(PartNumber, String)>>,
     pub views: Vec<String>,
     pub ignored: Vec<String>,
     /// Every file that is read, in name order.
@@ -27,7 +31,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub fn split(&self) -> bool {
-        self.data.values().flatten().any(|(part, _)| *part >= 0)
+        self.data.values().flatten().any(|(part, _)| part.is_some())
     }
 }
 
@@ -40,15 +44,17 @@ fn stem(value: &str) -> bool {
 }
 
 /// `(stem, part)` of a data file name with the given extension.
-fn data_name(name: &str, extension: &str) -> Option<(String, i64)> {
+fn data_name(name: &str, extension: &str) -> Option<(String, PartNumber)> {
     let base = name.strip_suffix(".gz").unwrap_or(name);
     let prefix = base.strip_suffix(extension)?;
     if stem(prefix) {
-        return Some((prefix.to_string(), -1));
+        return Some((prefix.to_string(), None));
     }
     let (head, part) = prefix.rsplit_once('.')?;
-    (stem(head) && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| (head.to_string(), part.parse().unwrap_or(i64::MAX)))
+    (stem(head) && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| {
+        let digits = part.trim_start_matches('0');
+        (head.to_string(), Some((digits.len(), digits.to_string())))
+    })
 }
 
 /// Check paths on both scans, including hidden entries. Only regular files
@@ -127,8 +133,7 @@ pub(crate) fn classify(directory: &Path, limits: &Limits) -> Result<Layout, Prob
     }
     let bytes =
         fs::read(directory.join("dump.json")).map_err(|_| Problem::new("corrupt_dump_metadata"))?;
-    let metadata: Value = serde_json::from_slice(&bytes)
-        .ok()
+    let metadata: Value = super::input::parse(&bytes)
         .filter(Value::is_object)
         .ok_or_else(|| Problem::new("corrupt_dump_metadata"))?;
     interpreted_files.push(interpreted("dump.json", &bytes));

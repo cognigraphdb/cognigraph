@@ -45,7 +45,7 @@ async fn failed_after_first_pass(key: &str) -> (Arc<NativeBackend>, AppState, St
     failed_with_answers(key).await.0
 }
 
-async fn failed_with_answers(
+pub(super) async fn failed_with_answers(
     key: &str,
 ) -> ((Arc<NativeBackend>, AppState, String), Arc<SeqCompletion>) {
     let raw = Arc::new(NativeBackend::new());
@@ -84,7 +84,7 @@ async fn failed_with_answers(
     ((raw, state, submission.job.header.id), answers)
 }
 
-async fn resume(state: &AppState, id: &str) -> JobRecord {
+pub(super) async fn resume(state: &AppState, id: &str) -> JobRecord {
     state
         .jobs
         .retry(
@@ -321,4 +321,73 @@ pub(super) async fn stored_draft_of(raw: &NativeBackend) -> Value {
         .await
         .unwrap()
         .unwrap()
+}
+
+#[tokio::test]
+async fn a_draft_resume_checks_the_stored_pass_before_spending_or_reporting_success() {
+    for (cursor, change) in [
+        (1, json!({"documents_drafted":2,"status":"draft"})),
+        (1, json!({"documents_drafted":0})),
+        (1, json!({"documents_total":3})),
+        (1, json!({"documents_drafted":null})),
+        (1, json!({"status":"draft"})),
+        (1, json!({"id":"other"})),
+        (2, json!({})),
+        (2, json!({"documents_drafted":2,"sampled_chunks":2})),
+        (
+            2,
+            json!({"documents_drafted":2,"status":"draft","sampled_chunks":2,"drafting_job":"other"}),
+        ),
+    ] {
+        let ((raw, state, id), answers) = failed_with_answers("resume-progress").await;
+        wait_unscheduled(&state).await;
+        let mut header = raw
+            .get_document(JOBS_COLLECTION, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        header["progress"]["completed"] = json!(cursor);
+        raw.replace_document(JOBS_COLLECTION, &id, header)
+            .await
+            .unwrap();
+        raw.update_document(SPACE_TYPE_DRAFTS, SPACE, change.clone())
+            .await
+            .unwrap();
+        let before = stored_draft_of(&raw).await;
+        *answers.0.lock().unwrap() = document_answers();
+        let job = resume(&state, &id).await;
+        assert_eq!(job.status, JobStatus::Failed, "{cursor} {change}");
+        assert!(error_text(&job).contains("restart"), "{}", error_text(&job));
+        assert_eq!(answers.0.lock().unwrap().len(), 2);
+        assert_eq!(stored_draft_of(&raw).await, before);
+        state.jobs.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn a_complete_draft_survives_interruption_on_either_side_of_its_last_checkpoint() {
+    for cursor in [1, 2] {
+        let ((raw, state, id), answers) = failed_with_answers("resume-complete").await;
+        wait_unscheduled(&state).await;
+        let mut header = raw
+            .get_document(JOBS_COLLECTION, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        *answers.0.lock().unwrap() = document_answers();
+        assert_eq!(resume(&state, &id).await.status, JobStatus::Succeeded);
+        wait_unscheduled(&state).await;
+        let complete = stored_draft_of(&raw).await;
+        assert_eq!(complete["documents_drafted"], 2);
+        header["progress"]["completed"] = json!(cursor);
+        raw.replace_document(JOBS_COLLECTION, &id, header)
+            .await
+            .unwrap();
+        assert!(answers.0.lock().unwrap().is_empty());
+        let again = resume(&state, &id).await;
+        assert_eq!(again.status, JobStatus::Succeeded, "{}", error_text(&again));
+        assert_eq!(again.progress.completed, 2);
+        assert_eq!(stored_draft_of(&raw).await, complete);
+        state.jobs.shutdown().await;
+    }
 }

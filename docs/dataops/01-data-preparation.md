@@ -189,9 +189,20 @@ curl -s -X POST $COGNIGRAPH_URL/api/documents/embed -H "content-type: applicatio
 
 A `_key` that is already stored answers 409. To embed documents again, send
 `"upsert": true`, which merges into a stored document and creates a missing
-one, or `"update": true`, which only merges: a document that was deleted
-while the provider worked stays deleted, and the request answers 404 and
-stores nothing.
+one, or `"update": true`, which requires every key to exist before
+provider calls begin. A missing key returns 404. If another writer changes
+or recreates a target while the provider works, the update returns 409.
+Both outcomes leave the entire batch unwritten. Read the current documents
+and regenerate the input before retrying.
+
+The watch starts when the request arrives, so it cannot see a change made
+between your read and your request. To cover that too, send with `update`
+an `expected` array: the documents you derived the text from, as this
+server returned them, one per item in the same order. If a stored document
+differs, the request answers 409 before any provider call. Key order does
+not matter, and `1` matches `1.0`. The check covers the stored document,
+not the item's own fields, which are merged after it: an item that also
+changes a field its text came from stores text of the old value.
 
 Or from a JSONL file via the CLI:
 

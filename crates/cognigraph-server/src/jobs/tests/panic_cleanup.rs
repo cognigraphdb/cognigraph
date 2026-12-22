@@ -130,7 +130,10 @@ fn promotion_eval_validation_requires_real_disjoint_denominators() {
         json!({"space_id":"pharma", "questions":[{"id":"q1", "expected_facts":["A --REL--> B"], "forbidden_facts":["A --REL--> C"]}, {"id":"q1", "expected_facts":[], "forbidden_facts":[]}]}),
     ] {
         let spec: EvalSpec = serde_json::from_value(invalid).unwrap();
-        assert!(validate_promotion_eval_spec(&spec).is_err());
+        assert!(matches!(
+            validate_promotion_eval_spec(&spec),
+            Err(CogniGraphError::ValidationError(_))
+        ));
     }
 }
 #[test]

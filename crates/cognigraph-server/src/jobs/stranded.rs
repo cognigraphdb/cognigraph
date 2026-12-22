@@ -21,6 +21,9 @@ pub struct StrandedJob {
     pub id: String,
     pub from: JobStatus,
     pub to: JobStatus,
+    /// Why the job stays as it is: its stored work cannot be scheduled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -148,7 +151,10 @@ impl JobManager {
     /// `Canceled` (both release the slot), and any other `Running` record is
     /// requeued, as a restart would. A `Queued` record nothing has scheduled
     /// is scheduled as it is, unless the tenant is paused: its activation
-    /// does that. Scheduled work is never touched.
+    /// does that. Scheduled work is never touched. A job whose stored work
+    /// cannot be scheduled is reported as refused and left as it is; a dry
+    /// run reads the same bodies to say so. An unreadable body still ends
+    /// the call with its error, in a dry run too.
     pub async fn recover_stranded(
         self: &Arc<Self>,
         state: &AppState,
@@ -197,17 +203,27 @@ impl JobManager {
                 (JobStatus::Queued, _) => JobStatus::Queued,
                 _ => continue,
             };
-            jobs.push(StrandedJob {
-                id: header.id.clone(),
-                from: header.status,
-                to,
-            });
-            if dry_run {
-                continue;
-            }
+            // A requeue schedules the stored work, so that is checked before
+            // the job is reported: a preview and its apply say the same, and
+            // a job refused by that check does not keep the jobs after it
+            // from recovery. A body that cannot be read still ends the call.
             let Some(mut job) = self.get_raw(tenant, &header.id).await? else {
                 continue;
             };
+            let refused = if to == JobStatus::Queued {
+                self.validate_stored_work(&job).err()
+            } else {
+                None
+            };
+            jobs.push(StrandedJob {
+                id: header.id.clone(),
+                from: header.status,
+                to: if refused.is_some() { header.status } else { to },
+                refused: refused.map(|error| error.to_string()),
+            });
+            if dry_run || jobs.last().is_some_and(|job| job.refused.is_some()) {
+                continue;
+            }
             match to {
                 JobStatus::Failed => {
                     self.fail_job_locked(tenant, &job.id, failure.unwrap_or_default())

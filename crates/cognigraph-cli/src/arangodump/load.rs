@@ -127,41 +127,45 @@ impl Loader {
         }
         let mut chunk = Chunk::default();
         let mut written = 0u64;
-        let mut failure: Option<Failure> = None;
-        let read = records::read(
+        let mut check_unique = self.backend.bulk_unique_checker(collection.name);
+        records::read(
             directory,
             files,
             collection,
             limits,
             budget,
             |key, doc, bytes| {
+                // Stop at the first refusal, before charging a later line's
+                // bytes or counting the rejected row's revision. Refunding
+                // read-ahead would weaken the dump-wide expansion limit.
+                let doc = if constraints.is_empty() {
+                    doc
+                } else {
+                    check_unique(doc).map_err(|error| match error {
+                        CogniGraphError::UniqueViolation { .. } => Failure::Rejected(
+                            Problem::new("unique_violation")
+                                .collection(collection.name)
+                                .key(&key),
+                        ),
+                        _ => internal(error),
+                    })?
+                };
                 // The record's bytes in the dump stand in for its size.
                 chunk.bytes += bytes;
                 chunk.keys.push(key);
                 chunk.docs.push(doc);
                 if chunk.docs.len() >= CHUNK_DOCUMENTS || chunk.bytes >= CHUNK_BYTES {
                     let size = chunk.docs.len() as u64;
-                    if let Err(f) = self.flush(collection.name, &mut chunk) {
-                        // Surface an earlier-line storage refusal through the reader.
-                        let problem = match &f {
-                            Failure::Rejected(p) => p.clone(),
-                            Failure::Internal(_) => Problem::new("internal"),
-                        };
-                        failure = Some(f);
-                        return Err(problem);
-                    }
+                    check_unique = self.backend.bulk_unique_checker(collection.name);
+                    self.flush(collection.name, &mut chunk)?;
                     written += size;
                 }
                 Ok(())
             },
-        );
-        if let Some(failure) = failure {
-            return Err(failure);
-        }
-        // Pending documents precede the line that failed, so their refusal wins.
+        )?;
+        drop(check_unique);
         let size = chunk.docs.len() as u64;
         self.flush(collection.name, &mut chunk)?;
-        read?;
         Ok(written + size)
     }
 

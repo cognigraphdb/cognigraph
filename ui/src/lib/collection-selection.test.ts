@@ -43,4 +43,7 @@ test("otherwise the first row is selected, or nothing when there are no rows", (
   expect(keptSelection("gone", hits, "fresh")).toBe("alpha");
   expect(keptSelection(undefined, hits, undefined)).toBe("alpha");
   expect(keptSelection("gone", [], undefined)).toBeUndefined();
+  // A row held back until a read confirms it keeps its selection.
+  expect(keptSelection("held", hits, undefined, new Set(["held"]))).toBe("held");
+  expect(keptSelection("gone", hits, undefined, new Set(["held"]))).toBe("alpha");
 });

@@ -357,6 +357,22 @@ impl GraphBackend for RoutedBackend {
         self.store()?.execute_batch(ops).await
     }
 
+    async fn watch_updates(
+        &self,
+        collection: &str,
+        keys: Vec<String>,
+    ) -> Result<cognigraph_core::UpdateWatch> {
+        self.store()?.watch_updates(collection, keys).await
+    }
+
+    async fn apply_updates(
+        &self,
+        watch: cognigraph_core::UpdateWatch,
+        merges: Vec<Value>,
+    ) -> Result<Vec<Value>> {
+        self.store()?.apply_updates(watch, merges).await
+    }
+
     async fn traverse(
         &self,
         start_vertex: &str,
@@ -631,6 +647,22 @@ impl GraphBackend for TenantScoped {
         scoped!(self, self.inner.execute_batch(ops))
     }
 
+    async fn watch_updates(
+        &self,
+        collection: &str,
+        keys: Vec<String>,
+    ) -> Result<cognigraph_core::UpdateWatch> {
+        scoped!(self, self.inner.watch_updates(collection, keys))
+    }
+
+    async fn apply_updates(
+        &self,
+        watch: cognigraph_core::UpdateWatch,
+        merges: Vec<Value>,
+    ) -> Result<Vec<Value>> {
+        scoped!(self, self.inner.apply_updates(watch, merges))
+    }
+
     async fn traverse(
         &self,
         start_vertex: &str,
@@ -885,6 +917,40 @@ mod tests {
             Box::new(|_tenant| Ok(Arc::new(NativeBackend::new()) as Arc<dyn GraphBackend>)),
             None,
         ))
+    }
+
+    #[tokio::test]
+    async fn watched_updates_stay_bound_to_the_observed_store() {
+        let routed = Arc::new(RoutedBackend::new(registry()));
+        let left = TenantScoped::new("left".into(), routed.clone());
+        let right = TenantScoped::new("right".into(), routed);
+        for db in [&left, &right] {
+            db.create_document("docs", serde_json::json!({"_key":"a"}))
+                .await
+                .unwrap();
+        }
+        let watch = || left.watch_updates("docs", vec!["a".into()]);
+        let patch = || vec![serde_json::json!({"n":1})];
+        assert!(matches!(
+            right.apply_updates(watch().await.unwrap(), patch()).await,
+            Err(CogniGraphError::DocumentConflict(_))
+        ));
+        left.apply_updates(watch().await.unwrap(), patch())
+            .await
+            .unwrap();
+        assert_eq!(
+            left.get_document("docs", "a").await.unwrap().unwrap()["n"],
+            1
+        );
+        assert!(
+            right
+                .get_document("docs", "a")
+                .await
+                .unwrap()
+                .unwrap()
+                .get("n")
+                .is_none()
+        );
     }
 
     #[tokio::test]

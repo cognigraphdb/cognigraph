@@ -3,6 +3,92 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.7 - 2026-12-22
+
+- Dependencies: `rustix` 1.1.7 and `@codemirror/view` 6.44.4, the current
+  compatible releases. No behaviour change intended.
+
+## v2.10.6 - 2026-12-21
+
+- Maintenance: CI on GitHub no longer repeats the Console's browser suites.
+  They run in the push gate on the machine that pushes, for both editions,
+  before a commit reaches the repository. `develop` is pushed directly
+  through that gate; `main` still takes changes only through a pull request
+  with passing CI. The product is unchanged.
+- Maintenance: development and test builds compile the hashing, signature
+  and JSON dependencies with optimization, which roughly halves the server
+  test suites on a four-core machine. Release builds are unchanged.
+
+## v2.10.5 - 2026-12-20
+
+- Data integrity: `POST /api/documents/embed` with `update: true` accepts
+  `expected`, the documents as the client read them. A document that changed
+  since answers 409 before the provider is called; a write during embedding is
+  refused at commit. A large integer and a float that round to each other do
+  not count as the same value. The Console sends it and leaves `created_at`
+  and `updated_at` out of the embedding text.
+- Console: overlapping page and search reads, reconnects, late saves,
+  refused embeddings and deletions no longer embed outdated text, bring back
+  or keep a deleted row, drop a replacement or its draft, report a live
+  document as deleted or leave a stale count. One slow reread no longer holds
+  back a whole page or search. After a failed reload, Generate reloads the
+  document first. This also protects a newly created document still open
+  after it drops out of search results. If a repeat search cannot confirm an edited row or
+  reconcile a count mismatch, the Console offers a retry and keeps the
+  draft until it can confirm deletion. Switching drafts while a lookup is
+  pending now checks the selected document before using its text. A failed
+  recount preserves an earlier warning about extra rows even when reads
+  finish together. A canceled lookup cannot discard a replacement's draft,
+  and a failed repeat keeps unverified documents gated before Generate, also
+  when a read that began under an earlier search lands afterwards.
+- Data integrity (Enterprise): snapshot import, repair and reconciliation of
+  evaluation jobs check the stored copies of a job before changing storage and
+  answer 409 or 503 naming the job. The job admission routes document their
+  temporary 429 with `Retry-After`.
+- Data integrity (Enterprise): snapshot import refuses a restored job body of
+  another kind or another input than its header, and a job header whose input
+  digest contradicts its body, so a restored request still replays. A store
+  that already holds such a job reports it at recovery. Import also
+  rejects a job ID that disagrees with its submission key hash,
+  ineligible side-view sources, duplicate keys and inconsistent counters.
+  Ingest, draft and side-view jobs refuse checkpoints between batch
+  boundaries and progress counters for writes the job cannot perform.
+  Draft resume checks the stored draft even at the last checkpoint.
+  Restart can discard a bad cursor on otherwise valid work.
+  The evidence API distinguishes receipt refusals from contradictions
+  that block promotion writes and explains when checking tenant status
+  can reveal damage to existing evidence.
+- Enterprise: `POST /api/admin/jobs/recover` lists a job whose stored work
+  cannot be scheduled with a `refused` reason and leaves it as it is, in the
+  preview and on apply alike, and still recovers the other jobs. A pending
+  cancellation with a readable body finishes at startup and in recovery whatever its checkpoint
+  says. A job that an earlier import stored under another submission key's ID
+  is not replayed for that key: the submission answers 409.
+- Data integrity: `cognigraph import --from-arangodump` refuses, with the file
+  and line and exit 3, duplicate declarations, keys containing NUL, documents
+  nested deeper than 100 levels, integers beyond the 64-bit range whose digits
+  do not name a double (ArangoDB writes large whole-number doubles as plain
+  digits; those import as doubles) and fields or names it would change.
+  Multi-member gzip files read the same in preview and import, and damaged
+  compressed data gives the same error at any compression level. A
+  truncated or damaged gzip stream reports the first error in the rows it
+  completed wherever the stream ends, and split dump parts numbered beyond the
+  64-bit range are read in numeric order.
+- Build: publishing images from `main` no longer fails when a dependency is
+  released after the version was integrated. Security advisories and the image
+  vulnerability scan still block it.
+- Dependencies: `quick-xml` 0.43, `tokio` 1.55.0, TypeScript 7.1.2,
+  Playwright 1.66.1 and current compatible releases of the other Rust
+  dependencies and of the Bun and Rust build images. No behaviour change
+  intended.
+- Build: the Console, the TypeScript client and the repository tooling are
+  linted, formatted and type-checked with Bun 1.5's built-in `bun lint`,
+  `bun fmt` and `bun check`. Biome and the `typescript` package are no
+  longer installed; contributors need Bun 1.5 or later.
+- Maintenance: the Console's browser suite may take 30 minutes instead of 10.
+  It has grown to about 570 seconds on a development machine, so a loaded or
+  slower one stopped it before its last checks. The product is unchanged.
+
 ## v2.10.4 - 2026-12-17
 
 - Fix (Enterprise): `GET /health/jobs` no longer answers 503 after a job met

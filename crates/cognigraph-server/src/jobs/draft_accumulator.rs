@@ -10,6 +10,71 @@
 
 use super::*;
 
+/// A draft write precedes its job checkpoint. Only the current boundary
+/// and the next batch can belong to this pass. At completion both bounds
+/// are the total, including when recovery skips the loop altogether.
+pub(super) fn checked_draft(
+    stored: Option<&Value>,
+    record: &JobRecord,
+    end: usize,
+) -> Result<(SpaceType, usize), CogniGraphError> {
+    let JobPayload::Draft {
+        space_type: space,
+        documents,
+        sample_cap,
+        ..
+    } = &record.body.payload
+    else {
+        unreachable!("only a draft worker reads a draft checkpoint")
+    };
+    let job = &record.id;
+    let start = record.progress.completed;
+    let total = documents.len();
+    let conflict = || {
+        CogniGraphError::DocumentConflict(format!(
+            "draft accumulator `{SPACE_TYPE_DRAFTS}/{space}` does not match job `{job}` \
+             at document {start} of {total}. Restore its matching draft or retry with mode `restart`"
+        ))
+    };
+    let doc = stored.ok_or_else(conflict)?;
+    let done = doc["documents_drafted"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(conflict)?;
+    let status = doc["status"].as_str();
+    let valid_status = if done < total {
+        status == Some("drafting")
+    } else {
+        // Acceptance may land after the last write but before the report.
+        status == Some("draft") || (start == total && status == Some("accepted"))
+    };
+    // Each completed group contributes its deterministic sample. An older
+    // worker could repeat a batch after interruption, so only a shortfall
+    // proves that the stored draft cannot cover the reported prefix.
+    let minimum_samples: usize = documents
+        .iter()
+        .take(done)
+        .map(|group| group.len().min((*sample_cap).max(1)))
+        .sum();
+    if doc["drafting_job"].as_str() != Some(job.as_str())
+        || doc["sampled_chunks"]
+            .as_u64()
+            .is_none_or(|n| n < minimum_samples as u64)
+        || doc["documents_total"] != total
+        || (done != start && done != end)
+        || !valid_status
+        || !doc["entities"].is_array()
+        || !doc["relation_rules"].is_array()
+    {
+        return Err(conflict());
+    }
+    let draft: SpaceType = serde_json::from_value(doc.clone()).map_err(|_| conflict())?;
+    if draft.id != *space {
+        return Err(conflict());
+    }
+    Ok((draft, done))
+}
+
 impl JobManager {
     /// The job that is still writing `stored` (a `drafting` accumulator whose
     /// `drafting_job` record exists and is not terminal), if any.

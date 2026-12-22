@@ -9,6 +9,32 @@ use super::{
     spec_method_map, unlisted_merges,
 };
 
+#[cfg(feature = "enterprise")]
+#[test]
+fn job_admission_describes_deferred_startup() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    for path in [
+        "/api/jobs",
+        "/api/jobs/{id}/retry",
+        "/api/construct/draft",
+        "/api/sideviews/generate",
+    ] {
+        let message = spec["paths"][path]["post"]["responses"]["429"]["description"]
+            .as_str()
+            .unwrap();
+        for term in [
+            "capacity",
+            "startup",
+            "Retry-After",
+            "replay",
+            "tenant store",
+            "before",
+        ] {
+            assert!(message.contains(term), "{path}: {message}");
+        }
+    }
+}
+
 #[test]
 fn import_and_job_responses_distinguish_incoming_and_stored_records() {
     let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
@@ -300,5 +326,36 @@ fn deployment_identifiers_are_required_nullable_hex_strings() {
                 description.contains("replay") && description.contains("immediate predecessor")
             );
         }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+#[test]
+fn evidence_conflicts_distinguish_refusal_from_a_write_block() {
+    let spec: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+    let reason =
+        spec["paths"]["/api/promotions/evidence"]["post"]["responses"]["409"]["description"]
+            .as_str()
+            .unwrap();
+    // The promotion registration test compares the result examples with
+    // observed health and subsequent writes. Keep the other cases explicit.
+    for term in [
+        "No evidence is stored",
+        "invalid frozen evaluation or archive copy",
+        "input digest mismatch",
+        "answers 503 and also blocks writes",
+        "GET /api/admin/promotions/status",
+        "POST /api/admin/promotions/recover",
+        "missing result",
+        "result space",
+        "not a succeeded evaluation",
+        "without a frozen promotion context",
+        "receipt that cannot be parsed or names another tenant or incarnation",
+        "invalid receipt timestamps",
+        "explicit recall_ok or restraint_ok flags that are non-boolean or disagree with the counts",
+        "receipt whose digest contradicts the stored score",
+        "status check can itself block writes",
+    ] {
+        assert!(reason.contains(term), "{reason}");
     }
 }

@@ -77,28 +77,25 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           cargo install cargo-audit --version 0.22.2 --locked
-      - name: Install UI dependencies and Chromium
-        working-directory: ui
-        run: |
-          bun install --frozen-lockfile
-          bun --bun x --no-install playwright install --with-deps chromium
       - name: Inspect incoming PRs before candidate qualification
         env:
           GH_TOKEN: ${{ github.token }}
         run: task incoming
       - name: Shared local and CI checks
+        env:
+          # A publishing run from main skips the dependency freshness check.
+          PUBLISH_IMAGES: ${{ inputs.publish_images }}
         run: task ci
       - name: Recheck incoming snapshot after source qualification
         env:
           GH_TOKEN: ${{ github.token }}
         run: task incoming -- --mode compare
-      - name: Native and browser diagnostics
+      - name: Native diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: acceptance-results
           path: |
-            ui/test-results/
             target/ci/native/
             target/ci/incoming.json
             target/ci/dependencies/

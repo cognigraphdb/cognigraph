@@ -8,14 +8,20 @@ export class PyFloat {
   constructor(readonly value: number) {}
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: parsed JSON is untyped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed JSON is untyped.
 export type Json = any;
 
 /** Integers as numbers (BigInt past 2^53), float syntax as PyFloat. */
 export function parseTyped(text: string): Json {
+  return parseWithTypedNumbers(text, "integer");
+}
+
+/** Decode the bare -0 token as Python's integer or Native's signed float. */
+export function parseWithTypedNumbers(text: string, negativeZero: "integer" | "float"): Json {
   return JSON.parse(text, (_key, value, context?: { source?: string }) => {
     if (typeof value !== "number") return value;
     const source = context?.source ?? String(value);
+    if (negativeZero === "float" && source === "-0") return new PyFloat(-0);
     // Python reads "-0" as the integer 0, which has no sign.
     if (/^-?\d+$/.test(source)) return Number.isSafeInteger(value) ? value + 0 : BigInt(source);
     return new PyFloat(value);
@@ -123,7 +129,7 @@ export function dumps(value: Json, options: Options = {}): string {
 }
 
 // str.splitlines() boundaries: \n \r \r\n \v \f \x1c \x1d \x1e \x85 \u2028 \u2029.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: these controls are the boundaries.
+// eslint-disable-next-line no-control-regex -- these controls are the boundaries.
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
 /** str.splitlines(keepends): no empty last item for a trailing break. */

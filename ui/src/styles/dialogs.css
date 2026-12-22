@@ -4,11 +4,11 @@
    (antd-theme.ts); this override guarantees that a stuck frame can never
    leave a mounted modal invisible. */
 .ant-modal[class*="ant-zoom"] {
-  /* biome-ignore lint/complexity/noImportantStyles: must beat antd's cssinjs motion classes, which load after this sheet */
+  /* Must beat antd's cssinjs motion classes, which load after this sheet */
   opacity: 1 !important;
-  /* biome-ignore lint/complexity/noImportantStyles: same cssinjs override */
+  /* Same cssinjs override */
   transform: none !important;
-  /* biome-ignore lint/complexity/noImportantStyles: same cssinjs override */
+  /* Same cssinjs override */
   animation: none !important;
 }
 

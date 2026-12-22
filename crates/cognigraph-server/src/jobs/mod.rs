@@ -121,6 +121,7 @@ mod recovery;
 pub(crate) use recovery::JobRecovery;
 
 mod recovery_validation;
+pub(crate) use recovery_validation::JobOrigins;
 
 mod tenant_lifecycle;
 
@@ -146,7 +147,7 @@ mod capacity;
 mod storage;
 
 mod bodies;
-pub(crate) use bodies::{JobDocumentError, inline_body, join_body};
+pub(crate) use bodies::{JobDocumentError, inline_body, join_body, missing_body};
 
 mod catalog_listing;
 

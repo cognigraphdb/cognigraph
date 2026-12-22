@@ -225,13 +225,19 @@ drops accepted work—it blocks new submissions and retries until the queue
 drains. The process-wide `COGNIGRAPH_JOB_MAX_ACTIVE_TOTAL` limit applies in
 addition. A capacity rejection is HTTP 429 with `Retry-After: 1`; replaying an
 accepted submission or an already applied retry on a live job remains allowed
-while full.
+while the job quota is full.
 
 When startup cannot open a store that may contain unfinished work, the
 global count is incomplete. Until recovery can count that work, new
 submissions and retries in any tenant receive 429. This includes work in
-suspended tenants. Already accepted requests can still be replayed.
+suspended tenants. Already accepted requests can still be replayed during counting.
 Tenants known to have no pending work do not delay admission.
+
+A replay still needs an open tenant store. If all slots are in use and
+the requested store is closed, the server can return 429 with
+`Retry-After: 1` before checking the idempotency key, even after recovery
+has finished. Retry the same request with the same key once a slot is
+available. A full store pool does not consume another job slot.
 
 Quota merge/write and final job-slot reservation share one transition barrier.
 If a lowering request succeeds first, an in-flight candidate must observe the
@@ -428,7 +434,26 @@ usual), a pending cancellation is finished as `Canceled`, and any other
 `Running` record is requeued and scheduled, as a restart would. A `Queued`
 record is scheduled as it is, reported with `from` and `to` both `queued`;
 while the tenant is suspended it is left alone, because activation schedules
-it. Each recovered job reports its `id`, `from` and `to`. If the store still refuses the write, the request
+it. Each job is listed with its `id`, `from` and `to`, and `count` is the
+number listed.
+
+Before a job is requeued or scheduled, its stored work is checked
+[as resume and startup recovery check it](#catalog-reconciliation-and-archival).
+A job that fails the check is listed with `from` and `to` equal
+and a `refused` reason, stays stranded, and the other jobs are still
+recovered. The command exits successfully in that case, so inspect the list.
+If only the cursor or counters are wrong, cancel the job. Queued work
+cancels immediately. For a pending cancellation run recovery again to
+finish it. Retry with mode `restart` and a fresh retry key. Restart cannot
+repair invalid frozen work or a mismatched total. Restore matching data
+before retrying those jobs.
+
+Preview reads the same job bodies as apply, including pending cancellations
+and remembered failures. A missing or unreadable body ends either call
+with 503 naming the affected record. Apply can already have changed earlier
+jobs. A preview cannot predict a subsequent storage write failure.
+
+If the store still refuses the write, the request
 fails and the remaining jobs stay as they were. A dry run writes no
 record, schedules nothing and lifts no fence; for a tenant fenced by a failed
 recovery it answers 409 instead of a list. Recovery that the
@@ -457,6 +482,9 @@ and copy-first duplicate rows are repaired. Catalog schema, archive marker,
 tenant scope, and canonical key are validated; malformed scoped aliases are
 skipped by listing, degrade `/health/jobs`, and are removed by an applied full
 reconciliation. Malformed authoritative records fail closed.
+If a stored verified evaluation contradicts its promotion context, both
+preview and applied reconciliation return 409 identifying the job. Repair
+the record before completing an applied pass to clear the catalog error.
 
 `POST /api/admin/jobs/archive` accepts only terminal records whose
 `finished_at` is at or before `before_ms`. If the request omits `before_ms`
@@ -486,7 +514,9 @@ separate operator decision.
 Native stores include the live records, bodies, catalog, and archive in
 snapshots and cold backups. A snapshot import validates each job with its
 body. The input and execution data must agree across all inline and detached
-copies of a job, including records from earlier requests. Supplying a header
+copies of a job, including records from earlier requests. Object field order
+is immaterial. Numeric representations that affect replay, including the sign
+of floating zero, must agree even in nested metadata. Supplying a header
 does not permit replacing a frozen body. On a conflict, compare the export
 with the intended backup and restore a consistent history to a clean target.
 
@@ -496,12 +526,126 @@ returns 503 and names the collection and key. Restore the matching backup before
 retrying recovery. If unfinished work prevents hot import, restore the stopped
 store from a matching backup. A refused store write instead returns 500.
 
-Importing a backup that carries the job's body,
-with or without its header, writes the body back. The stored header keeps a
-digest of the input the job was submitted with: a body with another input is
-refused with 409. The execution data has no such digest, so import only a
-backup you trust. The body of a job that promotion evidence refers to is not
-repaired this way. The import is refused; restore that store from a backup.
+Import checks the submitted input against the execution before storing a
+complete job, whether inline or split, hot or archived. A body arriving alone
+must also have the input shape accepted by its execution kind. An execution
+that contradicts an explicit input returns 400 for an incoming body or 409
+for a body already stored when its header arrives. Neither writes any part
+of the snapshot. Explicit evaluation facts retain the exact strings used
+for scoring. A compatible input shape alone does not establish a job's
+kind. The header must still match when it arrives.
+
+You can restore a body before its header. If the body carries a promotion
+context, import requires an evaluation execution and checks its questions
+against that context and the submitted input before writing any part of
+the backup. An omitted or null `eval` uses the resolved execution from the
+backup. Invalid incoming evaluations return 400. A header-only import
+that encounters invalid questions in a stored verified evaluation returns
+409 and identifies the job.
+
+To repair a missing or unreadable body, import a matching backup with or
+without the header. Import checks the proposed execution against the retained
+header and any archive counterpart. A different input, or an execution of
+another kind or schema generation than the header's, returns 409. Complete
+restores and repairs both compare the values copied at admission.
+
+Every submitted input must fit the 16 MiB admission limit after JSON serialization.
+
+- Ingest checks the submitted chunks and the 100,000-chunk limit.
+- Draft checks the space, any explicit sample cap and the frozen copies of
+  the submitted chunks. It groups by trimmed title in first-seen order and
+  preserves the order and multiplicity of chunks within each group. The
+  2,000-document limit applies to groups.
+- Side-view generation checks the source collection, text field, count and
+  regenerate flag, applying the admission defaults to omitted options.
+  The frozen list may contain up to 10,000 distinct source keys. Comparison
+  preserves case, whitespace and Unicode spelling. A genuine empty list is
+  valid. Even a body imported on its own must name a valid source. A slash
+  in the collection name, a control or governed collection, `side_views`
+  and `fact_semantics` are refused. Import does not enumerate the current
+  source collection or require it to still exist.
+- Evaluation checks the space, any inline questions and, for verified jobs,
+  the promotion context.
+
+When a proposed repair contradicts these values, import returns 400 and
+writes nothing. The matching backup can still repair the job.
+
+For ingest, drafting and side-view jobs, the progress total must match
+the frozen chunk, document group or key count. The batch size frozen at
+submission must be positive, even on a detached body. A checkpoint is at
+zero, a whole batch boundary or the exact end of the list. The last batch
+can be short. No work can have completed before the first attempt, and
+zero completed work cannot carry grounded facts or side-view writes.
+A final checkpoint can precede a failure. Only ingestion can have a nonzero
+`facts_grounded` counter, and only side-view generation can have a nonzero
+`side_views_written` counter. Older records can omit these counters.
+
+Before continuing a draft from a positive checkpoint, the worker checks
+that the draft belongs to this job and space, covers the same total and
+has the expected status and document count. The sample count must cover
+the completed document groups. A write can be one batch ahead if the
+process stopped before recording progress. In that case the
+worker records the completed batch without repeating its model calls.
+Even at the final checkpoint the draft must be complete. A mismatched
+draft fails the job before more work runs. Restore the matching draft or
+retry with mode `restart` to begin from zero on an unaccepted space.
+
+Successful jobs must have completed the list. If reported, ingest chunk
+and accepted neuron counts must match the frozen lists, and the grounded
+fact count must match progress. Draft and side-view document counts must
+match the groups or keys examined. Side-view writes must agree with the
+checkpoint, even when they differ from the document count. Older results
+can omit these fields. A contradictory successful result also prevents
+idempotent replay of that success.
+
+An invalid incoming batch size returns 400. A checkpoint or counter
+conflict returns 409. The checks apply to live and archived jobs, including
+a header restored over a previously imported body and a body repaired
+under a retained header. Refusal leaves earlier imports in place. If you
+already restored the wrong body, use the matching backup on a clean target.
+
+Recovery and resume validate stored work before scheduling it. If an
+older import left an impossible cursor, an explicit restart discards the
+cursor and counters and starts from zero. It still requires a valid body
+and matching total. These checks do not establish that all previously
+written data is still present. Restore the corresponding data as well.
+
+Operator recovery (`POST /api/admin/jobs/recover`) lists a job whose
+stored work it refuses with `from` and `to` equal and a `refused` reason,
+in the preview and on apply alike, leaves that job as it is and goes on to
+the other jobs. A restart can clear a bad cursor or counters after
+cancellation. Invalid frozen work or a mismatched total needs matching
+data. A pending cancellation finishes at startup and in operator recovery
+whatever its checkpoint says, because it schedules no work. A queued
+or running job with refused work still stops its tenant's recovery at
+startup, like any other record recovery cannot use.
+
+For both live and archived jobs, the header ID must be the submission ID
+for that tenant, its incarnation and the stored idempotency key hash.
+Import rejects a mismatch with 409. The key hash is 64 lowercase hexadecimal
+digits. Import does not reassign an ID or repair earlier misidentified jobs.
+A job that an earlier import stored under another key's ID is not replayed:
+a submission whose key leads to it answers 409 and creates nothing. Use
+another idempotency key, or restore the matching backup on a clean target.
+
+Import refuses a job whose header's input digest is not the digest of its
+kind and input, whatever its kind and status, and writes nothing (409). A
+replay of the original request compares that digest, so such a job would
+answer the replay with 409 after the restore. Reconciliation makes the same
+check for every job it reads whole: unfinished jobs and evaluations. The
+digest can be bare hexadecimal or prefixed with `sha256:`. Restore the
+matching header and body, then run reconciliation to clear the job health
+error if reconciliation found the mismatch.
+
+On upgrade, a store that already holds such a job, or a body of another
+kind than its header, reports it where an earlier version did not: an
+unfinished one stops recovery of its tenant with a 409 that names the job,
+and a finished evaluation is reported by reconciliation as a job health
+error. Restore that job's matching header and body from a backup.
+
+The job header has no separate digest for the execution data. Use a trusted
+backup. If promotion evidence refers to a job with a damaged body, import
+refuses the repair. Restore that store from a backup.
 
 In-memory mode executes the API but cannot provide restart recovery.
 

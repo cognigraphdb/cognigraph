@@ -38,19 +38,20 @@ impl JobManager {
         input: Value,
     ) -> Result<Submission, CogniGraphError> {
         validate_idempotency_key(idempotency_key)?;
-        let input_bytes = serde_json::to_vec(&input)?;
-        if input_bytes.len() > MAX_JOB_INPUT_BYTES {
-            return Err(CogniGraphError::ValidationError(format!(
-                "job input exceeds {MAX_JOB_INPUT_BYTES} bytes"
-            )));
-        }
+        validate_input_size(&input)?;
         let key_hash = digest_bytes(idempotency_key.as_bytes());
-        let id = digest_bytes(format!("{tenant}\0{tenant_incarnation}\0{key_hash}").as_bytes());
+        let id = submission_id(&tenant, &tenant_incarnation, &key_hash);
         let input_digest = digest_json(&json!({ "kind": kind, "input": input }))?;
 
         self.ensure_repository(&tenant).await?;
         if let Some(existing) = self.get_raw_any(&tenant, &id).await? {
-            return self.replay_or_conflict(existing, &tenant, &tenant_incarnation, &input_digest);
+            return self.replay_or_conflict(
+                existing,
+                &id,
+                &tenant,
+                &tenant_incarnation,
+                &input_digest,
+            );
         }
         let preliminary_tenant_limit = self.admission_limit(&state, &tenant).await?;
         self.check_capacity(&tenant, &tenant_incarnation, preliminary_tenant_limit)?;
@@ -62,12 +63,7 @@ impl JobManager {
             )
             .await?;
         let now = now_millis();
-        let total = match &payload {
-            JobPayload::Ingest { chunks, .. } => chunks.len(),
-            JobPayload::Evaluate { .. } => 1,
-            JobPayload::SideviewsGenerate { keys, .. } => keys.len(),
-            JobPayload::Draft { documents, .. } => documents.len(),
-        };
+        let total = payload.batch().map_or(1, |(units, _)| units);
         let schema_version = match &payload {
             JobPayload::Evaluate {
                 promotion_context: Some(context),
@@ -153,6 +149,7 @@ impl JobManager {
         if let Some(existing) = self.get_raw_any(&tenant, &id).await? {
             return self.replay_or_conflict(
                 existing,
+                &id,
                 &tenant,
                 &job.tenant_incarnation,
                 &job.input_digest,
@@ -188,6 +185,7 @@ impl JobManager {
                 })?;
                 self.replay_or_conflict(
                     existing,
+                    &id,
                     &tenant,
                     &job.tenant_incarnation,
                     &job.input_digest,
@@ -208,14 +206,23 @@ impl JobManager {
     pub(super) fn replay_or_conflict(
         &self,
         existing: JobRecord,
+        id: &str,
         tenant: &str,
         incarnation: &str,
         input_digest: &str,
     ) -> Result<Submission, CogniGraphError> {
         if existing.tenant == tenant
             && existing.tenant_incarnation == incarnation
-            && existing.input_digest == input_digest
+            && same_input_digest(&existing.input_digest, input_digest)
         {
+            // The record found at this key's identifier must be this key's
+            // job. An import made before identities were checked can have
+            // stored another submission there.
+            if let Err(error) = existing.validate_submission_key(id) {
+                self.metrics.conflicts.fetch_add(1, Ordering::Relaxed);
+                return Err(error);
+            }
+            existing.validate_replayed_success()?;
             self.metrics.replayed.fetch_add(1, Ordering::Relaxed);
             Ok(Submission {
                 job: existing,

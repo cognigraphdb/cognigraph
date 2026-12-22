@@ -22,6 +22,7 @@ const api = new CogniGraphApi({ baseUrl: "http://synthetic.invalid", token: "" }
 let seen: ReturnType<typeof useCollectionPage> | undefined;
 let setProps: (props: { collection: string; searching: boolean }) => void = () => {};
 /** The titles of every render, to see what was on screen in between. */
+let followed: string | undefined;
 let renders: string[] = [];
 function Probe() {
   const [props, set] = env.React.useState({ collection: "alpha", searching: false });
@@ -31,6 +32,7 @@ function Probe() {
     pageSize: 25,
     connected: true,
     searching: props.searching,
+    followedKey: () => followed,
     onPage: () => {},
     onLoaded: () => {},
   });
@@ -51,6 +53,7 @@ const stored = (collection: string, key: string) => ({
 });
 
 async function mount(initial: Store) {
+  followed = undefined;
   store = initial;
   held = undefined;
   renders = [];
@@ -205,4 +208,39 @@ describe("useCollectionPage", () => {
     await release();
     expect(view()).toBe("new of 1");
   });
+});
+
+test("a late off-page miss is checked against an overlapping read-back", async () => {
+  await mount({ alpha: { a: "old" } });
+  await settle();
+  const fetchPage = globalThis.fetch;
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered = false;
+  globalThis.fetch = (async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith("/alpha/a")) {
+      entered = true;
+      await waiting;
+      return Response.json({ error: "gone" }, { status: 404 });
+    }
+    return fetchPage(input, init);
+  }) as typeof fetch;
+  store.alpha = {};
+  followed = "a";
+  await act(() => seen?.refresh());
+  await settle();
+  expect(entered).toBe(true);
+  const checked: string[] = [];
+  await act(() =>
+    seen?.applyWrite("a", written("read back"), async (key) => {
+      checked.push(key);
+      seen?.applyWrite(key, null);
+    }),
+  );
+  release();
+  await settle();
+  expect(checked).toEqual(["a"]);
+  expect(seen?.offPage).toBeUndefined();
 });

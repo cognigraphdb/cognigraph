@@ -3989,13 +3989,17 @@ paths:
                 embedding_field: { type: string, default: embedding }
                 batch_size: { type: integer, default: 64 }
                 upsert: { type: boolean, default: false, description: 'Existing _key merges (re-embed) instead of 409; new keys still insert. Decided inside the atomic batch; a key repeated in one request merges into the earlier item' }
-                update: { type: boolean, default: false, description: 'Every item merges into the stored document its _key names (re-embed) and none is created. Decided inside the atomic batch, so a document deleted while the provider worked answers 404. Not together with upsert' }
+                update: { type: boolean, default: false, description: 'Every item merges into the stored document its _key names (re-embed) and none is created. Keys must exist before provider calls. The atomic batch rejects a missing key with 404 or a changed or recreated document with 409. Not together with upsert' }
+                expected:
+                  type: array
+                  items: { type: object }
+                  description: 'With update only: one document per item, in item order, as the client read it from this server. Each is compared with the stored document before any provider call (object key order ignored; 1 matches 1.0, but -0.0 does not match 0.0); any difference answers 409 and nothing is stored. The check covers the stored document, not the item''s own fields, which merge after it. Without expected the request is not checked against what the client read'
       responses:
         '200': { description: '{stored, keys, model, batches}' }
-        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; or update is set and an item has no _key or upsert is set too; refused before any provider call" }
+        '400': { description: "An item lacks text at text_field, or embedding_field is empty, equals text_field, starts with an underscore or names created_at or updated_at; or update is set and an item has no _key or upsert is set too; or expected is sent without update, with another length than items, or with an entry that is not an object; refused before any provider call" }
         '404': { description: 'update is set and a document is not stored, or was deleted while the provider worked; nothing stored', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Embedding targets a protected M25 semantic-control or construction-derived collection; rejection occurs before provider calls or writes }
-        '409': { description: Key conflict (upsert false) — nothing stored }
+        '409': { description: 'Key conflict on insert; or, with update, a stored document differs from its expected copy (refused before any provider call) or was changed or recreated while the provider worked — nothing stored' }
         '502': { description: 'The embedding provider failed or answered with something unusable; fixed body with code provider_unavailable, the provider''s text only in the server log', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'No embedding provider is configured on this server; fixed body "No embedding provider is configured; set COGNIGRAPH_EMBEDDING_PROVIDER" with code provider_not_configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /api/documents/{collection}/{key}:
@@ -4899,10 +4903,10 @@ paths:
         '400': { description: "Existing space, empty corpus, too many async document groups, missing async key/provider, or invalid queued input" }
         '403': { description: Caller lacks graph-write scope }
         '408': { description: Configured request deadline exceeded }
-        '409': { description: "Async idempotency key already names different input, or a synchronous draft while a construct.draft job for the same space is queued or running" }
+        '409': { description: "Async idempotency key already names different input or a stored job that cannot be replayed (stored under another key's ID, or a recorded success that contradicts its work), or a synchronous draft while a construct.draft job for the same space is queued or running" }
         '413': { description: HTTP body exceeds 16 MiB + 64 KiB }
         '422': { description: JSON field types do not match the request }
-        '429': { description: Async job capacity is full; Retry-After is returned }
+        '429': { description: "Async job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
         '500': { description: "Missing synchronous completion provider, completion failure, or storage error" }
   /api/construct/draft/{id}/accept:
     post:
@@ -5041,8 +5045,8 @@ paths:
         '400': { description: "Missing idempotency key, ineligible source collection or ambiguous collection name, unconfigured provider, missing atomic batch support, or too many source documents" }
         '401': { description: Authentication is required when enabled }
         '403': { description: Caller lacks graph-write scope }
-        '409': { description: Idempotency key was already used for different input }
-        '429': { description: Tenant or process-wide durable-job capacity is full; Retry-After is returned }
+        '409': { description: "Idempotency key was already used for different input, or the job stored under this key cannot be replayed: it was stored under another key's ID, or its recorded success contradicts its work" }
+        '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
   /api/jobs:
     post:
       summary: Submit a durable governed operation
@@ -5094,8 +5098,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/JobSubmission' }
         '400': { description: 'Invalid or missing idempotency key or operation input' }
-        '409': { description: Idempotency key was already used for different input }
-        '429': { description: Tenant or process-wide durable-job capacity is full; Retry-After is returned }
+        '409': { description: "Idempotency key was already used for different input, or the job stored under this key cannot be replayed: it was stored under another key's ID, or its recorded success contradicts its work" }
+        '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted submission can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
         '503': { description: "M21-M23 verified artifact consumption, preparation, or derivation is unavailable because the local CAS or startup-pinned executable identity is not configured" }
     get:
       summary: List jobs in the authenticated tenant
@@ -5165,7 +5169,10 @@ paths:
       summary: Retry a failed or canceled job
       description: >-
         Only the submitting actor or an Admin may retry. Resume continues from
-        the last checkpoint; restart begins again from the immutable input.
+        the last checkpoint. Restart discards the cursor and counters but still
+        requires valid frozen work and a matching batch total. Use a fresh
+        retry key for a new attempt. A draft worker checks the stored draft
+        against its checkpoint before continuing or reporting completion.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - name: Idempotency-Key
@@ -5191,8 +5198,8 @@ paths:
         '400': { description: Invalid or missing idempotency key }
         '403': { description: Caller is neither the submitter nor an Admin }
         '404': { description: Job not found in the authenticated tenant }
-        '409': { description: 'Job is not failed or canceled, retry audit limit reached, archived, or the retry key was used with a different mode/reason' }
-        '429': { description: Tenant or process-wide durable-job capacity is full; a replay of the same retry key is still allowed }
+        '409': { description: 'Job is not failed or canceled, retry audit limit reached, archived, retry key reused with a different mode or reason, invalid frozen batch or total, impossible resume checkpoint or counters, or a replayed success contradicts its work' }
+        '429': { description: "Tenant or process-wide durable-job capacity is full or startup recovery has not yet counted all unfinished jobs. An accepted retry can replay despite these job limits. A full tenant store pool can also refuse the request before replay is checked. Retry-After is returned." }
   /api/governance/status:
     get:
       summary: Inspect tenant signed-governance trust-anchor readiness
@@ -5886,7 +5893,7 @@ paths:
         '401': { description: Live authenticated Promoter identity is required }
         '403': { description: "Caller is not a Promoter, does not own the governed principal, or referenced governance authority is inactive/revoked" }
         '404': { description: A source job is absent from this tenant incarnation }
-        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, or evidence older than the minimum authority generation its signed policy pins" }
+        '409': { description: "Idempotency conflict, stale expected head, immutable evidence conflict, evidence older than the minimum authority generation its signed policy pins, or a source job that cannot be used. No evidence is stored. At registration, a job that is not a succeeded evaluation, one without a frozen promotion context, a missing result and a receipt that cannot be parsed or names another tenant or incarnation leave writes available. When no earlier check fails, a count of the wrong type, a fact list of the wrong type and a mismatched result space also leave writes available. Stored contradictions such as counts above their totals, fact lists inconsistent with their counts, explicit recall_ok or restraint_ok flags that are non-boolean or disagree with the counts, an invalid frozen evaluation or archive copy, an input digest mismatch, invalid receipt timestamps or a receipt whose digest contradicts the stored score block new promotion writes for this tenant. Receipt checks can detect a contradiction before result fields are read. A missing or unparseable stored job body answers 503 and also blocks writes. While blocked, new registrations return 503. Check healthy and health_error in GET /api/admin/promotions/status for this tenant. This status check can itself block writes if a source job invalidates existing evidence. Repair the damaged data and run POST /api/admin/promotions/recover successfully to lift the block." }
         '503': { description: Promotion repository is degraded or unavailable }
     get:
       summary: List immutable evaluation evidence in the authenticated tenant (governance reader)
@@ -6194,8 +6201,16 @@ paths:
         requeues any other Running record no worker holds, as a restart
         would. A Queued record nothing has scheduled is scheduled as it is
         and reported with from and to both queued, unless the tenant is
-        suspended. Jobs a worker holds or has scheduled are never touched. With
-        dry_run the jobs are reported and nothing is written. A tenant
+        suspended. Jobs a worker holds or has scheduled are never touched. A
+        job whose stored work cannot be scheduled (a checkpoint its frozen
+        work cannot reach, or a body that contradicts its input) is left as
+        it is and reported with from and to equal and a refused reason; the
+        other jobs are still recovered. With
+        dry_run the jobs are reported and nothing is written; a preview
+        reads the same bodies and reports the same jobs and refusals for
+        unchanged state. Restart with a fresh retry key can discard invalid
+        progress after cancellation finishes. Invalid work or a mismatched
+        total requires repair. A tenant
         fenced by a failed recovery is recovered again first, jobs and
         promotion records; with dry_run that is refused with 409. The first
         request to a tenant after a start runs the recovery that startup
@@ -6210,11 +6225,11 @@ paths:
               properties:
                 dry_run: { type: boolean, default: false }
       responses:
-        '200': { description: '{dry_run, count, jobs: [{id, from, to}]}' }
+        '200': { description: '{dry_run, count, jobs: [{id, from, to, refused?}]}; count is the number of jobs listed, refused ones included; refused is the reason a job was left as it is, absent otherwise' }
         '409': { description: 'A fenced preview makes no changes. On apply a busy worker can delay recovery of a fenced tenant: wait for the worker to finish and retry. Recovery of a fenced tenant also answers 409 when its stored records are divergent or malformed (a record that parses but fails its digest, for example); a retry then fails the same way until the records are repaired.' }
         '422': { description: Unknown request field }
         '500': { description: The store still refuses the write; nothing after the failing job is changed }
-        '503': { description: Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. }
+        '503': { description: 'Recovery failed on an unreadable stored record or a missing job body. The error identifies the collection and key. Restore the matching backup before retrying. A preview checks every body it would use, including pending cancellations and remembered failures, and fails the same way.' }
   /api/admin/jobs/reconcile:
     post:
       summary: Inspect or repair a bounded tenant-local job catalog/archive reconciliation slice (Admin)
@@ -6236,6 +6251,7 @@ paths:
       responses:
         '200': { description: '{dry_run, phase, scanned, catalog_created, catalog_updated, catalog_deleted, duplicates_resolved, next_cursor}' }
         '400': { description: Invalid limit or stale/cross-tenant cursor }
+        '409': { description: Contradictory stored job including an invalid verified evaluation specification }
   /api/admin/jobs/archive:
     post:
       summary: Copy terminal jobs into the immutable tenant archive and remove them from the hot collection (Admin)

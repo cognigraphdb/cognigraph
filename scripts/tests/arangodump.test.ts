@@ -219,6 +219,14 @@ describe("layout", () => {
     expect(await dump.codes()).toEqual(["rejected", ["missing_dump_metadata"]]);
   });
 
+  test("the plain dump marker uses the same whitespace as Native", async () => {
+    const dump = copy("3.12/shop-plain");
+    writeFileSync(join(dump.dump, "ENCRYPTION"), "\ufeffnone");
+    expect(await dump.codes()).toEqual(["rejected", ["encrypted_unsupported"]]);
+    writeFileSync(join(dump.dump, "ENCRYPTION"), "\u0085none\n");
+    expect(await dump.codes()).toEqual(["accepted", []]);
+  });
+
   test("VPack is detected by file name even when the metadata omits the flag", async () => {
     const dump = copy("3.12/shop-plain");
     const file = dump.file("customers");
@@ -329,6 +337,19 @@ describe("records", () => {
       Buffer.concat([Buffer.from(`${lines.join("\n")}\n \v\f\n`), Buffer.from([0xa0, 0x0a])]),
     );
     expect(await dump.codes()).toEqual(["rejected", ["corrupt_data_file"]]);
+  });
+
+  test("the JSON parser limit includes overwritten members but ignores quoted delimiters", async () => {
+    const dump = copy("3.12/shop-plain");
+    const file = basename(dump.file("empty_docs"));
+    const text = JSON.stringify('abc\\"[]{}'.repeat(150));
+    for (const levels of [126, 127]) {
+      const field = "[".repeat(levels) + "0" + "]".repeat(levels);
+      dump.write("empty_docs", [`{"_key":"x","v":${field},"v":${text}}`]);
+      expect((await read(dump.dump)).errors).toEqual(
+        levels === 126 ? [] : [{ code: "corrupt_data_file", file, line: 1 }],
+      );
+    }
   });
 
   test("documents need string keys and edges need both ends", async () => {
@@ -555,6 +576,27 @@ describe("records", () => {
 });
 
 describe("envelope", () => {
+  test("dump depth counts the stored document only", async () => {
+    const dump = copy("3.11/shop-envelope");
+    const file = basename(dump.file("empty_docs"));
+    const nested = (n: number) => JSON.parse("[".repeat(n) + "1.5" + "]".repeat(n));
+    for (const [depth, code] of [
+      [100, null],
+      [101, "document_too_deep"],
+      [126, "document_too_deep"],
+      [127, "corrupt_data_file"],
+    ] as const) {
+      const row = { _key: "row", note: "a\0b", values: nested(depth - 1) };
+      dump.write("empty_docs", [
+        "",
+        JSON.stringify({ type: 2300, data: { ...row, _rev: nested(100) } }),
+      ]);
+      const report = await read(dump.dump);
+      expect(report.errors).toEqual(code ? [{ code, file, line: 2 }] : []);
+      if (!code) expect(report.collections.empty_docs?.documents.row).toEqual(row);
+    }
+  });
+
   test("only document markers are accepted", async () => {
     const dump = copy("3.11/shop-envelope");
     const lines = dump.lines("customers");
@@ -887,3 +929,73 @@ test("a unique index needs fields even on an empty collection", async () => {
     }
   }
 });
+
+const metadataCases = JSON.parse(
+  readFileSync(join(ROOT, "crates/cognigraph-cli/tests/dump_metadata.json"), "utf8"),
+) as Array<{
+  collection: string;
+  row?: Record<string, unknown>;
+  field?: string;
+  second?: string[];
+  name?: string | null;
+  sparse?: boolean;
+  omitId?: boolean;
+  error?: string;
+}>;
+for (const sample of metadataCases) {
+  test(`dump metadata ${JSON.stringify(sample)}`, async () => {
+    const dump = copy("3.12/shop-plain");
+    const { collection, field, name, sparse, omitId, row } = sample;
+    if (field) {
+      const file = dump.file(collection, "structure");
+      const structure = JSON.parse(readFileSync(file, "utf8"));
+      structure.indexes = [
+        { type: "persistent", unique: true, fields: [field], name, sparse: sparse ?? false },
+      ];
+      if (sample.second)
+        structure.indexes.push({ type: "persistent", unique: true, fields: sample.second });
+      writeFileSync(file, JSON.stringify(structure));
+    }
+    if (row || omitId)
+      dump.write(
+        collection,
+        dump.lines(collection).map((line) => {
+          const doc = { ...JSON.parse(line), ...row };
+          if (omitId) delete doc._id;
+          return JSON.stringify(doc);
+        }),
+      );
+    const report = await read(dump.dump);
+    expect(report.errors[0]?.code).toBe(sample.error);
+    expect(report.status).toBe(sample.error ? "rejected" : "accepted");
+  });
+}
+
+// Shared with the CLI. Arrays hold one data file's lines, objects the structures.
+const collections = JSON.parse(
+  readFileSync(join(ROOT, "crates/cognigraph-cli/tests/dump_collections.json"), "utf8"),
+) as Array<{
+  case: string;
+  files: Record<string, object | { _key: string }[]>;
+  dropped?: number;
+  errors?: { code: string; collection?: string; file?: string; key?: string; line?: number }[];
+}>;
+for (const sample of collections) {
+  test(`dump collections ${sample.case}`, async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "dump.json"), "{}");
+    const rows = new Map<string, object>();
+    for (const [file, input] of Object.entries(sample.files)) {
+      if (Array.isArray(input)) {
+        for (const row of input) rows.set(row._key, row);
+        writeFileSync(join(dir, file), input.map((row) => JSON.stringify(row)).join("\n"));
+      } else writeFileSync(join(dir, file), JSON.stringify(input));
+    }
+    const report = await read(dir);
+    expect(report.errors).toEqual(sample.errors ?? []);
+    if (sample.dropped !== undefined) expect(report.dropped._rev).toBe(sample.dropped);
+    expect(report.status).toBe(sample.errors ? "rejected" : "accepted");
+    if (!sample.errors)
+      expect(report.collections.items?.documents).toEqual(Object.fromEntries(rows));
+  });
+}

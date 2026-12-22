@@ -24,7 +24,7 @@ const sha = (c: string) => `sha256:${c.repeat(64)}`;
 type Spy = { mockRestore(): void };
 const spies: Spy[] = [];
 function spy<T extends object, K extends keyof T>(object: T, key: K) {
-  // biome-ignore lint/suspicious/noExplicitAny: spyOn's key type is narrower than keyof.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- spyOn's key type is narrower than keyof.
   const created = spyOn(object, key as any);
   // A second spy on one property is the same spy; start its call record afresh.
   created.mockClear();

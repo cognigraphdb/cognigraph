@@ -15,6 +15,8 @@ export interface CollectionSearchResult {
   exactFailed?: boolean;
   textFailed?: boolean;
   missingKeys?: string[];
+  /** Exact and text reads observed different states of this key. */
+  disputedKey?: string;
   /** Only the exact-key document so far: the text search is still running. */
   pending?: boolean;
 }
@@ -37,10 +39,13 @@ export async function loadCollectionSearch(
     .getExact<JsonObject>(
       `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(query)}`,
     )
-    .catch((error: unknown) => {
-      if (error instanceof ApiError && error.status === 404) return null;
-      throw error;
-    });
+    .then(
+      (document) => normalizeDocument(document, collection),
+      (error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      },
+    );
   const textRequest = api.postExact<{ results: Array<{ document: JsonObject }> }>("/search/text", {
     collection,
     query,
@@ -57,7 +62,7 @@ export async function loadCollectionSearch(
       (document) => {
         if (document && !textSettled)
           onExact({
-            documents: [normalizeDocument(document, collection)],
+            documents: [document],
             textLimitReached: false,
             errors: [],
             pending: true,
@@ -71,9 +76,17 @@ export async function loadCollectionSearch(
   const hits = text.status === "fulfilled" ? text.value.results : [];
   const documents = hits.map((hit) => normalizeDocument(hit.document, collection));
   const textKeys = documents.map((doc) => doc._key);
+  // Preserve disagreement before deduplicating the display rows. Neither
+  // request order nor the order of the replies identifies the newer value.
+  const other = documents.find((doc) => doc._key === query);
+  const disputedKey =
+    other &&
+    key.status === "fulfilled" &&
+    JSON.stringify(key.value?.raw) !== JSON.stringify(other.raw)
+      ? query
+      : undefined;
   if (key.status === "fulfilled" && key.value) {
-    const exact = normalizeDocument(key.value, collection);
-    documents.unshift(exact);
+    documents.unshift(key.value);
   }
   const errors = [key, text].flatMap((result, index) =>
     result.status === "rejected"
@@ -87,6 +100,7 @@ export async function loadCollectionSearch(
       (doc, index) => documents.findIndex((other) => other._key === doc._key) === index,
     ),
     textKeys,
+    disputedKey,
     exactKey: key.status === "fulfilled" && key.value ? query : undefined,
     exactFailed: key.status === "rejected",
     textFailed: text.status === "rejected",
@@ -98,18 +112,13 @@ export async function loadCollectionSearch(
 
 /**
  * The result of a search that was already on screen. A part that failed says
- * nothing about the rows it found before, so these stay. The document being
- * edited stays too, as it is stored now, if it no longer matches; once it is
- * deleted, it goes.
+ * nothing about the rows it found before, so these stay. The hook handles
+ * a moved editor separately so other rows do not wait for its exact read.
  */
-export async function repeatedSearch(
-  api: CogniGraphApi,
-  collection: string,
-  before: () => CollectionSearchResult | undefined,
+export function repeatedSearch(
+  prior: CollectionSearchResult | undefined,
   result: CollectionSearchResult,
-  edited: () => string | undefined,
-): Promise<CollectionSearchResult> {
-  const prior = before();
+): CollectionSearchResult {
   if (!prior) return result;
   const exactKey = result.exactFailed ? prior.exactKey : result.exactKey;
   const textKeys = result.textFailed ? prior.textKeys : result.textKeys;
@@ -120,7 +129,7 @@ export async function repeatedSearch(
     if (old._key === exactKey) documents.unshift(old);
     else if (textKeys?.includes(old._key)) documents.push(old);
   }
-  const merged = {
+  return {
     ...result,
     documents,
     exactKey,
@@ -128,25 +137,6 @@ export async function repeatedSearch(
     missingKeys,
     textLimitReached: result.textFailed ? prior.textLimitReached : result.textLimitReached,
   };
-  // The operator may switch editors while a read is outstanding. Resolve
-  // only the current one and read at most once per previously shown row.
-  const checked = new Map<string, GraphDocument>();
-  for (;;) {
-    const key = edited();
-    if (!key || missingKeys.includes(key) || documents.some((doc) => doc._key === key))
-      return merged;
-    const open = before()?.documents.find((doc) => doc._key === key);
-    if (!open) return merged;
-    const known = checked.get(key);
-    if (known) return { ...merged, documents: [...documents, known] };
-    const path = `/documents/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
-    try {
-      checked.set(key, normalizeDocument(await api.getExact<JsonObject>(path), collection));
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) missingKeys.push(key);
-      else checked.set(key, open);
-    }
-  }
 }
 
 export function collectionView(

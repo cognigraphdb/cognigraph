@@ -494,122 +494,133 @@ impl JobManager {
                     let stored = self
                         .claim_draft_accumulator(tenant, &scoped, space_type, &job.id, start)
                         .await?;
-                    let resumable = (start > 0).then_some(stored.as_ref()).flatten();
-                    let (mut space, mut skips, mut sampled_chunks) = match resumable {
-                        Some(doc) => {
-                            let space: SpaceType =
-                                serde_json::from_value((*doc).clone()).map_err(|error| {
-                                    CogniGraphError::DocumentConflict(format!(
-                                        "draft accumulator `{SPACE_TYPE_DRAFTS}/{space_type}` no \
-                                     longer parses as a space type (edited?): {error}"
-                                    ))
-                                })?;
-                            let skips = doc
-                                .get("skips")
-                                .and_then(Value::as_array)
-                                .map(|rows| {
-                                    rows.iter()
-                                        .filter_map(Value::as_str)
-                                        .map(str::to_string)
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            let sampled =
-                                doc.get("sampled_chunks")
-                                    .and_then(Value::as_u64)
-                                    .unwrap_or_default() as usize;
-                            (space, skips, sampled)
-                        }
-                        None => (
-                            cognigraph_construct::empty_per_document_draft(space_type),
-                            Vec::new(),
-                            0usize,
-                        ),
-                    };
-
-                    // One `draft_space_type` call per document against that
-                    // document's OWN chunks — the per-document drafting that
-                    // recovers entities a single broad sample starves — merged
-                    // into the accumulator.
-                    for (index, document) in documents.iter().enumerate().take(end).skip(start) {
-                        if document.is_empty() {
-                            continue;
-                        }
-                        let report = cognigraph_construct::draft_space_type(
-                            &*completion,
-                            space_type,
-                            document,
-                            *sample_cap,
-                        )
-                        .await
-                        .map_err(|error| {
-                            completion_step_failure(&format!("drafting document {index}"), &error)
-                        })?;
-                        sampled_chunks = sampled_chunks.saturating_add(report.sampled_chunks);
-                        cognigraph_construct::merge_drafted(&mut space, report.space, &mut skips);
-                        for skip in report.skips {
-                            skips.push(format!("[doc {index}] {skip}"));
-                        }
-                    }
-
-                    // The cross-document specificity check and the gate advisor
-                    // both need the WHOLE corpus in hand, so they run once, on
-                    // the last pass — never per batch — and on the blocking pool.
-                    let final_pass = end >= documents.len();
-                    let advisor;
-                    (space, skips, advisor) =
-                        finish_draft_off_runtime(space, skips, &body, final_pass).await?;
-
-                    let drafted_by = format!(
-                        "draft:{}@{}",
-                        completion.model_name(),
-                        cognigraph_construct::DRAFT_REV
-                    );
-                    let mut doc = serde_json::to_value(&space)?;
-                    let fields = doc
-                        .as_object_mut()
-                        .expect("a space type serializes to an object");
-                    fields.insert("_key".into(), json!(space_type));
-                    // Inert either way (no grounding path reads this
-                    // collection), but only a FINISHED draft is acceptable:
-                    // `draft_accept` requires `status == "draft"`, so a partial
-                    // accumulator can never be turned into vocabulary.
-                    fields.insert(
-                        "status".into(),
-                        json!(if final_pass { "draft" } else { "drafting" }),
-                    );
-                    fields.insert("drafted_by".into(), json!(drafted_by));
-                    fields.insert("requested_by".into(), json!(job.actor.username));
-                    fields.insert(
-                        "drafted_at".into(),
-                        json!(crate::routes::neurons::now_secs()),
-                    );
-                    fields.insert("skips".into(), json!(skips));
-                    fields.insert("sampled_chunks".into(), json!(sampled_chunks));
-                    fields.insert("drafting_job".into(), json!(job.id));
-                    fields.insert("documents_drafted".into(), json!(end));
-                    fields.insert("documents_total".into(), json!(documents.len()));
-                    if let Some(advisor) = &advisor {
-                        fields.insert("advisor".into(), serde_json::to_value(&advisor.rules)?);
-                    }
-                    // A draft, edit, deletion or acceptance that landed while the
-                    // completions ran wins: nothing of this pass is written.
-                    self.ensure_draft_unchanged(&scoped, space_type, &stored)
-                        .await?;
-                    // Written BEFORE the progress checkpoint: an interruption in
-                    // between re-drafts this batch, and merging is idempotent
-                    // (entities keyed by name, rules by source/relation/target,
-                    // triggers deduped), so the accumulator cannot double-count.
-                    if stored.is_some() {
-                        scoped
-                            .replace_document(SPACE_TYPE_DRAFTS, space_type, doc)
-                            .await?;
+                    let previous = if start == 0 {
+                        None
                     } else {
-                        scoped.create_document(SPACE_TYPE_DRAFTS, doc).await?;
+                        Some(draft_accumulator::checked_draft(
+                            stored.as_ref(),
+                            &job,
+                            end,
+                        )?)
+                    };
+                    // A crash after writing this batch needs only the checkpoint.
+                    // Running the model again would also duplicate sample counts.
+                    if !matches!(previous, Some((_, done)) if done == end) {
+                        let (mut space, mut skips, mut sampled_chunks) = match previous {
+                            Some((space, _)) => {
+                                let doc = stored.as_ref().expect("checked draft exists");
+                                let skips = doc
+                                    .get("skips")
+                                    .and_then(Value::as_array)
+                                    .map(|rows| {
+                                        rows.iter()
+                                            .filter_map(Value::as_str)
+                                            .map(str::to_string)
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                let sampled = doc
+                                    .get("sampled_chunks")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or_default()
+                                    as usize;
+                                (space, skips, sampled)
+                            }
+                            None => (
+                                cognigraph_construct::empty_per_document_draft(space_type),
+                                Vec::new(),
+                                0usize,
+                            ),
+                        };
+
+                        // One `draft_space_type` call per document against that
+                        // document's OWN chunks — the per-document drafting that
+                        // recovers entities a single broad sample starves — merged
+                        // into the accumulator.
+                        for (index, document) in documents.iter().enumerate().take(end).skip(start)
+                        {
+                            if document.is_empty() {
+                                continue;
+                            }
+                            let report = cognigraph_construct::draft_space_type(
+                                &*completion,
+                                space_type,
+                                document,
+                                *sample_cap,
+                            )
+                            .await
+                            .map_err(|error| {
+                                completion_step_failure(
+                                    &format!("drafting document {index}"),
+                                    &error,
+                                )
+                            })?;
+                            sampled_chunks = sampled_chunks.saturating_add(report.sampled_chunks);
+                            cognigraph_construct::merge_drafted(
+                                &mut space,
+                                report.space,
+                                &mut skips,
+                            );
+                            for skip in report.skips {
+                                skips.push(format!("[doc {index}] {skip}"));
+                            }
+                        }
+
+                        // The cross-document specificity check and the gate advisor
+                        // both need the WHOLE corpus in hand, so they run once, on
+                        // the last pass — never per batch — and on the blocking pool.
+                        let final_pass = end >= documents.len();
+                        let advisor;
+                        (space, skips, advisor) =
+                            finish_draft_off_runtime(space, skips, &body, final_pass).await?;
+
+                        let drafted_by = format!(
+                            "draft:{}@{}",
+                            completion.model_name(),
+                            cognigraph_construct::DRAFT_REV
+                        );
+                        let mut doc = serde_json::to_value(&space)?;
+                        let fields = doc
+                            .as_object_mut()
+                            .expect("a space type serializes to an object");
+                        fields.insert("_key".into(), json!(space_type));
+                        // Inert either way (no grounding path reads this
+                        // collection), but only a FINISHED draft is acceptable:
+                        // `draft_accept` requires `status == "draft"`, so a partial
+                        // accumulator can never be turned into vocabulary.
+                        fields.insert(
+                            "status".into(),
+                            json!(if final_pass { "draft" } else { "drafting" }),
+                        );
+                        fields.insert("drafted_by".into(), json!(drafted_by));
+                        fields.insert("requested_by".into(), json!(job.actor.username));
+                        fields.insert(
+                            "drafted_at".into(),
+                            json!(crate::routes::neurons::now_secs()),
+                        );
+                        fields.insert("skips".into(), json!(skips));
+                        fields.insert("sampled_chunks".into(), json!(sampled_chunks));
+                        fields.insert("drafting_job".into(), json!(job.id));
+                        fields.insert("documents_drafted".into(), json!(end));
+                        fields.insert("documents_total".into(), json!(documents.len()));
+                        if let Some(advisor) = &advisor {
+                            fields.insert("advisor".into(), serde_json::to_value(&advisor.rules)?);
+                        }
+                        // A draft, edit, deletion or acceptance that landed while the
+                        // completions ran wins: nothing of this pass is written.
+                        self.ensure_draft_unchanged(&scoped, space_type, &stored)
+                            .await?;
+                        if stored.is_some() {
+                            scoped
+                                .replace_document(SPACE_TYPE_DRAFTS, space_type, doc)
+                                .await?;
+                        } else {
+                            scoped.create_document(SPACE_TYPE_DRAFTS, doc).await?;
+                        }
+                        CURRENT_TENANT
+                            .scope(tenant.into(), runtime.invalidate_search_results())
+                            .await;
                     }
-                    CURRENT_TENANT
-                        .scope(tenant.into(), runtime.invalidate_search_results())
-                        .await;
 
                     #[cfg(test)]
                     self.hold_at_checkpoint().await;
@@ -628,19 +639,13 @@ impl JobManager {
                 // Report from the durable artifact, not from a local variable:
                 // a job resumed past its final pass still reports truthfully.
                 let written = scoped.get_document(SPACE_TYPE_DRAFTS, space_type).await?;
-                let count = |field: &str| {
-                    written
-                        .as_ref()
-                        .and_then(|doc| doc.get(field))
-                        .and_then(Value::as_array)
-                        .map(Vec::len)
-                        .unwrap_or_default()
-                };
+                let total = documents.len();
+                let (draft, _) = draft_accumulator::checked_draft(written.as_ref(), &job, total)?;
                 let result = json!({
                     "space_type": space_type,
-                    "documents": documents.len(),
-                    "entities": count("entities"),
-                    "relation_rules": count("relation_rules"),
+                    "documents": total,
+                    "entities": draft.entities.len(),
+                    "relation_rules": draft.relation_rules.len(),
                 });
                 let _guard = self.transition_lock.lock().await;
                 self.refresh_step(tenant, &mut job).await?;

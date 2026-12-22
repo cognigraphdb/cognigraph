@@ -87,6 +87,26 @@ describe("useViewOrigin", () => {
     expect(begin?.("k").overtaken()).toBe(false);
   });
 
+  test("only an acknowledgment that left the document stored rewrites it", async () => {
+    // A refusal or deletion that found the document missing overtakes every
+    // other request, but agrees with another one that found it missing.
+    await stateful("alpha", first);
+    const refused = begin?.("k");
+    const sibling = begin?.("k");
+    refused?.acknowledge("missing");
+    expect(sibling?.overtaken()).toBe(true);
+    expect(sibling?.rewritten()).toBe(false);
+    begin?.("k").acknowledge("missing");
+    expect(sibling?.rewritten()).toBe(false);
+    begin?.("other").acknowledge();
+    expect(sibling?.rewritten()).toBe(false);
+    begin?.("k").acknowledge();
+    expect(sibling?.rewritten()).toBe(true);
+    expect(refused?.rewritten()).toBe(true);
+    // A request begun after that save sees nothing newer yet.
+    expect(begin?.("k").rewritten()).toBe(false);
+  });
+
   test("the guard is the same function across renders", async () => {
     const { rerender } = await stateful("alpha", first);
     const before = begin;

@@ -15,6 +15,9 @@ pub(super) struct FailNextBatchBackend {
 
 #[derive(Default)]
 pub(super) struct StoreFaults {
+    pub(super) pause_miss: std::sync::atomic::AtomicBool,
+    pub(super) missed: tokio::sync::Notify,
+    pub(super) resume: tokio::sync::Notify,
     next_read: std::sync::Mutex<Option<String>>,
     next_write: std::sync::Mutex<Option<String>>,
     /// Unprojected whole-collection reads, by collection.
@@ -132,7 +135,18 @@ impl GraphBackend for FailNextBatchBackend {
             .unwrap()
             .entry((collection.into(), key.into()))
             .or_default() += 1;
-        self.inner.get_document(collection, key).await
+        let r = self.inner.get_document(collection, key).await;
+        if collection == JOB_ARCHIVE_COLLECTION
+            && matches!(r, Ok(None))
+            && self
+                .faults
+                .pause_miss
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.faults.missed.notify_one();
+            self.faults.resume.notified().await;
+        }
+        r
     }
 
     async fn update_document(

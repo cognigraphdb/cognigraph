@@ -84,7 +84,34 @@ describe("embedDocumentRequest", () => {
       ],
       text_field: "embedding_text",
       update: true,
+      expected: [
+        { _key: "a", title: "Aspirin", summary: "NSAID", text: "Take with water.", count: 3 },
+      ],
     });
+  });
+
+  test("sends back the copy the text came from, with exact numbers as read", () => {
+    const stored = '{"_key":"n","title":"N","big":9007199254740993,"weight":1.0}';
+    const doc = normalizeDocument(parseExactJson(stored) as Record<string, unknown>, "labels");
+    expect(JSON.stringify(embedDocumentRequest("labels", doc))).toContain(`"expected":[${stored}]`);
+  });
+
+  test("store-managed fields are not text: every write restamps updated_at", () => {
+    const doc = normalizeDocument(
+      {
+        _key: "a",
+        _id: "docs/a",
+        title: "T",
+        body: "hello",
+        created_at: "2026-12-19T10:00:00Z",
+        updated_at: "2026-12-19T10:00:01Z",
+        embedding_text: "old",
+        embedding_status: "ready",
+        _vector: { dimension: 2 },
+      },
+      "docs",
+    );
+    expect(embeddingSourceText(doc)).toBe("T\nhello");
   });
 
   test("a document with no embeddable text yields an empty source", () => {

@@ -1,0 +1,148 @@
+[
+  {
+    "case": "numeric part order",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.10.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "above exact double range",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9999999999999999.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.10000000000000000.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9999999999999999.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "above signed 64 bits",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9500000000000000000.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.12345678901234567890.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9500000000000000000.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "zero padded equal parts use file name",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.09.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.9.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.09.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "unsplit precedes part zero",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.0.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "padded larger part follows smaller",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.9007199254740992.data.json": [{"_key":"x","_rev":1},{}],
+      "items_11111111111111111111111111111111.09007199254740993.data.json": [{}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.9007199254740992.data.json","line":2}],
+    "dropped": 1
+  },
+  {
+    "case": "NUL in a document key",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"valid","text":"a\u0000b"},{"_key":"a\u0000b"}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.data.json","line":2}]
+  },
+  {
+    "case": "duplicate logical collection, conflicting indexes",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2},"indexes":[{"name":"shared","type":"persistent","unique":true,"fields":["a"],"sparse":false}]},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","a":1,"b":1}],
+      "items_second_22222222222222222222222222222222.structure.json": {"parameters":{"name":"items","type":2},"indexes":[{"name":"shared","type":"persistent","unique":true,"fields":["b"],"sparse":false}]},
+      "items_second_22222222222222222222222222222222.data.json": [{"_key":"second","a":2,"b":2}]
+    },
+    "errors": [{"code":"duplicate_collection","collection":"items","file":"items_second_22222222222222222222222222222222.structure.json"}]
+  },
+  {
+    "case": "duplicate logical collection, no indexes",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","a":1,"b":1}],
+      "items_second_22222222222222222222222222222222.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_second_22222222222222222222222222222222.data.json": [{"_key":"second","a":2,"b":2}]
+    },
+    "errors": [{"code":"duplicate_collection","collection":"items","file":"items_second_22222222222222222222222222222222.structure.json"}]
+  },
+  {
+    "case": "duplicate logical collection, different types",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","a":1,"b":1}],
+      "items_second_22222222222222222222222222222222.structure.json": {"parameters":{"name":"items","type":3}},
+      "items_second_22222222222222222222222222222222.data.json": []
+    },
+    "errors": [{"code":"duplicate_collection","collection":"items","file":"items_second_22222222222222222222222222222222.structure.json"}]
+  },
+  {
+    "case": "duplicate logical collection after a failed declaration",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.data.json": [{},{"_key":"valid"}],
+      "items_second_22222222222222222222222222222222.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_second_22222222222222222222222222222222.data.json": [{"_key":"second","a":2,"b":2}]
+    },
+    "errors": [{"code":"invalid_document","file":"items_11111111111111111111111111111111.data.json","line":1},{"code":"duplicate_collection","collection":"items","file":"items_second_22222222222222222222222222222222.structure.json"}]
+  },
+  {
+    "case": "single structure with multiple parts",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2}},
+      "items_11111111111111111111111111111111.0.data.json": [{"_key":"first","a":1,"b":1}],
+      "items_11111111111111111111111111111111.1.data.json": [{"_key":"second","a":2,"b":2}]
+    }
+  },
+  {
+    "case": "decimal scalars under non-sparse path",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2},"indexes":[{"name":"shared","type":"persistent","unique":true,"fields":["amount.value"],"sparse":false}]},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","amount":1.5},{"_key":"second","amount":2.5}]
+    },
+    "errors": [{"code":"unique_violation","collection":"items","key":"second"}]
+  },
+  {
+    "case": "decimal scalars under sparse path",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2},"indexes":[{"name":"shared","type":"persistent","unique":true,"fields":["amount.value"],"sparse":true}]},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","amount":1.5},{"_key":"second","amount":1.5}]
+    }
+  },
+  {
+    "case": "distinct nested values",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2},"indexes":[{"name":"shared","type":"persistent","unique":true,"fields":["amount.value"],"sparse":false}]},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","amount":{"value":1.5}},{"_key":"second","amount":{"value":2.5}}]
+    }
+  },
+  {
+    "case": "repeated nested value",
+    "files": {
+      "items_11111111111111111111111111111111.structure.json": {"parameters":{"name":"items","type":2},"indexes":[{"name":"shared","type":"persistent","unique":true,"fields":["amount.value"],"sparse":true}]},
+      "items_11111111111111111111111111111111.data.json": [{"_key":"first","amount":{"value":1.5}},{"_key":"second","amount":{"value":1.5}}]
+    },
+    "errors": [{"code":"unique_violation","collection":"items","key":"second"}]
+  }
+]

@@ -20,6 +20,7 @@ mod draft_execution;
 
 mod draft_concurrency;
 mod draft_resume;
+mod draft_stored_checks;
 mod model_batch;
 mod record_storage;
 
@@ -41,6 +42,7 @@ mod fairness;
 
 mod archival;
 mod snapshot_frozen;
+mod snapshot_original_schema;
 
 mod archive_paging;
 

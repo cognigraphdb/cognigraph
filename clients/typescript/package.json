@@ -26,16 +26,14 @@
     "directory": "clients/typescript"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "check": "biome check . && tsc --noEmit",
-    "check:fix": "biome check --write .",
+    "build": "rm -rf dist && bun build ./src/*.ts --no-bundle --root src --outdir dist --dts --target node --format esm",
+    "check": "bun lint --max-warnings=0 && bun fmt --check && bun check --no-script",
+    "check:fix": "bun lint --fix && bun fmt",
     "test": "bun test test/unit",
     "test:live": "bun test test/live"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
-    "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.12",
-    "typescript": "^7.0.2"
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12"
   }
 }

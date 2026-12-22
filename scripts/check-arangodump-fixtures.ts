@@ -84,7 +84,7 @@ function checkExpected(root: string): string[] {
   const problems: string[] = [];
   for (const [name, definition] of Object.entries(DATASETS)) {
     const path = join(root, "expected", `${name}.json`);
-    let same = false;
+    let same: boolean;
     try {
       same =
         text(parseTyped(readFileSync(path, "utf8"))) ===

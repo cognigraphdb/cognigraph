@@ -15,11 +15,11 @@ for (const dismiss of ["button", "escape"]) {
       });
       expect(result.status()).toBe(200);
     }
-    await page.goto("/collections/" + collection);
+    await page.goto(`/collections/${collection}`);
     await login(page);
-    const path = "/api/documents/" + collection + "/";
+    const path = `/api/documents/${collection}/`;
     await row(page, "a").click();
-    const held = await holdNext(page, "DELETE", path + "a");
+    const held = await holdNext(page, "DELETE", `${path}a`);
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Delete document" }).click();
@@ -36,7 +36,7 @@ for (const dismiss of ["button", "escape"]) {
     await held.answer();
     await expect(page.locator(".pagination-summary")).toHaveText("1–2 of 2 documents");
     await expect(editor).toHaveValue(text);
-    expect((await request.get(path + "a", { headers: admin })).status()).toBe(404);
+    expect((await request.get(`${path}a`, { headers: admin })).status()).toBe(404);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(editor).toHaveCount(0);
     await page.reload();

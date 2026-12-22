@@ -161,6 +161,46 @@ bun scripts/check-public-distribution.ts
   script or publishing validation. A changed runnable example needs a real run;
   a wording or navigation edit does not require the full Rust suite.
 
+## Fixes and Review Before Closure
+
+- Group work by the behaviour that must stay true. Five tickets is a ceiling
+  for a validation batch. Keep one owner for a shared state transition, even
+  when several tickets describe its symptoms. If the same failure recurs,
+  trace the competing paths and revisit the shared rule before adding a guard.
+- Before editing, identify the starting revision and any local changes.
+  Describe the failure, the opposite case that must keep working, and how to
+  observe both. For asynchronous work, vary when reads actually happen and
+  when replies arrive. Include deletion, key reuse and failed reads where
+  relevant. For writes, check stored state independently of the response.
+- Before fixing the defect, show the failure on the starting candidate and
+  verify the opposite case. Keep the distinguishing tests in the suite.
+  Compare new failures with the starting candidate as well as the review
+  base when the two differ. Apply the verification depth below.
+- Before resolving issues, review the combined change through its callers
+  and consumers. Try to break the proposed rule with a case the author did
+  not use to design it. When `changes-review` is requested alongside fixes,
+  include the uncommitted candidate and finish that review before closure.
+  Fix regressions in scope, rerun affected checks and qualify the final
+  candidate. A failing variant of the same requirement keeps the issue
+  open. Record unrelated findings separately and assess their impact
+  without silently extending the batch.
+
+### Solo or Parallel Work
+
+- Start solo for a bounded change with a clear check. Keep tightly coupled
+  implementation with one writer. For a recurring or high-risk fix, use an
+  independent subagent when available. Start it during design and ask it
+  to derive counterexamples from the contract before seeing the author's
+  tests or conclusions. Check those cases against the integrated result.
+- Use multiple subagents when independent questions justify parallel work,
+  such as console behaviour, persistence and import compatibility. Split by
+  responsibility. Give each agent the baseline, expected behaviour and a
+  distinct question or disjoint edit scope. Reviewers return evidence only.
+- The lead owns shared interfaces, cross-component scenarios, integration,
+  final verification and issue dispositions. Coordinate resource-heavy
+  suites and mutation runs. If working alone, derive the counterexamples
+  separately and state when there was no independent review.
+
 ## Feature Verification
 
 - Unit and route tests are necessary but not sufficient. After implementing a feature, live test it first — run the real binary and exercise the feature end to end (e.g. a release-build server over real HTTP with the relevant env/config) — and only then declare it done or suggest next steps and possible directions.
@@ -202,9 +242,13 @@ bun scripts/check-public-distribution.ts
 
 ## Push Workflow
 
-Use `develop` for integration and dependency PRs; `main` is the production release
-branch. Follow `docs/private/operations/ci.md`. Promote to main only when the user authorizes
-that release. Keep only main/develop as permanent branches; remove included topic
+Use `develop` for integration; `main` is the production release
+branch. Follow `docs/private/operations/ci.md`. An authorized push of
+`develop` goes directly to the remote branch through the push hook
+(`git push origin develop:develop`): no integration branch and no pull
+request, and CI reports on the push afterwards. Dependency bots still open
+pull requests against `develop`. Promote to main only when the user authorizes
+that release, through a pull request with passing CI. Keep only main/develop as permanent branches; remove included topic
 branches, locally and on the remote, after verifying their work is preserved.
 The local checkout keeps `develop` alone: no local `main` (promotions go
 through pull requests and the hook fetches `main` when it needs it), no backup
@@ -281,6 +325,7 @@ download.
    task ci       # UI, formatting, tooling tests, policy and record checks,
                  # advisories, dependencies, clippy and tests for both editions,
                  # Helm rendering, Native qualification, client and browser suites
+                 # (a GitHub runner leaves the browser suites out)
    task docker   # both images, their checks and the live Helm checks
    ```
 
@@ -292,11 +337,15 @@ download.
    blocks the push; report intentional CI service skips separately from executed
    live coverage. Local success does not establish a remote CI result.
 
-   The shared CI suite includes both UI suites above on every run.
+   The shared suite includes the console checks, unit tests and build on every
+   run. The browser suites run in the push hook and in a local `task ci`, not on
+   GitHub's runners, so a push from a checkout without the hook leaves the
+   console's behaviour untested: install the hook first.
    `docs/private/operations/ui-testing.md` covers Bun/Chromium setup and
    the browser suite's disposable Community/Enterprise scope.
 4. Re-check incoming PRs and the target remote head immediately before pushing,
-   and repeat incoming/dependency/advisory checks immediately before merging to develop.
+   and repeat incoming/dependency/advisory checks immediately before merging a
+   pull request into develop or main.
    If new incoming work changes the candidate, process it and repeat the checks
    affected by that change. Report the final version, commit, PR dispositions and
    validation results; push only the authorized refs. An uncertain push result

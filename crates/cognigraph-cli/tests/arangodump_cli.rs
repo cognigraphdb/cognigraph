@@ -15,10 +15,21 @@ fn cli() -> Command {
 }
 
 #[cfg(unix)]
+fn closed_stdout() -> Stdio {
+    use std::net::Shutdown;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    // Force EPIPE even if a concurrent process still holds a copy of the
+    // read end. Dropping our reader alone can leave a small report writable.
+    let (_reader, writer) = UnixStream::pair().unwrap();
+    writer.shutdown(Shutdown::Write).unwrap();
+    Stdio::from(OwnedFd::from(writer))
+}
+
+#[cfg(unix)]
 #[test]
 fn closed_stdout_does_not_hide_publication() {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
     let temp = tempfile::tempdir().unwrap();
     let dest = temp.path().join("store.redb");
     let result = cli()
@@ -26,7 +37,7 @@ fn closed_stdout_does_not_hide_publication() {
         .arg(fixture("3.12/shop-plain"))
         .arg("--output")
         .arg(&dest)
-        .stdout(writer)
+        .stdout(closed_stdout())
         .output()
         .unwrap();
     assert!(dest.is_file());
@@ -327,8 +338,6 @@ fn a_report_is_never_published_over_the_dump_or_the_store() {
 #[test]
 fn closed_stdout_during_preview_is_a_prepublication_failure() {
     for file in [false, true] {
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         let temp = tempfile::tempdir().unwrap();
         let dest = temp.path().join("store.redb");
         let report = temp.path().join("report.json");
@@ -342,7 +351,7 @@ fn closed_stdout_during_preview_is_a_prepublication_failure() {
         if file {
             command.arg("--report").arg(&report);
         }
-        let result = command.stdout(writer).output().unwrap();
+        let result = command.stdout(closed_stdout()).output().unwrap();
         assert_eq!(result.status.code(), Some(4));
         assert!(!dest.exists());
         assert_eq!(report.exists(), file);
@@ -493,3 +502,252 @@ fn dump_structure_types_and_unique_field_lists_are_checked_before_publication() 
         }
     }
 }
+
+#[test]
+fn dump_metadata_matches_the_reference_before_publication() {
+    use serde_json::{Value, json};
+    let cases: Vec<Value> = serde_json::from_str(include_str!("dump_metadata.json")).unwrap();
+    let mut failures = Vec::new();
+    let reader = tokio::runtime::Runtime::new().unwrap();
+    for case in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let dump = copy_dump("3.12/shop-plain", temp.path());
+        let name = case["collection"].as_str().unwrap();
+        let file = |suffix: &str| {
+            std::fs::read_dir(&dump)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| {
+                    let f = p.file_name().unwrap().to_string_lossy();
+                    f.starts_with(&format!("{name}_")) && f.ends_with(suffix)
+                })
+                .unwrap()
+        };
+        if let Some(field) = case.get("field") {
+            let path = file(".structure.json");
+            let mut structure: Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let mut index = json!({"type":"persistent","fields":[field],"unique":true,"sparse":case["sparse"]==true});
+            if let Some(label) = case.get("name") {
+                index["name"] = label.clone();
+            }
+            structure["indexes"] = json!([index]);
+            if let Some(fields) = case.get("second") {
+                structure["indexes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"type":"persistent","fields":fields,"unique":true}));
+            }
+            std::fs::write(path, structure.to_string()).unwrap();
+        }
+        if case.get("row").is_some() || case["omitId"] == true {
+            let path = file(".data.json");
+            let data = std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .map(|line| {
+                    let mut row: Value = serde_json::from_str(line).unwrap();
+                    let fields = row.as_object_mut().unwrap();
+                    if let Some(extra) = case["row"].as_object() {
+                        fields.extend(extra.clone());
+                    }
+                    if case["omitId"] == true {
+                        fields.remove("_id");
+                    }
+                    row.to_string()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            std::fs::write(path, format!("{data}\n")).unwrap();
+        }
+        let dest = temp.path().join("store.redb");
+        for args in [&["--dry-run"][..], &[]] {
+            let out = import(&dump, &dest, args);
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let error = case["error"].as_str();
+            if out.status.code() != Some(if error.is_some() { 3 } else { 0 })
+                || report["errors"][0]["code"].as_str() != error
+                || dest.exists() != (error.is_none() && args.is_empty())
+            {
+                failures.push(format!(
+                    "{case} {args:?}: {} {}",
+                    out.status, report["errors"]
+                ));
+            } else if error.is_none()
+                && let Some(field) = case["field"].as_str()
+            {
+                let generated = format!("{field}_unique");
+                let label = case["name"].as_str().unwrap_or(&generated);
+                assert!(
+                    report["constraints"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|c| c["collection"] == name && c["name"] == label),
+                    "{case}"
+                );
+            }
+            if error.is_none() && args.is_empty() && dest.exists() {
+                reader.block_on(async {
+                    use cognigraph_core::GraphBackend;
+                    let backend = cognigraph_native::NativeBackend::open(&dest).unwrap();
+                    let row = backend.get_document(name, "c-1").await.unwrap().unwrap();
+                    assert_eq!(row["_id"], "customers/c-1");
+                    if let Some(extra) = case.get("row") {
+                        assert_eq!(row["meta"], extra["meta"]);
+                    }
+                    if let Some(field) = case["field"].as_str() {
+                        let generated = format!("{field}_unique");
+                        let label = case["name"].as_str().unwrap_or(&generated);
+                        let indexes = backend.list_indexes(name).await.unwrap();
+                        assert!(
+                            indexes.iter().any(|d| d.name.as_deref() == Some(label)
+                                && d.unique
+                                && d.sparse == (case["sparse"] == true)
+                                && serde_json::to_value(&d.fields).unwrap() == json!([field])),
+                            "{case}"
+                        );
+                    }
+                });
+            }
+            if dest.exists() && !args.is_empty() {
+                break;
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// Shared with the reference reader. Arrays hold one data file's lines, objects the structures.
+#[test]
+fn dump_collection_declarations_and_nested_paths() {
+    use serde_json::{Value, json};
+
+    let cases: Vec<Value> = serde_json::from_str(include_str!("dump_collections.json")).unwrap();
+    for case in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let dump = temp.path().join("dump");
+        std::fs::create_dir(&dump).unwrap();
+        std::fs::write(dump.join("dump.json"), "{}").unwrap();
+        let mut rows = Vec::new();
+        for (file, input) in case["files"].as_object().unwrap() {
+            let text = if let Some(lines) = input.as_array() {
+                rows.extend(lines.iter().cloned());
+                lines
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                input.to_string()
+            };
+            std::fs::write(dump.join(file), text).unwrap();
+        }
+        let dest = temp.path().join("store.redb");
+        let rejected = case.get("errors").is_some();
+        for args in [&["--dry-run"][..], &[]] {
+            let out = import(&dump, &dest, args);
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(if rejected { 3 } else { 0 }),
+                "{case}: {report}"
+            );
+            assert_eq!(dest.exists(), !rejected && args.is_empty(), "{case}");
+            if let Some(dropped) = case.get("dropped") {
+                assert_eq!(report["dropped"]["_rev"], *dropped, "{case}");
+            }
+            if rejected {
+                assert_eq!(report["status"], "rejected");
+                assert_eq!(report["errors"], case["errors"], "{case}");
+            } else {
+                assert_eq!(
+                    report["collections"]["items"]["documents"],
+                    rows.len(),
+                    "{case}"
+                );
+            }
+        }
+        if !rejected {
+            for mut row in rows {
+                let key = row["_key"].as_str().unwrap();
+                let path = temp.path().join(format!("{key}.json"));
+                let result = cli()
+                    .args(["store", "export-row"])
+                    .arg(&dest)
+                    .args(["items", key, "--out"])
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                assert!(result.status.success(), "{case}");
+                let actual: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                row["_id"] = json!(format!("items/{key}"));
+                assert_eq!(actual, row, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dump_depth_counts_the_stored_document_only() {
+    use serde_json::{Value, json};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dump = copy_dump("3.11/shop-envelope", temp.path());
+    let file = "empty_docs_f4e5b37e2e1fe8e452107c58da4424b0.data.json";
+    let dest = temp.path().join("store.redb");
+    let nested = |n: usize| format!("{}1.5{}", "[".repeat(n), "]".repeat(n));
+    for (depth, error) in [
+        (100, None),
+        (101, Some("document_too_deep")),
+        (126, Some("document_too_deep")),
+        (127, Some("corrupt_data_file")), // Envelope pushes the input to 128.
+    ] {
+        let data = format!(
+            r#"{{"_key":"row","_rev":{},"note":"a\u0000b","values":{}}}"#,
+            nested(100),
+            nested(depth - 1)
+        );
+        let input = format!("\n{{\"type\":2300,\"data\":{data}}}\n");
+        std::fs::write(dump.join(file), input).unwrap();
+        for args in [&["--dry-run"][..], &[]] {
+            let out = import(&dump, &dest, args);
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(dest.exists(), error.is_none() && args.is_empty());
+            if let Some(code) = error {
+                assert_eq!(out.status.code(), Some(3), "depth {depth}: {report}");
+                assert_eq!(report["status"], "rejected");
+                assert_eq!(
+                    report["errors"],
+                    json!([{"code":code,"file":file,"line":2}])
+                );
+            } else {
+                assert!(out.status.success(), "{report}");
+            }
+        }
+        if error.is_none() {
+            let path = temp.path().join("row.json");
+            let out = cli()
+                .args(["store", "export-row"])
+                .arg(&dest)
+                .args(["empty_docs", "row", "--out"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let actual: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let mut expected: Value = serde_json::from_str(&data).unwrap();
+            expected.as_object_mut().unwrap().remove("_rev");
+            expected["_id"] = json!("empty_docs/row");
+            assert_eq!(actual, expected);
+            std::fs::remove_file(&dest).unwrap();
+        }
+    }
+}
+
+#[path = "arangodump_cli/input.rs"]
+mod input;
+
+#[path = "arangodump_cli/gzip.rs"]
+mod gzip;

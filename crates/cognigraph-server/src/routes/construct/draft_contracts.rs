@@ -43,7 +43,7 @@ pub(super) struct DraftRequest {
 ///
 /// Shared with the durable `construct.draft` job (`jobs::prepare_payload`) so
 /// synchronous and background drafting group an identical corpus identically.
-pub(crate) fn group_chunks_by_title(chunks: &[Chunk]) -> Vec<Vec<Chunk>> {
+pub(crate) fn group_chunks_by_title(chunks: impl IntoIterator<Item = Chunk>) -> Vec<Vec<Chunk>> {
     let mut order: Vec<String> = Vec::new();
     let mut groups: std::collections::HashMap<String, Vec<Chunk>> =
         std::collections::HashMap::new();
@@ -52,7 +52,7 @@ pub(crate) fn group_chunks_by_title(chunks: &[Chunk]) -> Vec<Vec<Chunk>> {
         if !groups.contains_key(&key) {
             order.push(key.clone());
         }
-        groups.entry(key).or_default().push(chunk.clone());
+        groups.entry(key).or_default().push(chunk);
     }
     order
         .into_iter()

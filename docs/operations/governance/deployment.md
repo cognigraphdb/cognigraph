@@ -453,6 +453,16 @@ generation build or deployment. Reading generations or the current deployment
 of a tenant that has neither answers an empty page, 404 or no deployment and
 creates nothing, so status keeps reporting M26 as not enabled and ingest skips
 its admission scan.
+
+A promotion source with explicit `recall_ok` or `restraint_ok` must report
+booleans consistent with its counts. Recall passes when all expected facts
+were found. Restraint passes when there were no forbidden facts triggered.
+A measured failure can be recorded as failing evidence. Contradictory
+flags instead block registration with 409 and fence new promotion writes
+for the tenant. Older results without these optional flags keep their
+original digest. Verified artifact receipts still require their complete
+score projection.
+
 Promotion promote/rollback writes its decision first, then its head; startup,
 reads, idempotent replay, and Admin reconciliation repair a missing or stale
 promotion head from the contiguous decision chain. M26 deployment commits its

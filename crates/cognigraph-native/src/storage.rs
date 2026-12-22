@@ -162,7 +162,7 @@ pub(crate) fn store_err(e: impl std::fmt::Display) -> CogniGraphError {
 pub const MAX_DOCUMENT_DEPTH: usize = 100;
 
 /// Refuse a document that the store could not read back.
-pub(crate) fn check_document_depth(collection: &str, key: &str, doc: &Value) -> Result<()> {
+pub fn check_document_depth(collection: &str, key: &str, doc: &Value) -> Result<()> {
     // Iterative on purpose: the value comes from a caller and may be deeper
     // than the stack allows a recursive walk to go.
     let mut pending = vec![(doc, 1usize)];

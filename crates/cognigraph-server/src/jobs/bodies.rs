@@ -4,7 +4,7 @@ use super::*;
 
 /// A split header is unreadable without its required body. The store
 /// answered the lookup, so retrying the backend cannot repair the record.
-pub(super) fn missing_body(id: &str) -> CogniGraphError {
+pub(crate) fn missing_body(id: &str) -> CogniGraphError {
     CogniGraphError::UnreadableRecord(format!(
         "stored record `{JOB_BODIES_COLLECTION}/{id}` is missing"
     ))

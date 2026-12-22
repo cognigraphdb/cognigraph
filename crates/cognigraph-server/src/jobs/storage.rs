@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Copy-first archival may finish between the first miss and the hot read.
+/// A second archive read on a double miss sees the immutable copy.
+pub(super) const JOB_LOOKUP: [(&str, bool); 3] = [
+    (JOB_ARCHIVE_COLLECTION, true),
+    (JOBS_COLLECTION, false),
+    (JOB_ARCHIVE_COLLECTION, true),
+];
+
 /// Headers read per page when a whole hot collection is scanned.
 const HEADER_PAGE: usize = 256;
 
@@ -132,14 +140,15 @@ impl JobManager {
         // deleting the hot copy fails. Prefer the immutable archive so public
         // lifecycle operations fail closed until reconciliation removes the
         // duplicate.
-        if let Some(job) = self
-            .get_raw_from(tenant, JOB_ARCHIVE_COLLECTION, id)
-            .await?
-        {
-            validate_archive_record(&job)?;
-            return Ok(Some(job));
+        for (collection, archived) in JOB_LOOKUP {
+            if let Some(job) = self.get_raw_from(tenant, collection, id).await? {
+                if archived {
+                    validate_archive_record(&job)?;
+                }
+                return Ok(Some(job));
+            }
         }
-        self.get_raw(tenant, id).await
+        Ok(None)
     }
 
     /// A whole record, header and body.

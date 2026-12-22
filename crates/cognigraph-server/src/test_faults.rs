@@ -36,6 +36,9 @@ pub(crate) struct FaultyBackend {
     before_next_batch: Mutex<Option<(String, Value)>>,
     /// A document the next snapshot import stores besides its own.
     with_next_import: Mutex<Option<(String, Value)>>,
+    /// A merge applied to a document right after the next read of it returns,
+    /// the way a concurrent request would land between two steps.
+    merge_after_next_get: Mutex<Option<(String, String, Value)>>,
 }
 
 impl FaultyBackend {
@@ -100,6 +103,11 @@ impl FaultyBackend {
         *self.with_next_import.lock().unwrap() = Some((collection.into(), doc));
     }
 
+    /// Merge `merge` into `collection/key` right after the next read of it.
+    pub(crate) fn merge_after_next_get(&self, collection: &str, key: &str, merge: Value) {
+        *self.merge_after_next_get.lock().unwrap() = Some((collection.into(), key.into(), merge));
+    }
+
     /// Vector searches of `collection` fail until restored.
     pub(crate) fn fail_vector_searches(&self, collection: &str) {
         self.failing_vector_searches
@@ -156,10 +164,33 @@ impl GraphBackend for FaultyBackend {
         let panics = self.panicking_gets.lock().unwrap().contains(c);
         assert!(!panics, "synthetic store panic reading `{c}`");
         self.check(&self.failing_gets, c)?;
-        self.inner.get_document(c, key).await
+        let doc = self.inner.get_document(c, key).await?;
+        let pending = self
+            .merge_after_next_get
+            .lock()
+            .unwrap()
+            .take_if(|(collection, target, _)| collection.as_str() == c && target.as_str() == key);
+        if let Some((_, _, merge)) = pending {
+            self.inner.update_document(c, key, merge).await?;
+        }
+        Ok(doc)
     }
     async fn update_document(&self, c: &str, key: &str, merge: Value) -> Result<Value> {
         self.inner.update_document(c, key, merge).await
+    }
+    async fn watch_updates(
+        &self,
+        c: &str,
+        keys: Vec<String>,
+    ) -> Result<cognigraph_core::UpdateWatch> {
+        self.inner.watch_updates(c, keys).await
+    }
+    async fn apply_updates(
+        &self,
+        watch: cognigraph_core::UpdateWatch,
+        merges: Vec<Value>,
+    ) -> Result<Vec<Value>> {
+        self.inner.apply_updates(watch, merges).await
     }
     async fn replace_document(&self, c: &str, key: &str, doc: Value) -> Result<Value> {
         self.inner.replace_document(c, key, doc).await

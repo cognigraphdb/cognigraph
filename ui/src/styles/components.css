@@ -243,6 +243,19 @@ th {
   text-decoration: underline;
 }
 
+th:nth-child(2) {
+  width: 145px;
+}
+th:nth-child(3) {
+  width: 31%;
+}
+th:nth-child(4) {
+  width: 18%;
+}
+th:nth-child(5) {
+  width: 180px;
+}
+
 /* DocumentTable (the only antd Table nested in its own scroll region,
    .table-scroll, rather than the page-level scroll the other antd
    tables use): antd sets `position: relative` on its own <th> (for the
@@ -273,19 +286,6 @@ main .ant-table-wrapper .ant-table-tbody > tr > td {
   height: 48px;
   padding-top: 0;
   padding-bottom: 0;
-}
-
-th:nth-child(2) {
-  width: 145px;
-}
-th:nth-child(3) {
-  width: 31%;
-}
-th:nth-child(4) {
-  width: 18%;
-}
-th:nth-child(5) {
-  width: 180px;
 }
 
 tbody tr {

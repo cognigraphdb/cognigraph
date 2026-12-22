@@ -61,7 +61,7 @@ const FACT = /^\s*(.+?)\s*--([A-Za-z0-9_]+)-->\s*(.+?)\s*$/s;
 export const SECRET_SHAPED = /\b(?:(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,})/;
 const SECRET_SHAPED_ALL = new RegExp(SECRET_SHAPED.source, "g");
 const PROVIDER_MARKERS = ["provider configured", "Embedding provider", "Review judge"];
-// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal colour codes start with ESC.
+// eslint-disable-next-line no-control-regex -- terminal colour codes start with ESC.
 const ANSI = /\x1b\[[0-9;]*m/g;
 
 // ---------------------------------------------------------------- pure logic

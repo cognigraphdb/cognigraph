@@ -118,12 +118,7 @@ impl JobManager {
             let Some(mut job) = self.get_raw(tenant, &header.id).await? else {
                 continue;
             };
-            self.validate_recoverable_job(
-                tenant,
-                incarnation,
-                &job,
-                super::evaluation_source::JobOrigin::Stored,
-            )?;
+            self.validate_recoverable_job(tenant, incarnation, &job)?;
             match job.status {
                 JobStatus::Running => {
                     let from = job.status;
