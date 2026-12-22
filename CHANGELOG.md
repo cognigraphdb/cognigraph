@@ -3,6 +3,11 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.10.7 - 2026-12-22
+
+- Dependencies: `rustix` 1.1.7 and `@codemirror/view` 6.44.4, the current
+  compatible releases. No behaviour change intended.
+
 ## v2.10.6 - 2026-12-21
 
 - Maintenance: CI on GitHub no longer repeats the Console's browser suites.
