@@ -112,20 +112,50 @@ pub fn json_text_len(value: &serde_json::Value) -> usize {
 
 /// The error a backend returns when a traversal returns more document bytes
 /// than [`MAX_TRAVERSAL_BYTES`].
-pub fn traversal_bytes_exceeded(start_vertex: &str) -> crate::CogniGraphError {
+pub fn traversal_bytes_exceeded(
+    start_vertex: &str,
+    opts: &TraversalOpts,
+) -> crate::CogniGraphError {
     crate::CogniGraphError::ValidationError(format!(
-        "traversal from `{start_vertex}` returns more than {} MiB of documents along its paths; \
-         lower the depth, narrow the direction or raise the minimum confidence",
-        MAX_TRAVERSAL_BYTES >> 20
+        "traversal from `{start_vertex}` returns more than {} MiB of documents along its paths; {}",
+        MAX_TRAVERSAL_BYTES >> 20,
+        ways_to_shrink(opts)
     ))
 }
 
 /// The error a backend returns when a traversal runs past its path budget.
-pub fn traversal_budget_exceeded(start_vertex: &str) -> crate::CogniGraphError {
+pub fn traversal_budget_exceeded(
+    start_vertex: &str,
+    opts: &TraversalOpts,
+) -> crate::CogniGraphError {
     crate::CogniGraphError::ValidationError(format!(
-        "traversal from `{start_vertex}` expands more than {MAX_TRAVERSAL_PATHS} paths; \
-         lower the depth, narrow the direction or raise the minimum confidence"
+        "traversal from `{start_vertex}` expands more than {MAX_TRAVERSAL_PATHS} paths; {}",
+        ways_to_shrink(opts)
     ))
+}
+
+/// What the caller of this traversal can still change to make it smaller.
+fn ways_to_shrink(opts: &TraversalOpts) -> String {
+    let mut ways = Vec::new();
+    if opts.max_depth > 1 {
+        ways.push("lower the depth");
+    }
+    if opts.direction == Direction::Any {
+        ways.push("follow one direction");
+    }
+    ways.push(match opts.min_confidence {
+        Some(_) => "raise the minimum confidence",
+        None => "set a minimum confidence",
+    });
+    if opts.unique_vertices == UniqueVertices::Path {
+        ways.push("return each vertex once, in CGQL with `OPTIONS { uniqueVertices: \"global\" }`");
+    }
+    let last = ways.pop().unwrap_or_default();
+    if ways.is_empty() {
+        last.to_string()
+    } else {
+        format!("{} or {last}", ways.join(", "))
+    }
 }
 
 /// Refuse a traversal depth above [`MAX_TRAVERSAL_DEPTH`] at a typed entry point.
@@ -136,6 +166,24 @@ pub fn check_traversal_depth(max_depth: u32) -> crate::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// How often a traversal may return a vertex.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UniqueVertices {
+    /// Once per path that reaches it: every simple path is returned.
+    #[default]
+    Path,
+    /// Once: by the path with the fewest edges and, of those, the highest
+    /// product of edge confidences; the first one found when they are equal.
+    /// Vertices are expanded in the order they were reached and the edges of
+    /// each in key order, outbound before inbound, so a kept path always
+    /// continues the kept path of the vertex before it. The start is reached
+    /// at depth zero, and a vertex nearer than `min_depth` is not returned.
+    /// Each vertex is expanded once, so the cost follows the edges and not
+    /// the paths.
+    Global,
 }
 
 /// Options for graph traversal
@@ -167,6 +215,10 @@ pub struct TraversalOpts {
     /// confidences multiplied by this factor once per traversed edge.
     #[serde(default = "default_path_decay")]
     pub path_decay: f64,
+
+    /// Whether a vertex is returned for every path to it or once.
+    #[serde(default)]
+    pub unique_vertices: UniqueVertices,
 }
 
 fn default_max_depth() -> u32 {

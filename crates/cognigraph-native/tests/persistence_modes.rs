@@ -348,6 +348,7 @@ async fn paged_mode_conformance_and_lifecycle() {
                 edge_collection: "rels".into(),
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

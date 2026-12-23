@@ -110,6 +110,7 @@ async fn check(backend: &NativeBackend, mode: &str) {
                 edge_collection: "links".into(),
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

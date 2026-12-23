@@ -69,6 +69,7 @@ async fn edges_and_traversal_work() {
                 edge_collection: "relationships".into(),
                 min_confidence: Some(0.7),
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await
@@ -186,6 +187,7 @@ async fn traversal_min_depth_zero_includes_start() {
                 edge_collection: "relationships".into(),
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

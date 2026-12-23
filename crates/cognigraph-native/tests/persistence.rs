@@ -118,6 +118,7 @@ async fn data_survives_reopen() {
                 edge_collection: "relationships".into(),
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

@@ -36,8 +36,8 @@ directory into a new Native store.
 8. **Results come back whole.** There is no cursor API with `batchSize`; a
    query returns its full result set. Bound it with `LIMIT` and the
    server-side row/time budgets.
-9. **No named graphs, no `PRUNE`, no `OPTIONS`.** Traversals name one edge
-   collection and a depth range; that is the whole surface.
+9. **No named graphs and no `PRUNE`.** Traversals name one edge collection and
+   a depth range, and take two `OPTIONS`: `uniqueVertices` and `minConfidence`.
 10. **Mutations are gated.** `POST /api/query` must have
     `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the
     `documents:write` scope. Read-only `POST /api/search/query` never mutates.
@@ -140,8 +140,11 @@ directory into a new Native store.
 | Start from `DOCUMENT(…)` | not supported in the start position | Bind or `LET` it first |
 | Several edge collections: `OUTBOUND s edges1, edges2` | one edge collection per `FOR` | Two traversals + `UNION` is also absent; run two `FOR`s |
 | `OUTBOUND s GRAPH "name"` (named graph) | none | Name the edge collection |
-| `PRUNE cond` | none | `FILTER` on `p`, or lower the depth |
-| `OPTIONS { uniqueVertices, bfs, order, … }` | none | One traversal strategy |
+| `PRUNE e.confidence < x` with the `FILTER` that goes with it | `OPTIONS { minConfidence: x }` | Supported; a missing or non-numeric confidence counts as 1 |
+| Any other `PRUNE cond` | none | `FILTER` on `p`, or lower the depth |
+| `OPTIONS { order: "bfs", uniqueVertices: "global" }` | `OPTIONS { uniqueVertices: "global" }` | Supported; leave `order` and `bfs` out, a traversal is always breadth first. Of equally short paths CGQL keeps the one with the highest score, AQL any one |
+| `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed |
+| Any other option (`uniqueEdges`, `edgeCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
 | `SHORTEST_PATH`, `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | Bounded-depth traversal + client-side selection, or `/api/search/graph-augmented` |
 | `p.vertices`, `p.edges` | path object with vertices and edges | Supported |
 | Edge attributes `e.confidence` | same; Native traversals also carry a path score | Supported |
@@ -276,7 +279,7 @@ measured faster than the correlated traversal at collection scale (see the
 
 - Cursor streaming and `batchSize`
 - `@@collection` bind variables and dynamic attribute access
-- Named graphs, `PRUNE`, traversal `OPTIONS`, shortest-path functions
+- Named graphs, `PRUNE` on anything but confidence, shortest-path functions
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
 - Multi-statement and stream transactions
 - `_rev`-based optimistic concurrency

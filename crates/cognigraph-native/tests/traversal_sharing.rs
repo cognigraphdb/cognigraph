@@ -16,6 +16,7 @@ fn opts() -> TraversalOpts {
         edge_collection: "links".into(),
         min_confidence: None,
         path_decay: 1.0,
+        unique_vertices: Default::default(),
     }
 }
 
@@ -171,6 +172,7 @@ async fn filtered_evidence_survives_reopen_in_both_modes() {
             direction: Direction::Any,
             min_confidence: Some(0.5),
             path_decay: 0.5,
+            unique_vertices: Default::default(),
             ..opts()
         };
         let paths = db.traverse("v/a", &options).await.unwrap();

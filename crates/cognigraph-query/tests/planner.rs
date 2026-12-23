@@ -79,7 +79,8 @@ fn plans_traversal() {
             max_depth: 3,
             direction: Direction::Any,
             start: Expr::BindVar("start".into()),
-            edge_collection: "relationships".into()
+            edge_collection: "relationships".into(),
+            options: Vec::new(),
         })
     );
     assert_eq!(plan.filters().len(), 1);

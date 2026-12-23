@@ -183,6 +183,7 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
         direction: crate::ast::Direction::Outbound,
         start: Expr::String("hubs/h".into()),
         edge_collection: "links".into(),
+        options: Vec::new(),
     };
     let rows = expand_for(
         "b",
@@ -288,6 +289,7 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
         edge_collection: "edges".into(),
         min_confidence: None,
         path_decay: 1.0,
+        unique_vertices: Default::default(),
     };
     let mut materialized: Materialized = HashMap::from([(
         0,
@@ -307,6 +309,7 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
             direction: crate::ast::Direction::Outbound,
             start: Expr::Identifier(vec!["a".into(), "k".into()]),
             edge_collection: "edges".into(),
+            options: Vec::new(),
         },
         0,
         outer_rows(&[json!("v/1"), json!("v/2")]),

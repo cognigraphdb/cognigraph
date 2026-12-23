@@ -66,6 +66,15 @@ async fn traverse_refuses_depth_above_the_cap_and_a_traversal_past_its_budget() 
             .unwrap_err(),
     );
     assert!(message.contains("expands more than"), "{message}");
+    // The advice is in the terms of any caller: lower, narrow, or ask in CGQL.
+    for way in [
+        "lower the depth",
+        "one direction",
+        "a minimum confidence",
+        "in CGQL",
+    ] {
+        assert!(message.contains(way), "{way}: {message}");
+    }
 
     let Json(body) = traverse(State(state), Json(request(3))).await.unwrap();
     assert_eq!(body["count"], json!(9 + 72 + 504));

@@ -10,7 +10,9 @@ use cognigraph_core::GraphBackend;
 use serde_json::Value;
 
 use super::run::RunCx;
-use super::{Env, ExecutionError, backend_execution_error, eval, fetch_together, materialize, run};
+use super::{
+    Env, ExecutionError, backend_execution_error, eval, fetch_together, materialize, run, traversal,
+};
 use crate::planner::LogicalPlan;
 
 pub(super) async fn execute_read(
@@ -423,7 +425,7 @@ fn op_reads(op: &crate::planner::PlanOp) -> usize {
         PlanOp::For {
             source: PlanSource::Traversal { start, .. },
             ..
-        } => usize::from(materialize::is_correlated_start(start)) + expr_reads(start),
+        } => usize::from(traversal::is_correlated_start(start)) + expr_reads(start),
         PlanOp::For {
             source: PlanSource::Expression(expr),
             ..

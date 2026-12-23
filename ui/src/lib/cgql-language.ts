@@ -35,6 +35,7 @@ const keywords = new Set([
   "LET",
   "LIMIT",
   "NOT",
+  "OPTIONS",
   "OR",
   "OUTBOUND",
   "REMOVE",

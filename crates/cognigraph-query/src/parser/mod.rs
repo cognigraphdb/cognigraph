@@ -405,7 +405,12 @@ fn collect_bind_vars_for(for_clause: &ForClause, vars: &mut BTreeSet<String>) {
             collect_bind_vars_expr(query, vars);
             collect_bind_vars_expr(fields, vars);
         }
-        ForClause::Traversal { start, .. } => collect_bind_vars_expr(start, vars),
+        ForClause::Traversal { start, options, .. } => {
+            collect_bind_vars_expr(start, vars);
+            for option in options {
+                collect_bind_vars_expr(&option.value, vars);
+            }
+        }
     }
 }
 

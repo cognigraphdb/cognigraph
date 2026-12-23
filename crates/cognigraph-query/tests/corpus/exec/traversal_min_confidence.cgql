@@ -1,0 +1,1 @@
+FOR v, e IN 1..2 OUTBOUND "documents/a" relationships OPTIONS { minConfidence: 0.5 } SORT v._key RETURN [v._key, e._key]

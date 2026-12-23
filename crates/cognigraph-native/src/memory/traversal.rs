@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use cognigraph_core::{
     Direction, MAX_TRAVERSAL_BYTES, MAX_TRAVERSAL_PATHS, Result, TraversalOpts, TraversalPath,
+    UniqueVertices,
 };
 use serde_json::Value;
 
@@ -22,11 +23,13 @@ use super::helpers::{confidence, edge_matches, next_vertex};
 type Shared = (Arc<Value>, usize);
 
 struct Node<'a> {
-    vertex_id: String,
+    vertex_id: Arc<str>,
     vertex: Arc<Value>,
     edge: Option<&'a str>,
     parent: Option<usize>,
     depth: usize,
+    /// The product of the path's edge confidences.
+    confidence: f64,
     /// JSON bytes of vertices on the path. Count edges when returning it.
     bytes: usize,
 }
@@ -42,8 +45,8 @@ pub(super) trait TraversalSource {
     fn edge(&self, key: &str) -> Result<Option<Arc<Value>>>;
 }
 
-/// Every path from `start_vertex` within `opts`, breadth first, in the order
-/// the per-path copying traversal returned them.
+/// The paths from `start_vertex` within `opts`, breadth first: every simple
+/// one, or the one kept for each vertex (see [`UniqueVertices`]).
 pub(super) fn walk(
     source: &impl TraversalSource,
     start_vertex: &str,
@@ -87,13 +90,17 @@ fn walk_once<'a>(
 
     let (start, start_bytes) = vertex(start_vertex)?;
     let mut nodes = vec![Node {
-        vertex_id: start_vertex.to_string(),
+        vertex_id: start_vertex.into(),
         vertex: start,
         edge: None,
         parent: None,
         depth: 0,
+        confidence: 1.0,
         bytes: start_bytes,
     }];
+    // The node of each vertex met, when a vertex may have only one.
+    let mut reached = (opts.unique_vertices == UniqueVertices::Global)
+        .then(|| HashMap::from([(Arc::<str>::from(start_vertex), 0usize)]));
     let mut queue = VecDeque::from([0usize]);
     let mut paths = Vec::new();
     let (mut expanded, mut returned_bytes) = (0usize, 0usize);
@@ -107,7 +114,10 @@ fn walk_once<'a>(
             };
             returned_bytes = returned_bytes.saturating_add(bytes);
             if returned_bytes > MAX_TRAVERSAL_BYTES {
-                return Err(cognigraph_core::traversal_bytes_exceeded(start_vertex));
+                return Err(cognigraph_core::traversal_bytes_exceeded(
+                    start_vertex,
+                    opts,
+                ));
             }
             paths.push(path);
         }
@@ -130,7 +140,7 @@ fn walk_once<'a>(
             .map(|edge| (edge, edge.from));
         for (entry, neighbor) in outbound.chain(inbound) {
             let key = entry.key.as_str();
-            let next = if projected {
+            let (next, edge_confidence) = if projected {
                 if opts
                     .min_confidence
                     .is_some_and(|min| entry.confidence < min)
@@ -140,42 +150,59 @@ fn walk_once<'a>(
                 let Some(id) = neighbor else {
                     continue;
                 };
-                let name = &graph.vertices[id].name;
-                if on_path(&nodes, index, name) {
-                    continue;
-                }
-                name.to_string()
+                (graph.vertices[id].name.clone(), entry.confidence)
             } else {
                 let Some((edge, _)) = load(key)? else {
                     continue;
                 };
+                let edge_confidence = confidence(&edge);
                 if !edge_matches(&edge, &current, opts.direction)
-                    || opts
-                        .min_confidence
-                        .is_some_and(|min| confidence(&edge) < min)
+                    || opts.min_confidence.is_some_and(|min| edge_confidence < min)
                 {
                     continue;
                 }
                 let Some(next) = next_vertex(&edge, &current, opts.direction) else {
                     continue;
                 };
-                if on_path(&nodes, index, &next) {
-                    continue;
-                }
-                next
+                (next.into(), edge_confidence)
             };
+            let confidence = nodes[index].confidence * edge_confidence;
+            match &reached {
+                None if on_path(&nodes, index, &next) => continue,
+                None => {}
+                Some(reached) => {
+                    if let Some(&known) = reached.get(&*next) {
+                        // One level down nothing is expanded yet, so a better
+                        // path there can still take the vertex over.
+                        if nodes[known].depth == depth + 1 && confidence > nodes[known].confidence {
+                            let bytes = nodes[index].bytes.saturating_add(vertex(&next)?.1);
+                            let node = &mut nodes[known];
+                            (node.edge, node.parent) = (Some(key), Some(index));
+                            (node.confidence, node.bytes) = (confidence, bytes);
+                        }
+                        continue;
+                    }
+                }
+            }
             expanded += 1;
             if expanded > MAX_TRAVERSAL_PATHS {
-                return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
+                return Err(cognigraph_core::traversal_budget_exceeded(
+                    start_vertex,
+                    opts,
+                ));
             }
             let (next_doc, vertex_bytes) = vertex(&next)?;
             let bytes = nodes[index].bytes.saturating_add(vertex_bytes);
+            if let Some(reached) = &mut reached {
+                reached.insert(next.clone(), nodes.len());
+            }
             nodes.push(Node {
                 vertex_id: next,
                 vertex: next_doc,
                 edge: Some(key),
                 parent: Some(index),
                 depth: depth + 1,
+                confidence,
                 bytes,
             });
             queue.push_back(nodes.len() - 1);

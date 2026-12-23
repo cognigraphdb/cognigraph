@@ -220,6 +220,7 @@ pub(crate) fn register_graph_bindings_with_control(
                     path_decay: opts_table
                         .and_then(|t| t.get::<f64>("path_decay").ok())
                         .unwrap_or(0.8),
+                    unique_vertices: Default::default(),
                 };
                 cognigraph_core::check_traversal_depth(traversal_opts.max_depth)
                     .map_err(|error| backend_error("graph.traverse", error))?;

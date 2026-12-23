@@ -1,0 +1,9 @@
+FOR d IN documents
+  LET reached = (
+    FOR v IN 1..3 OUTBOUND d._id relationships
+      OPTIONS { minConfidence: 0.5, uniqueVertices: "global" }
+      SORT v._key
+      RETURN v._key
+  )
+  SORT d._key
+  RETURN [d._key, reached]

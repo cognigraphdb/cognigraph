@@ -9,6 +9,7 @@ pub mod functions;
 mod parser;
 pub mod planner;
 mod spelling;
+mod traversal_options;
 pub mod validation;
 
 pub use ast::*;

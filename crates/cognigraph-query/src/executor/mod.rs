@@ -14,6 +14,7 @@ mod resolve;
 mod run;
 mod text_source;
 mod top_k;
+mod traversal;
 
 use std::collections::HashMap;
 
@@ -632,24 +633,7 @@ impl run::TraversalSource for InMemoryDataset {
     ) -> Result<Option<std::sync::Arc<Vec<run::TraversalHit>>>, ExecutionError> {
         // The whole dataset is in hand, so a correlated traversal is answered
         // on the spot — no miss, and no second round.
-        materialize::traversal_hits(
-            self,
-            start,
-            &opts.edge_collection,
-            from_core_direction(opts.direction),
-            opts.min_depth,
-            opts.max_depth,
-            opts.path_decay,
-        )
-        .map(|hits| Some(std::sync::Arc::new(hits)))
-    }
-}
-
-fn from_core_direction(direction: cognigraph_core::Direction) -> crate::ast::Direction {
-    match direction {
-        cognigraph_core::Direction::Outbound => crate::ast::Direction::Outbound,
-        cognigraph_core::Direction::Inbound => crate::ast::Direction::Inbound,
-        cognigraph_core::Direction::Any => crate::ast::Direction::Any,
+        traversal::hits(self, start, opts).map(|hits| Some(std::sync::Arc::new(hits)))
     }
 }
 

@@ -59,6 +59,14 @@ pub enum ValidationError {
     #[error("traversal maximum depth {depth} exceeds configured maximum {max}")]
     TraversalDepthTooLarge { depth: u32, max: u32 },
 
+    #[error("unknown traversal option `{0}`; the options are `minConfidence` and `uniqueVertices`")]
+    UnknownTraversalOption(String),
+
+    /// Raised for literals when the query is checked, and for bound values
+    /// before the traversal starts.
+    #[error("traversal option `{name}` takes {takes} or a bind variable")]
+    InvalidTraversalOption { name: String, takes: &'static str },
+
     #[error("VECTOR_SEARCH vector expression must be a bind variable or array literal")]
     InvalidVectorSearchInput,
 
@@ -355,6 +363,7 @@ fn validate_for_clause(
             path_var,
             max_depth,
             start,
+            options: traversal_options,
             ..
         } => {
             if *max_depth > options.max_traversal_depth {
@@ -368,6 +377,7 @@ fn validate_for_clause(
             // Its own variables are inserted after, so it cannot name itself.
             validate_expr(start, scope)?;
             validate_traversal_start(start)?;
+            crate::traversal_options::validate(traversal_options)?;
             insert_var(scope, vertex_var)?;
             insert_var(scope, edge_var)?;
             insert_var(scope, path_var)?;

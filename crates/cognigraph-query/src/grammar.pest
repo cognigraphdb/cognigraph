@@ -29,7 +29,10 @@ expr_for = { ident ~ kw_in ~ expr }
 // error, which reads as "traversal is unsupported" rather than "name the edge".
 traversal_for = {
     ident ~ (comma ~ ident ~ (comma ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr ~ collection
+    ~ traversal_options?
 }
+// Not a reserved word: nothing else can follow the edge collection by name.
+traversal_options = { kw_options ~ object }
 
 depth_range = { uint ~ ".." ~ uint }
 direction = { kw_outbound | kw_inbound | kw_any }
@@ -155,6 +158,7 @@ kw_distinct = @{ ^"DISTINCT" ~ !ident_char }
 kw_limit = @{ ^"LIMIT" ~ !ident_char }
 kw_not = @{ ^"NOT" ~ !ident_char }
 kw_null = @{ ^"NULL" ~ !ident_char }
+kw_options = @{ ^"OPTIONS" ~ !ident_char }
 kw_or = @{ ^"OR" ~ !ident_char }
 kw_outbound = @{ ^"OUTBOUND" ~ !ident_char }
 kw_return = @{ ^"RETURN" ~ !ident_char }

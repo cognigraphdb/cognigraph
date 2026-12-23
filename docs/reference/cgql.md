@@ -146,13 +146,59 @@ A range starting at `0` includes the start vertex itself: the vertex variable
 binds the start vertex, the edge variable binds `null`, and the path has zero
 edges with a score of `1.0`.
 
-A traversal that expands more than 10,000 paths stops with an error (HTTP
-400), whatever its depth range. The engine enumerates every simple path, so
-the cost follows the number of paths: a dense graph reaches the budget at a
-small depth, a chain never does. Narrow the traversal with a lower depth or
-one direction instead of `ANY`. A `FILTER` drops paths only after they have
-been expanded, except `e.confidence >= x` on a depth of exactly `1..1`, which
-the traversal applies itself.
+A traversal returns one row per path, not per vertex: a vertex reached in three
+ways is three rows. A traversal that expands more than 10,000 paths stops with
+an error (HTTP 400), whatever its depth range. The engine enumerates every
+simple path, so the cost follows the number of paths: a dense graph reaches the
+budget at a small depth, a chain never does. Narrow the traversal with a lower
+depth, one direction instead of `ANY`, or the options below. A `FILTER` drops
+paths only after they have been expanded, except `e.confidence >= x` on a depth
+of exactly `1..1`, which the traversal applies itself.
+
+### Traversal options
+
+`OPTIONS` after the edge collection holds what the traversal itself applies
+while it expands:
+
+```cgql
+FOR v, e, p IN 1..5 OUTBOUND @start relationships
+  OPTIONS { minConfidence: 0.8, uniqueVertices: "global" }
+RETURN { vertex: v._id, hops: p.depth, score: p.score }
+```
+
+| Option | Value | Default |
+|---|---|---|
+| `minConfidence` | a number; every edge of a path must have at least this confidence | no minimum |
+| `uniqueVertices` | `"path"`: a row for every simple path. `"global"`: one row for each vertex | `"path"` |
+
+A value is a literal or a bind variable, never something read from a row. An
+unknown option, one given twice and a value of another kind are errors. The word
+`OPTIONS` is not reserved: a collection or variable may still have that name.
+
+**`minConfidence`** is the `min_confidence` of the HTTP and Lua traversals. The
+limit is inclusive, and a missing, null or non-numeric `confidence` counts as
+`1.0`. An edge below it is not followed, so nothing is reached through it. This
+is what a `FILTER` on `e` cannot say: `e` is the last edge of the path, and the
+filter keeps a vertex that was reached over a weak edge as long as the last one
+is strong.
+
+**`uniqueVertices: "global"`** answers "what can be reached from here". Each
+vertex is expanded once, so the cost follows the number of edges and not the
+number of paths, and the budget of 10,000 counts vertices. For each vertex the
+row holds the path with the fewest edges. Of paths equally short it is the one
+with the highest score. Equal scores do not leave it open either: vertices are
+expanded in the order they were reached, the edges of each in `_key` order,
+outbound before inbound, and the first path found stays. The path kept for a
+vertex always continues the one kept for the vertex before it.
+
+- The start vertex counts as reached at depth 0. It is returned only when the
+  range starts at `0`, and never again over a cycle.
+- A vertex nearer than the minimum depth is not returned: `2..5` gives the
+  vertices whose shortest path has two to five edges.
+- With `minConfidence`, only paths whose edges all pass are compared.
+- A `FILTER` runs on the one row that was kept. `FILTER e.type == "cites"` drops
+  a vertex whose kept path ends in another type, even if a `cites` edge reaches
+  it too.
 
 ### Where a traversal may appear, and what it may start from
 
@@ -1029,6 +1075,8 @@ The validator checks:
 - traversal depth is at most 10, a traversal start is not
   a literal that could never be an id, and a start that reads no variable
   does not call `DOCUMENT()`
+- a [traversal option](#traversal-options) is known, given once, and a literal
+  of its kind or a bind variable; a bound value is checked before the traversal
 - vector search input is a bind variable or numeric array literal; a text
   search has a string query and an array of field names, each a literal or a
   bind variable; and either search is the first `FOR` of the outermost query
@@ -1115,8 +1163,8 @@ calls:
 
 Sorting, residual filters, limits, and projections are evaluated by the CGQL
 layer after the backend source operation returns rows. Projection, supported
-filter conjuncts, scan limits, vector thresholds, and exact-depth-1 traversal
-confidence can be pushed into backend capabilities; the detailed semantic
+filter conjuncts, scan limits, vector thresholds, traversal options and
+exact-depth-1 traversal confidence can be pushed into backend capabilities; the detailed semantic
 guards are in the Pushdown section below.
 
 Lua uses one query entry point: `graph.query(query, bind_vars)` executes parsed
@@ -1334,7 +1382,7 @@ returns a single row:
 
 `sources` lists every FOR site in execution (pre-)order — kinds:
 `collection_scan`, `var_ref`, `expression`, `vector_search`, `text_search`,
-`traversal`;
+`traversal`, with its options as `min_confidence` and `unique_vertices`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
 Both executors return the identical document, except that a storage
@@ -1436,7 +1484,8 @@ The executor delegates work to the backend when semantics allow:
 - **Traversal confidence pushdown** — an `edge.confidence >= x` conjunct
   becomes `min_confidence` ONLY for exact depth `1..1` traversals: at
   deeper ranges, expansion-time pruning also removes paths THROUGH weak
-  edges, which a post-`FILTER` does not.
+  edges, which a post-`FILTER` does not. To ask for that, use the option
+  [`minConfidence`](#traversal-options); with both, the higher one counts.
 
 Execution budgets count **materialized** source rows, so a pushed filter
 also shrinks budget pressure.

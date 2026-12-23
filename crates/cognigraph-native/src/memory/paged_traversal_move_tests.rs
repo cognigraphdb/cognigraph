@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::NativeBackend;
 use super::paged_tests::{Database, Pause, PausePoint};
 
-fn block<F: std::future::Future>(future: F) -> F::Output {
+pub(super) fn block<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
@@ -23,7 +23,7 @@ fn block<F: std::future::Future>(future: F) -> F::Output {
 
 /// A paged store without a document cache, so every edge read goes to the
 /// store, as with the cache disabled.
-fn uncached(db: &Database) -> Arc<NativeBackend> {
+pub(super) fn uncached(db: &Database) -> Arc<NativeBackend> {
     Arc::new(db.open_with_cache(0))
 }
 
@@ -50,12 +50,12 @@ fn opts(direction: Direction, max_depth: u32) -> TraversalOpts {
     .unwrap()
 }
 
-fn id(doc: &Value) -> &str {
+pub(super) fn id(doc: &Value) -> &str {
     doc["_id"].as_str().unwrap()
 }
 
 /// Each path as `vertex -[edge key]-> vertex ...`, sorted.
-fn render(paths: &[TraversalPath]) -> Vec<String> {
+pub(super) fn render(paths: &[TraversalPath]) -> Vec<String> {
     let mut rendered: Vec<String> = paths
         .iter()
         .map(|path| {
@@ -102,7 +102,7 @@ fn broken_step(paths: &[TraversalPath], direction: Direction, label: &str) -> Op
 /// Runs a traversal on another thread, pauses it after it took the
 /// adjacency index and before it read an edge, runs `write`, then lets it
 /// finish.
-fn traverse_around(
+pub(super) fn traverse_around(
     backend: &Arc<NativeBackend>,
     start: &str,
     opts: TraversalOpts,

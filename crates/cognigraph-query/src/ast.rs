@@ -287,6 +287,8 @@ pub enum ForClause {
         direction: Direction,
         start: Expr,
         edge_collection: String,
+        /// `OPTIONS { … }`, empty without one.
+        options: Vec<ObjectField>,
     },
 }
 

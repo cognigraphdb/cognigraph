@@ -134,12 +134,24 @@ FOR v, e, p IN 1..3 OUTBOUND @start document_relations
 
 (bind `start` to e.g. `"docs/a1"`; directions: `OUTBOUND`, `INBOUND`,
 `ANY`). `e` is the last edge of each path, so this filter says nothing about
-the edges before it. To ask it of every edge, look for one that fails it in
-the path:
+the edges before it. To ask it of every edge, make it an option of the
+traversal, which then follows no edge below it. An edge without a confidence
+counts as `1`:
 
 ```cgql
 FOR v, e, p IN 1..3 OUTBOUND @start document_relations
-  FILTER LENGTH((FOR x IN p.edges FILTER NOT x.confidence >= 0.8 RETURN 1)) == 0
+  OPTIONS { minConfidence: 0.8 }
+  RETURN { vertex: v._id, hops: p.depth }
+```
+
+A traversal returns a row for every path, so a document reached in three ways
+appears three times, and a densely linked graph soon has too many paths to
+list. To ask only what can be reached, take each document once, by its
+shortest path:
+
+```cgql
+FOR v, e, p IN 1..5 OUTBOUND @start document_relations
+  OPTIONS { minConfidence: 0.8, uniqueVertices: "global" }
   RETURN { vertex: v._id, hops: p.depth }
 ```
 

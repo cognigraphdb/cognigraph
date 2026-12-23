@@ -17,7 +17,7 @@ use crate::types::{
 };
 
 mod traversal;
-pub use traversal::traversal_confidence_contract;
+pub use traversal::{traversal_confidence_contract, traversal_unique_vertices_contract};
 
 mod edge_lookup;
 pub use edge_lookup::edge_lookup_contract;
@@ -337,6 +337,7 @@ pub async fn edges_and_traversal_contract(backend: &dyn GraphBackend, prefix: &s
                 edge_collection: rels.clone(),
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await
@@ -857,6 +858,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     edge_lookup_contract(backend, prefix).await;
     edge_page_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
+    traversal_unique_vertices_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
     vector_query_contract(backend, prefix).await;
     vector_range_contract(backend, prefix).await;

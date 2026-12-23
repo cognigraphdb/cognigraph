@@ -70,6 +70,17 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let direction = build_direction(next_non_keyword(&mut inner, "traversal direction")?)?;
             let start = build_expr(next_non_keyword(&mut inner, "traversal start")?)?;
             let edge_collection = next_text(&mut inner, "edge collection")?;
+            let object = inner.next().and_then(|options| {
+                let mut parts = options.into_inner();
+                parts.find(|part| part.as_rule() == Rule::object)
+            });
+            let options = match object {
+                Some(object) => match build_expr(object)? {
+                    Expr::Object(options) => options,
+                    _ => return Err(ParseError::new("traversal options must be an object")),
+                },
+                None => Vec::new(),
+            };
             Ok(ForClause::Traversal {
                 vertex_var,
                 edge_var,
@@ -79,6 +90,7 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
                 direction,
                 start,
                 edge_collection,
+                options,
             })
         }
         _ => Err(ParseError::new("unknown FOR clause form")),

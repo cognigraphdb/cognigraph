@@ -431,6 +431,10 @@ listed for the vertex on the asked side (both sides for `any`), follows
 each key once per expansion, so a self-loop listed on both sides is one
 step, and keeps a step only when the edge's stored `_from` and `_to`
 still connect the vertex in the asked direction. One-way walks skip the opposite list entirely.
+When each vertex is to be returned once, a vertex is expanded at most once and
+the walk keeps one path to it: the first one found, replaced by another of the
+same length whose confidences multiply to more. That is settled from the index,
+so only the edges of kept paths are read as evidence.
 Before and after using projected endpoints, a paged walk checks the stamp of
 the traversed edge collection and whether a commit touching it is in progress.
 If either check finds such a commit or a changed stamp, the walk checks

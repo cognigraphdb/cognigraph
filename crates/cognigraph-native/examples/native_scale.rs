@@ -168,6 +168,7 @@ async fn main() {
                 edge_collection: "rels".into(),
                 min_confidence: Some(0.5),
                 path_decay: 1.0,
+                unique_vertices: Default::default(),
             };
             let mut times = vec![];
             for _ in 0..=k {

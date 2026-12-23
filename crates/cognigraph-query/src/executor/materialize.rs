@@ -5,21 +5,20 @@
 //! so a site's materialization is valid for every (re-)execution of the
 //! plan around it, correlated subqueries included.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::ast::{Direction, Expr, MutationClause};
+use crate::ast::{Expr, MutationClause};
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
-use cognigraph_core::{
-    Direction as CoreDirection, FieldPredicate, GraphBackend, PredicateOp, TraversalOpts,
-    VectorSearchOpts,
-};
+use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp, VectorSearchOpts};
 
 use super::backend_execution_error;
-use super::eval::{EvalCtx, eval_expr};
-use super::run::{Materialized, RunCx, SiteRows, TraversalHit};
+use super::eval::eval_expr;
+use super::run::{Materialized, RunCx, SiteRows};
 use super::text_source::TextSource;
+use super::traversal::{self, is_correlated_start, start_id};
 use super::{BindVars, Env, ExecutionError, InMemoryDataset};
 use crate::ast::LimitClause;
 use cognigraph_core::scoring::{
@@ -577,11 +576,10 @@ async fn materialize_backend_plan(
                     PlanSource::Traversal {
                         edge_var,
                         path_var,
+                        start,
                         min_depth,
                         max_depth,
-                        direction,
-                        start,
-                        edge_collection,
+                        ..
                     } => {
                         let fetch_started = std::time::Instant::now();
                         let min_confidence = if *min_depth == 1 && *max_depth == 1 {
@@ -592,14 +590,7 @@ async fn materialize_backend_plan(
                         } else {
                             None
                         };
-                        let opts = TraversalOpts {
-                            max_depth: *max_depth,
-                            min_depth: *min_depth,
-                            direction: to_core_direction(*direction),
-                            edge_collection: edge_collection.clone(),
-                            min_confidence,
-                            path_decay: TRAVERSAL_PATH_DECAY,
-                        };
+                        let opts = traversal::opts(source, min_confidence, cx.bind_vars)?;
                         // A start that reads the enclosing row has no value yet
                         // — it is resolved per row during the run (D2).
                         if is_correlated_start(start) {
@@ -781,44 +772,38 @@ fn materialize_memory_plan(
                     PlanSource::Traversal {
                         edge_var,
                         path_var,
-                        min_depth,
-                        max_depth,
-                        direction,
                         start,
-                        edge_collection,
+                        ..
                     } => {
+                        let opts = traversal::opts(source, None, cx.bind_vars)?;
                         if is_correlated_start(start) {
                             sites.insert(
                                 this_site,
                                 SiteRows::CorrelatedTraversal {
-                                    opts: TraversalOpts {
-                                        max_depth: *max_depth,
-                                        min_depth: *min_depth,
-                                        direction: to_core_direction(*direction),
-                                        edge_collection: edge_collection.clone(),
-                                        min_confidence: None,
-                                        path_decay: TRAVERSAL_PATH_DECAY,
-                                    },
+                                    opts,
                                     bind_edge: !is_synthetic_var(edge_var),
                                     bind_path: !is_synthetic_var(path_var),
                                 },
                             );
                             continue;
                         }
-                        let envs = traversal_rows(
-                            TraversalPlanRef {
-                                vertex_var: var,
-                                edge_var,
-                                path_var,
-                                min_depth: *min_depth,
-                                max_depth: *max_depth,
-                                direction: *direction,
-                                start,
-                                edge_collection,
-                            },
-                            dataset,
-                            &cx.eval(),
-                        )?;
+                        let start = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
+                        let envs: Vec<Env> = traversal::hits(dataset, &start, &opts)?
+                            .into_iter()
+                            .map(|hit| {
+                                [
+                                    (var, Some(hit.vertex)),
+                                    (edge_var, hit.edge),
+                                    (path_var, hit.path),
+                                ]
+                                .into_iter()
+                                .map(|(name, value)| {
+                                    let value = value.map_or(Value::Null, Arc::unwrap_or_clone);
+                                    (name.clone(), value.into())
+                                })
+                                .collect()
+                            })
+                            .collect();
                         cx.charge(envs.len())?;
                         cx.record_site(this_site, envs.len(), 0.0);
                         keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
@@ -836,233 +821,10 @@ fn materialize_memory_plan(
 }
 
 // ---------------------------------------------------------------------------
-// In-memory traversal + vector helpers (moved from the v1 source module)
+// In-memory vector helpers
 // ---------------------------------------------------------------------------
 
 pub(super) use crate::ast::is_synthetic_var;
-
-/// The per-edge decay of a traversal's path score, the same in the backend
-/// and in-memory engines: a CGQL traversal has no option to change it.
-pub(super) const TRAVERSAL_PATH_DECAY: f64 = 0.8;
-
-/// An edge's confidence in a path score: its numeric `confidence`, or 1.0
-/// when that is missing, null or not a number, as Native scores it.
-fn edge_confidence(edge: &Value) -> f64 {
-    edge.get("confidence")
-        .and_then(Value::as_f64)
-        .unwrap_or(1.0)
-}
-
-/// A path's score as Native's `TraversalPath::score`: the product of its
-/// edge confidences times the decay once per edge, 1.0 at depth zero.
-fn path_score(edges: &[Value], path_decay: f64) -> f64 {
-    edges.iter().map(edge_confidence).product::<f64>() * path_decay.powi(edges.len() as i32)
-}
-
-/// Does this traversal start expression read the enclosing row? See
-/// [`crate::validation::reads_variable`].
-pub(super) fn is_correlated_start(start: &Expr) -> bool {
-    crate::validation::reads_variable(start)
-}
-
-/// An uncorrelated start, evaluated once, as the id it must be.
-pub(super) fn start_id(value: Value) -> Result<String, ExecutionError> {
-    match value {
-        Value::String(id) => Ok(id),
-        other => Err(ExecutionError::TraversalStartNotId(
-            match other {
-                Value::Number(_) => "a number",
-                Value::Bool(_) => "a boolean",
-                Value::Null => "null",
-                Value::Array(_) => "an array",
-                Value::Object(_) => "an object",
-                Value::String(_) => unreachable!("matched above"),
-            }
-            .to_string(),
-        )),
-    }
-}
-
-struct TraversalPlanRef<'a> {
-    vertex_var: &'a str,
-    edge_var: &'a str,
-    path_var: &'a str,
-    min_depth: u32,
-    max_depth: u32,
-    direction: Direction,
-    start: &'a Expr,
-    edge_collection: &'a str,
-}
-
-fn traversal_rows(
-    plan: TraversalPlanRef<'_>,
-    dataset: &InMemoryDataset,
-    ctx: &EvalCtx<'_>,
-) -> Result<Vec<Env>, ExecutionError> {
-    let start_id = start_id(eval_expr(plan.start, &Env::new(), ctx)?)?;
-    let hits = traversal_hits(
-        dataset,
-        &start_id,
-        plan.edge_collection,
-        plan.direction,
-        plan.min_depth,
-        plan.max_depth,
-        TRAVERSAL_PATH_DECAY,
-    )?;
-    Ok(hits
-        .into_iter()
-        .map(|hit| {
-            let mut env = Env::new();
-            for (name, value) in [
-                (plan.vertex_var, Some(hit.vertex)),
-                (plan.edge_var, hit.edge),
-                (plan.path_var, hit.path),
-            ] {
-                let value = value.map_or(Value::Null, std::sync::Arc::unwrap_or_clone);
-                env.insert(name.to_string(), value.into());
-            }
-            env
-        })
-        .collect())
-}
-
-/// Breadth-first walk over an in-memory edge collection.
-///
-/// Shared by the materialized (uncorrelated) path and the per-row resolution a
-/// correlated traversal needs, so both agree on depth, cycle and path
-/// semantics by construction rather than by two implementations matching.
-/// Each path carries `vertices`, `edges`, `depth` and `score`, the fields
-/// of the backend's `TraversalPath`.
-pub(super) fn traversal_hits(
-    dataset: &InMemoryDataset,
-    start_id: &str,
-    edge_collection: &str,
-    direction: Direction,
-    min_depth: u32,
-    max_depth: u32,
-    path_decay: f64,
-) -> Result<Vec<TraversalHit>, ExecutionError> {
-    let plan = TraversalPlanRef {
-        vertex_var: "",
-        edge_var: "",
-        path_var: "",
-        min_depth,
-        max_depth,
-        direction,
-        start: &Expr::Null,
-        edge_collection,
-    };
-    let start_id = start_id.to_string();
-    let edges = dataset.collection(plan.edge_collection)?;
-    let mut output: Vec<TraversalHit> = Vec::new();
-    let mut queue = VecDeque::from([TraversalState {
-        current: start_id.clone(),
-        vertices: vec![vertex_value(dataset, &start_id)],
-        edges: Vec::new(),
-    }]);
-
-    while let Some(state) = queue.pop_front() {
-        let depth = state.edges.len() as u32;
-        if depth >= plan.min_depth && depth <= plan.max_depth {
-            let vertex = state
-                .vertices
-                .last()
-                .cloned()
-                .unwrap_or_else(|| vertex_value(dataset, &state.current));
-            let edge = state.edges.last().cloned().unwrap_or(Value::Null);
-            let path = json!({
-                "vertices": state.vertices,
-                "edges": state.edges,
-                "depth": depth,
-                "score": path_score(&state.edges, path_decay)
-            });
-            output.push(TraversalHit {
-                vertex: vertex.into(),
-                edge: Some(edge.into()),
-                path: Some(path.into()),
-            });
-        }
-
-        if depth == plan.max_depth {
-            continue;
-        }
-
-        for edge in matching_edges(edges, &state.current, plan.direction) {
-            let Some(next_id) = next_vertex_id(edge, &state.current, plan.direction) else {
-                continue;
-            };
-            if state
-                .vertices
-                .iter()
-                .any(|vertex| vertex.get("_id").and_then(Value::as_str) == Some(next_id))
-            {
-                continue;
-            }
-            let mut next_vertices = state.vertices.clone();
-            next_vertices.push(vertex_value(dataset, next_id));
-            let mut next_edges = state.edges.clone();
-            next_edges.push(edge.clone());
-            queue.push_back(TraversalState {
-                current: next_id.to_string(),
-                vertices: next_vertices,
-                edges: next_edges,
-            });
-        }
-    }
-
-    Ok(output)
-}
-
-#[derive(Debug, Clone)]
-struct TraversalState {
-    current: String,
-    vertices: Vec<Value>,
-    edges: Vec<Value>,
-}
-
-fn matching_edges<'a>(edges: &'a [Value], current: &str, direction: Direction) -> Vec<&'a Value> {
-    edges
-        .iter()
-        .filter(|edge| match direction {
-            Direction::Outbound => edge.get("_from").and_then(Value::as_str) == Some(current),
-            Direction::Inbound => edge.get("_to").and_then(Value::as_str) == Some(current),
-            Direction::Any => {
-                edge.get("_from").and_then(Value::as_str) == Some(current)
-                    || edge.get("_to").and_then(Value::as_str) == Some(current)
-            }
-        })
-        .collect()
-}
-
-fn next_vertex_id<'a>(edge: &'a Value, current: &str, direction: Direction) -> Option<&'a str> {
-    match direction {
-        Direction::Outbound => edge.get("_to").and_then(Value::as_str),
-        Direction::Inbound => edge.get("_from").and_then(Value::as_str),
-        Direction::Any => {
-            let from = edge.get("_from").and_then(Value::as_str)?;
-            let to = edge.get("_to").and_then(Value::as_str)?;
-            if from == current {
-                Some(to)
-            } else {
-                Some(from)
-            }
-        }
-    }
-}
-
-fn to_core_direction(direction: Direction) -> CoreDirection {
-    match direction {
-        Direction::Outbound => CoreDirection::Outbound,
-        Direction::Inbound => CoreDirection::Inbound,
-        Direction::Any => CoreDirection::Any,
-    }
-}
-
-fn vertex_value(dataset: &InMemoryDataset, id: &str) -> Value {
-    dataset
-        .vertex_by_id(id)
-        .unwrap_or_else(|| json!({ "_id": id }))
-}
 
 pub(super) fn env_with(var: &str, value: Value) -> Env {
     HashMap::from([(var.to_string(), value.into())])

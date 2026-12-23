@@ -55,6 +55,8 @@ mod text_index_save;
 #[cfg(test)]
 mod text_index_save_tests;
 mod traversal;
+#[cfg(test)]
+mod traversal_unique_tests;
 mod vector;
 #[cfg(test)]
 mod vector_marker_lookup_tests;

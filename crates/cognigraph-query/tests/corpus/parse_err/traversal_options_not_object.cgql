@@ -1,0 +1,1 @@
+FOR v IN 1..2 OUTBOUND "documents/a" relationships OPTIONS [1] RETURN v

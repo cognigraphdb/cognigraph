@@ -179,6 +179,7 @@ async fn traverse(
         edge_collection: req.edge_collection,
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
+        unique_vertices: Default::default(),
     };
 
     let backend = state.backend.clone();

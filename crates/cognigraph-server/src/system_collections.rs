@@ -857,6 +857,7 @@ mod tests {
                 edge_collection: edge_collection.into(),
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             }
         }
         assert_forbidden(backend.traverse("_users/admin", &opts("rels")).await);
@@ -1274,6 +1275,7 @@ mod tests {
                         edge_collection: "legacy_rels".into(),
                         min_confidence: None,
                         path_decay: 0.8,
+                        unique_vertices: Default::default(),
                     },
                 )
                 .await,

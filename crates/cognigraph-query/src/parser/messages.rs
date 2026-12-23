@@ -12,7 +12,7 @@ use super::Rule;
 const QUOTED_CHARS: usize = 40;
 
 /// Keywords in the order they are listed, which is the order a query has them.
-const KEYWORDS: [(&str, Rule); 30] = [
+const KEYWORDS: [(&str, Rule); 31] = [
     ("EXPLAIN", Rule::kw_explain),
     ("ANALYZE", Rule::kw_analyze),
     ("FOR", Rule::kw_for),
@@ -20,6 +20,7 @@ const KEYWORDS: [(&str, Rule); 30] = [
     ("OUTBOUND", Rule::kw_outbound),
     ("INBOUND", Rule::kw_inbound),
     ("ANY", Rule::kw_any),
+    ("OPTIONS", Rule::kw_options),
     ("LET", Rule::kw_let),
     ("FILTER", Rule::kw_filter),
     ("COLLECT", Rule::kw_collect),
@@ -46,9 +47,11 @@ const KEYWORDS: [(&str, Rule); 30] = [
     ("NOT IN", Rule::not_in),
 ];
 
-const MARKS: [(&str, Rule); 7] = [
+const MARKS: [(&str, Rule); 8] = [
     ("`=`", Rule::equals),
     ("`(`", Rule::open_paren),
+    // Alone only after OPTIONS; elsewhere it is part of an expression.
+    ("`{`", Rule::object),
     ("`,`", Rule::comma),
     ("`:`", Rule::colon),
     ("`)`", Rule::close_paren),
@@ -120,6 +123,7 @@ impl Expected {
             Rule::collect_aggregate => self.fixed.push(Rule::kw_aggregate),
             Rule::collect_into => self.fixed.push(Rule::kw_into),
             Rule::collect_count => self.fixed.push(Rule::kw_with),
+            Rule::traversal_options => self.fixed.push(Rule::kw_options),
             Rule::sort_direction => self.fixed.extend([Rule::kw_asc, Rule::kw_desc]),
             Rule::direction => {
                 self.fixed

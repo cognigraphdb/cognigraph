@@ -13,10 +13,12 @@ use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::ExecutionError;
 use super::materialize::{
-    PushValue, ScanPushdown, analyze_scan, is_correlated_start, is_synthetic_var,
-    traversal_min_confidence, vector_threshold,
+    PushValue, ScanPushdown, analyze_scan, is_synthetic_var, traversal_min_confidence,
+    vector_threshold,
 };
 use super::run::AnalyzeState;
+use super::traversal::is_correlated_start;
+use crate::traversal_options;
 
 pub(super) fn explain_plan(plan: &LogicalPlan) -> Vec<Value> {
     let mut sources = Vec::new();
@@ -178,7 +180,7 @@ fn describe_source(
             direction,
             edge_collection,
             start,
-            ..
+            options,
         } => {
             // Only the variables the query actually named: the parser invents
             // the others, and showing invented names in a plan is noise.
@@ -186,6 +188,7 @@ fn describe_source(
                 .into_iter()
                 .filter(|name| !is_synthetic_var(name))
                 .collect();
+            let (min_confidence, unique_vertices) = traversal_options::describe(options);
             json!({
             "kind": "traversal",
             "edge_collection": edge_collection,
@@ -197,6 +200,8 @@ fn describe_source(
             "depth_range": format!("{min_depth}..{max_depth}"),
             "direction": format!("{direction:?}").to_uppercase(),
             "depth": depth,
+            "min_confidence": min_confidence,
+            "unique_vertices": unique_vertices,
             // Only exact depth 1..1 may prune by confidence (deeper
             // pruning removes paths THROUGH weak edges — post-FILTER
             // semantics differ).
