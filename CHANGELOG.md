@@ -3,6 +3,40 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.11.0 - 2026-12-23
+
+CGQL. Three changes are breaking: check queries that use `NOT`, `MIN`, `MAX` or
+arithmetic on fields that may be missing.
+
+- Security: a short malformed query could keep the parser busy for hours. Any
+  caller allowed to send a query could do it. Such a query is now refused at
+  once.
+- **Breaking:** `NOT` covers the whole comparison after it, so `NOT d.a == 1`
+  means `NOT (d.a == 1)`. `NOT IN` is an operator.
+- **Breaking:** `MIN` and `MAX` return the first and last value in the `SORT`
+  order for every type and skip null.
+- **Breaking:** arithmetic on null gives null instead of failing the query. On
+  a string, boolean, array or object it still fails.
+- Joins on number, boolean and null keys are looked up like joins on strings.
+  They used to expand every inner row and could run out of the query's memory
+  budget.
+- Names between backticks reach any collection or field, such as
+  `` `my-items` ``, and object keys may be strings. `value[index]` reads an
+  array element, from the end when negative, or a field.
+- Syntax errors name the text that does not fit, list what may stand there and
+  suggest what was probably meant. An unknown function suggests the nearest one.
+- For callers of the query crate: a reserved word used as a collection is a
+  parse error, `ValidationError::ReservedCollectionName` is gone and
+  `ValidationError::UnknownFunction` has a second field.
+- Console: the first query sorts by a field that exists, and the editor
+  highlights every function and quoted names.
+- Documentation: the guides no longer describe traversal options and a subquery
+  limit that CGQL does not have.
+- Dependencies: `mimalloc` 3.7.3, the memory allocator of the server in the
+  Docker image, now published by the allocator's own author. In a concurrent
+  load comparison on arm64 it was as fast as 0.1.52 and held less memory.
+  `thiserror` 2.0.23, `uuid` 1.30.0 and `zstd` 0.14.6.
+
 ## v2.10.7 - 2026-12-22
 
 - Dependencies: `rustix` 1.1.7 and `@codemirror/view` 6.44.4, the current
