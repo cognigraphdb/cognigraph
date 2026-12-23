@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
-use cognigraph_core::scoring::{embedding_in_range, score_descending};
-use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
+use cognigraph_core::scoring::embedding_in_range;
+use cognigraph_core::{CogniGraphError, PredicateSet, Result, SearchHit, VectorSearchOpts};
 use serde_json::Value;
 
 use crate::sidecar::{SidecarEntry, VectorSidecar, partition, sidecar_path};
 
-use super::helpers::{collection, cosine_from_values};
+use super::helpers::collection;
+use super::vector_filter::best_hits;
 use super::{NativeBackend, VectorMode};
 use crate::storage::StoreOp;
 
@@ -102,91 +103,39 @@ impl NativeBackend {
         // acquire the state lock while a writer could be waiting for it.
         drop(state);
         check_query_length(collection_name, query_vector.len(), sidecar.dimensions())?;
-        let candidates = sidecar.scan_top(
-            query_vector,
-            opts.limit.saturating_mul(4).max(32),
-            opts.model_name.as_deref(),
-        );
+        let candidates = self.sidecar_candidates(collection_name, &sidecar, query_vector, opts)?;
+        let filter = PredicateSet::new(&opts.filter);
+        let mut scored: Vec<(f64, Value)> = Vec::new();
 
         if self.paged() {
-            let mut scored: Vec<(f64, Value)> = Vec::new();
-            for (_, key) in candidates {
+            for key in candidates {
                 // One read: the stored row gives the exact vector, and the
                 // returned document is that row without it. A candidate
                 // deleted since the scan is skipped; an unreadable one fails.
-                let Some(row) = self.fetch_paged_row(collection_name, &key)? else {
-                    continue;
-                };
-                if !opts.model_name.as_ref().is_none_or(|model| {
-                    row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
-                }) {
-                    continue;
-                }
-                let score = row
-                    .get("embedding")
-                    .and_then(Value::as_array)
-                    .and_then(|embedding| cosine_from_values(query_vector, embedding));
-                if let Some(score) = score
-                    && opts.threshold.is_none_or(|t| score >= t)
-                {
-                    scored.push((score, self.without_vector(row)));
-                }
+                let row = self.fetch_paged_row(collection_name, &key)?;
+                scored.extend(row.and_then(|row| self.ranked(row, query_vector, opts, &filter)));
             }
-            scored.sort_by(|a, b| score_descending(a.0, b.0));
-            scored.truncate(opts.limit);
-            return Ok(scored
-                .into_iter()
-                .map(|(score, document)| SearchHit {
-                    document,
-                    score,
-                    source: Some("native".into()),
-                })
-                .collect());
+            return Ok(best_hits(scored, opts.limit));
         }
-        // Resident: the stored row holds the exact vector, and the model
-        // filter, the score and the returned document all come from that one
-        // row, as a whole-document read does. The published document can be
-        // a revision older than the row (a write is durable before it is
-        // published), so taking the model or the document from it could
-        // pair one revision with another's vector. A key the published state
-        // does not hold is skipped; a row that cannot be read fails the
-        // search rather than dropping the candidate.
+        // Resident: the stored row holds the exact vector, and the model,
+        // the filter, the score and the returned document all come from that
+        // one row, as a whole-document read does. The published document can
+        // be a revision older than the row (a write is durable before it is
+        // published), so taking any of them from it could pair one revision
+        // with another's vector. A key the published state does not hold is
+        // skipped; a row that cannot be read fails the search rather than
+        // dropping the candidate.
         let state = self.read_state()?;
         let docs = collection(&state, collection_name)?;
-        let mut scored: Vec<(f64, Value)> = Vec::new();
-        for (_, key) in candidates {
+        for key in candidates {
             if !docs.contains_key(&key) {
                 continue;
             }
-            let Some(row) = store.get_document_raw(collection_name, &key)? else {
-                continue;
-            };
-            if !opts.model_name.as_ref().is_none_or(|model| {
-                row.get("model_name").and_then(Value::as_str) == Some(model.as_str())
-            }) {
-                continue;
-            }
-            let score = row
-                .get("embedding")
-                .and_then(Value::as_array)
-                .and_then(|embedding| cosine_from_values(query_vector, embedding));
-            if let Some(score) = score
-                && opts.threshold.is_none_or(|t| score >= t)
-            {
-                scored.push((score, row));
-            }
+            let row = store.get_document_raw(collection_name, &key)?;
+            scored.extend(row.and_then(|row| self.ranked(row, query_vector, opts, &filter)));
         }
         drop(state);
-        scored.sort_by(|a, b| score_descending(a.0, b.0));
-        scored.truncate(opts.limit);
-        Ok(scored
-            .into_iter()
-            .map(|(score, row)| SearchHit {
-                document: self.without_vector(row),
-                score,
-                source: Some("native".into()),
-            })
-            .collect())
+        Ok(best_hits(scored, opts.limit))
     }
 
     /// Number of full sidecar file (re)builds — diagnostics; incremental

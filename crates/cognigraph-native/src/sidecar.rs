@@ -356,15 +356,22 @@ impl VectorSidecar {
         dimensions
     }
 
+    /// How many vectors a scan looks at, to within the rows written since the
+    /// file was built.
+    pub(crate) fn vectors(&self) -> usize {
+        self.keys.len() + self.extras.len()
+    }
+
     /// Stage-1 scan over the mmap'd base (keys shadowed by the delta are
     /// skipped) plus the delta itself. Returns the top `take` candidates
-    /// as (approx_score, key), best first. Model filtering applies to both
-    /// populations before truncation, including an explicit empty-string model.
+    /// as (approx_score, key), best first. The model, including an explicit
+    /// empty one, and `passes` apply to both populations before truncation.
     pub(crate) fn scan_top(
         &self,
         query: &[f64],
         take: usize,
         model: Option<&str>,
+        passes: impl Fn(&str) -> bool + Sync,
     ) -> Vec<(f64, String)> {
         let query_norm = query.iter().map(|v| v * v).sum::<f64>().sqrt();
         if query_norm == 0.0 {
@@ -377,7 +384,7 @@ impl VectorSidecar {
         // Keys are copied for the kept base candidates only. The file holds
         // one length; a query of another searches only the rows in memory.
         let mut candidates: Vec<(f64, String)> = if query.len() == self.dim {
-            self.scan_base(query, query_norm, &delta, model, take)
+            self.scan_base(query, query_norm, &delta, model, &passes, take)
                 .into_iter()
                 .map(|(score, slot)| (score, self.keys[slot].clone()))
                 .collect()
@@ -404,7 +411,7 @@ impl VectorSidecar {
             if model.is_some_and(|model| slot.model.as_deref() != Some(model)) {
                 continue;
             }
-            if slot.norm == 0.0 || slot.values.len() != q_values.len() {
+            if slot.norm == 0.0 || slot.values.len() != q_values.len() || !passes(key) {
                 continue;
             }
             let dot = crate::dot::dot(&q_values, &slot.values, |v| v);
@@ -427,6 +434,7 @@ impl VectorSidecar {
         query_norm: f64,
         delta: &HashMap<String, Option<DeltaSlot>>,
         model: Option<&str>,
+        passes: impl Fn(&str) -> bool + Sync,
         take: usize,
     ) -> Vec<(f64, usize)> {
         let max_abs = query.iter().fold(0.0f64, |m, v| m.max(v.abs()));
@@ -451,7 +459,7 @@ impl VectorSidecar {
                 let bytes = &self.mmap[base..base + record];
                 let scale = f32::from_le_bytes(bytes[0..4].try_into().unwrap()) as f64;
                 let norm = f32::from_le_bytes(bytes[4..8].try_into().unwrap()) as f64;
-                if norm == 0.0 {
+                if norm == 0.0 || !passes(&self.keys[slot]) {
                     return None;
                 }
                 let dot = crate::dot::dot(&q_values, &bytes[8..], |v| v as i8);

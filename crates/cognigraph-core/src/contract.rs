@@ -24,6 +24,8 @@ pub use edge_lookup::edge_lookup_contract;
 
 mod edge_page;
 pub use edge_page::edge_page_contract;
+mod vector_filter;
+pub use vector_filter::vector_filter_contract;
 mod vector_query;
 pub use vector_query::vector_query_contract;
 mod vector_range;
@@ -396,6 +398,7 @@ pub async fn vector_search_contract(backend: &dyn GraphBackend, prefix: &str) {
                 threshold: Some(0.0),
                 limit: 2,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await
@@ -862,6 +865,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     vector_search_contract(backend, prefix).await;
     vector_query_contract(backend, prefix).await;
     vector_range_contract(backend, prefix).await;
+    vector_filter_contract(backend, prefix).await;
     filtered_scan_contract(backend, prefix).await;
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;

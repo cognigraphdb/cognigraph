@@ -8,42 +8,28 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::ast::{Expr, MutationClause};
+use crate::ast::{Expr, LimitClause, MutationClause, ObjectField};
+use crate::comparison::{
+    PushPredicate, PushValue, as_push_predicate, push_conjuncts, resolve_predicates,
+};
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
-use cognigraph_core::{FieldPredicate, GraphBackend, PredicateOp, VectorSearchOpts};
+use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
+use cognigraph_core::{GraphBackend, PredicateOp, VectorSearchOpts};
 
 use super::backend_execution_error;
 use super::eval::eval_expr;
 use super::run::{Materialized, RunCx, SiteRows};
 use super::text_source::TextSource;
+use super::top_k::top_k;
 use super::traversal::{self, is_correlated_start, start_id};
-use super::{BindVars, Env, ExecutionError, InMemoryDataset};
-use crate::ast::LimitClause;
-use cognigraph_core::scoring::{
-    check_query_vector_length, check_query_vector_not_empty, check_query_vector_range,
-    embedding_in_range, score_descending,
-};
+use super::vector_source::VectorSource;
+use super::{BindVars, Env, ExecutionError, InMemoryDataset, validation};
 
 // ---------------------------------------------------------------------------
 // Pushdown analysis (shared by materialization and EXPLAIN)
 // ---------------------------------------------------------------------------
-
-/// One pushable comparison, with bind variables left symbolic so the same
-/// analysis serves both execution and EXPLAIN.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct PushPredicate {
-    pub path: Vec<String>,
-    pub op: PredicateOp,
-    pub value: PushValue,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum PushValue {
-    Literal(Value),
-    Bind(String),
-}
 
 /// What one collection-scan site can delegate to the backend.
 #[derive(Debug, Clone)]
@@ -99,138 +85,6 @@ pub(super) fn analyze_scan(plan: &LogicalPlan, for_index: usize, var: &str) -> S
         all_filters_pushed,
         fetch_limit,
     }
-}
-
-/// Decompose a filter into AND conjuncts, pushing every pushable one.
-/// Returns true only if the WHOLE expression was pushed.
-fn push_conjuncts(expr: &Expr, var: &str, out: &mut Vec<PushPredicate>) -> bool {
-    if let Expr::Binary {
-        left,
-        op: crate::ast::BinaryOp::And,
-        right,
-    } = expr
-    {
-        // Pushable conjuncts can never error, so pushing one side while the
-        // other stays residual is safe: the engine re-applies the full
-        // expression to the surviving rows.
-        let left_pushed = push_conjuncts(left, var, out);
-        let right_pushed = push_conjuncts(right, var, out);
-        return left_pushed && right_pushed;
-    }
-    if let Some(predicate) = as_push_predicate(expr, var) {
-        out.push(predicate);
-        return true;
-    }
-    false
-}
-
-/// `var.path <op> literal-or-bind` (either side), for ops whose evaluation
-/// can never error and whose semantics `FieldPredicate::matches` mirrors.
-fn as_push_predicate(expr: &Expr, var: &str) -> Option<PushPredicate> {
-    use crate::ast::BinaryOp;
-    let Expr::Binary { left, op, right } = expr else {
-        return None;
-    };
-    // `var.path IN <literal-array-or-bind>` pushes as a membership
-    // predicate (the flipped form — literal IN var.path — is array-contains
-    // on a document field, a different operation, and stays in-engine).
-    if matches!(op, BinaryOp::In)
-        && let Some(path) = var_path(left, var)
-        && let Some(value) = in_value(right)
-    {
-        return Some(PushPredicate {
-            path,
-            op: PredicateOp::In,
-            value,
-        });
-    }
-    let op = match op {
-        BinaryOp::Eq => PredicateOp::Eq,
-        BinaryOp::Ne => PredicateOp::Ne,
-        BinaryOp::Lt => PredicateOp::Lt,
-        BinaryOp::Le => PredicateOp::Le,
-        BinaryOp::Gt => PredicateOp::Gt,
-        BinaryOp::Ge => PredicateOp::Ge,
-        _ => return None,
-    };
-    if let (Some(path), Some(value)) = (var_path(left, var), push_value(right)) {
-        return Some(PushPredicate { path, op, value });
-    }
-    if let (Some(path), Some(value)) = (var_path(right, var), push_value(left)) {
-        let flipped = match op {
-            PredicateOp::Lt => PredicateOp::Gt,
-            PredicateOp::Le => PredicateOp::Ge,
-            PredicateOp::Gt => PredicateOp::Lt,
-            PredicateOp::Ge => PredicateOp::Le,
-            symmetric => symmetric,
-        };
-        return Some(PushPredicate {
-            path,
-            op: flipped,
-            value,
-        });
-    }
-    None
-}
-
-fn var_path(expr: &Expr, var: &str) -> Option<Vec<String>> {
-    let Expr::Identifier(parts) = expr else {
-        return None;
-    };
-    (parts.len() >= 2 && parts[0] == var).then(|| parts[1..].to_vec())
-}
-
-/// RHS of a pushable IN: a fully-literal array or a bind variable. A bind
-/// resolving to a non-array matches nothing — exactly like the evaluator.
-fn in_value(expr: &Expr) -> Option<PushValue> {
-    match expr {
-        Expr::BindVar(name) => Some(PushValue::Bind(name.clone())),
-        Expr::Array(items) => {
-            let values: Option<Vec<Value>> = items
-                .iter()
-                .map(|item| match push_value(item)? {
-                    PushValue::Literal(value) => Some(value),
-                    PushValue::Bind(_) => None,
-                })
-                .collect();
-            values.map(|v| PushValue::Literal(Value::Array(v)))
-        }
-        _ => None,
-    }
-}
-
-fn push_value(expr: &Expr) -> Option<PushValue> {
-    match expr {
-        Expr::String(v) => Some(PushValue::Literal(Value::String(v.clone()))),
-        Expr::Number(v) => Some(PushValue::Literal(Value::Number(v.clone()))),
-        Expr::Bool(v) => Some(PushValue::Literal(Value::Bool(*v))),
-        Expr::Null => Some(PushValue::Literal(Value::Null)),
-        Expr::BindVar(name) => Some(PushValue::Bind(name.clone())),
-        _ => None,
-    }
-}
-
-fn resolve_predicates(
-    predicates: &[PushPredicate],
-    bind_vars: &BindVars,
-) -> Result<Vec<FieldPredicate>, ExecutionError> {
-    predicates
-        .iter()
-        .map(|p| {
-            let value = match &p.value {
-                PushValue::Literal(value) => value.clone(),
-                PushValue::Bind(name) => bind_vars
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?,
-            };
-            Ok(FieldPredicate {
-                path: p.path.clone(),
-                op: p.op,
-                value,
-            })
-        })
-        .collect()
 }
 
 /// A `var._score >= x` (or `> x`) conjunct anywhere in this plan's body
@@ -297,14 +151,10 @@ pub(super) fn resolve_push_number(
     value: &PushValue,
     bind_vars: &BindVars,
 ) -> Result<Option<f64>, ExecutionError> {
-    let resolved = match value {
-        PushValue::Literal(value) => value.clone(),
-        PushValue::Bind(name) => bind_vars
-            .get(name)
-            .cloned()
-            .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?,
-    };
-    Ok(resolved.as_f64())
+    let value = value
+        .resolve(bind_vars)
+        .map_err(ExecutionError::BindVariableNotFound)?;
+    Ok(value.as_f64())
 }
 
 /// The top-level attributes of `var` the plan touches — INCLUDING nested
@@ -491,8 +341,8 @@ async fn materialize_backend_plan(
                                     .map_err(backend_execution_error)?,
                             }
                         } else {
-                            let predicates =
-                                resolve_predicates(&pushdown.predicates, cx.bind_vars)?;
+                            let predicates = resolve_predicates(&pushdown.predicates, cx.bind_vars)
+                                .map_err(ExecutionError::BindVariableNotFound)?;
                             backend
                                 .list_documents_filtered(
                                     collection,
@@ -512,58 +362,41 @@ async fn materialize_backend_plan(
                         );
                         keep_site(cx, sites, this_site, SiteRows::Docs(rows))?;
                     }
-                    PlanSource::VectorSearch { collection, vector } => {
+                    PlanSource::VectorSearch {
+                        collection,
+                        vector,
+                        options,
+                    } => {
                         let fetch_started = std::time::Instant::now();
-                        let query_vector =
-                            value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
-                        let search_limit = super::top_k::top_k(plan, index, var, cx.bind_vars)?;
-                        let threshold = match vector_threshold(plan, var) {
-                            Some(value) => resolve_push_number(&value, cx.bind_vars)?,
-                            None => None,
+                        let source = VectorSource {
+                            var,
+                            collection,
+                            vector,
+                            opts: vector_opts(plan, index, var, options, cx.bind_vars)?,
                         };
-                        let opts = VectorSearchOpts {
-                            threshold,
-                            limit: search_limit,
-                            model_name: None,
-                        };
-                        // Planning and the query vector may have used up the
-                        // time budget, or the caller may have cancelled: a
-                        // search that cannot be kept is not started.
-                        cx.begin_source_read(None)?;
-                        let hits = backend
-                            .vector_search(collection, &query_vector, &opts)
-                            .await
-                            .map_err(backend_execution_error)?;
-                        cx.charge(hits.len())?;
+                        let rows = source.search_backend(backend, cx).await?;
                         cx.record_site(
                             this_site,
-                            hits.len(),
+                            rows.len(),
                             fetch_started.elapsed().as_secs_f64() * 1000.0,
                         );
-                        let envs = hits
-                            .into_iter()
-                            .map(|hit| {
-                                let mut document = hit.document;
-                                if let Value::Object(obj) = &mut document {
-                                    obj.insert("_score".to_string(), json!(hit.score));
-                                }
-                                env_with(var, document)
-                            })
-                            .collect();
-                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
+                        keep_site(cx, sites, this_site, SiteRows::Envs(rows))?;
                     }
                     PlanSource::TextSearch {
                         collection,
                         query,
                         fields,
+                        options,
                     } => {
                         let fetch_started = std::time::Instant::now();
+                        let options =
+                            search_options::read(TEXT_SEARCH, var, options).map_err(validation)?;
                         let source = TextSource {
                             var,
                             collection,
                             query,
                             fields,
-                            top_k: super::top_k::top_k(plan, index, var, cx.bind_vars)?,
+                            top_k: top_k(plan, index, var, &options, cx.bind_vars)?,
                         };
                         let rows = source.search_backend(backend, cx).await?;
                         cx.record_site(
@@ -707,59 +540,41 @@ fn materialize_memory_plan(
                         );
                         sites.insert(this_site, SiteRows::Docs(rows));
                     }
-                    PlanSource::VectorSearch { collection, vector } => {
-                        let query_vector =
-                            value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
-                        // Native's checks, in Native's order: an empty query,
-                        // then its range, then (once the collection is found)
-                        // a length no scored vector has.
-                        check_query_vector_not_empty(&query_vector)
-                            .map_err(backend_execution_error)?;
-                        check_query_vector_range(&query_vector).map_err(backend_execution_error)?;
-                        let rows = dataset.collection(collection)?;
-                        check_query_vector_length(
+                    PlanSource::VectorSearch {
+                        collection,
+                        vector,
+                        options,
+                    } => {
+                        let fetch_started = std::time::Instant::now();
+                        let source = VectorSource {
+                            var,
                             collection,
-                            query_vector.len(),
-                            rows.iter()
-                                .filter_map(|row| scored_embedding(row).map(|e| e.len())),
-                        )
-                        .map_err(backend_execution_error)?;
-                        let mut scored = rows
-                            .iter()
-                            .cloned()
-                            .filter_map(|row| {
-                                let embedding = scored_embedding(&row)?;
-                                let score = cosine_similarity(&query_vector, &embedding)?;
-                                let mut scored_row = row;
-                                if let Value::Object(obj) = &mut scored_row {
-                                    obj.insert("_score".to_string(), json!(score));
-                                }
-                                Some((score, env_with(var, scored_row)))
-                            })
-                            .collect::<Vec<_>>();
-                        scored.sort_by(|a, b| score_descending(a.0, b.0));
-                        scored.truncate(super::top_k::top_k(plan, index, var, cx.bind_vars)?);
-                        cx.charge(scored.len())?;
-                        cx.record_site(this_site, scored.len(), 0.0);
-                        keep_site(
-                            cx,
-                            sites,
+                            vector,
+                            opts: vector_opts(plan, index, var, options, cx.bind_vars)?,
+                        };
+                        let rows = source.search_memory(dataset, cx)?;
+                        cx.record_site(
                             this_site,
-                            SiteRows::Envs(scored.into_iter().map(|(_, env)| env).collect()),
-                        )?;
+                            rows.len(),
+                            fetch_started.elapsed().as_secs_f64() * 1000.0,
+                        );
+                        keep_site(cx, sites, this_site, SiteRows::Envs(rows))?;
                     }
                     PlanSource::TextSearch {
                         collection,
                         query,
                         fields,
+                        options,
                     } => {
                         let fetch_started = std::time::Instant::now();
+                        let options =
+                            search_options::read(TEXT_SEARCH, var, options).map_err(validation)?;
                         let source = TextSource {
                             var,
                             collection,
                             query,
                             fields,
-                            top_k: super::top_k::top_k(plan, index, var, cx.bind_vars)?,
+                            top_k: top_k(plan, index, var, &options, cx.bind_vars)?,
                         };
                         let rows = source.search_memory(dataset, cx)?;
                         cx.record_site(
@@ -821,7 +636,7 @@ fn materialize_memory_plan(
 }
 
 // ---------------------------------------------------------------------------
-// In-memory vector helpers
+// Helpers of both engines
 // ---------------------------------------------------------------------------
 
 pub(super) use crate::ast::is_synthetic_var;
@@ -830,36 +645,26 @@ pub(super) fn env_with(var: &str, value: Value) -> Env {
     HashMap::from([(var.to_string(), value.into())])
 }
 
-/// A row's embedding as vector search scores it: a numeric array in range.
-fn scored_embedding(row: &Value) -> Option<Vec<f64>> {
-    row.get("embedding")
-        .and_then(vector_from_value)
-        .filter(|embedding| embedding_in_range(embedding))
-}
-
-fn value_to_vector(value: &Value) -> Result<Vec<f64>, ExecutionError> {
-    vector_from_value(value).ok_or(ExecutionError::ExpectedVector)
-}
-
-fn vector_from_value(value: &Value) -> Option<Vec<f64>> {
-    value
-        .as_array()?
-        .iter()
-        .map(Value::as_f64)
-        .collect::<Option<Vec<_>>>()
-}
-
-fn cosine_similarity(left: &[f64], right: &[f64]) -> Option<f64> {
-    if left.is_empty() || left.len() != right.len() {
-        return None;
-    }
-    let dot = left.iter().zip(right).map(|(a, b)| a * b).sum::<f64>();
-    let left_norm = left.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let right_norm = right.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if left_norm == 0.0 || right_norm == 0.0 {
-        return None;
-    }
-    Some(dot / (left_norm * right_norm))
+/// What a `VECTOR_SEARCH` asks its backend for: the options it was given,
+/// and what the rest of the query lets the backend decide.
+fn vector_opts(
+    plan: &LogicalPlan,
+    for_index: usize,
+    var: &str,
+    options: &[ObjectField],
+    bind_vars: &BindVars,
+) -> Result<VectorSearchOpts, ExecutionError> {
+    let options = search_options::read(VECTOR_SEARCH, var, options).map_err(validation)?;
+    let threshold = match vector_threshold(plan, var) {
+        Some(value) => resolve_push_number(&value, bind_vars)?,
+        None => None,
+    };
+    Ok(VectorSearchOpts {
+        threshold,
+        limit: top_k(plan, for_index, var, &options, bind_vars)?,
+        model_name: options.model(bind_vars)?,
+        filter: options.filter(bind_vars)?,
+    })
 }
 
 /// Store a materialized source, counting it against the memory budget.

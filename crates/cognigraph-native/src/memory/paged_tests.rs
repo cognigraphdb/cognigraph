@@ -126,6 +126,7 @@ fn search(backend: &NativeBackend, query: &[f64]) -> Vec<cognigraph_core::Search
                 limit: 1,
                 threshold: Some(0.9),
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .unwrap()

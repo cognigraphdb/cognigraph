@@ -50,9 +50,9 @@ only a row that no longer exists is skipped: a text hit or vector candidate
 deleted since its index was built, or the vertex at the end of a dangling
 edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
 revision check to their publication. A sidecar vector search re-ranks each candidate
-from its stored row and takes the model filter and the returned document
-from that same row, so a hit never pairs one revision of a document with
-another revision's vector; a candidate the published state does not hold
+from its stored row and takes the model, the search filter and the returned
+document from that same row, so a hit never pairs one revision of a document
+with another revision's vector; a candidate the published state does not hold
 yet is left out, as a document read leaves it out. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.
@@ -453,6 +453,15 @@ since their equal values cannot be listed. `equality_index` answers which index
 a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
 serves reads, for the index listing. Compound unique constraints are
 enforced only, never read.
+
+The filter of a vector search (`VectorSearchOpts::filter`) takes the same
+predicates and holds before the candidates are cut to the best few. With
+documents in memory, each scanned vector looks its document up. In paged mode
+judging a document reads its row, so the nearest are judged first, in growing
+steps, up to a quarter of the documents there are to judge. If they do not
+yield enough, the keys that pass are collected, from an index as above or from
+one walk of the collection, and only keys are kept; the scan then skips every
+other vector. Both ways give the same candidates.
 
 A declaration whose collection does not exist, which a store written before
 v2.9.82 can hold, answers no read and reports that it serves none; opening

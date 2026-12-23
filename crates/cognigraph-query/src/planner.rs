@@ -84,9 +84,7 @@ pub enum PlanOp {
 pub enum PlanSource {
     /// Backend collection scan — materialized once per site, with that
     /// site's own projection/filter/limit pushdown.
-    CollectionScan {
-        collection: String,
-    },
+    CollectionScan { collection: String },
     /// Iteration over an in-scope array variable.
     VarRef(String),
     /// Iteration over an array-valued expression (evaluated per row).
@@ -94,11 +92,13 @@ pub enum PlanSource {
     VectorSearch {
         collection: String,
         vector: Expr,
+        options: Vec<ObjectField>,
     },
     TextSearch {
         collection: String,
         query: Expr,
         fields: Expr,
+        options: Vec<ObjectField>,
     },
     /// Binds vertex/edge/path — the For op's `var` is the vertex variable.
     Traversal {
@@ -418,6 +418,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
             var,
             collection,
             vector,
+            options,
         } => {
             scope.insert(var.clone());
             PlanOp::For {
@@ -425,6 +426,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
                 source: PlanSource::VectorSearch {
                     collection: collection.clone(),
                     vector: vector.clone(),
+                    options: options.clone(),
                 },
             }
         }
@@ -433,6 +435,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
             collection,
             query,
             fields,
+            options,
         } => {
             scope.insert(var.clone());
             PlanOp::For {
@@ -441,6 +444,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
                     collection: collection.clone(),
                     query: query.clone(),
                     fields: fields.clone(),
+                    options: options.clone(),
                 },
             }
         }

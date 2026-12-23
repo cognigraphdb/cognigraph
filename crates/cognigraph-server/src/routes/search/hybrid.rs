@@ -181,6 +181,7 @@ pub(super) async fn hybrid_search(
         threshold: Some(req.threshold),
         limit: fetch_limit,
         model_name: None,
+        filter: Vec::new(),
     };
     let (bm25, vec_results, side_views) = {
         let backend = state.backend.clone();

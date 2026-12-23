@@ -170,6 +170,7 @@ async fn search(backend: &NativeBackend) {
                 threshold: Some(0.9),
                 limit: 1,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await

@@ -1,0 +1,2 @@
+// binds: {"m": "small"}
+EXPLAIN FOR d IN VECTOR_SEARCH(documents, [1.0, 0.0]) OPTIONS { k: 300, model: @m, filter: d.category IN ["notes"] } LIMIT 5 RETURN d._key

@@ -23,16 +23,17 @@ upsert_clause = { kw_upsert ~ add_expr ~ kw_insert ~ add_expr ~ kw_update ~ add_
 for_clause = { kw_for ~ (traversal_for | expr_for) }
 // The source is any expression evaluating to an array: a collection name,
 // an in-scope variable, a document field, an array literal, a function.
-expr_for = { ident ~ kw_in ~ expr }
+expr_for = { ident ~ kw_in ~ expr ~ source_options? }
 // AQL binds one, two or three variables; only the vertex is ever required.
 // Requiring all three turned `FOR v IN 1..1 OUTBOUND x edges` into a parse
 // error, which reads as "traversal is unsupported" rather than "name the edge".
 traversal_for = {
     ident ~ (comma ~ ident ~ (comma ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr ~ collection
-    ~ traversal_options?
+    ~ source_options?
 }
-// Not a reserved word: nothing else can follow the edge collection by name.
-traversal_options = { kw_options ~ object }
+// Not a reserved word: nothing else can follow a source by name. Which sources
+// take it is decided when the clause is built.
+source_options = { kw_options ~ object }
 
 depth_range = { uint ~ ".." ~ uint }
 direction = { kw_outbound | kw_inbound | kw_any }

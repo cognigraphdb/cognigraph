@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::scoring::score_descending;
 use cognigraph_core::{
-    CogniGraphError, Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    CogniGraphError, PredicateSet, Result, SearchHit, TextSearchResult, TraversalOpts,
+    TraversalPath, VectorSearchOpts,
 };
 use rayon::prelude::*;
 use serde_json::Value;
@@ -79,6 +79,7 @@ impl NativeBackend {
             return Ok(Vec::new());
         }
         let (q_values, q_scale, _) = quantize(query_vector);
+        let filter = PredicateSet::new(&opts.filter);
         // Only the best candidates are kept, by (score, entry position), the
         // order a stable full sort of the scan used to give.
         let candidates = crate::topk::best(
@@ -94,6 +95,8 @@ impl NativeBackend {
                             .as_ref()
                             .is_none_or(|model| entry.model.as_deref() == Some(model.as_str()))
                         && entry.norm > 0.0
+                        && (opts.filter.is_empty()
+                            || docs.get(&entry.key).is_some_and(|doc| filter.matches(doc)))
                 })
                 .map(|(position, entry)| {
                     let dot = crate::dot::dot(&q_values, &entry.values, |v| v);

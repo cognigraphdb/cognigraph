@@ -56,18 +56,21 @@ fn a_reopened_file_searches_like_the_one_built() {
     dimensions.sort();
     assert_eq!(dimensions, [2, 3]);
     let keys = |hits: Vec<(f64, String)>| hits.into_iter().map(|(_, k)| k).collect::<Vec<_>>();
-    assert_eq!(keys(sidecar.scan_top(&[0.0, 1.0], 1, None)), ["b"]);
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 1.0], 3, Some("model-a"))),
+        keys(sidecar.scan_top(&[0.0, 1.0], 1, None, |_| true)),
+        ["b"]
+    );
+    assert_eq!(
+        keys(sidecar.scan_top(&[0.0, 1.0], 3, Some("model-a"), |_| true)),
         ["c", "a"]
     );
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 0.0, 1.0], 3, Some("model-w"))),
+        keys(sidecar.scan_top(&[0.0, 0.0, 1.0], 3, Some("model-w"), |_| true)),
         ["w"]
     );
     assert!(
         sidecar
-            .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-a"))
+            .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-a"), |_| true)
             .is_empty()
     );
 }

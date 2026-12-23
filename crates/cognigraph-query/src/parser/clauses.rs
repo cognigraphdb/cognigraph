@@ -1,6 +1,8 @@
 use pest::iterators::Pair;
 
 use crate::ast::*;
+use crate::search_options::{TEXT_SEARCH, VECTOR_SEARCH};
+use crate::validation::is_reserved_function_name;
 
 use super::expr::{
     build_expr, first_non_keyword, is_fixed, next_non_keyword, next_text, parse_string, parts,
@@ -15,30 +17,48 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let mut inner = source.into_inner();
             let var = next_text(&mut inner, "FOR variable")?;
             let source = next_non_keyword(&mut inner, "FOR source expression")?;
+            let options = inner.next().map(build_options).transpose()?;
+            let misplaced = || {
+                Err(ParseError::new(
+                    "OPTIONS stands after VECTOR_SEARCH, TEXT_SEARCH or a traversal, \
+                     not after another source",
+                ))
+            };
             // A bare name is an in-scope variable or a collection, resolved at
             // plan time.
             if let Some(name) = bare_name(source.clone()) {
+                if options.is_some() {
+                    return misplaced();
+                }
                 let collection = root_of(&name)?;
                 return Ok(ForClause::Collection { var, collection });
             }
-            if let Some((collection, [vector])) = search_source(source.clone(), "VECTOR_SEARCH") {
+            if let Some((collection, [vector])) = search_source(source.clone(), VECTOR_SEARCH) {
                 return Ok(ForClause::VectorSearch {
                     var,
                     collection: name_of(&collection),
                     vector: build_expr(vector)?,
+                    options: options.unwrap_or_default(),
                 });
             }
-            if let Some((collection, [query, fields])) =
-                search_source(source.clone(), "TEXT_SEARCH")
+            if let Some((collection, [query, fields])) = search_source(source.clone(), TEXT_SEARCH)
             {
                 return Ok(ForClause::TextSearch {
                     var,
                     collection: name_of(&collection),
                     query: build_expr(query)?,
                     fields: build_expr(fields)?,
+                    options: options.unwrap_or_default(),
                 });
             }
             let expr = build_expr(source)?;
+            // A search with other arguments is a call, which validation
+            // refuses for its arguments whatever its options are.
+            let search = matches!(&expr, Expr::FunctionCall { name, .. }
+                if is_reserved_function_name(name));
+            if options.is_some() && !search {
+                return misplaced();
+            }
             Ok(ForClause::Expression { var, expr })
         }
         Rule::traversal_for => {
@@ -70,17 +90,7 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let direction = build_direction(next_non_keyword(&mut inner, "traversal direction")?)?;
             let start = build_expr(next_non_keyword(&mut inner, "traversal start")?)?;
             let edge_collection = next_text(&mut inner, "edge collection")?;
-            let object = inner.next().and_then(|options| {
-                let mut parts = options.into_inner();
-                parts.find(|part| part.as_rule() == Rule::object)
-            });
-            let options = match object {
-                Some(object) => match build_expr(object)? {
-                    Expr::Object(options) => options,
-                    _ => return Err(ParseError::new("traversal options must be an object")),
-                },
-                None => Vec::new(),
-            };
+            let options = inner.next().map(build_options).transpose()?;
             Ok(ForClause::Traversal {
                 vertex_var,
                 edge_var,
@@ -90,10 +100,21 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
                 direction,
                 start,
                 edge_collection,
-                options,
+                options: options.unwrap_or_default(),
             })
         }
         _ => Err(ParseError::new("unknown FOR clause form")),
+    }
+}
+
+/// The fields of the object after `OPTIONS`.
+fn build_options(pair: Pair<'_, Rule>) -> Result<Vec<ObjectField>, ParseError> {
+    let object = pair
+        .into_inner()
+        .find(|part| part.as_rule() == Rule::object);
+    match object.map(build_expr).transpose()? {
+        Some(Expr::Object(options)) => Ok(options),
+        _ => Err(ParseError::new("OPTIONS takes an object")),
     }
 }
 

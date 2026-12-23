@@ -1111,7 +1111,7 @@ mod tests {
                     .await
                     .unwrap();
                 routed.text_search("docs", "oldvocabulary", &["text".into()], 10).await.unwrap();
-                routed.vector_search("docs", &[1.0,0.0], &VectorSearchOpts { limit: 10, threshold: None, model_name: None }).await.unwrap();
+                routed.vector_search("docs", &[1.0,0.0], &VectorSearchOpts { limit: 10, threshold: None, model_name: None, filter: Vec::new() }).await.unwrap();
             })
             .await;
         assert!(registry.open_tenants().contains(&"acme".to_string()));

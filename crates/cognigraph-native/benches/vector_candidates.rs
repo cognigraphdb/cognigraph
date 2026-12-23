@@ -81,6 +81,7 @@ fn measure(runtime: &tokio::runtime::Runtime, label: &str, backend: &NativeBacke
         threshold: None,
         limit: 10,
         model_name: None,
+        filter: Vec::new(),
     };
     let mut rng = Lcg(7);
     // The first search builds the index or opens the sidecar.

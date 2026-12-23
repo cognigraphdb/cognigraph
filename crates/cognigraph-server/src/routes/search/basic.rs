@@ -44,6 +44,7 @@ pub(super) async fn vector_search(
         threshold: Some(req.threshold),
         limit: req.limit,
         model_name: req.model_name,
+        filter: Vec::new(),
     };
 
     let backend = state.backend.clone();

@@ -51,6 +51,7 @@ fn opts() -> VectorSearchOpts {
         threshold: None,
         limit: 10,
         model_name: None,
+        filter: Vec::new(),
     }
 }
 
@@ -226,6 +227,7 @@ async fn rows_of_another_length_or_replaced_rows_do_not_crowd_out_the_answer() {
         threshold: None,
         limit: 1,
         model_name: None,
+        filter: Vec::new(),
     };
     for mode in MODES {
         let dir = TempDir::new();

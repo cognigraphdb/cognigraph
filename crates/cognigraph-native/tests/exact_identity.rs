@@ -77,6 +77,7 @@ async fn check(backend: &NativeBackend, collection: &str) {
                     model_name: Some(key.into()),
                     limit: 1,
                     threshold: None,
+                    filter: Vec::new(),
                 },
             )
             .await

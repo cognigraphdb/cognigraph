@@ -75,11 +75,11 @@ fn rejects_sort_after_limit() {
 
 #[test]
 fn rejects_malformed_vector_source_missing_argument() {
-    // v2: the expr-FOR grammar parses this as a function-call source; the
-    // reserved function name is rejected at validation instead.
+    // v2: the expr-FOR grammar parses this as a function-call source; its
+    // arguments are counted at validation instead.
     let query = parse_query("FOR d IN VECTOR_SEARCH(documents) RETURN d").unwrap();
     let err = cognigraph_query::validate_query(&query).unwrap_err();
-    assert!(err.to_string().contains("reserved"));
+    assert!(err.to_string().contains("takes 2 arguments, got 1"));
 }
 
 /// Only `VECTOR_SEARCH(collection, vector)` is the source; nothing is guessed
@@ -89,8 +89,6 @@ fn a_vector_source_that_names_no_collection_is_refused() {
     for source in [
         "VECTOR_SEARCH(documents.title, [1, 0])",
         "VECTOR_SEARCH(\"documents\", [1, 0])",
-        "VECTOR_SEARCH(documents, [1, 0], 5)",
-        "VECTOR_SEARCH()",
         "VECTOR_SEARCH(documents, [1, 0]).x",
     ] {
         let query = parse_query(&format!("FOR d IN {source} RETURN d")).unwrap();

@@ -116,6 +116,7 @@ fn main() {
                     threshold: None,
                     limit: 10,
                     model_name: None,
+                    filter: Vec::new(),
                 },
             ))
             .unwrap();
@@ -224,6 +225,7 @@ fn main() {
                         threshold: None,
                         limit: 1,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 )
                 .await?;
@@ -239,6 +241,7 @@ fn main() {
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 ))
                 .unwrap();
@@ -302,6 +305,7 @@ memory: f64-in-RAM eliminated {:.1} MB -> sidecar file {:.1} MB (paged i8)",
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 ))
                 .unwrap();
@@ -349,6 +353,7 @@ quantized recall@10 vs exact: {:.2}% over {} queries",
                     threshold: None,
                     limit: 10,
                     model_name: None,
+                    filter: Vec::new(),
                 },
             ))
             .unwrap()
@@ -381,6 +386,7 @@ quantized recall@10 vs exact: {:.2}% over {} queries",
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 ))
                 .unwrap()

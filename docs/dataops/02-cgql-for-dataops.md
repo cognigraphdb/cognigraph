@@ -167,6 +167,16 @@ FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
 The `_score >=` filter is pushed into the backend search as its
 threshold.
 
+To search only some of the documents, say so in `OPTIONS`. A `FILTER` would
+work on the nearest documents of the whole collection and could leave none:
+
+```cgql
+FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
+  OPTIONS { filter: d.source == "handbook" AND d.year >= 2024 }
+  LIMIT 10
+  RETURN { key: d._key, score: d._score }
+```
+
 Full-text search as a source, here to count the hits per source system. It
 needs no embeddings:
 
@@ -178,7 +188,8 @@ FOR d IN TEXT_SEARCH(chunks_raw, @query, ["title", "content"])
 ```
 
 A `FILTER`, `SORT` or `COLLECT` works on the 100 best hits, or on
-`offset + count` of the `LIMIT` when that is larger.
+`offset + count` of the `LIMIT` when that is larger. `OPTIONS { k: 5000 }` after
+either search reads that many instead, up to 10,000.
 
 ## EXPLAIN — check what the engine will actually do
 

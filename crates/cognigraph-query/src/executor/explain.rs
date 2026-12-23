@@ -11,19 +11,21 @@ use serde_json::{Value, json};
 use crate::ast::MutationClause;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
-use super::ExecutionError;
 use super::materialize::{
-    PushValue, ScanPushdown, analyze_scan, is_synthetic_var, traversal_min_confidence,
-    vector_threshold,
+    ScanPushdown, analyze_scan, is_synthetic_var, traversal_min_confidence, vector_threshold,
 };
 use super::run::AnalyzeState;
+use super::top_k::{render_limit_pushdown, render_option, render_top_k};
 use super::traversal::is_correlated_start;
+use super::{ExecutionError, validation};
+use crate::comparison::PushValue;
+use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
 use crate::traversal_options;
 
-pub(super) fn explain_plan(plan: &LogicalPlan) -> Vec<Value> {
+pub(super) fn explain_plan(plan: &LogicalPlan) -> Result<Vec<Value>, ExecutionError> {
     let mut sources = Vec::new();
     let mut pipeline = Vec::new();
-    describe_plan(plan, 0, &mut sources, &mut pipeline);
+    describe_plan(plan, 0, &mut sources, &mut pipeline)?;
 
     if let Some(mutation) = &plan.mutation {
         pipeline.push(mutation_desc(mutation));
@@ -36,11 +38,11 @@ pub(super) fn explain_plan(plan: &LogicalPlan) -> Vec<Value> {
         });
     }
 
-    vec![json!({
+    Ok(vec![json!({
         "sources": sources,
         "pipeline": pipeline,
         "bind_vars": plan.bind_vars,
-    })]
+    })])
 }
 
 /// Walk one plan level: body ops into `pipeline` strings, every For source
@@ -59,11 +61,11 @@ fn describe_plan(
     depth: usize,
     sources: &mut Vec<Value>,
     pipeline: &mut Vec<String>,
-) {
+) -> Result<(), ExecutionError> {
     for (index, op) in plan.body.iter().enumerate() {
         match op {
             PlanOp::For { var, source } => {
-                sources.push(describe_source(plan, index, var, source, depth));
+                sources.push(describe_source(plan, index, var, source, depth)?);
                 pipeline.push(format!("FOR {var}"));
             }
             PlanOp::Let(let_clause) => pipeline.push(format!(
@@ -85,7 +87,7 @@ fn describe_plan(
                     },
                     deferred_note(plan, index)
                 ));
-                describe_plan(subplan, depth + 1, sources, pipeline);
+                describe_plan(subplan, depth + 1, sources, pipeline)?;
             }
             PlanOp::Filter(_) => pipeline.push("FILTER".into()),
         }
@@ -124,6 +126,7 @@ fn describe_plan(
             "RETURN (subquery)".into()
         });
     }
+    Ok(())
 }
 
 fn describe_source(
@@ -132,8 +135,8 @@ fn describe_source(
     var: &str,
     source: &PlanSource,
     depth: usize,
-) -> Value {
-    match source {
+) -> Result<Value, ExecutionError> {
+    Ok(match source {
         PlanSource::CollectionScan { collection } => json!({
             "kind": "collection_scan",
             "collection": collection,
@@ -152,26 +155,42 @@ fn describe_source(
             "var": var,
             "depth": depth,
         }),
-        PlanSource::VectorSearch { collection, .. } => json!({
-            "kind": "vector_search",
-            "collection": collection,
-            "var": var,
-            "depth": depth,
-            "limit_pushdown": super::top_k::render_limit_pushdown(plan, for_index, var),
-            "top_k": super::top_k::render_top_k(plan, for_index, var),
-            "threshold_pushdown": vector_threshold(plan, var).map(|v| push_value_string(&v)),
-        }),
+        PlanSource::VectorSearch {
+            collection,
+            options,
+            ..
+        } => {
+            let options = search_options::read(VECTOR_SEARCH, var, options).map_err(validation)?;
+            let filter: Vec<String> = options.filter.iter().map(ToString::to_string).collect();
+            json!({
+                "kind": "vector_search",
+                "collection": collection,
+                "var": var,
+                "depth": depth,
+                "limit_pushdown": render_limit_pushdown(plan, for_index, var, &options),
+                "top_k": render_top_k(plan, for_index, var, &options),
+                "threshold_pushdown": vector_threshold(plan, var).map(|v| v.to_string()),
+                "model": options.model.as_ref().map(render_option),
+                "filter": filter,
+            })
+        }
         PlanSource::TextSearch {
-            collection, fields, ..
-        } => json!({
-            "kind": "text_search",
-            "collection": collection,
-            "var": var,
-            "depth": depth,
-            "fields": text_fields(fields),
-            "limit_pushdown": super::top_k::render_limit_pushdown(plan, for_index, var),
-            "top_k": super::top_k::render_top_k(plan, for_index, var),
-        }),
+            collection,
+            fields,
+            options,
+            ..
+        } => {
+            let options = search_options::read(TEXT_SEARCH, var, options).map_err(validation)?;
+            json!({
+                "kind": "text_search",
+                "collection": collection,
+                "var": var,
+                "depth": depth,
+                "fields": text_fields(fields),
+                "limit_pushdown": render_limit_pushdown(plan, for_index, var, &options),
+                "top_k": render_top_k(plan, for_index, var, &options),
+            })
+        }
         PlanSource::Traversal {
             edge_var,
             path_var,
@@ -206,11 +225,11 @@ fn describe_source(
             // pruning removes paths THROUGH weak edges — post-FILTER
             // semantics differ).
             "min_confidence_pushdown": (*min_depth == 1 && *max_depth == 1)
-                .then(|| traversal_min_confidence(plan, edge_var).map(|v| push_value_string(&v)))
+                .then(|| traversal_min_confidence(plan, edge_var).map(|v| v.to_string()))
                 .flatten(),
             })
         }
-    }
+    })
 }
 
 /// The searched fields: their names, or the bind variable that holds them.
@@ -235,40 +254,11 @@ fn pushdown_json(pushdown: &ScanPushdown) -> Value {
         "predicates": pushdown
             .predicates
             .iter()
-            .map(|p| {
-                let op = match p.op {
-                    cognigraph_core::PredicateOp::Eq => "==",
-                    cognigraph_core::PredicateOp::Ne => "!=",
-                    cognigraph_core::PredicateOp::Lt => "<",
-                    cognigraph_core::PredicateOp::Le => "<=",
-                    cognigraph_core::PredicateOp::Gt => ">",
-                    cognigraph_core::PredicateOp::Ge => ">=",
-                    cognigraph_core::PredicateOp::In => "IN",
-                };
-                let value = match &p.value {
-                    PushValue::Literal(value) => value.to_string(),
-                    PushValue::Bind(name) => format!("@{name}"),
-                };
-                let path: Vec<String> = p.path.iter().map(|name| spelled(name)).collect();
-                format!(".{} {op} {value}", path.join("."))
-            })
+            .map(ToString::to_string)
             .collect::<Vec<_>>(),
         "all_filters_pushed": pushdown.all_filters_pushed,
         "fetch_limit": pushdown.fetch_limit.as_ref().map(super::limit::render_pushdown),
     })
-}
-
-/// A field name as a query writes it, so that a dot inside one does not read
-/// as two.
-fn spelled(name: &str) -> String {
-    let plain = !name.starts_with(|c: char| c.is_ascii_digit())
-        && !name.is_empty()
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    if plain {
-        name.to_string()
-    } else {
-        format!("`{}`", name.replace('`', "``"))
-    }
 }
 
 /// Stage labels in exactly the order `run_body_staged`/`apply_tail` record
@@ -322,18 +312,23 @@ fn stage_labels(plan: &LogicalPlan, depth: usize, out: &mut Vec<(usize, String)>
 }
 
 /// Sources in site pre-order, mirroring materialization's numbering.
-fn source_descriptions(plan: &LogicalPlan, depth: usize, out: &mut Vec<Value>) {
+fn source_descriptions(
+    plan: &LogicalPlan,
+    depth: usize,
+    out: &mut Vec<Value>,
+) -> Result<(), ExecutionError> {
     for (index, op) in plan.body.iter().enumerate() {
         match op {
             PlanOp::For { var, source } => {
-                out.push(describe_source(plan, index, var, source, depth));
+                out.push(describe_source(plan, index, var, source, depth)?);
             }
             PlanOp::LetSubquery { plan: subplan, .. } => {
-                source_descriptions(subplan, depth + 1, out);
+                source_descriptions(subplan, depth + 1, out)?;
             }
             _ => {}
         }
     }
+    Ok(())
 }
 
 /// Each For source in report order (`source_descriptions`), with the
@@ -384,18 +379,16 @@ pub(super) async fn annotate_lookups(
             if predicate.op != PredicateOp::Eq && !key_list {
                 continue;
             }
-            let value = match &predicate.value {
-                PushValue::Literal(value) => Some(value),
-                PushValue::Bind(name) => match bind_vars {
-                    Some(binds) => match binds.get(name) {
-                        Some(value) => Some(value),
-                        None => continue,
-                    },
-                    None => None,
+            let value = match (bind_vars, &predicate.value) {
+                (Some(binds), value) => match value.resolve(binds) {
+                    Ok(value) => Some(value),
+                    Err(_) => continue,
                 },
+                (None, PushValue::Literal(value)) => Some(value.clone()),
+                (None, _) => None,
             };
             let value = if key_list {
-                if value.is_some_and(|list| !list.is_array()) {
+                if value.as_ref().is_some_and(|list| !list.is_array()) {
                     continue;
                 }
                 None
@@ -403,7 +396,7 @@ pub(super) async fn annotate_lookups(
                 value
             };
             let index = backend
-                .equality_index(&collection, &predicate.path, value)
+                .equality_index(&collection, &predicate.path, value.as_ref())
                 .await
                 .map_err(super::backend_execution_error)?;
             if let (Some(index), Some(object)) = (index, source.as_object_mut()) {
@@ -428,9 +421,9 @@ pub(super) fn analyze_report(
     total_ms: f64,
     source_rows: u64,
     result_rows: usize,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, ExecutionError> {
     let mut sources = Vec::new();
-    source_descriptions(plan, 0, &mut sources);
+    source_descriptions(plan, 0, &mut sources)?;
     for (site, source) in sources.iter_mut().enumerate() {
         if let (Some(stat), Some(obj)) = (state.sites.get(&site), source.as_object_mut()) {
             obj.insert("rows".into(), json!(stat.rows));
@@ -454,7 +447,7 @@ pub(super) fn analyze_report(
             })
         })
         .collect();
-    vec![json!({
+    Ok(vec![json!({
         "analyze": true,
         "sources": sources,
         "stages": stages,
@@ -466,14 +459,7 @@ pub(super) fn analyze_report(
             "document_fetch_ms": round_ms(state.document_fetch_ms),
         },
         "bind_vars": plan.bind_vars,
-    })]
-}
-
-fn push_value_string(value: &PushValue) -> String {
-    match value {
-        PushValue::Literal(value) => value.to_string(),
-        PushValue::Bind(name) => format!("@{name}"),
-    }
+    })])
 }
 
 fn round_ms(ms: f64) -> f64 {

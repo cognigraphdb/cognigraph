@@ -58,6 +58,7 @@ mod traversal;
 #[cfg(test)]
 mod traversal_unique_tests;
 mod vector;
+mod vector_filter;
 #[cfg(test)]
 mod vector_marker_lookup_tests;
 mod vectors;

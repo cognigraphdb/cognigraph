@@ -38,6 +38,7 @@ fn opts() -> VectorSearchOpts {
         threshold: None,
         limit: 3,
         model_name: None,
+        filter: Vec::new(),
     }
 }
 

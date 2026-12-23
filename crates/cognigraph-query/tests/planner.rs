@@ -53,7 +53,8 @@ fn plans_vector_search() {
         plan.first_source(),
         Some(PlanSource::VectorSearch {
             collection: "documents".into(),
-            vector: Expr::BindVar("embedding".into())
+            vector: Expr::BindVar("embedding".into()),
+            options: Vec::new(),
         })
     );
     assert_eq!(plan.bind_vars, vec!["embedding"]);

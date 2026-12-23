@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::FieldPredicate;
+
 /// Options for vector similarity search
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VectorSearchOpts {
@@ -17,6 +19,12 @@ pub struct VectorSearchOpts {
     /// rows whose model name is the empty string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_name: Option<String>,
+
+    /// Comparisons that must all hold for a document, as a read returns it,
+    /// to be searched at all: `limit` counts the nearest of those. Empty
+    /// searches every document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filter: Vec<FieldPredicate>,
 }
 
 fn default_threshold() -> Option<f64> {
@@ -84,6 +92,7 @@ mod tests {
         assert!((opts.threshold.unwrap() - 0.7).abs() < f64::EPSILON);
         assert_eq!(opts.limit, 10);
         assert!(opts.model_name.is_none());
+        assert!(opts.filter.is_empty());
     }
 
     #[test]

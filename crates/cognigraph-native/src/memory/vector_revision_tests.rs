@@ -7,7 +7,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use cognigraph_core::{SearchHit, VectorSearchOpts};
+use cognigraph_core::{FieldPredicate, PredicateOp, SearchHit, VectorSearchOpts};
 use serde_json::{Value, json};
 
 use super::super::paged_tests::{Pause, PausePoint};
@@ -43,6 +43,15 @@ impl Drop for Store {
 }
 
 fn search(backend: &NativeBackend, query: &[f64], model: Option<&str>) -> Vec<SearchHit> {
+    search_where(backend, query, model, Vec::new())
+}
+
+fn search_where(
+    backend: &NativeBackend,
+    query: &[f64],
+    model: Option<&str>,
+    filter: Vec<FieldPredicate>,
+) -> Vec<SearchHit> {
     backend
         .vector_search_impl(
             "c",
@@ -51,6 +60,7 @@ fn search(backend: &NativeBackend, query: &[f64], model: Option<&str>) -> Vec<Se
                 threshold: Some(0.9),
                 limit: 1,
                 model_name: model.map(str::to_string),
+                filter,
             },
         )
         .unwrap()
@@ -126,6 +136,34 @@ fn rerank_requires_the_committed_embedding_to_be_searchable() {
                 "after {mode:?} {x}"
             );
         }
+    }
+}
+
+/// The filter holds for the revision that is scored and returned.
+#[test]
+fn a_filtered_hit_uses_one_revision() {
+    let filter = |name: &str| {
+        vec![FieldPredicate {
+            path: vec!["model_name".into()],
+            op: PredicateOp::Eq,
+            value: json!(name),
+        }]
+    };
+    for storage in [StorageMode::Resident, StorageMode::Paged] {
+        let (_store, backend) = replace_paused(storage, "old", "new", 1.0, |backend| {
+            for query in [[1.0, 0.0], [0.0, 1.0]] {
+                let hits = search_where(backend, &query, None, filter("old"));
+                assert!(
+                    hits.is_empty(),
+                    "{storage:?} {query:?}: {:?}",
+                    hits[0].document
+                );
+            }
+        });
+        let hits = search_where(&backend, &[1.0, 0.0], None, filter("new"));
+        assert_eq!(hits.len(), 1, "{storage:?}");
+        assert_eq!(model(&hits[0]), "new");
+        assert!(search_where(&backend, &[1.0, 0.0], None, filter("old")).is_empty());
     }
 }
 

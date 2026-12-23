@@ -98,6 +98,7 @@ async fn sidecar_mode_full_lifecycle() {
         threshold: None,
         limit: 5,
         model_name: None,
+        filter: Vec::new(),
     };
     let hits = backend.vector_search("vecs", &query, &opts).await.unwrap();
     assert_eq!(hits.len(), 5);
@@ -155,6 +156,7 @@ async fn sidecar_delta_avoids_rebuilds() {
         threshold: None,
         limit: 3,
         model_name: None,
+        filter: Vec::new(),
     };
     backend
         .vector_search("vecs", &[1.0, 0.0], &opts)
@@ -333,6 +335,7 @@ async fn paged_mode_conformance_and_lifecycle() {
                 threshold: None,
                 limit: 3,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await

@@ -515,6 +515,40 @@ impl NativeBackend {
         ))
     }
 
+    /// The keys an index names for one of the predicates, `None` when no
+    /// index answers any and the collection has to be scanned.
+    pub(super) fn indexed_candidates(
+        &self,
+        collection_name: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<Vec<String>>> {
+        // An equality on `_from`/`_to` is an adjacency lookup, not a scan. The
+        // index already existed for traversal; using it here is what makes a
+        // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
+        // collection the scan cost ~49 ms per outer row against ~3 ms for the
+        // indexed lookup.
+        // An equality on `_key`, on a single-field unique index or on every
+        // field of a non-unique index reads the holders the index names, the
+        // same way.
+        if let Some(candidates) = self.adjacency_candidates(collection_name, predicates)? {
+            return Ok(Some(candidates));
+        }
+        let found = {
+            let state = self.read_state()?;
+            super::indexes::equality_candidates(&state, collection_name, predicates)
+        };
+        // A non-unique index that can answer is built on first use.
+        if found.is_none() && self.build_lookups(collection_name, predicates)? {
+            let state = self.read_state()?;
+            return Ok(super::indexes::equality_candidates(
+                &state,
+                collection_name,
+                predicates,
+            ));
+        }
+        Ok(found)
+    }
+
     pub(super) fn list_documents_filtered_impl(
         &self,
         collection_name: &str,
@@ -529,32 +563,7 @@ impl NativeBackend {
                 None => doc.clone(),
             }
         };
-        // An equality on `_from`/`_to` is an adjacency lookup, not a scan. The
-        // index already existed for traversal; using it here is what makes a
-        // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
-        // collection the scan cost ~49 ms per outer row against ~3 ms for the
-        // indexed lookup.
-        // An equality on `_key`, on a single-field unique index or on every
-        // field of a non-unique index reads the holders the index names, the
-        // same way.
-        let candidates = match self.adjacency_candidates(collection_name, predicates)? {
-            Some(candidates) => Some(candidates),
-            None => {
-                let found = {
-                    let state = self.read_state()?;
-                    super::indexes::equality_candidates(&state, collection_name, predicates)
-                };
-                match found {
-                    Some(candidates) => Some(candidates),
-                    // A non-unique index that can answer is built on first use.
-                    None if self.build_lookups(collection_name, predicates)? => {
-                        let state = self.read_state()?;
-                        super::indexes::equality_candidates(&state, collection_name, predicates)
-                    }
-                    None => None,
-                }
-            }
-        };
+        let candidates = self.indexed_candidates(collection_name, predicates)?;
         let prepared = PredicateSet::new(predicates);
         if let Some(candidates) = candidates {
             let mut rows = Vec::new();

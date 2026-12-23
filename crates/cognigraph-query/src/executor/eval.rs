@@ -330,10 +330,15 @@ fn eval_unary(
     let value = eval_node(expr, env, ctx)?;
     match op {
         UnaryOp::Not => Ok(Value::Bool(!bool_from(&value)?)),
-        UnaryOp::Neg => match exact_integer(&value).and_then(|n| integer_value(-n)) {
-            Some(negated) => Ok(negated),
-            None => Ok(operand(&value)?.map_or(Value::Null, |n| json!(-n))),
-        },
+        UnaryOp::Neg => negated(&value),
+    }
+}
+
+/// `-value`, exact for an integer.
+pub(crate) fn negated(value: &Value) -> Result<Value, ExecutionError> {
+    match exact_integer(value).and_then(|n| integer_value(-n)) {
+        Some(negated) => Ok(negated),
+        None => Ok(operand(value)?.map_or(Value::Null, |n| json!(-n))),
     }
 }
 

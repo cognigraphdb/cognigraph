@@ -967,6 +967,7 @@ mod tests {
             threshold: None,
             limit: 10,
             model_name: None,
+            filter: Vec::new(),
         };
         assert_forbidden(backend.vector_search("_users", &[0.0], &opts).await);
         assert_forbidden(backend.text_search("_users", "secret", &[], 10).await);

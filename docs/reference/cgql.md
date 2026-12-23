@@ -273,9 +273,10 @@ can retain the base dimension of replaced or deleted vectors until rebuild,
 even when the collection has no rows.
 
 The search reads the K nearest documents, in descending score order, and
-the rest of the query works on those. `LIMIT` is K when nothing between the
-search and `LIMIT` can drop or reorder rows: `VECTOR_SEARCH` is the query's
-only `FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
+the rest of the query works on those. Without the
+[option `k`](#search-options), `LIMIT` is K when nothing between the search
+and `LIMIT` can drop or reorder rows: `VECTOR_SEARCH` is the query's only
+`FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
 `d._score >= x` (or `> x`) threshold. Otherwise K is 100, or the `LIMIT`'s
 `offset + count` when that is larger, so a `FILTER`, `SORT` or `COLLECT`
 works on at least the 100 nearest documents, not only on the first `LIMIT`
@@ -288,12 +289,73 @@ LIMIT 10
 RETURN d
 ```
 
-returns up to 10 German documents among the 100 nearest. EXPLAIN shows K as
-`top_k` on the `vector_search` source, and `limit_pushdown` when `LIMIT` is
-K.
+returns up to 10 German documents among the 100 nearest, and none when those
+are all in other languages. To find the nearest German documents wherever they
+are, let the search itself look at German documents only:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+  OPTIONS { filter: d.lang == "de" }
+LIMIT 10
+RETURN d
+```
+
+EXPLAIN shows K as `top_k` on the `vector_search` source, `limit_pushdown` when
+`LIMIT` is K, and the options `model` and `filter`.
 
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
 function call.
+
+### Search options
+
+`OPTIONS` after the search says what is searched and how much of it is read:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+  OPTIONS {
+    k: 500,
+    model: "text-embedding-3-small",
+    filter: d.lang == @lang AND d.year >= 2020
+  }
+FILTER LOWER(d.status) == "published"
+SORT d.year DESC
+LIMIT 10
+RETURN d
+```
+
+| Option | Value | Default |
+|---|---|---|
+| `k` | a whole number from 1 to 10,000: how many of the nearest documents are read | the `LIMIT` rule above |
+| `model` | a string: only documents with this `model_name` are searched, compared exactly | every model |
+| `filter` | comparisons that a document must pass to be searched | every document |
+
+`TEXT_SEARCH` takes `k` only.
+
+- `k` counts what is read, `LIMIT` what is returned. The search reads `k`
+  documents, or fewer if there are no more, and the rest of the query works on
+  those: with `k: 5` and `LIMIT 10` there are at most 5 rows. A larger `k`
+  costs memory and time, since each of those documents is read whole.
+- `model` and `filter` hold before the nearest are taken, a `FILTER` after. So
+  `OPTIONS { k: 5, model: "a" }` gives the 5 nearest of model `a`, and
+  `OPTIONS { k: 5 } FILTER d.model_name == "a"` those of model `a` among the 5
+  nearest of all.
+- `filter` holds one or more comparisons joined by `AND`. Each compares a field
+  of the search variable with a constant by `==`, `!=`, `<`, `<=`, `>` or `>=`,
+  or looks it up in a list with `IN`. A constant is a string, a number,
+  `true`, `false`, `null`, a bind variable, or a list of those. They mean what
+  they mean in a `FILTER`: a missing field is null, and values of different
+  types are never ordered. Anything else, such as `OR`, a function or another
+  variable, is an error here and belongs in a `FILTER` with a larger `k`.
+- `d._score` is not known before the search, so a threshold on it is a `FILTER`.
+- Values of `k` and `model` are literals or bind variables. An unknown option,
+  one given twice and a value of another kind are errors.
+
+The filter is checked for each vector as the index is scanned. In paged mode,
+where documents are not in memory, the nearest documents are read and checked
+first, which is quick when many documents pass. When too few of them do, the
+search reads the documents that an index on a field compared with `==` names,
+as a `FILTER` does, or without such an index the whole collection. There, an
+index on the filtered field is worth having.
 
 ## Text Search Source
 
@@ -327,13 +389,13 @@ on the collection, so it ranks the hits of one search and does not compare with
 the `_score` of a `VECTOR_SEARCH`.
 
 The search reads the K best hits under the rule of the
-[vector source](#vector-search-source): `LIMIT` is K when `TEXT_SEARCH` is the
-only `FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
-`d._score >= x` (or `> x`) threshold. Otherwise K is 100, or the `LIMIT`'s
-`offset + count` when that is larger. In the example above the filter and the
-traversal work on the 100 best hits, and a `COLLECT WITH COUNT` counts at most
-that many. EXPLAIN shows the fields and K (`top_k`) on the `text_search`
-source.
+[vector source](#vector-search-source): `OPTIONS { k: 500 }` sets it. Without
+that, `LIMIT` is K when `TEXT_SEARCH` is the only `FOR`, there is no `SORT` or
+`COLLECT`, and the only filter is one `d._score >= x` (or `> x`) threshold.
+Otherwise K is 100, or the `LIMIT`'s `offset + count` when that is larger. In
+the example above the filter and the traversal work on the 100 best hits, and a
+`COLLECT WITH COUNT` counts at most that many: give a `k` to count more.
+EXPLAIN shows the fields and K (`top_k`) on the `text_search` source.
 
 Like `VECTOR_SEARCH`, it is the first `FOR` of the outermost query and not a
 function. Its name is not reserved: `text_search` can still name a variable or
@@ -1079,7 +1141,10 @@ The validator checks:
   of its kind or a bind variable; a bound value is checked before the traversal
 - vector search input is a bind variable or numeric array literal; a text
   search has a string query and an array of field names, each a literal or a
-  bind variable; and either search is the first `FOR` of the outermost query
+  bind variable; and either search has its number of arguments and is the first
+  `FOR` of the outermost query
+- a [search option](#search-options) is known, given once, and of its kind; a
+  bound value is checked before the search
 - subqueries are `LET` values (expression-position subqueries are rewritten
   into `LET`s first) and nest no deeper than 4 levels
 - `COLLATE` names a valid locale
@@ -1444,7 +1509,8 @@ The executor delegates work to the backend when semantics allow:
 - **Filter pushdown** — `AND`-conjuncts of the form
   `var.path <op> literal-or-@bind` with `==  !=  <  <=  >  >=  IN` are
   applied by the backend during the scan, so non-matching documents are
-  never materialized. `IN` takes a fully-literal array or a bind variable
+  never materialized. A literal can be a negative number or a list. `IN` takes a
+  list of literals and bind variables, or a bind variable
   (membership by CGQL value equality; the flipped form — `literal IN
   var.path` — is array-contains on a document field and stays in-engine). Semantics are identical to in-engine evaluation (numbers
   compare by value, strings lexicographically, mixed types never order,
@@ -1474,13 +1540,13 @@ The executor delegates work to the backend when semantics allow:
 - **Search top-K** — on a `VECTOR_SEARCH` or `TEXT_SEARCH` source, `LIMIT`
   becomes the number of best hits read only under the conditions in
   [Vector Search Source](#vector-search-source); otherwise the search reads
-  100, or `offset + count` when larger.
+  100, or `offset + count` when larger. The option `k` replaces both.
 - **Vector threshold pushdown** — a `var._score >= x` (or `> x`) conjunct
   on a `VECTOR_SEARCH` source becomes the backend search threshold
-  (top-K-above-threshold equals filtering top-K). `model_name` is
-  deliberately NOT pushed from filters: scoping the search to a model
-  changes results from "top-K then filter" to "top-K within model" — that
-  needs explicit syntax, deferred.
+  (top-K-above-threshold equals filtering top-K). No other `FILTER` is
+  pushed into a search: "top-K, then filter" and "top-K of what passes" are
+  different rows. The options [`model` and `filter`](#search-options) ask for
+  the second.
 - **Traversal confidence pushdown** — an `edge.confidence >= x` conjunct
   becomes `min_confidence` ONLY for exact depth `1..1` traversals: at
   deeper ranges, expansion-time pruning also removes paths THROUGH weak

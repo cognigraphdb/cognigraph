@@ -23,6 +23,7 @@ fn search(limit: usize) -> VectorSearchOpts {
         threshold: None,
         limit,
         model_name: None,
+        filter: Vec::new(),
     }
 }
 

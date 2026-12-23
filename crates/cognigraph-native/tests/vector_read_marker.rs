@@ -131,6 +131,7 @@ async fn check(backend: &NativeBackend, mode: &str) {
                 threshold: None,
                 limit: 1,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await

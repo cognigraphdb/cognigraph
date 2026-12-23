@@ -15,6 +15,7 @@ mod run;
 mod text_source;
 mod top_k;
 mod traversal;
+mod vector_source;
 
 use std::collections::HashMap;
 
@@ -25,6 +26,8 @@ use crate::planner::{LogicalPlan, PlanError, parse_and_plan};
 use cognigraph_core::{CogniGraphError, GraphBackend};
 
 pub use depth::MAX_VALUE_DEPTH;
+pub(crate) use eval::negated;
+pub(crate) use limit::validation;
 use materialize::materialize_memory;
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
@@ -49,7 +52,7 @@ async fn analyze_backend(
             .as_ref()
             .and_then(|a| a.lock().ok())
             .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
-        explain::analyze_report(plan, &state, total_ms, source_rows, results.len())
+        explain::analyze_report(plan, &state, total_ms, source_rows, results.len())?
     };
     explain::annotate_lookups(plan, backend, Some(bind_vars), &mut report).await?;
     Ok(report)
@@ -61,7 +64,7 @@ async fn explain_backend(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
 ) -> Result<Vec<Value>, ExecutionError> {
-    let mut report = explain::explain_plan(plan);
+    let mut report = explain::explain_plan(plan)?;
     explain::annotate_lookups(plan, backend, None, &mut report).await?;
     Ok(report)
 }
@@ -88,13 +91,7 @@ fn analyze_memory(
         .as_ref()
         .and_then(|a| a.lock().ok())
         .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
-    Ok(explain::analyze_report(
-        plan,
-        &state,
-        total_ms,
-        source_rows,
-        results.len(),
-    ))
+    explain::analyze_report(plan, &state, total_ms, source_rows, results.len())
 }
 
 /// In-memory dataset used to test CGQL semantics without a storage backend.
@@ -585,7 +582,7 @@ pub fn execute_plan(
     bind_vars: &BindVars,
 ) -> Result<Vec<Value>, ExecutionError> {
     if plan.explain && !plan.analyze {
-        return Ok(explain::explain_plan(plan));
+        return explain::explain_plan(plan);
     }
     if plan.mutation.is_some() {
         return Err(ExecutionError::MutationUnsupported);

@@ -221,6 +221,7 @@ Rewrites:
 | `FOR d IN view SEARCH ANALYZER(d.text IN TOKENS(@q, "text_en"), "text_en") SORT BM25(d) DESC` | `FOR d IN TEXT_SEARCH(coll, @q, ["text"]) LIMIT 10 RETURN { d, score: d._score }` | Best hits first, no `SORT` needed. Also `POST /api/search/text` |
 | Hybrid ranking | `POST /api/search/hybrid` (BM25 + vector, reciprocal rank fusion) | Endpoint |
 | `APPROX_NEAR_COSINE(d.embedding, @v, 10)` (3.12 vector index) | `FOR d IN VECTOR_SEARCH(coll, @embedding) LIMIT 10 RETURN { d, score: d._score }` | Supported; `VECTOR_SEARCH` must be the outermost first `FOR` |
+| `FILTER d.lang == "de" SORT APPROX_NEAR_COSINE(d.embedding, @v) DESC LIMIT 5` | `FOR d IN VECTOR_SEARCH(coll, @v) OPTIONS { filter: d.lang == "de" } LIMIT 5` | Supported for comparisons of fields with constants joined by `AND`. A `FILTER` after the search works on its K best hits only; `OPTIONS { k: 500 }` sets K |
 | `COSINE_SIMILARITY(a, b)` | same | Supported |
 | Embedding at write time | `POST /api/documents/embed` | Server-side embedding with configured provider |
 | Semantic search from text | `POST /api/search/semantic` | Embed → vector search → fetch |

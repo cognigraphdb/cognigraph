@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::search_options::{TEXT_SEARCH, VECTOR_SEARCH};
+
 /// A variable the parser invented: an inline subquery's result, or the edge
 /// or path of a traversal that did not name them. `$` is not a legal
 /// identifier character, so nothing can read it, and a bare `INTO` does not
@@ -143,6 +145,7 @@ impl Query {
                     var,
                     collection,
                     vector,
+                    ..
                 }) => {
                     out.insert(collection.clone());
                     walk_expr(vector, scope, out);
@@ -153,6 +156,7 @@ impl Query {
                     collection,
                     query,
                     fields,
+                    ..
                 }) => {
                     out.insert(collection.clone());
                     walk_expr(query, scope, out);
@@ -269,6 +273,8 @@ pub enum ForClause {
         var: String,
         collection: String,
         vector: Expr,
+        /// `OPTIONS { … }`, empty without one.
+        options: Vec<ObjectField>,
     },
     /// `FOR x IN TEXT_SEARCH(collection, query, fields)`: the best BM25
     /// matches of the query's words in those fields.
@@ -277,6 +283,8 @@ pub enum ForClause {
         collection: String,
         query: Expr,
         fields: Expr,
+        /// `OPTIONS { … }`, empty without one.
+        options: Vec<ObjectField>,
     },
     Traversal {
         vertex_var: String,
@@ -297,8 +305,8 @@ impl ForClause {
     /// FOR of the outermost query.
     pub(crate) fn search_name(&self) -> Option<&'static str> {
         match self {
-            Self::VectorSearch { .. } => Some("VECTOR_SEARCH"),
-            Self::TextSearch { .. } => Some("TEXT_SEARCH"),
+            Self::VectorSearch { .. } => Some(VECTOR_SEARCH),
+            Self::TextSearch { .. } => Some(TEXT_SEARCH),
             Self::Collection { .. } | Self::Expression { .. } | Self::Traversal { .. } => None,
         }
     }

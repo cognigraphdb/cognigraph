@@ -141,6 +141,7 @@ async fn vector_search_fails_on_an_unreadable_candidate(storage: StorageMode) {
         threshold: None,
         limit: 3,
         model_name: None,
+        filter: Vec::new(),
     };
     let hits = backend
         .vector_search("vecs", &[1.0, 0.0], &opts)

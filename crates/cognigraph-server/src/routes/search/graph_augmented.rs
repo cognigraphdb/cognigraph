@@ -163,6 +163,7 @@ pub(super) async fn graph_augmented_search(
         threshold: Some(req.threshold),
         limit: req.seed_limit,
         model_name: None,
+        filter: Vec::new(),
     };
 
     let traversal_opts = TraversalOpts {

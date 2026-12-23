@@ -133,6 +133,7 @@ async fn main() {
             limit: 10,
             threshold: None,
             model_name: None,
+            filter: Vec::new(),
         };
         let mut times = vec![];
         let mut top = Vec::new();

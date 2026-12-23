@@ -400,17 +400,32 @@ fn collect_bind_vars_for(for_clause: &ForClause, vars: &mut BTreeSet<String>) {
     match for_clause {
         ForClause::Collection { .. } => {}
         ForClause::Expression { expr, .. } => collect_bind_vars_expr(expr, vars),
-        ForClause::VectorSearch { vector, .. } => collect_bind_vars_expr(vector, vars),
-        ForClause::TextSearch { query, fields, .. } => {
+        ForClause::VectorSearch {
+            vector, options, ..
+        } => {
+            collect_bind_vars_expr(vector, vars);
+            collect_bind_vars_options(options, vars);
+        }
+        ForClause::TextSearch {
+            query,
+            fields,
+            options,
+            ..
+        } => {
             collect_bind_vars_expr(query, vars);
             collect_bind_vars_expr(fields, vars);
+            collect_bind_vars_options(options, vars);
         }
         ForClause::Traversal { start, options, .. } => {
             collect_bind_vars_expr(start, vars);
-            for option in options {
-                collect_bind_vars_expr(&option.value, vars);
-            }
+            collect_bind_vars_options(options, vars);
         }
+    }
+}
+
+fn collect_bind_vars_options(options: &[ObjectField], vars: &mut BTreeSet<String>) {
+    for option in options {
+        collect_bind_vars_expr(&option.value, vars);
     }
 }
 

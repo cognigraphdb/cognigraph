@@ -103,6 +103,7 @@ async fn sotu_ingest_and_query() {
                 threshold: None,
                 limit: 3,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await

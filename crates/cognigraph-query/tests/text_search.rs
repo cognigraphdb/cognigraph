@@ -78,6 +78,7 @@ fn the_source_is_a_collection_a_query_and_fields() {
                 collection: collection.into(),
                 query: text.clone(),
                 fields: wanted.clone(),
+                options: Vec::new(),
             }),
             "{query}"
         );
@@ -88,6 +89,7 @@ fn the_source_is_a_collection_a_query_and_fields() {
                 collection: collection.into(),
                 query: text,
                 fields: wanted,
+                options: Vec::new(),
             }),
             "{query}"
         );

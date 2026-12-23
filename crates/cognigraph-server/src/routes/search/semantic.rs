@@ -108,6 +108,7 @@ pub(super) async fn semantic_search(
         threshold: Some(req.threshold),
         limit: req.limit,
         model_name: req.model_name,
+        filter: Vec::new(),
     };
 
     // Cache lookup — always attempted, cache is global memory

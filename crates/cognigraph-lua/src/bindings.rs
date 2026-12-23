@@ -288,6 +288,7 @@ pub(crate) fn register_graph_bindings_with_control(
                     ),
                     limit,
                     model_name: opts_table.and_then(|t| t.get::<String>("model_name").ok()),
+                    filter: Vec::new(),
                 };
                 let hits = control
                     .block_on(

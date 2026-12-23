@@ -123,7 +123,7 @@ impl Expected {
             Rule::collect_aggregate => self.fixed.push(Rule::kw_aggregate),
             Rule::collect_into => self.fixed.push(Rule::kw_into),
             Rule::collect_count => self.fixed.push(Rule::kw_with),
-            Rule::traversal_options => self.fixed.push(Rule::kw_options),
+            Rule::source_options => self.fixed.push(Rule::kw_options),
             Rule::sort_direction => self.fixed.extend([Rule::kw_asc, Rule::kw_desc]),
             Rule::direction => {
                 self.fixed
@@ -180,7 +180,10 @@ impl Expected {
             (self.bind_variable, "a bind variable"),
             (self.operator, "an operator"),
         ];
+        // An expression that is a source takes OPTIONS only if it is a search,
+        // which is not known here. A misspelt one is still recognised.
         let fixed = MARKS.iter().chain(&KEYWORDS);
+        let fixed = fixed.filter(|(_, rule)| !(self.operator && *rule == Rule::kw_options));
         kinds
             .into_iter()
             .filter_map(|(expected, word)| expected.then_some(word))

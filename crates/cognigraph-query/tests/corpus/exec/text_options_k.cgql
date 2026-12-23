@@ -1,0 +1,1 @@
+FOR d IN TEXT_SEARCH(documents, "rust", ["content"]) OPTIONS { k: 1 } COLLECT WITH COUNT INTO hits RETURN hits

@@ -175,7 +175,8 @@ fn parses_vector_source() {
         Some(ForClause::VectorSearch {
             var: "d".into(),
             collection: "documents".into(),
-            vector: Expr::BindVar("embedding".into())
+            vector: Expr::BindVar("embedding".into()),
+            options: Vec::new(),
         })
     );
     assert_eq!(query.bind_vars, vec!["embedding"]);
@@ -190,7 +191,8 @@ fn parses_lowercase_vector_source_keyword() {
         Some(ForClause::VectorSearch {
             var: "d".into(),
             collection: "documents".into(),
-            vector: Expr::BindVar("embedding".into())
+            vector: Expr::BindVar("embedding".into()),
+            options: Vec::new(),
         })
     );
 }

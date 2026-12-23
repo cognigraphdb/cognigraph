@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::ast::*;
 use crate::functions;
+use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
 use crate::spelling::nearest;
 
 mod mutation;
@@ -66,6 +67,43 @@ pub enum ValidationError {
     /// before the traversal starts.
     #[error("traversal option `{name}` takes {takes} or a bind variable")]
     InvalidTraversalOption { name: String, takes: &'static str },
+
+    #[error(
+        "{name} takes {expected} arguments, got {got}; it is written `{form}`, with `OPTIONS {{ … }}` after it"
+    )]
+    SearchArity {
+        name: &'static str,
+        form: &'static str,
+        expected: usize,
+        got: usize,
+    },
+
+    #[error("unknown {search} option `{name}`; {}", if *.search == VECTOR_SEARCH {
+        "the options are `k`, `model` and `filter`"
+    } else {
+        "the only option is `k`"
+    })]
+    UnknownSearchOption { search: &'static str, name: String },
+
+    /// Raised for literals when the query is checked, and for bound values
+    /// before the search starts.
+    #[error("{search} option `{name}` takes {takes} or a bind variable")]
+    InvalidSearchOption {
+        search: &'static str,
+        name: &'static str,
+        takes: String,
+    },
+
+    /// Holds the variable the search binds.
+    #[error(
+        "VECTOR_SEARCH option `filter` compares fields of `{0}` with constants, joined by AND: `{0}.lang == \"en\" AND {0}.year >= @year`"
+    )]
+    InvalidSearchFilter(String),
+
+    #[error(
+        "VECTOR_SEARCH option `filter`: `_score` is not known before the search; write `FILTER {0}._score >= …` after it"
+    )]
+    SearchFilterOnScore(String),
 
     #[error("VECTOR_SEARCH vector expression must be a bind variable or array literal")]
     InvalidVectorSearchInput,
@@ -344,17 +382,29 @@ fn validate_for_clause(
             insert_var(scope, var)?;
         }
         ForClause::Expression { var, expr } => {
+            validate_search_arity(expr)?;
             validate_expr(expr, scope)?;
             insert_var(scope, var)?;
         }
-        ForClause::VectorSearch { var, vector, .. } => {
+        ForClause::VectorSearch {
+            var,
+            vector,
+            options,
+            ..
+        } => {
             validate_vector_input(vector)?;
+            search_options::read(VECTOR_SEARCH, var, options)?;
             insert_var(scope, var)?;
         }
         ForClause::TextSearch {
-            var, query, fields, ..
+            var,
+            query,
+            fields,
+            options,
+            ..
         } => {
             validate_text_input(query, fields)?;
+            search_options::read(TEXT_SEARCH, var, options)?;
             insert_var(scope, var)?;
         }
         ForClause::Traversal {
@@ -594,29 +644,52 @@ fn validate_expr(expr: &Expr, scope: &BTreeSet<String>) -> Result<(), Validation
     Ok(())
 }
 
-/// The names that are sources and never functions, and how each is written.
-const SOURCE_FORMS: [(&str, &str); 2] = [
+/// The names that are sources and never functions, how each is written and
+/// how many arguments it takes.
+const SOURCE_FORMS: [(&str, &str, usize); 2] = [
     (
-        "VECTOR_SEARCH",
+        VECTOR_SEARCH,
         "FOR d IN VECTOR_SEARCH(collection, vector)",
+        2,
     ),
     (
-        "TEXT_SEARCH",
+        TEXT_SEARCH,
         "FOR d IN TEXT_SEARCH(collection, query, [\"field\"])",
+        3,
     ),
 ];
 
-fn is_reserved_function_name(name: &str) -> bool {
-    !source_form(name).is_empty()
+fn source(name: &str) -> Option<(&'static str, &'static str, usize)> {
+    SOURCE_FORMS
+        .into_iter()
+        .find(|(source, ..)| name.eq_ignore_ascii_case(source))
+}
+
+pub(crate) fn is_reserved_function_name(name: &str) -> bool {
+    source(name).is_some()
 }
 
 fn source_form(name: &str) -> String {
-    SOURCE_FORMS
-        .iter()
-        .find(|(source, _)| name.eq_ignore_ascii_case(source))
-        .map_or_else(String::new, |(_, form)| {
-            format!(" for a source, which is written `{form}`")
-        })
+    source(name).map_or_else(String::new, |(_, form, _)| {
+        format!(" for a source, which is written `{form}`")
+    })
+}
+
+/// A search source with too few or too many arguments, which is read as a
+/// call.
+fn validate_search_arity(expr: &Expr) -> Result<(), ValidationError> {
+    if let Expr::FunctionCall { name, args } = expr
+        && let Some((name, form, expected)) = source(name)
+        && args.len() != expected
+    {
+        return Err(ValidationError::SearchArity {
+            name,
+            form,
+            expected,
+            got: args.len(),
+        });
+    }
+    Ok(())
 }
 
 fn did_you_mean(nearest: Option<&str>) -> String {

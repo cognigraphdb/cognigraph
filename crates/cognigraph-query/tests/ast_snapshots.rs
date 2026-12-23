@@ -162,7 +162,8 @@ fn vector_query_ast_shape() {
                         "VectorSearch": {
                             "var": "d",
                             "collection": "documents",
-                            "vector": { "BindVar": "embedding" }
+                            "vector": { "BindVar": "embedding" },
+                            "options": []
                         }
                     }
                 }
