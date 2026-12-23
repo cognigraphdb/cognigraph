@@ -464,7 +464,7 @@ fn eval_function(
         return Err(ExecutionError::UnsupportedFunction(name.to_string()));
     };
     if name.eq_ignore_ascii_case("NOW") {
-        let value = ctx.now.get_or_init(|| def.call(&[]));
+        let value = ctx.now.get_or_init(|| def.call(Vec::new()));
         if let Some(memory) = ctx.memory {
             memory.read_value(value)?;
         }
@@ -489,7 +489,7 @@ fn eval_function(
         .map(|arg| eval_node(arg, env, ctx))
         .collect::<Result<Vec<_>, _>>()?;
     let Some(memory) = ctx.memory else {
-        return Ok(def.call(&values));
+        return Ok(def.call(values));
     };
     // The one built-in whose result can be far larger than its arguments.
     if name.eq_ignore_ascii_case("REGEX_REPLACE") {
@@ -499,7 +499,7 @@ fn eval_function(
         memory.read_value(&replaced)?;
         return Ok(replaced);
     }
-    let result = def.call(&values);
+    let result = def.call(values);
     memory.read_value(&result)?;
     Ok(result)
 }

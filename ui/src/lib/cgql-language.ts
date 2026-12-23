@@ -79,10 +79,12 @@ const functions = new Set([
   "HAS",
   "INTERSECTION",
   "IS_SAME_COLLECTION",
+  "KEEP",
   "LAST",
   "LENGTH",
   "LOWER",
   "MAX",
+  "MERGE",
   "MIN",
   "MINUS",
   "NORMALIZE_NFC",
@@ -105,6 +107,7 @@ const functions = new Set([
   "TRIM",
   "TYPENAME",
   "UNIQUE",
+  "UNSET",
   "UPPER",
 ]);
 

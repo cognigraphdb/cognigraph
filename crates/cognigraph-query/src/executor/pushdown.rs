@@ -250,13 +250,41 @@ fn collect_attrs(
             collect_attrs(left, var, attrs, whole);
             collect_attrs(right, var, attrs, whole);
         }
-        Expr::FunctionCall { args, .. } => args
-            .iter()
-            .for_each(|arg| collect_attrs(arg, var, attrs, whole)),
+        Expr::FunctionCall { name, args } => match kept_fields(name, args, var) {
+            Some(kept) => attrs.extend(kept),
+            None => args
+                .iter()
+                .for_each(|arg| collect_attrs(arg, var, attrs, whole)),
+        },
         Expr::Subquery(_) => {
             // Subqueries are pre-planned into PlanOp::LetSubquery; an Expr
             // subquery inside a plan expression cannot occur.
         }
         Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
     }
+}
+
+/// The fields `KEEP(var, "a", ["b"])` takes of `var`, when the query names
+/// them itself: of the rest of the document it needs nothing.
+fn kept_fields(name: &str, args: &[Expr], var: &str) -> Option<Vec<String>> {
+    let (Expr::Identifier(parts), names) = args.split_first()? else {
+        return None;
+    };
+    if !name.eq_ignore_ascii_case("KEEP") || parts.len() != 1 || parts[0] != var {
+        return None;
+    }
+    let mut fields = Vec::with_capacity(names.len());
+    for name in names {
+        let listed = match name {
+            Expr::Array(items) => items.as_slice(),
+            _ => std::slice::from_ref(name),
+        };
+        for item in listed {
+            let Expr::String(field) = item else {
+                return None;
+            };
+            fields.push(field.clone());
+        }
+    }
+    Some(fields)
 }

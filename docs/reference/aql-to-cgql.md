@@ -50,7 +50,7 @@ directory into a new Native store.
 | `PUT /_api/cursor/{id}` | none | Whole result returned; see item 8 above. |
 | `POST /_api/explain` | prefix the query with `EXPLAIN` / `EXPLAIN ANALYZE` | Static plan without bind values; `ANALYZE` executes reads. |
 | `POST /_api/index` (`ensureIndex`, `type: persistent, unique: true`) | `POST /api/collections/{name}/indexes` `{fields, unique, sparse, name}` | Unique `persistent`/`hash` constraints on document collections, enforced on documents, batch, CGQL `INSERT`/`UPDATE`/`REPLACE`/`UPSERT` and import (since v2.7.26). `sparse` supported; dotted field paths supported. No TTL, geo, fulltext, inverted or vector index types; a single-field unique constraint also answers `==` filters on its field without a scan (as `_key` does), and a non-unique declaration answers `==` filters on all of its fields; compound unique constraints are enforced but not used for reads. Violations are 409 with `code: "unique_violation"`. |
-| `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces, same as Arango. |
+| `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces. An object inside a field is replaced whole by a `PATCH`; Arango merges it too, unless `mergeObjects=false`. |
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
 | `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native; not a general transaction with reads. |
@@ -161,7 +161,9 @@ Same name, same meaning (differences noted):
 `AVERAGE`), `FIRST`, `LAST`, `UNIQUE`, `SORTED`, `SORTED_UNIQUE`, `SLICE`,
 `FLATTEN`, `INTERSECTION`, `MINUS`, `TO_NUMBER` (non-numeric → `null`, not
 `0`), `TO_STRING`, `TO_BOOL`, `REGEX_TEST`, `REGEX_REPLACE`, `NOT_NULL`,
-`IS_SAME_COLLECTION`, `PARSE_IDENTIFIER`, `DOCUMENT`, `HAS`, `COSINE_SIMILARITY`,
+`IS_SAME_COLLECTION`, `PARSE_IDENTIFIER`, `DOCUMENT`, `HAS`, `MERGE`, `UNSET`,
+`KEEP` (a name that is not a string → `null`; AQL ignores a null and reads a
+number as text), `COSINE_SIMILARITY`,
 `TYPENAME`, `DATE_YEAR`, `DATE_MONTH`, `DATE_DAY`, `DATE_HOUR`, `DATE_MINUTE`,
 `DATE_SECOND`, `DATE_TIMESTAMP`, `DATE_DIFF`, `DATE_ADD`.
 
@@ -182,7 +184,8 @@ Rewrites:
 | `SUBSTRING_BYTES(s, offset, length, left, right)` | `BYTE_SPAN(s, offset, offset + length, left, right)`: it takes the end, not a length, and gives `null` where AQL counts a negative offset from the end or cuts at the end of the text |
 | `POSITION(arr, v)` | `v IN arr` (boolean only; no index) |
 | `APPEND(a, b)`, `PUSH`, `UNSHIFT`, `POP`, `SHIFT`, `REMOVE_VALUE`, `REMOVE_NTH`, `UNION`, `UNION_DISTINCT`, `OUTERSECTION` | none — build the array with a subquery: `(FOR x IN a RETURN x)`; `UNION` of two sources is two `FOR`s or a `LET` per side and `FLATTEN([a, b])` |
-| `MERGE(a, b)`, `MERGE_RECURSIVE`, `UNSET`, `KEEP`, `ATTRIBUTES`, `VALUES`, `ZIP`, `MATCHES` | none — project the object explicitly |
+| `MERGE_RECURSIVE(a, b)` | `MERGE(a, { inner: MERGE(a.inner, b.inner) })`, level by level |
+| `UNSET_RECURSIVE`, `KEEP_RECURSIVE`, `ATTRIBUTES`, `VALUES`, `ZIP`, `MATCHES` | none — project the object explicitly |
 | `DATE_NOW()` (ms) | `DATE_TIMESTAMP(NOW())` |
 | `DATE_ISO8601(x)` | `NOW()` is already RFC 3339; there is no formatter for arbitrary inputs |
 | `DATE_FORMAT`, `DATE_TRUNC`, `DATE_ROUND`, `DATE_DAYOFWEEK`, `DATE_ISOWEEK`, `DATE_DAYS_IN_MONTH` | none |
@@ -202,7 +205,7 @@ Rewrites:
 | AQL | CGQL | Status |
 |---|---|---|
 | `INSERT {…} INTO coll RETURN NEW` | same | Supported |
-| `UPDATE key WITH {…} IN coll RETURN { OLD, NEW }` | same; key is a `_key` or full `_id`, may be an expression such as `d._key` | Supported |
+| `UPDATE key WITH {…} IN coll RETURN { OLD, NEW }` | same; key is a `_key` or full `_id`, may be an expression such as `d._key` | Supported; an object inside a field is replaced whole, which AQL does only with `mergeObjects: false` |
 | `UPDATE doc IN coll` (key inside the doc) | `UPDATE d._key WITH d IN coll` | Rewrite |
 | `REPLACE key WITH {…} IN coll` | same | Supported |
 | `REMOVE key IN coll RETURN OLD` | same | Supported |
@@ -210,7 +213,7 @@ Rewrites:
 | `UPSERT … REPLACE {…}` | none | Use `UPDATE` branch, or `REMOVE` + `INSERT` in a batch |
 | `FOR d IN coll FILTER … REMOVE d._key IN coll` (bulk) | same; one `FOR`, one mutation per query | Supported; atomicity is per document |
 | Bulk mutation driven by two `FOR`s | not supported | Compute the set in a `LET` subquery first |
-| `OPTIONS { ignoreErrors, waitForSync, overwrite, keepNull, mergeObjects, exclusive }` | none | `UPDATE` merges (like `mergeObjects: true`); nothing else is configurable |
+| `OPTIONS { ignoreErrors, waitForSync, overwrite, keepNull, mergeObjects, exclusive }` | none | `UPDATE` merges the fields of the document and replaces what is inside them (like `mergeObjects: false`); instead of `keepNull: false`, `REPLACE d._key WITH UNSET(d, "old") IN coll` removes a field; nothing else is configurable |
 | `DOCUMENT()` inside a mutation query | rejected | Read first, pass the value as a bind variable |
 | Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |

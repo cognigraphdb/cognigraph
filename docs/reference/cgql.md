@@ -788,6 +788,9 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `PARSE_IDENTIFIER(doc_or_id)` | 1 | `{ collection, key }` from a `collection/key` id, split at the first `/` (a key may contain `/`); non-identifier (no `/`, or an empty collection or key) → null |
 | `DOCUMENT(id_or_array)` | 1 | fetch by `collection/key`; array → array of results, positions preserved. Missing or non-identifier → null. See below |
 | `HAS(obj, key)` | 2 | attribute existence → bool |
+| `MERGE(obj, ...)` | 1+ | one object with the fields of all, the last value of each; shallow; one argument may be the array of the objects; see [objects](#objects) |
+| `UNSET(obj, name, ...)` | 2+ | the object without the named fields; names are strings or arrays of strings |
+| `KEEP(obj, name, ...)` | 2+ | the object with only the named fields; names as for `UNSET` |
 | `COSINE_SIMILARITY(a, b)` | 2 | cosine similarity of two numeric arrays; null on mismatch/zero norm |
 | `TYPENAME(v)` | 1 | "null", "bool", "number", "string", "array", "object" |
 | `NOW()` | 0 | UTC time as an RFC 3339 string, sampled once on first use and shared by all rows and lookup passes in that execution |
@@ -957,6 +960,35 @@ returns `"chief medical officer"`, `"is chief medical officer of the"` and
 
 [Reading the evidence of a fact](../dataops/04-semantic-neurons.md#read-the-evidence-of-a-fact)
 has the query from a fact to its text.
+
+### Objects
+
+`MERGE`, `UNSET` and `KEEP` make an object out of others, so a query can return
+or store a document with one field more or fewer without listing the rest. With
+`p` being `{ name: "Ada", old: 1, meta: { x: 1, y: 2 } }`:
+
+| Expression | Result |
+|---|---|
+| `MERGE(p, { old: 2, z: 3 })` | `{ name: "Ada", old: 2, meta: { x: 1, y: 2 }, z: 3 }` |
+| `MERGE(p, { meta: { x: 9 } })` | `{ name: "Ada", old: 1, meta: { x: 9 } }` |
+| `MERGE(p, { meta: MERGE(p.meta, { x: 9 }) })` | `{ name: "Ada", old: 1, meta: { x: 9, y: 2 } }` |
+| `UNSET(p, "old", "meta")` | `{ name: "Ada" }` |
+| `KEEP(p, "name", "zz")` | `{ name: "Ada" }` |
+
+- `MERGE` is shallow, as `UPDATE` is: an object inside a field is replaced
+  whole. A null is a value like any other and does not remove the field.
+- A name is a field of the object itself, not a path: `"meta.x"` names a field
+  spelled with a dot. A name the object does not have is ignored.
+- An argument that is not an object where one is expected gives `null`, a null
+  or missing one too, and so does a name that is not a string.
+  `MERGE(p, p.extra)` is null for a document without `extra`; write
+  `MERGE(p, COALESCE(p.extra, {}))` if it may be missing.
+- A document read by a query carries `_vector` in place of its `embedding`
+  (see [the HTTP reference](http-api.md)), so the field to leave out is
+  `_vector`.
+
+[Removing a field](#mutations) from a stored document is a `REPLACE` with
+`UNSET`.
 
 ## Null Semantics
 
@@ -1371,7 +1403,36 @@ REMOVE "key" IN documents RETURN OLD
 FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 ```
 
-- **UPDATE merges (partial update); REPLACE swaps the whole document.**
+- **UPDATE merges (partial update); REPLACE swaps the whole document.** The
+  merge is shallow, and a null in it is stored as a null. For one level more,
+  merge the field in the query. `MERGE` with a field that is missing or holds
+  something else than an object is null, and the null would be stored. Say what
+  a missing field starts from, and filter if it can hold something else:
+
+  ```cgql
+  FOR p IN people
+  UPDATE p._key WITH { meta: MERGE(COALESCE(p.meta, {}), { x: 9 }) } IN people
+  ```
+- **To remove a field, replace the document with itself without it**:
+
+  ```cgql
+  FOR p IN people
+  FILTER HAS(p, "old")
+  REPLACE p._key WITH UNSET(p, "old") IN people
+  ```
+
+  Everything else stays, `created_at`, the stored embedding and the ends of an
+  edge included; `updated_at` is new. `UNSET(p, "_vector")` removes the
+  embedding. The document is written back as the statement read it, so a change
+  that another request makes to it in between is lost, which an `UPDATE` of
+  other fields does not risk. A field inside a field goes with an `UPDATE` of
+  the documents that have it:
+
+  ```cgql
+  FOR p IN people
+  FILTER HAS(p.meta, "old")
+  UPDATE p._key WITH { meta: UNSET(p.meta, "old") } IN people
+  ```
 - `UPSERT search INSERT doc UPDATE merge IN collection`: the search object
   selects a candidate by `_key` when present, then checks every search field.
   Otherwise it selects the first document (key order) whose fields all equal
@@ -1624,8 +1685,10 @@ a write behind an analysis prefix is a footgun this language refuses
 The executor delegates work to the backend when semantics allow:
 
 - **Projection pushdown** — when the plan only touches `var.attr` paths,
-  only those top-level fields (plus `_key`/`_id`) are cloned. Any
-  whole-document use (`RETURN d`, bare `INTO`) disables it.
+  only those top-level fields (plus `_key`/`_id`) are cloned.
+  `KEEP(var, "a", "b")` with the names written in the query counts as those
+  paths. Any whole-document use (`RETURN d`, `MERGE(d, …)`, bare `INTO`)
+  disables it.
 - **Filter pushdown** — `AND`-conjuncts of the form
   `var.path <op> literal-or-@bind` with `==  !=  <  <=  >  >=  IN` are
   applied by the backend during the scan, so non-matching documents are
