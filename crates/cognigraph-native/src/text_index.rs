@@ -16,10 +16,15 @@ use tantivy::Directory as _;
 use tantivy::collector::TopDocs;
 use tantivy::directory::{META_LOCK, MmapDirectory, RamDirectory};
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
-use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value as _};
+use tantivy::schema::{
+    FAST, Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions,
+    Value as _,
+};
 use tantivy::{
     Index, IndexReader, IndexSettings, ReloadPolicy, Score, SegmentReader, TantivyDocument, Term,
 };
+
+use crate::text_tokenizer::{WORDS, WordTokenizer};
 
 fn index_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("text index: {e}"))
@@ -47,9 +52,14 @@ fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
     let mut schema_builder = Schema::builder();
     let key_field = schema_builder.add_text_field("_key", STRING | STORED);
     schema_builder.add_u64_field(KEY_RANK, FAST);
+    let text = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(WORDS)
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    );
     let text_fields: Vec<Field> = fields
         .iter()
-        .map(|name| schema_builder.add_text_field(name, TEXT))
+        .map(|name| schema_builder.add_text_field(name, text.clone()))
         .collect();
     (schema_builder.build(), key_field, text_fields)
 }
@@ -67,7 +77,8 @@ fn frozen_reader(index: &Index) -> tantivy::Result<IndexReader> {
 
 impl TextIndex {
     /// Open a persistent index directory if its generation stamp matches
-    /// the live data (instant warm start after restart).
+    /// the live data (instant warm start after restart) and it read words as
+    /// this version does, which its schema tells.
     pub(crate) fn open_if_current(
         dir: &Path,
         fields: &[String],
@@ -132,6 +143,7 @@ impl TextIndex {
         let ram = RamDirectory::create();
         let index =
             Index::create(ram.clone(), schema, IndexSettings::default()).map_err(index_err)?;
+        index.tokenizers().register(WORDS, WordTokenizer::default());
         let mut writer = index.writer(30_000_000).map_err(index_err)?;
         // The writer spreads documents over segments in no fixed order; the
         // rank keeps the key order the rows arrive in.

@@ -270,9 +270,9 @@ RETURN { document: d._key, score: d._score, related: v._key }
 
 The hits, their scores and their order are those of
 [`POST /api/search/text`](http-api.md) for the same input. A document matches
-when any word of the query occurs in any of the fields. Words are runs of
-letters and digits, compared without regard to case; there is no stemming and
-no phrase or prefix syntax, and a word of 40 bytes or more is not indexed.
+when any word of the query occurs in any of the fields, with words read as
+described under [plain text search](../dataops/03-retrieval.md#plain-text-bm25).
+There is no phrase or prefix syntax.
 Equal scores come in key order. A query without a word, an empty collection and
 a field no document has give no rows.
 
@@ -292,8 +292,7 @@ source.
 Like `VECTOR_SEARCH`, it is the first `FOR` of the outermost query and not a
 function. Its name is not reserved: `text_search` can still name a variable or
 a collection. The first search of a collection and field list builds the text
-index, and so does the first one after a write to the collection (see
-[plain text search](../dataops/03-retrieval.md#plain-text-bm25)).
+index, and so does the first one after a write to the collection.
 
 ## Filters
 

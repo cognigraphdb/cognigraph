@@ -337,7 +337,8 @@ Derivative filenames use SHA-256 identities under the database directory;
 collection names are opaque data and never become path components. Text-index
 identity encodes the collection and ordered field list as a JSON tuple. A warm
 open requires matching identity, exact Tantivy schema, and the collection's
-committed revision.
+committed revision. The schema names the rule by which words were read, so an
+index saved by a version with another rule is rebuilt by the first search.
 Vector sidecars use the same safe filename helper. Previously named derivatives
 are left untouched and rebuilt under the new names on demand; this can temporarily
 increase disk usage and make the first search slower. The redb truth is unchanged.

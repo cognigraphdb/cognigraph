@@ -43,7 +43,7 @@ impl Dice {
     }
 }
 
-const WORDS: [&str; 14] = [
+const WORDS: [&str; 20] = [
     "graph",
     "Graph",
     "rust",
@@ -58,6 +58,12 @@ const WORDS: [&str; 14] = [
     "THE",
     "2026",
     "граф",
+    "ΣΟΦΟΣ",
+    "σοφος",
+    "İstanbul",
+    "i\u{307}stanbul",
+    "ISTANBUL",
+    "kırmızı",
 ];
 
 fn text(dice: &mut Dice) -> String {

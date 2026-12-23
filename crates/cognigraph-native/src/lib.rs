@@ -11,6 +11,7 @@ mod storage_export;
 mod storage_indexes;
 mod storage_snapshot;
 mod text_index;
+mod text_tokenizer;
 mod topk;
 
 pub use memory::{BulkInsertRefusal, NativeBackend, StorageMode, UniqueConflict, VectorMode};

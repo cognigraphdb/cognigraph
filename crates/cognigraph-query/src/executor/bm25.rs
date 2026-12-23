@@ -5,13 +5,11 @@
 //! lengths rounded down the way the index stores them.
 
 use cognigraph_core::scoring::score_descending;
-use cognigraph_core::text::text_query_terms;
+use cognigraph_core::text::{LONGEST_TEXT_WORD, TextWords, text_query_terms};
 use serde_json::Value;
 
 const K1: f32 = 1.2;
 const B: f32 = 0.75;
-/// The index leaves out a word of this many bytes or more.
-const LONGEST_WORD: usize = 40;
 
 /// The best `limit` rows for `query`, as `(score, position in rows)`, best
 /// first and equal scores in key order.
@@ -70,14 +68,13 @@ fn text<'a>(row: &'a Value, field: &str) -> Option<&'a str> {
 fn count(text: &str, terms: &[String]) -> (u64, Vec<u32>) {
     let mut found = vec![0u32; terms.len()];
     let mut length = 0u64;
-    for word in text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty() && word.len() < LONGEST_WORD)
-    {
+    let mut words = TextWords::new(text);
+    let mut word = String::new();
+    while words.read(&mut word).is_some() {
+        if word.len() >= LONGEST_TEXT_WORD {
+            continue;
+        }
         length += 1;
-        // Letter by letter, as the index does: `str::to_lowercase` would
-        // write a final Greek sigma differently.
-        let word: String = word.chars().flat_map(char::to_lowercase).collect();
         for (term, found) in terms.iter().zip(&mut found) {
             *found += u32::from(*term == word);
         }

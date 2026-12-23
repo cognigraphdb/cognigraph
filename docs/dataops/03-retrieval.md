@@ -40,6 +40,13 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/text -H "content-type: application/js
 - Word-level BM25 over the string fields you name (default
   `["content", "title"]`); scores are BM25, not cosine — there is no
   `threshold`.
+- A word is a run of letters and digits. Case does not matter in any
+  script: `ΣΟΦΟΣ`, `Σοφος` and `σοφος` are one word, and so are
+  `İstanbul`, `ISTANBUL` and `istanbul`. Letters that share a capital are
+  the same letter, which includes the Turkish `ı` and `i`. Everything else
+  counts: `école` does not find `ecole`, `straße` does not find
+  `STRASSE`, and there is no stemming. A word of 40 bytes or more is not
+  indexed.
 - Needs no embedding provider, so it works on an offline deployment
   where the semantic routes answer 503 `provider_not_configured`.
 - First query on a collection, and the first after a write to it,
