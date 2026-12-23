@@ -3,6 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.11.1 - 2026-12-23
+
+- `cognigraph import --from-arangodump` imports a collection whatever its name
+  is spelled with, such as `order-lines` or `filter`; CGQL reads it between
+  backticks. One such name used to reject the whole dump. Names of collections
+  the server owns are still refused, and so are the few CGQL cannot read, which
+  the import reference lists.
+
 ## v2.11.0 - 2026-12-23
 
 CGQL. Three changes are breaking: check queries that use `NOT`, `MIN`, `MAX` or
