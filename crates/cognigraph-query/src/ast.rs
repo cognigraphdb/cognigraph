@@ -29,8 +29,9 @@ pub struct Query {
     /// FOR / LET / FILTER in written order — v2 positional semantics: each
     /// clause sees exactly the variables bound above it. Zero FORs means
     /// the body runs on one synthetic row (`RETURN 1`, `LET x = (…)`).
+    /// One COLLECT may stand among them, and only LET and FILTER after it:
+    /// they see the names it makes and none from above it.
     pub body: Vec<BodyClause>,
-    pub collect: Option<CollectClause>,
     pub sort: Option<SortClause>,
     pub limit: Option<LimitClause>,
     pub distinct: bool,
@@ -182,19 +183,10 @@ impl Query {
                     scope.insert(let_clause.name.clone());
                 }
                 BodyClause::Filter(filter) => walk_expr(filter, scope, out),
-            }
-        }
-        if let Some(collect) = &self.collect {
-            for binding in &collect.bindings {
-                walk_expr(&binding.expr, scope, out);
-            }
-            for aggregate in &collect.aggregates {
-                walk_expr(&aggregate.expr, scope, out);
-            }
-            if let Some(into) = &collect.into
-                && let Some(projection) = &into.projection
-            {
-                walk_expr(projection, scope, out);
+                BodyClause::Collect(collect) => {
+                    collect.exprs().for_each(|expr| walk_expr(expr, scope, out));
+                    *scope = collect.names().cloned().collect();
+                }
             }
         }
         if let Some(sort) = &self.sort {
@@ -251,6 +243,7 @@ pub enum BodyClause {
     For(ForClause),
     Let(LetClause),
     Filter(Expr),
+    Collect(CollectClause),
 }
 
 /// A per-row variable binding, evaluated at its position in the body.
@@ -362,6 +355,34 @@ pub struct CollectClause {
     pub count_into: Option<String>,
 }
 
+impl CollectClause {
+    /// The variables in scope after it.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        self.bindings
+            .iter()
+            .map(|binding| &binding.name)
+            .chain(self.aggregates.iter().map(|aggregate| &aggregate.name))
+            .chain(self.into.iter().map(|into| &into.name))
+            .chain(&self.count_into)
+    }
+
+    /// What it computes for each row.
+    pub(crate) fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        self.bindings
+            .iter()
+            .map(|binding| &binding.expr)
+            .chain(self.aggregates.iter().map(|aggregate| &aggregate.expr))
+            .chain(self.into.iter().filter_map(|into| into.projection.as_ref()))
+    }
+
+    /// Whether it keeps every variable of each row: a bare `INTO`.
+    pub(crate) fn captures_rows(&self) -> bool {
+        self.into
+            .as_ref()
+            .is_some_and(|into| into.projection.is_none())
+    }
+}
+
 /// `INTO name [= expr]`: binds each group's captured rows as an array.
 /// With a projection expression, captures that value per row; without one,
 /// captures an object of all in-scope variables per row.
@@ -371,7 +392,8 @@ pub struct CollectInto {
     pub projection: Option<Expr>,
 }
 
-/// Per-group aggregate: `name = FUNC(expr)` where FUNC is SUM/MIN/MAX/AVG.
+/// Per-group aggregate: `name = FUNC(expr)`, where FUNC is one of
+/// [`AGGREGATES`](crate::functions::AGGREGATES).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AggregateBinding {
     pub name: String,

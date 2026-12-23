@@ -123,7 +123,6 @@ fn logical_plan_is_serializable() {
             ],
             "distinct": false,
             "max_limit": 10000,
-            "collect": null,
             "mutation": null,
             "sort": null,
             "limit": {

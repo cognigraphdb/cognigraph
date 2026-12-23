@@ -38,7 +38,7 @@ pub(super) fn limit_is_top_k(plan: &LogicalPlan, for_index: usize, var: &str) ->
     fors == 1
         && matches!(plan.body.get(for_index), Some(PlanOp::For { .. }))
         && plan.sort.is_none()
-        && plan.collect.is_none()
+        && plan.collect().is_none()
         && conjuncts <= 1
 }
 

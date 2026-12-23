@@ -32,6 +32,15 @@ test("every function the engine registers is shown as a function", async () => {
   expect(shown.toSorted()).toEqual(names.toSorted());
 });
 
+test("every function AGGREGATE takes is shown as a word of the language", async () => {
+  const engine = await source("crates/cognigraph-query/src/functions/numeric.rs");
+  const list = engine.match(/const AGGREGATES: \[&str; \d+\] = \[([^\]]+)\]/)![1]!;
+  const names = [...list.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]!);
+  expect(names).toContain("COUNT_DISTINCT");
+  const styles = new Set([styleOf("LENGTH"), styleOf("COUNT")]);
+  expect(names.filter((name) => !styles.has(styleOf(name)!))).toEqual([]);
+});
+
 test("the editor knows every style the highlighter names", () => {
   tokens('FOR d IN c // note\nRETURN [LENGTH(d.x), @y, "s", -1.5, true, null, { k: 1 } ? 1 : 2]');
   expect(warnings).not.toHaveBeenCalled();

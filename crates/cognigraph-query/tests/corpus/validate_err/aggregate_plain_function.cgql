@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT AGGREGATE n = LENGTH(d.tags) RETURN n

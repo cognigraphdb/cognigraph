@@ -10,7 +10,7 @@ use crate::validation::{
 };
 
 /// A non-executing logical plan for a validated CGQL query. The body is an
-/// ordered operator pipeline (v2 positional semantics); COLLECT/SORT/LIMIT
+/// ordered operator pipeline (v2 positional semantics); SORT and LIMIT
 /// remain tail clauses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogicalPlan {
@@ -21,7 +21,6 @@ pub struct LogicalPlan {
     #[serde(default)]
     pub analyze: bool,
     pub body: Vec<PlanOp>,
-    pub collect: Option<CollectClause>,
     pub sort: Option<SortClause>,
     pub limit: Option<LimitClause>,
     pub distinct: bool,
@@ -59,6 +58,26 @@ impl LogicalPlan {
             })
             .collect()
     }
+
+    pub(crate) fn collect(&self) -> Option<&CollectClause> {
+        self.body.iter().find_map(|op| match op {
+            PlanOp::Collect(collect) => Some(collect),
+            _ => None,
+        })
+    }
+
+    /// The ops before the COLLECT, or all of them without one. Every FOR
+    /// stands here, and only here do the names it binds mean its rows: a
+    /// group may be called the same.
+    pub(crate) fn row_ops(&self) -> &[PlanOp] {
+        &self.body[..self.groups_from().map_or(self.body.len(), |from| from - 1)]
+    }
+
+    /// Where the ops start that see the groups of the COLLECT.
+    pub(crate) fn groups_from(&self) -> Option<usize> {
+        let collect = |op: &PlanOp| matches!(op, PlanOp::Collect(_));
+        self.body.iter().position(collect).map(|at| at + 1)
+    }
 }
 
 /// One pipeline operator.
@@ -77,6 +96,8 @@ pub enum PlanOp {
         correlated: bool,
     },
     Filter(Expr),
+    /// Rows become groups, and the names it makes the only variables.
+    Collect(CollectClause),
 }
 
 /// Row source for a FOR operator.
@@ -190,13 +211,16 @@ fn build_plan_scoped(query: &Query, outer_scope: &BTreeSet<String>, max_limit: u
                 }
             },
             BodyClause::Filter(filter) => body.push(PlanOp::Filter(filter.clone())),
+            BodyClause::Collect(collect) => {
+                scope = collect.names().cloned().collect();
+                body.push(PlanOp::Collect(collect.clone()));
+            }
         }
     }
     let mut plan = LogicalPlan {
         explain: query.explain,
         analyze: query.analyze,
         body,
-        collect: query.collect.clone(),
         sort: query.sort.clone(),
         limit: query.limit.clone(),
         distinct: query.distinct,
@@ -223,13 +247,14 @@ fn build_plan_scoped(query: &Query, outer_scope: &BTreeSet<String>, max_limit: u
 ///   running it after SORT/LIMIT yields the same value for every surviving
 ///   row. (Evaluation that would have errored on a discarded row no longer
 ///   runs at all — strictly fewer errors, the same trade AQL makes.)
-/// - `COLLECT` consumes row variables, so nothing defers past one; a plan
-///   with COLLECT is left untouched. Mutations read their row, likewise.
+/// - `COLLECT` consumes row variables, so nothing defers past one: of a plan
+///   with COLLECT only what is computed per group can. Mutations read their
+///   row, so a plan with one is left untouched.
 /// - Blocking is over-approximated: any identifier root read by a
 ///   non-deferred op or a sort key blocks that name, shadowing included.
 ///   Over-blocking costs the optimization, never correctness.
 fn defer_return_only_lets(plan: &mut LogicalPlan) {
-    if plan.collect.is_some() || plan.mutation.is_some() {
+    if plan.mutation.is_some() {
         return;
     }
     if plan.sort.is_none() && plan.limit.is_none() {
@@ -245,7 +270,7 @@ fn defer_return_only_lets(plan: &mut LogicalPlan) {
     // Set once an op that captures its whole scope stays put: every binding
     // before it is one it reads.
     let mut captured = false;
-    for i in (0..plan.body.len()).rev() {
+    for i in (plan.groups_from().unwrap_or(0)..plan.body.len()).rev() {
         let deferrable = !captured
             && match &plan.body[i] {
                 PlanOp::Let(clause) => !blocked.contains(&clause.name),
@@ -288,11 +313,8 @@ fn defer_return_only_lets(plan: &mut LogicalPlan) {
 /// query's variables included, and so does one in a nested subquery, whose
 /// row holds this plan's.
 fn plan_captures_scope(plan: &LogicalPlan) -> bool {
-    plan.collect
-        .as_ref()
-        .and_then(|collect| collect.into.as_ref())
-        .is_some_and(|into| into.projection.is_none())
-        || plan.body.iter().any(|op| match op {
+    plan.collect().is_some_and(CollectClause::captures_rows)
+        || plan.row_ops().iter().any(|op| match op {
             PlanOp::LetSubquery { plan, .. } => plan_captures_scope(plan),
             _ => false,
         })
@@ -358,6 +380,7 @@ fn op_reads_into(op: &PlanOp, out: &mut BTreeSet<String>) {
         PlanOp::Let(clause) => expr_reads_into(&clause.expr, out),
         PlanOp::LetSubquery { plan, .. } => plan_reads_into(plan, out),
         PlanOp::Filter(expr) => expr_reads_into(expr, out),
+        PlanOp::Collect(collect) => collect.exprs().for_each(|expr| expr_reads_into(expr, out)),
     }
 }
 
@@ -368,19 +391,6 @@ fn plan_reads_into(plan: &LogicalPlan, out: &mut BTreeSet<String>) {
     if let Some(sort) = &plan.sort {
         for key in &sort.keys {
             expr_reads_into(&key.expr, out);
-        }
-    }
-    if let Some(collect) = &plan.collect {
-        for binding in &collect.bindings {
-            expr_reads_into(&binding.expr, out);
-        }
-        for aggregate in &collect.aggregates {
-            expr_reads_into(&aggregate.expr, out);
-        }
-        if let Some(into) = &collect.into
-            && let Some(projection) = &into.projection
-        {
-            expr_reads_into(projection, out);
         }
     }
     if let Some(projection) = &plan.projection {
@@ -484,7 +494,7 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
 /// scopes them: each clause's expressions see only the names bound above
 /// it, so an outer variable read before a later clause (a `LET`, a `FOR`
 /// or a `COLLECT` name) rebinds it still counts as free. After `COLLECT`
-/// only the group names are in scope for `SORT` and `RETURN`.
+/// only the group names are in scope.
 fn free_var_roots(query: &Query) -> BTreeSet<String> {
     let mut bound = BTreeSet::new();
     let mut free = BTreeSet::new();
@@ -529,33 +539,13 @@ fn free_var_roots(query: &Query) -> BTreeSet<String> {
                 bound.insert(let_clause.name.clone());
             }
             BodyClause::Filter(filter) => collect_free(filter, &bound, &mut free),
+            BodyClause::Collect(collect) => {
+                for expr in collect.exprs() {
+                    collect_free(expr, &bound, &mut free);
+                }
+                bound = collect.names().cloned().collect();
+            }
         }
-    }
-    if let Some(collect) = &query.collect {
-        for binding in &collect.bindings {
-            collect_free(&binding.expr, &bound, &mut free);
-        }
-        for aggregate in &collect.aggregates {
-            collect_free(&aggregate.expr, &bound, &mut free);
-        }
-        if let Some(into) = &collect.into
-            && let Some(projection) = &into.projection
-        {
-            collect_free(projection, &bound, &mut free);
-        }
-        bound = collect
-            .bindings
-            .iter()
-            .map(|binding| binding.name.clone())
-            .chain(
-                collect
-                    .aggregates
-                    .iter()
-                    .map(|aggregate| aggregate.name.clone()),
-            )
-            .chain(collect.into.iter().map(|into| into.name.clone()))
-            .chain(collect.count_into.iter().cloned())
-            .collect();
     }
     if let Some(sort) = &query.sort {
         for key in &sort.keys {

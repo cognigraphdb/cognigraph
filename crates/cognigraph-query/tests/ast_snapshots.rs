@@ -44,7 +44,6 @@ fn collection_query_ast_shape() {
                 }
             ],
             "distinct": false,
-            "collect": null,
             "mutation": null,
             "sort": {
                 "collation": null,
@@ -116,7 +115,6 @@ fn traversal_query_ast_shape() {
                 }
             ],
             "distinct": false,
-            "collect": null,
             "mutation": null,
             "sort": null,
             "limit": null,
@@ -169,7 +167,6 @@ fn vector_query_ast_shape() {
                 }
             ],
             "distinct": false,
-            "collect": null,
             "mutation": null,
             "sort": null,
             "limit": {

@@ -12,6 +12,7 @@ use super::Rule;
 const QUOTED_CHARS: usize = 40;
 
 /// Keywords in the order they are listed, which is the order a query has them.
+/// The parts of a COLLECT come before the LET and FILTER that may follow it.
 const KEYWORDS: [(&str, Rule); 31] = [
     ("EXPLAIN", Rule::kw_explain),
     ("ANALYZE", Rule::kw_analyze),
@@ -21,13 +22,13 @@ const KEYWORDS: [(&str, Rule); 31] = [
     ("INBOUND", Rule::kw_inbound),
     ("ANY", Rule::kw_any),
     ("OPTIONS", Rule::kw_options),
-    ("LET", Rule::kw_let),
-    ("FILTER", Rule::kw_filter),
-    ("COLLECT", Rule::kw_collect),
     ("AGGREGATE", Rule::kw_aggregate),
     ("INTO", Rule::kw_into),
     ("WITH", Rule::kw_with),
     ("COUNT", Rule::kw_count),
+    ("LET", Rule::kw_let),
+    ("FILTER", Rule::kw_filter),
+    ("COLLECT", Rule::kw_collect),
     ("SORT", Rule::kw_sort),
     ("ASC", Rule::kw_asc),
     ("DESC", Rule::kw_desc),

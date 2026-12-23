@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
-use super::value::total_order;
+use super::value::{Distinct, total_order};
 
 pub(super) fn fn_cosine_similarity(args: &[Value]) -> Value {
     let (Some(a), Some(b)) = (
@@ -82,21 +82,53 @@ pub(super) fn fn_round(args: &[Value]) -> Value {
     rounded(&args[0], f64::round)
 }
 
-/// `SUM`, `AVG`, `MIN` or `MAX` fed one value at a time. The array functions
-/// are built on it, so a grouped aggregate and the function over the group's
-/// list cannot differ.
+/// The functions `AGGREGATE` takes.
+pub(crate) const AGGREGATES: [&str; 7] = [
+    "SUM",
+    "AVG",
+    "MIN",
+    "MAX",
+    "COUNT",
+    "COUNT_DISTINCT",
+    "UNIQUE",
+];
+
+/// One of [`AGGREGATES`] fed one value at a time. The array functions `SUM`,
+/// `AVG`, `MIN` and `MAX` are built on it, so a grouped aggregate and the
+/// function over the group's list cannot differ.
 ///
 /// `MIN` and `MAX` skip nulls and keep the first and the last value in the
 /// order `SORT` uses, whatever its type, as it was given: an ISO date is
 /// compared as the text it is, an integer beyond 2^53 is not rounded, and an
 /// integer stays an integer. Of equal values the first is kept. `SUM` and
 /// `AVG` skip what is not a number and return a double: see [`Total`].
+///
+/// The others take a null for the value it is: `COUNT` is the `LENGTH` of the
+/// list, `UNIQUE` what the array function of that name returns, and
+/// `COUNT_DISTINCT` the `LENGTH` of that.
 #[derive(Debug, Clone)]
 pub(crate) enum Running {
     Sum(Total),
     Avg { total: Total, count: usize },
     Min(Option<Value>),
     Max(Option<Value>),
+    Count(usize),
+    CountDistinct(Distinct),
+    Unique { met: Distinct, first: Vec<Value> },
+}
+
+/// What an accumulator keeps of the value it was just given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kept {
+    Nothing,
+    /// A copy, in place of the one it held.
+    Instead,
+    /// A key of so many bytes, and a copy as well if `copy`, besides all it
+    /// holds.
+    Besides {
+        key: usize,
+        copy: bool,
+    },
 }
 
 /// A running sum. Integers are added exactly and apart from the doubles, so
@@ -149,28 +181,48 @@ impl Running {
             },
             "MIN" => Running::Min(None),
             "MAX" => Running::Max(None),
+            "COUNT" => Running::Count(0),
+            "COUNT_DISTINCT" => Running::CountDistinct(Distinct::default()),
+            "UNIQUE" => Running::Unique {
+                met: Distinct::default(),
+                first: Vec::new(),
+            },
             _ => return None,
         })
     }
 
-    /// Feed one value. Returns whether the accumulator now holds a copy of it.
-    pub(crate) fn push(&mut self, value: &Value) -> bool {
+    pub(crate) fn push(&mut self, value: &Value) -> Kept {
         match self {
             Running::Sum(total) => {
                 if let Some(n) = value.as_f64() {
                     total.add(value, n);
                 }
-                false
+                Kept::Nothing
             }
             Running::Avg { total, count } => {
                 if let Some(n) = value.as_f64() {
                     total.add(value, n);
                     *count += 1;
                 }
-                false
+                Kept::Nothing
             }
             Running::Min(kept) => keep(kept, value, Ordering::Less),
             Running::Max(kept) => keep(kept, value, Ordering::Greater),
+            Running::Count(count) => {
+                *count += 1;
+                Kept::Nothing
+            }
+            Running::CountDistinct(met) => match met.add(value) {
+                Some(key) => Kept::Besides { key, copy: false },
+                None => Kept::Nothing,
+            },
+            Running::Unique { met, first } => match met.add(value) {
+                Some(key) => {
+                    first.push(value.clone());
+                    Kept::Besides { key, copy: true }
+                }
+                None => Kept::Nothing,
+            },
         }
     }
 
@@ -182,21 +234,25 @@ impl Running {
             // adding 0.0 turns that into 0.0 and changes no other value.
             Running::Avg { total, count } => json_number(total.value() / count as f64 + 0.0),
             Running::Min(found) | Running::Max(found) => found.unwrap_or(Value::Null),
+            Running::Count(count) => Value::from(count),
+            Running::CountDistinct(met) => Value::from(met.len()),
+            Running::Unique { first, .. } => Value::Array(first),
         }
     }
 }
 
 /// Keep `value` when it stands on the `wanted` side of what is kept. A null is
 /// the absence of a value, not the least one.
-fn keep(kept: &mut Option<Value>, value: &Value, wanted: Ordering) -> bool {
+fn keep(kept: &mut Option<Value>, value: &Value, wanted: Ordering) -> Kept {
     let better = !value.is_null()
         && kept
             .as_ref()
             .is_none_or(|held| total_order(value, held) == wanted);
-    if better {
-        *kept = Some(value.clone());
+    if !better {
+        return Kept::Nothing;
     }
-    better
+    *kept = Some(value.clone());
+    Kept::Instead
 }
 
 /// An aggregate over an array argument; anything else is null.

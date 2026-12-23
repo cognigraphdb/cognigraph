@@ -2,7 +2,7 @@ WHITESPACE = _{ " " | "\t" | NEWLINE }
 COMMENT = _{ "//" ~ (!NEWLINE ~ ANY)* }
 
 query = { SOI ~ (kw_explain ~ kw_analyze?)? ~ (mutation_query | read_query) ~ EOI }
-read_query = { (for_clause | let_clause | filter_clause)* ~ collect_clause? ~ sort_clause? ~ limit_clause? ~ return_clause }
+read_query = { (for_clause | let_clause | filter_clause)* ~ (collect_clause ~ (let_clause | filter_clause)*)? ~ sort_clause? ~ limit_clause? ~ return_clause }
 mutation_query = { (for_clause ~ (let_clause | filter_clause)*)? ~ mutation_clause ~ return_clause? }
 mutation_clause = { upsert_clause | insert_clause | update_clause | replace_clause | remove_clause }
 // Mutation operands are additive expressions: a bare IN would be ambiguous

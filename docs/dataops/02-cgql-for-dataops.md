@@ -74,8 +74,22 @@ FOR d IN docs
   RETURN { year: year, titles: titles }
 ```
 
-After `COLLECT`, only the collect bindings are in scope — the row
-variable `d` is gone by design.
+How many different values, and only the groups that matter. `FILTER` and `LET`
+after `COLLECT` work on the groups:
+
+```cgql
+FOR c IN chunks_raw
+  COLLECT doc = c.doc_key
+  AGGREGATE langs = COUNT_DISTINCT(c.lang), chars = SUM(LENGTH(c.text))
+  WITH COUNT INTO chunks
+  FILTER chunks > 20
+  LET mean = chars / chunks
+  SORT mean DESC
+  RETURN { doc, chunks, langs, mean }
+```
+
+After `COLLECT`, only the names it makes are in scope — the row
+variable `c` is gone by design.
 
 Deduplication:
 

@@ -16,7 +16,7 @@ use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use super::eval::eval_expr;
 use super::join_index::JoinIndex;
 use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
-use super::pipeline::{apply_collect_sort_limit, apply_projection};
+use super::pipeline::{apply_projection, apply_sort_limit, collect_rows};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Materialized rows per For site.
@@ -456,8 +456,7 @@ pub(super) fn stage_count(plan: &LogicalPlan) -> usize {
             _ => 1,
         })
         .sum();
-    body + usize::from(plan.collect.is_some())
-        + usize::from(plan.sort.is_some())
+    body + usize::from(plan.sort.is_some())
         + usize::from(plan.limit.is_some())
         + usize::from(plan.projection.is_some())
 }
@@ -515,7 +514,7 @@ fn run_plan_staged(
 }
 
 /// Rows that survived the head of a plan — the body before the deferred
-/// suffix, then COLLECT/SORT/LIMIT — plus the positional counters the
+/// suffix, then SORT/LIMIT — plus the positional counters the
 /// deferred suffix and the projection will use. Splitting the plan here lets
 /// the backend fetch-and-retry loop repeat only the phase that actually
 /// recorded a miss.
@@ -582,7 +581,7 @@ fn run_plan_head_staged(
             *stage += stage_count(subplan);
         }
     }
-    apply_collect_sort_limit(plan, &mut rows, cx, stage)?;
+    apply_sort_limit(plan, &mut rows, cx, stage)?;
     Ok(HeadRows {
         rows,
         deferred_site,
@@ -809,6 +808,11 @@ fn run_ops(
                 cx.record_stage(*stage, rows.len());
                 *stage += 1;
             }
+            PlanOp::Collect(collect) => {
+                rows = collect_rows(collect, &rows, cx)?;
+                cx.record_stage(*stage, rows.len());
+                *stage += 1;
+            }
         }
     }
     Ok(rows)
@@ -856,7 +860,7 @@ fn correlated_eq_hint(
     var: &str,
     row: &Env,
 ) -> Option<(Vec<String>, crate::ast::Expr)> {
-    for op in &plan.body {
+    for op in plan.row_ops() {
         if let PlanOp::Filter(filter) = op
             && let Some(hint) = eq_conjunct(filter, var, row)
         {

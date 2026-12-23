@@ -64,14 +64,14 @@ directory into a new Native store.
 | AQL | CGQL | Status |
 |---|---|---|
 | `FOR d IN coll` | same | Supported |
-| `FOR d IN coll FILTER … SORT … LIMIT … RETURN …` | same order; `FILTER`/`LET` may interleave before `COLLECT`/`SORT`/`LIMIT` | Supported |
+| `FOR d IN coll FILTER … SORT … LIMIT … RETURN …` | same order; `FILTER`/`LET` may interleave before and after a `COLLECT`, not after `SORT`/`LIMIT` | Supported |
 | Multiple `FOR` (joins, nested loops) | same; no `JOIN` keyword in either | Supported (v2) |
 | `FOR x IN d.tags` (array un-nesting) | same | Supported |
 | `FOR x IN [1,2,3]`, `FOR x IN someVar` | same | Supported |
 | `FOR i IN 1..10` (numeric range) | not supported; `..` is traversal-only | Use an array literal or a stored list |
 | `LET x = expr` | same; positional — a `FILTER` cannot reference a later `LET` | Supported |
 | `LET rows = (FOR … RETURN …)` (subquery) | same; subquery always yields an array, nesting ≤ 4 | Supported |
-| Subquery in `FILTER`/`RETURN`/`SORT` expression | same, lifted into a `LET` automatically | Supported except in `SORT`/`RETURN` after `COLLECT`, `COLLECT … INTO x = expr`, and mutation operands |
+| Subquery in `FILTER`/`RETURN`/`SORT` expression | same, lifted into a `LET` automatically | Supported except in `COLLECT … INTO x = expr` and mutation operands |
 | `RETURN 1` with no `FOR` | same | Supported |
 | `RETURN DISTINCT expr` | same | Supported |
 | `SORT a ASC, b DESC` | same | Supported |
@@ -81,7 +81,9 @@ directory into a new Native store.
 | `LIMIT @n`, `LIMIT @offset, @n` | same; bound values must be non-negative integer JSON numbers, checked before execution | Supported (v2.7.25) |
 | `FILTER` after `SORT`/`LIMIT` | rejected | Wrap the sorted/limited part in a subquery, filter outside |
 | `COLLECT k = expr` | same | Supported |
-| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `MIN`, `MAX`, `AVG` only | `COUNT`, `UNIQUE`, `SORTED_UNIQUE`, `LENGTH`, `COUNT_DISTINCT`, `VARIANCE`, `STDDEV` in `AGGREGATE`: collect `INTO g = x` and apply the function in `RETURN`. With no grouping key and no rows, `SUM` is 0 where AQL gives null; `AVG`, `MIN` and `MAX` are null in both |
+| `COLLECT … FILTER … LET …` | same, over the names the `COLLECT` makes | Supported |
+| `FOR` or a second `COLLECT` after `COLLECT` | rejected | Put the grouping in a subquery: `FOR g IN (FOR … COLLECT … RETURN { … })` |
+| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNT_DISTINCT`, `UNIQUE` | `COUNT` counts a `null` and `COUNT_DISTINCT` takes it for one value, as in AQL. For `LENGTH` write `COUNT`, for `COUNT()` give an argument or use `WITH COUNT INTO`; for `SORTED_UNIQUE`, `VARIANCE` and `STDDEV` collect `INTO g = x` and compute after the `COLLECT`. With no grouping key and no rows, `SUM` is 0 where AQL gives null |
 | `COLLECT … WITH COUNT INTO n` | same, with or without a grouping key | Supported; without a key it returns one row, 0 when nothing matches |
 | `COLLECT … INTO groups` | same; bare `INTO` captures all in-scope variables, `INTO g = expr` a projection | Supported |
 | `COLLECT … INTO g KEEP a, b` | not supported | Use `INTO g = { a, b }` |
@@ -172,7 +174,7 @@ Rewrites:
 | AQL | CGQL |
 |---|---|
 | `COUNT(x)` | `LENGTH(x)` |
-| `COUNT_DISTINCT(x)`, `COUNT_UNIQUE(x)` | `LENGTH(UNIQUE(x))` |
+| `COUNT_DISTINCT(x)`, `COUNT_UNIQUE(x)` | `LENGTH(UNIQUE(x))`; in `AGGREGATE`, `COUNT_DISTINCT(x)` |
 | `LENGTH(collectionName)` (document count) | `LENGTH((FOR d IN coll RETURN 1))` or `COLLECT WITH COUNT INTO n` |
 | `AVERAGE(x)` | `AVG(x)` |
 | `CONCAT_SEPARATOR(sep, a, b)` | `CONCAT(a, sep, b)` |

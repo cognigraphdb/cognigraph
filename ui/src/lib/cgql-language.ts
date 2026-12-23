@@ -49,6 +49,9 @@ const keywords = new Set([
   "WITH",
 ]);
 
+// What only AGGREGATE takes. The others are functions, and COUNT a keyword.
+const aggregates = new Set(["COUNT_DISTINCT"]);
+
 // The functions the engine registers; a test compares the two lists.
 const functions = new Set([
   "ABS",
@@ -139,7 +142,7 @@ const parser: StreamParser<CgqlStreamState> = {
       if (value === "TRUE" || value === "FALSE") return "bool";
       if (value === "NULL") return "null";
       if (keywords.has(value)) return "keyword";
-      if (functions.has(value)) return "variableName.function";
+      if (functions.has(value) || aggregates.has(value)) return "variableName.function";
       return "variableName";
     }
     stream.next();

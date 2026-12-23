@@ -282,6 +282,31 @@ pub(crate) fn write_canonical(value: &Value, out: &mut Vec<u8>) {
     }
 }
 
+/// Values met so far, each once however often it comes: `2` and `2.0` are one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Distinct {
+    seen: HashSet<Vec<u8>>,
+    /// Reused, so that a value met before allocates nothing.
+    key: Vec<u8>,
+}
+
+impl Distinct {
+    /// The length of the key kept for `value`, or `None` if it was met before.
+    pub(crate) fn add(&mut self, value: &Value) -> Option<usize> {
+        self.key.clear();
+        write_canonical(value, &mut self.key);
+        if self.seen.contains(&self.key) {
+            return None;
+        }
+        self.seen.insert(self.key.clone());
+        Some(self.key.len())
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.seen.len()
+    }
+}
+
 /// The keys of every item, for membership tests.
 fn key_set(items: &[Value]) -> HashSet<Vec<u8>> {
     let mut key = Vec::new();

@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use serde_json::{Value, json};
 
-use crate::ast::{SortClause, SortDirection};
-use crate::functions::{Running, write_canonical};
+use crate::ast::{CollectClause, SortClause, SortDirection};
+use crate::functions::{Distinct, Kept, Running, write_canonical};
 use crate::planner::LogicalPlan;
 
 use super::eval::eval_expr;
@@ -15,163 +15,188 @@ use super::{Deadline, Env, ExecutionError};
 /// What one running aggregate is charged: a number and its state.
 const RUNNING_BYTES: u64 = 48;
 
-/// One aggregate of one group, and what has been counted for the value it
+/// What one of the different values an aggregate has met is charged besides
+/// its key: a slot of the set and an allocation.
+const KEY_BYTES: u64 = 64;
+
+/// One aggregate of one group, and what has been counted for the values it
 /// keeps beyond [`RUNNING_BYTES`]. `MIN` and `MAX` keep a copy of an input,
 /// which may be a long string: the largest one the group has held is counted,
-/// so replacing it does not count it again.
+/// so replacing it does not count it again. `COUNT_DISTINCT` and `UNIQUE`
+/// keep a key for each different value until the groups are made.
 struct Aggregate {
     running: Option<Running>,
-    counted: u64,
+    value: u64,
+    keys: u64,
 }
 
 impl Aggregate {
+    fn new(function: &str) -> Self {
+        Self {
+            running: Running::new(function),
+            value: 0,
+            keys: 0,
+        }
+    }
+
     fn push(&mut self, value: &Value, memory: &MemoryMeter) -> Result<(), ExecutionError> {
-        let keeps = self
-            .running
-            .as_mut()
-            .is_some_and(|running| running.push(value));
-        if keeps && memory.enabled() {
-            let held = weight(value) - weight(&Value::Null);
-            if held > self.counted {
-                memory.retain(held - self.counted)?;
-                self.counted = held;
+        let Some(running) = &mut self.running else {
+            return Ok(());
+        };
+        let kept = running.push(value);
+        if !memory.enabled() {
+            return Ok(());
+        }
+        match kept {
+            Kept::Nothing => Ok(()),
+            Kept::Instead => {
+                let held = weight(value) - weight(&Value::Null);
+                let more = held.saturating_sub(self.value);
+                self.value += more;
+                memory.retain(more)
+            }
+            Kept::Besides { key, copy } => {
+                let key = KEY_BYTES + key as u64;
+                self.keys += key;
+                memory.retain(key + if copy { weight(value) } else { 0 })
             }
         }
-        Ok(())
+    }
+
+    /// The array built-ins are the same accumulators, so a group's value
+    /// equals the function over its values.
+    fn finish(self, memory: &MemoryMeter) -> Value {
+        memory.release(self.keys);
+        self.running.map_or(Value::Null, Running::finish)
     }
 }
 
-/// Apply the tail clauses — COLLECT, SORT, LIMIT, RETURN [DISTINCT] — to
-/// the rows the body pipeline produced (see `run.rs`; v2 moved LET/FILTER
-/// into the positional body).
-/// COLLECT, SORT and LIMIT — everything that decides WHICH rows survive.
-/// The projection is separate so the runner can execute deferred LETs
+/// COLLECT: the groups of `rows`, each a row of the names it makes.
+pub(super) fn collect_rows(
+    collect: &CollectClause,
+    rows: &[Env],
+    cx: &RunCx<'_>,
+) -> Result<Vec<Env>, ExecutionError> {
+    let eval_ctx = cx.eval();
+    // Keys, row count, one running value per aggregate, captured values.
+    type Group = (Vec<Value>, usize, Vec<Aggregate>, Vec<Value>);
+    let mut groups: Vec<Group> = Vec::new();
+    // Hash grouping over a canonical key encoding that mirrors
+    // `values_equal` exactly (numbers by value, objects key-order
+    // insensitive) — first-seen group order and first-seen key VALUES
+    // (e.g. int 2 before float 2.0) are preserved.
+    let mut group_index: std::collections::HashMap<Vec<u8>, usize> =
+        std::collections::HashMap::new();
+    let mut canonical = Vec::new();
+    let empty_group = |keys: Vec<Value>| -> Group {
+        let aggregates = collect
+            .aggregates
+            .iter()
+            .map(|agg| Aggregate::new(&agg.function))
+            .collect();
+        (keys, 0, aggregates, Vec::new())
+    };
+    // COLLECT reads every row: charged and timed like the stages before it.
+    cx.charge_rows(rows.len() as u64)?;
+    let metered = cx.memory.enabled();
+    for env in rows {
+        cx.deadline.check()?;
+        let keys = collect
+            .bindings
+            .iter()
+            .map(|binding| eval_expr(&binding.expr, env, &eval_ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        let agg_values = collect
+            .aggregates
+            .iter()
+            .map(|agg| eval_expr(&agg.expr, env, &eval_ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        let captured = match &collect.into {
+            Some(into) => Some(match &into.projection {
+                Some(projection) => eval_expr(projection, env, &eval_ctx)?,
+                // Bare INTO captures the in-scope variables a query can
+                // name, sorted for deterministic output. The names the
+                // parser invented (an inline subquery's result, an
+                // unnamed edge or path) are left out.
+                None => Value::Object(
+                    env.iter()
+                        .filter(|(name, _)| !is_synthetic_var(name))
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                        .into_iter()
+                        .map(|(k, v)| (k.clone(), Value::clone(v)))
+                        .collect(),
+                ),
+            }),
+            None => None,
+        };
+        canonical.clear();
+        for key in &keys {
+            write_canonical(key, &mut canonical);
+        }
+        let known = group_index.get(&canonical).copied();
+        if metered {
+            // A group keeps its first keys, one running value per
+            // aggregate and every captured value.
+            let mut kept = captured.as_ref().map_or(0, weight);
+            if known.is_none() {
+                kept += keys.iter().map(weight).sum::<u64>()
+                    + RUNNING_BYTES * collect.aggregates.len() as u64;
+            }
+            cx.memory.retain(kept)?;
+        }
+        let at = match known {
+            Some(at) => at,
+            None => {
+                group_index.insert(canonical.clone(), groups.len());
+                groups.push(empty_group(keys));
+                groups.len() - 1
+            }
+        };
+        let (_, count, aggregates, captures) = &mut groups[at];
+        *count += 1;
+        for (aggregate, value) in aggregates.iter_mut().zip(&agg_values) {
+            aggregate.push(value, &cx.memory)?;
+        }
+        captures.extend(captured);
+    }
+    // Without a key every row is in one group, which is there even when
+    // no row is: its count is 0 and its aggregates are over nothing.
+    if groups.is_empty() && collect.bindings.is_empty() {
+        cx.memory
+            .retain(RUNNING_BYTES * collect.aggregates.len() as u64)?;
+        groups.push(empty_group(Vec::new()));
+    }
+    let rows = groups
+        .into_iter()
+        .map(|(keys, count, aggregates, captures)| {
+            let mut env = Env::new();
+            for (binding, key) in collect.bindings.iter().zip(keys) {
+                env.insert(binding.name.clone(), key.into());
+            }
+            for (agg, aggregate) in collect.aggregates.iter().zip(aggregates) {
+                env.insert(agg.name.clone(), aggregate.finish(&cx.memory).into());
+            }
+            if let Some(into) = &collect.into {
+                env.insert(into.name.clone(), Value::Array(captures).into());
+            }
+            if let Some(count_var) = &collect.count_into {
+                env.insert(count_var.clone(), json!(count).into());
+            }
+            env
+        })
+        .collect();
+    Ok(rows)
+}
+
+/// SORT and LIMIT, which with the body decide WHICH rows survive. The
+/// projection is separate so the runner can execute deferred LETs
 /// (move-calculations-down) between the two.
-pub(super) fn apply_collect_sort_limit(
+pub(super) fn apply_sort_limit(
     plan: &LogicalPlan,
     rows: &mut Vec<Env>,
     cx: &RunCx<'_>,
     stage: &mut usize,
 ) -> Result<(), ExecutionError> {
-    let eval_ctx = cx.eval();
-    if let Some(collect) = &plan.collect {
-        // Keys, row count, one running value per aggregate, captured values.
-        type Group = (Vec<Value>, usize, Vec<Aggregate>, Vec<Value>);
-        let mut groups: Vec<Group> = Vec::new();
-        // Hash grouping over a canonical key encoding that mirrors
-        // `values_equal` exactly (numbers by value, objects key-order
-        // insensitive) — first-seen group order and first-seen key VALUES
-        // (e.g. int 2 before float 2.0) are preserved.
-        let mut group_index: std::collections::HashMap<Vec<u8>, usize> =
-            std::collections::HashMap::new();
-        let mut canonical = Vec::new();
-        let empty_group = |keys: Vec<Value>| -> Group {
-            let aggregates = collect
-                .aggregates
-                .iter()
-                .map(|agg| Aggregate {
-                    running: Running::new(&agg.function),
-                    counted: 0,
-                })
-                .collect();
-            (keys, 0, aggregates, Vec::new())
-        };
-        // COLLECT reads every row: charged and timed like the stages before it.
-        cx.charge_rows(rows.len() as u64)?;
-        let metered = cx.memory.enabled();
-        for env in rows.iter() {
-            cx.deadline.check()?;
-            let keys = collect
-                .bindings
-                .iter()
-                .map(|binding| eval_expr(&binding.expr, env, &eval_ctx))
-                .collect::<Result<Vec<_>, _>>()?;
-            let agg_values = collect
-                .aggregates
-                .iter()
-                .map(|agg| eval_expr(&agg.expr, env, &eval_ctx))
-                .collect::<Result<Vec<_>, _>>()?;
-            let captured = match &collect.into {
-                Some(into) => Some(match &into.projection {
-                    Some(projection) => eval_expr(projection, env, &eval_ctx)?,
-                    // Bare INTO captures the in-scope variables a query can
-                    // name, sorted for deterministic output. The names the
-                    // parser invented (an inline subquery's result, an
-                    // unnamed edge or path) are left out.
-                    None => Value::Object(
-                        env.iter()
-                            .filter(|(name, _)| !is_synthetic_var(name))
-                            .collect::<std::collections::BTreeMap<_, _>>()
-                            .into_iter()
-                            .map(|(k, v)| (k.clone(), Value::clone(v)))
-                            .collect(),
-                    ),
-                }),
-                None => None,
-            };
-            canonical.clear();
-            for key in &keys {
-                write_canonical(key, &mut canonical);
-            }
-            let known = group_index.get(&canonical).copied();
-            if metered {
-                // A group keeps its first keys, one running value per
-                // aggregate and every captured value.
-                let mut kept = captured.as_ref().map_or(0, weight);
-                if known.is_none() {
-                    kept += keys.iter().map(weight).sum::<u64>()
-                        + RUNNING_BYTES * collect.aggregates.len() as u64;
-                }
-                cx.memory.retain(kept)?;
-            }
-            let at = match known {
-                Some(at) => at,
-                None => {
-                    group_index.insert(canonical.clone(), groups.len());
-                    groups.push(empty_group(keys));
-                    groups.len() - 1
-                }
-            };
-            let (_, count, aggregates, captures) = &mut groups[at];
-            *count += 1;
-            for (aggregate, value) in aggregates.iter_mut().zip(&agg_values) {
-                aggregate.push(value, &cx.memory)?;
-            }
-            captures.extend(captured);
-        }
-        // Without a key every row is in one group, which is there even when
-        // no row is: its count is 0 and its aggregates are over nothing.
-        if groups.is_empty() && collect.bindings.is_empty() {
-            cx.memory
-                .retain(RUNNING_BYTES * collect.aggregates.len() as u64)?;
-            groups.push(empty_group(Vec::new()));
-        }
-        *rows = groups
-            .into_iter()
-            .map(|(keys, count, aggregates, captures)| {
-                let mut env = Env::new();
-                for (binding, key) in collect.bindings.iter().zip(keys) {
-                    env.insert(binding.name.clone(), key.into());
-                }
-                for (agg, aggregate) in collect.aggregates.iter().zip(aggregates) {
-                    // The array built-ins are the same accumulators, so a
-                    // group's value equals the function over its values.
-                    let value = aggregate.running.map_or(Value::Null, Running::finish);
-                    env.insert(agg.name.clone(), value.into());
-                }
-                if let Some(into) = &collect.into {
-                    env.insert(into.name.clone(), Value::Array(captures).into());
-                }
-                if let Some(count_var) = &collect.count_into {
-                    env.insert(count_var.clone(), json!(count).into());
-                }
-                env
-            })
-            .collect();
-        cx.record_stage(*stage, rows.len());
-        *stage += 1;
-    }
-
     if let Some(sort) = &plan.sort {
         // The rows LIMIT keeps; an unresolvable limit is reported below,
         // after the sort, as before.
@@ -202,15 +227,11 @@ pub(super) fn distinct_values(
     values: Vec<Value>,
     mut check: impl FnMut() -> Result<(), ExecutionError>,
 ) -> Result<Vec<Value>, ExecutionError> {
-    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+    let mut met = Distinct::default();
     let mut unique: Vec<Value> = Vec::new();
-    let mut canonical = Vec::new();
     for value in values {
         check()?;
-        canonical.clear();
-        write_canonical(&value, &mut canonical);
-        if !seen.contains(&canonical) {
-            seen.insert(canonical.clone());
+        if met.add(&value).is_some() {
             unique.push(value);
         }
     }

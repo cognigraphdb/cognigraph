@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT cat = d.category FILTER d.score > 1 RETURN cat

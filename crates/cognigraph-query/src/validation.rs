@@ -40,6 +40,11 @@ pub enum ValidationError {
     #[error("identifier `{0}` is not in scope")]
     UnknownIdentifier(String),
 
+    #[error(
+        "variable `{0}` ends at the COLLECT; after it only the names the COLLECT makes are in scope, so take the value along as a key, an aggregate or with INTO"
+    )]
+    EndedAtCollect(String),
+
     #[error("function name `{0}` is reserved{form}", form = source_form(.0))]
     ReservedFunctionName(String),
 
@@ -148,6 +153,12 @@ pub enum ValidationError {
         nearest: Option<&'static str>,
     },
 
+    #[error("`{name}` is not an aggregate: AGGREGATE takes {}{}", aggregate_list(), did_you_mean(*.nearest))]
+    UnknownAggregate {
+        name: String,
+        nearest: Option<&'static str>,
+    },
+
     #[error("function `{name}` expects {expected} argument(s), got {got}")]
     FunctionArity {
         name: String,
@@ -172,6 +183,46 @@ pub enum ValidationError {
 /// analysis and planning bounded.
 const MAX_SUBQUERY_DEPTH: usize = 4;
 
+/// The variables a clause can read, and those it can no longer.
+#[derive(Debug, Clone, Default)]
+struct Scope {
+    bound: BTreeSet<String>,
+    /// Bound above a COLLECT, which their rows did not outlive.
+    ended: BTreeSet<String>,
+}
+
+impl Scope {
+    fn bind(&mut self, name: &str) -> Result<(), ValidationError> {
+        if is_reserved_word(name) {
+            return Err(ValidationError::ReservedVariableName(name.to_string()));
+        }
+        if !self.bound.insert(name.to_string()) {
+            return Err(ValidationError::DuplicateVariable(name.to_string()));
+        }
+        Ok(())
+    }
+
+    fn has_ended(&self, name: &str) -> bool {
+        !self.bound.contains(name) && self.ended.contains(name)
+    }
+
+    fn read(&self, name: &str) -> Result<(), ValidationError> {
+        if self.has_ended(name) {
+            return Err(ValidationError::EndedAtCollect(name.to_string()));
+        }
+        if !self.bound.contains(name) {
+            return Err(ValidationError::UnknownIdentifier(name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// End every variable at a COLLECT that makes the names of `groups`.
+    fn collect(&mut self, groups: Scope) {
+        self.ended.append(&mut self.bound);
+        self.bound = groups.bound;
+    }
+}
+
 /// Validate a parsed CGQL query using default semantic limits.
 pub fn validate_query(query: &Query) -> Result<(), ValidationError> {
     validate_query_with_options(query, ValidationOptions::default())
@@ -182,7 +233,12 @@ pub fn validate_query_with_options(
     query: &Query,
     options: ValidationOptions,
 ) -> Result<(), ValidationError> {
-    let body = validate_query_at_depth(query, options, 0);
+    // EXPLAIN ANALYZE executes; running a mutation under an analysis
+    // prefix is a footgun we refuse (unlike Postgres).
+    if query.analyze && query.mutation.is_some() {
+        return Err(ValidationError::AnalyzeMutation);
+    }
+    let body = validate_level(query, options, 0, Scope::default());
     if query.mutation.is_some() {
         // A mutation refuses DOCUMENT() wherever it appears, so that is the
         // rule to name, not the narrower one about traversal starts.
@@ -198,20 +254,18 @@ pub fn validate_query_with_options(
 /// v2 positional semantics: the body is walked in written order and every
 /// clause validates against exactly the variables bound above it — a
 /// FILTER referencing a later LET is a use-before-definition error.
-fn validate_query_at_depth(
+///
+/// `depth` counts the queries around this one, and `scope` holds what they
+/// bind: a subquery sees it (correlation), and its own bindings stay inner.
+fn validate_level(
     query: &Query,
     options: ValidationOptions,
     depth: usize,
+    mut scope: Scope,
 ) -> Result<(), ValidationError> {
     if depth > MAX_SUBQUERY_DEPTH {
         return Err(ValidationError::SubqueryTooDeep(MAX_SUBQUERY_DEPTH));
     }
-    // EXPLAIN ANALYZE executes; running a mutation under an analysis
-    // prefix is a footgun we refuse (unlike Postgres).
-    if query.analyze && query.mutation.is_some() {
-        return Err(ValidationError::AnalyzeMutation);
-    }
-    let mut scope = BTreeSet::new();
     for (position, clause) in query.body.iter().enumerate() {
         match clause {
             BodyClause::For(for_clause) => {
@@ -229,28 +283,61 @@ fn validate_query_at_depth(
             BodyClause::Let(let_clause) => {
                 match &let_clause.expr {
                     Expr::Subquery(subquery) => {
-                        // Correlated subqueries see the outer scope; their
-                        // own bindings do not leak back out.
-                        validate_subquery(subquery, options, depth + 1, &scope)?;
+                        validate_level(subquery, options, depth + 1, scope.clone())?;
                     }
                     expr => validate_expr(expr, &scope)?,
                 }
-                insert_var(&mut scope, &let_clause.name)?;
+                scope.bind(&let_clause.name)?;
             }
             BodyClause::Filter(filter) => validate_expr(filter, &scope)?,
+            BodyClause::Collect(collect) => {
+                let groups = validate_collect(collect, &scope)?;
+                scope.collect(groups);
+            }
         }
     }
     validate_query_tail(query, options, scope)
 }
 
-/// Everything after the body: mutation, COLLECT, SORT, LIMIT, RETURN.
+/// Returns the names the COLLECT makes.
+fn validate_collect(collect: &CollectClause, scope: &Scope) -> Result<Scope, ValidationError> {
+    let mut groups = Scope::default();
+    for binding in &collect.bindings {
+        validate_expr(&binding.expr, scope)?;
+        groups.bind(&binding.name)?;
+    }
+    for aggregate in &collect.aggregates {
+        let function = &aggregate.function;
+        if functions::Running::new(function).is_none() {
+            return Err(ValidationError::UnknownAggregate {
+                name: function.clone(),
+                nearest: nearest(function, functions::AGGREGATES),
+            });
+        }
+        validate_expr(&aggregate.expr, scope)?;
+        groups.bind(&aggregate.name)?;
+    }
+    if let Some(into) = &collect.into {
+        if let Some(projection) = &into.projection {
+            validate_expr(projection, scope)?;
+        }
+        groups.bind(&into.name)?;
+    }
+    if let Some(count) = &collect.count_into {
+        groups.bind(count)?;
+    }
+    Ok(groups)
+}
+
+/// Everything after the body: mutation, SORT, LIMIT, RETURN.
 fn validate_query_tail(
     query: &Query,
     options: ValidationOptions,
-    mut scope: BTreeSet<String>,
+    mut scope: Scope,
 ) -> Result<(), ValidationError> {
     if let Some(mutation) = &query.mutation {
-        if query.collect.is_some() {
+        let collects = |clause: &BodyClause| matches!(clause, BodyClause::Collect(_));
+        if query.body.iter().any(collects) {
             return Err(ValidationError::MutationWithCollect);
         }
         let (key, with) = match mutation {
@@ -280,39 +367,8 @@ fn validate_query_tail(
             validate_expr(with, &scope)?;
         }
         // NEW/OLD become available to RETURN after a mutation.
-        scope.insert("NEW".to_string());
-        scope.insert("OLD".to_string());
-    }
-    if let Some(collect) = &query.collect {
-        let mut group_scope = BTreeSet::new();
-        for binding in &collect.bindings {
-            validate_expr(&binding.expr, &scope)?;
-            insert_var(&mut group_scope, &binding.name)?;
-        }
-        for aggregate in &collect.aggregates {
-            if !matches!(
-                aggregate.function.to_ascii_uppercase().as_str(),
-                "SUM" | "MIN" | "MAX" | "AVG"
-            ) {
-                return Err(ValidationError::UnknownFunction {
-                    name: aggregate.function.clone(),
-                    nearest: nearest(&aggregate.function, ["SUM", "MIN", "MAX", "AVG"]),
-                });
-            }
-            validate_expr(&aggregate.expr, &scope)?;
-            insert_var(&mut group_scope, &aggregate.name)?;
-        }
-        if let Some(into) = &collect.into {
-            if let Some(projection) = &into.projection {
-                validate_expr(projection, &scope)?;
-            }
-            insert_var(&mut group_scope, &into.name)?;
-        }
-        if let Some(count_var) = &collect.count_into {
-            insert_var(&mut group_scope, count_var)?;
-        }
-        // After COLLECT only the group bindings are in scope.
-        scope = group_scope;
+        scope.bound.insert("NEW".to_string());
+        scope.bound.insert("OLD".to_string());
     }
     if let Some(sort) = &query.sort {
         for key in &sort.keys {
@@ -334,57 +390,25 @@ fn validate_query_tail(
     Ok(())
 }
 
-/// Validate a subquery body with the outer scope visible (correlation),
-/// on a scope copy so inner bindings stay inner.
-fn validate_subquery(
-    subquery: &Query,
-    options: ValidationOptions,
-    depth: usize,
-    outer_scope: &BTreeSet<String>,
-) -> Result<(), ValidationError> {
-    let mut scope = outer_scope.clone();
-    for clause in &subquery.body {
-        match clause {
-            BodyClause::For(for_clause) => {
-                if let Some(name) = for_clause.search_name() {
-                    return Err(ValidationError::SpecialSourceNotFirst(name));
-                }
-                validate_for_clause(for_clause, options, &mut scope)?;
-            }
-            BodyClause::Let(let_clause) => {
-                match &let_clause.expr {
-                    Expr::Subquery(nested) => {
-                        if depth + 1 > MAX_SUBQUERY_DEPTH {
-                            return Err(ValidationError::SubqueryTooDeep(MAX_SUBQUERY_DEPTH));
-                        }
-                        validate_subquery(nested, options, depth + 1, &scope)?;
-                    }
-                    expr => validate_expr(expr, &scope)?,
-                }
-                insert_var(&mut scope, &let_clause.name)?;
-            }
-            BodyClause::Filter(filter) => validate_expr(filter, &scope)?,
-        }
-    }
-    validate_query_tail(subquery, options, scope)
-}
-
 fn validate_for_clause(
     for_clause: &ForClause,
     options: ValidationOptions,
-    scope: &mut BTreeSet<String>,
+    scope: &mut Scope,
 ) -> Result<(), ValidationError> {
     match for_clause {
         // The name is an in-scope variable or a collection, resolved at plan
         // time. A reserved word is refused by the parser, which knows whether
-        // it was quoted.
-        ForClause::Collection { var, .. } => {
-            insert_var(scope, var)?;
+        // it was quoted. A variable that ended does not become a collection.
+        ForClause::Collection { var, collection } => {
+            if scope.has_ended(collection) {
+                return Err(ValidationError::EndedAtCollect(collection.clone()));
+            }
+            scope.bind(var)?;
         }
         ForClause::Expression { var, expr } => {
             validate_search_arity(expr)?;
             validate_expr(expr, scope)?;
-            insert_var(scope, var)?;
+            scope.bind(var)?;
         }
         ForClause::VectorSearch {
             var,
@@ -394,7 +418,7 @@ fn validate_for_clause(
         } => {
             validate_vector_input(vector)?;
             search_options::read(VECTOR_SEARCH, var, options)?;
-            insert_var(scope, var)?;
+            scope.bind(var)?;
         }
         ForClause::TextSearch {
             var,
@@ -405,7 +429,7 @@ fn validate_for_clause(
         } => {
             validate_text_input(query, fields)?;
             search_options::read(TEXT_SEARCH, var, options)?;
-            insert_var(scope, var)?;
+            scope.bind(var)?;
         }
         ForClause::Traversal {
             vertex_var,
@@ -428,9 +452,9 @@ fn validate_for_clause(
             validate_expr(start, scope)?;
             validate_traversal_start(start)?;
             crate::traversal_options::validate(traversal_options)?;
-            insert_var(scope, vertex_var)?;
-            insert_var(scope, edge_var)?;
-            insert_var(scope, path_var)?;
+            scope.bind(vertex_var)?;
+            scope.bind(edge_var)?;
+            scope.bind(path_var)?;
         }
     }
 
@@ -560,24 +584,11 @@ fn validate_limit(limit: &LimitClause, options: ValidationOptions) -> Result<(),
     Ok(())
 }
 
-fn insert_var(scope: &mut BTreeSet<String>, var: &str) -> Result<(), ValidationError> {
-    if is_reserved_word(var) {
-        return Err(ValidationError::ReservedVariableName(var.to_string()));
-    }
-    if !scope.insert(var.to_string()) {
-        Err(ValidationError::DuplicateVariable(var.to_string()))
-    } else {
-        Ok(())
-    }
-}
-
-fn validate_expr(expr: &Expr, scope: &BTreeSet<String>) -> Result<(), ValidationError> {
+fn validate_expr(expr: &Expr, scope: &Scope) -> Result<(), ValidationError> {
     match expr {
         Expr::Identifier(parts) => {
-            if let Some(root) = parts.first()
-                && !scope.contains(root)
-            {
-                return Err(ValidationError::UnknownIdentifier(root.clone()));
+            if let Some(root) = parts.first() {
+                scope.read(root)?;
             }
         }
         Expr::Field { base, .. } => validate_expr(base, scope)?,
@@ -690,6 +701,13 @@ fn validate_search_arity(expr: &Expr) -> Result<(), ValidationError> {
         });
     }
     Ok(())
+}
+
+fn aggregate_list() -> String {
+    let (last, others) = functions::AGGREGATES
+        .split_last()
+        .expect("there are aggregates");
+    format!("{} or {last}", others.join(", "))
 }
 
 fn did_you_mean(nearest: Option<&str>) -> String {

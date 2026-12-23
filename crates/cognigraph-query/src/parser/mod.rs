@@ -167,24 +167,20 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
                 ForClause::Traversal { start, .. } => hoist_expr(start, counter, &mut hoisted)?,
                 ForClause::Collection { .. } => {}
             },
+            BodyClause::Collect(collect) => {
+                for binding in &mut collect.bindings {
+                    hoist_expr(&mut binding.expr, counter, &mut hoisted)?;
+                }
+                for aggregate in &mut collect.aggregates {
+                    hoist_expr(&mut aggregate.expr, counter, &mut hoisted)?;
+                }
+            }
         }
         body.extend(hoisted);
         body.push(clause);
     }
 
-    // Tail positions: a hoisted LET lands at the END of the body, which is only
-    // equivalent while no COLLECT sits between. COLLECT drops row variables, so
-    // hoisting past it would silently change what the expression sees.
-    let mut tail = Vec::new();
-    if let Some(collect) = &mut query.collect {
-        for binding in &mut collect.bindings {
-            hoist_expr(&mut binding.expr, counter, &mut tail)?;
-        }
-        for aggregate in &mut collect.aggregates {
-            hoist_expr(&mut aggregate.expr, counter, &mut tail)?;
-        }
-    }
-    let post_collect = query.collect.is_some();
+    // SORT and RETURN see what the end of the body does.
     let mut after = Vec::new();
     if let Some(sort) = &mut query.sort {
         for key in &mut sort.keys {
@@ -208,14 +204,6 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
             hoist_expr(return_expr, counter, &mut after)?;
         }
     }
-    if post_collect && !after.is_empty() {
-        return Err(ParseError::new(
-            "a subquery in SORT or RETURN after COLLECT cannot be lifted: COLLECT \
-             drops row variables, so the subquery would not see what it reads. \
-             Bind it to a LET before the COLLECT instead.",
-        ));
-    }
-    body.extend(tail);
     body.extend(after);
     query.body = body;
     Ok(())
@@ -282,7 +270,6 @@ fn hoist_expr(
 
 pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError> {
     let mut body = Vec::new();
-    let mut collect = None;
     let mut sort = None;
     let mut limit = None;
     let mut distinct = false;
@@ -299,7 +286,7 @@ pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError
                     "FILTER expression",
                 )?)?));
             }
-            Rule::collect_clause => collect = Some(build_collect_clause(child)?),
+            Rule::collect_clause => body.push(BodyClause::Collect(build_collect_clause(child)?)),
             Rule::mutation_clause => mutation = Some(build_mutation_clause(child)?),
             Rule::sort_clause => sort = Some(build_sort_clause(child)?),
             Rule::limit_clause => limit = Some(build_limit_clause(child)?),
@@ -322,7 +309,6 @@ pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError
         analyze: false,
         body,
         mutation,
-        collect,
         sort,
         limit,
         distinct,
@@ -343,6 +329,9 @@ fn collect_bind_vars_into(query: &Query, vars: &mut BTreeSet<String>) {
             BodyClause::For(for_clause) => collect_bind_vars_for(for_clause, vars),
             BodyClause::Let(let_clause) => collect_bind_vars_expr(&let_clause.expr, vars),
             BodyClause::Filter(filter) => collect_bind_vars_expr(filter, vars),
+            BodyClause::Collect(collect) => collect
+                .exprs()
+                .for_each(|expr| collect_bind_vars_expr(expr, vars)),
         }
     }
     if let Some(mutation) = &query.mutation {
@@ -364,19 +353,6 @@ fn collect_bind_vars_into(query: &Query, vars: &mut BTreeSet<String>) {
                 collect_bind_vars_expr(insert, vars);
                 collect_bind_vars_expr(update, vars);
             }
-        }
-    }
-    if let Some(collect) = &query.collect {
-        for binding in &collect.bindings {
-            collect_bind_vars_expr(&binding.expr, vars);
-        }
-        for aggregate in &collect.aggregates {
-            collect_bind_vars_expr(&aggregate.expr, vars);
-        }
-        if let Some(into) = &collect.into
-            && let Some(projection) = &into.projection
-        {
-            collect_bind_vars_expr(projection, vars);
         }
     }
     if let Some(limit) = &query.limit {

@@ -26,16 +26,17 @@ pub(super) struct ScanPushdown {
 
 /// Analyze pushdown for the For op at `for_index` in `plan.body`.
 ///
-/// Predicates come ONLY from this plan's own body filters: a filter inside
-/// a nested subquery that references this var affects the subquery's rows,
-/// not this source's — hoisting it here would delete outer rows. Projection
+/// Predicates come ONLY from this plan's own filters on its rows: a filter
+/// inside a nested subquery that references this var affects the subquery's
+/// rows, not this source's — hoisting it here would delete outer rows — and
+/// one after a COLLECT reads a group, whatever its name. Projection
 /// fields, by contrast, must include every access from nested plans too.
 pub(super) fn analyze_scan(plan: &LogicalPlan, for_index: usize, var: &str) -> ScanPushdown {
     let fields = referenced_attributes(plan, var);
     let mut predicates = Vec::new();
     let mut all_filters_pushed = true;
     let mut for_count = 0usize;
-    for op in &plan.body {
+    for op in plan.row_ops() {
         match op {
             PlanOp::For { .. } => for_count += 1,
             PlanOp::Filter(filter) if !push_conjuncts(filter, var, &mut predicates) => {
@@ -49,7 +50,7 @@ pub(super) fn analyze_scan(plan: &LogicalPlan, for_index: usize, var: &str) -> S
         Some(limit)
             if single_for
                 && plan.sort.is_none()
-                && plan.collect.is_none()
+                && plan.collect().is_none()
                 && all_filters_pushed =>
         {
             Some(limit.clone())
@@ -69,7 +70,7 @@ pub(super) fn analyze_scan(plan: &LogicalPlan, for_index: usize, var: &str) -> S
 /// equals filtering top-K, and the engine re-applies the filter anyway
 /// (strict `>` fetches the boundary row; the belt drops it).
 pub(super) fn vector_threshold(plan: &LogicalPlan, var: &str) -> Option<PushValue> {
-    for op in &plan.body {
+    for op in plan.row_ops() {
         if let PlanOp::Filter(filter) = op
             && let Some(value) = threshold_conjunct(filter, var)
         {
@@ -99,7 +100,7 @@ pub(super) fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
 /// during expansion also removes paths THROUGH weak edges, which a
 /// post-FILTER does not — different semantics, so no general push.
 pub(super) fn traversal_min_confidence(plan: &LogicalPlan, edge_var: &str) -> Option<PushValue> {
-    for op in &plan.body {
+    for op in plan.row_ops() {
         if let PlanOp::Filter(filter) = op
             && let Some(value) = confidence_conjunct(filter, edge_var)
         {
@@ -166,20 +167,13 @@ fn collect_plan_attrs(
             PlanOp::Let(let_clause) => collect_attrs(&let_clause.expr, var, attrs, whole),
             PlanOp::LetSubquery { plan, .. } => collect_plan_attrs(plan, var, attrs, whole),
             PlanOp::Filter(filter) => collect_attrs(filter, var, attrs, whole),
-        }
-    }
-    if let Some(collect) = &plan.collect {
-        for binding in &collect.bindings {
-            collect_attrs(&binding.expr, var, attrs, whole);
-        }
-        for aggregate in &collect.aggregates {
-            collect_attrs(&aggregate.expr, var, attrs, whole);
-        }
-        if let Some(into) = &collect.into {
-            match &into.projection {
-                Some(projection) => collect_attrs(projection, var, attrs, whole),
-                // Bare INTO captures the whole per-row environment.
-                None => *whole = true,
+            PlanOp::Collect(collect) => {
+                collect
+                    .exprs()
+                    .for_each(|expr| collect_attrs(expr, var, attrs, whole));
+                *whole |= collect.captures_rows();
+                // `var` ends here: what follows can only mean a group.
+                return;
             }
         }
     }

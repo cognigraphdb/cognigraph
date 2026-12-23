@@ -178,7 +178,7 @@ fn no_message_holds_the_name_of_a_grammar_rule() {
         "EXPLAIN ANALYZE FOR a IN items LET b = (FOR c IN d.e[0] RETURN DISTINCT c) \
          FILTER NOT a.x IN [1, @y] AND b.`z` != -2.5 OR true ? null : { k: \"v\", w } \
          COLLECT g = a.x, h = 1 AGGREGATE s = SUM(a.n) INTO all = a.y WITH COUNT INTO n \
-         SORT g DESC, h ASC COLLATE \"de\" LIMIT 1, @m RETURN { g, n }",
+         FILTER n > 1 LET o = n SORT g DESC, h ASC COLLATE \"de\" LIMIT 1, @m RETURN { g, n }",
         "FOR v, e, p IN 1..2 OUTBOUND \"a/1\" links RETURN DOCUMENT(v._id).name",
         "FOR a IN items UPSERT { a: 1 } INSERT { a: 1 } UPDATE { b: 2 } IN items RETURN NEW",
         "INSERT { a: 1 } INTO items RETURN NEW",

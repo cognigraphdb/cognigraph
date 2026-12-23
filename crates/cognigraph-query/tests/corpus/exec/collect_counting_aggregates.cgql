@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT AGGREGATE n = COUNT(d.category), k = COUNT_DISTINCT(d.category), u = UNIQUE(d.category) RETURN { n, k, u }

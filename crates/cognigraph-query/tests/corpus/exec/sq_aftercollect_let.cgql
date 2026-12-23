@@ -1,0 +1,5 @@
+FOR d IN documents
+COLLECT category = d.category
+LET keys = (FOR x IN documents FILTER x.category == category SORT x._key RETURN x._key)
+FILTER category != null
+RETURN { category, keys }

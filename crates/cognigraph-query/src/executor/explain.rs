@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use crate::ast::MutationClause;
+use crate::ast::{CollectClause, MutationClause};
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::join_values::{Scope, join_paths};
@@ -89,21 +89,8 @@ fn describe_plan(
                 describe_plan(subplan, Some(&scope), depth + 1, sources, pipeline)?;
             }
             PlanOp::Filter(_) => pipeline.push("FILTER".into()),
+            PlanOp::Collect(collect) => pipeline.push(collect_desc(collect)),
         }
-    }
-    if let Some(collect) = &plan.collect {
-        let mut desc = format!("COLLECT ({} keys", collect.bindings.len());
-        if !collect.aggregates.is_empty() {
-            desc.push_str(&format!(", {} aggregates", collect.aggregates.len()));
-        }
-        if collect.into.is_some() {
-            desc.push_str(", INTO");
-        }
-        if collect.count_into.is_some() {
-            desc.push_str(", WITH COUNT");
-        }
-        desc.push(')');
-        pipeline.push(desc);
     }
     if let Some(sort) = &plan.sort {
         let mut desc = format!("SORT ({} keys", sort.keys.len());
@@ -269,9 +256,9 @@ fn pushdown_json(pushdown: &ScanPushdown) -> Value {
     })
 }
 
-/// Stage labels in exactly the order `run_body_staged`/`apply_tail` record
-/// statistics — body ops (subquery plans expanded inline after their LET
-/// entry), then COLLECT/SORT/LIMIT/RETURN per plan level.
+/// Stage labels in exactly the order the runner records statistics — body ops
+/// (subquery plans expanded inline after their LET entry), then
+/// SORT/LIMIT/RETURN per plan level.
 fn stage_labels(plan: &LogicalPlan, depth: usize, out: &mut Vec<(usize, String)>) {
     for op in &plan.body {
         match op {
@@ -296,10 +283,8 @@ fn stage_labels(plan: &LogicalPlan, depth: usize, out: &mut Vec<(usize, String)>
                 stage_labels(subplan, depth + 1, out);
             }
             PlanOp::Filter(_) => out.push((depth, "FILTER".into())),
+            PlanOp::Collect(_) => out.push((depth, "COLLECT".into())),
         }
-    }
-    if plan.collect.is_some() {
-        out.push((depth, "COLLECT".into()));
     }
     if plan.sort.is_some() {
         out.push((depth, "SORT".into()));
@@ -395,6 +380,21 @@ pub(super) fn analyze_report(
 
 fn round_ms(ms: f64) -> f64 {
     (ms * 1000.0).round() / 1000.0
+}
+
+fn collect_desc(collect: &CollectClause) -> String {
+    let mut desc = format!("COLLECT ({} keys", collect.bindings.len());
+    if !collect.aggregates.is_empty() {
+        desc.push_str(&format!(", {} aggregates", collect.aggregates.len()));
+    }
+    if collect.into.is_some() {
+        desc.push_str(", INTO");
+    }
+    if collect.count_into.is_some() {
+        desc.push_str(", WITH COUNT");
+    }
+    desc.push(')');
+    desc
 }
 
 fn mutation_desc(mutation: &MutationClause) -> String {

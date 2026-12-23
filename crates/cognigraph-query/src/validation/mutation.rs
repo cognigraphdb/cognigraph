@@ -23,22 +23,14 @@ pub(super) fn validate_backend_reads(query: &Query) -> Result<(), ValidationErro
             BodyClause::For(ForClause::Traversal { start, .. }) => {
                 validate_expr(start, true)?;
             }
+            BodyClause::Collect(collect) => {
+                for expr in collect.exprs() {
+                    validate_expr(expr, false)?;
+                }
+            }
         }
     }
-    // These clauses can occur in a mutation's read subqueries.
-    if let Some(collect) = &query.collect {
-        for binding in &collect.bindings {
-            validate_expr(&binding.expr, false)?;
-        }
-        for aggregate in &collect.aggregates {
-            validate_expr(&aggregate.expr, false)?;
-        }
-        if let Some(into) = &collect.into
-            && let Some(projection) = &into.projection
-        {
-            validate_expr(projection, false)?;
-        }
-    }
+    // As COLLECT, in a mutation's read subqueries.
     if let Some(sort) = &query.sort {
         for key in &sort.keys {
             validate_expr(&key.expr, false)?;

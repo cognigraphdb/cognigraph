@@ -59,6 +59,26 @@ fn subquery_sources_are_reported() {
     );
 }
 
+/// The names that end at a COLLECT are collections again after it, as they
+/// are for the planner: a source missing here would be read unguarded.
+#[test]
+fn a_source_after_a_collect_is_reported_even_under_the_name_of_a_row() {
+    for query in [
+        "FOR _users IN docs COLLECT k = 1 LET s = (FOR u IN _users RETURN u) RETURN s",
+        "LET _users = [1] LET r = (FOR d IN docs COLLECT k = 1 \
+         LET s = (FOR u IN _users RETURN u) RETURN s) RETURN r",
+        "FOR d IN docs COLLECT k = 1 RETURN LENGTH((FOR u IN _users RETURN u))",
+        "FOR d IN docs COLLECT k = 1 FILTER LENGTH((FOR u IN _users RETURN u)) > 0 RETURN k",
+        "FOR d IN docs COLLECT k = 1 SORT LENGTH((FOR u IN _users RETURN u)) RETURN k",
+    ] {
+        assert_eq!(collections(query), ["_users", "docs"], "{query}");
+    }
+    assert_eq!(
+        collections("FOR d IN docs COLLECT k = d.x INTO g LET s = (FOR u IN g RETURN u) RETURN s"),
+        ["docs"]
+    );
+}
+
 #[test]
 fn bound_variables_are_not_collections() {
     // The inner FOR iterates the LET binding, not a collection.

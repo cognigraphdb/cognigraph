@@ -43,11 +43,13 @@ multiple `FOR` clauses, positional `LET`/`FILTER` semantics, LET subqueries,
 grouping, and mutations.
 
 A read query is a body of zero or more `FOR`, `LET` and `FILTER` clauses in
-any order, executed as written, followed by the tail clauses in this order:
+any order, executed as written, then an optional `COLLECT` with `LET` and
+`FILTER` clauses of its own, and the tail clauses in this order:
 
 ```text
 FOR | LET | FILTER ...   // zero or more, any interleaving
 COLLECT ...              // optional (grouping)
+LET | FILTER ...         // only after COLLECT, for each group
 SORT ...                 // optional, one or more keys
 LIMIT ...                // optional
 RETURN [DISTINCT] ...
@@ -64,11 +66,11 @@ that binding. A filter cannot reference a later `LET`; validation reports
 that as use-before-definition. Later sort keys, projections, and `LET`s can
 reference earlier bindings.
 
-`COLLECT name = expr [, ...] [AGGREGATE name = SUM|MIN|MAX|AVG(expr) [, ...]] [WITH COUNT INTO total]` groups rows
+`COLLECT name = expr [, ...] [AGGREGATE name = FUNC(expr) [, ...]] [INTO name [= expr]] [WITH COUNT INTO total]` groups rows
 by the evaluated key tuple (numeric-aware equality), preserving
 first-occurrence order. After `COLLECT`, only its own names (the group
 bindings, the aggregates, the `INTO` variable and the count variable) are in
-scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size. With a key, no rows give no groups; without one there is always one group (see [below](#grouping-without-a-binding)).
+scope: see [after COLLECT](#after-collect). `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes [aggregates](#aggregates) of each group. `WITH COUNT INTO` binds the group size. With a key, no rows give no groups; without one there is always one group (see [below](#grouping-without-a-binding)).
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
 first-occurrence order, using numeric-aware equality. After a mutation it
@@ -497,17 +499,17 @@ The current positions and restrictions are:
 | Position | Support and checked example |
 |---|---|
 | `FOR` source, `LET` expression, `FILTER` | Supported: [iteration](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_for.cgql), [LET and object projection](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_let_return.cgql), and the filter above |
-| `SORT` or `RETURN` in a read query without `COLLECT` | Supported: [sorting](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_sort.cgql) and [nested read queries](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_nested.cgql) |
-| `COLLECT` grouping expressions and `AGGREGATE` arguments | Supported; computed before grouping: [group key](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_collect.cgql), [aggregate](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_aggregate.cgql) |
-| `SORT` or `RETURN` after `COLLECT` in the same query | Rejected during parsing/desugaring, even for an uncorrelated subquery: [SORT rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_postcollect_sort.cgql), [RETURN rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_postcollect_return.cgql) |
+| `SORT` or `RETURN` in a read query | Supported: [sorting](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_sort.cgql) and [nested read queries](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_nested.cgql) |
+| `COLLECT` grouping expressions and `AGGREGATE` arguments | Supported; computed for each row, before grouping: [group key](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_collect.cgql), [aggregate](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_aggregate.cgql) |
+| `LET`, `FILTER`, `SORT` or `RETURN` after `COLLECT` | Supported; computed for each group, whose names it can read: [LET](../../crates/cognigraph-query/tests/corpus/exec/sq_aftercollect_let.cgql), [SORT](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_sort.cgql), [RETURN](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_return.cgql) |
 | Inline subquery in `COLLECT … INTO name = expression` | Not lifted; rejected by validation: [rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_into_inline.cgql). Precompute it with `LET`, then project the variable: [working form](../../crates/cognigraph-query/tests/corpus/exec/sq_precollect_into.cgql) |
 | Inline subquery in a mutation selector or payload (`INSERT`, `UPDATE`, `REPLACE`, `REMOVE`, or an `UPSERT` operand) | Not lifted; rejected by validation: [payload rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_mutation_operand.cgql). Use the supported body forms described under [Mutations](#mutations) |
 | Mutation inside a subquery | Rejected by the read-query grammar: [rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_contains_mutation.cgql) |
 | Subquery in a mutation's `RETURN` | Rejected during parsing/desugaring: lifted, it would run before the write and could not see `NEW` or `OLD` ([rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_mutation_return.cgql)). Return `NEW` or `OLD` and read related documents in a separate query |
 
-For a post-`COLLECT` result, precompute the subquery before grouping **and carry
-its value through `COLLECT`** using a group binding, aggregate, or `INTO`
-projection. Merely moving it to a `LET` does not keep that variable in scope:
+A subquery after a `COLLECT` cannot read a variable that ended there. Carry
+the value [through the `COLLECT`](#after-collect), as this query does with a
+subquery computed before it:
 
 ```cgql
 FOR d IN documents
@@ -516,7 +518,7 @@ COLLECT size = size WITH COUNT INTO n
 RETURN {size, n}
 ```
 
-The [rewrite corpus case](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_rewrite.cgql)
+This [corpus case](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_rewrite.cgql)
 returns `[{"size":4,"n":4}]` on the shared corpus. The rejected inline positions
 currently report `subqueries are only allowed as LET values`; that diagnostic
 describes the validator's internal form, not a ban on supported expression
@@ -536,6 +538,72 @@ now in the execution corpus. User-variable shadowing remains invalid.
 
 `{ x }` is `{ x: x }`, and may be mixed with explicit fields: `{ title, id: d._id }`.
 
+### After COLLECT
+
+`FILTER` and `LET` may follow a `COLLECT`, in any order and number, before
+`SORT`, `LIMIT` and `RETURN`. They run once for each group:
+
+```cgql
+FOR d IN docs
+  COLLECT lang = d.lang AGGREGATE size = SUM(d.size) WITH COUNT INTO n
+  FILTER n > 20
+  LET mean = size / n
+  SORT mean DESC
+  RETURN { lang, n, mean }
+```
+
+A `FILTER` here chooses groups, not rows. A condition on the rows belongs
+before the `COLLECT`, where it also narrows what is read.
+
+Every variable bound above ends at the `COLLECT`, in a subquery the enclosing
+ones too. Reading one after it is an error that names it:
+
+```text
+variable `d` ends at the COLLECT; after it only the names the COLLECT makes are in scope, so take the value along as a key, an aggregate or with INTO
+```
+
+A name that ended is free again: `COLLECT` itself, a `LET` after it or a
+`FOR` in a subquery may bind it. A second `FOR` or `COLLECT` cannot follow in
+the same query; put the grouping in a subquery and iterate over it:
+
+```cgql
+FOR g IN (FOR d IN docs COLLECT lang = d.lang WITH COUNT INTO n RETURN { lang, n })
+  FOR l IN languages
+    FILTER l._key == g.lang
+    RETURN { name: l.name, n: g.n }
+```
+
+### Aggregates
+
+`AGGREGATE name = FUNC(expr)` evaluates `expr` for each row and gives the
+group's values to one of these functions, whose name may be in any case:
+
+| Function | Value | Skips | Over no rows |
+|---|---|---|---|
+| `SUM` | the total, a double | what is not a number | `0.0` |
+| `AVG` | the mean, a double | what is not a number | `null` |
+| `MIN`, `MAX` | the first and the last value in [`SORT`](#sort) order | `null` | `null` |
+| `COUNT` | how many values, an integer | nothing | `0` |
+| `COUNT_DISTINCT` | how many different values, an integer | nothing: `null` is one value | `0` |
+| `UNIQUE` | an array of the different values, each as it first came | nothing: `null` is one value | `[]` |
+
+Each equals the array function over the group's list: with `INTO xs = expr`,
+`COUNT` is `LENGTH(xs)`, `COUNT_DISTINCT` is `LENGTH(UNIQUE(xs))` and the
+others are the function of the same name. A missing field is `null`, so
+`COUNT(d.lang)` is the size of the group, as `WITH COUNT INTO` is. To count
+the rows that have a value, count what is not `null`:
+
+```cgql
+FOR d IN docs
+  COLLECT AGGREGATE langs = COUNT_DISTINCT(d.lang), tagged = SUM(d.lang != null ? 1 : 0)
+  RETURN { langs, tagged }
+```
+
+Values are compared as `COLLECT` keys are, so `2` and `2.0` are one.
+`COUNT_DISTINCT` and `UNIQUE` keep a key for each different value of a group,
+which counts towards the [memory budget](#memory); no aggregate
+keeps the group's rows. Any other name is refused, with the list of these.
+
 ### Grouping without a binding
 
 `COLLECT WITH COUNT INTO n` is valid with no grouping binding — it counts the
@@ -552,10 +620,9 @@ FOR d IN docs
 
 returns `[{ "n": 0, "total": 0.0, "largest": null, "rows": [] }]` when nothing
 matches: the count is 0, `INTO` binds an empty array, and an aggregate is its
-function over an empty array (`SUM` 0; `AVG`, `MIN` and `MAX` null). The same
-holds in a subquery, which then yields `[0]` and not `[]` for a count. To keep
-the row only when something matched, use a grouping binding, or filter the
-result of the subquery.
+function over an empty array ([see above](#aggregates)). The same holds in a
+subquery, which then yields `[0]` and not `[]` for a count. To keep the row
+only when something matched, drop it with `FILTER n > 0`.
 
 `RETURN` accepts any expression:
 
@@ -1002,7 +1069,8 @@ field map is allocated a node at a time.
   with it, not copied, so a large document on
   either side is counted once, where it was fetched, however many rows it
   joins), what `COLLECT` keeps per group (its keys, one running value per
-  aggregate, and the values `INTO` captures), and each result, a mutation's
+  aggregate, the different values of `UNIQUE`, and the values `INTO`
+  captures), and each result, a mutation's
   `RETURN` values included. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
@@ -1010,7 +1078,8 @@ field map is allocated a node at a time.
   `UPSERT` search reads, by `_key` or by a scan (a search over the budget
   fails before its own row is written, and earlier rows stay written), the
   rows a subquery
-  builds, which are returned when the subquery finishes, and the rows of a
+  builds, which are returned when the subquery finishes, the keys by which
+  `COUNT_DISTINCT` and `UNIQUE` tell values apart, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - Kept for one row of a mutation, whichever kind it is, and only when
   `RETURN` uses them: `OLD`, the stored document, until the row is done, and
@@ -1185,6 +1254,9 @@ The validator checks:
 - subqueries are `LET` values (expression-position subqueries are rewritten
   into `LET`s first) and nest no deeper than 4 levels
 - `COLLATE` names a valid locale
+- after a `COLLECT` no expression, and no `FOR` source, names a variable bound
+  before it
+- `AGGREGATE` names one of its [functions](#aggregates)
 - mutation rules: no `COLLECT` with a mutation, an `UPSERT` search names a
   field, a mutation query contains no `DOCUMENT()` and no correlated traversal
   start, and `EXPLAIN ANALYZE` is refused for a mutation
@@ -1197,8 +1269,8 @@ logical plan. A logical plan contains:
 - the body: an ordered list of operations executed as written — `FOR` over a
   collection scan, vector search, traversal, array variable or array
   expression; `LET`; `LET` subqueries, planned in advance and marked
-  correlated or not; and `FILTER`
-- optional `COLLECT`, `SORT` and `LIMIT`, and whether `RETURN` is `DISTINCT`
+  correlated or not; `FILTER`; and at most one `COLLECT`
+- optional `SORT` and `LIMIT`, and whether `RETURN` is `DISTINCT`
 - an optional mutation clause
 - the projection from `RETURN` (optional in a mutation query)
 - the `EXPLAIN` and `EXPLAIN ANALYZE` flags, the sorted unique bind variable
@@ -1431,11 +1503,11 @@ The parenthesized body is the full read grammar (COLLECT/SORT/LIMIT/
 DISTINCT included) and always evaluates to an array. Subqueries referencing
 outer variables are correlated and run per row; uncorrelated ones run once.
 The `COLLECT` scope rule holds inside a subquery: after its `COLLECT` only
-the group names are in scope, so its `SORT` and `RETURN` cannot read the
-enclosing row's variables. To use one there, carry it through the grouping
+the group names are in scope, so what follows it cannot read the enclosing
+row's variables. To use one there, carry it through the grouping
 as a group binding, an aggregate or an `INTO` projection. A `COLLECT` name
 may reuse the name of an enclosing variable: the clauses before the
-`COLLECT` read the enclosing value, `SORT` and `RETURN` read the group
+`COLLECT` read the enclosing value, those after it read the group
 binding, and the subquery is correlated when it reads the enclosing value.
 A bare `COLLECT … INTO` reads every enclosing variable it captures, so a
 subquery holding one, at any depth, is correlated whenever the enclosing
@@ -1615,6 +1687,9 @@ The executor delegates work to the backend when semantics allow:
 
   Every other join reads the collection and is answered by hash lookup or row
   by row, with the same rows in the same order.
+- **Conditions on groups** — a `FILTER` after a `COLLECT` is applied to the
+  groups. It never narrows what a source reads, even when a group has the name
+  of a row variable.
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.
@@ -1646,7 +1721,8 @@ desugaring.
 Still unsupported:
 
 - JOIN/OUTER keywords (nested FOR + FILTER is the join syntax)
-- inline subqueries in `SORT`/`RETURN` after `COLLECT` in the same query
+- a second `FOR` or `COLLECT` after `COLLECT` in the same query (iterate over
+  the grouping as a [subquery](#after-collect))
 - inline subqueries in a `COLLECT … INTO` projection or mutation selector/payload
   (precompute with a body `LET` instead)
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal

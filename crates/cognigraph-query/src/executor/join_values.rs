@@ -33,10 +33,20 @@ pub(super) struct Scope<'p, 's> {
     at: usize,
     /// The site of the first source in the body.
     first_site: usize,
-    /// Whether the rows at `from` exist: a part of the body moved past
-    /// `LIMIT` is read for the rows that are left.
-    standing: bool,
+    before: Before,
     outer: Option<&'s Scope<'p, 's>>,
+}
+
+/// What there is of the rows that reach the first op of a scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Before {
+    /// Nothing: the body starts there, for each row around it.
+    Start,
+    /// The rows: a part of the body moved past `LIMIT` is read for those
+    /// that are left.
+    Standing,
+    /// Groups, which a `COLLECT` makes when the query runs.
+    Groups,
 }
 
 impl<'p, 's> Scope<'p, 's> {
@@ -47,13 +57,20 @@ impl<'p, 's> Scope<'p, 's> {
         outer: Option<&'s Scope<'p, 's>>,
     ) -> Self {
         let split = deferred_split(plan);
-        let standing = outer.is_none() && at >= split && split < plan.body.len();
+        let (from, before) = if outer.is_none() && at >= split && split < plan.body.len() {
+            (split, Before::Standing)
+        } else {
+            match plan.groups_from() {
+                Some(from) if at >= from => (from, Before::Groups),
+                _ => (0, Before::Start),
+            }
+        };
         Self {
             plan,
-            from: if standing { split } else { 0 },
+            from,
             at,
             first_site,
-            standing,
+            before,
             outer,
         }
     }
@@ -98,7 +115,7 @@ pub(super) enum Elements<'p> {
 /// decide. Conditions with constants are not among them: the store has
 /// those already.
 pub(super) fn join_keys<'p>(var: &str, scope: &Scope<'p, '_>) -> Vec<JoinKey<'p>> {
-    filters(scope.plan.body.iter())
+    filters(scope.plan.row_ops().iter())
         .filter_map(|condition| {
             let (path, value, listed) = compared(condition, var)?;
             let steps = steps_to(value, scope)?;
@@ -170,7 +187,7 @@ fn compared<'p>(condition: &'p Expr, var: &str) -> Option<(Vec<String>, &'p Expr
 
 /// Whether the store applied `condition` when it read a source of `plan`.
 fn applied_by_store(condition: &Expr, plan: &LogicalPlan) -> bool {
-    plan.body.iter().any(|op| {
+    plan.row_ops().iter().any(|op| {
         matches!(op, PlanOp::For { var, source: PlanSource::CollectionScan { .. } }
             if as_push_predicate(condition, var).is_some())
     })
@@ -195,7 +212,7 @@ fn kept_or_bound<'p>(op: &'p PlanOp, plan: &LogicalPlan) -> Option<Step<'p>> {
                 .collect();
             Some(Step::Keep(conditions))
         }
-        PlanOp::For { .. } | PlanOp::LetSubquery { .. } => None,
+        PlanOp::For { .. } | PlanOp::LetSubquery { .. } | PlanOp::Collect(_) => None,
     }
 }
 
@@ -204,10 +221,10 @@ fn kept_or_bound<'p>(op: &'p PlanOp, plan: &LogicalPlan) -> Option<Step<'p>> {
 /// runs.
 fn steps_to<'p>(value: &Expr, scope: &Scope<'p, '_>) -> Option<Vec<Step<'p>>> {
     let wanted = reads(value)?;
-    // From the end of the body back to the start of the outermost one. A
-    // document joined to a row that fails a later condition of the same body
-    // is dropped with it.
-    let mut steps: Vec<Step<'p>> = scope.plan.body[scope.at + 1..]
+    // From the last op on the rows of the body back to the start of the
+    // outermost one. A document joined to a row that fails a later condition
+    // of the same body is dropped with it.
+    let mut steps: Vec<Step<'p>> = scope.plan.row_ops()[scope.at + 1..]
         .iter()
         .rev()
         .filter_map(|op| kept_or_bound(op, scope.plan))
@@ -259,14 +276,17 @@ fn steps_to<'p>(value: &Expr, scope: &Scope<'p, '_>) -> Option<Vec<Step<'p>>> {
                 _ => {}
             }
         }
-        if scope.standing {
-            if !needed.is_empty() {
-                let names = std::mem::take(&mut needed).into_iter().collect();
-                steps.push(Step::Standing { names });
+        match scope.before {
+            Before::Start => next = scope.outer,
+            Before::Standing => {
+                if !needed.is_empty() {
+                    let names = std::mem::take(&mut needed).into_iter().collect();
+                    steps.push(Step::Standing { names });
+                }
+                break;
             }
-            break;
+            Before::Groups => break,
         }
-        next = scope.outer;
     }
     if !needed.is_empty() {
         return None;
