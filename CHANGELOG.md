@@ -3,6 +3,29 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.12.0 - 2026-12-23
+
+CGQL and text search. One change is breaking: check queries that count or
+aggregate without a key and rely on getting no row.
+
+- CGQL searches text: `FOR d IN TEXT_SEARCH(documents, @query, ["title",
+  "content"])` gives the hits of `POST /api/search/text`, best first, with the
+  BM25 score in `d._score`. They can be filtered, joined, traversed from,
+  grouped or used to drive a change in the same query. Like `VECTOR_SEARCH` it
+  is the first `FOR` of the query and reads at least the 100 best hits when
+  anything stands between it and `LIMIT`.
+- **Breaking:** `COLLECT` without a key gives one row when there is nothing to
+  group: the count is 0, `INTO` is an empty array, `SUM` is 0 and `AVG`, `MIN`
+  and `MAX` are null. It used to give no row. `COLLECT` with a key still gives
+  none.
+- Text search finds a word in any case, in every script. A search for `ΣΟΦΟΣ`,
+  `İstanbul` or `KIRMIZI` could miss documents with that very word. Letters
+  that share a capital now count as one, which includes the Turkish `ı` and
+  `i`. It applies to hybrid search too. Text indexes saved by an earlier version
+  are rebuilt by the first search that uses them.
+- A misplaced `VECTOR_SEARCH`, or one used as a function, is refused with a
+  message that shows how to write it.
+
 ## v2.11.1 - 2026-12-23
 
 - `cognigraph import --from-arangodump` imports a collection whatever its name
