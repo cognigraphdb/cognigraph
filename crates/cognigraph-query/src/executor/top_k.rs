@@ -10,7 +10,7 @@
 use serde_json::Value;
 
 use super::limit::{ResolvedLimit, render_pushdown, resolve_limit};
-use super::materialize::threshold_conjunct;
+use super::pushdown::threshold_conjunct;
 use super::{BindVars, ExecutionError};
 use crate::ast::{BinaryOp, Expr};
 use crate::comparison::PushValue;

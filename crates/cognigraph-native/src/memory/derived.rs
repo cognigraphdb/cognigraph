@@ -300,6 +300,18 @@ impl AdjacencyIndex {
         });
     }
 
+    /// How many edges leave or enter `vertex`.
+    pub(super) fn degree(&self, vertex: &str, outbound: bool) -> usize {
+        self.ids.get(vertex).map_or(0, |&id| {
+            let vertex = &self.vertices[id];
+            if outbound {
+                vertex.outbound.len()
+            } else {
+                vertex.inbound.len()
+            }
+        })
+    }
+
     pub(super) fn adjacent(
         &self,
         vertex: &str,

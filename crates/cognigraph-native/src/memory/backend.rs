@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TextSearchResult, TraversalOpts,
-    TraversalPath, VectorSearchOpts,
+    GraphBackend, IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TextSearchResult,
+    TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -341,14 +341,29 @@ impl GraphBackend for NativeBackend {
         value: Option<&Value>,
     ) -> Result<Option<String>> {
         let state = self.read_state()?;
-        Ok(super::indexes::equality_index(
+        Ok(super::candidates::equality_index(
             &state, collection, path, value,
         ))
     }
 
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        let found = self.indexed_candidates(collection, predicates)?;
+        Ok(found.and_then(|found| found.by))
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        Ok(self.read_state()?.document_count(collection))
+    }
+
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
         let state = self.read_state()?;
-        Ok(super::indexes::answers_equality(&state, collection, name))
+        Ok(super::candidates::answers_equality(
+            &state, collection, name,
+        ))
     }
 
     async fn drop_collection(&self, name: &str) -> Result<()> {

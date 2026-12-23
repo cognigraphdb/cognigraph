@@ -202,8 +202,10 @@ cognigraph query 'EXPLAIN FOR d IN docs FILTER d.status == "final" LIMIT 5 RETUR
 
 Look for the filter and limit attached to the *source* — that means the
 scan itself is doing the work (projection/filter/limit pushdown) instead
-of materializing the collection. `EXPLAIN ANALYZE` executes and adds
-per-stage row counts and per-source fetch stats:
+of materializing the collection. A `lookup` on a source names the index it
+can be read by, `join` the fields whose values come from the rows before it.
+`EXPLAIN ANALYZE` executes and adds per-stage row counts, per-source fetch
+stats and the index that was read:
 
 ```sh
 cognigraph query 'EXPLAIN ANALYZE FOR d IN docs FILTER d.year >= 2025 RETURN d._key'

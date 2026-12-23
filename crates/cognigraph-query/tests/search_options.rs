@@ -124,6 +124,15 @@ fn a_filter_in_the_options_holds_before_the_nearest_are_taken() {
         ("-5.5 >= d.n", numbers(0..0)),
         ("d.n IN [-1, 7, 8]", numbers(7..9)),
         (r#"d.source == ["mail"]"#, numbers(0..0)),
+        // Equalities on one field are the list they make.
+        (
+            r#"d.lang == "at" OR "de" == d.lang OR d.lang IN ["fr"]"#,
+            numbers(290..293),
+        ),
+        (
+            r#"(d.n == 7 OR d.n == 300) AND d.lang == "en""#,
+            numbers(7..8),
+        ),
     ] {
         assert_eq!(
             near(&format!("OPTIONS {{ k: 3, filter: {filter} }}"), ""),
@@ -270,6 +279,10 @@ fn what_an_option_cannot_be_is_refused_before_the_run() {
         // without a word.
         (vector(r#"{ filter: LOWER(d.lang) == "de" }"#), filter),
         (vector(r#"{ filter: d.lang == "de" OR d.n == 1 }"#), filter),
+        (
+            vector(r#"{ filter: d.lang == "de" OR d.lang > "x" }"#),
+            filter,
+        ),
         (vector(r#"{ filter: NOT d.lang == "de" }"#), filter),
         (vector(r#"{ filter: d.n == 1 AND d.n == d.m }"#), filter),
         (vector(r#"{ filter: d == "de" }"#), filter),

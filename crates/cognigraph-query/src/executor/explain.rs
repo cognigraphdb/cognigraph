@@ -3,29 +3,25 @@
 //! variables — both executors return the identical document, so the
 //! dual-engine corpus can pin EXPLAIN output like any other query.
 
-use std::collections::HashMap;
-
-use cognigraph_core::{GraphBackend, PredicateOp};
 use serde_json::{Value, json};
 
 use crate::ast::MutationClause;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
-use super::materialize::{
-    ScanPushdown, analyze_scan, is_synthetic_var, traversal_min_confidence, vector_threshold,
-};
+use super::join_values::{Scope, join_paths};
+use super::materialize::is_synthetic_var;
+use super::pushdown::{ScanPushdown, analyze_scan, traversal_min_confidence, vector_threshold};
 use super::run::AnalyzeState;
 use super::top_k::{render_limit_pushdown, render_option, render_top_k};
 use super::traversal::is_correlated_start;
 use super::{ExecutionError, validation};
-use crate::comparison::PushValue;
 use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
 use crate::traversal_options;
 
 pub(super) fn explain_plan(plan: &LogicalPlan) -> Result<Vec<Value>, ExecutionError> {
     let mut sources = Vec::new();
     let mut pipeline = Vec::new();
-    describe_plan(plan, 0, &mut sources, &mut pipeline)?;
+    describe_plan(plan, None, 0, &mut sources, &mut pipeline)?;
 
     if let Some(mutation) = &plan.mutation {
         pipeline.push(mutation_desc(mutation));
@@ -45,9 +41,6 @@ pub(super) fn explain_plan(plan: &LogicalPlan) -> Result<Vec<Value>, ExecutionEr
     })])
 }
 
-/// Walk one plan level: body ops into `pipeline` strings, every For source
-/// into `sources` (pre-order over subqueries, matching execution's site
-/// numbering; `depth` marks subquery nesting).
 /// Marks an op the planner moved past SORT/LIMIT (move-calculations-down).
 fn deferred_note(plan: &LogicalPlan, index: usize) -> &'static str {
     match plan.deferred_start {
@@ -56,16 +49,22 @@ fn deferred_note(plan: &LogicalPlan, index: usize) -> &'static str {
     }
 }
 
+/// Walk one plan level: body ops into `pipeline` strings, every For source
+/// into `sources` (pre-order over subqueries, matching execution's site
+/// numbering; `depth` marks subquery nesting, `outer` where it stands).
 fn describe_plan(
     plan: &LogicalPlan,
+    outer: Option<&Scope<'_, '_>>,
     depth: usize,
     sources: &mut Vec<Value>,
     pipeline: &mut Vec<String>,
 ) -> Result<(), ExecutionError> {
+    let first_site = sources.len();
     for (index, op) in plan.body.iter().enumerate() {
+        let scope = Scope::at(plan, index, first_site, outer);
         match op {
             PlanOp::For { var, source } => {
-                sources.push(describe_source(plan, index, var, source, depth)?);
+                sources.push(describe_source(&scope, index, var, source, depth)?);
                 pipeline.push(format!("FOR {var}"));
             }
             PlanOp::Let(let_clause) => pipeline.push(format!(
@@ -87,7 +86,7 @@ fn describe_plan(
                     },
                     deferred_note(plan, index)
                 ));
-                describe_plan(subplan, depth + 1, sources, pipeline)?;
+                describe_plan(subplan, Some(&scope), depth + 1, sources, pipeline)?;
             }
             PlanOp::Filter(_) => pipeline.push("FILTER".into()),
         }
@@ -130,20 +129,29 @@ fn describe_plan(
 }
 
 fn describe_source(
-    plan: &LogicalPlan,
+    scope: &Scope<'_, '_>,
     for_index: usize,
     var: &str,
     source: &PlanSource,
     depth: usize,
 ) -> Result<Value, ExecutionError> {
+    let plan = scope.plan;
     Ok(match source {
-        PlanSource::CollectionScan { collection } => json!({
-            "kind": "collection_scan",
-            "collection": collection,
-            "var": var,
-            "depth": depth,
-            "pushdown": pushdown_json(&analyze_scan(plan, for_index, var)),
-        }),
+        PlanSource::CollectionScan { collection } => {
+            let mut scan = json!({
+                "kind": "collection_scan",
+                "collection": collection,
+                "var": var,
+                "depth": depth,
+                "pushdown": pushdown_json(&analyze_scan(plan, for_index, var)),
+            });
+            // The fields a backend can read it by for the rows before it.
+            let join = join_paths(var, scope);
+            if !join.is_empty() {
+                scan["join"] = join.iter().map(|path| path.join(".")).collect();
+            }
+            scan
+        }
         PlanSource::VarRef(name) => json!({
             "kind": "var_ref",
             "var": var,
@@ -314,98 +322,21 @@ fn stage_labels(plan: &LogicalPlan, depth: usize, out: &mut Vec<(usize, String)>
 /// Sources in site pre-order, mirroring materialization's numbering.
 fn source_descriptions(
     plan: &LogicalPlan,
+    outer: Option<&Scope<'_, '_>>,
     depth: usize,
     out: &mut Vec<Value>,
 ) -> Result<(), ExecutionError> {
+    let first_site = out.len();
     for (index, op) in plan.body.iter().enumerate() {
+        let scope = Scope::at(plan, index, first_site, outer);
         match op {
             PlanOp::For { var, source } => {
-                out.push(describe_source(plan, index, var, source, depth)?);
+                out.push(describe_source(&scope, index, var, source, depth)?);
             }
             PlanOp::LetSubquery { plan: subplan, .. } => {
-                source_descriptions(subplan, depth + 1, out)?;
+                source_descriptions(subplan, Some(&scope), depth + 1, out)?;
             }
             _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Each For source in report order (`source_descriptions`), with the
-/// collection and pushdown of a collection scan.
-fn scan_sites(plan: &LogicalPlan, out: &mut Vec<Option<(String, ScanPushdown)>>) {
-    for (index, op) in plan.body.iter().enumerate() {
-        match op {
-            PlanOp::For { var, source } => out.push(match source {
-                PlanSource::CollectionScan { collection } => {
-                    Some((collection.clone(), analyze_scan(plan, index, var)))
-                }
-                _ => None,
-            }),
-            PlanOp::LetSubquery { plan: subplan, .. } => scan_sites(subplan, out),
-            _ => {}
-        }
-    }
-}
-
-/// Backend EXPLAIN and EXPLAIN ANALYZE: add `lookup` to every collection
-/// scan whose pushed equality the backend reads from an index, asking the
-/// backend the same question in the same predicate order it answers when
-/// it lists the documents. `bind_vars` is `None` under plain EXPLAIN,
-/// which never reads them; the backend then answers by path alone.
-pub(super) async fn annotate_lookups(
-    plan: &LogicalPlan,
-    backend: &dyn GraphBackend,
-    bind_vars: Option<&HashMap<String, Value>>,
-    report: &mut [Value],
-) -> Result<(), ExecutionError> {
-    let mut sites = Vec::new();
-    scan_sites(plan, &mut sites);
-    let Some(sources) = report
-        .first_mut()
-        .and_then(|report| report.get_mut("sources"))
-        .and_then(Value::as_array_mut)
-    else {
-        return Ok(());
-    };
-    for (source, site) in sources.iter_mut().zip(sites) {
-        let Some((collection, pushdown)) = site else {
-            continue;
-        };
-        for predicate in &pushdown.predicates {
-            // An `==`, or an `IN` list on `_key`, which the primary key
-            // answers one listed key at a time.
-            let key_list = predicate.op == PredicateOp::In && predicate.path == ["_key"];
-            if predicate.op != PredicateOp::Eq && !key_list {
-                continue;
-            }
-            let value = match (bind_vars, &predicate.value) {
-                (Some(binds), value) => match value.resolve(binds) {
-                    Ok(value) => Some(value),
-                    Err(_) => continue,
-                },
-                (None, PushValue::Literal(value)) => Some(value.clone()),
-                (None, _) => None,
-            };
-            let value = if key_list {
-                if value.as_ref().is_some_and(|list| !list.is_array()) {
-                    continue;
-                }
-                None
-            } else {
-                value
-            };
-            let index = backend
-                .equality_index(&collection, &predicate.path, value.as_ref())
-                .await
-                .map_err(super::backend_execution_error)?;
-            if let (Some(index), Some(object)) = (index, source.as_object_mut()) {
-                object.insert(
-                    "lookup".into(),
-                    json!({ "index": index, "field": predicate.path.join(".") }),
-                );
-                break;
-            }
         }
     }
     Ok(())
@@ -423,7 +354,7 @@ pub(super) fn analyze_report(
     result_rows: usize,
 ) -> Result<Vec<Value>, ExecutionError> {
     let mut sources = Vec::new();
-    source_descriptions(plan, 0, &mut sources)?;
+    source_descriptions(plan, None, 0, &mut sources)?;
     for (site, source) in sources.iter_mut().enumerate() {
         if let (Some(stat), Some(obj)) = (state.sites.get(&site), source.as_object_mut()) {
             obj.insert("rows".into(), json!(stat.rows));

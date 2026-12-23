@@ -1,6 +1,7 @@
 mod backend;
 mod batch;
 mod bulk;
+mod candidates;
 pub use bulk::BulkInsertRefusal;
 pub(crate) use indexes::{reads_marker, value_key};
 pub use stored_rows::UniqueConflict;
@@ -25,6 +26,8 @@ mod indexes;
 #[cfg(test)]
 mod key_portability_tests;
 mod lifecycle;
+#[cfg(test)]
+mod list_lookup_tests;
 #[cfg(test)]
 mod lookup_key_bound_tests;
 mod lookup_keys;

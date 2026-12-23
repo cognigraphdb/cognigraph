@@ -301,7 +301,7 @@ fn plan_captures_scope(plan: &LogicalPlan) -> bool {
 /// Identifier roots an expression reads, over-approximated (no scope
 /// tracking): used only to BLOCK deferral, where more names is the safe
 /// direction.
-fn expr_reads_into(expr: &Expr, out: &mut BTreeSet<String>) {
+pub(crate) fn expr_reads_into(expr: &Expr, out: &mut BTreeSet<String>) {
     match expr {
         Expr::Identifier(parts) => {
             if let Some(root) = parts.first() {

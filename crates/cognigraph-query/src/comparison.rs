@@ -1,5 +1,6 @@
-//! Comparisons of one variable's fields with constants, joined by AND: what
-//! a backend can decide by itself. A FILTER hands over those it has, and the
+//! Comparisons of one variable's fields with constants, joined by AND, and
+//! by OR when all are equalities on one field: what a backend can decide by
+//! itself. A FILTER hands over those it has, and the
 //! `filter` option of a search is made of nothing else.
 
 use std::collections::HashMap;
@@ -106,11 +107,15 @@ pub(crate) fn push_conjuncts(expr: &Expr, var: &str, out: &mut Vec<PushPredicate
 }
 
 /// `var.path <op> constant` (either side), for ops whose evaluation can
-/// never error and whose semantics `FieldPredicate::matches` mirrors.
+/// never error and whose semantics `FieldPredicate::matches` mirrors, or an
+/// OR of equalities, see [`any_of`].
 pub(crate) fn as_push_predicate(expr: &Expr, var: &str) -> Option<PushPredicate> {
     let Expr::Binary { left, op, right } = expr else {
         return None;
     };
+    if matches!(op, BinaryOp::Or) {
+        return any_of(expr, var);
+    }
     // `var.path IN <list>` pushes as a membership predicate (the flipped
     // form — constant IN var.path — is array-contains on a document field, a
     // different operation, and stays in-engine).
@@ -153,7 +158,46 @@ pub(crate) fn as_push_predicate(expr: &Expr, var: &str) -> Option<PushPredicate>
     None
 }
 
-fn var_path(expr: &Expr, var: &str) -> Option<Vec<String>> {
+/// `var.path == a OR var.path IN [b, c] OR …` as the one membership it is.
+/// Every term has to compare the same field; a term whose list is a bind
+/// variable may turn out not to be a list, so it is not merged.
+fn any_of(expr: &Expr, var: &str) -> Option<PushPredicate> {
+    let mut path = None;
+    let mut values = Vec::new();
+    // The terms left to right, without recursion: a chain can be long.
+    let mut terms = vec![expr];
+    while let Some(term) = terms.pop() {
+        if let Expr::Binary {
+            left,
+            op: BinaryOp::Or,
+            right,
+        } = term
+        {
+            terms.extend([right.as_ref(), left.as_ref()]);
+            continue;
+        }
+        let term = as_push_predicate(term, var)?;
+        if path.get_or_insert_with(|| term.path.clone()) != &term.path {
+            return None;
+        }
+        match (term.op, term.value) {
+            (PredicateOp::Eq, value) => values.push(value),
+            (PredicateOp::In, PushValue::Literal(Value::Array(items))) => {
+                values.extend(items.into_iter().map(PushValue::Literal));
+            }
+            (PredicateOp::In, PushValue::List(items)) => values.extend(items),
+            _ => return None,
+        }
+    }
+    Some(PushPredicate {
+        path: path?,
+        op: PredicateOp::In,
+        value: list_of(values),
+    })
+}
+
+/// The path of `var.path`.
+pub(crate) fn var_path(expr: &Expr, var: &str) -> Option<Vec<String>> {
     let Expr::Identifier(parts) = expr else {
         return None;
     };
@@ -187,18 +231,22 @@ pub(crate) fn push_value(expr: &Expr) -> Option<PushValue> {
         Expr::BindVar(name) => return Some(PushValue::Bind(name.clone())),
         Expr::Array(items) => {
             let items: Vec<PushValue> = items.iter().map(push_value).collect::<Option<_>>()?;
-            // A list that needs no bind variable is a literal like any other.
-            let literals = items.iter().map(|item| match item {
-                PushValue::Literal(value) => Some(value.clone()),
-                PushValue::Bind(_) | PushValue::List(_) => None,
-            });
-            match literals.collect::<Option<Vec<Value>>>() {
-                Some(literals) => Value::Array(literals),
-                None => return Some(PushValue::List(items)),
-            }
+            return Some(list_of(items));
         }
         _ => return None,
     }))
+}
+
+/// A list that needs no bind variable is a literal like any other.
+fn list_of(items: Vec<PushValue>) -> PushValue {
+    let literals = items.iter().map(|item| match item {
+        PushValue::Literal(value) => Some(value.clone()),
+        PushValue::Bind(_) | PushValue::List(_) => None,
+    });
+    match literals.collect::<Option<Vec<Value>>>() {
+        Some(literals) => PushValue::Literal(Value::Array(literals)),
+        None => PushValue::List(items),
+    }
 }
 
 /// The predicates with their values, or the name of a bind variable that

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::run::RunCx;
 use super::{
-    Env, ExecutionError, backend_execution_error, eval, fetch_together, materialize, run, traversal,
+    ExecutionError, backend_execution_error, eval, fetch_together, materialize, run, traversal,
 };
 use crate::planner::LogicalPlan;
 
@@ -24,8 +24,9 @@ pub(super) async fn execute_read(
     if plan_reads_documents(plan) {
         return run_with_documents(plan, backend, cx, materialized).await;
     }
-    let mut site = 0;
-    run::run_plan(plan, Env::new(), &mut materialized, &mut site, cx, true)
+    let mut head = run::run_plan_head(plan, &mut materialized, cx, true)?;
+    materialize::materialize_deferred(plan, backend, cx, &mut materialized, &mut head.rows).await?;
+    run::run_plan_deferred_tail(plan, head, &mut materialized, cx, true)
 }
 
 /// Ids `DOCUMENT()` asked for but could not resolve, recorded during a run.
@@ -132,7 +133,7 @@ async fn run_with_documents(
     // and whether the head CAN miss is known statically — when it cannot, it
     // runs exactly once and pays no defensive clone of the sites.
     let rounds = round_limit(plan);
-    let head = if head_reads_backend(plan) {
+    let mut head = if head_reads_backend(plan) {
         let mut settled = None;
         for _ in 0..rounds {
             // `single_pass: false` borrows the sites instead of consuming
@@ -171,6 +172,8 @@ async fn run_with_documents(
         head
     };
     let mut sites = materialized;
+    // What decorates the rows is read once it is known which are left.
+    materialize::materialize_deferred(plan, backend, shared, &mut sites, &mut head.rows).await?;
 
     // Tail rounds re-run only the deferred suffix and the projection over the
     // surviving rows. `single_pass: false` borrows the deferred sites instead
@@ -383,7 +386,7 @@ fn hit_of_path(
 
 /// How many places in this expression reach the backend mid-row: each
 /// `DOCUMENT()` call inside it.
-fn expr_reads(expr: &crate::ast::Expr) -> usize {
+pub(super) fn expr_reads(expr: &crate::ast::Expr) -> usize {
     use crate::ast::Expr;
     match expr {
         Expr::FunctionCall { name, args } => {

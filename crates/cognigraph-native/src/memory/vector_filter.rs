@@ -58,7 +58,9 @@ impl NativeBackend {
             let doc = self.fetch_paged(collection_name, key)?;
             Ok(doc.is_some_and(|doc| filter.matches(&doc)))
         };
-        let named = self.indexed_candidates(collection_name, &opts.filter)?;
+        let named = self
+            .indexed_candidates(collection_name, &opts.filter)?
+            .map(|found| found.keys);
         let all = named.as_ref().map_or(sidecar.vectors(), Vec::len);
 
         let mut judged: HashMap<String, bool> = HashMap::new();

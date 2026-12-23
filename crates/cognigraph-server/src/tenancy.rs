@@ -25,8 +25,8 @@ use cognigraph_cache::{
 };
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    GraphBackend, IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TraversalOpts,
+    TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -445,6 +445,18 @@ impl GraphBackend for RoutedBackend {
         self.store()?.equality_index(collection, path, value).await
     }
 
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        self.store()?.filter_index(collection, predicates).await
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        self.store()?.document_count(collection).await
+    }
+
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
         self.store()?.index_answers_equality(collection, name).await
     }
@@ -737,6 +749,18 @@ impl GraphBackend for TenantScoped {
         value: Option<&Value>,
     ) -> Result<Option<String>> {
         scoped!(self, self.inner.equality_index(collection, path, value))
+    }
+
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        scoped!(self, self.inner.filter_index(collection, predicates))
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        scoped!(self, self.inner.document_count(collection))
     }
 
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {

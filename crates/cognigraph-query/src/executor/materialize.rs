@@ -1,26 +1,31 @@
 //! Materialization: the engine-specific phase. Every For site (subquery
 //! plans included, in pre-order) fetches its rows ONCE — decision 4's
 //! materialize-once rule — with per-site projection/filter/limit pushdown
-//! for backend collection scans. Pushed predicates are literal/bind-only,
-//! so a site's materialization is valid for every (re-)execution of the
-//! plan around it, correlated subqueries included.
+//! for backend collection scans. A pushed predicate names constants, or all
+//! the values the rows around the site have (see `join_values.rs`), so a
+//! site's materialization is valid for every (re-)execution of the plan
+//! around it, correlated subqueries included.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::ast::{Expr, LimitClause, MutationClause, ObjectField};
-use crate::comparison::{
-    PushPredicate, PushValue, as_push_predicate, push_conjuncts, resolve_predicates,
-};
+use crate::ast::ObjectField;
+use crate::comparison::resolve_predicates;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
-use cognigraph_core::{GraphBackend, PredicateOp, VectorSearchOpts};
+use cognigraph_core::{GraphBackend, VectorSearchOpts};
 
 use super::backend_execution_error;
 use super::eval::eval_expr;
-use super::run::{Materialized, RunCx, SiteRows};
+use super::join_values::{Scope, join_keys};
+use super::join_walk::narrow;
+use super::pushdown::{
+    analyze_scan, resolve_push_number, traversal_min_confidence, vector_threshold,
+};
+use super::run::{Materialized, RunCx, SiteRows, count_op_sites, deferred_split};
 use super::text_source::TextSource;
 use super::top_k::top_k;
 use super::traversal::{self, is_correlated_start, start_id};
@@ -28,471 +33,269 @@ use super::vector_source::VectorSource;
 use super::{BindVars, Env, ExecutionError, InMemoryDataset, validation};
 
 // ---------------------------------------------------------------------------
-// Pushdown analysis (shared by materialization and EXPLAIN)
-// ---------------------------------------------------------------------------
-
-/// What one collection-scan site can delegate to the backend.
-#[derive(Debug, Clone)]
-pub(super) struct ScanPushdown {
-    /// Projection pushdown target, or None for full documents.
-    pub fields: Option<Vec<String>>,
-    /// Filter conjuncts the backend applies during the scan.
-    pub predicates: Vec<PushPredicate>,
-    /// True when every same-plan FILTER decomposed entirely into pushed
-    /// conjuncts (the engine still re-applies them as a correctness belt).
-    pub all_filters_pushed: bool,
-    /// LIMIT pushdown (offset + count, resolved at run time): only for a
-    /// plan whose body has exactly this one For, with no SORT/COLLECT and no
-    /// residual filters.
-    pub fetch_limit: Option<LimitClause>,
-}
-
-/// Analyze pushdown for the For op at `for_index` in `plan.body`.
-///
-/// Predicates come ONLY from this plan's own body filters: a filter inside
-/// a nested subquery that references this var affects the subquery's rows,
-/// not this source's — hoisting it here would delete outer rows. Projection
-/// fields, by contrast, must include every access from nested plans too.
-pub(super) fn analyze_scan(plan: &LogicalPlan, for_index: usize, var: &str) -> ScanPushdown {
-    let fields = referenced_attributes(plan, var);
-    let mut predicates = Vec::new();
-    let mut all_filters_pushed = true;
-    let mut for_count = 0usize;
-    for op in &plan.body {
-        match op {
-            PlanOp::For { .. } => for_count += 1,
-            PlanOp::Filter(filter) if !push_conjuncts(filter, var, &mut predicates) => {
-                all_filters_pushed = false;
-            }
-            _ => {}
-        }
-    }
-    let single_for = for_count == 1 && matches!(&plan.body[for_index], PlanOp::For { .. });
-    let fetch_limit = match &plan.limit {
-        Some(limit)
-            if single_for
-                && plan.sort.is_none()
-                && plan.collect.is_none()
-                && all_filters_pushed =>
-        {
-            Some(limit.clone())
-        }
-        _ => None,
-    };
-    ScanPushdown {
-        fields,
-        predicates,
-        all_filters_pushed,
-        fetch_limit,
-    }
-}
-
-/// A `var._score >= x` (or `> x`) conjunct anywhere in this plan's body
-/// filters, pushable as the vector-search threshold: top-K-above-threshold
-/// equals filtering top-K, and the engine re-applies the filter anyway
-/// (strict `>` fetches the boundary row; the belt drops it).
-pub(super) fn vector_threshold(plan: &LogicalPlan, var: &str) -> Option<PushValue> {
-    for op in &plan.body {
-        if let PlanOp::Filter(filter) = op
-            && let Some(value) = threshold_conjunct(filter, var)
-        {
-            return Some(value);
-        }
-    }
-    None
-}
-
-pub(super) fn threshold_conjunct(expr: &Expr, var: &str) -> Option<PushValue> {
-    if let Expr::Binary {
-        left,
-        op: crate::ast::BinaryOp::And,
-        right,
-    } = expr
-    {
-        return threshold_conjunct(left, var).or_else(|| threshold_conjunct(right, var));
-    }
-    let predicate = as_push_predicate(expr, var)?;
-    (matches!(predicate.op, PredicateOp::Ge | PredicateOp::Gt)
-        && predicate.path == ["_score".to_string()])
-    .then_some(predicate.value)
-}
-
-/// A `edge_var.confidence >= x` conjunct, pushable as the traversal's
-/// min_confidence ONLY for exact depth 1..1: at deeper ranges, pruning
-/// during expansion also removes paths THROUGH weak edges, which a
-/// post-FILTER does not — different semantics, so no general push.
-pub(super) fn traversal_min_confidence(plan: &LogicalPlan, edge_var: &str) -> Option<PushValue> {
-    for op in &plan.body {
-        if let PlanOp::Filter(filter) = op
-            && let Some(value) = confidence_conjunct(filter, edge_var)
-        {
-            return Some(value);
-        }
-    }
-    None
-}
-
-fn confidence_conjunct(expr: &Expr, edge_var: &str) -> Option<PushValue> {
-    if let Expr::Binary {
-        left,
-        op: crate::ast::BinaryOp::And,
-        right,
-    } = expr
-    {
-        return confidence_conjunct(left, edge_var)
-            .or_else(|| confidence_conjunct(right, edge_var));
-    }
-    let predicate = as_push_predicate(expr, edge_var)?;
-    (matches!(predicate.op, PredicateOp::Ge) && predicate.path == ["confidence".to_string()])
-        .then_some(predicate.value)
-}
-
-pub(super) fn resolve_push_number(
-    value: &PushValue,
-    bind_vars: &BindVars,
-) -> Result<Option<f64>, ExecutionError> {
-    let value = value
-        .resolve(bind_vars)
-        .map_err(ExecutionError::BindVariableNotFound)?;
-    Ok(value.as_f64())
-}
-
-/// The top-level attributes of `var` the plan touches — INCLUDING nested
-/// subquery plans (a correlated subquery may read `var.attr`) — or `None`
-/// when the whole document is needed.
-pub(super) fn referenced_attributes(plan: &LogicalPlan, var: &str) -> Option<Vec<String>> {
-    let mut attrs = std::collections::BTreeSet::new();
-    let mut whole = false;
-    collect_plan_attrs(plan, var, &mut attrs, &mut whole);
-    (!whole).then(|| attrs.into_iter().collect())
-}
-
-fn collect_plan_attrs(
-    plan: &LogicalPlan,
-    var: &str,
-    attrs: &mut std::collections::BTreeSet<String>,
-    whole: &mut bool,
-) {
-    for op in &plan.body {
-        match op {
-            PlanOp::For { source, .. } => match source {
-                PlanSource::Expression(expr) => collect_attrs(expr, var, attrs, whole),
-                PlanSource::VarRef(name) if name == var => *whole = true,
-                PlanSource::VectorSearch { vector, .. } => collect_attrs(vector, var, attrs, whole),
-                PlanSource::TextSearch { query, fields, .. } => {
-                    collect_attrs(query, var, attrs, whole);
-                    collect_attrs(fields, var, attrs, whole);
-                }
-                PlanSource::Traversal { start, .. } => collect_attrs(start, var, attrs, whole),
-                _ => {}
-            },
-            PlanOp::Let(let_clause) => collect_attrs(&let_clause.expr, var, attrs, whole),
-            PlanOp::LetSubquery { plan, .. } => collect_plan_attrs(plan, var, attrs, whole),
-            PlanOp::Filter(filter) => collect_attrs(filter, var, attrs, whole),
-        }
-    }
-    if let Some(collect) = &plan.collect {
-        for binding in &collect.bindings {
-            collect_attrs(&binding.expr, var, attrs, whole);
-        }
-        for aggregate in &collect.aggregates {
-            collect_attrs(&aggregate.expr, var, attrs, whole);
-        }
-        if let Some(into) = &collect.into {
-            match &into.projection {
-                Some(projection) => collect_attrs(projection, var, attrs, whole),
-                // Bare INTO captures the whole per-row environment.
-                None => *whole = true,
-            }
-        }
-    }
-    if let Some(sort) = &plan.sort {
-        for key in &sort.keys {
-            collect_attrs(&key.expr, var, attrs, whole);
-        }
-    }
-    if let Some(projection) = &plan.projection {
-        collect_attrs(projection, var, attrs, whole);
-    }
-    if let Some(mutation) = &plan.mutation {
-        match mutation {
-            MutationClause::Insert { doc, .. } => collect_attrs(doc, var, attrs, whole),
-            MutationClause::Update { key, with, .. }
-            | MutationClause::Replace { key, with, .. } => {
-                collect_attrs(key, var, attrs, whole);
-                collect_attrs(with, var, attrs, whole);
-            }
-            MutationClause::Remove { key, .. } => collect_attrs(key, var, attrs, whole),
-            MutationClause::Upsert {
-                search,
-                insert,
-                update,
-                ..
-            } => {
-                collect_attrs(search, var, attrs, whole);
-                collect_attrs(insert, var, attrs, whole);
-                collect_attrs(update, var, attrs, whole);
-            }
-        }
-    }
-}
-
-fn collect_attrs(
-    expr: &Expr,
-    var: &str,
-    attrs: &mut std::collections::BTreeSet<String>,
-    whole: &mut bool,
-) {
-    match expr {
-        Expr::Identifier(parts) => {
-            if parts.first().is_some_and(|root| root == var) {
-                match parts.get(1) {
-                    Some(attr) => {
-                        attrs.insert(attr.clone());
-                    }
-                    None => *whole = true,
-                }
-            }
-        }
-        Expr::Field { base, .. } => collect_attrs(base, var, attrs, whole),
-        Expr::Index { base, index } => {
-            collect_attrs(base, var, attrs, whole);
-            collect_attrs(index, var, attrs, whole);
-        }
-        Expr::Conditional {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_attrs(condition, var, attrs, whole);
-            collect_attrs(then_branch, var, attrs, whole);
-            collect_attrs(else_branch, var, attrs, whole);
-        }
-        Expr::Array(items) => items
-            .iter()
-            .for_each(|item| collect_attrs(item, var, attrs, whole)),
-        Expr::Object(fields) => fields
-            .iter()
-            .for_each(|field| collect_attrs(&field.value, var, attrs, whole)),
-        Expr::Unary { expr, .. } => collect_attrs(expr, var, attrs, whole),
-        Expr::Binary { left, right, .. } => {
-            collect_attrs(left, var, attrs, whole);
-            collect_attrs(right, var, attrs, whole);
-        }
-        Expr::FunctionCall { args, .. } => args
-            .iter()
-            .for_each(|arg| collect_attrs(arg, var, attrs, whole)),
-        Expr::Subquery(_) => {
-            // Subqueries are pre-planned into PlanOp::LetSubquery; an Expr
-            // subquery inside a plan expression cannot occur.
-        }
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Backend materialization (async)
 // ---------------------------------------------------------------------------
 
+/// Reads the sources of a plan, except those of the part of its body that
+/// runs after `LIMIT`: [`materialize_deferred`] does, for the rows left.
 pub(super) async fn materialize_backend(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
     cx: &RunCx<'_>,
 ) -> Result<Materialized, ExecutionError> {
     let mut sites = Materialized::new();
-    let mut site = 0usize;
-    materialize_backend_plan(plan, backend, cx, &mut sites, &mut site).await?;
+    let mut reading = Reading {
+        backend,
+        cx,
+        sites: &mut sites,
+        standing: &mut [],
+    };
+    reading.body(plan, 0..deferred_split(plan), 0, None).await?;
     Ok(sites)
 }
 
-async fn materialize_backend_plan(
+/// Reads what `plan` moved past `LIMIT`, for the `rows` that passed it.
+pub(super) async fn materialize_deferred(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
     cx: &RunCx<'_>,
     sites: &mut Materialized,
-    site: &mut usize,
+    rows: &mut [Env],
 ) -> Result<(), ExecutionError> {
-    for (index, op) in plan.body.iter().enumerate() {
-        match op {
-            PlanOp::For { var, source } => {
-                let this_site = *site;
-                *site += 1;
-                match source {
-                    PlanSource::CollectionScan { collection } => {
-                        let pushdown = analyze_scan(plan, index, var);
-                        let fetch_limit = pushdown
-                            .fetch_limit
-                            .as_ref()
-                            .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
-                            .transpose()?
-                            .map(super::limit::ResolvedLimit::fetch_len);
-                        // Never fetch more than the source-row cap can admit.
-                        let fetch_limit = cx.begin_source_read(fetch_limit)?;
-                        let fetch_started = std::time::Instant::now();
-                        let rows = if pushdown.predicates.is_empty() {
-                            match &pushdown.fields {
-                                Some(fields) => backend
-                                    .list_documents_projected(collection, fields, fetch_limit, None)
-                                    .await
-                                    .map_err(backend_execution_error)?,
-                                None => backend
-                                    .list_documents(collection, fetch_limit, None)
-                                    .await
-                                    .map_err(backend_execution_error)?,
-                            }
-                        } else {
-                            let predicates = resolve_predicates(&pushdown.predicates, cx.bind_vars)
-                                .map_err(ExecutionError::BindVariableNotFound)?;
-                            backend
-                                .list_documents_filtered(
-                                    collection,
-                                    &predicates,
-                                    pushdown.fields.as_deref(),
-                                    fetch_limit,
-                                    None,
-                                )
-                                .await
-                                .map_err(backend_execution_error)?
-                        };
-                        cx.charge(rows.len())?;
-                        cx.record_site(
-                            this_site,
-                            rows.len(),
-                            fetch_started.elapsed().as_secs_f64() * 1000.0,
-                        );
-                        keep_site(cx, sites, this_site, SiteRows::Docs(rows))?;
-                    }
-                    PlanSource::VectorSearch {
-                        collection,
-                        vector,
-                        options,
-                    } => {
-                        let fetch_started = std::time::Instant::now();
-                        let source = VectorSource {
-                            var,
+    let mut reading = Reading {
+        backend,
+        cx,
+        sites,
+        standing: rows,
+    };
+    let deferred = deferred_split(plan)..plan.body.len();
+    reading.body(plan, deferred, 0, None).await
+}
+
+/// The sources of a plan, being read from a backend.
+struct Reading<'a, 'q> {
+    backend: &'a dyn GraphBackend,
+    cx: &'a RunCx<'q>,
+    sites: &'a mut Materialized,
+    /// The rows that passed `LIMIT`.
+    standing: &'a mut [Env],
+}
+
+impl Reading<'_, '_> {
+    /// `first_site` is the site of the first source in the body.
+    async fn body(
+        &mut self,
+        plan: &LogicalPlan,
+        ops: Range<usize>,
+        first_site: usize,
+        outer: Option<&Scope<'_, '_>>,
+    ) -> Result<(), ExecutionError> {
+        let Self { backend, cx, .. } = *self;
+        let mut site = first_site
+            + plan.body[..ops.start]
+                .iter()
+                .map(count_op_sites)
+                .sum::<usize>();
+        for (index, op) in plan.body.iter().enumerate().take(ops.end).skip(ops.start) {
+            let scope = Scope::at(plan, index, first_site, outer);
+            match op {
+                PlanOp::For { var, source } => {
+                    let this_site = site;
+                    site += 1;
+                    match source {
+                        PlanSource::CollectionScan { collection } => {
+                            self.scan(&scope, index, var, collection, this_site).await?;
+                        }
+                        PlanSource::VectorSearch {
                             collection,
                             vector,
-                            opts: vector_opts(plan, index, var, options, cx.bind_vars)?,
-                        };
-                        let rows = source.search_backend(backend, cx).await?;
-                        cx.record_site(
-                            this_site,
-                            rows.len(),
-                            fetch_started.elapsed().as_secs_f64() * 1000.0,
-                        );
-                        keep_site(cx, sites, this_site, SiteRows::Envs(rows))?;
-                    }
-                    PlanSource::TextSearch {
-                        collection,
-                        query,
-                        fields,
-                        options,
-                    } => {
-                        let fetch_started = std::time::Instant::now();
-                        let options =
-                            search_options::read(TEXT_SEARCH, var, options).map_err(validation)?;
-                        let source = TextSource {
-                            var,
+                            options,
+                        } => {
+                            let fetch_started = std::time::Instant::now();
+                            let source = VectorSource {
+                                var,
+                                collection,
+                                vector,
+                                opts: vector_opts(plan, index, var, options, cx.bind_vars)?,
+                            };
+                            let rows = source.search_backend(backend, cx).await?;
+                            cx.record_site(
+                                this_site,
+                                rows.len(),
+                                fetch_started.elapsed().as_secs_f64() * 1000.0,
+                            );
+                            keep_site(cx, self.sites, this_site, SiteRows::Envs(rows))?;
+                        }
+                        PlanSource::TextSearch {
                             collection,
                             query,
                             fields,
-                            top_k: top_k(plan, index, var, &options, cx.bind_vars)?,
-                        };
-                        let rows = source.search_backend(backend, cx).await?;
-                        cx.record_site(
-                            this_site,
-                            rows.len(),
-                            fetch_started.elapsed().as_secs_f64() * 1000.0,
-                        );
-                        keep_site(cx, sites, this_site, SiteRows::Envs(rows))?;
-                    }
-                    PlanSource::Traversal {
-                        edge_var,
-                        path_var,
-                        start,
-                        min_depth,
-                        max_depth,
-                        ..
-                    } => {
-                        let fetch_started = std::time::Instant::now();
-                        let min_confidence = if *min_depth == 1 && *max_depth == 1 {
-                            match traversal_min_confidence(plan, edge_var) {
-                                Some(value) => resolve_push_number(&value, cx.bind_vars)?,
-                                None => None,
-                            }
-                        } else {
-                            None
-                        };
-                        let opts = traversal::opts(source, min_confidence, cx.bind_vars)?;
-                        // A start that reads the enclosing row has no value yet
-                        // — it is resolved per row during the run (D2).
-                        if is_correlated_start(start) {
-                            sites.insert(
+                            options,
+                        } => {
+                            let fetch_started = std::time::Instant::now();
+                            let options = search_options::read(TEXT_SEARCH, var, options)
+                                .map_err(validation)?;
+                            let source = TextSource {
+                                var,
+                                collection,
+                                query,
+                                fields,
+                                top_k: top_k(plan, index, var, &options, cx.bind_vars)?,
+                            };
+                            let rows = source.search_backend(backend, cx).await?;
+                            cx.record_site(
                                 this_site,
-                                SiteRows::CorrelatedTraversal {
-                                    opts,
-                                    bind_edge: !is_synthetic_var(edge_var),
-                                    bind_path: !is_synthetic_var(path_var),
-                                },
+                                rows.len(),
+                                fetch_started.elapsed().as_secs_f64() * 1000.0,
                             );
-                            continue;
+                            keep_site(cx, self.sites, this_site, SiteRows::Envs(rows))?;
                         }
-                        let start_vertex = start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
-                        cx.begin_source_read(None)?;
-                        let paths = backend
-                            .traverse(&start_vertex, &opts)
-                            .await
-                            .map_err(backend_execution_error)?;
-                        cx.charge(paths.len())?;
-                        cx.record_site(
-                            this_site,
-                            paths.len(),
-                            fetch_started.elapsed().as_secs_f64() * 1000.0,
-                        );
-                        // Bind only what the query can read, as a correlated
-                        // traversal does: an edge or path it did not name is
-                        // neither built nor kept (serializing a path copies
-                        // every vertex and edge on it).
-                        let bind_edge = !is_synthetic_var(edge_var);
-                        let bind_path = !is_synthetic_var(path_var);
-                        let envs = paths
-                            .into_iter()
-                            .map(|path| {
-                                let vertex = path
-                                    .vertices
-                                    .last()
-                                    .map(|vertex| (**vertex).clone())
-                                    .unwrap_or(Value::Null);
-                                let mut env = HashMap::from([(var.clone(), vertex.into())]);
-                                if bind_edge {
-                                    let edge = path
-                                        .edges
+                        PlanSource::Traversal {
+                            edge_var,
+                            path_var,
+                            start,
+                            min_depth,
+                            max_depth,
+                            ..
+                        } => {
+                            let fetch_started = std::time::Instant::now();
+                            let min_confidence = if *min_depth == 1 && *max_depth == 1 {
+                                match traversal_min_confidence(plan, edge_var) {
+                                    Some(value) => resolve_push_number(&value, cx.bind_vars)?,
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            };
+                            let opts = traversal::opts(source, min_confidence, cx.bind_vars)?;
+                            // A start that reads the enclosing row has no value yet
+                            // — it is resolved per row during the run (D2).
+                            if is_correlated_start(start) {
+                                self.sites.insert(
+                                    this_site,
+                                    SiteRows::CorrelatedTraversal {
+                                        opts,
+                                        bind_edge: !is_synthetic_var(edge_var),
+                                        bind_path: !is_synthetic_var(path_var),
+                                    },
+                                );
+                                continue;
+                            }
+                            let start_vertex =
+                                start_id(eval_expr(start, &Env::new(), &cx.eval())?)?;
+                            cx.begin_source_read(None)?;
+                            let paths = backend
+                                .traverse(&start_vertex, &opts)
+                                .await
+                                .map_err(backend_execution_error)?;
+                            cx.charge(paths.len())?;
+                            cx.record_site(
+                                this_site,
+                                paths.len(),
+                                fetch_started.elapsed().as_secs_f64() * 1000.0,
+                            );
+                            // Bind only what the query can read, as a correlated
+                            // traversal does: an edge or path it did not name is
+                            // neither built nor kept (serializing a path copies
+                            // every vertex and edge on it).
+                            let bind_edge = !is_synthetic_var(edge_var);
+                            let bind_path = !is_synthetic_var(path_var);
+                            let envs = paths
+                                .into_iter()
+                                .map(|path| {
+                                    let vertex = path
+                                        .vertices
                                         .last()
-                                        .map(|edge| (**edge).clone())
+                                        .map(|vertex| (**vertex).clone())
                                         .unwrap_or(Value::Null);
-                                    env.insert(edge_var.clone(), edge.into());
-                                }
-                                if bind_path {
-                                    let path_value =
-                                        serde_json::to_value(path).unwrap_or(Value::Null);
-                                    env.insert(path_var.clone(), path_value.into());
-                                }
-                                env
-                            })
-                            .collect();
-                        keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
+                                    let mut env = HashMap::from([(var.clone(), vertex.into())]);
+                                    if bind_edge {
+                                        let edge = path
+                                            .edges
+                                            .last()
+                                            .map(|edge| (**edge).clone())
+                                            .unwrap_or(Value::Null);
+                                        env.insert(edge_var.clone(), edge.into());
+                                    }
+                                    if bind_path {
+                                        let path_value =
+                                            serde_json::to_value(path).unwrap_or(Value::Null);
+                                        env.insert(path_var.clone(), path_value.into());
+                                    }
+                                    env
+                                })
+                                .collect();
+                            keep_site(cx, self.sites, this_site, SiteRows::Envs(envs))?;
+                        }
+                        // Runtime-only sources: nothing to materialize.
+                        PlanSource::VarRef(_) | PlanSource::Expression(_) => {}
                     }
-                    // Runtime-only sources: nothing to materialize.
-                    PlanSource::VarRef(_) | PlanSource::Expression(_) => {}
                 }
+                PlanOp::LetSubquery { plan: subplan, .. } => {
+                    Box::pin(self.body(subplan, 0..subplan.body.len(), site, Some(&scope))).await?;
+                    site += count_op_sites(op);
+                }
+                _ => {}
             }
-            PlanOp::LetSubquery { plan: subplan, .. } => {
-                Box::pin(materialize_backend_plan(subplan, backend, cx, sites, site)).await?;
-            }
-            _ => {}
         }
+        Ok(())
     }
-    Ok(())
+
+    /// Reads one collection, only the documents the query can use where that is
+    /// known by now.
+    async fn scan(
+        &mut self,
+        scope: &Scope<'_, '_>,
+        index: usize,
+        var: &str,
+        collection: &str,
+        site: usize,
+    ) -> Result<(), ExecutionError> {
+        let Self { backend, cx, .. } = *self;
+        let plan = scope.plan;
+        let pushdown = analyze_scan(plan, index, var);
+        let fetch_limit = pushdown
+            .fetch_limit
+            .as_ref()
+            .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
+            .transpose()?
+            .map(super::limit::ResolvedLimit::fetch_len);
+        let mut predicates = resolve_predicates(&pushdown.predicates, cx.bind_vars)
+            .map_err(ExecutionError::BindVariableNotFound)?;
+        // The values are held until the documents are read.
+        let mark = cx.memory.mark();
+        let keys = join_keys(var, scope);
+        let joined = narrow(collection, &keys, backend, cx, self.sites, self.standing).await?;
+        let joined_keys = joined.len();
+        predicates.extend(joined);
+        // Never fetch more than the source-row cap can admit.
+        let fetch_limit = cx.begin_source_read(fetch_limit)?;
+        let fetch_started = std::time::Instant::now();
+        let fields = pushdown.fields.as_deref();
+        let rows = match (predicates.as_slice(), fields) {
+            ([], Some(fields)) => {
+                backend
+                    .list_documents_projected(collection, fields, fetch_limit, None)
+                    .await
+            }
+            ([], None) => backend.list_documents(collection, fetch_limit, None).await,
+            (predicates, fields) => {
+                backend
+                    .list_documents_filtered(collection, predicates, fields, fetch_limit, None)
+                    .await
+            }
+        }
+        .map_err(backend_execution_error)?;
+        cx.memory.release_to(mark);
+        cx.charge(rows.len())?;
+        cx.record_site(
+            site,
+            rows.len(),
+            fetch_started.elapsed().as_secs_f64() * 1000.0,
+        );
+        cx.record_filter(site, predicates, joined_keys);
+        keep_site(cx, self.sites, site, SiteRows::Docs(rows))
+    }
 }
 
 // ---------------------------------------------------------------------------

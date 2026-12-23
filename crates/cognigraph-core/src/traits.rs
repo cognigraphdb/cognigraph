@@ -402,8 +402,9 @@ pub trait GraphBackend: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// The index `list_documents_filtered` reads instead of scanning when a
-    /// predicate is `path == value`: `"primary"` for `_key`, otherwise an
+    /// The index `list_documents_filtered` can read instead of scanning when
+    /// a predicate is `path == value`, or `path IN values` with a short list
+    /// of such values: `"primary"` for `_key`, otherwise an
     /// index name from `list_indexes`. `value` is `None` when it is not yet
     /// known (EXPLAIN over a bind variable); the answer then covers the
     /// values the backend can look up. Results never depend on it — it
@@ -414,6 +415,25 @@ pub trait GraphBackend: Send + Sync {
         _path: &[String],
         _value: Option<&serde_json::Value>,
     ) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// The index `list_documents_filtered` reads for exactly this filter,
+    /// `None` when it scans. `equality_index` says which index can answer a
+    /// predicate; this one says which of them did, and whether an `IN` list
+    /// was short enough to be looked up at all.
+    async fn filter_index(
+        &self,
+        _collection: &str,
+        _predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        Ok(None)
+    }
+
+    /// How many documents a collection holds, when the backend knows without
+    /// reading them. CGQL uses it to decide whether a join is worth
+    /// narrowing to the values its outer rows have; without it none is.
+    async fn document_count(&self, _collection: &str) -> Result<Option<usize>> {
         Ok(None)
     }
 

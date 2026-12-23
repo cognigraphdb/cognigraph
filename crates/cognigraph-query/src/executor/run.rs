@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cognigraph_core::FieldPredicate;
 use serde_json::Value;
 
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
@@ -150,9 +151,24 @@ pub(super) struct SiteStat {
     pub fetches: u64,
 }
 
+/// What a collection was read by.
+#[derive(Debug, Default)]
+pub(super) struct SiteFilter {
+    pub predicates: Vec<FieldPredicate>,
+    /// How many of them, the last ones, came from rows read before.
+    pub joined: usize,
+}
+
+impl SiteFilter {
+    pub fn joined(&self) -> &[FieldPredicate] {
+        &self.predicates[self.predicates.len() - self.joined..]
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct AnalyzeState {
     pub sites: HashMap<usize, SiteStat>,
+    pub filters: HashMap<usize, SiteFilter>,
     pub stages: Vec<StageStat>,
     pub document_fetches: u64,
     pub document_fetch_ms: f64,
@@ -278,6 +294,16 @@ impl<'a> RunCx<'a> {
             stat.rows += rows as u64;
             stat.fetch_ms += fetch_ms;
             stat.fetches += 1;
+        }
+    }
+
+    pub fn record_filter(&self, site: usize, predicates: Vec<FieldPredicate>, joined: usize) {
+        if let Some(analyze) = &self.analyze
+            && let Ok(mut state) = analyze.lock()
+        {
+            state
+                .filters
+                .insert(site, SiteFilter { predicates, joined });
         }
     }
 
@@ -439,14 +465,16 @@ pub(super) fn stage_count(plan: &LogicalPlan) -> usize {
 /// Number of For sites a plan consumes, nested subqueries included — used
 /// to keep site numbering aligned across per-row subquery re-executions.
 pub(super) fn count_sites(plan: &LogicalPlan) -> usize {
-    plan.body
-        .iter()
-        .map(|op| match op {
-            PlanOp::For { .. } => 1,
-            PlanOp::LetSubquery { plan, .. } => count_sites(plan),
-            _ => 0,
-        })
-        .sum()
+    plan.body.iter().map(count_op_sites).sum()
+}
+
+/// The sites one op of a body consumes.
+pub(super) fn count_op_sites(op: &PlanOp) -> usize {
+    match op {
+        PlanOp::For { .. } => 1,
+        PlanOp::LetSubquery { plan, .. } => count_sites(plan),
+        _ => 0,
+    }
 }
 
 /// Execute a full plan (body + tail) from an initial environment.
@@ -548,15 +576,11 @@ fn run_plan_head_staged(
     let deferred_site = *site;
     let deferred_stage = *stage;
     for op in &plan.body[split..] {
-        match op {
-            PlanOp::For { .. } => *site += 1,
-            PlanOp::LetSubquery { plan: subplan, .. } => {
-                *site += count_sites(subplan);
-                *stage += stage_count(subplan);
-            }
-            _ => {}
-        }
+        *site += count_op_sites(op);
         *stage += 1;
+        if let PlanOp::LetSubquery { plan: subplan, .. } = op {
+            *stage += stage_count(subplan);
+        }
     }
     apply_collect_sort_limit(plan, &mut rows, cx, stage)?;
     Ok(HeadRows {
@@ -601,7 +625,8 @@ pub(super) fn run_plan_deferred_tail(
     apply_projection(plan, &mut rows, cx, &mut stage)
 }
 
-fn deferred_split(plan: &LogicalPlan) -> usize {
+/// Where the part of the body that runs after `LIMIT` starts.
+pub(super) fn deferred_split(plan: &LogicalPlan) -> usize {
     plan.deferred_start
         .unwrap_or(plan.body.len())
         .min(plan.body.len())

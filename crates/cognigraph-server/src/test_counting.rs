@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use cognigraph_core::{
     BatchOp, CollectionInfo, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, PredicateOp, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
     VectorSearchOpts,
 };
 use cognigraph_native::NativeBackend;
@@ -128,6 +128,16 @@ impl GraphBackend for CountingBackend {
     ) -> Result<Option<String>> {
         self.inner.equality_index(c, path, value).await
     }
+    async fn filter_index(
+        &self,
+        c: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        self.inner.filter_index(c, predicates).await
+    }
+    async fn document_count(&self, c: &str) -> Result<Option<usize>> {
+        self.inner.document_count(c).await
+    }
     async fn create_document(&self, c: &str, doc: Value) -> Result<DocumentId> {
         self.wrote(c, &doc);
         self.inner.create_document(c, doc).await
@@ -198,15 +208,7 @@ impl GraphBackend for CountingBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
-        let mut indexed = false;
-        for predicate in predicates.iter().filter(|p| p.op == PredicateOp::Eq) {
-            let index = self
-                .inner
-                .equality_index(c, &predicate.path, Some(&predicate.value))
-                .await?;
-            indexed |= index.is_some();
-        }
-        if !indexed {
+        if self.inner.filter_index(c, predicates).await?.is_none() {
             self.scanned(c);
         }
         let rows = self

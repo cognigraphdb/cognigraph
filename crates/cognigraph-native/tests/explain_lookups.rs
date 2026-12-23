@@ -153,10 +153,10 @@ async fn a_lookup_in_a_subquery_is_reported_on_its_own_source() {
     );
 }
 
-/// `_key IN [...]` reads the listed keys from the primary key, and EXPLAIN
-/// says so; membership in any other field still scans.
+/// `IN` reads the listed values from the index an equality reads, and
+/// EXPLAIN says so.
 #[tokio::test]
-async fn explain_names_the_primary_key_for_a_key_list() {
+async fn explain_names_the_index_a_list_reads() {
     let backend = seeded().await;
     let lookup = |sources: &[Value]| sources[0].get("lookup").cloned();
     for query in [
@@ -188,8 +188,27 @@ async fn explain_names_the_primary_key_for_a_key_list() {
     )
     .await;
     assert_eq!(lookup(&bound_text), None);
+    for (query, index, field) in [
+        (
+            r#"EXPLAIN FOR p IN people FILTER p.email IN ["p1@x"] RETURN p"#,
+            "email_unique",
+            "email",
+        ),
+        (
+            "EXPLAIN FOR p IN people FILTER p.team IN @teams RETURN p",
+            "team_idx",
+            "team",
+        ),
+    ] {
+        assert_eq!(
+            lookup(&sources(&backend, query, json!({})).await),
+            Some(json!({ "index": index, "field": field })),
+            "{query}"
+        );
+    }
     for scan in [
-        r#"EXPLAIN FOR p IN people FILTER p.email IN ["p1@x"] RETURN p"#,
+        r#"EXPLAIN FOR p IN people FILTER p.email IN "p1@x" RETURN p"#,
+        r#"EXPLAIN FOR p IN people FILTER p.name IN ["x"] RETURN p"#,
         r#"EXPLAIN FOR p IN nobody FILTER p._key IN ["x"] RETURN p"#,
     ] {
         assert_eq!(

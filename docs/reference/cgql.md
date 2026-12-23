@@ -233,9 +233,10 @@ knowing before reaching for it:
   fetched once and shared by every run, not copied per run.
 - The join rewrite (`FOR e IN edges FILTER e._to == p._id`) is roughly **twice
   as fast** for a 1-hop question at that scale, because the edge site is grouped
-  once and answered by hash lookup. Prefer the traversal when the outer side is
-  bounded, when the depth exceeds 1 — which no single join clause expresses — or
-  for readability. Measured numbers are in the
+  once and answered by hash lookup; for a few people
+  [only their edges are read](#pushdown-collection-scans). Prefer the traversal
+  when the outer side is bounded, when the depth exceeds 1 — which no single
+  join clause expresses — or for readability. Measured numbers are in the
   [native backend benchmarks](../research/benchmarks/native-backend.md).
 
 `EXPLAIN` reports `correlated` on each traversal source, which is the quickest
@@ -344,8 +345,10 @@ RETURN d
   or looks it up in a list with `IN`. A constant is a string, a number,
   `true`, `false`, `null`, a bind variable, or a list of those. They mean what
   they mean in a `FILTER`: a missing field is null, and values of different
-  types are never ordered. Anything else, such as `OR`, a function or another
-  variable, is an error here and belongs in a `FILTER` with a larger `k`.
+  types are never ordered. Equalities on one field may be joined by `OR`,
+  since they are such a list: `d.lang == "de" OR d.lang == "fr"`. Anything
+  else, such as another `OR`, a function or another variable, is an error here
+  and belongs in a `FILTER` with a larger `k`.
 - `d._score` is not known before the search, so a threshold on it is a `FILTER`.
 - Values of `k` and `model` are literals or bind variables. An unknown option,
   one given twice and a value of another kind are errors.
@@ -353,9 +356,9 @@ RETURN d
 The filter is checked for each vector as the index is scanned. In paged mode,
 where documents are not in memory, the nearest documents are read and checked
 first, which is quick when many documents pass. When too few of them do, the
-search reads the documents that an index on a field compared with `==` names,
-as a `FILTER` does, or without such an index the whole collection. There, an
-index on the filtered field is worth having.
+search reads the documents that an index on a field compared with `==` or a
+short `IN` list names, as a `FILTER` does, or without such an index the whole
+collection. There, an index on the filtered field is worth having.
 
 ## Text Search Source
 
@@ -1402,15 +1405,18 @@ work. Iterating `null` yields no rows (missing document fields); iterating
 any other non-array is an error.
 
 Execution: every collection-scan site is **materialized once** per query
-with its own projection/filter pushdown; nested loops run in memory.
-Correlated join predicates are evaluated in-engine. A top-level `FILTER`
+with its own projection/filter pushdown, in the order written; nested loops
+run in memory. When few rows reach a collection `FOR b` with a condition
+`b.path == expr`, only the documents with their values are read from it (see
+[joins](#pushdown-collection-scans)). A top-level `FILTER`
 conjunct `b.path == expr` on a collection `FOR b`, where `expr` does not read
 `b` and reads only variables bound before `FOR b` (no subquery), groups
 that collection by `b.path` once and answers each outer row by hash lookup;
 the whole `FILTER` still applies to what the lookup returns. When `expr`
 reads `b` anywhere (inside a conditional, a function argument, a field of a
 call), or reads a variable bound by a later `FOR`, the pair is evaluated
-row by row instead. EXPLAIN shows
+row by row instead. A document that is not read, or that the lookup does not
+return, cannot fail the query through another condition. EXPLAIN shows
 each source's strategy. LIMIT pushdown applies only to single-FOR bodies.
 
 ### Subqueries (LET and expression positions)
@@ -1484,14 +1490,18 @@ returns a single row:
 `traversal`, with its options as `min_confidence` and `unique_vertices`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
+A `collection_scan` that can be read for the values of a
+[join](#pushdown-collection-scans) lists the fields as `"join": ["customer"]`.
+
 Both executors return the identical document, except that a storage
-backend adds `lookup` to a `collection_scan` whose pushed equality it reads
-from an index instead of scanning:
+backend adds `lookup` to a `collection_scan` with an index it can read
+instead of scanning, for a pushed `==` or `IN` or for a join:
 `"lookup": {"index": "email_unique", "field": "email"}`, or
-`{"index": "primary", "field": "_key"}` for the primary key (see
+`{"index": "primary", "field": "_key"}` for the primary key, or
+`{"index": "adjacency", "field": "_from"}` for the edges of a vertex (see
 [index lookups](#pushdown-collection-scans)). Plain `EXPLAIN` decides it
-from the path, without the bind value; `EXPLAIN ANALYZE` decides it for the
-bound value. `EXPLAIN` and `ANALYZE` are reserved words.
+from the path, without bind values or the size of a list. `EXPLAIN` and
+`ANALYZE` are reserved words.
 
 ### EXPLAIN ANALYZE
 
@@ -1522,6 +1532,10 @@ aggregate across their per-row executions. Each stage also reports
 
 Materialized sources report actual `rows`, `fetches`, and `fetch_ms`; a
 correlated traversal aggregates fetches for its distinct start values.
+On a storage backend `lookup` is the index a collection was read by, and is
+absent when it was scanned; for an index on several fields `field` names them
+all, as in `"team, status"`. A collection read for the values of a join has
+`join_values`, the number of values for each field: `{"customer": 12}`.
 `stats.document_fetches` counts distinct backend lookup attempts, including
 absent documents, and `stats.document_fetch_ms` measures their combined wall
 time. `stats.source_rows` is the cumulative budget-unit count defined above.
@@ -1549,14 +1563,18 @@ The executor delegates work to the backend when semantics allow:
   var.path` — is array-contains on a document field and stays in-engine). Semantics are identical to in-engine evaluation (numbers
   compare by value, strings lexicographically, mixed types never order,
   missing paths read null); the engine re-applies filters after the fetch
-  as a correctness belt. Anything else (OR, functions, LET references)
-  stays in-engine as a residual filter.
+  as a correctness belt. An `OR` whose every term is an equality, or an `IN`
+  with a written list, on the same field is pushed as the one list it is:
+  `d.kind == "a" OR d.kind == "b"` is `d.kind IN ["a", "b"]`. Anything else
+  (another `OR`, functions, other variables) stays in-engine as a residual
+  filter.
 - **Index lookups** — a pushed `var._key == value` reads that one
   document, a pushed `var._key IN [...]` (literal list or bound list)
   reads the listed keys that exist, and a pushed `var.field == value` on a single-field unique
   index reads the documents the index names, instead of scanning; the
   other pushed predicates are then checked on what was read, so results
-  are those of the scan. The value must be a string, a boolean or a number
+  are those of the scan. On an edge collection `_from` and `_to` are looked
+  up in the index that traversals use. The value must be a string, a boolean or a number
   (stored integers and doubles that equal it are all found; above 2^53 an
   integer finds only itself); `null`, arrays and objects scan. A path
   segment that itself contains `.` names a literal key and never uses an
@@ -1565,9 +1583,38 @@ The executor delegates work to the backend when semantics allow:
   its fields come to more than 256 combinations (five zero-valued fields
   give 243, six give 729); then a narrower index answers or the filter
   scans, with the same rows. Compound unique constraints are not
-  used for reads. EXPLAIN reports a single-field index, and the primary key
-  for a `_key` list, as `lookup`; a lookup through a compound non-unique
-  index is not shown there.
+  used for reads. EXPLAIN reports a single-field index as `lookup`; a lookup
+  through a compound non-unique index is shown by `EXPLAIN ANALYZE` only.
+- **Lists** — an `IN` list, an `OR` of equalities included, is looked up
+  value by value in the same indexes, also together with `==` on the other
+  fields of a compound one. It is looked up while it is short: its values and
+  the documents they name may come to an eighth of the collection, or 16 when
+  that is more. Past that one scan costs less than as many single reads, and
+  the collection is scanned; a list of `_key` values has no such limit. A list
+  with `null`, an array or an object in it scans. When an `==` has an index
+  too, the list is read only if it names fewer documents.
+- **Joins** — a condition that compares a field of a collection with a value
+  from the rows before it, `o.customer == c._key` or
+  `o.customer IN c.accounts`, limits what is read to the documents with
+  their values, as if the query had listed them. An index on the field makes
+  it a lookup under the rules above; without one the collection is walked once
+  and the other documents are not copied out of it. The conditions on those
+  rows apply first, functions and `LET` included, and so does a `LIMIT` that
+  a subquery only decorates: a page of 10 rows with a subquery each reads the
+  documents of those 10. It is done when
+  - the condition is an `AND`-conjunct of a `FILTER` in the body of the
+    scan, and its value is computed from variables bound before it, from
+    sources, lists and `LET` expressions. A value from a `LET` subquery, a
+    traversal that starts at a row or `DOCUMENT()` is known only when the
+    query runs, and an array or object is compared element by element: these
+    read the collection;
+  - there are at most an eighth as many distinct values as documents in the
+    collection, or 16 when that is more, and finding them is no more work than
+    reading the collection. Long strings and lists that the conditions read
+    count by their size.
+
+  Every other join reads the collection and is answered by hash lookup or row
+  by row, with the same rows in the same order.
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.

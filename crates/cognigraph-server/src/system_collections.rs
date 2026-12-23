@@ -20,7 +20,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    GraphBackend, IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TraversalOpts,
+    TraversalPath,
 };
 
 use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
@@ -642,6 +643,26 @@ impl GraphBackend for GuardedBackend {
         self.inner.equality_index(collection, path, value).await
     }
 
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.filter_index(collection, predicates).await
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        // A hidden collection has no size to tell.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.document_count(collection).await
+    }
+
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
         // Describes an access path only; a hidden collection has none.
         if deny_system_collection(collection).is_err() {
@@ -669,6 +690,9 @@ impl GraphBackend for GuardedBackend {
         }
     }
 }
+
+#[cfg(test)]
+mod access_path_tests;
 
 #[cfg(test)]
 mod tests {

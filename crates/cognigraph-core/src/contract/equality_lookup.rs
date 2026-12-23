@@ -1,6 +1,6 @@
-//! An equality filter returns exactly what a scan would, whether a backend
-//! answers it from a unique index, a non-unique index, the primary key or by
-//! scanning:
+//! An equality filter, or a list of values, returns exactly what a scan
+//! would, whether a backend answers it from a unique index, a non-unique
+//! index, the primary key or by scanning:
 //! present, absent, null, sparse-exempt and integer-versus-float values,
 //! nested paths, literal dotted keys, paging and writes after a lookup.
 
@@ -15,6 +15,13 @@ fn eq(path: &[&str], value: Value) -> FieldPredicate {
         path: path.iter().map(|p| p.to_string()).collect(),
         op: PredicateOp::Eq,
         value,
+    }
+}
+
+fn any_of(path: &[&str], values: &[Value]) -> FieldPredicate {
+    FieldPredicate {
+        op: PredicateOp::In,
+        ..eq(path, Value::Array(values.to_vec()))
     }
 }
 
@@ -69,6 +76,26 @@ async fn same_as_scan(backend: &dyn GraphBackend, col: &str, predicates: &[Field
         expected,
         "{predicates:?}"
     );
+}
+
+/// Lists of the probes on `code`, two and three neighbours at a time and all
+/// of them, equal to the scan.
+async fn lists_same_as_scan(backend: &dyn GraphBackend, col: &str, probes: &[Value]) {
+    for width in [0, 2, 3, probes.len()] {
+        for values in probes.windows(width.max(1)) {
+            let values = &values[..width];
+            same_as_scan(backend, col, &[any_of(&["code"], values)]).await;
+            same_as_scan(
+                backend,
+                col,
+                &[
+                    any_of(&["mail"], &[json!("m1"), json!("i7@x"), json!("s@x")]),
+                    any_of(&["code"], values),
+                ],
+            )
+            .await;
+        }
+    }
 }
 
 /// Every probe on `code`, alone and paired with each `mail`, and the sparse
@@ -172,6 +199,7 @@ pub async fn equality_lookup_contract(backend: &dyn GraphBackend, prefix: &str) 
     for probe in &probes {
         same_as_scan(backend, &col, &[eq(&["code"], probe.clone())]).await;
     }
+    lists_same_as_scan(backend, &col, &probes).await;
     // A null probe on a non-sparse constraint: absent and null both match.
     same_as_scan(backend, &col, &[eq(&["mail"], json!(null))]).await;
     same_as_scan(backend, &col, &[eq(&["mail"], json!("z@x"))]).await;
@@ -317,6 +345,7 @@ pub async fn equality_lookup_contract(backend: &dyn GraphBackend, prefix: &str) 
         .await
         .unwrap();
     non_unique_same_as_scan(backend, &multi, &probes).await;
+    lists_same_as_scan(backend, &multi, &probes).await;
     let sevens = scanned(backend, &multi, &[eq(&["code"], json!(7))]).await;
     assert_eq!(sevens.len(), 6, "7 and 7.0, three rows each");
     for (limit, offset) in [(Some(2), None), (Some(2), Some(3)), (None, Some(5))] {
@@ -342,6 +371,7 @@ pub async fn equality_lookup_contract(backend: &dyn GraphBackend, prefix: &str) 
         .await
         .unwrap();
     non_unique_same_as_scan(backend, &multi, &probes).await;
+    lists_same_as_scan(backend, &multi, &probes).await;
     for name in ["code_idx", "code_mail_idx", "p.h_idx"] {
         assert!(backend.drop_index(&multi, name).await.unwrap(), "{name}");
     }

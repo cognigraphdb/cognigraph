@@ -34,6 +34,15 @@ pub struct FieldPredicate {
     pub value: Value,
 }
 
+/// The index a filter is read by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexLookup {
+    /// `"primary"` for `_key`, else the name of the index.
+    pub index: String,
+    /// The path the index is on, or its paths in order, separated by `, `.
+    pub field: String,
+}
+
 impl FieldPredicate {
     /// The value at `path`; a missing segment reads null.
     fn field<'v>(&self, doc: &'v Value) -> &'v Value {
@@ -138,6 +147,13 @@ impl<'a> PredicateSet<'a> {
             },
         )
     }
+}
+
+/// How many reads of single documents, values looked up included, are
+/// cheaper than one walk of a collection of `documents`: an eighth of them,
+/// and a handful whatever the size.
+pub fn lookup_allowance(documents: usize) -> usize {
+    (documents / 8).max(16)
 }
 
 /// CGQL equality: numbers by exact value (stored int 2 == literal 2.0, and
