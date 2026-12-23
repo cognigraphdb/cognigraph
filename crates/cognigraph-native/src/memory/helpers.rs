@@ -165,25 +165,6 @@ pub(super) fn edge_matches(edge: &Value, vertex_id: &str, direction: Direction) 
     }
 }
 
-pub(super) fn next_vertex(edge: &Value, current: &str, direction: Direction) -> Option<String> {
-    match direction {
-        Direction::Outbound => edge.get("_to").and_then(Value::as_str).map(str::to_string),
-        Direction::Inbound => edge
-            .get("_from")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        Direction::Any => {
-            let from = edge.get("_from").and_then(Value::as_str)?;
-            let to = edge.get("_to").and_then(Value::as_str)?;
-            if from == current {
-                Some(to.to_string())
-            } else {
-                Some(from.to_string())
-            }
-        }
-    }
-}
-
 pub(super) fn confidence(edge: &Value) -> f64 {
     edge.get("confidence")
         .and_then(Value::as_f64)

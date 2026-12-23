@@ -2,12 +2,10 @@ use std::sync::Arc;
 
 use lru::LruCache;
 
-use cognigraph_core::{Result, TraversalOpts, TraversalPath};
-use serde_json::{Value, json};
+use cognigraph_core::Result;
+use serde_json::Value;
 
-use super::derived::UNLOCKED_BUILD_ATTEMPTS;
-use super::traversal::EdgeId;
-use super::{NativeBackend, VectorMode};
+use super::{NativeBackend, NativeState, VectorMode};
 
 /// Bytes-bounded LRU cache for paged mode. Recency is kept by `LruCache`, so
 /// a hit, an overwrite and a removal cost the same however many documents
@@ -96,36 +94,6 @@ impl DocCache {
 }
 
 impl NativeBackend {
-    /// Paged traversal: adjacency built from a redb scan (stamped per edge
-    /// collection), vertex/edge documents resolved through the LRU cache.
-    /// When a write overtakes an index, the walk checks every edge it reads.
-    pub(super) fn traverse_paged(
-        &self,
-        start_vertex: &str,
-        opts: &TraversalOpts,
-    ) -> Result<Vec<TraversalPath>> {
-        let mut indexes = self.adjacency_indexes(&opts.edges)?;
-        // One index has no other to agree with, and the walk checks it itself.
-        if opts.edges.len() > 1 {
-            for _ in 1..UNLOCKED_BUILD_ATTEMPTS {
-                let state = self.read_state()?;
-                if self.adjacency_current(&state, &opts.edges, &indexes) {
-                    break;
-                }
-                drop(state);
-                indexes = self.adjacency_indexes(&opts.edges)?;
-            }
-        }
-        #[cfg(test)]
-        self.pause_paged_test(super::paged_tests::PausePoint::TraversalEdges);
-        let source = PagedSource {
-            backend: self,
-            indexes: &indexes,
-            opts,
-        };
-        super::traversal::walk(&source, start_vertex, opts)
-    }
-
     /// Read one document in paged mode: LRU cache, then redb (embedding
     /// stripped — paged implies sidecar).
     pub(super) fn fetch_paged(
@@ -137,6 +105,21 @@ impl NativeBackend {
         // one read section. Writers retain the exclusive lock through cache
         // and sidecar publication, so old fills cannot outlive writes/drops.
         let state = self.read_state()?;
+        self.fetch_row(&state, collection_name, key, || {
+            self.published_store(&state)?
+                .document_sized(collection_name, key)
+        })
+    }
+
+    /// The published row under the caller's lock: from the cache, or else the
+    /// one `stored` reads, which is then cached.
+    pub(super) fn fetch_row(
+        &self,
+        state: &NativeState,
+        collection_name: &str,
+        key: &str,
+        stored: impl FnOnce() -> Result<Option<(Value, usize)>>,
+    ) -> Result<Option<Arc<Value>>> {
         if !state
             .keys
             .get(collection_name)
@@ -151,10 +134,7 @@ impl NativeBackend {
         if let Some(doc) = hit {
             return Ok(Some(doc));
         }
-        let Some((doc, stored_bytes)) = self
-            .require_store()?
-            .get_document_sized(collection_name, key)?
-        else {
+        let Some((doc, stored_bytes)) = stored()? else {
             return Ok(None);
         };
         // Unchanged rows already have an exact encoded length. Only a
@@ -250,37 +230,3 @@ mod cache_tests;
 #[cfg(test)]
 #[path = "paged_read_error_tests.rs"]
 mod read_error_tests;
-
-/// Paged documents for the shared traversal walk.
-struct PagedSource<'a> {
-    backend: &'a NativeBackend,
-    indexes: &'a [Arc<super::AdjacencyIndex>],
-    opts: &'a TraversalOpts,
-}
-
-impl super::traversal::TraversalSource for PagedSource<'_> {
-    fn vertex(&self, vertex_id: &str) -> Result<Arc<Value>> {
-        let found = match vertex_id.split_once('/') {
-            Some((collection, key)) => self.backend.fetch_paged(collection, key)?,
-            None => None,
-        };
-        Ok(found.unwrap_or_else(|| Arc::new(json!({ "_id": vertex_id }))))
-    }
-
-    fn indexes(&self) -> &[Arc<super::AdjacencyIndex>] {
-        self.indexes
-    }
-
-    fn current(&self) -> bool {
-        // Only a change to one of these edge collections can invalidate the
-        // projection.
-        let (edges, indexes) = (&self.opts.edges, self.indexes);
-        let state = self.backend.read_state();
-        state.is_ok_and(|state| self.backend.adjacency_current(&state, edges, indexes))
-    }
-
-    fn edge(&self, (place, key): EdgeId) -> Result<Option<Arc<Value>>> {
-        let collection = &self.opts.edges[place].collection;
-        self.backend.fetch_paged(collection, key)
-    }
-}

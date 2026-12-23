@@ -43,10 +43,7 @@ impl NativeBackend {
         // durable before its delta is applied, and comparing against the
         // store would rebuild the sidecar in that window. Commits to other
         // collections leave it unchanged.
-        let revision = state
-            .published
-            .collection_revision(collection_name)
-            .ok_or_else(|| CogniGraphError::BackendError("no published store revision".into()))?;
+        let revision = state.published.collection_revision(collection_name)?;
         let current = |s: &&std::sync::Arc<VectorSidecar>| {
             s.applied_revision() == revision && !s.wants_rebuild()
         };

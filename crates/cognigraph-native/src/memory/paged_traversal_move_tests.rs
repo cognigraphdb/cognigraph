@@ -1,9 +1,7 @@
-//! A paged traversal follows the adjacency index it took when it started and
-//! reads each edge afterwards. An edge moved in between is read with its new
-//! endpoints; a step is returned only when the edge it reads connects the
-//! step's vertices in the requested direction. In any direction a self-loop
-//! is listed as both outbound and inbound at its vertex; moved away, it is
-//! still one edge and gives one step.
+//! A paged traversal sees every edge as it was when the traversal started,
+//! in each direction and at each depth: one moved meanwhile is followed from
+//! its old place, and a self-loop moved away is not followed at all. A step
+//! is always over an edge that connects its two vertices.
 
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -132,7 +130,6 @@ struct Case {
     max_depth: u32,
     moved: (&'static str, &'static str, &'static str),
     before: &'static [&'static str],
-    during: &'static [&'static str],
     after: &'static [&'static str],
 }
 
@@ -145,7 +142,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/c", "v/d"),
         before: &["v/a -k0- v/b", "v/a -k1- v/b"],
-        during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
     },
     Case {
@@ -156,7 +152,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/c", "v/d"),
         before: &["v/b -k0- v/a", "v/b -k1- v/a"],
-        during: &["v/b -k0- v/a"],
         after: &["v/b -k0- v/a"],
     },
     Case {
@@ -167,7 +162,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/c", "v/d"),
         before: &["v/a -k0- v/b", "v/a -k1- v/b"],
-        during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
     },
     Case {
@@ -178,7 +172,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/b", "v/a"),
         before: &["v/a -k0- v/b", "v/a -k1- v/b"],
-        during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
     },
     Case {
@@ -189,7 +182,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/b", "v/a"),
         before: &["v/a -k0- v/b", "v/a -k1- v/b"],
-        during: &["v/a -k0- v/b", "v/a -k1- v/b"],
         after: &["v/a -k0- v/b", "v/a -k1- v/b"],
     },
     Case {
@@ -200,7 +192,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/c", "v/c"),
         before: &["v/a -k0- v/b"],
-        during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
     },
     Case {
@@ -211,7 +202,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/c", "v/c"),
         before: &["v/a -k0- v/b", "v/a -k1- v/e"],
-        during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
     },
     Case {
@@ -222,7 +212,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("z", "v/a", "v/d"),
         before: &["v/a -k0- v/b"],
-        during: &["v/a -k0- v/b", "v/a -z- v/d"],
         after: &["v/a -k0- v/b", "v/a -z- v/d"],
     },
     Case {
@@ -233,7 +222,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("z", "v/d", "v/a"),
         before: &["v/a -k0- v/b"],
-        during: &["v/a -k0- v/b", "v/a -z- v/d"],
         after: &["v/a -k0- v/b", "v/a -z- v/d"],
     },
     Case {
@@ -244,7 +232,6 @@ const CASES: &[Case] = &[
         max_depth: 2,
         moved: ("z", "v/b", "v/d"),
         before: &["v/a -k0- v/b"],
-        during: &["v/a -k0- v/b", "v/a -k0- v/b -z- v/d"],
         after: &["v/a -k0- v/b", "v/a -k0- v/b -z- v/d"],
     },
     Case {
@@ -260,12 +247,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("z", "v/a", "v/b"),
         before: &["v/a -k0- v/b", "v/a -k1- v/b", "v/a -k2- v/b"],
-        during: &[
-            "v/a -k0- v/b",
-            "v/a -k1- v/b",
-            "v/a -k2- v/b",
-            "v/a -z- v/b",
-        ],
         after: &[
             "v/a -k0- v/b",
             "v/a -k1- v/b",
@@ -281,7 +262,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("z", "v/a", "v/d"),
         before: &["v/a -k0- v/b"],
-        during: &["v/a -k0- v/b", "v/a -z- v/d"],
         after: &["v/a -k0- v/b", "v/a -z- v/d"],
     },
     Case {
@@ -296,7 +276,6 @@ const CASES: &[Case] = &[
         max_depth: 1,
         moved: ("k1", "v/b", "v/a"),
         before: &["v/a -k0- v/b", "v/a -k1- v/b"],
-        during: &["v/a -k0- v/b", "v/a -k1- v/b"],
         after: &["v/a -k0- v/b", "v/a -k1- v/b"],
     },
     Case {
@@ -307,7 +286,6 @@ const CASES: &[Case] = &[
         max_depth: 2,
         moved: ("k1", "v/c", "v/f"),
         before: &["v/a -k0- v/b", "v/a -k0- v/b -k1- v/e"],
-        during: &["v/a -k0- v/b"],
         after: &["v/a -k0- v/b"],
     },
     Case {
@@ -318,7 +296,6 @@ const CASES: &[Case] = &[
         max_depth: 2,
         moved: ("k0", "v/c", "v/f"),
         before: &["v/e -k1- v/b", "v/e -k1- v/b -k0- v/a"],
-        during: &["v/e -k1- v/b"],
         after: &["v/e -k1- v/b"],
     },
 ];
@@ -342,7 +319,7 @@ fn a_step_is_returned_only_over_an_edge_that_connects_its_vertices() {
             move_edge(backend, key, from, to)
         });
         failures.extend(broken_step(&during, case.direction, case.label));
-        if render(&during) != case.during {
+        if render(&during) != case.before {
             failures.push(format!(
                 "{} during the move: {:?}",
                 case.label,
@@ -424,7 +401,7 @@ fn no_evidence_reads_for_dead_ends_below_minimum_depth() {
 }
 
 #[test]
-fn traversal_checks_rows_between_commit_and_publication() {
+fn a_traversal_shows_the_edges_that_are_published() {
     for budget in [0, 4096] {
         for direction in [Direction::Outbound, Direction::Inbound, Direction::Any] {
             for lower in [false, true] {
@@ -440,8 +417,10 @@ fn traversal_checks_rows_between_commit_and_publication() {
                 let mut options = opts(direction, 2);
                 options.min_depth = 2;
                 options.min_confidence = Some(0.5);
-                // Warm the projection, then force a miss even with caching enabled.
-                backend.adjacency_index("e").unwrap();
+                // The index is there; the edge is read from the store even
+                // with a cache.
+                let before = render(&backend.traverse_impl(start, &options).unwrap());
+                assert_eq!(before.len(), 1);
                 backend.cache_remove("e", key);
                 let (arrived, receive) = mpsc::channel();
                 let (release, resume) = mpsc::channel();
@@ -467,11 +446,8 @@ fn traversal_checks_rows_between_commit_and_publication() {
                 let during = backend.traverse_impl(start, &options).unwrap();
                 release.send(()).unwrap();
                 handle.join().unwrap();
-                assert!(
-                    during.is_empty(),
-                    "{direction:?} lower={lower} {:?}",
-                    render(&during)
-                );
+                let label = format!("{direction:?} lower={lower}");
+                assert_eq!(render(&during), before, "{label}");
                 assert!(backend.traverse_impl(start, &options).unwrap().is_empty());
             }
         }

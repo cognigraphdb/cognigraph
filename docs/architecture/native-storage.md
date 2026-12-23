@@ -39,7 +39,11 @@ memory change, the collection stamps, the published store identity (generation
 and revisions) and cache/sidecar updates all change together. Readers keep the
 previously published state during the commit instead of waiting for it, and
 never see a write before it is committed (and durable, except inside a
-many-row CGQL statement: see Durability below). Paged point reads validate the
+many-row CGQL statement: see Durability below). In paged mode the rows are in
+the store, which a commit changes before its change is published, so the writer
+leaves readers a store snapshot from before the commit. Paged point reads and
+traversals read from it until the publication; scans and text search read the
+store itself, which can be that one commit ahead. Paged point reads validate the
 resident key/catalog state and hold the read lock through any redb fetch and
 cache fill, so a fill that read the store before a publication finishes before
 that publication replaces it. Collection drop clears its cached documents and
@@ -400,9 +404,10 @@ Every write stamps the collections it names, when it publishes (after its
 commit, under the exclusive state lock), with a fresh value of a process-wide
 counter. The
 in-memory derived indexes (the quantized vector index of embedded mode and the
-adjacency index of an edge collection, in both storage modes) and in-memory
+adjacency index of a resident edge collection) and in-memory
 text indexes are current while their stamp equals their collection's stamp;
-persistent text indexes use the collection's published revision instead. A
+persistent text indexes and the adjacency index of a paged edge collection use
+the collection's published revision instead. A
 write to one collection therefore leaves every other collection's indexes in
 place.
 
@@ -416,6 +421,11 @@ after three builds overtaken by writes to the same collection it builds and
 searches under one hold of the lock, so it always finishes. Lock order is
 build gate, then state lock.
 
+The adjacency index of a paged edge collection is built from a snapshot of the
+store as it is published when the build's turn has come, and the read that
+builds it goes on with that same snapshot. No write can make such a build
+useless, so there is no second try.
+
 `get_edges` reads the adjacency index of its edge collection: it takes the
 edge keys listed for the vertex on the asked side (both sides for `any`, a
 self-loop once), reads those edges in key order and keeps each one whose stored
@@ -427,28 +437,30 @@ from its cursor in key order and reads, re-checks and clones only the page's
 edges plus one, to learn whether more remain.
 
 A traversal expands each vertex from the same index: it takes the keys
-listed for the vertex on the asked side (both sides for `any`), follows
-each key once per expansion, so a self-loop listed on both sides is one
-step, and keeps a step only when the edge's stored `_from` and `_to`
-still connect the vertex in the asked direction. One-way walks skip the opposite list entirely.
-A traversal of several edge collections takes the index of each and walks them
-together, telling an edge by its collection and key. It uses them only once a
-single hold of the state lock finds all of them current, so a batch that writes
-two of the collections is seen whole or not at all. After three tries overtaken
-by writes, a resident traversal builds the stale ones under the lock, and a
-paged one checks each edge it reads, as described below.
+listed for the vertex on the asked side (both sides for `any`) and follows
+each once, a self-loop listed on both sides too. One-way walks skip the
+opposite list entirely. Endpoints and confidence come from the index, so an
+edge that is rejected, or that only leads to a dead end below the minimum depth,
+is never read. A traversal of several edge collections takes the index of each
+and walks them together, telling an edge by its collection and key.
 When each vertex is to be returned once, a vertex is expanded at most once and
 the walk keeps one path to it: the first one found, replaced by another of the
 same length whose confidences multiply to more. That is settled from the index,
 so only the edges of kept paths are read as evidence.
-Before and after using projected endpoints, a paged walk checks the stamp of
-every traversed edge collection and whether a commit touching one is in progress.
-If either check finds such a commit or a changed stamp, the walk checks
-endpoints and confidence using the same rows it returns as evidence. Writes
-to unrelated collections leave projected filtering available, so rejected
-edges and dead ends below the minimum depth need no evidence reads. A walk
-overtaken this way is no snapshot: of a batch that removes one edge and adds
-another it can miss both. A resident traversal holds the lock and cannot.
+
+A traversal shows one state of the store: its indexes, its edges and its
+vertices are of one moment, so a batch is seen whole or not at all, also when it
+changes several collections. The two storage modes get there differently:
+
+- A resident traversal walks under one hold of the state lock, once all its
+  indexes are current under it. After three tries overtaken by writes it builds
+  the stale ones under the lock.
+- A paged traversal holds no lock during the walk. It opens a snapshot of the
+  store as published, takes the indexes at the revisions the collections have in
+  it, and reads every edge and vertex from it. The document cache holds published
+  rows, so it serves and keeps a row of the walk only while nothing newer of that
+  row's collection has been published; after that the rest of the collection's
+  rows come from the snapshot and leave the cache as it is.
 
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the

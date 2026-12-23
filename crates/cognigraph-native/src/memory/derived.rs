@@ -132,37 +132,12 @@ impl NativeBackend {
         Ok(quantized_from(version, rows))
     }
 
-    /// Adjacency of an edge collection: from resident documents (copied
-    /// under the read lock) or, in paged mode, from a store scan taken after
-    /// the stamp was read under the lock.
+    /// Adjacency of a resident edge collection, copied under the read lock.
     pub(super) fn build_adjacency(&self, edge_collection: &str) -> Result<AdjacencyIndex> {
-        let mut index = AdjacencyIndex {
-            version: 0,
-            ..Default::default()
-        };
-        if self.paged() {
-            {
-                let state = self.read_state()?;
-                if !state.keys.contains_key(edge_collection) {
-                    return Err(CogniGraphError::CollectionNotFound(
-                        edge_collection.to_string(),
-                    ));
-                }
-                index.version = self.collection_version(edge_collection);
-            }
-            self.require_store()?
-                .for_each_document(edge_collection, |key, edge| {
-                    index.add(&key, &edge);
-                    Ok(())
-                })?;
-        } else {
+        let index = {
             let state = self.read_state()?;
-            let edges = collection(&state, edge_collection)?;
-            index.version = self.collection_version(edge_collection);
-            for (key, edge) in edges {
-                index.add(key, edge);
-            }
-        }
+            self.adjacency_of(&state, edge_collection)?
+        };
         self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::AdjacencyBuild);
@@ -178,7 +153,12 @@ impl NativeBackend {
         )
     }
 
+    /// The adjacency of an edge collection as it is now, in either storage
+    /// mode.
     pub(super) fn adjacency_index(&self, edge_collection: &str) -> Result<Arc<AdjacencyIndex>> {
+        if self.paged() {
+            return Ok(self.paged_graph(&[edge_collection])?.1.remove(0));
+        }
         self.derived_index(
             &self.adjacency,
             &self.adjacency_gates,
@@ -206,7 +186,7 @@ impl NativeBackend {
         Ok((self.read_state()?, None))
     }
 
-    /// The index of each listed edge collection, in that order.
+    /// The index of each listed resident edge collection, in that order.
     pub(super) fn adjacency_indexes(
         &self,
         edges: &[EdgeSource],
@@ -218,18 +198,17 @@ impl NativeBackend {
     }
 
     /// Whether the `indexes` of all listed edge collections show the data
-    /// under the lock, so that a batch over two of them is seen whole or not
-    /// at all. A paged commit can reach redb before its stamp is published.
+    /// under the read lock the caller holds, so that a batch over two of them
+    /// is seen whole or not at all.
     pub(super) fn adjacency_current(
         &self,
-        state: &NativeState,
         edges: &[EdgeSource],
         indexes: &[Arc<AdjacencyIndex>],
     ) -> bool {
-        edges.iter().zip(indexes).all(|(edges, index)| {
-            !state.committing.contains(&edges.collection)
-                && self.collection_version(&edges.collection) == index.version
-        })
+        edges
+            .iter()
+            .zip(indexes)
+            .all(|(edges, index)| self.collection_version(&edges.collection) == index.version)
     }
 
     /// Build under the caller's read lock and publish: the last resort when
@@ -255,10 +234,17 @@ impl NativeBackend {
         state: &NativeState,
         edge_collection: &str,
     ) -> Result<Arc<AdjacencyIndex>> {
-        let edges = collection(state, edge_collection)?;
         if let Some(index) = self.current_derived(&self.adjacency, edge_collection)? {
             return Ok(index);
         }
+        let index = Arc::new(self.adjacency_of(state, edge_collection)?);
+        self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
+        store_derived(&self.adjacency, edge_collection, index.clone())?;
+        Ok(index)
+    }
+
+    fn adjacency_of(&self, state: &NativeState, edge_collection: &str) -> Result<AdjacencyIndex> {
+        let edges = collection(state, edge_collection)?;
         let mut index = AdjacencyIndex {
             version: self.collection_version(edge_collection),
             ..Default::default()
@@ -266,9 +252,6 @@ impl NativeBackend {
         for (key, edge) in edges {
             index.add(key, edge);
         }
-        self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
-        let index = Arc::new(index);
-        store_derived(&self.adjacency, edge_collection, index.clone())?;
         Ok(index)
     }
 }
@@ -308,7 +291,7 @@ impl AdjacencyIndex {
         id
     }
 
-    fn add(&mut self, key: &str, edge: &Value) {
+    pub(super) fn add(&mut self, key: &str, edge: &Value) {
         let id = self.edges.len();
         let from = edge
             .get("_from")

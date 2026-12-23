@@ -2,6 +2,8 @@
 //! rows of the same revision: every read through it sees the store as it
 //! was when it was taken, whatever commits after.
 
+use std::sync::Arc;
+
 use cognigraph_core::Result;
 use redb::{ReadableDatabase, ReadableTable};
 use serde_json::Value;
@@ -14,16 +16,19 @@ const SEP: char = '\u{0}';
 pub(crate) struct StoreSnapshot<'a> {
     #[cfg_attr(not(test), allow(dead_code))]
     store: &'a RedbStore,
-    txn: redb::ReadTransaction,
+    txn: Arc<redb::ReadTransaction>,
 }
 
 impl RedbStore {
     /// A snapshot of the store as it is now.
     pub(crate) fn snapshot(&self) -> Result<StoreSnapshot<'_>> {
-        Ok(StoreSnapshot {
-            store: self,
-            txn: self.db.begin_read().map_err(store_err)?,
-        })
+        let txn = self.db.begin_read().map_err(store_err)?;
+        Ok(self.snapshot_at(Arc::new(txn)))
+    }
+
+    /// The snapshot a read transaction taken earlier holds.
+    pub(crate) fn snapshot_at(&self, txn: Arc<redb::ReadTransaction>) -> StoreSnapshot<'_> {
+        StoreSnapshot { store: self, txn }
     }
 }
 
@@ -34,8 +39,21 @@ impl StoreSnapshot<'_> {
         revision_in(&self.txn, collection)
     }
 
+    pub(crate) fn transaction(&self) -> Arc<redb::ReadTransaction> {
+        self.txn.clone()
+    }
+
     /// One document row as stored, `embedding` included.
     pub(crate) fn document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
+        Ok(self.document_sized(collection, key)?.map(|(doc, _)| doc))
+    }
+
+    /// The same with the length of its stored JSON text.
+    pub(crate) fn document_sized(
+        &self,
+        collection: &str,
+        key: &str,
+    ) -> Result<Option<(Value, usize)>> {
         #[cfg(test)]
         {
             self.store
@@ -46,7 +64,10 @@ impl StoreSnapshot<'_> {
         let table = self.txn.open_table(DOCUMENTS).map_err(store_err)?;
         let composite = composite_key(collection, key);
         match table.get(composite.as_str()).map_err(store_err)? {
-            Some(guard) => Ok(Some(parse_stored(&composite, guard.value())?)),
+            Some(guard) => Ok(Some((
+                parse_stored(&composite, guard.value())?,
+                guard.value().len(),
+            ))),
             None => Ok(None),
         }
     }

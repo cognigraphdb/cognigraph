@@ -55,11 +55,12 @@ fn pause(backend: &NativeBackend) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
 #[test]
 fn a_batch_over_two_collections_is_seen_whole_or_not_at_all() {
     for mode in [StorageMode::Resident, StorageMode::Paged] {
-        // Two batches overtake one try. With all its tries overtaken, a
-        // resident traversal builds under the lock.
+        // Two batches overtake one try of a resident traversal; with all its
+        // tries overtaken it builds under the lock. A paged one needs no
+        // second try.
         let tries = super::derived::UNLOCKED_BUILD_ATTEMPTS;
         let most = match mode {
-            StorageMode::Paged => 2 * (tries - 1),
+            StorageMode::Paged => 2,
             _ => 2 * tries + 1,
         };
         for batches in 1..=most {
@@ -120,15 +121,11 @@ fn an_edge_moved_in_a_later_collection_is_read_from_that_collection() {
         let moved = json!({"_from": "v/b", "_to": "v/d"});
         block(backend.replace_document("two", "k", moved)).unwrap();
     });
-    assert_eq!(render(&during), ["v/a -k- v/b", "v/a -k- v/b -k- v/d"]);
-    let during = traverse_around(&backend, "v/a", opts(2), |backend| {
-        let moved = json!({"_from": "v/x", "_to": "v/d"});
-        block(backend.replace_document("two", "k", moved)).unwrap();
-    });
-    assert_eq!(render(&during), ["v/a -k- v/b"]);
+    assert_eq!(render(&during), render(&before));
+    let after = backend.traverse_impl("v/a", &opts(2)).unwrap();
+    assert_eq!(render(&after), ["v/a -k- v/b", "v/a -k- v/b -k- v/d"]);
 }
 
-/// The walk that reads each stored edge follows the direction of its collection.
 #[test]
 fn a_moved_edge_is_followed_in_the_direction_of_its_collection() {
     let db = Database::new();
@@ -140,11 +137,13 @@ fn a_moved_edge_is_followed_in_the_direction_of_its_collection() {
     opts.edges[1].direction = Direction::Inbound;
     let before = backend.traverse_impl("v/a", &opts).unwrap();
     assert_eq!(render(&before), ["v/a -k- v/b", "v/a -k- v/b -k- v/c"]);
-    let during = traverse_around(&backend, "v/a", opts, |backend| {
+    let during = traverse_around(&backend, "v/a", opts.clone(), |backend| {
         let moved = json!({"_from": "v/d", "_to": "v/b"});
         block(backend.replace_document("two", "k", moved)).unwrap();
     });
-    assert_eq!(render(&during), ["v/a -k- v/b", "v/a -k- v/b -k- v/d"]);
+    assert_eq!(render(&during), render(&before));
+    let after = backend.traverse_impl("v/a", &opts).unwrap();
+    assert_eq!(render(&after), ["v/a -k- v/b", "v/a -k- v/b -k- v/d"]);
 }
 
 /// Each index is built once and stays while its own collection is unchanged.
@@ -166,11 +165,10 @@ fn a_write_rebuilds_the_index_of_its_own_collection_only() {
     }
 }
 
-/// Writes that overtake every index cost a paged traversal a few builds. With
-/// one collection there is nothing to agree on, and it takes the first index.
+/// Writes that overtake every index cost a paged traversal no second build.
 #[test]
 fn a_paged_traversal_builds_as_often_as_it_has_to() {
-    for (list, most) in [(&["one"][..], 1), (&["one", "two"], 6)] {
+    for (list, most) in [(&["one"][..], 1), (&["one", "two"], 2)] {
         let db = Database::new();
         let backend = uncached(&db);
         collections(&backend);

@@ -57,7 +57,7 @@ fn the_work_follows_the_edges_and_not_the_paths() {
 }
 
 #[test]
-fn an_edge_changed_during_the_walk_counts_as_it_is_read() {
+fn an_edge_changed_during_the_walk_counts_as_it_was() {
     let link = |key: &str, from: &str, to: &str, confidence: f64| json!({"_key": key, "_from": from, "_to": to, "confidence": confidence});
     for (label, changed, least, before, after) in [
         (
@@ -93,7 +93,7 @@ fn an_edge_changed_during_the_walk_counts_as_it_is_read() {
             link("k2", "v/a", "v/c", 0.3),
             0.0,
             ["v/a -k1- v/b", "v/a -k1- v/b -k2- v/c"],
-            vec!["v/a -k1- v/b"],
+            vec!["v/a -k1- v/b", "v/a -k2- v/c"],
         ),
     ] {
         let db = Database::new();
@@ -122,7 +122,9 @@ fn an_edge_changed_during_the_walk_counts_as_it_is_read() {
             let score = product * 0.8f64.powi(path.depth as i32);
             assert!((path.score - score).abs() < 1e-12, "{label}");
         }
-        assert_eq!(render(&found), after, "{label}, during");
+        assert_eq!(render(&found), before, "{label}, during");
+        let found = backend.traverse_impl("v/a", &options()).unwrap();
+        assert_eq!(render(&found), after, "{label}, after");
     }
 }
 

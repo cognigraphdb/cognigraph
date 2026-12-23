@@ -36,6 +36,7 @@ mod lookup_keys;
 #[cfg(test)]
 mod lookup_tests;
 mod paged;
+mod paged_read;
 #[cfg(test)]
 mod paged_tests;
 mod paged_text;
@@ -43,8 +44,11 @@ mod paged_text;
 mod paged_text_hydration_tests;
 #[cfg(test)]
 mod paged_text_revision_tests;
+mod paged_traversal;
 #[cfg(test)]
 mod paged_traversal_move_tests;
+#[cfg(test)]
+mod paged_traversal_snapshot_tests;
 mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
@@ -176,7 +180,10 @@ type TripleIndex = HashMap<(String, String, String), String>;
 /// O(degree) instead of O(E) per call.
 #[derive(Default)]
 struct AdjacencyIndex {
+    /// The last write of the collection it was built from.
     version: u64,
+    /// In paged mode instead: the collection's revision in the store.
+    revision: uuid::Uuid,
     ids: HashMap<std::sync::Arc<str>, usize>,
     vertices: Vec<AdjacentVertex>,
     edges: Vec<IndexedEdge>,
@@ -242,10 +249,10 @@ struct NativeState {
     shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
-    /// Paged collections whose durable rows may be ahead of their stamps.
+    /// Paged mode: the store as it is published, while a commit makes it newer.
     /// The sole writer sets this before unlocking for commit and clears it
     /// under the publication lock on either success or failure.
-    committing: std::collections::HashSet<String>,
+    before_commit: Option<std::sync::Arc<redb::ReadTransaction>>,
     /// The store identity of the last published commit. Readers compare
     /// derived structures against this, never against the store directly,
     /// because a commit becomes durable before its memory change is
@@ -290,8 +297,10 @@ impl Published {
 
     /// Mirrors `RedbStore::collection_revision`: the store-wide revision for
     /// a collection without its own.
-    fn collection_revision(&self, collection: &str) -> Option<uuid::Uuid> {
-        self.collections.get(collection).copied().or(self.revision)
+    fn collection_revision(&self, collection: &str) -> Result<uuid::Uuid> {
+        let own = self.collections.get(collection).copied();
+        own.or(self.revision)
+            .ok_or_else(|| CogniGraphError::BackendError("no published store revision".into()))
     }
 }
 
@@ -416,7 +425,7 @@ impl NativeBackend {
                 unique,
                 shared: Default::default(),
                 lookups: Default::default(),
-                committing: Default::default(),
+                before_commit: None,
                 published,
             }),
             storage_mode,
@@ -694,12 +703,7 @@ impl NativeBackend {
             return Ok(());
         };
         if self.paged() {
-            for op in ops {
-                let name = op.collection();
-                if !session.committing.contains(name) {
-                    session.committing.insert(name.to_owned());
-                }
-            }
+            session.before_commit = Some(store.snapshot()?.transaction());
         }
         session.state = None;
         let committed = self.commit(store, ops);
@@ -707,7 +711,7 @@ impl NativeBackend {
             Some(self.state.write().map_err(|_| {
                 CogniGraphError::BackendError("native backend lock poisoned".into())
             })?);
-        session.committing.clear();
+        session.before_commit = None;
         let committed = committed?;
         self.record_collection_writes(ops);
         session.published.record(ops, committed);

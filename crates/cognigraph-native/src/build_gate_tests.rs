@@ -131,3 +131,30 @@ fn many_keys_leave_nothing_behind() {
     });
     assert_eq!(gates.open_gates(), 0);
 }
+
+#[test]
+fn callers_that_share_keys_never_wait_for_each_other() {
+    let gates = BuildGates::default();
+    let inside = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    let lists: [&[&str]; 4] = [&["a", "b"], &["b", "a"], &["b"], &["a", "b", "a"]];
+    std::thread::scope(|scope| {
+        for list in lists.into_iter().cycle().take(WORKERS) {
+            let (gates, inside) = (&gates, &inside);
+            scope.spawn(move || {
+                for _ in 0..200 {
+                    gates.exclusive_all(list, || {
+                        for (key, inside) in ["a", "b"].iter().zip(inside) {
+                            if list.contains(key) {
+                                assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                                std::thread::yield_now();
+                                inside.fetch_sub(1, Ordering::SeqCst);
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    });
+    assert_eq!(gates.open_gates(), 0);
+    assert_eq!(gates.exclusive_all(&[], || 7), 7);
+}

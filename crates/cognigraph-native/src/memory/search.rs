@@ -34,7 +34,7 @@ impl NativeBackend {
         // direction filters apply at expansion time.
         let (state, indexes) = self.read_with_current(
             || self.adjacency_indexes(&opts.edges),
-            |state, indexes| self.adjacency_current(state, &opts.edges, indexes),
+            |_, indexes| self.adjacency_current(&opts.edges, indexes),
         )?;
         let names = opts.edges.iter().map(|edges| &edges.collection);
         let indexes = match indexes {
@@ -350,7 +350,6 @@ impl NativeBackend {
             .published
             .collection_revision(collection_name)
             .map(|revision| revision.to_string())
-            .ok_or_else(|| CogniGraphError::BackendError("no published store revision".into()))
     }
 }
 
@@ -422,10 +421,6 @@ impl super::traversal::TraversalSource for ResidentSource<'_> {
 
     fn indexes(&self) -> &[Arc<super::AdjacencyIndex>] {
         self.indexes
-    }
-
-    fn current(&self) -> bool {
-        true
     }
 
     fn edge(&self, (place, key): super::traversal::EdgeId) -> Result<Option<Arc<Value>>> {

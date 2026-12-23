@@ -588,16 +588,6 @@ impl RedbStore {
     /// Read one document's full JSON (the source of truth, including
     /// fields stripped from memory in sidecar mode).
     pub(crate) fn get_document_raw(&self, collection: &str, key: &str) -> Result<Option<Value>> {
-        Ok(self
-            .get_document_sized(collection, key)?
-            .map(|(doc, _)| doc))
-    }
-
-    pub(crate) fn get_document_sized(
-        &self,
-        collection: &str,
-        key: &str,
-    ) -> Result<Option<(Value, usize)>> {
         #[cfg(test)]
         self.row_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -609,10 +599,9 @@ impl RedbStore {
             .get(composite_key(collection, key).as_str())
             .map_err(store_err)?
         {
-            Some(guard) => Ok(Some((
+            Some(guard) => Ok(Some(
                 serde_json::from_str(guard.value()).map_err(store_err)?,
-                guard.value().len(),
-            ))),
+            )),
             None => Ok(None),
         }
     }
