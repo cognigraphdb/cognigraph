@@ -16,8 +16,12 @@ use cognigraph_core::{
 };
 use serde_json::Value;
 
-use super::AdjacencyIndex;
 use super::helpers::{confidence, edge_matches, next_vertex};
+use super::{AdjacencyIndex, IndexedEdge};
+
+/// An edge: the place of its collection in the list of the traversal, and its
+/// key there. Two collections may use the same key.
+pub(super) type EdgeId<'a> = (usize, &'a str);
 
 /// A shared document and the length of its JSON text.
 type Shared = (Arc<Value>, usize);
@@ -25,7 +29,7 @@ type Shared = (Arc<Value>, usize);
 struct Node<'a> {
     vertex_id: Arc<str>,
     vertex: Arc<Value>,
-    edge: Option<&'a str>,
+    edge: Option<EdgeId<'a>>,
     parent: Option<usize>,
     depth: usize,
     /// The product of the path's edge confidences.
@@ -39,10 +43,51 @@ pub(super) trait TraversalSource {
     /// The vertex document for `vertex_id`; a placeholder when it is
     /// absent, an error when it exists and cannot be read.
     fn vertex(&self, vertex_id: &str) -> Result<Arc<Value>>;
-    fn index(&self) -> &AdjacencyIndex;
+    /// The index of each listed edge collection, in that order.
+    fn indexes(&self) -> &[Arc<AdjacencyIndex>];
     fn current(&self) -> bool;
-    /// The edge document for `key`, if it still exists.
-    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>>;
+    /// The edge document of `edge`, if it still exists.
+    fn edge(&self, edge: EdgeId) -> Result<Option<Arc<Value>>>;
+}
+
+/// One edge to follow from a vertex, as its index has it.
+struct Step<'a> {
+    id: EdgeId<'a>,
+    edge: &'a IndexedEdge,
+    direction: Direction,
+    /// The vertex it leads to, when the edge names one.
+    next: Option<&'a Arc<str>>,
+}
+
+/// The steps from `vertex`: the edge collections in the order listed, of each
+/// the outbound edges before the inbound ones, in key order.
+fn steps<'a>(
+    source: &'a impl TraversalSource,
+    vertex: &str,
+    opts: &TraversalOpts,
+) -> impl Iterator<Item = Step<'a>> {
+    let listed = opts.edges.iter().zip(source.indexes()).enumerate();
+    listed.flat_map(move |(place, (edges, graph))| {
+        let direction = edges.direction;
+        let outbound = (direction != Direction::Inbound)
+            .then(|| graph.adjacent(vertex, true))
+            .into_iter()
+            .flatten()
+            .map(|edge| (edge, edge.to));
+        // A self-loop moved since the index was built is still one step.
+        let inbound = (direction != Direction::Outbound)
+            .then(|| graph.adjacent(vertex, false))
+            .into_iter()
+            .flatten()
+            .filter(move |edge| direction != Direction::Any || edge.from != edge.to)
+            .map(|edge| (edge, edge.from));
+        outbound.chain(inbound).map(move |(edge, next)| Step {
+            id: (place, edge.key.as_str()),
+            edge,
+            direction,
+            next: next.map(|id| &graph.vertices[id].name),
+        })
+    })
 }
 
 /// The paths from `start_vertex` within `opts`, breadth first: every simple
@@ -70,13 +115,13 @@ fn walk_once<'a>(
     projected: bool,
 ) -> Result<Vec<TraversalPath>> {
     let mut vertices: HashMap<String, Shared> = HashMap::new();
-    let mut edges: HashMap<&'a str, Option<Shared>> = HashMap::new();
-    let mut load = |key: &'a str| -> Result<Option<Shared>> {
-        if let Some(edge) = edges.get(key) {
+    let mut edges: HashMap<EdgeId<'a>, Option<Shared>> = HashMap::new();
+    let mut load = |id: EdgeId<'a>| -> Result<Option<Shared>> {
+        if let Some(edge) = edges.get(&id) {
             return Ok(edge.clone());
         }
-        let edge = source.edge(key)?.map(shared);
-        edges.insert(key, edge.clone());
+        let edge = source.edge(id)?.map(shared);
+        edges.insert(id, edge.clone());
         Ok(edge)
     };
     let mut vertex = |id: &str| -> Result<Shared> {
@@ -125,43 +170,27 @@ fn walk_once<'a>(
             continue;
         }
         let current = nodes[index].vertex_id.clone();
-        let graph = source.index();
-        let outbound = (!matches!(opts.direction, Direction::Inbound))
-            .then(|| graph.adjacent(&current, true))
-            .into_iter()
-            .flatten()
-            .map(|edge| (edge, edge.to));
-        // A self-loop moved since the index was built is still one step.
-        let inbound = (!matches!(opts.direction, Direction::Outbound))
-            .then(|| graph.adjacent(&current, false))
-            .into_iter()
-            .flatten()
-            .filter(|edge| !matches!(opts.direction, Direction::Any) || edge.from != edge.to)
-            .map(|edge| (edge, edge.from));
-        for (entry, neighbor) in outbound.chain(inbound) {
-            let key = entry.key.as_str();
+        for step in steps(source, &current, opts) {
             let (next, edge_confidence) = if projected {
-                if opts
-                    .min_confidence
-                    .is_some_and(|min| entry.confidence < min)
-                {
+                let own = step.edge.confidence;
+                if opts.min_confidence.is_some_and(|min| own < min) {
                     continue;
                 }
-                let Some(id) = neighbor else {
+                let Some(next) = step.next else {
                     continue;
                 };
-                (graph.vertices[id].name.clone(), entry.confidence)
+                (next.clone(), own)
             } else {
-                let Some((edge, _)) = load(key)? else {
+                let Some((edge, _)) = load(step.id)? else {
                     continue;
                 };
                 let edge_confidence = confidence(&edge);
-                if !edge_matches(&edge, &current, opts.direction)
+                if !edge_matches(&edge, &current, step.direction)
                     || opts.min_confidence.is_some_and(|min| edge_confidence < min)
                 {
                     continue;
                 }
-                let Some(next) = next_vertex(&edge, &current, opts.direction) else {
+                let Some(next) = next_vertex(&edge, &current, step.direction) else {
                     continue;
                 };
                 (next.into(), edge_confidence)
@@ -177,7 +206,7 @@ fn walk_once<'a>(
                         if nodes[known].depth == depth + 1 && confidence > nodes[known].confidence {
                             let bytes = nodes[index].bytes.saturating_add(vertex(&next)?.1);
                             let node = &mut nodes[known];
-                            (node.edge, node.parent) = (Some(key), Some(index));
+                            (node.edge, node.parent) = (Some(step.id), Some(index));
                             (node.confidence, node.bytes) = (confidence, bytes);
                         }
                         continue;
@@ -199,7 +228,7 @@ fn walk_once<'a>(
             nodes.push(Node {
                 vertex_id: next,
                 vertex: next_doc,
-                edge: Some(key),
+                edge: Some(step.id),
                 parent: Some(index),
                 depth: depth + 1,
                 confidence,
@@ -235,7 +264,7 @@ fn path_to<'a>(
     nodes: &[Node<'a>],
     index: usize,
     opts: &TraversalOpts,
-    load: &mut impl FnMut(&'a str) -> Result<Option<Shared>>,
+    load: &mut impl FnMut(EdgeId<'a>) -> Result<Option<Shared>>,
 ) -> Result<Option<(TraversalPath, usize)>> {
     let mut bytes = nodes[index].bytes;
     let depth = nodes[index].depth;
@@ -245,8 +274,8 @@ fn path_to<'a>(
     while let Some(position) = at {
         let node = &nodes[position];
         vertices.push(node.vertex.clone());
-        if let Some(key) = node.edge {
-            let Some((edge, len)) = load(key)? else {
+        if let Some(id) = node.edge {
+            let Some((edge, len)) = load(id)? else {
                 return Ok(None);
             };
             bytes = bytes.saturating_add(len);

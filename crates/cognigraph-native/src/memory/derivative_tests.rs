@@ -116,7 +116,7 @@ pub(super) fn text_a(backend: &NativeBackend) -> Vec<String> {
 
 fn traverse_a(backend: &NativeBackend) -> usize {
     let opts: TraversalOpts = serde_json::from_value(
-        json!({"edge_collection": "a_edges", "max_depth": 1, "direction": "any"}),
+        json!({"edges": [{"collection": "a_edges", "direction": "any"}], "max_depth": 1}),
     )
     .unwrap();
     backend.traverse_impl("a/a0", &opts).unwrap().len()

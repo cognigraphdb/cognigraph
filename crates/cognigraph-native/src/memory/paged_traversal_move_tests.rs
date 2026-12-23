@@ -45,7 +45,7 @@ fn opts(direction: Direction, max_depth: u32) -> TraversalOpts {
         Direction::Any => "any",
     };
     serde_json::from_value(
-        json!({"edge_collection": "e", "min_depth": 1, "max_depth": max_depth, "direction": direction}),
+        json!({"edges": [{"collection": "e", "direction": direction}], "min_depth": 1, "max_depth": max_depth}),
     )
     .unwrap()
 }

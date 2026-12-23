@@ -431,16 +431,24 @@ listed for the vertex on the asked side (both sides for `any`), follows
 each key once per expansion, so a self-loop listed on both sides is one
 step, and keeps a step only when the edge's stored `_from` and `_to`
 still connect the vertex in the asked direction. One-way walks skip the opposite list entirely.
+A traversal of several edge collections takes the index of each and walks them
+together, telling an edge by its collection and key. It uses them only once a
+single hold of the state lock finds all of them current, so a batch that writes
+two of the collections is seen whole or not at all. After three tries overtaken
+by writes, a resident traversal builds the stale ones under the lock, and a
+paged one checks each edge it reads, as described below.
 When each vertex is to be returned once, a vertex is expanded at most once and
 the walk keeps one path to it: the first one found, replaced by another of the
 same length whose confidences multiply to more. That is settled from the index,
 so only the edges of kept paths are read as evidence.
 Before and after using projected endpoints, a paged walk checks the stamp of
-the traversed edge collection and whether a commit touching it is in progress.
+every traversed edge collection and whether a commit touching one is in progress.
 If either check finds such a commit or a changed stamp, the walk checks
 endpoints and confidence using the same rows it returns as evidence. Writes
 to unrelated collections leave projected filtering available, so rejected
-edges and dead ends below the minimum depth need no evidence reads.
+edges and dead ends below the minimum depth need no evidence reads. A walk
+overtaken this way is no snapshot: of a batch that removes one edge and adds
+another it can miss both. A resident traversal holds the lock and cannot.
 
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the

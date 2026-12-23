@@ -127,9 +127,8 @@ pub enum PlanSource {
         path_var: String,
         min_depth: u32,
         max_depth: u32,
-        direction: Direction,
         start: Expr,
-        edge_collection: String,
+        edges: Vec<EdgeSource>,
         options: Vec<ObjectField>,
     },
 }
@@ -464,9 +463,8 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
             path_var,
             min_depth,
             max_depth,
-            direction,
             start,
-            edge_collection,
+            edges,
             options,
         } => {
             scope.insert(vertex_var.clone());
@@ -479,9 +477,8 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
                     path_var: path_var.clone(),
                     min_depth: *min_depth,
                     max_depth: *max_depth,
-                    direction: *direction,
                     start: start.clone(),
-                    edge_collection: edge_collection.clone(),
+                    edges: edges.clone(),
                     options: options.clone(),
                 },
             }

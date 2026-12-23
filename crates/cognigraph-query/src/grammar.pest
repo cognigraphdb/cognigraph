@@ -28,9 +28,11 @@ expr_for = { ident ~ kw_in ~ expr ~ source_options? }
 // Requiring all three turned `FOR v IN 1..1 OUTBOUND x edges` into a parse
 // error, which reads as "traversal is unsupported" rather than "name the edge".
 traversal_for = {
-    ident ~ (comma ~ ident ~ (comma ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr ~ collection
-    ~ source_options?
+    ident ~ (comma ~ ident ~ (comma ~ ident)?)? ~ kw_in ~ depth_range ~ direction ~ expr
+    ~ edge_source ~ (comma ~ edge_source)* ~ source_options?
 }
+// The direction before the start is that of every collection without its own.
+edge_source = { direction? ~ collection }
 // Not a reserved word: nothing else can follow a source by name. Which sources
 // take it is decided when the clause is built.
 source_options = { kw_options ~ object }

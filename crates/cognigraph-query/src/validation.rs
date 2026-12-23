@@ -48,6 +48,11 @@ pub enum ValidationError {
     #[error("function name `{0}` is reserved{form}", form = source_form(.0))]
     ReservedFunctionName(String),
 
+    #[error(
+        "edge collection `{0}` is listed more than once in a traversal; list it once, with `ANY` to follow it in both directions"
+    )]
+    DuplicateEdgeCollection(String),
+
     #[error("object field `{0}` is declared more than once")]
     DuplicateObjectField(String),
 
@@ -437,6 +442,7 @@ fn validate_for_clause(
             path_var,
             max_depth,
             start,
+            edges,
             options: traversal_options,
             ..
         } => {
@@ -451,6 +457,11 @@ fn validate_for_clause(
             // Its own variables are inserted after, so it cannot name itself.
             validate_expr(start, scope)?;
             validate_traversal_start(start)?;
+            let mut listed = BTreeSet::new();
+            if let Some(twice) = edges.iter().find(|one| !listed.insert(&one.collection)) {
+                let twice = twice.collection.clone();
+                return Err(ValidationError::DuplicateEdgeCollection(twice));
+            }
             crate::traversal_options::validate(traversal_options)?;
             scope.bind(vertex_var)?;
             scope.bind(edge_var)?;

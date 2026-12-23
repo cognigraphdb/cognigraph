@@ -191,8 +191,7 @@ fn describe_source(
             path_var,
             min_depth,
             max_depth,
-            direction,
-            edge_collection,
+            edges,
             start,
             options,
         } => {
@@ -203,16 +202,19 @@ fn describe_source(
                 .filter(|name| !is_synthetic_var(name))
                 .collect();
             let (min_confidence, unique_vertices) = traversal_options::describe(options);
+            let edges = edges.iter().map(|edges| {
+                let direction = format!("{:?}", edges.direction).to_uppercase();
+                json!({ "collection": edges.collection, "direction": direction })
+            });
             json!({
             "kind": "traversal",
-            "edge_collection": edge_collection,
+            "edges": edges.collect::<Vec<_>>(),
             "vars": vars,
             // A correlated start resolves once per distinct start value during
             // the run instead of once before it — the single biggest thing to
             // know about what this traversal will cost.
             "correlated": is_correlated_start(start),
             "depth_range": format!("{min_depth}..{max_depth}"),
-            "direction": format!("{direction:?}").to_uppercase(),
             "depth": depth,
             "min_confidence": min_confidence,
             "unique_vertices": unique_vertices,

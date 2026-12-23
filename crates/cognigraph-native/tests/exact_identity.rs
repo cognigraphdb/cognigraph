@@ -1,6 +1,6 @@
 //! Caller-owned strings are exact across every Native write and read path.
 use cognigraph_core::{
-    BatchOp, CollectionType, Direction, GraphBackend, TraversalOpts, VectorSearchOpts,
+    BatchOp, CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts,
 };
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::json;
@@ -95,10 +95,9 @@ async fn check(backend: &NativeBackend, collection: &str) {
             .traverse(
                 &handle,
                 &TraversalOpts {
-                    direction: Direction::Outbound,
                     min_depth: 1,
                     max_depth: 1,
-                    edge_collection: "rels".into(),
+                    edges: vec![EdgeSource::new("rels", Direction::Outbound)],
                     min_confidence: None,
                     path_decay: 0.8,
                     unique_vertices: Default::default(),

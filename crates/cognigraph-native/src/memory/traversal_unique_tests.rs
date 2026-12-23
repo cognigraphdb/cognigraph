@@ -13,7 +13,7 @@ use super::paged_tests::Database;
 use super::paged_traversal_move_tests::{block, id, render, traverse_around, uncached};
 
 fn opts(given: Value) -> TraversalOpts {
-    let mut opts = json!({"edge_collection": "e", "min_depth": 1, "max_depth": 9,
+    let mut opts = json!({"edges": [{"collection": "e"}], "min_depth": 1, "max_depth": 9,
         "unique_vertices": "global"});
     let given = given.as_object().unwrap().clone();
     opts.as_object_mut().unwrap().extend(given);
@@ -45,7 +45,7 @@ fn the_work_follows_the_edges_and_not_the_paths() {
     // The first walk builds the index.
     backend.traverse_impl("v/0", &opts(json!({}))).unwrap();
     for (direction, visited) in [("outbound", 380), ("inbound", 380), ("any", 760)] {
-        let options = opts(json!({"direction": direction}));
+        let options = opts(json!({"edges": [{"collection": "e", "direction": direction}]}));
         let before = reads();
         VISITED.set(0);
         let paths = backend.traverse_impl("v/0", &options).unwrap();

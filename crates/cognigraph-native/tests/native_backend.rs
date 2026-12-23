@@ -1,5 +1,6 @@
 use cognigraph_core::{
-    CogniGraphError, CollectionType, Direction, GraphBackend, QueryLanguage, TraversalOpts,
+    CogniGraphError, CollectionType, Direction, EdgeSource, GraphBackend, QueryLanguage,
+    TraversalOpts,
 };
 use cognigraph_native::NativeBackend;
 use serde_json::json;
@@ -65,8 +66,7 @@ async fn edges_and_traversal_work() {
             &TraversalOpts {
                 max_depth: 2,
                 min_depth: 1,
-                direction: Direction::Outbound,
-                edge_collection: "relationships".into(),
+                edges: vec![EdgeSource::new("relationships", Direction::Outbound)],
                 min_confidence: Some(0.7),
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
@@ -183,8 +183,7 @@ async fn traversal_min_depth_zero_includes_start() {
             &TraversalOpts {
                 max_depth: 1,
                 min_depth: 0,
-                direction: Direction::Outbound,
-                edge_collection: "relationships".into(),
+                edges: vec![EdgeSource::new("relationships", Direction::Outbound)],
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),

@@ -125,6 +125,10 @@ impl Expected {
             Rule::collect_into => self.fixed.push(Rule::kw_into),
             Rule::collect_count => self.fixed.push(Rule::kw_with),
             Rule::source_options => self.fixed.push(Rule::kw_options),
+            Rule::edge_source => {
+                self.name = true;
+                self.add(Rule::direction);
+            }
             Rule::sort_direction => self.fixed.extend([Rule::kw_asc, Rule::kw_desc]),
             Rule::direction => {
                 self.fixed
@@ -328,7 +332,9 @@ fn hint(found: &str, expected: &Expected, rules: &[Rule]) -> Option<String> {
         }
         // It would be a name here, if it were not a keyword.
         _ if is_reserved_word(found) && (expected.name || expected.expression) => {
-            let collection = rules.contains(&Rule::quoted) || rules.contains(&Rule::uint);
+            let collection = [Rule::quoted, Rule::uint, Rule::edge_source]
+                .iter()
+                .any(|rule| rules.contains(rule));
             let unless = if collection {
                 " and names a collection only between backticks"
             } else {

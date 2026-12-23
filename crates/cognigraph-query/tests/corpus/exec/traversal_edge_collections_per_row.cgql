@@ -1,0 +1,4 @@
+FOR d IN documents
+  LET near = (FOR v, e IN 1..1 INBOUND d._id cites, ANY relationships RETURN e._id)
+  SORT d._key
+  RETURN [d._key, near]

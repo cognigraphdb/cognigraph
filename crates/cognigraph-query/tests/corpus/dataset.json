@@ -108,6 +108,27 @@
     }
    }
   },
+  "cites": {
+   "type": "edge",
+   "documents": {
+    "e1": {
+     "_id": "cites/e1",
+     "_key": "e1",
+     "_from": "documents/a",
+     "_to": "documents/d",
+     "relation_type": "cites",
+     "confidence": 0.7
+    },
+    "e5": {
+     "_id": "cites/e5",
+     "_key": "e5",
+     "_from": "documents/d",
+     "_to": "documents/b",
+     "relation_type": "cites",
+     "confidence": 1.0
+    }
+   }
+  },
   "i18n": {
    "type": "document",
    "documents": {

@@ -89,22 +89,47 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let (min_depth, max_depth) = build_depth_range(range)?;
             let direction = build_direction(next_non_keyword(&mut inner, "traversal direction")?)?;
             let start = build_expr(next_non_keyword(&mut inner, "traversal start")?)?;
-            let edge_collection = next_text(&mut inner, "edge collection")?;
-            let options = inner.next().map(build_options).transpose()?;
+            let (mut edges, mut options) = (Vec::new(), Vec::new());
+            for part in inner {
+                match part.as_rule() {
+                    Rule::edge_source => edges.push(build_edge_source(part, direction)?),
+                    Rule::source_options => options = build_options(part)?,
+                    _ => {}
+                }
+            }
             Ok(ForClause::Traversal {
                 vertex_var,
                 edge_var,
                 path_var,
                 min_depth,
                 max_depth,
-                direction,
                 start,
-                edge_collection,
-                options: options.unwrap_or_default(),
+                edges,
+                options,
             })
         }
         _ => Err(ParseError::new("unknown FOR clause form")),
     }
+}
+
+/// One edge collection of a traversal, with `direction` when it has none of
+/// its own.
+fn build_edge_source(pair: Pair<'_, Rule>, direction: Direction) -> Result<EdgeSource, ParseError> {
+    let mut inner = pair.into_inner();
+    let own = inner
+        .peek()
+        .filter(|first| first.as_rule() == Rule::direction);
+    let direction = match own {
+        Some(own) => {
+            inner.next();
+            build_direction(own)?
+        }
+        None => direction,
+    };
+    Ok(EdgeSource {
+        collection: next_text(&mut inner, "edge collection")?,
+        direction,
+    })
 }
 
 /// The fields of the object after `OPTIONS`.

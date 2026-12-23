@@ -112,7 +112,8 @@ fn main() {
                 assert!(rt.block_on(backend.delete_document("docs", &key)).unwrap());
             });
             let opts: TraversalOpts =
-                serde_json::from_value(json!({"edge_collection": "rels", "max_depth": 2})).unwrap();
+                serde_json::from_value(json!({"edges": [{"collection": "rels"}], "max_depth": 2}))
+                    .unwrap();
             time("traverse depth 2", &mut |i| {
                 let start = format!("docs/d{}", (i * 37) % (size / 4));
                 rt.block_on(backend.traverse(&start, &opts)).unwrap();

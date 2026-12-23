@@ -97,9 +97,10 @@ fn traversal_query_ast_shape() {
                             "path_var": "p",
                             "min_depth": 1,
                             "max_depth": 3,
-                            "direction": "Outbound",
                             "start": { "BindVar": "start" },
-                            "edge_collection": "relationships",
+                            "edges": [
+                                { "collection": "relationships", "direction": "Outbound" }
+                            ],
                             "options": []
                         }
                     }

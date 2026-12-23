@@ -47,7 +47,7 @@ fn injected(error: impl std::fmt::Display, row: &str) {
 }
 
 fn traversal(depth: u32) -> TraversalOpts {
-    serde_json::from_value(json!({"edge_collection": "links", "max_depth": depth})).unwrap()
+    serde_json::from_value(json!({"edges": [{"collection": "links"}], "max_depth": depth})).unwrap()
 }
 
 #[tokio::test]

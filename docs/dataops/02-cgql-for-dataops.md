@@ -158,6 +158,14 @@ FOR v, e, p IN 1..3 OUTBOUND @start document_relations
   RETURN { vertex: v._id, hops: p.depth }
 ```
 
+Links often sit in more than one collection. List them to let a path change from
+one to another, with a direction of its own where one points the other way:
+
+```cgql
+FOR v, e, p IN 1..3 OUTBOUND @start document_relations, INBOUND cites
+  RETURN { vertex: v._id, by: e._id, hops: p.depth }
+```
+
 A traversal returns a row for every path, so a document reached in three ways
 appears three times, and a densely linked graph soon has too many paths to
 list. To ask only what can be reached, take each document once, by its

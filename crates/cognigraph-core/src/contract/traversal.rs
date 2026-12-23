@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CollectionType, Direction, GraphBackend, TraversalOpts};
+use crate::{CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts};
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -66,8 +66,7 @@ pub async fn traversal_confidence_contract(backend: &dyn GraphBackend, prefix: &
                 &TraversalOpts {
                     min_depth: case.min_depth,
                     max_depth: case.max_depth,
-                    direction: case.direction,
-                    edge_collection: rels.clone(),
+                    edges: vec![EdgeSource::new(rels.clone(), case.direction)],
                     min_confidence: case.min_confidence,
                     path_decay: case.path_decay,
                     unique_vertices: Default::default(),
@@ -157,8 +156,9 @@ pub async fn traversal_unique_vertices_contract(backend: &dyn GraphBackend, pref
         ("a", [1, 9], "any", None, "2 4 7 76"),
     ] {
         let opts = serde_json::from_value(json!({
-            "min_depth": range[0], "max_depth": range[1], "direction": direction,
-            "edge_collection": rels, "min_confidence": least, "unique_vertices": "global",
+            "min_depth": range[0], "max_depth": range[1],
+            "edges": [{"collection": rels, "direction": direction}],
+            "min_confidence": least, "unique_vertices": "global",
         }))
         .unwrap();
         let paths = backend
@@ -186,4 +186,138 @@ pub async fn traversal_unique_vertices_contract(backend: &dyn GraphBackend, pref
 
     backend.drop_collection(&rels).await.unwrap();
     backend.drop_collection(&docs).await.unwrap();
+}
+
+/// A traversal over several edge collections follows each in its own direction
+/// and, at every vertex, in the order listed. Edges of equal keys in two
+/// collections are two edges. A collection that does not exist, one listed
+/// twice and an empty list are errors.
+pub async fn traversal_edge_sources_contract(backend: &dyn GraphBackend, prefix: &str) {
+    let docs = format!("{prefix}_sources_docs");
+    let [signs, holds] = ["signs", "holds"].map(|name| format!("{prefix}_sources_{name}"));
+    for name in [&signs, &holds, &docs] {
+        backend.drop_collection(name).await.ok();
+    }
+    for (name, kind) in [
+        (&docs, CollectionType::Document),
+        (&signs, CollectionType::Edge),
+        (&holds, CollectionType::Edge),
+    ] {
+        backend.ensure_collection(name, kind).await.unwrap();
+    }
+    for key in ["a", "b", "c", "d"] {
+        let vertex = json!({"_key": key});
+        backend.create_document(&docs, vertex).await.unwrap();
+    }
+    for (collection, key, from, to, confidence) in [
+        (&signs, "1", "a", "b", 0.5),
+        (&signs, "2", "c", "d", 0.9),
+        (&holds, "1", "b", "c", 0.6),
+        (&holds, "2", "d", "a", 0.8),
+        (&holds, "3", "a", "b", 0.7),
+    ] {
+        let edge = json!({"_key": key, "_from": format!("{docs}/{from}"),
+            "_to": format!("{docs}/{to}"), "confidence": confidence, "in": collection});
+        backend.create_edge(collection, edge).await.unwrap();
+    }
+
+    let start = format!("{docs}/a");
+    let opts = |edges: &[(&str, &str)], unique: &str, least: Option<f64>| -> TraversalOpts {
+        let edges = edges.iter().map(|(collection, direction)| {
+            let collection = format!("{prefix}_sources_{collection}");
+            json!({"collection": collection, "direction": direction})
+        });
+        serde_json::from_value(json!({"max_depth": 3, "edges": edges.collect::<Vec<_>>(),
+            "unique_vertices": unique, "min_confidence": least, "path_decay": 1.0}))
+        .unwrap()
+    };
+    // Each path as its edges, `s` and `h` for the collection they are in.
+    for (edges, unique, least, expected) in [
+        (
+            &[("signs", "outbound"), ("holds", "outbound")][..],
+            "path",
+            None,
+            "s1 h3 s1h1 h3h1 s1h1s2 h3h1s2",
+        ),
+        (
+            &[("holds", "outbound"), ("signs", "outbound")],
+            "path",
+            None,
+            "h3 s1 h3h1 s1h1 h3h1s2 s1h1s2",
+        ),
+        (
+            &[("signs", "outbound"), ("holds", "inbound")],
+            "path",
+            None,
+            "s1 h2",
+        ),
+        (
+            &[("signs", "inbound"), ("holds", "any")],
+            "path",
+            None,
+            "h3 h2 h3h1 h2s2 h2s2h1",
+        ),
+        // `b` by the better edge, of whichever collection.
+        (
+            &[("signs", "outbound"), ("holds", "outbound")],
+            "global",
+            None,
+            "h3 h3h1 h3h1s2",
+        ),
+        (
+            &[("signs", "any"), ("holds", "any")],
+            "path",
+            Some(0.65),
+            "h3 h2 h2s2",
+        ),
+    ] {
+        let paths = backend.traverse(&start, &opts(edges, unique, least)).await;
+        let found: Vec<String> = paths
+            .unwrap()
+            .iter()
+            .map(|path| {
+                assert_eq!(path.vertices.len(), path.edges.len() + 1);
+                let confidences = path.edges.iter().map(|e| e["confidence"].as_f64().unwrap());
+                assert!((path.score - confidences.product::<f64>()).abs() < 1e-12);
+                let edges = path.edges.iter().map(|edge| {
+                    let signs = edge["in"] == json!(signs);
+                    let key = edge["_key"].as_str().unwrap();
+                    format!("{}{key}", if signs { "s" } else { "h" })
+                });
+                edges.collect()
+            })
+            .collect();
+        assert_eq!(found.join(" "), expected, "{edges:?} {unique} {least:?}");
+    }
+
+    for refused in [
+        &[][..],
+        &[("signs", "outbound"), ("signs", "outbound")],
+        &[
+            ("signs", "outbound"),
+            ("holds", "any"),
+            ("signs", "inbound"),
+        ],
+    ] {
+        let error = backend.traverse(&start, &opts(refused, "path", None)).await;
+        assert!(
+            matches!(error, Err(crate::CogniGraphError::ValidationError(_))),
+            "{refused:?}"
+        );
+    }
+    // Though no path gets to where it would be followed.
+    for missing in [
+        &[("signs", "inbound"), ("gone", "outbound")][..],
+        &[("gone", "outbound"), ("signs", "inbound")],
+    ] {
+        let error = backend.traverse(&start, &opts(missing, "path", None)).await;
+        assert!(
+            matches!(error, Err(crate::CogniGraphError::CollectionNotFound(_))),
+            "{missing:?}"
+        );
+    }
+
+    for name in [&signs, &holds, &docs] {
+        backend.drop_collection(name).await.unwrap();
+    }
 }

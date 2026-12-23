@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
-use cognigraph_core::{CogniGraphError, Result};
+use cognigraph_core::{CogniGraphError, EdgeSource, Result};
 use serde_json::Value;
 
 use crate::build_gate::BuildGates;
@@ -187,23 +187,49 @@ impl NativeBackend {
         )
     }
 
-    /// The state read lock together with a current index of `collection`
-    /// from `index`, which builds without the lock. `None` after
-    /// `UNLOCKED_BUILD_ATTEMPTS` indexes that writes to the collection made
-    /// stale before they could be used: the caller builds under the lock.
-    pub(super) fn read_with_current<T: Stamped>(
+    /// The state read lock together with what `build` makes without it, once
+    /// `current` finds that it matches the data under the lock. `None` after
+    /// `UNLOCKED_BUILD_ATTEMPTS` that writes made stale before they could be
+    /// used: the caller builds under the lock.
+    pub(super) fn read_with_current<T>(
         &self,
-        collection: &str,
-        index: impl Fn() -> Result<Arc<T>>,
-    ) -> Result<(RwLockReadGuard<'_, NativeState>, Option<Arc<T>>)> {
+        build: impl Fn() -> Result<T>,
+        current: impl Fn(&NativeState, &T) -> bool,
+    ) -> Result<(RwLockReadGuard<'_, NativeState>, Option<T>)> {
         for _ in 0..UNLOCKED_BUILD_ATTEMPTS {
-            let index = index()?;
+            let built = build()?;
             let state = self.read_state()?;
-            if index.stamp() == self.collection_version(collection) {
-                return Ok((state, Some(index)));
+            if current(&state, &built) {
+                return Ok((state, Some(built)));
             }
         }
         Ok((self.read_state()?, None))
+    }
+
+    /// The index of each listed edge collection, in that order.
+    pub(super) fn adjacency_indexes(
+        &self,
+        edges: &[EdgeSource],
+    ) -> Result<Vec<Arc<AdjacencyIndex>>> {
+        let indexes = edges
+            .iter()
+            .map(|edges| self.adjacency_index(&edges.collection));
+        indexes.collect()
+    }
+
+    /// Whether the `indexes` of all listed edge collections show the data
+    /// under the lock, so that a batch over two of them is seen whole or not
+    /// at all. A paged commit can reach redb before its stamp is published.
+    pub(super) fn adjacency_current(
+        &self,
+        state: &NativeState,
+        edges: &[EdgeSource],
+        indexes: &[Arc<AdjacencyIndex>],
+    ) -> bool {
+        edges.iter().zip(indexes).all(|(edges, index)| {
+            !state.committing.contains(&edges.collection)
+                && self.collection_version(&edges.collection) == index.version
+        })
     }
 
     /// Build under the caller's read lock and publish: the last resort when
@@ -222,11 +248,17 @@ impl NativeBackend {
         Ok(index)
     }
 
+    /// The current adjacency of a resident edge collection, built under the
+    /// caller's read lock when the cached one is stale.
     pub(super) fn adjacency_index_locked(
         &self,
-        edges: &std::collections::BTreeMap<String, Value>,
+        state: &NativeState,
         edge_collection: &str,
     ) -> Result<Arc<AdjacencyIndex>> {
+        let edges = collection(state, edge_collection)?;
+        if let Some(index) = self.current_derived(&self.adjacency, edge_collection)? {
+            return Ok(index);
+        }
         let mut index = AdjacencyIndex {
             version: self.collection_version(edge_collection),
             ..Default::default()

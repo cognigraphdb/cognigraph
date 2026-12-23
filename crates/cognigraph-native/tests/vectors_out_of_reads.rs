@@ -6,7 +6,7 @@
 //! was written, integers and non-numeric values included. Replacing a
 //! document without one, or deleting it, takes it out of search.
 
-use cognigraph_core::{Direction, GraphBackend, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts};
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::{Value, json};
 
@@ -107,8 +107,7 @@ async fn check(backend: &NativeBackend, mode: &str) {
             &TraversalOpts {
                 max_depth: 1,
                 min_depth: 0,
-                direction: Direction::Outbound,
-                edge_collection: "links".into(),
+                edges: vec![EdgeSource::new("links", Direction::Outbound)],
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),

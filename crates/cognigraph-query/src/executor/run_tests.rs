@@ -180,9 +180,8 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
         path_var: "p".into(),
         min_depth: 1,
         max_depth: 1,
-        direction: crate::ast::Direction::Outbound,
         start: Expr::String("hubs/h".into()),
-        edge_collection: "links".into(),
+        edges: vec![outbound("links")],
         options: Vec::new(),
     };
     let rows = expand_for(
@@ -276,6 +275,13 @@ impl TraversalSource for Hits {
     }
 }
 
+fn outbound(collection: &str) -> crate::ast::EdgeSource {
+    crate::ast::EdgeSource {
+        collection: collection.into(),
+        direction: crate::ast::Direction::Outbound,
+    }
+}
+
 /// Expand `FOR b, e IN … OUTBOUND a.k edges` over two outer rows. Returns the
 /// rows and what the memory meter retained for them.
 fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
@@ -285,8 +291,10 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
     let opts = cognigraph_core::TraversalOpts {
         max_depth: 1,
         min_depth: 1,
-        direction: cognigraph_core::Direction::Outbound,
-        edge_collection: "edges".into(),
+        edges: vec![cognigraph_core::EdgeSource::new(
+            "edges",
+            cognigraph_core::Direction::Outbound,
+        )],
         min_confidence: None,
         path_decay: 1.0,
         unique_vertices: Default::default(),
@@ -306,9 +314,8 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
             path_var: "p".into(),
             min_depth: 1,
             max_depth: 1,
-            direction: crate::ast::Direction::Outbound,
             start: Expr::Identifier(vec!["a".into(), "k".into()]),
-            edge_collection: "edges".into(),
+            edges: vec![outbound("edges")],
             options: Vec::new(),
         },
         0,

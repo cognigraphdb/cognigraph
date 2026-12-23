@@ -5,6 +5,8 @@ use lru::LruCache;
 use cognigraph_core::{Result, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
 
+use super::derived::UNLOCKED_BUILD_ATTEMPTS;
+use super::traversal::EdgeId;
 use super::{NativeBackend, VectorMode};
 
 /// Bytes-bounded LRU cache for paged mode. Recency is kept by `LruCache`, so
@@ -96,17 +98,29 @@ impl DocCache {
 impl NativeBackend {
     /// Paged traversal: adjacency built from a redb scan (stamped per edge
     /// collection), vertex/edge documents resolved through the LRU cache.
+    /// When a write overtakes an index, the walk checks every edge it reads.
     pub(super) fn traverse_paged(
         &self,
         start_vertex: &str,
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
-        let index = self.adjacency_index(&opts.edge_collection)?;
+        let mut indexes = self.adjacency_indexes(&opts.edges)?;
+        // One index has no other to agree with, and the walk checks it itself.
+        if opts.edges.len() > 1 {
+            for _ in 1..UNLOCKED_BUILD_ATTEMPTS {
+                let state = self.read_state()?;
+                if self.adjacency_current(&state, &opts.edges, &indexes) {
+                    break;
+                }
+                drop(state);
+                indexes = self.adjacency_indexes(&opts.edges)?;
+            }
+        }
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::TraversalEdges);
         let source = PagedSource {
             backend: self,
-            index: &index,
+            indexes: &indexes,
             opts,
         };
         super::traversal::walk(&source, start_vertex, opts)
@@ -240,7 +254,7 @@ mod read_error_tests;
 /// Paged documents for the shared traversal walk.
 struct PagedSource<'a> {
     backend: &'a NativeBackend,
-    index: &'a super::AdjacencyIndex,
+    indexes: &'a [Arc<super::AdjacencyIndex>],
     opts: &'a TraversalOpts,
 }
 
@@ -253,20 +267,20 @@ impl super::traversal::TraversalSource for PagedSource<'_> {
         Ok(found.unwrap_or_else(|| Arc::new(json!({ "_id": vertex_id }))))
     }
 
-    fn index(&self) -> &super::AdjacencyIndex {
-        self.index
-    }
-    fn current(&self) -> bool {
-        // A commit can reach redb before its stamp is published. Only a
-        // change to this edge collection can invalidate the projection.
-        let collection = &self.opts.edge_collection;
-        self.backend.read_state().is_ok_and(|state| {
-            !state.committing.contains(collection)
-                && self.backend.collection_version(collection) == self.index.version
-        })
+    fn indexes(&self) -> &[Arc<super::AdjacencyIndex>] {
+        self.indexes
     }
 
-    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>> {
-        self.backend.fetch_paged(&self.opts.edge_collection, key)
+    fn current(&self) -> bool {
+        // Only a change to one of these edge collections can invalidate the
+        // projection.
+        let (edges, indexes) = (&self.opts.edges, self.indexes);
+        let state = self.backend.read_state();
+        state.is_ok_and(|state| self.backend.adjacency_current(&state, edges, indexes))
+    }
+
+    fn edge(&self, (place, key): EdgeId) -> Result<Option<Arc<Value>>> {
+        let collection = &self.opts.edges[place].collection;
+        self.backend.fetch_paged(collection, key)
     }
 }

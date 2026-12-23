@@ -57,9 +57,10 @@ fn main() {
         };
         let vector_opts: VectorSearchOpts =
             serde_json::from_value(json!({"threshold": null, "limit": 10})).unwrap();
-        let traversal_opts: TraversalOpts =
-            serde_json::from_value(json!({"edge_collection": "relationships", "max_depth": 2}))
-                .unwrap();
+        let traversal_opts: TraversalOpts = serde_json::from_value(
+            json!({"edges": [{"collection": "relationships"}], "max_depth": 2}),
+        )
+        .unwrap();
         let fields = vec!["content".to_string()];
         let mut written = 0usize;
         for churn in [false, true] {

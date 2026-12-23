@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use cognigraph_core::{
-    CogniGraphError, Direction, GraphBackend, MAX_TRAVERSAL_PATHS, TraversalOpts,
+    CogniGraphError, Direction, EdgeSource, GraphBackend, MAX_TRAVERSAL_PATHS, TraversalOpts,
 };
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::json;
@@ -38,8 +38,7 @@ fn opts(max_depth: u32, direction: Direction) -> TraversalOpts {
     TraversalOpts {
         max_depth,
         min_depth: 1,
-        direction,
-        edge_collection: "links".into(),
+        edges: vec![EdgeSource::new("links", direction)],
         min_confidence: None,
         path_decay: 1.0,
         unique_vertices: Default::default(),

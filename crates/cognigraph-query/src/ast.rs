@@ -169,10 +169,10 @@ impl Query {
                     edge_var,
                     path_var,
                     start,
-                    edge_collection,
+                    edges,
                     ..
                 }) => {
-                    out.insert(edge_collection.clone());
+                    out.extend(edges.iter().map(|edges| edges.collection.clone()));
                     walk_expr(start, scope, out);
                     scope.insert(vertex_var.clone());
                     scope.insert(edge_var.clone());
@@ -285,9 +285,9 @@ pub enum ForClause {
         path_var: String,
         min_depth: u32,
         max_depth: u32,
-        direction: Direction,
         start: Expr,
-        edge_collection: String,
+        /// The edge collections to follow, in this order.
+        edges: Vec<EdgeSource>,
         /// `OPTIONS { … }`, empty without one.
         options: Vec<ObjectField>,
     },
@@ -303,6 +303,13 @@ impl ForClause {
             Self::Collection { .. } | Self::Expression { .. } | Self::Traversal { .. } => None,
         }
     }
+}
+
+/// An edge collection of a traversal, and the direction it is followed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeSource {
+    pub collection: String,
+    pub direction: Direction,
 }
 
 /// Traversal direction.

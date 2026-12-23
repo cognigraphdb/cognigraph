@@ -524,7 +524,9 @@ impl GraphBackend for GuardedBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         deny_system_vertex(start_vertex)?;
-        deny_system_collection(&opts.edge_collection)?;
+        for edges in &opts.edges {
+            deny_system_collection(&edges.collection)?;
+        }
         let paths = self.inner.traverse(start_vertex, opts).await?;
         for path in &paths {
             for vertex in &path.vertices {
@@ -697,6 +699,7 @@ mod access_path_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cognigraph_core::EdgeSource;
     use cognigraph_native::NativeBackend;
     use serde_json::json;
 
@@ -877,8 +880,7 @@ mod tests {
             TraversalOpts {
                 max_depth: 2,
                 min_depth: 1,
-                direction: Direction::Any,
-                edge_collection: edge_collection.into(),
+                edges: vec![EdgeSource::new(edge_collection, Direction::Any)],
                 min_confidence: None,
                 path_decay: 0.8,
                 unique_vertices: Default::default(),
@@ -886,6 +888,16 @@ mod tests {
         }
         assert_forbidden(backend.traverse("_users/admin", &opts("rels")).await);
         assert_forbidden(backend.traverse("notes/n1", &opts("_tokens")).await);
+        // Wherever it stands in the list, as an existing one or not.
+        for at in 0..3 {
+            for hidden in ["_tokens", "_users", "_nothing"] {
+                let mut several = opts("rels");
+                several.edges.push(EdgeSource::new("more", Direction::Any));
+                let hidden = EdgeSource::new(hidden, Direction::Any);
+                several.edges.insert(at, hidden);
+                assert_forbidden(backend.traverse("notes/n1", &several).await);
+            }
+        }
     }
 
     #[tokio::test]
@@ -1296,8 +1308,7 @@ mod tests {
                     &TraversalOpts {
                         max_depth: 1,
                         min_depth: 1,
-                        direction: Direction::Outbound,
-                        edge_collection: "legacy_rels".into(),
+                        edges: vec![EdgeSource::new("legacy_rels", Direction::Outbound)],
                         min_confidence: None,
                         path_decay: 0.8,
                         unique_vertices: Default::default(),

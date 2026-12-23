@@ -1,6 +1,6 @@
 use cognigraph_query::{
-    BinaryOp, Direction, Expr, ForClause, LimitClause, LimitValue, ObjectField, SortDirection,
-    UnaryOp, parse_query,
+    BinaryOp, Direction, EdgeSource, Expr, ForClause, LimitClause, LimitValue, ObjectField,
+    SortDirection, UnaryOp, parse_query,
 };
 
 #[test]
@@ -130,9 +130,11 @@ fn parses_traversal_query() {
             path_var: "p".into(),
             min_depth: 1,
             max_depth: 3,
-            direction: Direction::Outbound,
             start: Expr::BindVar("start".into()),
-            edge_collection: "relationships".into(),
+            edges: vec![EdgeSource {
+                collection: "relationships".into(),
+                direction: Direction::Outbound,
+            }],
             options: Vec::new(),
         })
     );
@@ -146,12 +148,12 @@ fn parses_any_direction_traversal() {
 
     match query.for_clause() {
         Some(ForClause::Traversal {
-            direction,
+            edges,
             min_depth,
             max_depth,
             ..
         }) => {
-            assert_eq!(direction, Direction::Any);
+            assert_eq!(edges[0].direction, Direction::Any);
             assert_eq!(min_depth, 0);
             assert_eq!(max_depth, 2);
         }

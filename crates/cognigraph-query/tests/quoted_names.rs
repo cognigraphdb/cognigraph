@@ -180,6 +180,8 @@ fn a_reserved_word_names_a_collection_only_between_backticks() {
         "INSERT { a: 1 } INTO return",
         "REMOVE \"k\" IN Filter",
         "FOR v IN 1..1 OUTBOUND \"a/1\" sort RETURN v",
+        "FOR v IN 1..1 OUTBOUND \"a/1\" e, sort RETURN v",
+        "FOR v IN 1..1 OUTBOUND \"a/1\" e, INBOUND sort RETURN v",
     ] {
         let error = parse_and_plan(query).expect_err(query).to_string();
         assert!(error.contains("reserved"), "{query}: {error}");

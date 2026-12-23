@@ -15,6 +15,8 @@ mod commit_tests;
 mod derivative_tests;
 mod derived;
 mod documents;
+#[cfg(test)]
+mod edge_collections_tests;
 mod edges;
 #[cfg(test)]
 mod edges_tests;

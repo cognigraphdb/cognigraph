@@ -25,24 +25,31 @@ impl NativeBackend {
         start_vertex: &str,
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
+        cognigraph_core::check_edge_sources(&opts.edges)?;
         if self.paged() {
             return self.traverse_paged(start_vertex, opts);
         }
-        // Cached adjacency index (stamped per edge collection): traversals
+        // Cached adjacency indexes (stamped per edge collection): traversals
         // are O(degree) per vertex instead of O(E) per call. Confidence and
         // direction filters apply at expansion time.
-        let (state, index) = self.read_with_current(&opts.edge_collection, || {
-            self.adjacency_index(&opts.edge_collection)
-        })?;
-        let edges = collection(&state, &opts.edge_collection)?;
-        let index = match index {
-            Some(index) => index,
-            None => self.adjacency_index_locked(edges, &opts.edge_collection)?,
+        let (state, indexes) = self.read_with_current(
+            || self.adjacency_indexes(&opts.edges),
+            |state, indexes| self.adjacency_current(state, &opts.edges, indexes),
+        )?;
+        let names = opts.edges.iter().map(|edges| &edges.collection);
+        let indexes = match indexes {
+            Some(indexes) => indexes,
+            None => names
+                .clone()
+                .map(|name| self.adjacency_index_locked(&state, name))
+                .collect::<Result<_>>()?,
         };
         let source = ResidentSource {
             state: &state,
-            index: &index,
-            edges,
+            indexes: &indexes,
+            edges: names
+                .map(|name| collection(&state, name))
+                .collect::<Result<_>>()?,
         };
         super::traversal::walk(&source, start_vertex, opts)
     }
@@ -58,8 +65,10 @@ impl NativeBackend {
         if self.vector_mode == VectorMode::Sidecar {
             return self.vector_search_sidecar(collection_name, query_vector, opts);
         }
-        let (state, index) =
-            self.read_with_current(collection_name, || self.quantized_index(collection_name))?;
+        let (state, index) = self.read_with_current(
+            || self.quantized_index(collection_name),
+            |_, index| index.version == self.collection_version(collection_name),
+        )?;
         let docs = collection(&state, collection_name)?;
         let index = match index {
             Some(index) => index,
@@ -401,8 +410,9 @@ fn no_vocabulary() -> TextSearchResult {
 /// Resident documents for the shared traversal walk.
 struct ResidentSource<'a> {
     state: &'a NativeState,
-    index: &'a super::AdjacencyIndex,
-    edges: &'a std::collections::BTreeMap<String, Value>,
+    /// Of each listed edge collection, its index and its rows.
+    indexes: &'a [Arc<super::AdjacencyIndex>],
+    edges: Vec<&'a std::collections::BTreeMap<String, Value>>,
 }
 
 impl super::traversal::TraversalSource for ResidentSource<'_> {
@@ -410,14 +420,15 @@ impl super::traversal::TraversalSource for ResidentSource<'_> {
         Ok(Arc::new(full_vertex_doc(self.state, vertex_id)))
     }
 
-    fn index(&self) -> &super::AdjacencyIndex {
-        self.index
+    fn indexes(&self) -> &[Arc<super::AdjacencyIndex>] {
+        self.indexes
     }
+
     fn current(&self) -> bool {
         true
     }
 
-    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>> {
-        Ok(self.edges.get(key).cloned().map(Arc::new))
+    fn edge(&self, (place, key): super::traversal::EdgeId) -> Result<Option<Arc<Value>>> {
+        Ok(self.edges[place].get(key).cloned().map(Arc::new))
     }
 }

@@ -153,13 +153,45 @@ ways is three rows. A traversal that expands more than 10,000 paths stops with
 an error (HTTP 400), whatever its depth range. The engine enumerates every
 simple path, so the cost follows the number of paths: a dense graph reaches the
 budget at a small depth, a chain never does. Narrow the traversal with a lower
-depth, one direction instead of `ANY`, or the options below. A `FILTER` drops
-paths only after they have been expanded, except `e.confidence >= x` on a depth
-of exactly `1..1`, which the traversal applies itself.
+depth, one direction instead of `ANY`, fewer edge collections, or the options
+below. A `FILTER` drops paths only after they have been expanded, except
+`e.confidence >= x` on a depth of exactly `1..1`, which the traversal applies
+itself.
+
+### Several edge collections
+
+A traversal can follow more than one edge collection. A path may then change
+from one to another at any vertex:
+
+```cgql
+FOR v, e, p IN 1..4 OUTBOUND @person signed, INBOUND cites, part_of
+RETURN { vertex: v._id, by: e._id, hops: p.depth }
+```
+
+The direction before the start is that of every collection without its own. A
+collection may have its own, written before its name: this query follows
+`signed` and `part_of` from `_from` to `_to`, and `cites` from `_to` to
+`_from`.
+
+- Each collection is listed once; a second time is an error, with another
+  direction too. Use `ANY` to follow one in both directions.
+- Every listed collection must exist, and needs the same access as when it is
+  read by itself.
+- Two collections may hold edges with the same `_key`; they are different edges.
+  `e._id` names the collection an edge is in, and
+  `IS_SAME_COLLECTION("cites", e._id)` tests it.
+- The depth range, the path budget and the options below hold for the traversal
+  as a whole, not for each collection.
+- Rows come by depth. At each vertex the collections are followed in the order
+  listed, the edges of each in `_key` order, outbound before inbound. Add a
+  `SORT` when the order matters to the reader of the query.
+
+A traversal over HTTP (`/api/graph/traverse`) or in Lua (`graph.traverse`)
+follows one collection. Send a CGQL query, or call `graph.query`, for several.
 
 ### Traversal options
 
-`OPTIONS` after the edge collection holds what the traversal itself applies
+`OPTIONS` after the edge collections holds what the traversal itself applies
 while it expands:
 
 ```cgql
@@ -189,8 +221,9 @@ vertex is expanded once, so the cost follows the number of edges and not the
 number of paths, and the budget of 10,000 counts vertices. For each vertex the
 row holds the path with the fewest edges. Of paths equally short it is the one
 with the highest score. Equal scores do not leave it open either: vertices are
-expanded in the order they were reached, the edges of each in `_key` order,
-outbound before inbound, and the first path found stays. The path kept for a
+expanded in the order they were reached, at each the edge collections in the
+order listed, the edges of each in `_key` order, outbound before inbound, and
+the first path found stays. The path kept for a
 vertex always continues the one kept for the vertex before it.
 
 - The start vertex counts as reached at depth 0. It is returned only when the
@@ -1275,6 +1308,7 @@ The validator checks:
 - traversal depth is at most 10, a traversal start is not
   a literal that could never be an id, and a start that reads no variable
   does not call `DOCUMENT()`
+- a traversal lists each [edge collection](#several-edge-collections) once
 - a [traversal option](#traversal-options) is known, given once, and a literal
   of its kind or a bind variable; a bound value is checked before the traversal
 - vector search input is a bind variable or numeric array literal; a text
@@ -1331,7 +1365,7 @@ file-driven dual-engine corpus, including:
 - bind variables
 - the full built-in function registry and expression semantics
 - vector search over document `embedding` arrays using cosine similarity
-- traversal over edge collections with `_from` and `_to` fields
+- traversal over one or several edge collections with `_from` and `_to` fields
 - LET bindings and subqueries, multiple FOR sources, COLLECT/AGGREGATE/INTO,
   DISTINCT, and EXPLAIN/EXPLAIN ANALYZE of reads
 
@@ -1620,7 +1654,9 @@ returns a single row:
 
 `sources` lists every FOR site in execution (pre-)order — kinds:
 `collection_scan`, `var_ref`, `expression`, `vector_search`, `text_search`,
-`traversal`, with its options as `min_confidence` and `unique_vertices`;
+`traversal`, with its options as `min_confidence` and `unique_vertices` and
+its edge collections in `edges`, each as
+`{"collection": "cites", "direction": "INBOUND"}`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
 A `collection_scan` that can be read for the values of a

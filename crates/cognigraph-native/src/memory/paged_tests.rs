@@ -77,6 +77,10 @@ impl Database {
         Self(path)
     }
 
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
     pub(super) fn open(&self) -> NativeBackend {
         NativeBackend::open_with_modes(
             self.0.join("data.redb"),

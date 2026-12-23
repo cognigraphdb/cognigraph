@@ -1,0 +1,4 @@
+// binds: {"start": "documents/a"}
+FOR v, e, p IN 1..3 OUTBOUND @start relationships, cites
+  OPTIONS { uniqueVertices: "global" }
+RETURN [v._key, e._id, p.depth]

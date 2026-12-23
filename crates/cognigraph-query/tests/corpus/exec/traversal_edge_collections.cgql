@@ -1,0 +1,2 @@
+FOR v, e, p IN 1..2 OUTBOUND "documents/a" cites, INBOUND relationships
+RETURN [v._key, (FOR x IN p.edges RETURN x._id)]

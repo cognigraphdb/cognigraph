@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cognigraph_core::{Direction, TraversalOpts, UniqueVertices};
+use cognigraph_core::{Direction, EdgeSource, TraversalOpts, UniqueVertices};
 use serde_json::{Value, json};
 
 use super::limit::validation;
@@ -29,8 +29,7 @@ pub(super) fn opts(
     let PlanSource::Traversal {
         min_depth,
         max_depth,
-        direction,
-        edge_collection,
+        edges,
         options,
         ..
     } = source
@@ -40,15 +39,18 @@ pub(super) fn opts(
     // Every bind variable is there by now; without one an option is refused.
     let bound = |name: &str| Some(bind_vars.get(name).unwrap_or(&Value::Null));
     let options = traversal_options::resolve(options, bound).map_err(validation)?;
-    Ok(TraversalOpts {
-        max_depth: *max_depth,
-        min_depth: *min_depth,
-        direction: match direction {
+    let edges = edges.iter().map(|edges| {
+        let direction = match edges.direction {
             AstDirection::Outbound => Direction::Outbound,
             AstDirection::Inbound => Direction::Inbound,
             AstDirection::Any => Direction::Any,
-        },
-        edge_collection: edge_collection.clone(),
+        };
+        EdgeSource::new(&edges.collection, direction)
+    });
+    Ok(TraversalOpts {
+        max_depth: *max_depth,
+        min_depth: *min_depth,
+        edges: edges.collect(),
         min_confidence: match (options.min_confidence, filtered) {
             (Some(option), Some(filter)) => Some(option.max(filter)),
             (option, filter) => option.or(filter),
@@ -91,7 +93,11 @@ struct Walk {
     confidence: f64,
 }
 
-/// Breadth-first walk over an in-memory edge collection.
+/// The rows of an edge collection in `_key` order, and the direction they are
+/// followed in.
+type Edges<'a> = (Vec<&'a Value>, Direction);
+
+/// Breadth-first walk over in-memory edge collections.
 ///
 /// Shared by the materialized (uncorrelated) path and the per-row resolution a
 /// correlated traversal needs, so both agree on depth, cycle and path
@@ -103,8 +109,12 @@ pub(super) fn hits(
     start: &str,
     opts: &TraversalOpts,
 ) -> Result<Vec<TraversalHit>, ExecutionError> {
-    let mut edges: Vec<&Value> = dataset.collection(&opts.edge_collection)?.iter().collect();
-    edges.sort_by_key(|edge| edge.get("_key").and_then(Value::as_str));
+    let edges = opts.edges.iter().map(|edges| {
+        let mut rows: Vec<&Value> = dataset.collection(&edges.collection)?.iter().collect();
+        rows.sort_by_key(|edge| edge.get("_key").and_then(Value::as_str));
+        Ok((rows, edges.direction))
+    });
+    let edges = edges.collect::<Result<Vec<Edges>, ExecutionError>>()?;
     let mut found = Vec::new();
     let mut level = vec![Walk {
         current: start.to_string(),
@@ -124,7 +134,8 @@ pub(super) fn hits(
         }
         let mut next: Vec<Walk> = Vec::new();
         for walk in &level {
-            for (edge, to) in steps(&edges, &walk.current, opts.direction) {
+            let steps = edges.iter().flat_map(|edges| steps(edges, &walk.current));
+            for (edge, to) in steps {
                 let own = edge_confidence(edge);
                 if opts.min_confidence.is_some_and(|least| own < least) {
                     continue;
@@ -193,13 +204,9 @@ fn on_path(walk: &Walk, id: &str) -> bool {
     ids.any(|on_path| on_path.and_then(Value::as_str) == Some(id))
 }
 
-/// The edges to follow from `current` and where each leads: the outbound
-/// ones first, a self-loop once.
-fn steps<'a>(
-    edges: &[&'a Value],
-    current: &str,
-    direction: Direction,
-) -> Vec<(&'a Value, &'a str)> {
+/// The edges of a collection to follow from `current` and where each leads: the
+/// outbound ones first, a self-loop once.
+fn steps<'a>((edges, direction): &Edges<'a>, current: &str) -> Vec<(&'a Value, &'a str)> {
     let along = |here: &str, there: &str, loops: bool| {
         let ends = edges.iter().filter_map(move |edge| {
             let end = |name| edge.get(name).and_then(Value::as_str);

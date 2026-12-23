@@ -231,10 +231,11 @@ Traversal is bounded the same way. `max_depth` on `/api/graph/traverse` and
 on the graph-augmented route may not exceed 10, and a traversal that expands
 more than 10,000 paths stops with HTTP 400 whatever depth was asked for. To
 list what can be reached in a densely linked graph, use a CGQL traversal with
-[`uniqueVertices: "global"`](cgql.md#traversal-options). A
-traversal whose paths carry more than 64 MiB of vertex and edge documents
-(their JSON text, counted once per path a document is on) also stops with
-HTTP 400: every path repeats its prefix, so large vertices, such as ones with
+[`uniqueVertices: "global"`](cgql.md#traversal-options). CGQL can also follow
+[several edge collections](cgql.md#several-edge-collections) in one traversal,
+where this route takes one. A traversal whose paths carry more than 64 MiB of
+vertex and edge documents (their JSON text, counted once per path a document
+is on) also stops with HTTP 400: every path repeats its prefix, so large vertices, such as ones with
 embeddings, reach that limit with far fewer paths. Both budgets also apply
 to traversals in CGQL and to Lua `graph.traverse`.
 

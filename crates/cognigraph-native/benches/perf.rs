@@ -6,7 +6,9 @@
 
 use std::time::Instant;
 
-use cognigraph_core::{CollectionType, Direction, GraphBackend, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{
+    CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts,
+};
 use cognigraph_native::NativeBackend;
 use serde_json::json;
 
@@ -138,8 +140,7 @@ fn main() {
                 &TraversalOpts {
                     max_depth: 3,
                     min_depth: 1,
-                    direction: Direction::Outbound,
-                    edge_collection: "relationships".into(),
+                    edges: vec![EdgeSource::new("relationships", Direction::Outbound)],
                     min_confidence: None,
                     path_decay: 0.8,
                     unique_vertices: Default::default(),
