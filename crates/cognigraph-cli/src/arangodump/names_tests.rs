@@ -14,19 +14,15 @@ fn quoted(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn reserved_words_match_the_cgql_validator() {
-    let source = include_str!("../../../cognigraph-query/src/validation.rs");
+fn generated_prefixes_match_the_query_engine() {
+    let source = include_str!("../../../cognigraph-query/src/ast.rs");
     let body = source
-        .split("fn is_reserved_word")
+        .split("fn is_generated_var")
         .nth(1)
         .and_then(|rest| rest.split("\n}").next())
-        .expect("is_reserved_word body");
-    let expected: BTreeSet<String> = quoted(body)
-        .iter()
-        .map(|w| w.to_ascii_lowercase())
-        .collect();
-    let ours: BTreeSet<String> = RESERVED_WORDS.iter().map(|w| w.to_string()).collect();
-    assert_eq!(ours, expected);
+        .expect("is_generated_var body");
+    let ours: BTreeSet<String> = GENERATED_PREFIXES.iter().map(|p| p.to_string()).collect();
+    assert_eq!(ours, quoted(body));
 }
 
 #[test]
@@ -43,21 +39,41 @@ fn every_managed_and_generated_collection_is_owned_by_the_server() {
 }
 
 #[test]
-fn identifiers_reserved_words_and_owned_names() {
+fn only_names_nothing_can_use_and_owned_names_are_refused() {
     for (name, code) in [
-        ("order-lines", "incompatible_collection_name"),
-        ("9lives", "incompatible_collection_name"),
-        ("naïve", "incompatible_collection_name"),
-        ("_graphs", "incompatible_collection_name"),
         ("", "incompatible_collection_name"),
-        ("COUNT", "reserved_collection_name"),
-        ("Return", "reserved_collection_name"),
+        ("a/b", "incompatible_collection_name"),
+        ("a\0", "incompatible_collection_name"),
+        ("$sq", "incompatible_collection_name"),
+        ("$sq0", "incompatible_collection_name"),
+        ("$edge_", "incompatible_collection_name"),
+        ("$path_x", "incompatible_collection_name"),
         ("facts", "reserved_collection_name"),
     ] {
-        assert_eq!(check(name).map(|p| p.code), Some(code), "{name}");
+        assert_eq!(check(name).map(|p| p.code), Some(code), "{name:?}");
     }
-    // Owned names are case-sensitive, like the server's lists.
-    for name in ["Customers", "orders_2026", "a", "Facts"] {
+    // Owned names are case-sensitive, like the server's lists, and so are the
+    // prefixes of the variables CGQL generates.
+    for name in [
+        "Customers",
+        "orders_2026",
+        "a",
+        "Facts",
+        "order-lines",
+        "9lives",
+        "naïve",
+        "COUNT",
+        "Return",
+        "filter",
+        "a\n",
+        " ",
+        "`",
+        "$",
+        "$edge",
+        "$path",
+        "$SQ0",
+        "x$sq0",
+    ] {
         assert!(check(name).is_none(), "{name}");
     }
 }

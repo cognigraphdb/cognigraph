@@ -575,3 +575,7 @@ mod report_paths_tests;
 #[cfg(test)]
 #[path = "report_name_tests.rs"]
 mod report_name_tests;
+
+#[cfg(test)]
+#[path = "names_import_tests.rs"]
+mod names_import_tests;

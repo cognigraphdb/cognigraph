@@ -67,28 +67,65 @@ function copy(source: string) {
 
 describe("names", () => {
   test("reserved names come from the server sources", () => {
-    const [words, owned] = reservedNames();
-    for (const word of ["count", "for", "return", "filter"]) expect(words.has(word)).toBe(true);
+    const [generated, owned] = reservedNames();
+    expect(generated).toEqual(["$sq", "$edge_", "$path_"]);
     for (const name of ["facts", "entities", "neurons", "side_views", "construction_refusals"]) {
       expect(owned.has(name)).toBe(true);
     }
   });
 
-  test("names must be CGQL identifiers that the server does not own", () => {
+  test("only names nothing can use and names the server owns are refused", () => {
     const reserved = reservedNames();
     for (const [name, code] of [
-      ["order-lines", "incompatible_collection_name"],
-      ["9lives", "incompatible_collection_name"],
-      ["naïve", "incompatible_collection_name"],
-      ["COUNT", "reserved_collection_name"],
-      ["Return", "reserved_collection_name"],
+      ["", "incompatible_collection_name"],
+      ["a/b", "incompatible_collection_name"],
+      ["a\0", "incompatible_collection_name"],
+      ["$sq", "incompatible_collection_name"],
+      ["$sq0", "incompatible_collection_name"],
+      ["$edge_", "incompatible_collection_name"],
+      ["$path_x", "incompatible_collection_name"],
+      ["facts", "reserved_collection_name"],
       ["chunks", "reserved_collection_name"],
-      ["a\n", "incompatible_collection_name"],
     ]) {
-      expect(checkName(name as string, reserved)?.code).toBe(code as string);
+      expect([name, checkName(name as string, reserved)?.code]).toEqual([name, code]);
     }
-    for (const name of ["Customers", "orders_2026", "a"])
-      expect(checkName(name, reserved)).toBeNull();
+    const accepted = ["Customers", "orders_2026", "a", "Facts", "order-lines", "9lives", "naïve"];
+    accepted.push(
+      "COUNT",
+      "Return",
+      "filter",
+      "a\n",
+      " ",
+      "`",
+      "$",
+      "$edge",
+      "$path",
+      "$SQ0",
+      "x$sq0",
+    );
+    for (const name of accepted) expect([name, checkName(name, reserved)]).toEqual([name, null]);
+  });
+
+  test("a collection only a quoted name can spell is read with its edges", async () => {
+    for (const name of ["order-lines", "filter", "naïve ☕", "back`tick", "$", "a$sq0"]) {
+      const dump = copy("3.12/shop-plain");
+      const structure = dump.file("customers", "structure");
+      const parsed = JSON.parse(readFileSync(structure, "utf8"));
+      parsed.parameters.name = name;
+      writeFileSync(structure, JSON.stringify(parsed));
+      for (const collection of ["customers", "referrals", "orders"]) {
+        const lines = dump
+          .lines(collection)
+          .map((line) =>
+            line.replaceAll('"customers/', () => JSON.stringify(`${name}/`).slice(0, -1)),
+          );
+        dump.write(collection, lines);
+      }
+      const report = await read(dump.dump);
+      expect([name, report.status, report.errors]).toEqual([name, "accepted", []]);
+      expect(Object.keys(report.collections[name]?.documents ?? {}).length).toBeGreaterThan(0);
+      expect(report.constraints.some((c) => c.collection === name)).toBe(true);
+    }
   });
 });
 
@@ -176,7 +213,8 @@ describe("layout", () => {
       writeFileSync(join(dump.dump, `${stem}.data.json`), "");
     }
     const report = await read(dump.dump);
-    expect(report.errors.map((e) => e.collection)).toEqual(["\uFF5E", "\u{1F600}"]);
+    expect(report.errors).toEqual([]);
+    expect(Object.keys(report.collections).slice(-2)).toEqual(["\uFF5E", "\u{1F600}"]);
     for (const name of ["\u{1F600}", "\uFF5E"]) {
       writeFileSync(join(dump.dump, `.${name}`), "");
       writeFileSync(join(dump.dump, `${name}.view.json`), "{}");
@@ -540,12 +578,14 @@ describe("records", () => {
     const dump = copy("3.12/shop-plain");
     const structure = dump.file("customers", "structure");
     const parsed = JSON.parse(readFileSync(structure, "utf8"));
-    parsed.parameters.name = "custom-ers";
+    parsed.parameters.name = "$edge_customers";
     writeFileSync(structure, JSON.stringify(parsed));
     for (const collection of ["referrals", "orders"]) {
       dump.write(
         collection,
-        dump.lines(collection).map((line) => line.replaceAll('"customers/', '"custom-ers/')),
+        dump
+          .lines(collection)
+          .map((line) => line.replaceAll('"customers/', () => '"$edge_customers/')),
       );
     }
     expect(await dump.codes()).toEqual(["rejected", ["incompatible_collection_name"]]);
@@ -800,10 +840,9 @@ describe("validator", () => {
       data.fixtures["3.12/broken-plain"].expected.errors.slice(1);
     data.fixtures["3.11/structure-only"].expected.warnings = [];
     data.fixtures["derived/dotfile"].expected.ignored = [];
-    // Each code listed once while the reader reports two reserved names and two unresolved edges.
+    // Each code listed once while the reader reports two unresolved edges.
     data.fixtures["3.11/broken-plain"].expected.errors = [
       { code: "unresolved_edge" },
-      { code: "incompatible_collection_name" },
       { code: "reserved_collection_name" },
     ];
     writeFileSync(path, JSON.stringify(data));

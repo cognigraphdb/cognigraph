@@ -25,8 +25,8 @@ directory into a new Native store.
    there is no modulo operator.
 3. **`LIMIT` takes literal integers or bind variables**, not expressions:
    `LIMIT @offset, @count` works (since v2.7.25); `LIMIT @n + 1` does not.
-4. **No `@@collection` bind variables.** Collection names are identifiers in
-   the query text.
+4. **No `@@collection` bind variables.** Collection names are written in the
+   query text, between backticks if they are not identifiers.
 5. **Bracket access reads one part.** `d["attr"]`, `d[@key]`, `arr[0]` and
    `arr[-1]` work; a range (`arr[1..3]`) does not. Use `SLICE`.
 6. **No array operators.** `arr[*]`, `arr[* FILTER …]`, `ALL IN`, `ANY IN`,
