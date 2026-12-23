@@ -53,6 +53,8 @@ const keywords = new Set([
 const functions = new Set([
   "ABS",
   "AVG",
+  "BYTE_LENGTH",
+  "BYTE_SPAN",
   "CEIL",
   "COALESCE",
   "CONCAT",

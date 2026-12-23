@@ -177,6 +177,7 @@ Rewrites:
 | `AVERAGE(x)` | `AVG(x)` |
 | `CONCAT_SEPARATOR(sep, a, b)` | `CONCAT(a, sep, b)` |
 | `LIKE(s, pattern)` | `REGEX_TEST` / `CONTAINS` / `STARTS_WITH` |
+| `SUBSTRING_BYTES(s, offset, length, left, right)` | `BYTE_SPAN(s, offset, offset + length, left, right)`: it takes the end, not a length, and gives `null` where AQL counts a negative offset from the end or cuts at the end of the text |
 | `POSITION(arr, v)` | `v IN arr` (boolean only; no index) |
 | `APPEND(a, b)`, `PUSH`, `UNSHIFT`, `POP`, `SHIFT`, `REMOVE_VALUE`, `REMOVE_NTH`, `UNION`, `UNION_DISTINCT`, `OUTERSECTION` | none — build the array with a subquery: `(FOR x IN a RETURN x)`; `UNION` of two sources is two `FOR`s or a `LET` per side and `FLATTEN([a, b])` |
 | `MERGE(a, b)`, `MERGE_RECURSIVE`, `UNSET`, `KEEP`, `ATTRIBUTES`, `VALUES`, `ZIP`, `MATCHES` | none — project the object explicitly |

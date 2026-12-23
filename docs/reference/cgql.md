@@ -691,7 +691,9 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `UPPER(s)` / `LOWER(s)` / `TRIM(s)` | 1 | string transforms; non-string → null |
 | `CONTAINS(s, needle)` | 2 | substring test → bool |
 | `STARTS_WITH(s, prefix)` | 2 | prefix test → bool |
-| `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
+| `SUBSTRING(s, start[, len])` | 2–3 | char-based, so not for the byte offsets of a [stored span](#byte-spans); negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
+| `BYTE_SPAN(s, start, end[, left[, right]])` | 3–5 | the text from byte `start` up to byte `end`, in UTF-8, with up to `left` characters before it and `right` after it; see [byte spans](#byte-spans) |
+| `BYTE_LENGTH(s)` | 1 | length in UTF-8 bytes; non-string → null |
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | an integer gives an integer, exact over the whole 64-bit range (`ABS(-5)` is `5`, `FLOOR(9007199254740993)` is itself); a double gives a double (`FLOOR(2.5)` is `2.0`); non-number → null; ROUND is half-away-from-zero |
@@ -836,7 +838,8 @@ eagerly, before any storage access: a missing bind variable fails with
 
 Strings are Unicode throughout. `LENGTH` and `SUBSTRING` operate on
 characters (codepoints), never bytes; `UPPER`/`LOWER` use full Unicode case
-mapping (`UPPER("straße")` is `"STRASSE"`).
+mapping (`UPPER("straße")` is `"STRASSE"`). Only `BYTE_SPAN` and
+`BYTE_LENGTH` count bytes.
 
 - **Collation**: `SORT` orders strings by codepoint by default; append
   `COLLATE "de"` (any BCP-47 locale) to a SORT clause for locale-aware
@@ -853,6 +856,37 @@ mapping (`UPPER("straße")` is `"STRASSE"`).
   to choose a target. This supersedes implicit literal/write normalization;
   existing data is not migrated. Construction evidence still uses its explicit
   NFC boundary before hashes and byte spans.
+
+### Byte spans
+
+A fact that [construction](../dataops/04-semantic-neurons.md) (Enterprise) built
+stores where its evidence is as UTF-8 byte offsets, `trigger_start` and
+`trigger_end`, into the text of its chunk as stored, which is NFC, not into the
+file it came from. `BYTE_SPAN` takes both as they are.
+In a text with letters outside ASCII, `SUBSTRING` would return other words
+without an error. With `@text` "Zoë Müller is chief medical officer of the
+group":
+
+```cgql
+RETURN {
+  evidence: BYTE_SPAN(@text, 16, 37),
+  passage: BYTE_SPAN(@text, 16, 37, 3, 7),
+  wrong: SUBSTRING(@text, 16, 21)
+}
+```
+
+returns `"chief medical officer"`, `"is chief medical officer of the"` and
+`"ief medical officer o"`.
+
+- The end is an offset, not a length, and is not part of the text returned.
+- `left` and `right` add context, counted in characters, and stop at the ends of
+  the text. `left` alone is for both sides. An offset moved by hand, such as
+  `start - 40`, can fall inside a letter; the context never does.
+- An offset inside a character or past the end, an end before the start, and an
+  argument that is not a whole number of zero or more give `null`.
+
+[Reading the evidence of a fact](../dataops/04-semantic-neurons.md#read-the-evidence-of-a-fact)
+has the query from a fact to its text.
 
 ## Null Semantics
 

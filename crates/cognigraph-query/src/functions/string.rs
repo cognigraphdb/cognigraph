@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::numeric::number;
+use super::numeric::{exact_integer, number};
 
 pub(super) fn fn_upper(args: &[Value]) -> Value {
     args[0]
@@ -57,6 +57,45 @@ pub(super) fn fn_substring(args: &[Value]) -> Value {
         return json!("");
     }
     json!(chars[start..end].iter().collect::<String>())
+}
+
+/// `BYTE_SPAN(text, start, end [, left [, right]])`: the text between two UTF-8
+/// byte offsets, with up to `left` characters before it and `right` after it;
+/// `left` alone is for both sides. Offsets that are not both between two
+/// characters of the text, in order, have no text between them: null.
+pub(super) fn fn_byte_span(args: &[Value]) -> Value {
+    byte_span(args).map_or(Value::Null, Value::from)
+}
+
+fn byte_span(args: &[Value]) -> Option<&str> {
+    let text = args[0].as_str()?;
+    let (start, end) = (whole(&args[1])?, whole(&args[2])?);
+    let left = args.get(3).map_or(Some(0), whole)?;
+    let right = args.get(4).map_or(Some(left), whole)?;
+    text.get(start..end)?;
+    let from = match left {
+        0 => start,
+        _ => {
+            let mut before = text[..start].char_indices().rev();
+            before.nth(left - 1).map_or(0, |(at, _)| at)
+        }
+    };
+    let after = text[end..].char_indices().nth(right);
+    text.get(from..after.map_or(text.len(), |(at, _)| end + at))
+}
+
+/// A whole number of zero or more, written as an integer or a double. One
+/// that is too large for any text stays too large.
+fn whole(value: &Value) -> Option<usize> {
+    if let Some(integer) = exact_integer(value) {
+        return (integer >= 0).then(|| usize::try_from(integer).unwrap_or(usize::MAX));
+    }
+    let number = number(value)?;
+    (number >= 0.0 && number.fract() == 0.0).then_some(number as usize)
+}
+
+pub(super) fn fn_byte_length(args: &[Value]) -> Value {
+    args[0].as_str().map_or(Value::Null, |s| json!(s.len()))
 }
 
 pub(super) fn fn_concat(args: &[Value]) -> Value {

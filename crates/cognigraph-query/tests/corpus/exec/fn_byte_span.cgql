@@ -1,0 +1,4 @@
+FOR d IN i18n
+FILTER d._key IN ["de", "ru"]
+SORT d._key
+RETURN [BYTE_LENGTH(d.title), BYTE_SPAN(d.title, 0, 6), BYTE_SPAN(d.title, 2, 4, 1), BYTE_SPAN(d.title, 0, 5), BYTE_SPAN(d.missing, 0, 1)]

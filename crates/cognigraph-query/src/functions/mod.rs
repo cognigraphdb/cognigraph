@@ -22,8 +22,8 @@ use numeric::{
 pub(crate) use regex::regex_replace_bounded;
 use regex::{fn_regex_replace, fn_regex_test};
 use string::{
-    fn_concat, fn_contains, fn_lower, fn_normalize_nfc, fn_split, fn_starts_with, fn_substring,
-    fn_trim, fn_upper,
+    fn_byte_length, fn_byte_span, fn_concat, fn_contains, fn_lower, fn_normalize_nfc, fn_split,
+    fn_starts_with, fn_substring, fn_trim, fn_upper,
 };
 use value::{
     fn_coalesce, fn_first, fn_flatten, fn_has, fn_intersection, fn_is_same_collection, fn_last,
@@ -137,6 +137,20 @@ pub const FUNCTIONS: &[FunctionDef] = &[
         min_args: 2,
         max_args: Some(3),
         eval: fn_substring,
+    },
+    // AQL has a SUBSTRING_BYTES that takes a length. Another name, so that a
+    // query brought from there does not run with an end in its place.
+    FunctionDef {
+        name: "BYTE_SPAN",
+        min_args: 3,
+        max_args: Some(5),
+        eval: fn_byte_span,
+    },
+    FunctionDef {
+        name: "BYTE_LENGTH",
+        min_args: 1,
+        max_args: Some(1),
+        eval: fn_byte_length,
     },
     FunctionDef {
         name: "CONCAT",

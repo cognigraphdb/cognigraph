@@ -276,6 +276,32 @@ that looked grounded. Use `/api/construct/governed-ingest` for governed state,
 the legacy typed `/api/construct/ingest` route for an authoring workspace, or
 the shipped `blind_eval` runner for an offline measurement loop.
 
+### Read the evidence of a fact
+
+`trigger` is the wording of the rule or neuron, or for a directed construction
+the quoted evidence. The words as the document has them, and those around them,
+are in the chunk, between the two offsets of the fact. The offsets count UTF-8
+bytes, so cut the text with `BYTE_SPAN`, not with `SUBSTRING`:
+
+```cgql
+FOR f IN facts
+  FILTER f.space_id == @space AND f.relation_type == @relation
+  FOR c IN chunks
+    FILTER c.space_id == f.space_id AND c.chunk_id == f.evidence_chunk_id
+    SORT c.chunk_id
+    RETURN {
+      chunk: c.chunk_id,
+      trigger: f.trigger,
+      evidence: BYTE_SPAN(c.text, f.trigger_start, f.trigger_end),
+      passage: BYTE_SPAN(c.text, f.trigger_start, f.trigger_end, 80)
+    }
+```
+
+`passage` adds up to 80 characters on either side. Join on `space_id` and
+`chunk_id` as above: the `_key` of a chunk is made from both, in lower case and
+with `-` for other characters, and does not always spell them. See
+[byte spans](../reference/cgql.md#byte-spans).
+
 ## 3. Measure: the eval spec
 
 Ground truth lives beside the data as questions with **expected** and
