@@ -1,0 +1,4 @@
+FOR d IN TEXT_SEARCH(documents, "rust", ["content"])
+FILTER d._score > 0
+COLLECT cat = d.category WITH COUNT INTO n
+RETURN [cat, n]

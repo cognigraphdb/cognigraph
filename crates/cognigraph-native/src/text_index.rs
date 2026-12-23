@@ -4,9 +4,12 @@
 //! persistent store keeps a copy beside it for warm starts, written off the
 //! search path (see `memory::text_index_save`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use cognigraph_core::text::{
+    TEXT_KEY_RANK_FIELD as KEY_RANK, text_query_terms as query_tokens, validate_text_search_fields,
+};
 use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
 use tantivy::Directory as _;
@@ -18,35 +21,8 @@ use tantivy::{
     Index, IndexReader, IndexSettings, ReloadPolicy, Score, SegmentReader, TantivyDocument, Term,
 };
 
-/// The index's own field holding each document's position in key order at
-/// build. The index is built whole and never written again, so the position
-/// orders keys across every segment; equal scores rank by it.
-const KEY_RANK: &str = "_key_rank";
-
 fn index_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("text index: {e}"))
-}
-
-/// Validate Native BM25 fields before schema construction or cache lookup.
-/// `_key` and `_key_rank` are reserved for the index's internal document
-/// identity and order.
-pub fn validate_text_search_fields(fields: &[String]) -> Result<()> {
-    let mut seen = HashSet::new();
-    for field in fields {
-        // The index library asserts on these names instead of returning an
-        // error, so they must never reach its schema builder.
-        if !tantivy::schema::is_valid_field_name(field) {
-            return Err(CogniGraphError::ValidationError(format!(
-                "text search field `{field}` must not be empty or start with `-`"
-            )));
-        }
-        if field == "_key" || field == KEY_RANK || !seen.insert(field) {
-            return Err(CogniGraphError::ValidationError(format!(
-                "text search field `{field}` is reserved or duplicated"
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn index_identity(
@@ -65,17 +41,6 @@ pub(crate) struct TextIndex {
     reader: IndexReader,
     key_field: Field,
     text_fields: Vec<Field>,
-}
-
-/// The query's terms: lower-cased runs of letters and digits, every
-/// occurrence kept.
-fn query_tokens(query: &str) -> Vec<String> {
-    query
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {

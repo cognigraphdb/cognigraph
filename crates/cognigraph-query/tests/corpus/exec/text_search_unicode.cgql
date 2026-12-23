@@ -1,0 +1,2 @@
+FOR d IN TEXT_SEARCH(i18n, "STRASSE große", ["text", "title"])
+RETURN d._key

@@ -46,6 +46,17 @@ fn saved(
     index
 }
 
+/// The shared rule refuses at least what the index library asserts on.
+#[test]
+fn every_accepted_field_name_is_one_the_index_can_hold() {
+    for name in ["", "-", "-a", "a", "a-b", "a.b", "é", " ", "_key", KEY_RANK] {
+        let accepted = validate_text_search_fields(&[name.to_string()]).is_ok();
+        let holdable = tantivy::schema::is_valid_field_name(name);
+        let own = name == "_key" || name == KEY_RANK;
+        assert_eq!(accepted, holdable && !own, "`{name}`");
+    }
+}
+
 #[test]
 fn warm_open_requires_exact_identity_schema_and_generation() {
     let dir = std::env::temp_dir().join(format!("cognigraph-index-{}", uuid::Uuid::new_v4()));

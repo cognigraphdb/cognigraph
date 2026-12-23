@@ -60,3 +60,8 @@ test("a quoted name is one name", () => {
     expect(tokens(`d.${name}`).at(-1)).toEqual([name, tokens("d.title").at(-1)![1]]);
   }
 });
+
+test("a search source is shown as a keyword", () => {
+  for (const name of ["VECTOR_SEARCH", "TEXT_SEARCH", "text_search"])
+    expect(tokens(`FOR d IN ${name}(docs, @q)`)[3]).toEqual([name, styleOf("FOR")!]);
+});

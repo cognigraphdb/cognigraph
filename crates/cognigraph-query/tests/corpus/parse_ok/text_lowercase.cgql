@@ -1,0 +1,1 @@
+for d in text_search(documents, "rust", ["content"]) limit 5 return d

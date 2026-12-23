@@ -1,9 +1,10 @@
-//! How many nearest hits a `VECTOR_SEARCH` source reads (its K), the same in
-//! both engines. LIMIT is K only when nothing between the search and LIMIT
-//! can drop or reorder rows — the conditions of scan LIMIT pushdown, where
-//! the only filter the search itself applies is one `_score` threshold.
-//! Otherwise K is [`VECTOR_SEARCH_DEFAULT_K`], or the LIMIT's
-//! `offset + count` when that is larger.
+//! How many of the best hits a `VECTOR_SEARCH` or `TEXT_SEARCH` source reads
+//! (its K), the same in both engines. LIMIT is K only when nothing between the
+//! search and LIMIT can drop or reorder rows — the conditions of scan LIMIT
+//! pushdown, where the only filter allowed is one `_score` threshold: hits
+//! come best first, so the K best above a threshold are the K best, filtered.
+//! Otherwise K is [`SEARCH_DEFAULT_K`], or the LIMIT's `offset + count` when
+//! that is larger.
 
 use serde_json::Value;
 
@@ -13,13 +14,12 @@ use super::{BindVars, ExecutionError};
 use crate::ast::{BinaryOp, Expr};
 use crate::planner::{LogicalPlan, PlanOp};
 
-/// Nearest hits a `VECTOR_SEARCH` reads when its LIMIT cannot be K.
-pub const VECTOR_SEARCH_DEFAULT_K: usize = 100;
+/// Hits a search source reads when its LIMIT cannot be K.
+pub const SEARCH_DEFAULT_K: usize = 100;
 
 /// Whether the plan's LIMIT can be the K of the search at `for_index`: it
 /// is the plan's only FOR, there is no SORT or COLLECT, and the filters are
-/// at most one `var._score >= x` (or `> x`) conjunct, which the search
-/// applies as its threshold.
+/// at most one `var._score >= x` (or `> x`) conjunct.
 pub(super) fn limit_is_top_k(plan: &LogicalPlan, for_index: usize, var: &str) -> bool {
     let mut fors = 0usize;
     let mut conjuncts = 0usize;
@@ -68,8 +68,8 @@ pub(super) fn top_k(
         .map(ResolvedLimit::fetch_len);
     Ok(match limit {
         Some(len) if limit_is_top_k(plan, for_index, var) => len,
-        Some(len) => len.max(VECTOR_SEARCH_DEFAULT_K),
-        None => VECTOR_SEARCH_DEFAULT_K,
+        Some(len) => len.max(SEARCH_DEFAULT_K),
+        None => SEARCH_DEFAULT_K,
     })
 }
 
@@ -85,16 +85,16 @@ pub(super) fn render_limit_pushdown(plan: &LogicalPlan, for_index: usize, var: &
 /// the expression over bind variables that gives it.
 pub(super) fn render_top_k(plan: &LogicalPlan, for_index: usize, var: &str) -> Value {
     let Some(limit) = &plan.limit else {
-        return Value::from(VECTOR_SEARCH_DEFAULT_K);
+        return Value::from(SEARCH_DEFAULT_K);
     };
     let pushed = render_pushdown(limit);
     if limit_is_top_k(plan, for_index, var) {
         return pushed;
     }
     match pushed.as_u64() {
-        Some(len) => Value::from(len.max(VECTOR_SEARCH_DEFAULT_K as u64)),
+        Some(len) => Value::from(len.max(SEARCH_DEFAULT_K as u64)),
         None => Value::from(format!(
-            "max({VECTOR_SEARCH_DEFAULT_K}, {})",
+            "max({SEARCH_DEFAULT_K}, {})",
             pushed.as_str().unwrap_or_default()
         )),
     }

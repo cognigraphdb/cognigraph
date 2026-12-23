@@ -39,7 +39,7 @@ pub enum ValidationError {
     #[error("identifier `{0}` is not in scope")]
     UnknownIdentifier(String),
 
-    #[error("function name `{0}` is reserved")]
+    #[error("function name `{0}` is reserved{form}", form = source_form(.0))]
     ReservedFunctionName(String),
 
     #[error("object field `{0}` is declared more than once")]
@@ -61,6 +61,13 @@ pub enum ValidationError {
 
     #[error("VECTOR_SEARCH vector expression must be a bind variable or array literal")]
     InvalidVectorSearchInput,
+
+    /// Raised for literals when the query is checked, and for bound values
+    /// before the search starts.
+    #[error(
+        "TEXT_SEARCH takes its query as a string or a bind variable and its fields as a nonempty array of field names or a bind variable"
+    )]
+    InvalidTextSearchInput,
 
     #[error("mutations cannot be combined with COLLECT")]
     MutationWithCollect,
@@ -105,8 +112,8 @@ pub enum ValidationError {
     #[error("subqueries nest deeper than the maximum of {0}")]
     SubqueryTooDeep(usize),
 
-    #[error("VECTOR_SEARCH is only allowed as the first FOR of the outermost query")]
-    SpecialSourceNotFirst,
+    #[error("{0} is only allowed as the first FOR of the outermost query")]
+    SpecialSourceNotFirst(&'static str),
 
     #[error("subqueries are only allowed as LET values")]
     SubqueryPosition,
@@ -163,13 +170,13 @@ fn validate_query_at_depth(
         match clause {
             BodyClause::For(for_clause) => {
                 // A traversal may now start from the enclosing row (D2), so it
-                // is allowed anywhere. VECTOR_SEARCH is not: its cost is a
-                // whole index probe, and running one per outer row is a
-                // different decision from making traversal correlated.
-                if matches!(for_clause, ForClause::VectorSearch { .. })
+                // is allowed anywhere. A search is not: its cost is a whole
+                // index probe, and running one per outer row is a different
+                // decision from making traversal correlated.
+                if let Some(name) = for_clause.search_name()
                     && (depth > 0 || position != 0)
                 {
-                    return Err(ValidationError::SpecialSourceNotFirst);
+                    return Err(ValidationError::SpecialSourceNotFirst(name));
                 }
                 validate_for_clause(for_clause, options, &mut scope)?;
             }
@@ -290,12 +297,11 @@ fn validate_subquery(
     outer_scope: &BTreeSet<String>,
 ) -> Result<(), ValidationError> {
     let mut scope = outer_scope.clone();
-    for (position, clause) in subquery.body.iter().enumerate() {
+    for clause in &subquery.body {
         match clause {
             BodyClause::For(for_clause) => {
-                if matches!(for_clause, ForClause::VectorSearch { .. }) {
-                    let _ = position;
-                    return Err(ValidationError::SpecialSourceNotFirst);
+                if let Some(name) = for_clause.search_name() {
+                    return Err(ValidationError::SpecialSourceNotFirst(name));
                 }
                 validate_for_clause(for_clause, options, &mut scope)?;
             }
@@ -337,6 +343,12 @@ fn validate_for_clause(
             validate_vector_input(vector)?;
             insert_var(scope, var)?;
         }
+        ForClause::TextSearch {
+            var, query, fields, ..
+        } => {
+            validate_text_input(query, fields)?;
+            insert_var(scope, var)?;
+        }
         ForClause::Traversal {
             vertex_var,
             edge_var,
@@ -370,6 +382,22 @@ fn validate_vector_input(expr: &Expr) -> Result<(), ValidationError> {
         Expr::BindVar(_) => Ok(()),
         Expr::Array(items) if items.iter().all(is_numeric_literal_expr) => Ok(()),
         _ => Err(ValidationError::InvalidVectorSearchInput),
+    }
+}
+
+fn validate_text_input(query: &Expr, fields: &Expr) -> Result<(), ValidationError> {
+    let query_known = matches!(query, Expr::BindVar(_) | Expr::String(_));
+    let fields_known = match fields {
+        Expr::BindVar(_) => true,
+        Expr::Array(names) => {
+            !names.is_empty() && names.iter().all(|name| matches!(name, Expr::String(_)))
+        }
+        _ => false,
+    };
+    if query_known && fields_known {
+        Ok(())
+    } else {
+        Err(ValidationError::InvalidTextSearchInput)
     }
 }
 
@@ -556,8 +584,29 @@ fn validate_expr(expr: &Expr, scope: &BTreeSet<String>) -> Result<(), Validation
     Ok(())
 }
 
+/// The names that are sources and never functions, and how each is written.
+const SOURCE_FORMS: [(&str, &str); 2] = [
+    (
+        "VECTOR_SEARCH",
+        "FOR d IN VECTOR_SEARCH(collection, vector)",
+    ),
+    (
+        "TEXT_SEARCH",
+        "FOR d IN TEXT_SEARCH(collection, query, [\"field\"])",
+    ),
+];
+
 fn is_reserved_function_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("VECTOR_SEARCH")
+    !source_form(name).is_empty()
+}
+
+fn source_form(name: &str) -> String {
+    SOURCE_FORMS
+        .iter()
+        .find(|(source, _)| name.eq_ignore_ascii_case(source))
+        .map_or_else(String::new, |(_, form)| {
+            format!(" for a source, which is written `{form}`")
+        })
 }
 
 fn did_you_mean(nearest: Option<&str>) -> String {

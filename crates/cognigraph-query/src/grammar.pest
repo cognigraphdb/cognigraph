@@ -16,7 +16,8 @@ upsert_clause = { kw_upsert ~ add_expr ~ kw_insert ~ add_expr ~ kw_update ~ add_
 // One rule may not be readable through two alternatives that both reach a
 // nested expression: a failure inside would then be found twice at every level
 // around it, and a short malformed query would take hours to refuse. So
-// `VECTOR_SEARCH(collection, vector)` is read as the call it looks like and
+// `VECTOR_SEARCH(collection, vector)` and `TEXT_SEARCH(collection, query,
+// fields)` are read as the calls they look like and
 // recognised when the clause is built, a subquery is read only as a `primary`,
 // and `NOT` is never read as the name of a function.
 for_clause = { kw_for ~ (traversal_for | expr_for) }

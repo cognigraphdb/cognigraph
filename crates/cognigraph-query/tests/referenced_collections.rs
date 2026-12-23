@@ -76,3 +76,17 @@ fn outer_bindings_shadow_in_subqueries() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn text_search_source_is_reported() {
+    for source in [
+        "TEXT_SEARCH(_users, @q, @f)",
+        "text_search(`_users`, \"x\", [\"username\"])",
+    ] {
+        assert_eq!(
+            collections(&format!("FOR d IN {source} RETURN d")),
+            vec!["_users"],
+            "{source}"
+        );
+    }
+}

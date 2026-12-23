@@ -1050,6 +1050,9 @@ mod tests {
             "FOR n IN notes RETURN (FOR u IN `_users` RETURN u)[0].name",
             "RETURN [1][LENGTH((FOR u IN `_users` RETURN u))]",
             "FOR v IN 0..1 OUTBOUND \"notes/n1\" `_users` RETURN v",
+            "FOR u IN VECTOR_SEARCH(_users, [1.0]) RETURN u",
+            "FOR u IN TEXT_SEARCH(_users, \"admin\", [\"username\"]) RETURN u",
+            "FOR u IN text_search(`_users`, \"admin\", [\"username\"]) RETURN u",
             "INSERT { user: \"u1\" } INTO `_tokens`",
         ] {
             assert_forbidden(backend.query(query, HashMap::new()).await);
@@ -1081,6 +1084,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, vec![json!("accepted")]);
+        let search = "FOR n IN TEXT_SEARCH(neurons, \"accepted\", [\"status\"])";
+        let rows = backend
+            .query(&format!("{search} RETURN n.status"), HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(rows, vec![json!("accepted")]);
+        let write = format!("{search} UPDATE n._key WITH {{ status: \"rejected\" }} IN neurons");
+        assert_managed_forbidden(backend.query(&write, HashMap::new()).await);
 
         for query in [
             "INSERT { _key: \"bypass\" } INTO neurons",

@@ -1,0 +1,3 @@
+// binds: {"q": "rust graphs", "fields": ["content", "title"]}
+FOR d IN TEXT_SEARCH(documents, @q, @fields)
+RETURN d._key

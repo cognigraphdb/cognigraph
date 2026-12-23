@@ -240,7 +240,7 @@ impl NativeBackend {
         fields: &[String],
         limit: usize,
     ) -> Result<TextSearchResult> {
-        crate::text_index::validate_text_search_fields(fields)?;
+        cognigraph_core::text::validate_text_search_fields(fields)?;
         let cache_key = crate::text_index::index_identity(
             self.store.as_ref().map(|store| store.database_id()),
             collection_name,

@@ -95,6 +95,11 @@ pub enum PlanSource {
         collection: String,
         vector: Expr,
     },
+    TextSearch {
+        collection: String,
+        query: Expr,
+        fields: Expr,
+    },
     /// Binds vertex/edge/path — the For op's `var` is the vertex variable.
     Traversal {
         edge_var: String,
@@ -343,6 +348,10 @@ fn op_reads_into(op: &PlanOp, out: &mut BTreeSet<String>) {
             PlanSource::Expression(expr)
             | PlanSource::Traversal { start: expr, .. }
             | PlanSource::VectorSearch { vector: expr, .. } => expr_reads_into(expr, out),
+            PlanSource::TextSearch { query, fields, .. } => {
+                expr_reads_into(query, out);
+                expr_reads_into(fields, out);
+            }
             PlanSource::CollectionScan { .. } => {}
         },
         PlanOp::Let(clause) => expr_reads_into(&clause.expr, out),
@@ -418,6 +427,22 @@ fn build_for_op(for_clause: &ForClause, scope: &mut BTreeSet<String>) -> PlanOp 
                 },
             }
         }
+        ForClause::TextSearch {
+            var,
+            collection,
+            query,
+            fields,
+        } => {
+            scope.insert(var.clone());
+            PlanOp::For {
+                var: var.clone(),
+                source: PlanSource::TextSearch {
+                    collection: collection.clone(),
+                    query: query.clone(),
+                    fields: fields.clone(),
+                },
+            }
+        }
         ForClause::Traversal {
             vertex_var,
             edge_var,
@@ -471,6 +496,13 @@ fn free_var_roots(query: &Query) -> BTreeSet<String> {
             }
             BodyClause::For(ForClause::VectorSearch { var, vector, .. }) => {
                 collect_free(vector, &bound, &mut free);
+                bound.insert(var.clone());
+            }
+            BodyClause::For(ForClause::TextSearch {
+                var, query, fields, ..
+            }) => {
+                collect_free(query, &bound, &mut free);
+                collect_free(fields, &bound, &mut free);
                 bound.insert(var.clone());
             }
             BodyClause::For(ForClause::Traversal {

@@ -21,11 +21,21 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
                 let collection = root_of(&name)?;
                 return Ok(ForClause::Collection { var, collection });
             }
-            if let Some((collection, vector)) = vector_search(source.clone()) {
+            if let Some((collection, [vector])) = search_source(source.clone(), "VECTOR_SEARCH") {
                 return Ok(ForClause::VectorSearch {
                     var,
                     collection: name_of(&collection),
                     vector: build_expr(vector)?,
+                });
+            }
+            if let Some((collection, [query, fields])) =
+                search_source(source.clone(), "TEXT_SEARCH")
+            {
+                return Ok(ForClause::TextSearch {
+                    var,
+                    collection: name_of(&collection),
+                    query: build_expr(query)?,
+                    fields: build_expr(fields)?,
                 });
             }
             let expr = build_expr(source)?;
@@ -75,21 +85,24 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
     }
 }
 
-/// The collection and the vector of a `VECTOR_SEARCH(collection, vector)`
-/// source. Any other use of the name stays a call, which validation refuses as
-/// reserved.
-fn vector_search(source: Pair<'_, Rule>) -> Option<(Pair<'_, Rule>, Pair<'_, Rule>)> {
+/// The collection and the other `N` arguments of a search source, such as
+/// `VECTOR_SEARCH(collection, vector)`. Any other use of the name stays a
+/// call, which validation refuses as reserved.
+fn search_source<'i, const N: usize>(
+    source: Pair<'i, Rule>,
+    name: &str,
+) -> Option<(Pair<'i, Rule>, [Pair<'i, Rule>; N])> {
     let call = innermost(source);
     if call.as_rule() != Rule::function_call {
         return None;
     }
     let mut parts = parts(call);
-    if !parts.next()?.as_str().eq_ignore_ascii_case("VECTOR_SEARCH") {
+    if !parts.next()?.as_str().eq_ignore_ascii_case(name) {
         return None;
     }
     let collection = bare_name(parts.next()?)?;
-    let vector = parts.next()?;
-    parts.next().is_none().then_some((collection, vector))
+    let rest = parts.collect::<Vec<_>>().try_into().ok()?;
+    Some((collection, rest))
 }
 
 fn build_depth_range(pair: Pair<'_, Rule>) -> Result<(u32, u32), ParseError> {

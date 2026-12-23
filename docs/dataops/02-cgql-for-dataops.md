@@ -155,6 +155,19 @@ FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
 The `_score >=` filter is pushed into the backend search as its
 threshold.
 
+Full-text search as a source, here to count the hits per source system. It
+needs no embeddings:
+
+```cgql
+FOR d IN TEXT_SEARCH(chunks_raw, @query, ["title", "content"])
+  COLLECT source = d.source WITH COUNT INTO hits
+  SORT hits DESC
+  RETURN { source, hits }
+```
+
+A `FILTER`, `SORT` or `COLLECT` works on the 100 best hits, or on
+`offset + count` of the `LIMIT` when that is larger.
+
 ## EXPLAIN — check what the engine will actually do
 
 Prefix any query with `EXPLAIN` for the static plan (sources, pushdowns,

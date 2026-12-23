@@ -148,6 +148,17 @@ impl Query {
                     walk_expr(vector, scope, out);
                     scope.insert(var.clone());
                 }
+                BodyClause::For(ForClause::TextSearch {
+                    var,
+                    collection,
+                    query,
+                    fields,
+                }) => {
+                    out.insert(collection.clone());
+                    walk_expr(query, scope, out);
+                    walk_expr(fields, scope, out);
+                    scope.insert(var.clone());
+                }
                 BodyClause::For(ForClause::Traversal {
                     vertex_var,
                     edge_var,
@@ -259,6 +270,14 @@ pub enum ForClause {
         collection: String,
         vector: Expr,
     },
+    /// `FOR x IN TEXT_SEARCH(collection, query, fields)`: the best BM25
+    /// matches of the query's words in those fields.
+    TextSearch {
+        var: String,
+        collection: String,
+        query: Expr,
+        fields: Expr,
+    },
     Traversal {
         vertex_var: String,
         edge_var: String,
@@ -269,6 +288,18 @@ pub enum ForClause {
         start: Expr,
         edge_collection: String,
     },
+}
+
+impl ForClause {
+    /// The name of a source that searches an index. It may only be the first
+    /// FOR of the outermost query.
+    pub(crate) fn search_name(&self) -> Option<&'static str> {
+        match self {
+            Self::VectorSearch { .. } => Some("VECTOR_SEARCH"),
+            Self::TextSearch { .. } => Some("TEXT_SEARCH"),
+            Self::Collection { .. } | Self::Expression { .. } | Self::Traversal { .. } => None,
+        }
+    }
 }
 
 /// Traversal direction.

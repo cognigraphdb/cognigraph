@@ -5,8 +5,8 @@ tracks it.
 
 CogniGraph Query Language (CGQL) is the native query language for CogniGraph:
 an executable, read-write language covering iteration, filtering, LET
-bindings, graph traversal, vector search, grouping (COLLECT with AGGREGATE,
-INTO, and WITH COUNT), sorting, projection, 30+ built-in functions, and
+bindings, graph traversal, vector search, full-text search, grouping (COLLECT
+with AGGREGATE, INTO, and WITH COUNT), sorting, projection, 30+ built-in functions, and
 permission-gated mutations. The [in-memory test executor](#in-memory-test-execution)
 is read-only. It can show a mutation's plan with plain `EXPLAIN`.
 The shared corpus in `crates/cognigraph-query/tests/corpus/` checks both
@@ -248,6 +248,52 @@ K.
 
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
 function call.
+
+## Text Search Source
+
+Full-text search is a source as well, with the collection, the words to look
+for and the fields to look in:
+
+```cgql
+FOR d IN TEXT_SEARCH(documents, @query, ["title", "content"])
+FILTER d.lang == "en"
+FOR v, e IN 1..1 OUTBOUND d._id relationships
+FILTER e.confidence >= 0.8
+RETURN { document: d._key, score: d._score, related: v._key }
+```
+
+- The query is a string literal or a bind variable that holds a string.
+- The fields are a nonempty array of string literals, or a bind variable that
+  holds such an array. Each names a string at the top level of a document;
+  other values hold no text. A name must not be empty, start with `-`, be
+  `_key` or `_key_rank`, or occur twice.
+
+The hits, their scores and their order are those of
+[`POST /api/search/text`](http-api.md) for the same input. A document matches
+when any word of the query occurs in any of the fields. Words are runs of
+letters and digits, compared without regard to case; there is no stemming and
+no phrase or prefix syntax, and a word of 40 bytes or more is not indexed.
+Equal scores come in key order. A query without a word, an empty collection and
+a field no document has give no rows.
+
+`d._score` is the BM25 score. It is above zero, has no upper bound and depends
+on the collection, so it ranks the hits of one search and does not compare with
+the `_score` of a `VECTOR_SEARCH`.
+
+The search reads the K best hits under the rule of the
+[vector source](#vector-search-source): `LIMIT` is K when `TEXT_SEARCH` is the
+only `FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
+`d._score >= x` (or `> x`) threshold. Otherwise K is 100, or the `LIMIT`'s
+`offset + count` when that is larger. In the example above the filter and the
+traversal work on the 100 best hits, and a `COLLECT WITH COUNT` counts at most
+that many. EXPLAIN shows the fields and K (`top_k`) on the `text_search`
+source.
+
+Like `VECTOR_SEARCH`, it is the first `FOR` of the outermost query and not a
+function. Its name is not reserved: `text_search` can still name a variable or
+a collection. The first search of a collection and field list builds the text
+index, and so does the first one after a write to the collection (see
+[plain text search](../dataops/03-retrieval.md#plain-text-bm25)).
 
 ## Filters
 
@@ -522,7 +568,7 @@ Function calls are parsed:
 FILTER LENGTH(d.title) > 3
 ```
 
-`VECTOR_SEARCH` is reserved for source syntax.
+`VECTOR_SEARCH` and `TEXT_SEARCH` are sources and cannot be called here.
 
 ## Built-in Functions
 
@@ -737,7 +783,7 @@ than 16,384 rows is done in runs and merges so that it can stop as well.
 A single built-in function call is not interrupted: the budget is checked
 between rows, not inside a call. Nor is a source read in progress, but none
 starts after the budget is spent: it is checked before each scan, each
-traversal and each `VECTOR_SEARCH`, in subqueries too, so a query whose
+traversal and each `VECTOR_SEARCH` or `TEXT_SEARCH`, in subqueries too, so a query whose
 parsing and planning used up the budget starts no read, and a query that
 runs out of time during one read stops there instead of starting the next. Each built-in takes time about linear in the size of
 its arguments, except `SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
@@ -978,14 +1024,15 @@ The validator checks:
 - variable names do not use reserved words
 - object projection fields are unique
 - every function name is known and called with an accepted number of
-  arguments; `VECTOR_SEARCH` is not used as a normal function
+  arguments; `VECTOR_SEARCH` and `TEXT_SEARCH` are not used as functions
 - `LIMIT` is greater than zero and at most 10,000; a `LIMIT`
   bind variable is checked before execution to be a non-negative integer
 - traversal depth is at most 10, a traversal start is not
   a literal that could never be an id, and a start that reads no variable
   does not call `DOCUMENT()`
-- vector search input is a bind variable or numeric array literal, and
-  `VECTOR_SEARCH` is the first `FOR` of the outermost query
+- vector search input is a bind variable or numeric array literal; a text
+  search has a string query and an array of field names, each a literal or a
+  bind variable; and either search is the first `FOR` of the outermost query
 - subqueries are `LET` values (expression-position subqueries are rewritten
   into `LET`s first) and nest no deeper than 4 levels
 - `COLLATE` names a valid locale
@@ -1064,6 +1111,7 @@ calls:
 - collection scan -> `list_documents`, `list_documents_projected`, or
   `list_documents_filtered` as the plan permits
 - vector search -> `vector_search`
+- text search -> `text_search`
 - traversal -> `traverse`
 
 Sorting, residual filters, limits, and projections are evaluated by the CGQL
@@ -1244,9 +1292,9 @@ before it, the same values a reference to them would read.
 Expression-position subqueries are lowered to this LET form as described
 [above](#subqueries-in-expression-position); the remaining placement restrictions
 are listed there. Subqueries contain no mutations and nesting depth is at most
-4. `VECTOR_SEARCH` is restricted to the outermost first FOR. In read queries,
-a traversal may appear inside a subquery and start from the enclosing row;
-mutation queries retain the [dynamic-read restrictions](#mutations).
+4. `VECTOR_SEARCH` and `TEXT_SEARCH` are restricted to the outermost first
+FOR. In read queries, a traversal may appear inside a subquery and start from
+the enclosing row; mutation queries retain the [dynamic-read restrictions](#mutations).
 
 Budgets: `max_source_rows` counts all materialized source rows — scans,
 array expansions, and each correlated re-execution — against one shared
@@ -1286,7 +1334,8 @@ returns a single row:
 ```
 
 `sources` lists every FOR site in execution (pre-)order — kinds:
-`collection_scan`, `var_ref`, `expression`, `vector_search`, `traversal`;
+`collection_scan`, `var_ref`, `expression`, `vector_search`, `text_search`,
+`traversal`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
 Both executors return the identical document, except that a storage
@@ -1375,8 +1424,8 @@ The executor delegates work to the backend when semantics allow:
 - **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.
-- **Vector top-K** — on a `VECTOR_SEARCH` source, `LIMIT` becomes the
-  number of nearest hits read only under the conditions in
+- **Search top-K** — on a `VECTOR_SEARCH` or `TEXT_SEARCH` source, `LIMIT`
+  becomes the number of best hits read only under the conditions in
   [Vector Search Source](#vector-search-source); otherwise the search reads
   100, or `offset + count` when larger.
 - **Vector threshold pushdown** — a `var._score >= x` (or `> x`) conjunct

@@ -48,6 +48,11 @@ curl -s -X POST $COGNIGRAPH_URL/api/search/text -H "content-type: application/js
   the background, so a restart opens it instead of rebuilding. The console's document browser uses this route for its
   search box.
 
+The same search is a source in CGQL, `FOR d IN TEXT_SEARCH(chunks_raw,
+"term", ["content"])`, when the hits should be filtered, joined, traversed
+from or counted in one query: see the
+[CGQL reference](../reference/cgql.md#text-search-source).
+
 Text search returns each matching document itself under its own `_id`; a
 `document_id` field on it is returned as data and never followed.
 

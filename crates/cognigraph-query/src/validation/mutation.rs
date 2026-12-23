@@ -16,6 +16,10 @@ pub(super) fn validate_backend_reads(query: &Query) -> Result<(), ValidationErro
             BodyClause::For(ForClause::VectorSearch { vector, .. }) => {
                 validate_expr(vector, false)?;
             }
+            BodyClause::For(ForClause::TextSearch { query, fields, .. }) => {
+                validate_expr(query, false)?;
+                validate_expr(fields, false)?;
+            }
             BodyClause::For(ForClause::Traversal { start, .. }) => {
                 validate_expr(start, true)?;
             }

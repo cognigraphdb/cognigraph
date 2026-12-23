@@ -39,3 +39,11 @@ FOR d IN VECTOR_SEARCH(documents, @embedding)
 LIMIT 10
 RETURN { document: d, score: d._score }
 ```
+
+Full-text source:
+
+```cgql
+FOR d IN TEXT_SEARCH(documents, @query, ["title", "content"])
+LIMIT 10
+RETURN { document: d, score: d._score }
+```

@@ -1,4 +1,5 @@
 mod access;
+mod bm25;
 mod depth;
 mod eval;
 mod explain;
@@ -11,7 +12,8 @@ mod mutation;
 mod pipeline;
 mod resolve;
 mod run;
-mod vector_top_k;
+mod text_source;
+mod top_k;
 
 use std::collections::HashMap;
 

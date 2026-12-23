@@ -1,8 +1,8 @@
-//! A vector search is the first source of its query, so only planning and
-//! the evaluation of its query vector come before it. Materialization reads
-//! the shared deadline immediately before the backend's vector search: a
-//! deadline that has passed or a raised cancellation starts no search, and a
-//! healthy query starts exactly one.
+//! A vector or text search is the first source of its query, so only planning
+//! and the evaluation of its arguments come before it. Materialization reads
+//! the shared deadline immediately before the backend's search: a deadline that
+//! has passed or a raised cancellation starts no search, and a healthy query
+//! starts exactly one.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,22 +20,36 @@ use crate::executor::run::RunCx;
 use crate::executor::{Cancellation, Deadline, ExecutionBudget, ExecutionError};
 use crate::parse_and_plan;
 
-/// Counts vector searches; every other source read is a test failure.
+/// Counts searches; every other source read is a test failure.
 #[derive(Default)]
-struct VectorCounter {
+struct SearchCounter {
     searches: AtomicUsize,
 }
 
 #[async_trait]
-impl GraphBackend for VectorCounter {
+impl GraphBackend for SearchCounter {
     fn backend_name(&self) -> &str {
-        "vector-counter"
+        "search-counter"
     }
     async fn vector_search(
         &self,
         _: &str,
         _: &[f64],
         _: &VectorSearchOpts,
+    ) -> Result<Vec<SearchHit>> {
+        self.searches.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![SearchHit {
+            document: json!({"n": 0}),
+            score: 1.0,
+            source: None,
+        }])
+    }
+    async fn text_search(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[String],
+        _: usize,
     ) -> Result<Vec<SearchHit>> {
         self.searches.fetch_add(1, Ordering::SeqCst);
         Ok(vec![SearchHit {
@@ -93,10 +107,12 @@ impl GraphBackend for VectorCounter {
     }
 }
 
-const QUERIES: [&str; 3] = [
+const QUERIES: [&str; 5] = [
     "FOR v IN VECTOR_SEARCH(a, [1.0, 0.0]) RETURN v",
     "FOR v IN VECTOR_SEARCH(a, [1.0, 0.0]) FILTER v._score >= 0.5 LIMIT 2 RETURN v",
     "FOR v IN VECTOR_SEARCH(a, [1.0, 0.0]) FOR x IN [1, 2] RETURN [v, x]",
+    "FOR v IN TEXT_SEARCH(a, \"x\", [\"t\"]) RETURN v",
+    "FOR v IN TEXT_SEARCH(a, \"x\", [\"t\"]) FILTER v._score > 0.5 LIMIT 2 RETURN v",
 ];
 
 /// Materialize `query` under `deadline`; the number of searches started.
@@ -105,7 +121,7 @@ async fn searches(
     deadline: Deadline,
 ) -> (std::result::Result<(), ExecutionError>, usize) {
     let plan = parse_and_plan(query).unwrap();
-    let backend = VectorCounter::default();
+    let backend = SearchCounter::default();
     let bind_vars = HashMap::new();
     let budget = ExecutionBudget::unlimited();
     let cx = RunCx::new(&bind_vars, deadline, &budget);
@@ -114,7 +130,7 @@ async fn searches(
 }
 
 #[tokio::test]
-async fn a_passed_deadline_starts_no_vector_search() {
+async fn a_passed_deadline_starts_no_search() {
     for query in QUERIES {
         let deadline = Deadline {
             at: Some(Instant::now() - Duration::from_millis(1)),
@@ -129,7 +145,7 @@ async fn a_passed_deadline_starts_no_vector_search() {
 }
 
 #[tokio::test]
-async fn a_raised_cancellation_starts_no_vector_search() {
+async fn a_raised_cancellation_starts_no_search() {
     for query in QUERIES {
         let cancellation = Cancellation::new();
         cancellation.cancel();
@@ -143,7 +159,7 @@ async fn a_raised_cancellation_starts_no_vector_search() {
 }
 
 #[tokio::test]
-async fn a_healthy_query_starts_one_vector_search() {
+async fn a_healthy_query_starts_one_search() {
     for query in QUERIES {
         let cancellation = Cancellation::new();
         let budget = ExecutionBudget {

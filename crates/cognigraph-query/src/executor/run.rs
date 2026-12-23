@@ -43,7 +43,7 @@ pub(super) enum SiteRows {
         docs: Vec<Arc<Value>>,
         index: JoinIndex,
     },
-    /// Vector-search / traversal results — full environments because those
+    /// Search / traversal results — full environments because those
     /// sources bind more than one variable (score, edge/path vars).
     Envs(Vec<Env>),
     /// A traversal whose start depends on the enclosing row (D2), so it cannot
@@ -310,7 +310,7 @@ impl<'a> RunCx<'a> {
     /// Called before a scan, a traversal or an `UPSERT` search starts. A
     /// read in progress cannot be interrupted, so a query that ran out of
     /// time or was cancelled during one stops here instead of starting the
-    /// next. (A vector search is always the query's first source, so no read
+    /// next. (A search is always the query's first source, so no read
     /// comes before it.) Returns how many rows the read may fetch: `wanted`,
     /// the read's own limit, but no more than [`Self::fetch_allowance`].
     pub fn begin_source_read(
@@ -1115,8 +1115,10 @@ fn expand_for(
             }
             Ok(out)
         }
-        PlanSource::VectorSearch { .. } | PlanSource::Traversal { .. } => {
-            // An uncorrelated traversal (and every VECTOR_SEARCH) is
+        PlanSource::VectorSearch { .. }
+        | PlanSource::TextSearch { .. }
+        | PlanSource::Traversal { .. } => {
+            // An uncorrelated traversal (and every search) is
             // materialized before the run. In the first-FOR case `rows` is the
             // single synthetic env, and the site moves out without a clone.
             let outermost = rows.len() == 1 && rows[0].is_empty();

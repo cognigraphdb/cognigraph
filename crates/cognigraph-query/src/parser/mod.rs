@@ -160,6 +160,10 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
                 ForClause::VectorSearch { vector, .. } => {
                     hoist_expr(vector, counter, &mut hoisted)?
                 }
+                ForClause::TextSearch { query, fields, .. } => {
+                    hoist_expr(query, counter, &mut hoisted)?;
+                    hoist_expr(fields, counter, &mut hoisted)?;
+                }
                 ForClause::Traversal { start, .. } => hoist_expr(start, counter, &mut hoisted)?,
                 ForClause::Collection { .. } => {}
             },
@@ -397,6 +401,10 @@ fn collect_bind_vars_for(for_clause: &ForClause, vars: &mut BTreeSet<String>) {
         ForClause::Collection { .. } => {}
         ForClause::Expression { expr, .. } => collect_bind_vars_expr(expr, vars),
         ForClause::VectorSearch { vector, .. } => collect_bind_vars_expr(vector, vars),
+        ForClause::TextSearch { query, fields, .. } => {
+            collect_bind_vars_expr(query, vars);
+            collect_bind_vars_expr(fields, vars);
+        }
         ForClause::Traversal { start, .. } => collect_bind_vars_expr(start, vars),
     }
 }

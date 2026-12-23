@@ -114,7 +114,7 @@ pub(super) async fn hybrid_search(
     super::check_weight("bm25_weight", req.bm25_weight)?;
     super::check_weight("vector_weight", req.vector_weight)?;
     super::check_weight("side_view_weight", req.side_view_weight)?;
-    cognigraph_native::validate_text_search_fields(&req.search_fields)?;
+    cognigraph_core::text::validate_text_search_fields(&req.search_fields)?;
     if req.search_fields.is_empty() {
         return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
             "search_fields must contain at least one field".into(),

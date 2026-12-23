@@ -54,7 +54,7 @@ directory into a new Native store.
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
 | `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native; not a general transaction with reads. |
-| ArangoSearch views, `SEARCH` clause | `/api/search/text` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | Full-text is an HTTP endpoint, not a CGQL clause. |
+| ArangoSearch views, `SEARCH` clause | `FOR d IN TEXT_SEARCH(coll, @q, ["field"])` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | No view to define; the index is built from the fields the query names. Fusing text and vector scores is an HTTP endpoint. |
 | `/_api/database` | tenants (Enterprise) or one server per database | The Community build runs one tenant. |
 | `arangodump` / `arangorestore` | `cognigraph import --from-arangodump DIR --output STORE` imports a 3.11/3.12 JSON dump offline into a new store ([contract](arangodump-import.md)); unique indexes become constraints, other metadata is reported | Current `cognigraph export/import` and `/api/admin/export/import` use CogniGraph JSON snapshots, not Arango dumps. See [recovery](../operations/recovery.md). |
 | `arangojs` | The [TypeScript client](../../clients/typescript/README.md) (`@cognigraph/client`, Bun and Node): `query`, `mutate`, documents, `batch`, unique constraints, typed errors | Bind variables and result arrays map directly; `LIMIT @offset, @count` binds too. |
@@ -87,7 +87,7 @@ directory into a new Native store.
 | `COLLECT … INTO g KEEP a, b` | not supported | Use `INTO g = { a, b }` |
 | `COLLECT … OPTIONS { method: … }` | not supported | Ignore; one grouping method |
 | `WINDOW` | none | Not supported |
-| `SEARCH` (ArangoSearch) | none in CGQL | `/api/search/text` or `/api/search/hybrid`, then query by returned keys |
+| `SEARCH` (ArangoSearch) | `FOR d IN TEXT_SEARCH(coll, @q, ["field"])` | BM25 over whole words, any of which matches; it must be the outermost first `FOR`. No analyzers, phrases or prefixes |
 | `WITH coll1, coll2` (cluster locking hint) | not needed | Drop |
 | `// comment` | same | Supported |
 | `/* block */` | not supported | Use line comments |
@@ -188,7 +188,7 @@ Rewrites:
 | `IS_NULL`, `IS_NUMBER`, `IS_STRING`, `IS_ARRAY`, `IS_OBJECT`, `IS_BOOL` | `x == null`, `TYPENAME(x) == "number"`, etc. |
 | `NOOPT`, `V8`, `SLEEP`, `ASSERT`, `WARN`, `FAIL` | none |
 | Geo functions (`GEO_DISTANCE`, `GEO_CONTAINS`, …) | none — store and filter bounding boxes explicitly |
-| Fulltext functions (`FULLTEXT`, `TOKENS`, `NGRAM_*`, `BM25`, `TFIDF`) | none in CGQL — `/api/search/text` |
+| Fulltext functions (`FULLTEXT`, `TOKENS`, `NGRAM_*`, `BM25`, `TFIDF`) | none as functions; [`TEXT_SEARCH`](cgql.md#text-search-source) is a source with the BM25 score in `d._score` |
 | User-defined functions (`aqlfunctions`) | none — Lua scripts via `POST /api/lua/execute` with `graph.query()` |
 
 ## Mutations
@@ -215,7 +215,7 @@ Rewrites:
 
 | AQL / ArangoSearch | CogniGraph | Status |
 |---|---|---|
-| `FOR d IN view SEARCH ANALYZER(d.text IN TOKENS(@q, "text_en"), "text_en") SORT BM25(d) DESC` | `POST /api/search/text` `{query, collection, fields, limit}` | Endpoint, not a clause |
+| `FOR d IN view SEARCH ANALYZER(d.text IN TOKENS(@q, "text_en"), "text_en") SORT BM25(d) DESC` | `FOR d IN TEXT_SEARCH(coll, @q, ["text"]) LIMIT 10 RETURN { d, score: d._score }` | Best hits first, no `SORT` needed. Also `POST /api/search/text` |
 | Hybrid ranking | `POST /api/search/hybrid` (BM25 + vector, reciprocal rank fusion) | Endpoint |
 | `APPROX_NEAR_COSINE(d.embedding, @v, 10)` (3.12 vector index) | `FOR d IN VECTOR_SEARCH(coll, @embedding) LIMIT 10 RETURN { d, score: d._score }` | Supported; `VECTOR_SEARCH` must be the outermost first `FOR` |
 | `COSINE_SIMILARITY(a, b)` | same | Supported |

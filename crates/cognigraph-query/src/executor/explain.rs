@@ -155,9 +155,20 @@ fn describe_source(
             "collection": collection,
             "var": var,
             "depth": depth,
-            "limit_pushdown": super::vector_top_k::render_limit_pushdown(plan, for_index, var),
-            "top_k": super::vector_top_k::render_top_k(plan, for_index, var),
+            "limit_pushdown": super::top_k::render_limit_pushdown(plan, for_index, var),
+            "top_k": super::top_k::render_top_k(plan, for_index, var),
             "threshold_pushdown": vector_threshold(plan, var).map(|v| push_value_string(&v)),
+        }),
+        PlanSource::TextSearch {
+            collection, fields, ..
+        } => json!({
+            "kind": "text_search",
+            "collection": collection,
+            "var": var,
+            "depth": depth,
+            "fields": text_fields(fields),
+            "limit_pushdown": super::top_k::render_limit_pushdown(plan, for_index, var),
+            "top_k": super::top_k::render_top_k(plan, for_index, var),
         }),
         PlanSource::Traversal {
             edge_var,
@@ -194,6 +205,22 @@ fn describe_source(
                 .flatten(),
             })
         }
+    }
+}
+
+/// The searched fields: their names, or the bind variable that holds them.
+fn text_fields(fields: &crate::ast::Expr) -> Value {
+    use crate::ast::Expr;
+    match fields {
+        Expr::BindVar(name) => json!(format!("@{name}")),
+        Expr::Array(names) => names
+            .iter()
+            .filter_map(|name| match name {
+                Expr::String(name) => Some(json!(name)),
+                _ => None,
+            })
+            .collect(),
+        _ => Value::Null,
     }
 }
 

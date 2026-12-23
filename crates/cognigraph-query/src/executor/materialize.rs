@@ -19,6 +19,7 @@ use cognigraph_core::{
 use super::backend_execution_error;
 use super::eval::{EvalCtx, eval_expr};
 use super::run::{Materialized, RunCx, SiteRows, TraversalHit};
+use super::text_source::TextSource;
 use super::{BindVars, Env, ExecutionError, InMemoryDataset};
 use crate::ast::LimitClause;
 use cognigraph_core::scoring::{
@@ -329,6 +330,10 @@ fn collect_plan_attrs(
                 PlanSource::Expression(expr) => collect_attrs(expr, var, attrs, whole),
                 PlanSource::VarRef(name) if name == var => *whole = true,
                 PlanSource::VectorSearch { vector, .. } => collect_attrs(vector, var, attrs, whole),
+                PlanSource::TextSearch { query, fields, .. } => {
+                    collect_attrs(query, var, attrs, whole);
+                    collect_attrs(fields, var, attrs, whole);
+                }
                 PlanSource::Traversal { start, .. } => collect_attrs(start, var, attrs, whole),
                 _ => {}
             },
@@ -512,8 +517,7 @@ async fn materialize_backend_plan(
                         let fetch_started = std::time::Instant::now();
                         let query_vector =
                             value_to_vector(&eval_expr(vector, &Env::new(), &cx.eval())?)?;
-                        let search_limit =
-                            super::vector_top_k::top_k(plan, index, var, cx.bind_vars)?;
+                        let search_limit = super::top_k::top_k(plan, index, var, cx.bind_vars)?;
                         let threshold = match vector_threshold(plan, var) {
                             Some(value) => resolve_push_number(&value, cx.bind_vars)?,
                             None => None,
@@ -548,6 +552,27 @@ async fn materialize_backend_plan(
                             })
                             .collect();
                         keep_site(cx, sites, this_site, SiteRows::Envs(envs))?;
+                    }
+                    PlanSource::TextSearch {
+                        collection,
+                        query,
+                        fields,
+                    } => {
+                        let fetch_started = std::time::Instant::now();
+                        let source = TextSource {
+                            var,
+                            collection,
+                            query,
+                            fields,
+                            top_k: super::top_k::top_k(plan, index, var, cx.bind_vars)?,
+                        };
+                        let rows = source.search_backend(backend, cx).await?;
+                        cx.record_site(
+                            this_site,
+                            rows.len(),
+                            fetch_started.elapsed().as_secs_f64() * 1000.0,
+                        );
+                        keep_site(cx, sites, this_site, SiteRows::Envs(rows))?;
                     }
                     PlanSource::Traversal {
                         edge_var,
@@ -722,12 +747,7 @@ fn materialize_memory_plan(
                             })
                             .collect::<Vec<_>>();
                         scored.sort_by(|a, b| score_descending(a.0, b.0));
-                        scored.truncate(super::vector_top_k::top_k(
-                            plan,
-                            index,
-                            var,
-                            cx.bind_vars,
-                        )?);
+                        scored.truncate(super::top_k::top_k(plan, index, var, cx.bind_vars)?);
                         cx.charge(scored.len())?;
                         cx.record_site(this_site, scored.len(), 0.0);
                         keep_site(
@@ -736,6 +756,27 @@ fn materialize_memory_plan(
                             this_site,
                             SiteRows::Envs(scored.into_iter().map(|(_, env)| env).collect()),
                         )?;
+                    }
+                    PlanSource::TextSearch {
+                        collection,
+                        query,
+                        fields,
+                    } => {
+                        let fetch_started = std::time::Instant::now();
+                        let source = TextSource {
+                            var,
+                            collection,
+                            query,
+                            fields,
+                            top_k: super::top_k::top_k(plan, index, var, cx.bind_vars)?,
+                        };
+                        let rows = source.search_memory(dataset, cx)?;
+                        cx.record_site(
+                            this_site,
+                            rows.len(),
+                            fetch_started.elapsed().as_secs_f64() * 1000.0,
+                        );
+                        keep_site(cx, sites, this_site, SiteRows::Envs(rows))?;
                     }
                     PlanSource::Traversal {
                         edge_var,
@@ -1023,7 +1064,7 @@ fn vertex_value(dataset: &InMemoryDataset, id: &str) -> Value {
         .unwrap_or_else(|| json!({ "_id": id }))
 }
 
-fn env_with(var: &str, value: Value) -> Env {
+pub(super) fn env_with(var: &str, value: Value) -> Env {
     HashMap::from([(var.to_string(), value.into())])
 }
 

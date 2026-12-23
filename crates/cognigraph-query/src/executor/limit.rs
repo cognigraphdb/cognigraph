@@ -32,7 +32,7 @@ fn to_len(value: u64) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-fn validation(error: ValidationError) -> ExecutionError {
+pub(super) fn validation(error: ValidationError) -> ExecutionError {
     ExecutionError::Plan(PlanError::Validation(error))
 }
 
