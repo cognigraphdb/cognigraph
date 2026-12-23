@@ -1,0 +1,4 @@
+FOR d IN documents
+LET n = FIRST((FOR e IN relationships FILTER e._from == d._id COLLECT WITH COUNT INTO n RETURN n))
+SORT d._key ASC
+RETURN [d._key, n]

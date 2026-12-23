@@ -81,3 +81,19 @@ async fn a_kept_string_is_counted_once_per_group_at_its_largest() {
         );
     }
 }
+
+/// A grouping without a key keeps one group even when no row reaches it, and
+/// its aggregates are counted as those of any other group.
+#[tokio::test]
+async fn the_group_of_no_rows_is_counted() {
+    let backend = backend().await;
+    let grouped = |aggregates: usize| {
+        let list: Vec<String> = (0..aggregates).map(|i| format!("a{i} = SUM(d)")).collect();
+        format!("FOR d IN [] COLLECT AGGREGATE {} RETURN 1", list.join(", "))
+    };
+    let (few, many) = (
+        needed(&backend, &grouped(1)).await,
+        needed(&backend, &grouped(400)).await,
+    );
+    assert!(many >= few + 399 * 40, "{few} {many}");
+}

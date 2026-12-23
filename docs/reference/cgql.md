@@ -68,7 +68,7 @@ reference earlier bindings.
 by the evaluated key tuple (numeric-aware equality), preserving
 first-occurrence order. After `COLLECT`, only its own names (the group
 bindings, the aggregates, the `INTO` variable and the count variable) are in
-scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
+scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size. With a key, no rows give no groups; without one there is always one group (see [below](#grouping-without-a-binding)).
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
 first-occurrence order, using numeric-aware equality. After a mutation it
@@ -383,7 +383,23 @@ now in the execution corpus. User-variable shadowing remains invalid.
 ### Grouping without a binding
 
 `COLLECT WITH COUNT INTO n` is valid with no grouping binding — it counts the
-rows reaching the clause.
+rows reaching the clause. All of them form one group, so the clause returns
+exactly one row, also when no row reaches it:
+
+```cgql
+FOR d IN docs
+  FILTER d.status == "missing"
+  COLLECT AGGREGATE total = SUM(d.size), largest = MAX(d.size)
+  INTO rows = d._key WITH COUNT INTO n
+  RETURN { n, total, largest, rows }
+```
+
+returns `[{ "n": 0, "total": 0.0, "largest": null, "rows": [] }]` when nothing
+matches: the count is 0, `INTO` binds an empty array, and an aggregate is its
+function over an empty array (`SUM` 0; `AVG`, `MIN` and `MAX` null). The same
+holds in a subquery, which then yields `[0]` and not `[]` for a count. To keep
+the row only when something matched, use a grouping binding, or filter the
+result of the subquery.
 
 `RETURN` accepts any expression:
 

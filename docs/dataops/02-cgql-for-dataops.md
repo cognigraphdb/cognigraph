@@ -48,6 +48,15 @@ FOR d IN docs
   RETURN { status: status, n: n }
 ```
 
+A total, without a key. It is one row, 0 when nothing matches:
+
+```cgql
+FOR d IN docs
+  FILTER d.status == "failed"
+  COLLECT WITH COUNT INTO n
+  RETURN n
+```
+
 Aggregates:
 
 ```cgql

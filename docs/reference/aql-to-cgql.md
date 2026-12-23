@@ -81,8 +81,8 @@ directory into a new Native store.
 | `LIMIT @n`, `LIMIT @offset, @n` | same; bound values must be non-negative integer JSON numbers, checked before execution | Supported (v2.7.25) |
 | `FILTER` after `SORT`/`LIMIT` | rejected | Wrap the sorted/limited part in a subquery, filter outside |
 | `COLLECT k = expr` | same | Supported |
-| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `MIN`, `MAX`, `AVG` only | `COUNT`, `UNIQUE`, `SORTED_UNIQUE`, `LENGTH`, `COUNT_DISTINCT`, `VARIANCE`, `STDDEV` in `AGGREGATE`: collect `INTO g = x` and apply the function in `RETURN` |
-| `COLLECT … WITH COUNT INTO n` | same, with or without a grouping key | Supported |
+| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `MIN`, `MAX`, `AVG` only | `COUNT`, `UNIQUE`, `SORTED_UNIQUE`, `LENGTH`, `COUNT_DISTINCT`, `VARIANCE`, `STDDEV` in `AGGREGATE`: collect `INTO g = x` and apply the function in `RETURN`. With no grouping key and no rows, `SUM` is 0 where AQL gives null; `AVG`, `MIN` and `MAX` are null in both |
+| `COLLECT … WITH COUNT INTO n` | same, with or without a grouping key | Supported; without a key it returns one row, 0 when nothing matches |
 | `COLLECT … INTO groups` | same; bare `INTO` captures all in-scope variables, `INTO g = expr` a projection | Supported |
 | `COLLECT … INTO g KEEP a, b` | not supported | Use `INTO g = { a, b }` |
 | `COLLECT … OPTIONS { method: … }` | not supported | Ignore; one grouping method |

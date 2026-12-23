@@ -65,6 +65,17 @@ pub(super) fn apply_collect_sort_limit(
         let mut group_index: std::collections::HashMap<Vec<u8>, usize> =
             std::collections::HashMap::new();
         let mut canonical = Vec::new();
+        let empty_group = |keys: Vec<Value>| -> Group {
+            let aggregates = collect
+                .aggregates
+                .iter()
+                .map(|agg| Aggregate {
+                    running: Running::new(&agg.function),
+                    counted: 0,
+                })
+                .collect();
+            (keys, 0, aggregates, Vec::new())
+        };
         // COLLECT reads every row: charged and timed like the stages before it.
         cx.charge_rows(rows.len() as u64)?;
         let metered = cx.memory.enabled();
@@ -117,15 +128,7 @@ pub(super) fn apply_collect_sort_limit(
                 Some(at) => at,
                 None => {
                     group_index.insert(canonical.clone(), groups.len());
-                    let aggregates = collect
-                        .aggregates
-                        .iter()
-                        .map(|agg| Aggregate {
-                            running: Running::new(&agg.function),
-                            counted: 0,
-                        })
-                        .collect();
-                    groups.push((keys, 0, aggregates, Vec::new()));
+                    groups.push(empty_group(keys));
                     groups.len() - 1
                 }
             };
@@ -135,6 +138,13 @@ pub(super) fn apply_collect_sort_limit(
                 aggregate.push(value, &cx.memory)?;
             }
             captures.extend(captured);
+        }
+        // Without a key every row is in one group, which is there even when
+        // no row is: its count is 0 and its aggregates are over nothing.
+        if groups.is_empty() && collect.bindings.is_empty() {
+            cx.memory
+                .retain(RUNNING_BYTES * collect.aggregates.len() as u64)?;
+            groups.push(empty_group(Vec::new()));
         }
         *rows = groups
             .into_iter()
