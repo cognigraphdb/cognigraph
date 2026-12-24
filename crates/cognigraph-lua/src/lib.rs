@@ -36,9 +36,13 @@ mod binding_limits;
 pub mod bindings;
 mod control;
 mod failure;
+mod null;
 mod numbers;
 mod patterns;
+mod place;
+mod reader;
 pub mod runtime;
+mod values;
 
 pub use control::LuaExecutionControl;
 pub use failure::{ScriptFailure, ScriptStop};

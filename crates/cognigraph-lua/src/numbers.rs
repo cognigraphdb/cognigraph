@@ -1,8 +1,8 @@
 //! JSON numbers across the Lua boundary.
 //!
-//! LuaJIT has one number type, a double, and mlua's serde bridge reads every
-//! whole-valued number back as an integer. Two things would change silently
-//! when a document is read into a script and written back:
+//! LuaJIT has one number type, a double, and a whole-valued number is written
+//! as an integer. Two things would change silently when a document is read
+//! into a script and written back:
 //!
 //! - an integer beyond ±2^53, which a double cannot hold exactly, would be
 //!   rounded. It enters Lua as an [`ExactInteger`] instead: an opaque value
@@ -19,8 +19,6 @@
 use std::fmt;
 
 use mlua::prelude::*;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Number, Value};
 
 /// 2^53: every integer up to this magnitude has an exact double.
@@ -50,6 +48,14 @@ impl ExactInteger {
         }
     }
 
+    /// The JSON number with the same digits.
+    pub(crate) fn number(self) -> Number {
+        match self {
+            Self::Signed(value) => Number::from(value),
+            Self::Unsigned(value) => Number::from(value),
+        }
+    }
+
     fn refusal(&self) -> LuaError {
         LuaError::external(format!(
             "the integer {self} is beyond ±2^53 and has no exact Lua number: it can be \
@@ -64,15 +70,6 @@ impl fmt::Display for ExactInteger {
         match self {
             Self::Signed(value) => write!(f, "{value}"),
             Self::Unsigned(value) => write!(f, "{value}"),
-        }
-    }
-}
-
-impl Serialize for ExactInteger {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Signed(value) => serializer.serialize_i64(*value),
-            Self::Unsigned(value) => serializer.serialize_u64(*value),
         }
     }
 }
@@ -127,21 +124,22 @@ fn text(lua: &Lua, value: &LuaValue) -> LuaResult<String> {
         Some(text) => Ok(text.to_str()?.to_string()),
         None => Err(LuaError::external(format!(
             "attempt to concatenate a {} value",
-            value.type_name()
+            crate::place::type_name(value)
         ))),
     }
 }
 
-/// The weak-keyed table of whole-valued float keys, created on first use.
-fn whole_floats(lua: &Lua) -> LuaResult<LuaTable> {
-    if let Some(table) = lua.named_registry_value::<Option<LuaTable>>(WHOLE_FLOATS)? {
+/// The weak-keyed table registered as `name`, created on first use. An entry
+/// goes with its key, so a record lasts as long as the table it is about.
+pub(crate) fn weak_keyed(lua: &Lua, name: &str) -> LuaResult<LuaTable> {
+    if let Some(table) = lua.named_registry_value::<Option<LuaTable>>(name)? {
         return Ok(table);
     }
     let table = lua.create_table()?;
     let weak = lua.create_table()?;
     weak.raw_set("__mode", "k")?;
     table.set_metatable(Some(weak))?;
-    lua.set_named_registry_value(WHOLE_FLOATS, &table)?;
+    lua.set_named_registry_value(name, &table)?;
     Ok(table)
 }
 
@@ -151,121 +149,70 @@ fn is_whole_float(number: &Number) -> bool {
         .is_some_and(|value| number.is_f64() && value.is_finite() && value.fract() == 0.0)
 }
 
-/// A value for Lua: mlua's conversion, with exact integers and whole-float
-/// records added.
-pub(crate) fn to_lua<T: Serialize + ?Sized>(lua: &Lua, value: &T) -> LuaResult<LuaValue> {
-    let json = serde_json::to_value(value).map_err(LuaError::external)?;
-    if let Value::Number(number) = &json
-        && let Some(exact) = ExactInteger::of(number)
-    {
-        return Ok(LuaValue::UserData(lua.create_ser_userdata(exact)?));
+/// A JSON number for Lua: a Lua number, or the exact value of an integer that
+/// has none.
+pub(crate) fn to_lua(lua: &Lua, number: &Number) -> LuaResult<LuaValue> {
+    if let Some(exact) = ExactInteger::of(number) {
+        return Ok(LuaValue::UserData(lua.create_userdata(exact)?));
     }
-    let converted = lua.to_value(&json)?;
-    mark(lua, &whole_floats(lua)?, &json, &converted)?;
-    Ok(converted)
+    match number.as_i64() {
+        Some(value) => Ok(LuaValue::Integer(value)),
+        None => number
+            .as_f64()
+            .map(LuaValue::Number)
+            .ok_or_else(|| LuaError::external(format!("{number} has no Lua number"))),
+    }
 }
 
-fn mark(lua: &Lua, floats: &LuaTable, json: &Value, converted: &LuaValue) -> LuaResult<()> {
-    let LuaValue::Table(table) = converted else {
-        return Ok(());
-    };
-    for (key, value) in entries(lua, json)? {
-        match value {
-            Value::Number(number) => {
-                if let Some(exact) = ExactInteger::of(number) {
-                    table.raw_set(key, lua.create_ser_userdata(exact)?)?;
-                } else if is_whole_float(number) {
-                    let keys = match floats.raw_get::<Option<LuaTable>>(table)? {
-                        Some(keys) => keys,
-                        None => {
-                            let keys = lua.create_table()?;
-                            floats.raw_set(table, &keys)?;
-                            keys
-                        }
-                    };
-                    keys.raw_set(key, true)?;
-                }
-            }
-            Value::Object(_) | Value::Array(_) => {
-                let child = table.raw_get::<LuaValue>(key)?;
-                mark(lua, floats, value, &child)?;
-            }
-            _ => {}
+/// A whole number from Lua: a float where one was read, else an integer.
+pub(crate) fn whole(number: Number, was_float: bool) -> Number {
+    match number.as_f64().and_then(Number::from_f64) {
+        Some(float) if was_float => float,
+        _ => number,
+    }
+}
+
+/// The records of which keys of which tables held a whole-valued float.
+pub(crate) struct WholeFloats {
+    lua: Lua,
+    records: LuaTable,
+}
+
+impl WholeFloats {
+    pub(crate) fn of(lua: &Lua) -> LuaResult<Self> {
+        Ok(Self {
+            lua: lua.clone(),
+            records: weak_keyed(lua, WHOLE_FLOATS)?,
+        })
+    }
+
+    /// Records `key` of `table` if `item`, the JSON put there, is a
+    /// whole-valued float. `keys` is the table's record once it has one.
+    pub(crate) fn record(
+        &self,
+        table: &LuaTable,
+        keys: &mut Option<LuaTable>,
+        item: &Value,
+        key: impl IntoLua,
+    ) -> LuaResult<()> {
+        if !matches!(item, Value::Number(number) if is_whole_float(number)) {
+            return Ok(());
         }
-    }
-    Ok(())
-}
-
-/// The Lua key of each member of a JSON object or array, with the member.
-fn entries<'a>(lua: &Lua, json: &'a Value) -> LuaResult<Vec<(LuaValue, &'a Value)>> {
-    match json {
-        Value::Object(map) => map
-            .iter()
-            .map(|(key, value)| Ok((LuaValue::String(lua.create_string(key)?), value)))
-            .collect(),
-        Value::Array(items) => Ok(items
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (LuaValue::Integer((index + 1) as _), value))
-            .collect()),
-        _ => Ok(Vec::new()),
-    }
-}
-
-/// A value from Lua: mlua's conversion (exact integers serialize themselves),
-/// with recorded whole-valued floats restored to floats.
-pub(crate) fn from_lua<T: DeserializeOwned>(lua: &Lua, value: LuaValue) -> LuaResult<T> {
-    let mut json: Value = lua.from_value(value.clone())?;
-    restore(lua, &whole_floats(lua)?, &value, &mut json)?;
-    serde_json::from_value(json).map_err(LuaError::external)
-}
-
-fn restore(lua: &Lua, floats: &LuaTable, value: &LuaValue, json: &mut Value) -> LuaResult<()> {
-    let LuaValue::Table(table) = value else {
-        return Ok(());
-    };
-    let keys = floats.raw_get::<Option<LuaTable>>(table)?;
-    let members: Vec<(LuaValue, &mut Value)> = match json {
-        Value::Object(map) => map
-            .iter_mut()
-            .map(|(key, value)| Ok((LuaValue::String(lua.create_string(key)?), value)))
-            .collect::<LuaResult<_>>()?,
-        Value::Array(items) => items
-            .iter_mut()
-            .enumerate()
-            .map(|(index, value)| (LuaValue::Integer((index + 1) as _), value))
-            .collect(),
-        _ => return Ok(()),
-    };
-    for (key, json) in members {
-        match json {
-            Value::Number(number) if !number.is_f64() => {
-                let recorded = match &keys {
-                    Some(keys) => keys.raw_get::<bool>(key.clone())?,
-                    None => false,
-                };
-                // The record says the key held a whole float when it was
-                // read. A script may since have put an exact integer there:
-                // that value carries its own digits and stays an integer.
-                if recorded
-                    && !holds_exact_integer(&table.raw_get::<LuaValue>(key)?)
-                    && let Some(float) = number.as_f64().and_then(Number::from_f64)
-                {
-                    *number = float;
-                }
+        let keys = match keys {
+            Some(keys) => keys,
+            None => {
+                let record = self.lua.create_table()?;
+                self.records.raw_set(table, &record)?;
+                keys.insert(record)
             }
-            Value::Object(_) | Value::Array(_) => {
-                let child = table.raw_get::<LuaValue>(key)?;
-                restore(lua, floats, &child, json)?;
-            }
-            _ => {}
-        }
+        };
+        keys.raw_set(key, true)
     }
-    Ok(())
-}
 
-fn holds_exact_integer(value: &LuaValue) -> bool {
-    matches!(value, LuaValue::UserData(data) if data.is::<ExactInteger>())
+    /// The record of a table, if it has one.
+    pub(crate) fn keys(&self, table: &LuaTable) -> LuaResult<Option<LuaTable>> {
+        self.records.raw_get(table)
+    }
 }
 
 #[cfg(test)]

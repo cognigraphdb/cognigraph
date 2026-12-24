@@ -49,6 +49,65 @@ search operations:
 
 ---
 
+## Lists, Objects and Null
+
+A table with the keys 1 to n is a list, one with names is an object, and an
+empty table is a list. Use `graph.object()` for an empty object:
+
+```lua
+return {
+    results = {},             -- []
+    filters = graph.object()  -- {}
+}
+```
+
+An empty object that was read from a document stays an object when it is
+written back. For a document, a merge, edge data and the table of bind
+variables `{}` is enough, because only an object can stand there. A value
+inside the bind variables can be either, so an empty object there needs
+`graph.object()`. This matters in a query that merges it, because `MERGE` of an
+object and a list is `null`:
+
+```lua
+local patch = graph.object()  -- stays an object when no field is set
+return graph.query("RETURN MERGE({ a: 1 }, @patch)", { patch = patch })
+```
+
+A stored `null` is `graph.null`. It is not `nil`, which means that the field
+does not exist, and it counts as true in a condition, so test for both when
+you give a default:
+
+```lua
+local function default(value, fallback)
+    if value == nil or value == graph.null then return fallback end
+    return value
+end
+
+local doc = { note = graph.null, visits = 3 }
+return {
+    note = default(doc.note, "none"),     -- "none"
+    likes = default(doc.likes, 0) + 1,    -- 1
+    visits = default(doc.visits, 0) + 1   -- 4
+}
+```
+
+A value that JSON cannot hold stops the script with 422 and names its place.
+Nothing is written then. The usual cases, and what to write instead:
+
+| Script | Error | Instead |
+|---|---|---|
+| `return { 1, nil, 3 }` | `` `result[2]` is missing `` | `{ 1, graph.null, 3 }` |
+| `return { [2024] = 7 }` | `` `result[1]` is missing `` | `{ [tostring(2024)] = 7 }` |
+| `return { "a", total = 1 }` | `` `result.total` is a name in a list `` | `{ items = { "a" }, total = 1 }` |
+| `return { average = sum / 0 }` | `` `result.average` is NaN `` or infinite | Test the divisor first |
+| `return text:gsub("a", "b")` | the script returned 2 values | `return (text:gsub("a", "b"))` |
+| `return pcall(work)` | the script returned 2 values | `local ok, value = pcall(work)`, then `return { ok = ok, value = value }` |
+
+The full rules, and those for numbers, are in
+[the architecture reference](../architecture/lua.md#tables-and-null).
+
+---
+
 ## Document Operations
 
 These examples use the configured graph backend.
@@ -495,6 +554,8 @@ require("socket")          -- attempt to call global 'require' (a nil value)
 |----------|-------------|---------|
 | `graph.backend` | Native backend identity (`"native"`) | All |
 | `graph.query_language` | Query language (`"cgql"`) | All |
+| `graph.null` | A JSON `null`, for reading, writing and binding | All |
+| `graph.object(table?)` | Marks a table, or a new one, as an object also while it is empty | All |
 | `graph.query(query, bind_vars)` | Execute parsed CGQL; mutations require `documents:write`. | Native/CGQL |
 | `graph.get_document(collection, key)` | Fetch a single document | All |
 | `graph.find_documents(collection, opts)` | List documents with limit (at most 1,000) and offset | All |

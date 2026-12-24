@@ -25,6 +25,8 @@ impl LuaEngine {
     /// Create a new sandboxed Lua engine with graph primitives available.
     ///
     /// Exposes a `graph` global table with functions:
+    /// - `graph.null` and `graph.object(table?)` — a JSON null, and a table that
+    ///   is an object also when it is empty
     /// - `graph.query(cgql, bind_vars)` — execute parsed CGQL when supported
     /// - `graph.get_document(collection, key)` — fetch a document
     /// - `graph.find_documents(collection, opts)` — list documents
@@ -153,9 +155,9 @@ impl LuaEngine {
                 .load(script)
                 .set_name("=script")
                 .set_mode(mlua::chunk::ChunkMode::Text)
-                .eval::<mlua::Value>()
+                .eval::<mlua::MultiValue>()
         }));
-        let value = match result {
+        let values = match result {
             Ok(result) => {
                 self.control.check()?;
                 result?
@@ -169,9 +171,7 @@ impl LuaEngine {
                 Err(other) => resume_unwind(other),
             },
         };
-        let json = crate::numbers::from_lua(&self.lua, value)?;
-        self.control.check()?;
-        Ok(json)
+        crate::values::result(&self.lua, &self.control, values)
     }
 }
 

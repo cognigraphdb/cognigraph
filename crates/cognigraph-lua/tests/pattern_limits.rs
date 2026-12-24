@@ -190,7 +190,7 @@ fn gsub_output_counts_against_the_memory_ceiling() {
         "{error}"
     );
     assert_eq!(
-        engine.execute("return ('abc'):gsub('b', 'x')").unwrap(),
+        engine.execute("return (('abc'):gsub('b', 'x'))").unwrap(),
         json!("axc")
     );
 }

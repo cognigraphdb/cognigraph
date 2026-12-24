@@ -218,7 +218,7 @@ both editions.
   budget (nine tenths of the request timeout by default) or by its request
   going away. Worst-case CGQL memory is that limit times
   `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, which also caps what each Lua script
-  allocates.
+  allocates and, counted apart, each value it returns, writes or binds.
 - Single-node by design. HA/replication is out of scope for this phase;
   disaster recovery composes tested backend recovery, an M24 artifact bundle,
   and separately retained configuration/trust/secrets. No one component is a

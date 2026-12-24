@@ -10,7 +10,7 @@ homepage.workspace = true
 cognigraph-core = { path = "../cognigraph-core" }
 cognigraph-query = { path = "../cognigraph-query" }
 memchr = "2.8"
-mlua = { version = "0.12", features = ["luajit", "vendored", "async", "serialize"] }
+mlua = { version = "0.12", features = ["luajit", "vendored", "async"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

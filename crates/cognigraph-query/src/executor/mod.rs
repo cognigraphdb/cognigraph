@@ -36,6 +36,7 @@ pub use depth::MAX_VALUE_DEPTH;
 pub(crate) use eval::negated;
 pub(crate) use limit::validation;
 use materialize::materialize_memory;
+pub use memory::own_weight;
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
 

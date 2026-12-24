@@ -21,7 +21,7 @@ pub use executor::{
     parse_and_execute_backend_with_options,
 };
 pub use executor::{
-    ExecutionError, InMemoryDataset, MAX_VALUE_DEPTH, execute_plan, parse_and_execute,
+    ExecutionError, InMemoryDataset, MAX_VALUE_DEPTH, execute_plan, own_weight, parse_and_execute,
 };
 pub use executor::{execute_backend_plan, parse_and_execute_backend};
 pub use parser::{

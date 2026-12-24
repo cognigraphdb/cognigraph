@@ -47,9 +47,10 @@
 | Resource | Bound |
 |---|---|
 | Lua instructions | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`, 1,000,000 by default, checked every 1,000 instructions |
-| Elapsed time | The CGQL time budget, one deadline for the script, every binding it calls and every string pattern it matches |
+| Elapsed time | The CGQL time budget, one deadline for the script, every binding it calls, the conversion of values in both directions and every string pattern it matches |
 | Memory | The Lua state may allocate `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` (1 GiB by default) beyond what the engine holds before the script starts. An allocation past it is refused before it is made and stops the script with `lua_limit_exceeded`; `pcall` can catch the refusal but cannot allocate past the ceiling. 0 sets no ceiling |
-| Nesting | A value crossing between the script and the host (its result, bind variables, documents it writes) is refused deeper than 128 levels, a reference cycle included. The store keeps no document deeper than 100 levels |
+| Values it hands over | Writing out a result, a document or bind variables as JSON keeps to the deadline and the cancellation, and each such value to `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, counted [as a query counts it](../reference/cgql.md#memory). A table used in many places counts in each of them, because JSON repeats it |
+| Nesting | A value crossing between the script and the host (its result, bind variables, documents it writes) is refused deeper than 128 levels, and so is a table that contains itself. The store keeps no document deeper than 100 levels |
 | Rows from a binding | `graph.find_documents`, `graph.similarity`, `graph.text_search` and `graph.neighbors` return at most 1,000 rows, the cap of the HTTP search and relationships routes, and no more than `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` when it is set (`find_documents` counts its `offset` too). A `limit` above either, or one that is not a whole number of at least 1, is refused with the binding named, never replaced by the default. `graph.query` runs under the CGQL budgets; `graph.traverse` is capped as listed below |
 | Output | `print` does not exist |
 
@@ -69,6 +70,8 @@ the subject, and `gsub` builds its result under the memory ceiling, as
 
 | Function | Description |
 |---|---|
+| `graph.null` | A JSON `null` |
+| `graph.object(table?)` | Marks a table, or a new one, as an object, also while it is empty |
 | `graph.query(query, bind_vars)` | Parsed CGQL query; mutations require the write scope |
 | `graph.get_document(collection, key)` | Fetch single document |
 | `graph.find_documents(collection, opts)` | List with `limit` (100 by default, at most 1,000) and `offset` |
@@ -82,6 +85,46 @@ the subject, and `gsub` builds its result under the memory ceiling, as
 | `graph.similarity(collection, vector, opts)` | Vector search; `limit` 10 by default, at most 1,000 |
 | `graph.text_search(collection, query, fields?, limit?)` | BM25 text search when supported by the backend; `limit` 10 by default, at most 1,000 |
 | `graph.batch(ops)` | Execute an atomic backend batch |
+
+### Tables and null
+
+A Lua table can be a list, an object, both or neither. What a script returns,
+writes or binds becomes JSON as it is, or the script fails with 422
+`lua_script_error` before anything is written. Nothing is dropped.
+
+| Lua | JSON |
+|---|---|
+| A table with the keys 1 to n | A list |
+| A table whose keys are text | An object |
+| An empty table | A list, except as listed below |
+| `graph.null` | `null` |
+| Items and names in one table, a gap in a list, a key that is neither text nor part of a list | Refused |
+| NaN, infinity, a function, a coroutine, a caught error, text that is not valid UTF-8 | Refused |
+| More than one return value | Refused; `nil` after the first does not count |
+
+The error names the place, with the binding before it, such as
+`` graph.create_document: `doc.list.extra` is a name in a list `` or
+`` `result[2]` is missing ``.
+
+An empty table is an object when
+
+- it was read as one: a stored `"meta": {}`, or an object from which the
+  script has removed every field. What a script puts into it decides again:
+  after `table.insert(doc.meta, "x")` it is a list;
+- `graph.object` marked it. Such a table never takes a number as a name;
+- only an object can stand there: a document, a merge, the data of an edge,
+  the bind variables, and `doc` and `merge` in `graph.batch`.
+
+A copy that a script makes field by field is a new table, so an empty object
+in it needs `graph.object()`. So does an empty object inside the bind
+variables, where a list can stand as well.
+
+A stored `null` is `graph.null` in a script, not `nil`: `nil` is a field that
+does not exist, and a table cannot hold it. `value == graph.null` tests for it,
+`tostring` gives `null`, and arithmetic with it, indexing it, calling it or
+joining it to text with `..` raises an error that says `null`. Errors of `#`,
+`<` and Lua's library functions call it `userdata`. It counts as true in a condition, as
+every value but `nil` and `false` does in Lua.
 
 ### Numbers
 
@@ -103,8 +146,8 @@ script's result:
   number is: a whole number becomes an integer. An exact integer the script
   assigns to such a key stays the same integer: the float rule applies only
   to an ordinary Lua number.
-- **Numbers a script computes** follow Lua's rules: a whole number is written
-  as an integer, any other as a float.
+- **Numbers a script computes** follow Lua's rules: a whole number below 2^63
+  is written as an integer, any other as a float.
 
 So a document read with `graph.get_document` and written back with
 `graph.replace_document`, `graph.update_document` or `graph.batch` keeps the

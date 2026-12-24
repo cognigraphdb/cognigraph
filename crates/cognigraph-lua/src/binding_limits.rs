@@ -102,7 +102,7 @@ fn whole_number(name: &str, value: LuaValue) -> Result<Option<f64>, CogniGraphEr
         other => {
             return Err(invalid(format!(
                 "`{name}` must be a whole number, not a {}",
-                other.type_name()
+                crate::place::type_name(&other)
             )));
         }
     };

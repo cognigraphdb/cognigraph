@@ -163,6 +163,23 @@ pub(super) fn weight(value: &Value) -> u64 {
     }
 }
 
+/// What `value` adds to the weight of the value that holds it, its own members
+/// left out: summed over a value and everything in it, this is its [`weight`].
+/// For a value that is counted while it is built.
+pub fn own_weight(value: &Value) -> u64 {
+    match value {
+        Value::Object(fields) => {
+            let names: u64 = fields.keys().map(|name| name.len() as u64).sum();
+            let count = fields.len() as u64;
+            // A node has room for its values, which count themselves.
+            VALUE + names + count.div_ceil(FIELDS_PER_NODE) * OBJECT_NODE + count * ALLOCATION
+                - count * VALUE
+        }
+        Value::Array(items) if !items.is_empty() => VALUE + ALLOCATION,
+        scalar => weight(scalar),
+    }
+}
+
 /// The weight of an object that holds `fields`.
 fn fields_weight<'a>(fields: impl Iterator<Item = (&'a String, &'a Value)>) -> u64 {
     let (count, held) = fields.fold((0u64, VALUE), |(count, total), (name, item)| {

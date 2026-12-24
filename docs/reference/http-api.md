@@ -640,7 +640,7 @@ counted or logged as a server error:
 | Cause | Status | `code` |
 |---|---|---|
 | The script does not parse | 400 | `lua_syntax_error` |
-| The script raised an error, indexed `nil`, called a binding with arguments it refuses (an unknown direction, a missing argument), or returned a value with no JSON form, such as a function | 422 | `lua_script_error` |
+| The script raised an error, indexed `nil`, called a binding with arguments it refuses (an unknown direction, a missing argument), or returned, wrote or bound a value with no JSON form, such as a function, a list with a gap or NaN ([the rules](../architecture/lua.md#tables-and-null)), or returned more than one value | 422 | `lua_script_error` |
 | The instruction limit, the time budget or the memory ceiling stopped the script | 422 | `lua_limit_exceeded` |
 | A binding's store call refused its input, such as `graph.traverse` with `max_depth` above 10, `graph.similarity` with a vector of another dimension or a `limit` above 1,000 | as on the matching HTTP route (400, 404, 409) | as on that route |
 | `graph.query()` failed | as on the CGQL routes (400, 403, 404, 422 with `query_budget_exceeded`) | as on those routes |

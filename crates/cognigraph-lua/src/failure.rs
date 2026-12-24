@@ -80,6 +80,19 @@ impl std::fmt::Display for QueryFailure {
 
 impl std::error::Error for QueryFailure {}
 
+/// A value of the script that has no JSON form, or not the one a binding
+/// needs; the text names its place.
+#[derive(Debug)]
+pub(crate) struct ValueRefused(pub(crate) String);
+
+impl std::fmt::Display for ValueRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ValueRefused {}
+
 /// The cause of a failed `LuaEngine::execute`.
 #[derive(Debug)]
 pub enum ScriptFailure {
@@ -144,15 +157,16 @@ impl ScriptFailure {
                 error: failure.error.clone(),
             };
         }
+        // Also what the script returned, which no callback wraps.
+        if error.downcast_ref::<ValueRefused>().is_some() {
+            return Self::Script;
+        }
         match error {
             mlua::Error::SyntaxError { .. } => Self::Syntax,
-            // Raised by the script; by a callback it called, which also
-            // carries a bad argument or a value a binding cannot take; or by
-            // converting what it returned. `execute` returns no other script
-            // error at the top level.
-            mlua::Error::RuntimeError(_)
-            | mlua::Error::CallbackError { .. }
-            | mlua::Error::DeserializeError(_) => Self::Script,
+            // Raised by the script, or by a callback it called, which also
+            // carries a bad argument. `execute` returns no other script error
+            // at the top level.
+            mlua::Error::RuntimeError(_) | mlua::Error::CallbackError { .. } => Self::Script,
             _ => Self::Engine,
         }
     }
