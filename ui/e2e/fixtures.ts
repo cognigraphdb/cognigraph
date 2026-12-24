@@ -22,20 +22,20 @@ export async function headers(request: APIRequestContext, username = "admin", se
 }
 
 /**
- * Replaces the text of the CGQL editor and returns the editor.
+ * Replaces the text of the CGQL editor, as a person does it, and returns the editor.
  *
- * A fill is two steps: select everything, then insert. The editor checks its
- * text with the server, starting with the default query when it mounts, and
- * redraws when the answer arrives. A redraw between the two steps drops the
- * selection, and the new text lands in front of the old. The fill is repeated
- * until the editor holds exactly the text given.
+ * The keyboard selects the text through the editor. `fill` selects it in the
+ * page instead, which the editor notices a moment later. The editor redraws when
+ * the server has checked its text, starting with the default query. A redraw in
+ * that moment drops the selection, the new text lands in front of the old, and
+ * the server rightly refuses the two together.
  */
 export async function fillQuery(page: Page, query: string) {
   const editor = page.getByRole("textbox", { name: "CGQL query", exact: true });
-  await expect(async () => {
-    await editor.fill(query);
-    await expect(editor).toHaveText(query, { useInnerText: true, timeout: 1_000 });
-  }).toPass({ timeout: 10_000 });
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText(query);
+  await expect(editor).toHaveText(query, { useInnerText: true });
   return editor;
 }
 
