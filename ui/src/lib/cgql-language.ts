@@ -131,7 +131,7 @@ const parser: StreamParser<CgqlStreamState> = {
     // A backtick inside the name is written twice.
     if (stream.match(/^`(?:[^`]|``)*`?/)) return isField ? "propertyName" : "variableName";
     if (stream.match(/^@[A-Za-z_][A-Za-z0-9_]*/)) return "variableName.special";
-    if (stream.match(/^-?\d+(?:\.\d+)?/)) return "number";
+    if (stream.match(/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return "number";
     if (stream.match(/^(?:==|!=|<=|>=|\.\.|[+*/<>=-])/)) return "operator";
     if (stream.match(".")) {
       state.afterDot = true;

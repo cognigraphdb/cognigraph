@@ -678,10 +678,11 @@ Supported literals:
 
 - strings with the full JSON escape set
   (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`)
-- numbers with required leading digits, for example `1`, `1.5`, `-1`. A
-  number without a fraction is an integer (64-bit, signed or unsigned) and
-  stays one in results and stored documents; a number with a fraction, or an
-  integer too large for 64 bits, is a double
+- numbers with required leading digits, for example `1`, `1.5`, `-1`, `1e-7`,
+  `1.5E+3`. A number without a fraction and an exponent is an integer (64-bit,
+  signed or unsigned) and stays one in results and stored documents; any other,
+  and an integer too large for 64 bits, is a double, so `1e3` is `1000.0`. One
+  too large for a double (`1e400`) is refused
 - booleans: `true`, `false`
 - `null`
 - arrays

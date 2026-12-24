@@ -41,6 +41,15 @@ test("every function AGGREGATE takes is shown as a word of the language", async 
   expect(names.filter((name) => !styles.has(styleOf(name)!))).toEqual([]);
 });
 
+test("a number is shown whole, with its fraction and exponent", () => {
+  const number = styleOf("1");
+  for (const text of ["1.5", "-1", "1e-7", "1.5E+3", "0e0"])
+    expect(tokens(text)).toEqual([[text, number!]]);
+  // An exponent has digits, and a second one is no part of the number.
+  expect(tokens("1e").map(([text]) => text)).toEqual(["1", "e"]);
+  expect(tokens("1e3e4").map(([text]) => text)).toEqual(["1e3", "e4"]);
+});
+
 test("the editor knows every style the highlighter names", () => {
   tokens('FOR d IN c // note\nRETURN [LENGTH(d.x), @y, "s", -1.5, true, null, { k: 1 } ? 1 : 2]');
   expect(warnings).not.toHaveBeenCalled();

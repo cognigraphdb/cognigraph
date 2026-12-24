@@ -7,10 +7,10 @@ use super::names::{name_of, root_of};
 use super::{ParseError, Rule};
 
 /// A number token: digits alone are an integer (i64, else u64), anything
-/// with a fraction is a double. An integer too large for u64 is read as a
+/// with a fraction or an exponent is a double. An integer too large for u64 is read as a
 /// double; a token too large even for that is refused.
 fn parse_number(text: &str) -> Result<serde_json::Number, ParseError> {
-    if !text.contains('.') {
+    if !text.contains(['.', 'e', 'E']) {
         if let Ok(value) = text.parse::<i64>() {
             return Ok(value.into());
         }

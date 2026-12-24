@@ -1,0 +1,1 @@
+FOR d IN documents FILTER d.score >= -1.5e0 AND d.score < 4.5E+0 SORT d.score DESC RETURN [d._key, d.score * 1e-2, 2e3, 1e-7]
