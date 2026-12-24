@@ -35,25 +35,35 @@ const keywords = new Set([
   "LET",
   "LIMIT",
   "NOT",
+  "OPTIONS",
   "OR",
   "OUTBOUND",
   "REMOVE",
   "REPLACE",
   "RETURN",
   "SORT",
+  "TEXT_SEARCH",
   "UPDATE",
   "UPSERT",
   "VECTOR_SEARCH",
   "WITH",
 ]);
 
+// What only AGGREGATE takes. The others are functions, and COUNT a keyword.
+const aggregates = new Set(["COUNT_DISTINCT"]);
+
+// The functions the engine registers; a test compares the two lists.
 const functions = new Set([
   "ABS",
   "AVG",
+  "BYTE_LENGTH",
+  "BYTE_SPAN",
   "CEIL",
+  "COALESCE",
   "CONCAT",
   "CONTAINS",
   "COSINE_SIMILARITY",
+  "DATE_ADD",
   "DATE_DAY",
   "DATE_DIFF",
   "DATE_HOUR",
@@ -62,23 +72,42 @@ const functions = new Set([
   "DATE_SECOND",
   "DATE_TIMESTAMP",
   "DATE_YEAR",
+  "DOCUMENT",
   "FIRST",
+  "FLATTEN",
   "FLOOR",
   "HAS",
+  "INTERSECTION",
+  "IS_SAME_COLLECTION",
+  "KEEP",
   "LAST",
   "LENGTH",
   "LOWER",
   "MAX",
+  "MERGE",
   "MIN",
+  "MINUS",
+  "NORMALIZE_NFC",
+  "NOT_NULL",
   "NOW",
+  "PARSE_IDENTIFIER",
+  "REGEX_REPLACE",
+  "REGEX_TEST",
   "ROUND",
+  "SLICE",
+  "SORTED",
+  "SORTED_UNIQUE",
   "SPLIT",
   "STARTS_WITH",
   "SUBSTRING",
   "SUM",
+  "TO_BOOL",
+  "TO_NUMBER",
+  "TO_STRING",
   "TRIM",
   "TYPENAME",
   "UNIQUE",
+  "UNSET",
   "UPPER",
 ]);
 
@@ -88,6 +117,8 @@ const parser: StreamParser<CgqlStreamState> = {
   token(stream, state) {
     if (state.inString) return readString(stream, state);
     if (stream.eatSpace()) return null;
+    const isField = state.afterDot;
+    state.afterDot = false;
     if (stream.match("//")) {
       stream.skipToEnd();
       return "comment";
@@ -97,8 +128,10 @@ const parser: StreamParser<CgqlStreamState> = {
       state.inString = true;
       return readString(stream, state);
     }
+    // A backtick inside the name is written twice.
+    if (stream.match(/^`(?:[^`]|``)*`?/)) return isField ? "propertyName" : "variableName";
     if (stream.match(/^@[A-Za-z_][A-Za-z0-9_]*/)) return "variableName.special";
-    if (stream.match(/^-?\d+(?:\.\d+)?/)) return "number";
+    if (stream.match(/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return "number";
     if (stream.match(/^(?:==|!=|<=|>=|\.\.|[+*/<>=-])/)) return "operator";
     if (stream.match(".")) {
       state.afterDot = true;
@@ -107,23 +140,19 @@ const parser: StreamParser<CgqlStreamState> = {
     if (stream.match(/^[{}[\](),:]/)) return "punctuation";
     if (stream.match(/^[A-Za-z_][A-Za-z0-9_]*(?=\s*:)/)) return "propertyName";
     if (stream.match(/^[A-Za-z_][A-Za-z0-9_]*/)) {
+      if (isField) return "propertyName";
       const value = stream.current().toUpperCase();
       if (value === "TRUE" || value === "FALSE") return "bool";
       if (value === "NULL") return "null";
       if (keywords.has(value)) return "keyword";
-      if (functions.has(value)) return "function(variableName)";
-      if (state.afterDot) {
-        state.afterDot = false;
-        return "propertyName";
-      }
+      if (functions.has(value) || aggregates.has(value)) return "variableName.function";
       return "variableName";
     }
-    state.afterDot = false;
     stream.next();
     return null;
   },
   languageData: {
-    closeBrackets: { brackets: ["(", "[", "{", '"'] },
+    closeBrackets: { brackets: ["(", "[", "{", '"', "`"] },
     commentTokens: { line: "//" },
   },
 };

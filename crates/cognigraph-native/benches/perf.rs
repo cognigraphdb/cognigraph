@@ -6,7 +6,9 @@
 
 use std::time::Instant;
 
-use cognigraph_core::{CollectionType, Direction, GraphBackend, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{
+    CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts,
+};
 use cognigraph_native::NativeBackend;
 use serde_json::json;
 
@@ -116,6 +118,7 @@ fn main() {
                     threshold: None,
                     limit: 10,
                     model_name: None,
+                    filter: Vec::new(),
                 },
             ))
             .unwrap();
@@ -137,10 +140,10 @@ fn main() {
                 &TraversalOpts {
                     max_depth: 3,
                     min_depth: 1,
-                    direction: Direction::Outbound,
-                    edge_collection: "relationships".into(),
+                    edges: vec![EdgeSource::new("relationships", Direction::Outbound)],
                     min_confidence: None,
                     path_decay: 0.8,
+                    unique_vertices: Default::default(),
                 },
             ))
             .unwrap();
@@ -223,6 +226,7 @@ fn main() {
                         threshold: None,
                         limit: 1,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 )
                 .await?;
@@ -238,6 +242,7 @@ fn main() {
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 ))
                 .unwrap();
@@ -301,6 +306,7 @@ memory: f64-in-RAM eliminated {:.1} MB -> sidecar file {:.1} MB (paged i8)",
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 ))
                 .unwrap();
@@ -348,6 +354,7 @@ quantized recall@10 vs exact: {:.2}% over {} queries",
                     threshold: None,
                     limit: 10,
                     model_name: None,
+                    filter: Vec::new(),
                 },
             ))
             .unwrap()
@@ -380,6 +387,7 @@ quantized recall@10 vs exact: {:.2}% over {} queries",
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 ))
                 .unwrap()

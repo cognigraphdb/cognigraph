@@ -210,7 +210,7 @@ fn dump_with_edges_into(root: &Path, name: &str) -> std::path::PathBuf {
 #[test]
 fn edges_into_a_collection_whose_name_is_refused_are_not_reported_again() {
     for (name, code) in [
-        ("order-lines", "incompatible_collection_name"),
+        ("$edge_lines", "incompatible_collection_name"),
         ("facts", "reserved_collection_name"),
     ] {
         let temp = tempfile::tempdir().unwrap();

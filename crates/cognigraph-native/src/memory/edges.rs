@@ -11,13 +11,12 @@ use uuid::Uuid;
 
 use crate::storage::StoreOp;
 
+use super::adjacency::AdjacencyIndex;
+use super::indexed_read::Row;
 use super::indexes::{self, Entries};
-use super::{AdjacencyIndex, NativeBackend, NativeState};
+use super::{NativeBackend, NativeState};
 
-use super::helpers::{
-    check_collection_type, check_shape, collection, collection_mut, edge_key, edge_matches,
-    stamp_edge,
-};
+use super::helpers::{check_collection_type, check_shape, collection_mut, edge_key, stamp_edge};
 
 impl NativeBackend {
     pub(super) fn create_edge_impl(
@@ -210,7 +209,7 @@ impl NativeBackend {
         edge: &Value,
     ) -> Result<(Entries, Entries)> {
         let added = indexes::entries_of(state, collection_name, edge);
-        if !state.lookups.contains_key(collection_name) {
+        if !indexes::any_built(state, collection_name) {
             return Ok((Vec::new(), added));
         }
         let removed = self
@@ -222,28 +221,18 @@ impl NativeBackend {
 
     /// Edges touching `vertex_id`, in key order, answered from the adjacency
     /// index so the cost follows the vertex's degree, not the collection's
-    /// size. Each candidate is re-checked against its stored endpoints, so a
-    /// result never depends on how current the index is.
+    /// size.
     pub(super) fn get_edges_impl(
         &self,
         collection_name: &str,
         vertex_id: &str,
         direction: Direction,
     ) -> Result<Vec<Value>> {
-        let index = self.edge_adjacency(collection_name)?;
-        let keys = adjacency_keys(&index, vertex_id, direction);
-        self.matching_edges(
-            collection_name,
-            vertex_id,
-            direction,
-            keys.into_iter(),
-            usize::MAX,
-        )
+        self.edges_after(collection_name, vertex_id, direction, None, usize::MAX)
     }
 
-    /// One page of [`Self::get_edges_impl`]: the candidate keys after the
-    /// cursor are walked in order and only the page's edges, plus one to
-    /// learn whether more remain, are fetched, re-checked and cloned.
+    /// One page of [`Self::get_edges_impl`]: only the page's edges, plus one to
+    /// learn whether more remain, are read.
     pub(super) fn get_edges_page_impl(
         &self,
         collection_name: &str,
@@ -252,54 +241,28 @@ impl NativeBackend {
         after_key: Option<&str>,
         limit: usize,
     ) -> Result<EdgePage> {
-        let index = self.edge_adjacency(collection_name)?;
-        let keys = adjacency_keys(&index, vertex_id, direction);
-        let lower = after_key.map_or(Bound::Unbounded, Bound::Excluded);
-        let candidates = keys.range::<str, _>((lower, Bound::Unbounded)).copied();
-        let edges = self.matching_edges(
-            collection_name,
-            vertex_id,
-            direction,
-            candidates,
-            limit.saturating_add(1),
-        )?;
+        let most = limit.saturating_add(1);
+        let edges = self.edges_after(collection_name, vertex_id, direction, after_key, most)?;
         Ok(EdgePage::take(edges, limit))
     }
 
-    /// The stored edges among `candidates` (in their order) that still touch
-    /// `vertex_id` in `direction`, stopping after `at_most`.
-    fn matching_edges<'k>(
+    /// The first `most` edges of a vertex after a key.
+    fn edges_after(
         &self,
         collection_name: &str,
         vertex_id: &str,
         direction: Direction,
-        candidates: impl Iterator<Item = &'k str>,
-        at_most: usize,
+        after_key: Option<&str>,
+        most: usize,
     ) -> Result<Vec<Value>> {
-        let matching = |edge: &Value| edge_matches(edge, vertex_id, direction);
+        let (state, indexes) = self.read_with_adjacency(&[collection_name])?;
+        let keys = adjacency_keys(&indexes[0], vertex_id, direction);
+        let lower = after_key.map_or(Bound::Unbounded, Bound::Excluded);
+        let rows = self.rows_of(state)?;
         let mut edges = Vec::new();
-        if self.paged() {
-            for key in candidates {
-                if edges.len() == at_most {
-                    break;
-                }
-                if let Some(edge) = self.fetch_paged(collection_name, key)?
-                    && matching(&edge)
-                {
-                    edges.push(std::sync::Arc::unwrap_or_clone(edge));
-                }
-            }
-            return Ok(edges);
+        for key in keys.range::<str, _>((lower, Bound::Unbounded)).take(most) {
+            edges.extend(rows.get(collection_name, key)?.map(Row::into_value));
         }
-        let state = self.read_state()?;
-        let collection = collection(&state, collection_name)?;
-        edges.extend(
-            candidates
-                .filter_map(|key| collection.get(key))
-                .filter(|edge| matching(edge))
-                .take(at_most)
-                .cloned(),
-        );
         Ok(edges)
     }
 }
@@ -313,18 +276,10 @@ fn adjacency_keys<'i>(
 ) -> BTreeSet<&'i str> {
     let mut keys = BTreeSet::new();
     if matches!(direction, Direction::Outbound | Direction::Any) {
-        keys.extend(
-            index
-                .adjacent(vertex_id, true)
-                .map(|edge| edge.key.as_str()),
-        );
+        keys.extend(index.adjacent(vertex_id, true).map(|edge| &*edge.key));
     }
     if matches!(direction, Direction::Inbound | Direction::Any) {
-        keys.extend(
-            index
-                .adjacent(vertex_id, false)
-                .map(|edge| edge.key.as_str()),
-        );
+        keys.extend(index.adjacent(vertex_id, false).map(|edge| &*edge.key));
     }
     keys
 }

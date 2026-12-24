@@ -1,0 +1,1 @@
+FOR d IN documents LET at = LENGTH(d.title) - 5 LET x = (FOR y IN [0] RETURN ["p", "q", "r"][at]) SORT d._key RETURN x[0]

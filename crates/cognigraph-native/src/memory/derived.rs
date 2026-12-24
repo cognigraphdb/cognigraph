@@ -1,6 +1,6 @@
-//! The resident derived read indexes (quantized vectors, adjacency) and the
-//! per-collection stamps that decide when every derived index, text included,
-//! is current.
+//! The resident quantized vectors, and the per-collection stamps that decide
+//! when they and the text indexes are current. The adjacency indexes follow
+//! the writes instead; see `adjacency_upkeep.rs`.
 //!
 //! Each write stamps the collections it names with a fresh value of the
 //! process-wide write counter, inside `persist`, under the state write lock.
@@ -21,7 +21,7 @@ use crate::build_gate::BuildGates;
 use crate::storage::StoreOp;
 
 use super::helpers::collection;
-use super::{AdjacencyIndex, NativeBackend, NativeState, QuantizedEntry, QuantizedIndex, quantize};
+use super::{NativeBackend, NativeState, QuantizedEntry, QuantizedIndex, quantize};
 
 /// How many times a reader rebuilds an index that a write to the same
 /// collection made stale before it could use it; after that it builds under
@@ -33,12 +33,6 @@ pub(super) trait Stamped {
 }
 
 impl Stamped for QuantizedIndex {
-    fn stamp(&self) -> u64 {
-        self.version
-    }
-}
-
-impl Stamped for AdjacencyIndex {
     fn stamp(&self) -> u64 {
         self.version
     }
@@ -77,6 +71,7 @@ impl NativeBackend {
                 versions.insert(op.collection().to_string(), version);
             }
         }
+        self.adjacency_after_commit(ops);
     }
 
     /// The cached index of `collection` if it is current, else the one
@@ -132,43 +127,6 @@ impl NativeBackend {
         Ok(quantized_from(version, rows))
     }
 
-    /// Adjacency of an edge collection: from resident documents (copied
-    /// under the read lock) or, in paged mode, from a store scan taken after
-    /// the stamp was read under the lock.
-    pub(super) fn build_adjacency(&self, edge_collection: &str) -> Result<AdjacencyIndex> {
-        let mut index = AdjacencyIndex {
-            version: 0,
-            ..Default::default()
-        };
-        if self.paged() {
-            {
-                let state = self.read_state()?;
-                if !state.keys.contains_key(edge_collection) {
-                    return Err(CogniGraphError::CollectionNotFound(
-                        edge_collection.to_string(),
-                    ));
-                }
-                index.version = self.collection_version(edge_collection);
-            }
-            self.require_store()?
-                .for_each_document(edge_collection, |key, edge| {
-                    index.add(&key, &edge);
-                    Ok(())
-                })?;
-        } else {
-            let state = self.read_state()?;
-            let edges = collection(&state, edge_collection)?;
-            index.version = self.collection_version(edge_collection);
-            for (key, edge) in edges {
-                index.add(key, edge);
-            }
-        }
-        self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
-        #[cfg(test)]
-        self.pause_paged_test(super::paged_tests::PausePoint::AdjacencyBuild);
-        Ok(index)
-    }
-
     pub(super) fn quantized_index(&self, collection_name: &str) -> Result<Arc<QuantizedIndex>> {
         self.derived_index(
             &self.quantized,
@@ -178,29 +136,20 @@ impl NativeBackend {
         )
     }
 
-    pub(super) fn adjacency_index(&self, edge_collection: &str) -> Result<Arc<AdjacencyIndex>> {
-        self.derived_index(
-            &self.adjacency,
-            &self.adjacency_gates,
-            edge_collection,
-            || self.build_adjacency(edge_collection),
-        )
-    }
-
-    /// The state read lock together with a current index of `collection`
-    /// from `index`, which builds without the lock. `None` after
-    /// `UNLOCKED_BUILD_ATTEMPTS` indexes that writes to the collection made
-    /// stale before they could be used: the caller builds under the lock.
-    pub(super) fn read_with_current<T: Stamped>(
+    /// The state read lock together with what `build` makes without it, once
+    /// `current` finds that it matches the data under the lock. `None` after
+    /// `UNLOCKED_BUILD_ATTEMPTS` that writes made stale before they could be
+    /// used: the caller builds under the lock.
+    pub(super) fn read_with_current<T>(
         &self,
-        collection: &str,
-        index: impl Fn() -> Result<Arc<T>>,
-    ) -> Result<(RwLockReadGuard<'_, NativeState>, Option<Arc<T>>)> {
+        build: impl Fn() -> Result<T>,
+        current: impl Fn(&NativeState, &T) -> bool,
+    ) -> Result<(RwLockReadGuard<'_, NativeState>, Option<T>)> {
         for _ in 0..UNLOCKED_BUILD_ATTEMPTS {
-            let index = index()?;
+            let built = build()?;
             let state = self.read_state()?;
-            if index.stamp() == self.collection_version(collection) {
-                return Ok((state, Some(index)));
+            if current(&state, &built) {
+                return Ok((state, Some(built)));
             }
         }
         Ok((self.read_state()?, None))
@@ -219,24 +168,6 @@ impl NativeBackend {
         ));
         self.quantized_builds.fetch_add(1, AtomicOrdering::Relaxed);
         store_derived(&self.quantized, collection_name, index.clone())?;
-        Ok(index)
-    }
-
-    pub(super) fn adjacency_index_locked(
-        &self,
-        edges: &std::collections::BTreeMap<String, Value>,
-        edge_collection: &str,
-    ) -> Result<Arc<AdjacencyIndex>> {
-        let mut index = AdjacencyIndex {
-            version: self.collection_version(edge_collection),
-            ..Default::default()
-        };
-        for (key, edge) in edges {
-            index.add(key, edge);
-        }
-        self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
-        let index = Arc::new(index);
-        store_derived(&self.adjacency, edge_collection, index.clone())?;
         Ok(index)
     }
 }
@@ -258,63 +189,6 @@ fn store_derived<T: Stamped>(
         cache.insert(collection.to_string(), index);
     }
     Ok(())
-}
-
-impl AdjacencyIndex {
-    fn intern(&mut self, vertex: &str) -> usize {
-        if let Some(id) = self.ids.get(vertex) {
-            return *id;
-        }
-        let name: Arc<str> = vertex.into();
-        let id = self.vertices.len();
-        self.ids.insert(name.clone(), id);
-        self.vertices.push(super::AdjacentVertex {
-            name,
-            outbound: Vec::new(),
-            inbound: Vec::new(),
-        });
-        id
-    }
-
-    fn add(&mut self, key: &str, edge: &Value) {
-        let id = self.edges.len();
-        let from = edge
-            .get("_from")
-            .and_then(Value::as_str)
-            .map(|v| self.intern(v));
-        let to = edge
-            .get("_to")
-            .and_then(Value::as_str)
-            .map(|v| self.intern(v));
-        if let Some(v) = from {
-            self.vertices[v].outbound.push(id);
-        }
-        if let Some(v) = to {
-            self.vertices[v].inbound.push(id);
-        }
-        self.edges.push(super::IndexedEdge {
-            key: key.to_owned(),
-            from,
-            to,
-            confidence: super::helpers::confidence(edge),
-        });
-    }
-
-    pub(super) fn adjacent(
-        &self,
-        vertex: &str,
-        outbound: bool,
-    ) -> impl Iterator<Item = &super::IndexedEdge> {
-        let ids = self.ids.get(vertex).map(|&id| {
-            let v = &self.vertices[id];
-            if outbound { &v.outbound } else { &v.inbound }
-        });
-        ids.into_iter().flatten().map(|&id| {
-            #[cfg(test)]
-            VISITED.set(VISITED.get() + 1);
-            &self.edges[id]
-        })
-    }
 }
 
 /// The embedded-mode vectors of `collection` with their documents' model
@@ -356,9 +230,4 @@ fn quantized_from(version: u64, rows: Vec<VectorRow>) -> QuantizedIndex {
         })
         .collect();
     QuantizedIndex { version, entries }
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

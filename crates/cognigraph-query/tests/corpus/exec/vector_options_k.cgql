@@ -1,0 +1,1 @@
+FOR d IN VECTOR_SEARCH(documents, [1.0, 0.0]) OPTIONS { k: 2 } SORT d._key DESC RETURN d._key

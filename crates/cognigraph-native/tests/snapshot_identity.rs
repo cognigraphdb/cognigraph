@@ -91,6 +91,7 @@ async fn assert_identity(backend: &NativeBackend, context: &str) {
         threshold: None,
         limit: 10,
         model_name: None,
+        filter: Vec::new(),
     };
     let vector: Vec<Value> = backend
         .vector_search("docs", &[1.0, 0.0], &opts)

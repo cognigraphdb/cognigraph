@@ -21,10 +21,9 @@ pub const MAX_QUERY_BYTES: usize = 256 * 1024;
 /// and prefix operators that are still pending at each open bracket. This is
 /// the recursion depth of the grammar.
 ///
-/// Sized from measurement, not taste. On a 2 MiB thread (the server's worker
-/// stack) a release build parses and executes about 156 nested arrays and 183
-/// nested parentheses before the stack runs out; a debug build manages 44.
-/// 32 leaves roughly a fourfold margin in release and still fits in debug.
+/// Sized from measurement, not taste. The deepest accepted query needs up to
+/// 0.25 MiB of stack in a release build and 1.5 MiB in a debug build, and a
+/// server worker has 2 MiB.
 pub const MAX_EXPRESSION_NESTING: usize = 32;
 
 /// Largest accepted expression-tree depth: structural nesting plus the binary
@@ -107,6 +106,21 @@ pub(super) fn check_query_text(input: &str) -> Result<(), ParseError> {
                 index += 1;
                 while index < bytes.len() && bytes[index] != b'"' {
                     index += if bytes[index] == b'\\' { 2 } else { 1 };
+                }
+                index += 1;
+                next_expects_operand = false;
+            }
+            b'`' => {
+                // A quoted name, up to a backtick that is not doubled.
+                index += 1;
+                while index < bytes.len() {
+                    if bytes[index] != b'`' {
+                        index += 1;
+                    } else if bytes.get(index + 1) == Some(&b'`') {
+                        index += 2;
+                    } else {
+                        break;
+                    }
                 }
                 index += 1;
                 next_expects_operand = false;

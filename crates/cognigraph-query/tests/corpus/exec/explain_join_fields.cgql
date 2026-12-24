@@ -1,0 +1,1 @@
+EXPLAIN FOR r IN relationships FOR d IN documents FILTER d._id == r._to AND d.score > r.confidence RETURN d.title

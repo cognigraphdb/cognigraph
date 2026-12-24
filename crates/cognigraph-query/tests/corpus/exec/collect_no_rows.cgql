@@ -1,0 +1,6 @@
+LET counted = (FOR d IN documents FILTER d.category == "none" COLLECT WITH COUNT INTO n RETURN n)
+LET whole = (FOR d IN documents FILTER d.category == "none" COLLECT AGGREGATE total = SUM(d.score), mean = AVG(d.score), low = MIN(d.score), high = MAX(d.score) INTO rows WITH COUNT INTO n RETURN [total, mean, low, high, rows, n])
+LET keyed = (FOR d IN documents FILTER d.category == "none" COLLECT c = d.category WITH COUNT INTO n RETURN [c, n])
+LET looked_up = (FOR e IN relationships FILTER DOCUMENT(e._to).category == "none" COLLECT WITH COUNT INTO n RETURN n)
+LET reached = (FOR v IN 1..2 OUTBOUND "documents/d" relationships COLLECT WITH COUNT INTO n RETURN n)
+RETURN { counted, whole, keyed, looked_up, reached }

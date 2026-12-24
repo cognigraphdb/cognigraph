@@ -172,7 +172,7 @@ impl GraphBackend for MockBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         assert_eq!(start_vertex, "documents/a");
-        assert_eq!(opts.edge_collection, "relationships");
+        assert_eq!(opts.edges[0].collection, "relationships");
         Ok(vec![TraversalPath {
             vertices: vec![
                 json!({"_id": "documents/a"}).into(),
@@ -516,7 +516,7 @@ impl GraphBackend for DocumentLookupBackend {
     }
     async fn traverse(&self, start: &str, opts: &TraversalOpts) -> Result<Vec<TraversalPath>> {
         self.traversals.lock().unwrap().push(start.to_string());
-        assert_eq!(opts.edge_collection, "party");
+        assert_eq!(opts.edges[0].collection, "party");
         let edges = self.list_documents("party", None, None).await?;
         let mut paths = Vec::new();
         for edge in edges {

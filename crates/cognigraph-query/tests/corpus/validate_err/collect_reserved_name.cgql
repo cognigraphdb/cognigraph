@@ -1,1 +1,1 @@
-FOR d IN documents COLLECT filter = d.x RETURN filter
+FOR d IN documents COLLECT filter = d.x RETURN 1

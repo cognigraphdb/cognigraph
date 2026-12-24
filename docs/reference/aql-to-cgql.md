@@ -18,17 +18,17 @@ directory into a new Native store.
 
 ## Ten things to know before you start
 
-1. **Strings are double-quoted only.** `'single'` quotes and backtick
-   identifiers are parse errors. Object keys in literals are bare identifiers
-   (`{ title: d.title }`), not quoted strings.
+1. **Strings are double-quoted only.** `'single'` quotes are a parse error.
+   Backticks quote collection and field names as in AQL, but not variables;
+   the `´` quotes AQL also accepts are not supported.
 2. **No `LIKE`, no `=~`, no `%`.** Use `CONTAINS`, `STARTS_WITH`, `REGEX_TEST`;
    there is no modulo operator.
 3. **`LIMIT` takes literal integers or bind variables**, not expressions:
    `LIMIT @offset, @count` works (since v2.7.25); `LIMIT @n + 1` does not.
-4. **No `@@collection` bind variables.** Collection names are identifiers in
-   the query text.
-5. **No bracket access.** `d.attr` and `d.a.b` work; `d["attr"]`, `d[@key]` and
-   `arr[0]` do not. Use `FIRST`, `LAST`, `SLICE` for arrays.
+4. **No `@@collection` bind variables.** Collection names are written in the
+   query text, between backticks if they are not identifiers.
+5. **Bracket access reads one part.** `d["attr"]`, `d[@key]`, `arr[0]` and
+   `arr[-1]` work; a range (`arr[1..3]`) does not. Use `SLICE`.
 6. **No array operators.** `arr[*]`, `arr[* FILTER …]`, `ALL IN`, `ANY IN`,
    `NONE IN`: rewrite as a subquery or `FOR` over the array.
 7. **One `LIMIT`, one `SORT`, and `FILTER` may not follow them.** AQL lets you
@@ -36,8 +36,8 @@ directory into a new Native store.
 8. **Results come back whole.** There is no cursor API with `batchSize`; a
    query returns its full result set. Bound it with `LIMIT` and the
    server-side row/time budgets.
-9. **No named graphs, no `PRUNE`, no `OPTIONS`.** Traversals name one edge
-   collection and a depth range; that is the whole surface.
+9. **No named graphs and no `PRUNE`.** Traversals name their edge collections and
+   a depth range, and take two `OPTIONS`: `uniqueVertices` and `minConfidence`.
 10. **Mutations are gated.** `POST /api/query` must have
     `COGNIGRAPH_CGQL_MUTATIONS_ENABLED=true` and, with auth, the
     `documents:write` scope. Read-only `POST /api/search/query` never mutates.
@@ -49,12 +49,12 @@ directory into a new Native store.
 | `POST /_api/cursor` `{query, bindVars}` | `POST /api/query` `{query, bind_vars}` (read-write) or `POST /api/search/query` (read-only) | `bind_vars`, not `bindVars`. No `batchSize`, `count`, `ttl` or cursor follow-up calls. |
 | `PUT /_api/cursor/{id}` | none | Whole result returned; see item 8 above. |
 | `POST /_api/explain` | prefix the query with `EXPLAIN` / `EXPLAIN ANALYZE` | Static plan without bind values; `ANALYZE` executes reads. |
-| `POST /_api/index` (`ensureIndex`, `type: persistent, unique: true`) | `POST /api/collections/{name}/indexes` `{fields, unique, sparse, name}` | Unique `persistent`/`hash` constraints on document collections, enforced on documents, batch, CGQL `INSERT`/`UPDATE`/`REPLACE`/`UPSERT` and import (since v2.7.26). `sparse` supported; dotted field paths supported. No TTL, geo, fulltext, inverted or vector index types; a single-field unique constraint also answers `==` filters on its field without a scan (as `_key` does), and a non-unique declaration answers `==` filters on all of its fields; compound unique constraints are enforced but not used for reads. Violations are 409 with `code: "unique_violation"`. |
-| `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces, same as Arango. |
+| `POST /_api/index` (`ensureIndex`, `type: persistent, unique: true`) | `POST /api/collections/{name}/indexes` `{fields, unique, sparse, name}` | Unique `persistent`/`hash` constraints on document collections, enforced on documents, batch, CGQL `INSERT`/`UPDATE`/`REPLACE`/`UPSERT` and import (since v2.7.26). `sparse` supported; dotted field paths supported. No TTL, geo, fulltext, inverted or vector index types; a single-field unique constraint also answers `==` filters on its field without a scan (as `_key` does), and a non-unique declaration answers `==` filters on all of its fields; both answer ranges and a `SORT` with a `LIMIT` ([rules](cgql.md#pushdown-collection-scans)); compound unique constraints are enforced but not used for reads. Violations are 409 with `code: "unique_violation"`. |
+| `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces. An object inside a field is replaced whole by a `PATCH`; Arango merges it too, unless `mergeObjects=false`. |
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
 | `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native; not a general transaction with reads. |
-| ArangoSearch views, `SEARCH` clause | `/api/search/text` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | Full-text is an HTTP endpoint, not a CGQL clause. |
+| ArangoSearch views, `SEARCH` clause | `FOR d IN TEXT_SEARCH(coll, @q, ["field"])` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | No view to define; the index is built from the fields the query names. Fusing text and vector scores is an HTTP endpoint. |
 | `/_api/database` | tenants (Enterprise) or one server per database | The Community build runs one tenant. |
 | `arangodump` / `arangorestore` | `cognigraph import --from-arangodump DIR --output STORE` imports a 3.11/3.12 JSON dump offline into a new store ([contract](arangodump-import.md)); unique indexes become constraints, other metadata is reported | Current `cognigraph export/import` and `/api/admin/export/import` use CogniGraph JSON snapshots, not Arango dumps. See [recovery](../operations/recovery.md). |
 | `arangojs` | The [TypeScript client](../../clients/typescript/README.md) (`@cognigraph/client`, Bun and Node): `query`, `mutate`, documents, `batch`, unique constraints, typed errors | Bind variables and result arrays map directly; `LIMIT @offset, @count` binds too. |
@@ -64,14 +64,14 @@ directory into a new Native store.
 | AQL | CGQL | Status |
 |---|---|---|
 | `FOR d IN coll` | same | Supported |
-| `FOR d IN coll FILTER … SORT … LIMIT … RETURN …` | same order; `FILTER`/`LET` may interleave before `COLLECT`/`SORT`/`LIMIT` | Supported |
+| `FOR d IN coll FILTER … SORT … LIMIT … RETURN …` | same order; `FILTER`/`LET` may interleave before and after a `COLLECT`, not after `SORT`/`LIMIT` | Supported |
 | Multiple `FOR` (joins, nested loops) | same; no `JOIN` keyword in either | Supported (v2) |
 | `FOR x IN d.tags` (array un-nesting) | same | Supported |
 | `FOR x IN [1,2,3]`, `FOR x IN someVar` | same | Supported |
 | `FOR i IN 1..10` (numeric range) | not supported; `..` is traversal-only | Use an array literal or a stored list |
 | `LET x = expr` | same; positional — a `FILTER` cannot reference a later `LET` | Supported |
 | `LET rows = (FOR … RETURN …)` (subquery) | same; subquery always yields an array, nesting ≤ 4 | Supported |
-| Subquery in `FILTER`/`RETURN`/`SORT` expression | same, lifted into a `LET` automatically | Supported except in `SORT`/`RETURN` after `COLLECT`, `COLLECT … INTO x = expr`, and mutation operands |
+| Subquery in `FILTER`/`RETURN`/`SORT` expression | same, lifted into a `LET` automatically | Supported except in `COLLECT … INTO x = expr` and mutation operands |
 | `RETURN 1` with no `FOR` | same | Supported |
 | `RETURN DISTINCT expr` | same | Supported |
 | `SORT a ASC, b DESC` | same | Supported |
@@ -81,13 +81,15 @@ directory into a new Native store.
 | `LIMIT @n`, `LIMIT @offset, @n` | same; bound values must be non-negative integer JSON numbers, checked before execution | Supported (v2.7.25) |
 | `FILTER` after `SORT`/`LIMIT` | rejected | Wrap the sorted/limited part in a subquery, filter outside |
 | `COLLECT k = expr` | same | Supported |
-| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `MIN`, `MAX`, `AVG` only | `COUNT`, `UNIQUE`, `SORTED_UNIQUE`, `LENGTH`, `COUNT_DISTINCT`, `VARIANCE`, `STDDEV` in `AGGREGATE`: collect `INTO g = x` and apply the function in `RETURN` |
-| `COLLECT … WITH COUNT INTO n` | same, with or without a grouping key | Supported |
+| `COLLECT … FILTER … LET …` | same, over the names the `COLLECT` makes | Supported |
+| `FOR` or a second `COLLECT` after `COLLECT` | rejected | Put the grouping in a subquery: `FOR g IN (FOR … COLLECT … RETURN { … })` |
+| `COLLECT … AGGREGATE s = SUM(x), m = MAX(x)` | same; `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `COUNT_DISTINCT`, `UNIQUE` | `COUNT` counts a `null` and `COUNT_DISTINCT` takes it for one value, as in AQL. For `LENGTH` write `COUNT`, for `COUNT()` give an argument or use `WITH COUNT INTO`; for `SORTED_UNIQUE`, `VARIANCE` and `STDDEV` collect `INTO g = x` and compute after the `COLLECT`. With no grouping key and no rows, `SUM` is 0 where AQL gives null |
+| `COLLECT … WITH COUNT INTO n` | same, with or without a grouping key | Supported; without a key it returns one row, 0 when nothing matches |
 | `COLLECT … INTO groups` | same; bare `INTO` captures all in-scope variables, `INTO g = expr` a projection | Supported |
 | `COLLECT … INTO g KEEP a, b` | not supported | Use `INTO g = { a, b }` |
 | `COLLECT … OPTIONS { method: … }` | not supported | Ignore; one grouping method |
 | `WINDOW` | none | Not supported |
-| `SEARCH` (ArangoSearch) | none in CGQL | `/api/search/text` or `/api/search/hybrid`, then query by returned keys |
+| `SEARCH` (ArangoSearch) | `FOR d IN TEXT_SEARCH(coll, @q, ["field"])` | BM25 over whole words, any of which matches; it must be the outermost first `FOR`. No analyzers, phrases or prefixes |
 | `WITH coll1, coll2` (cluster locking hint) | not needed | Drop |
 | `// comment` | same | Supported |
 | `/* block */` | not supported | Use line comments |
@@ -98,7 +100,7 @@ directory into a new Native store.
 |---|---|---|
 | `==` `!=` `<` `<=` `>` `>=` | same; non-associative (`a == b == c` is a parse error) | Supported |
 | `IN` | same | Supported |
-| `NOT IN` | `NOT (x IN arr)` | Rewrite |
+| `NOT IN` | same | Supported |
 | `AND` `OR` `NOT`, `&&` `\|\|` `!` | word forms only | Rewrite symbols to words |
 | `+ - * /` | same | Supported |
 | `%` | none | Not supported; compute client-side or store the remainder |
@@ -109,15 +111,21 @@ directory into a new Native store.
 | `ALL ==`, `ANY ==`, `NONE ==`, `ALL IN`, `ANY IN`, `NONE IN` | none | `LENGTH((FOR x IN arr FILTER x == v RETURN 1)) > 0` |
 | `arr[*]`, `arr[*].attr`, `arr[* FILTER …]` | none | `(FOR x IN arr RETURN x.attr)` |
 | `arr[**]` | `FLATTEN(arr, depth)` | Rewrite |
-| `arr[0]`, `arr[-1]`, `arr[1..3]` | `FIRST(arr)`, `LAST(arr)`, `SLICE(arr, 1, 3)` | Rewrite |
-| `doc["attr"]`, `doc[@key]` | none; only `doc.attr` paths | Dynamic attribute access is not expressible; project explicitly |
-| `doc.`attr with spaces`` | none | Not supported |
-| `{ "quoted key": 1 }` | `{ key: 1 }` identifiers only | Rewrite keys |
+| `arr[0]`, `arr[-1]` | same | Supported |
+| `arr[1..3]` | `SLICE(arr, 1, 3)` | Rewrite |
+| `doc["attr"]`, `doc[@key]` | same | Supported |
+| `arr["0"]`, `doc[0]` | `null` | Differs: AQL converts the index |
+| `` doc.`attr with spaces` `` | same; a backtick in a name is doubled | Supported |
+| `{ "quoted key": 1 }` | same | Supported |
+| `{ [expr]: 1 }` computed key | none | Not supported |
 | `{ x }` shorthand | same | Supported |
 | `'string'` | `"string"` | Rewrite |
 | `1e6`, `0x1F`, `.5` | not supported; digits with optional fraction only | Rewrite |
 | `1..5` range value | none outside traversal depth | Not supported |
+| `NOT a == b`, `! a == b` | `NOT a == b` is `NOT (a == b)` | Differs: AQL negates `a` first |
 | Null semantics: missing attribute → `null`, `null` is falsy | same | Supported |
+| Arithmetic on `null` or a missing attribute | `null`; write `COALESCE(x, 0)` for AQL's result | Differs: AQL reads `null` as 0 |
+| Arithmetic on a string, array or object | fails the query; convert with `TO_NUMBER` | Differs: AQL converts the operand |
 | Type-mixed comparison (`1 < "a"`) | `false` for ordering ops; `==`/`!=` by type | Differs from AQL's total type order |
 | Numeric equality `2 == 2.0` | true | Same |
 | Unicode: `é` composed vs decomposed | compare unequal; use `NORMALIZE_NFC` | Differs: AQL normalizes some inputs |
@@ -132,10 +140,15 @@ directory into a new Native store.
 | Start as bind variable or string literal | same | Supported |
 | Start from the enclosing row (`OUTBOUND p._id`) | same; correlated, traversed once per distinct start | Supported (v2); see the cost note in the spec |
 | Start from `DOCUMENT(…)` | not supported in the start position | Bind or `LET` it first |
-| Several edge collections: `OUTBOUND s edges1, edges2` | one edge collection per `FOR` | Two traversals + `UNION` is also absent; run two `FOR`s |
-| `OUTBOUND s GRAPH "name"` (named graph) | none | Name the edge collection |
-| `PRUNE cond` | none | `FILTER` on `p`, or lower the depth |
-| `OPTIONS { uniqueVertices, bfs, order, … }` | none | One traversal strategy |
+| Several edge collections: `OUTBOUND s edges1, edges2` | same | Supported; AQL counts a collection listed twice once, CGQL refuses it |
+| A direction for one of them: `OUTBOUND s edges1, INBOUND edges2` | same | Supported |
+| `OUTBOUND s GRAPH "name"` (named graph) | none | List the graph's edge collections |
+| `PRUNE e.confidence < x` with the `FILTER` that goes with it | `OPTIONS { minConfidence: x }` | Supported; a missing or non-numeric confidence counts as 1 |
+| Any other `PRUNE cond` | none | `FILTER` on `p`, or lower the depth |
+| `OPTIONS { order: "bfs", uniqueVertices: "global" }` | `OPTIONS { uniqueVertices: "global" }` | Supported; leave `order` and `bfs` out, a traversal is always breadth first. Of equally short paths CGQL keeps the one with the highest score, AQL any one |
+| `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed |
+| `OPTIONS { edgeCollections: ["edges2"] }` | none | Refused; list only the collections to follow |
+| Any other option (`uniqueEdges`, `vertexCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
 | `SHORTEST_PATH`, `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | Bounded-depth traversal + client-side selection, or `/api/search/graph-augmented` |
 | `p.vertices`, `p.edges` | path object with vertices and edges | Supported |
 | Edge attributes `e.confidence` | same; Native traversals also carry a path score | Supported |
@@ -150,7 +163,9 @@ Same name, same meaning (differences noted):
 `AVERAGE`), `FIRST`, `LAST`, `UNIQUE`, `SORTED`, `SORTED_UNIQUE`, `SLICE`,
 `FLATTEN`, `INTERSECTION`, `MINUS`, `TO_NUMBER` (non-numeric → `null`, not
 `0`), `TO_STRING`, `TO_BOOL`, `REGEX_TEST`, `REGEX_REPLACE`, `NOT_NULL`,
-`IS_SAME_COLLECTION`, `PARSE_IDENTIFIER`, `DOCUMENT`, `HAS`, `COSINE_SIMILARITY`,
+`IS_SAME_COLLECTION`, `PARSE_IDENTIFIER`, `DOCUMENT`, `HAS`, `MERGE`, `UNSET`,
+`KEEP` (a name that is not a string → `null`; AQL ignores a null and reads a
+number as text), `COSINE_SIMILARITY`,
 `TYPENAME`, `DATE_YEAR`, `DATE_MONTH`, `DATE_DAY`, `DATE_HOUR`, `DATE_MINUTE`,
 `DATE_SECOND`, `DATE_TIMESTAMP`, `DATE_DIFF`, `DATE_ADD`.
 
@@ -163,14 +178,16 @@ Rewrites:
 | AQL | CGQL |
 |---|---|
 | `COUNT(x)` | `LENGTH(x)` |
-| `COUNT_DISTINCT(x)`, `COUNT_UNIQUE(x)` | `LENGTH(UNIQUE(x))` |
+| `COUNT_DISTINCT(x)`, `COUNT_UNIQUE(x)` | `LENGTH(UNIQUE(x))`; in `AGGREGATE`, `COUNT_DISTINCT(x)` |
 | `LENGTH(collectionName)` (document count) | `LENGTH((FOR d IN coll RETURN 1))` or `COLLECT WITH COUNT INTO n` |
 | `AVERAGE(x)` | `AVG(x)` |
 | `CONCAT_SEPARATOR(sep, a, b)` | `CONCAT(a, sep, b)` |
 | `LIKE(s, pattern)` | `REGEX_TEST` / `CONTAINS` / `STARTS_WITH` |
+| `SUBSTRING_BYTES(s, offset, length, left, right)` | `BYTE_SPAN(s, offset, offset + length, left, right)`: it takes the end, not a length, and gives `null` where AQL counts a negative offset from the end or cuts at the end of the text |
 | `POSITION(arr, v)` | `v IN arr` (boolean only; no index) |
 | `APPEND(a, b)`, `PUSH`, `UNSHIFT`, `POP`, `SHIFT`, `REMOVE_VALUE`, `REMOVE_NTH`, `UNION`, `UNION_DISTINCT`, `OUTERSECTION` | none — build the array with a subquery: `(FOR x IN a RETURN x)`; `UNION` of two sources is two `FOR`s or a `LET` per side and `FLATTEN([a, b])` |
-| `MERGE(a, b)`, `MERGE_RECURSIVE`, `UNSET`, `KEEP`, `ATTRIBUTES`, `VALUES`, `ZIP`, `MATCHES` | none — project the object explicitly |
+| `MERGE_RECURSIVE(a, b)` | `MERGE(a, { inner: MERGE(a.inner, b.inner) })`, level by level |
+| `UNSET_RECURSIVE`, `KEEP_RECURSIVE`, `ATTRIBUTES`, `VALUES`, `ZIP`, `MATCHES` | none — project the object explicitly |
 | `DATE_NOW()` (ms) | `DATE_TIMESTAMP(NOW())` |
 | `DATE_ISO8601(x)` | `NOW()` is already RFC 3339; there is no formatter for arbitrary inputs |
 | `DATE_FORMAT`, `DATE_TRUNC`, `DATE_ROUND`, `DATE_DAYOFWEEK`, `DATE_ISOWEEK`, `DATE_DAYS_IN_MONTH` | none |
@@ -182,7 +199,7 @@ Rewrites:
 | `IS_NULL`, `IS_NUMBER`, `IS_STRING`, `IS_ARRAY`, `IS_OBJECT`, `IS_BOOL` | `x == null`, `TYPENAME(x) == "number"`, etc. |
 | `NOOPT`, `V8`, `SLEEP`, `ASSERT`, `WARN`, `FAIL` | none |
 | Geo functions (`GEO_DISTANCE`, `GEO_CONTAINS`, …) | none — store and filter bounding boxes explicitly |
-| Fulltext functions (`FULLTEXT`, `TOKENS`, `NGRAM_*`, `BM25`, `TFIDF`) | none in CGQL — `/api/search/text` |
+| Fulltext functions (`FULLTEXT`, `TOKENS`, `NGRAM_*`, `BM25`, `TFIDF`) | none as functions; [`TEXT_SEARCH`](cgql.md#text-search-source) is a source with the BM25 score in `d._score` |
 | User-defined functions (`aqlfunctions`) | none — Lua scripts via `POST /api/lua/execute` with `graph.query()` |
 
 ## Mutations
@@ -190,7 +207,7 @@ Rewrites:
 | AQL | CGQL | Status |
 |---|---|---|
 | `INSERT {…} INTO coll RETURN NEW` | same | Supported |
-| `UPDATE key WITH {…} IN coll RETURN { OLD, NEW }` | same; key is a `_key` or full `_id`, may be an expression such as `d._key` | Supported |
+| `UPDATE key WITH {…} IN coll RETURN { OLD, NEW }` | same; key is a `_key` or full `_id`, may be an expression such as `d._key` | Supported; an object inside a field is replaced whole, which AQL does only with `mergeObjects: false` |
 | `UPDATE doc IN coll` (key inside the doc) | `UPDATE d._key WITH d IN coll` | Rewrite |
 | `REPLACE key WITH {…} IN coll` | same | Supported |
 | `REMOVE key IN coll RETURN OLD` | same | Supported |
@@ -198,7 +215,7 @@ Rewrites:
 | `UPSERT … REPLACE {…}` | none | Use `UPDATE` branch, or `REMOVE` + `INSERT` in a batch |
 | `FOR d IN coll FILTER … REMOVE d._key IN coll` (bulk) | same; one `FOR`, one mutation per query | Supported; atomicity is per document |
 | Bulk mutation driven by two `FOR`s | not supported | Compute the set in a `LET` subquery first |
-| `OPTIONS { ignoreErrors, waitForSync, overwrite, keepNull, mergeObjects, exclusive }` | none | `UPDATE` merges (like `mergeObjects: true`); nothing else is configurable |
+| `OPTIONS { ignoreErrors, waitForSync, overwrite, keepNull, mergeObjects, exclusive }` | none | `UPDATE` merges the fields of the document and replaces what is inside them (like `mergeObjects: false`); instead of `keepNull: false`, `REPLACE d._key WITH UNSET(d, "old") IN coll` removes a field; nothing else is configurable |
 | `DOCUMENT()` inside a mutation query | rejected | Read first, pass the value as a bind variable |
 | Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |
@@ -209,9 +226,10 @@ Rewrites:
 
 | AQL / ArangoSearch | CogniGraph | Status |
 |---|---|---|
-| `FOR d IN view SEARCH ANALYZER(d.text IN TOKENS(@q, "text_en"), "text_en") SORT BM25(d) DESC` | `POST /api/search/text` `{query, collection, fields, limit}` | Endpoint, not a clause |
+| `FOR d IN view SEARCH ANALYZER(d.text IN TOKENS(@q, "text_en"), "text_en") SORT BM25(d) DESC` | `FOR d IN TEXT_SEARCH(coll, @q, ["text"]) LIMIT 10 RETURN { d, score: d._score }` | Best hits first, no `SORT` needed. Also `POST /api/search/text` |
 | Hybrid ranking | `POST /api/search/hybrid` (BM25 + vector, reciprocal rank fusion) | Endpoint |
 | `APPROX_NEAR_COSINE(d.embedding, @v, 10)` (3.12 vector index) | `FOR d IN VECTOR_SEARCH(coll, @embedding) LIMIT 10 RETURN { d, score: d._score }` | Supported; `VECTOR_SEARCH` must be the outermost first `FOR` |
+| `FILTER d.lang == "de" SORT APPROX_NEAR_COSINE(d.embedding, @v) DESC LIMIT 5` | `FOR d IN VECTOR_SEARCH(coll, @v) OPTIONS { filter: d.lang == "de" } LIMIT 5` | Supported for comparisons of fields with constants joined by `AND`. A `FILTER` after the search works on its K best hits only; `OPTIONS { k: 500 }` sets K |
 | `COSINE_SIMILARITY(a, b)` | same | Supported |
 | Embedding at write time | `POST /api/documents/embed` | Server-side embedding with configured provider |
 | Semantic search from text | `POST /api/search/semantic` | Embed → vector search → fetch |
@@ -270,7 +288,7 @@ measured faster than the correlated traversal at collection scale (see the
 
 - Cursor streaming and `batchSize`
 - `@@collection` bind variables and dynamic attribute access
-- Named graphs, `PRUNE`, traversal `OPTIONS`, shortest-path functions
+- Named graphs, `PRUNE` on anything but confidence, shortest-path functions
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
 - Multi-statement and stream transactions
 - `_rev`-based optimistic concurrency

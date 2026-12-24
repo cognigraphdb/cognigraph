@@ -1,6 +1,8 @@
 mod clauses;
 mod expr;
 mod limits;
+mod messages;
+mod names;
 
 use std::collections::BTreeSet;
 
@@ -15,7 +17,7 @@ use clauses::{
     build_collect_clause, build_for_clause, build_let_clause, build_limit_clause,
     build_mutation_clause, build_sort_clause,
 };
-use expr::{build_expr, is_keyword_rule, single_inner};
+use expr::{build_expr, is_fixed, single_inner};
 pub use limits::{MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NESTING, MAX_QUERY_BYTES};
 
 #[derive(Parser)]
@@ -38,13 +40,21 @@ impl ParseError {
         }
     }
 
-    fn from_pest(error: pest::error::Error<Rule>) -> Self {
+    /// An error about the text of `pair`.
+    fn at(pair: &Pair<'_, Rule>, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            line_col: Some(pair.as_span().start_pos().line_col()),
+        }
+    }
+
+    fn from_pest(error: &pest::error::Error<Rule>, input: &str) -> Self {
         let (line, column) = match error.line_col {
             LineColLocation::Pos((line, column)) => (line, column),
             LineColLocation::Span((line, column), _) => (line, column),
         };
         Self {
-            message: error.variant.message().into_owned(),
+            message: messages::describe(error, input),
             line_col: Some((line, column)),
         }
     }
@@ -72,7 +82,8 @@ pub fn parse_query(input: &str) -> Result<Query, ParseError> {
     // The grammar and every later pass recurse over the expression tree, so
     // the text is bounded before any of them runs.
     limits::check_query_text(input)?;
-    let mut pairs = CgqlParser::parse(Rule::query, input).map_err(ParseError::from_pest)?;
+    let mut pairs = CgqlParser::parse(Rule::query, input)
+        .map_err(|error| ParseError::from_pest(&error, input))?;
     let query_pair = pairs
         .next()
         .ok_or_else(|| ParseError::new("parser produced no query"))?;
@@ -111,6 +122,7 @@ fn build_query(pair: Pair<'_, Rule>) -> Result<Query, ParseError> {
 /// entry point for parenthesized subqueries (their pair IS a read_query).
 /// Subquery bind_vars stay empty; the top-level query collects them all.
 pub(super) fn build_subquery(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
+    let _level = limits::deeper(1)?;
     let body = pair
         .into_inner()
         .find(|p| p.as_rule() == Rule::read_query)
@@ -148,27 +160,27 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
                 ForClause::VectorSearch { vector, .. } => {
                     hoist_expr(vector, counter, &mut hoisted)?
                 }
+                ForClause::TextSearch { query, fields, .. } => {
+                    hoist_expr(query, counter, &mut hoisted)?;
+                    hoist_expr(fields, counter, &mut hoisted)?;
+                }
                 ForClause::Traversal { start, .. } => hoist_expr(start, counter, &mut hoisted)?,
                 ForClause::Collection { .. } => {}
             },
+            BodyClause::Collect(collect) => {
+                for binding in &mut collect.bindings {
+                    hoist_expr(&mut binding.expr, counter, &mut hoisted)?;
+                }
+                for aggregate in &mut collect.aggregates {
+                    hoist_expr(&mut aggregate.expr, counter, &mut hoisted)?;
+                }
+            }
         }
         body.extend(hoisted);
         body.push(clause);
     }
 
-    // Tail positions: a hoisted LET lands at the END of the body, which is only
-    // equivalent while no COLLECT sits between. COLLECT drops row variables, so
-    // hoisting past it would silently change what the expression sees.
-    let mut tail = Vec::new();
-    if let Some(collect) = &mut query.collect {
-        for binding in &mut collect.bindings {
-            hoist_expr(&mut binding.expr, counter, &mut tail)?;
-        }
-        for aggregate in &mut collect.aggregates {
-            hoist_expr(&mut aggregate.expr, counter, &mut tail)?;
-        }
-    }
-    let post_collect = query.collect.is_some();
+    // SORT and RETURN see what the end of the body does.
     let mut after = Vec::new();
     if let Some(sort) = &mut query.sort {
         for key in &mut sort.keys {
@@ -192,14 +204,6 @@ fn desugar_subqueries(query: &mut Query, counter: &mut usize) -> Result<(), Pars
             hoist_expr(return_expr, counter, &mut after)?;
         }
     }
-    if post_collect && !after.is_empty() {
-        return Err(ParseError::new(
-            "a subquery in SORT or RETURN after COLLECT cannot be lifted: COLLECT \
-             drops row variables, so the subquery would not see what it reads. \
-             Bind it to a LET before the COLLECT instead.",
-        ));
-    }
-    body.extend(tail);
     body.extend(after);
     query.body = body;
     Ok(())
@@ -231,6 +235,10 @@ fn hoist_expr(
             }
         }
         Expr::Field { base, .. } => hoist_expr(base, counter, out)?,
+        Expr::Index { base, index } => {
+            hoist_expr(base, counter, out)?;
+            hoist_expr(index, counter, out)?;
+        }
         Expr::Unary { expr, .. } => hoist_expr(expr, counter, out)?,
         Expr::Binary { left, right, .. } => {
             hoist_expr(left, counter, out)?;
@@ -250,14 +258,18 @@ fn hoist_expr(
             hoist_expr(then_branch, counter, out)?;
             hoist_expr(else_branch, counter, out)?;
         }
-        _ => {}
+        Expr::Identifier(_)
+        | Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null => {}
     }
     Ok(())
 }
 
 pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError> {
     let mut body = Vec::new();
-    let mut collect = None;
     let mut sort = None;
     let mut limit = None;
     let mut distinct = false;
@@ -274,7 +286,7 @@ pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError
                     "FILTER expression",
                 )?)?));
             }
-            Rule::collect_clause => collect = Some(build_collect_clause(child)?),
+            Rule::collect_clause => body.push(BodyClause::Collect(build_collect_clause(child)?)),
             Rule::mutation_clause => mutation = Some(build_mutation_clause(child)?),
             Rule::sort_clause => sort = Some(build_sort_clause(child)?),
             Rule::limit_clause => limit = Some(build_limit_clause(child)?),
@@ -282,7 +294,7 @@ pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError
                 for part in child.into_inner() {
                     match part.as_rule() {
                         Rule::kw_distinct => distinct = true,
-                        rule if is_keyword_rule(rule) => {}
+                        rule if is_fixed(rule) => {}
                         _ => return_expr = Some(build_expr(part)?),
                     }
                 }
@@ -297,7 +309,6 @@ pub(super) fn build_query_body(pair: Pair<'_, Rule>) -> Result<Query, ParseError
         analyze: false,
         body,
         mutation,
-        collect,
         sort,
         limit,
         distinct,
@@ -318,6 +329,9 @@ fn collect_bind_vars_into(query: &Query, vars: &mut BTreeSet<String>) {
             BodyClause::For(for_clause) => collect_bind_vars_for(for_clause, vars),
             BodyClause::Let(let_clause) => collect_bind_vars_expr(&let_clause.expr, vars),
             BodyClause::Filter(filter) => collect_bind_vars_expr(filter, vars),
+            BodyClause::Collect(collect) => collect
+                .exprs()
+                .for_each(|expr| collect_bind_vars_expr(expr, vars)),
         }
     }
     if let Some(mutation) = &query.mutation {
@@ -341,19 +355,6 @@ fn collect_bind_vars_into(query: &Query, vars: &mut BTreeSet<String>) {
             }
         }
     }
-    if let Some(collect) = &query.collect {
-        for binding in &collect.bindings {
-            collect_bind_vars_expr(&binding.expr, vars);
-        }
-        for aggregate in &collect.aggregates {
-            collect_bind_vars_expr(&aggregate.expr, vars);
-        }
-        if let Some(into) = &collect.into
-            && let Some(projection) = &into.projection
-        {
-            collect_bind_vars_expr(projection, vars);
-        }
-    }
     if let Some(limit) = &query.limit {
         for value in std::iter::once(&limit.count).chain(limit.offset.as_ref()) {
             if let crate::ast::LimitValue::Bind { bind } = value {
@@ -375,8 +376,32 @@ fn collect_bind_vars_for(for_clause: &ForClause, vars: &mut BTreeSet<String>) {
     match for_clause {
         ForClause::Collection { .. } => {}
         ForClause::Expression { expr, .. } => collect_bind_vars_expr(expr, vars),
-        ForClause::VectorSearch { vector, .. } => collect_bind_vars_expr(vector, vars),
-        ForClause::Traversal { start, .. } => collect_bind_vars_expr(start, vars),
+        ForClause::VectorSearch {
+            vector, options, ..
+        } => {
+            collect_bind_vars_expr(vector, vars);
+            collect_bind_vars_options(options, vars);
+        }
+        ForClause::TextSearch {
+            query,
+            fields,
+            options,
+            ..
+        } => {
+            collect_bind_vars_expr(query, vars);
+            collect_bind_vars_expr(fields, vars);
+            collect_bind_vars_options(options, vars);
+        }
+        ForClause::Traversal { start, options, .. } => {
+            collect_bind_vars_expr(start, vars);
+            collect_bind_vars_options(options, vars);
+        }
+    }
+}
+
+fn collect_bind_vars_options(options: &[ObjectField], vars: &mut BTreeSet<String>) {
+    for option in options {
+        collect_bind_vars_expr(&option.value, vars);
     }
 }
 
@@ -387,6 +412,10 @@ fn collect_bind_vars_expr(expr: &Expr, vars: &mut BTreeSet<String>) {
         }
         Expr::Subquery(query) => collect_bind_vars_into(query, vars),
         Expr::Field { base, .. } => collect_bind_vars_expr(base, vars),
+        Expr::Index { base, index } => {
+            collect_bind_vars_expr(base, vars);
+            collect_bind_vars_expr(index, vars);
+        }
         Expr::Conditional {
             condition,
             then_branch,

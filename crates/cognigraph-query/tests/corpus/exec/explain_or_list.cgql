@@ -1,0 +1,1 @@
+EXPLAIN FOR d IN documents FILTER (d.category == "notes" OR @cat == d.category) AND d.score > 1 LIMIT 3 RETURN d.title

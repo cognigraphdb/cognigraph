@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use cognigraph_core::{NumberIdentity, values_equal};
+use cognigraph_core::{NumberIdentity, value_order as total_order, values_equal};
 use serde_json::{Value, json};
 
 pub(super) fn fn_length(args: &[Value]) -> Value {
@@ -92,60 +92,6 @@ pub(super) fn fn_parse_identifier(args: &[Value]) -> Value {
     match identifier_of(&args[0]) {
         Some((collection, key)) => json!({ "collection": collection, "key": key }),
         None => Value::Null,
-    }
-}
-
-/// Total order over values for `SORTED`/`SORTED_UNIQUE` and the SORT clause
-/// (which only swaps in a collator for top-level strings under `COLLATE`).
-///
-/// Numbers by exact value, strings byte-wise, `false < true`, so
-/// `FOR x IN SORTED(a)` and `FOR x IN a SORT x ASC` agree. Mixed types take
-/// the ladder:
-/// null < bool < number < string < array < object. Arrays compare
-/// element-wise then by length, objects by sorted key list then per-key
-/// value, which makes `==`-equal elements compare Equal — the sort
-/// keeps them adjacent for `SORTED_UNIQUE`'s dedup pass.
-pub(crate) fn total_order(left: &Value, right: &Value) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    fn rank(value: &Value) -> u8 {
-        match value {
-            Value::Null => 0,
-            Value::Bool(_) => 1,
-            Value::Number(_) => 2,
-            Value::String(_) => 3,
-            Value::Array(_) => 4,
-            Value::Object(_) => 5,
-        }
-    }
-    match (left, right) {
-        (Value::Null, Value::Null) => Ordering::Equal,
-        (Value::Bool(l), Value::Bool(r)) => l.cmp(r),
-        (Value::Number(l), Value::Number(r)) => cognigraph_core::number_cmp(l, r),
-        (Value::String(l), Value::String(r)) => l.cmp(r),
-        (Value::Array(l), Value::Array(r)) => l
-            .iter()
-            .zip(r)
-            .map(|(a, b)| total_order(a, b))
-            .find(|ord| *ord != Ordering::Equal)
-            .unwrap_or_else(|| l.len().cmp(&r.len())),
-        (Value::Object(l), Value::Object(r)) => {
-            let mut lk: Vec<&String> = l.keys().collect();
-            let mut rk: Vec<&String> = r.keys().collect();
-            lk.sort();
-            rk.sort();
-            lk.iter()
-                .zip(&rk)
-                .map(|(a, b)| a.cmp(b))
-                .find(|ord| *ord != Ordering::Equal)
-                .unwrap_or_else(|| lk.len().cmp(&rk.len()))
-                .then_with(|| {
-                    lk.iter()
-                        .map(|key| total_order(&l[key.as_str()], &r[key.as_str()]))
-                        .find(|ord| *ord != Ordering::Equal)
-                        .unwrap_or(Ordering::Equal)
-                })
-        }
-        _ => rank(left).cmp(&rank(right)),
     }
 }
 
@@ -279,6 +225,31 @@ pub(crate) fn write_canonical(value: &Value, out: &mut Vec<u8>) {
                 write_canonical(&fields[name], out);
             }
         }
+    }
+}
+
+/// Values met so far, each once however often it comes: `2` and `2.0` are one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Distinct {
+    seen: HashSet<Vec<u8>>,
+    /// Reused, so that a value met before allocates nothing.
+    key: Vec<u8>,
+}
+
+impl Distinct {
+    /// The length of the key kept for `value`, or `None` if it was met before.
+    pub(crate) fn add(&mut self, value: &Value) -> Option<usize> {
+        self.key.clear();
+        write_canonical(value, &mut self.key);
+        if self.seen.contains(&self.key) {
+            return None;
+        }
+        self.seen.insert(self.key.clone());
+        Some(self.key.len())
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.seen.len()
     }
 }
 

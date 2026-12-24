@@ -7,7 +7,7 @@ use cognigraph_cache::{CacheHit, CacheKey, SearchMode, cache_weight, normalize_q
 #[cfg(feature = "enterprise")]
 use cognigraph_construct::{Neuron, rank_boosts};
 use cognigraph_core::graph_ranking::{EdgeSelectOpts, GraphEdge, select_graph_edges};
-use cognigraph_core::{CogniGraphError, Direction, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{CogniGraphError, Direction, EdgeSource, TraversalOpts, VectorSearchOpts};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -163,15 +163,16 @@ pub(super) async fn graph_augmented_search(
         threshold: Some(req.threshold),
         limit: req.seed_limit,
         model_name: None,
+        filter: Vec::new(),
     };
 
     let traversal_opts = TraversalOpts {
         max_depth: req.max_depth,
         min_depth: 1,
-        direction: req.direction,
-        edge_collection: req.edge_collection.clone(),
+        edges: vec![EdgeSource::new(req.edge_collection.clone(), req.direction)],
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
+        unique_vertices: Default::default(),
     };
     // The seed scan, the seed lookups and one traversal per seed run
     // together on the blocking pool.

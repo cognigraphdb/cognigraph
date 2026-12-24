@@ -1,0 +1,5 @@
+FOR d IN TEXT_SEARCH(documents, "RUST", ["content"])
+FOR v, e IN 1..1 OUTBOUND d._id relationships
+FILTER e.confidence >= 0.8
+SORT d._key ASC, v._key ASC
+RETURN [d._key, v._key]

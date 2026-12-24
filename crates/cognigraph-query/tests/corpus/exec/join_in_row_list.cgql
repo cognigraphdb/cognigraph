@@ -1,0 +1,1 @@
+FOR k IN ["a", "c", "a"] FOR r IN relationships FILTER r._from == CONCAT("documents/", k) FOR d IN documents FILTER d._id IN [r._to, r._from] RETURN [k, r._key, d._key]

@@ -22,8 +22,7 @@ export const CORPUS = join(REPO, "crates/cognigraph-query/tests/corpus");
 export const DATASET = join(CORPUS, "dataset.json");
 const PASSWORD = "synthetic-subquery-password";
 export const REJECTED: Record<string, string> = {
-  "parse_err/sq_postcollect_return.cgql": "after COLLECT cannot be lifted",
-  "parse_err/sq_postcollect_sort.cgql": "after COLLECT cannot be lifted",
+  "parse_err/sq_mutation_return.cgql": "a subquery in a mutation's RETURN is not supported",
   "parse_err/sq_contains_mutation.cgql": "parse error",
   "validate_err/sq_into_inline.cgql": "subqueries are only allowed as LET values",
   "validate_err/sq_mutation_operand.cgql": "subqueries are only allowed as LET values",
@@ -294,7 +293,7 @@ export async function verify(
       const planErrors: [string, string, string][] = [
         ["syntax", "RETURN", "parse error"],
         ["scope", "RETURN unknown", "identifier `unknown` is not in scope"],
-        ...["parse_err/sq_postcollect_return.cgql", "validate_err/sq_into_inline.cgql"].map(
+        ...["parse_err/sq_mutation_return.cgql", "validate_err/sq_into_inline.cgql"].map(
           (name) =>
             [name, readFileSync(join(CORPUS, name), "utf8"), REJECTED[name] as string] as [
               string,

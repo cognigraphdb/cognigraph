@@ -1,0 +1,1 @@
+[{"sources":[{"kind":"collection_scan","collection":"documents","var":"d","depth":0,"pushdown":{"projection":["Zoë","first-name","meta","title"],"predicates":[".`first-name` == 1",".meta.`a.b` == 2",".title == \"x\""],"all_filters_pushed":true,"fetch_limit":null}}],"pipeline":["FOR d","FILTER","RETURN"],"bind_vars":[]}]

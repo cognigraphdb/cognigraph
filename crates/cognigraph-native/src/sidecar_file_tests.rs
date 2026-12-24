@@ -2,9 +2,11 @@
 //! slots, keys, model names and the rows of other lengths. A file of another
 //! revision, an older format or a damaged trailer is not reused.
 
+use std::sync::Arc;
+
 use uuid::Uuid;
 
-use super::{SidecarEntry, VectorSidecar};
+use super::{SidecarEntry, SidecarView, VectorSidecar};
 
 struct TempDir(std::path::PathBuf);
 impl TempDir {
@@ -48,26 +50,46 @@ fn a_reopened_file_searches_like_the_one_built() {
     let dir = TempDir::new();
     let revision = Uuid::new_v4();
     let path = build(&dir, revision);
-    let sidecar = VectorSidecar::open_if_current(&path, revision).unwrap();
+    let sidecar = Arc::new(VectorSidecar::open_if_current(&path, revision).unwrap());
 
     assert_eq!(sidecar.keys, ["a", "b", "c"]);
     assert_eq!(sidecar.applied_revision(), revision);
-    let mut dimensions = sidecar.dimensions();
+    let mut dimensions = sidecar.view().unwrap().dimensions();
     dimensions.sort();
     assert_eq!(dimensions, [2, 3]);
     let keys = |hits: Vec<(f64, String)>| hits.into_iter().map(|(_, k)| k).collect::<Vec<_>>();
-    assert_eq!(keys(sidecar.scan_top(&[0.0, 1.0], 1, None)), ["b"]);
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 1.0], 3, Some("model-a"))),
+        keys(
+            sidecar
+                .view()
+                .unwrap()
+                .scan_top(&[0.0, 1.0], 1, None, |_| true)
+        ),
+        ["b"]
+    );
+    assert_eq!(
+        keys(
+            sidecar
+                .view()
+                .unwrap()
+                .scan_top(&[0.0, 1.0], 3, Some("model-a"), |_| true)
+        ),
         ["c", "a"]
     );
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 0.0, 1.0], 3, Some("model-w"))),
+        keys(
+            sidecar
+                .view()
+                .unwrap()
+                .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-w"), |_| true)
+        ),
         ["w"]
     );
     assert!(
         sidecar
-            .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-a"))
+            .view()
+            .unwrap()
+            .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-a"), |_| true)
             .is_empty()
     );
 }
@@ -117,10 +139,38 @@ fn a_slot_of_another_length_is_refused_at_build() {
 fn the_applied_revision_moves_only_when_marked() {
     let dir = TempDir::new();
     let revision = Uuid::new_v4();
-    let sidecar = VectorSidecar::open(&build(&dir, revision)).unwrap();
+    let sidecar = Arc::new(VectorSidecar::open(&build(&dir, revision)).unwrap());
     sidecar.apply_delta("d", Some(&[1.0, 1.0]), None).unwrap();
     assert_eq!(sidecar.applied_revision(), revision);
     let next = Uuid::new_v4();
     sidecar.mark_applied(next);
     assert_eq!(sidecar.applied_revision(), next);
+}
+
+#[test]
+fn a_view_keeps_the_rows_it_was_taken_with() {
+    let dir = TempDir::new();
+    let sidecar = Arc::new(VectorSidecar::open(&build(&dir, Uuid::new_v4())).unwrap());
+    let found = |query: &[f64], view: &SidecarView| {
+        let hits = view.scan_top(query, 9, None, |_| true);
+        let keys: Vec<String> = hits.into_iter().map(|(_, key)| key).collect();
+        keys.join(" ")
+    };
+    let (short, long) = (&[1.0, 0.0], &[0.0, 0.0, 1.0]);
+    let first = sidecar.view().unwrap();
+    // `b` and `w` change their lengths, `c` goes and `d` comes.
+    sidecar.apply_delta("b", Some(long), None).unwrap();
+    sidecar.apply_delta("w", Some(&[2.0, 1.0]), None).unwrap();
+    let second = sidecar.view().unwrap();
+    sidecar.apply_delta("c", None, None).unwrap();
+    sidecar.apply_delta("d", Some(&[3.0, 1.0]), None).unwrap();
+    let third = sidecar.view().unwrap();
+    for (view, shorts, longs) in [
+        (first, "a c b", "w"),
+        (second, "a w c", "b"),
+        (third, "a d w", "b"),
+    ] {
+        assert_eq!(found(short, &view), shorts);
+        assert_eq!(found(long, &view), longs);
+    }
 }

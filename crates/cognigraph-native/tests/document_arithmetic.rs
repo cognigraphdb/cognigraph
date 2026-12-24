@@ -2,9 +2,9 @@
 //! document, not from the placeholder a read stands on before its fetch:
 //! arithmetic on a stored number succeeds in a projection, a filter, a `LET`,
 //! a nested read and `EXPLAIN ANALYZE`, and agrees with the in-memory
-//! reference engine. A field that is not a number after the fetch, and a
-//! document that does not exist, still fail, and so does a query over its
-//! memory budget.
+//! reference engine. A document that does not exist, or lacks the field, reads
+//! as null and makes the arithmetic null. A field that is there and is not a
+//! number still fails, and so does a query over its memory budget.
 
 use std::collections::HashMap;
 
@@ -141,6 +141,17 @@ const ANSWERS: &[(&str, &str)] = &[
         "[1]",
     ),
     (r#"RETURN DOCUMENT(DOCUMENT("c/b").ref).n + 1"#, "[8]"),
+    // Null after the fetch, not only before it.
+    (r#"RETURN DOCUMENT("c/none").n + 1"#, "[null]"),
+    (
+        r#"RETURN DOCUMENT(DOCUMENT("c/b").ref).missing - 1"#,
+        "[null]",
+    ),
+    (r#"RETURN -DOCUMENT("c/a").missing"#, "[null]"),
+    (
+        r#"FOR k IN ["c/none", "c/a"] RETURN DOCUMENT(k).n * 2"#,
+        "[null, 14]",
+    ),
     (
         r#"FOR k IN ["c/a", "c/a"] RETURN -DOCUMENT(k).n / 7"#,
         "[-1, -1]",
@@ -237,15 +248,14 @@ async fn explain_analyze_runs_arithmetic_on_a_fetched_field() {
 }
 
 #[tokio::test]
-async fn a_final_non_number_and_a_missing_document_still_fail() {
+async fn a_final_value_of_the_wrong_type_still_fails() {
     let reference = reference();
     let dir = TempDir::new();
     let backend = native(&dir, "resident").await;
     for query in [
         r#"RETURN DOCUMENT("c/s").n + 1"#,
-        r#"RETURN DOCUMENT("c/none").n + 1"#,
         r#"FOR k IN ["c/a", "c/s"] RETURN DOCUMENT(k).n * 2"#,
-        r#"RETURN DOCUMENT(DOCUMENT("c/b").ref).missing - 1"#,
+        r#"RETURN DOCUMENT("c/s").n + DOCUMENT("c/none").n"#,
         r#"FOR i IN [1] FILTER (DOCUMENT("c/a").n == 7 ? 7 : true) RETURN i"#,
     ] {
         // A filter's non-boolean is ExpectedBool, an operand's ExpectedNumber.

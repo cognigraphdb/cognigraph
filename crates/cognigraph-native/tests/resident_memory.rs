@@ -64,6 +64,7 @@ async fn search(backend: &NativeBackend) {
         threshold: None,
         limit: 10,
         model_name: None,
+        filter: Vec::new(),
     };
     assert_eq!(
         backend

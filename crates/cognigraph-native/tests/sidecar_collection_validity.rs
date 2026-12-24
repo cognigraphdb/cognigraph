@@ -37,6 +37,7 @@ fn opts(limit: usize) -> VectorSearchOpts {
         threshold: None,
         limit,
         model_name: None,
+        filter: Vec::new(),
     }
 }
 
@@ -187,6 +188,7 @@ async fn a_reopened_store_reuses_a_current_sidecar_with_every_length() {
                     threshold: None,
                     limit: 5,
                     model_name: Some("m".into()),
+                    filter: Vec::new(),
                 },
             )
             .await

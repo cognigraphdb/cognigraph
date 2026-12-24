@@ -4,49 +4,30 @@
 //! persistent store keeps a copy beside it for warm starts, written off the
 //! search path (see `memory::text_index_save`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use cognigraph_core::text::{
+    TEXT_KEY_RANK_FIELD as KEY_RANK, text_query_terms as query_tokens, validate_text_search_fields,
+};
 use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
 use tantivy::Directory as _;
 use tantivy::collector::TopDocs;
 use tantivy::directory::{META_LOCK, MmapDirectory, RamDirectory};
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
-use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value as _};
+use tantivy::schema::{
+    FAST, Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions,
+    Value as _,
+};
 use tantivy::{
     Index, IndexReader, IndexSettings, ReloadPolicy, Score, SegmentReader, TantivyDocument, Term,
 };
 
-/// The index's own field holding each document's position in key order at
-/// build. The index is built whole and never written again, so the position
-/// orders keys across every segment; equal scores rank by it.
-const KEY_RANK: &str = "_key_rank";
+use crate::text_tokenizer::{WORDS, WordTokenizer};
 
 fn index_err(e: impl std::fmt::Display) -> CogniGraphError {
     CogniGraphError::BackendError(format!("text index: {e}"))
-}
-
-/// Validate Native BM25 fields before schema construction or cache lookup.
-/// `_key` and `_key_rank` are reserved for the index's internal document
-/// identity and order.
-pub fn validate_text_search_fields(fields: &[String]) -> Result<()> {
-    let mut seen = HashSet::new();
-    for field in fields {
-        // The index library asserts on these names instead of returning an
-        // error, so they must never reach its schema builder.
-        if !tantivy::schema::is_valid_field_name(field) {
-            return Err(CogniGraphError::ValidationError(format!(
-                "text search field `{field}` must not be empty or start with `-`"
-            )));
-        }
-        if field == "_key" || field == KEY_RANK || !seen.insert(field) {
-            return Err(CogniGraphError::ValidationError(format!(
-                "text search field `{field}` is reserved or duplicated"
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn index_identity(
@@ -67,24 +48,18 @@ pub(crate) struct TextIndex {
     text_fields: Vec<Field>,
 }
 
-/// The query's terms: lower-cased runs of letters and digits, every
-/// occurrence kept.
-fn query_tokens(query: &str) -> Vec<String> {
-    query
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 fn build_schema(fields: &[String]) -> (Schema, Field, Vec<Field>) {
     let mut schema_builder = Schema::builder();
     let key_field = schema_builder.add_text_field("_key", STRING | STORED);
     schema_builder.add_u64_field(KEY_RANK, FAST);
+    let text = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(WORDS)
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    );
     let text_fields: Vec<Field> = fields
         .iter()
-        .map(|name| schema_builder.add_text_field(name, TEXT))
+        .map(|name| schema_builder.add_text_field(name, text.clone()))
         .collect();
     (schema_builder.build(), key_field, text_fields)
 }
@@ -102,7 +77,8 @@ fn frozen_reader(index: &Index) -> tantivy::Result<IndexReader> {
 
 impl TextIndex {
     /// Open a persistent index directory if its generation stamp matches
-    /// the live data (instant warm start after restart).
+    /// the live data (instant warm start after restart) and it read words as
+    /// this version does, which its schema tells.
     pub(crate) fn open_if_current(
         dir: &Path,
         fields: &[String],
@@ -167,6 +143,7 @@ impl TextIndex {
         let ram = RamDirectory::create();
         let index =
             Index::create(ram.clone(), schema, IndexSettings::default()).map_err(index_err)?;
+        index.tokenizers().register(WORDS, WordTokenizer::default());
         let mut writer = index.writer(30_000_000).map_err(index_err)?;
         // The writer spreads documents over segments in no fixed order; the
         // rank keeps the key order the rows arrive in.

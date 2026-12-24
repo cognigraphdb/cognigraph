@@ -1,0 +1,1 @@
+UPSERT { "first-name": @n } INSERT { `first-name`: @n } UPDATE { `for`: 1 } IN `for`

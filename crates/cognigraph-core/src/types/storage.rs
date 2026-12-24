@@ -34,7 +34,7 @@ pub enum BatchOp {
 
 /// Index definition for a collection. Unique `persistent`/`hash`
 /// definitions on document collections are enforced constraints;
-/// non-unique definitions are recorded declarations only.
+/// non-unique definitions only help reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexDef {
     /// Index type

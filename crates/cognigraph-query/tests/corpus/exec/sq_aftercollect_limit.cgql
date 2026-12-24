@@ -1,0 +1,5 @@
+FOR d IN documents
+COLLECT category = d.category WITH COUNT INTO n
+SORT n DESC
+LIMIT 1
+RETURN { category, first: FIRST((FOR x IN documents FILTER x.category == category SORT x._key DESC RETURN x.title)) }

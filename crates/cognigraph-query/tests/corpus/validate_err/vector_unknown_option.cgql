@@ -1,0 +1,1 @@
+FOR d IN VECTOR_SEARCH(documents, @v) OPTIONS { limit: 5 } RETURN d

@@ -64,6 +64,7 @@ async fn check(backend: &NativeBackend, present: &str, absent: &str, vector: [f6
                 threshold: Some(0.95),
                 limit: 1,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await

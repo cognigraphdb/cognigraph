@@ -1,1 +1,1 @@
-FOR sort IN documents RETURN sort
+FOR sort IN documents RETURN 1

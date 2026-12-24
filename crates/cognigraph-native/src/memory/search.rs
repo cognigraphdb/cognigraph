@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::scoring::score_descending;
 use cognigraph_core::{
-    CogniGraphError, Result, SearchHit, TextSearchResult, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    CogniGraphError, PredicateSet, Result, SearchHit, TextSearchResult, TraversalOpts,
+    TraversalPath, VectorSearchOpts,
 };
 use rayon::prelude::*;
 use serde_json::Value;
@@ -25,24 +25,20 @@ impl NativeBackend {
         start_vertex: &str,
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
+        cognigraph_core::check_edge_sources(&opts.edges)?;
         if self.paged() {
             return self.traverse_paged(start_vertex, opts);
         }
-        // Cached adjacency index (stamped per edge collection): traversals
-        // are O(degree) per vertex instead of O(E) per call. Confidence and
-        // direction filters apply at expansion time.
-        let (state, index) = self.read_with_current(&opts.edge_collection, || {
-            self.adjacency_index(&opts.edge_collection)
-        })?;
-        let edges = collection(&state, &opts.edge_collection)?;
-        let index = match index {
-            Some(index) => index,
-            None => self.adjacency_index_locked(edges, &opts.edge_collection)?,
-        };
+        let names = opts.edges.iter().map(|edges| edges.collection.as_str());
+        let names: Vec<&str> = names.collect();
+        let (state, indexes) = self.read_with_adjacency(&names)?;
         let source = ResidentSource {
             state: &state,
-            index: &index,
-            edges,
+            indexes: &indexes,
+            edges: names
+                .iter()
+                .map(|name| collection(&state, name))
+                .collect::<Result<_>>()?,
         };
         super::traversal::walk(&source, start_vertex, opts)
     }
@@ -58,8 +54,10 @@ impl NativeBackend {
         if self.vector_mode == VectorMode::Sidecar {
             return self.vector_search_sidecar(collection_name, query_vector, opts);
         }
-        let (state, index) =
-            self.read_with_current(collection_name, || self.quantized_index(collection_name))?;
+        let (state, index) = self.read_with_current(
+            || self.quantized_index(collection_name),
+            |_, index| index.version == self.collection_version(collection_name),
+        )?;
         let docs = collection(&state, collection_name)?;
         let index = match index {
             Some(index) => index,
@@ -79,6 +77,7 @@ impl NativeBackend {
             return Ok(Vec::new());
         }
         let (q_values, q_scale, _) = quantize(query_vector);
+        let filter = PredicateSet::new(&opts.filter);
         // Only the best candidates are kept, by (score, entry position), the
         // order a stable full sort of the scan used to give.
         let candidates = crate::topk::best(
@@ -94,6 +93,8 @@ impl NativeBackend {
                             .as_ref()
                             .is_none_or(|model| entry.model.as_deref() == Some(model.as_str()))
                         && entry.norm > 0.0
+                        && (opts.filter.is_empty()
+                            || docs.get(&entry.key).is_some_and(|doc| filter.matches(doc)))
                 })
                 .map(|(position, entry)| {
                     let dot = crate::dot::dot(&q_values, &entry.values, |v| v);
@@ -104,6 +105,8 @@ impl NativeBackend {
             |a, b| crate::topk::score_descending(a.0, b.0).then(a.1.cmp(&b.1)),
         );
 
+        #[cfg(test)]
+        self.pause_paged_test(super::paged_tests::PausePoint::IndexedRows);
         // Stage 2: exact f64 re-rank of the candidates; thresholds and
         // returned scores use exact cosine only.
         let mut scored: Vec<(f64, &Value)> = candidates
@@ -240,20 +243,13 @@ impl NativeBackend {
         fields: &[String],
         limit: usize,
     ) -> Result<TextSearchResult> {
-        crate::text_index::validate_text_search_fields(fields)?;
+        cognigraph_core::text::validate_text_search_fields(fields)?;
         let cache_key = crate::text_index::index_identity(
             self.store.as_ref().map(|store| store.database_id()),
             collection_name,
             fields,
         );
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return self.text_search_paged(collection_name, query, fields, limit);
         }
         let index_dir = self
@@ -338,7 +334,6 @@ impl NativeBackend {
             .published
             .collection_revision(collection_name)
             .map(|revision| revision.to_string())
-            .ok_or_else(|| CogniGraphError::BackendError("no published store revision".into()))
     }
 }
 
@@ -398,8 +393,9 @@ fn no_vocabulary() -> TextSearchResult {
 /// Resident documents for the shared traversal walk.
 struct ResidentSource<'a> {
     state: &'a NativeState,
-    index: &'a super::AdjacencyIndex,
-    edges: &'a std::collections::BTreeMap<String, Value>,
+    /// Of each listed edge collection, its index and its rows.
+    indexes: &'a [Arc<super::adjacency::AdjacencyIndex>],
+    edges: Vec<&'a std::collections::BTreeMap<String, Value>>,
 }
 
 impl super::traversal::TraversalSource for ResidentSource<'_> {
@@ -407,14 +403,11 @@ impl super::traversal::TraversalSource for ResidentSource<'_> {
         Ok(Arc::new(full_vertex_doc(self.state, vertex_id)))
     }
 
-    fn index(&self) -> &super::AdjacencyIndex {
-        self.index
-    }
-    fn current(&self) -> bool {
-        true
+    fn indexes(&self) -> &[Arc<super::adjacency::AdjacencyIndex>] {
+        self.indexes
     }
 
-    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>> {
-        Ok(self.edges.get(key).cloned().map(Arc::new))
+    fn edge(&self, (place, key): super::traversal::EdgeId) -> Result<Option<Arc<Value>>> {
+        Ok(self.edges[place].get(key).cloned().map(Arc::new))
     }
 }

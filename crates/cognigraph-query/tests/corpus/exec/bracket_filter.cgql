@@ -1,0 +1,1 @@
+FOR d IN documents FILTER d.tags[0] == "ai" AND d["score"] > 0 RETURN { "first tag": d.tags[0], `key`: d._key }

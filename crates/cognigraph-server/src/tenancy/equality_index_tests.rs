@@ -3,8 +3,9 @@
 
 use std::sync::Arc;
 
-use cognigraph_core::{GraphBackend, IndexDef, IndexType};
+use cognigraph_core::{FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp, SortOrder};
 use cognigraph_native::NativeBackend;
+use serde_json::{Value, json};
 
 use super::{CURRENT_TENANT, RoutedBackend, TenantRegistry, TenantScoped};
 
@@ -63,4 +64,74 @@ async fn each_tenant_answers_from_its_own_indexes() {
         beta.equality_index("users", &path, None).await.unwrap(),
         None
     );
+}
+
+/// How many documents there are, and which index a filter read, are asked
+/// of the tenant's own store too.
+#[tokio::test]
+async fn each_tenant_answers_for_its_own_documents() {
+    let registry = Arc::new(TenantRegistry::new(
+        Box::new(|_tenant| Ok(Arc::new(NativeBackend::new()) as Arc<dyn GraphBackend>)),
+        None,
+    ));
+    let routed = Arc::new(RoutedBackend::new(registry));
+    let filter = [FieldPredicate {
+        path: vec!["email".into()],
+        op: PredicateOp::Eq,
+        value: json!("a@x"),
+    }];
+    for (tenant, documents, indexed) in [("acme", 2, true), ("beta", 1, false)] {
+        let scoped = TenantScoped::new(tenant.into(), routed.clone());
+        if indexed {
+            scoped.ensure_index("users", &email()).await.unwrap();
+        }
+        for i in 0..documents {
+            scoped
+                .create_document(
+                    "users",
+                    json!({"_key": format!("u{i}"), "email": format!("{i}@x")}),
+                )
+                .await
+                .unwrap();
+        }
+        let expected = indexed.then_some("email_unique");
+        let count = scoped.document_count("users").await.unwrap();
+        assert_eq!(count, Some(documents), "{tenant}");
+        let by = scoped.filter_index("users", &filter).await.unwrap();
+        assert_eq!(by.as_ref().map(|by| by.index.as_str()), expected);
+        let last = SortOrder {
+            paths: vec![vec!["email".into()]],
+            descending: true,
+        };
+        let (told, first) = in_order(&scoped, &last).await;
+        assert_eq!(told.as_deref(), expected, "{tenant}");
+        assert_eq!(first, indexed.then(|| json!("1@x")), "{tenant}");
+        // The router, inside the tenant's scope.
+        CURRENT_TENANT
+            .scope(tenant.to_string(), async {
+                let count = routed.document_count("users").await.unwrap();
+                assert_eq!(count, Some(documents), "{tenant}");
+                let by = routed.filter_index("users", &filter).await.unwrap();
+                assert_eq!(by.as_ref().map(|by| by.index.as_str()), expected);
+                let (told, first) = in_order(routed.as_ref(), &last).await;
+                assert_eq!(told.as_deref(), expected, "{tenant}");
+                assert_eq!(first, indexed.then(|| json!("1@x")), "{tenant}");
+            })
+            .await;
+    }
+}
+
+/// The index a sort can be read by, and the address of the first document it
+/// gives.
+async fn in_order(backend: &dyn GraphBackend, sort: &SortOrder) -> (Option<String>, Option<Value>) {
+    let told = backend
+        .ordered_index("users", &[], Some(sort))
+        .await
+        .unwrap();
+    let found = backend
+        .list_documents_sorted("users", &[], sort, None, 1)
+        .await
+        .unwrap();
+    let first = found.map(|mut found| found.documents[0]["email"].take());
+    (told.map(|told| told.by.index), first)
 }

@@ -5,8 +5,8 @@ tracks it.
 
 CogniGraph Query Language (CGQL) is the native query language for CogniGraph:
 an executable, read-write language covering iteration, filtering, LET
-bindings, graph traversal, vector search, grouping (COLLECT with AGGREGATE,
-INTO, and WITH COUNT), sorting, projection, 30+ built-in functions, and
+bindings, graph traversal, vector search, full-text search, grouping (COLLECT
+with AGGREGATE, INTO, and WITH COUNT), sorting, projection, 30+ built-in functions, and
 permission-gated mutations. The [in-memory test executor](#in-memory-test-execution)
 is read-only. It can show a mutation's plan with plain `EXPLAIN`.
 The shared corpus in `crates/cognigraph-query/tests/corpus/` checks both
@@ -43,11 +43,13 @@ multiple `FOR` clauses, positional `LET`/`FILTER` semantics, LET subqueries,
 grouping, and mutations.
 
 A read query is a body of zero or more `FOR`, `LET` and `FILTER` clauses in
-any order, executed as written, followed by the tail clauses in this order:
+any order, executed as written, then an optional `COLLECT` with `LET` and
+`FILTER` clauses of its own, and the tail clauses in this order:
 
 ```text
 FOR | LET | FILTER ...   // zero or more, any interleaving
 COLLECT ...              // optional (grouping)
+LET | FILTER ...         // only after COLLECT, for each group
 SORT ...                 // optional, one or more keys
 LIMIT ...                // optional
 RETURN [DISTINCT] ...
@@ -64,11 +66,11 @@ that binding. A filter cannot reference a later `LET`; validation reports
 that as use-before-definition. Later sort keys, projections, and `LET`s can
 reference earlier bindings.
 
-`COLLECT name = expr [, ...] [AGGREGATE name = SUM|MIN|MAX|AVG(expr) [, ...]] [WITH COUNT INTO total]` groups rows
+`COLLECT name = expr [, ...] [AGGREGATE name = FUNC(expr) [, ...]] [INTO name [= expr]] [WITH COUNT INTO total]` groups rows
 by the evaluated key tuple (numeric-aware equality), preserving
 first-occurrence order. After `COLLECT`, only its own names (the group
 bindings, the aggregates, the `INTO` variable and the count variable) are in
-scope — `SORT` and `RETURN` cannot reference the original row variable. `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes per-group aggregates (the array built-ins applied to each group's collected values, so null handling matches SUM/MIN/MAX/AVG). `WITH COUNT INTO` binds the group size.
+scope: see [after COLLECT](#after-collect). `INTO name [= expr]` captures each group's rows as an array: with an expression, the projected value per row; bare, an object per row of the in-scope variables the query names (keys sorted): its `FOR`, `LET` and named traversal variables, and in a subquery the outer ones, but not an inline subquery's result or the edge and path of a traversal that did not name them. `AGGREGATE` computes [aggregates](#aggregates) of each group. `WITH COUNT INTO` binds the group size. With a key, no rows give no groups; without one there is always one group (see [below](#grouping-without-a-binding)).
 
 `RETURN DISTINCT expr` deduplicates the projected results, preserving
 first-occurrence order, using numeric-aware equality. After a mutation it
@@ -86,7 +88,32 @@ FOR d IN documents
 RETURN d
 ```
 
-The variable and collection are identifiers. Collection names are case-sensitive.
+The variable is an identifier. The collection is a name: an identifier, or any
+text between [backticks](#names). Collection names are case-sensitive.
+
+## Names
+
+An identifier is an ASCII letter or `_` followed by ASCII letters, digits and
+`_`. Variables, functions and bind variables are always identifiers.
+Collections and fields are named by the data, so their names can be any text;
+one that is not an identifier, or is a [reserved word](#query-text-limits) and
+names a collection, goes between backticks:
+
+```cgql
+FOR o IN `my-orders`
+FILTER o.`first-name` == "Ann"
+RETURN { "total (EUR)": o.total, `ship-to`: o.address.`post code` }
+```
+
+- Quoting changes nothing but the spelling: `` `orders` `` and `orders` are the
+  same collection, `` d.`title` `` and `d.title` the same field.
+- A backtick in a name is written twice. No other character is special, so
+  `` d.`a.b` `` is one field named `a.b`, not the field `b` of `a`.
+- After a dot, a reserved word needs no quotes: `d.count`, `d.filter`.
+- An empty name is a parse error.
+- An object key can also be a string, `{ "first-name": 1 }`.
+- A variable is declared without quotes. The names the engine gives its own
+  variables, which begin with `$sq`, `$edge_` and `$path_`, cannot be read.
 
 ## Traversal Queries
 
@@ -102,6 +129,10 @@ Only the vertex is required — `FOR v IN …` and `FOR v, e IN …` are both le
 Nothing is bound for a variable that is not named, and the engine skips building
 it, which matters most for the path: it carries every vertex and edge along the
 way (see the [native backend benchmarks](../research/benchmarks/native-backend.md)).
+
+The traversal from one start vertex shows the graph as it was at one moment, its
+edges and its vertices, also while other requests write: a batch that moves an
+edge is seen whole or not at all.
 
 The path is an object with `vertices` and `edges` (in order from the start),
 `depth` (the number of edges) and `score`: the product of the edges'
@@ -121,11 +152,92 @@ A range starting at `0` includes the start vertex itself: the vertex variable
 binds the start vertex, the edge variable binds `null`, and the path has zero
 edges with a score of `1.0`.
 
-A traversal that expands more than 10,000 paths stops with an error (HTTP
-400), whatever its depth range. The engine enumerates every simple path, so
-the cost follows the number of paths: a dense graph reaches the budget at a
-small depth, a chain never does. Narrow the traversal with a lower depth, one
-direction or a confidence filter in the query's own traversal options.
+A traversal returns one row per path, not per vertex: a vertex reached in three
+ways is three rows. A traversal that expands more than 10,000 paths stops with
+an error (HTTP 400), whatever its depth range. The engine enumerates every
+simple path, so the cost follows the number of paths: a dense graph reaches the
+budget at a small depth, a chain never does. Narrow the traversal with a lower
+depth, one direction instead of `ANY`, fewer edge collections, or the options
+below. A `FILTER` drops paths only after they have been expanded, except
+`e.confidence >= x` on a depth of exactly `1..1`, which the traversal applies
+itself.
+
+### Several edge collections
+
+A traversal can follow more than one edge collection. A path may then change
+from one to another at any vertex:
+
+```cgql
+FOR v, e, p IN 1..4 OUTBOUND @person signed, INBOUND cites, part_of
+RETURN { vertex: v._id, by: e._id, hops: p.depth }
+```
+
+The direction before the start is that of every collection without its own. A
+collection may have its own, written before its name: this query follows
+`signed` and `part_of` from `_from` to `_to`, and `cites` from `_to` to
+`_from`.
+
+- Each collection is listed once; a second time is an error, with another
+  direction too. Use `ANY` to follow one in both directions.
+- Every listed collection must exist, and needs the same access as when it is
+  read by itself.
+- Two collections may hold edges with the same `_key`; they are different edges.
+  `e._id` names the collection an edge is in, and
+  `IS_SAME_COLLECTION("cites", e._id)` tests it.
+- The depth range, the path budget and the options below hold for the traversal
+  as a whole, not for each collection.
+- Rows come by depth. At each vertex the collections are followed in the order
+  listed, the edges of each in `_key` order, outbound before inbound. Add a
+  `SORT` when the order matters to the reader of the query.
+
+A traversal over HTTP (`/api/graph/traverse`) or in Lua (`graph.traverse`)
+follows one collection. Send a CGQL query, or call `graph.query`, for several.
+
+### Traversal options
+
+`OPTIONS` after the edge collections holds what the traversal itself applies
+while it expands:
+
+```cgql
+FOR v, e, p IN 1..5 OUTBOUND @start relationships
+  OPTIONS { minConfidence: 0.8, uniqueVertices: "global" }
+RETURN { vertex: v._id, hops: p.depth, score: p.score }
+```
+
+| Option | Value | Default |
+|---|---|---|
+| `minConfidence` | a number; every edge of a path must have at least this confidence | no minimum |
+| `uniqueVertices` | `"path"`: a row for every simple path. `"global"`: one row for each vertex | `"path"` |
+
+A value is a literal or a bind variable, never something read from a row. An
+unknown option, one given twice and a value of another kind are errors. The word
+`OPTIONS` is not reserved: a collection or variable may still have that name.
+
+**`minConfidence`** is the `min_confidence` of the HTTP and Lua traversals. The
+limit is inclusive, and a missing, null or non-numeric `confidence` counts as
+`1.0`. An edge below it is not followed, so nothing is reached through it. This
+is what a `FILTER` on `e` cannot say: `e` is the last edge of the path, and the
+filter keeps a vertex that was reached over a weak edge as long as the last one
+is strong.
+
+**`uniqueVertices: "global"`** answers "what can be reached from here". Each
+vertex is expanded once, so the cost follows the number of edges and not the
+number of paths, and the budget of 10,000 counts vertices. For each vertex the
+row holds the path with the fewest edges. Of paths equally short it is the one
+with the highest score. Equal scores do not leave it open either: vertices are
+expanded in the order they were reached, at each the edge collections in the
+order listed, the edges of each in `_key` order, outbound before inbound, and
+the first path found stays. The path kept for a
+vertex always continues the one kept for the vertex before it.
+
+- The start vertex counts as reached at depth 0. It is returned only when the
+  range starts at `0`, and never again over a cycle.
+- A vertex nearer than the minimum depth is not returned: `2..5` gives the
+  vertices whose shortest path has two to five edges.
+- With `minConfidence`, only paths whose edges all pass are compared.
+- A `FILTER` runs on the one row that was kept. `FILTER e.type == "cites"` drops
+  a vertex whose kept path ends in another type, even if a `cites` edge reaches
+  it too.
 
 ### Where a traversal may appear, and what it may start from
 
@@ -160,9 +272,10 @@ knowing before reaching for it:
   fetched once and shared by every run, not copied per run.
 - The join rewrite (`FOR e IN edges FILTER e._to == p._id`) is roughly **twice
   as fast** for a 1-hop question at that scale, because the edge site is grouped
-  once and answered by hash lookup. Prefer the traversal when the outer side is
-  bounded, when the depth exceeds 1 — which no single join clause expresses — or
-  for readability. Measured numbers are in the
+  once and answered by hash lookup; for a few people
+  [only their edges are read](#pushdown-collection-scans). Prefer the traversal
+  when the outer side is bounded, when the depth exceeds 1 — which no single
+  join clause expresses — or for readability. Measured numbers are in the
   [native backend benchmarks](../research/benchmarks/native-backend.md).
 
 `EXPLAIN` reports `correlated` on each traversal source, which is the quickest
@@ -200,9 +313,10 @@ can retain the base dimension of replaced or deleted vectors until rebuild,
 even when the collection has no rows.
 
 The search reads the K nearest documents, in descending score order, and
-the rest of the query works on those. `LIMIT` is K when nothing between the
-search and `LIMIT` can drop or reorder rows: `VECTOR_SEARCH` is the query's
-only `FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
+the rest of the query works on those. Without the
+[option `k`](#search-options), `LIMIT` is K when nothing between the search
+and `LIMIT` can drop or reorder rows: `VECTOR_SEARCH` is the query's only
+`FOR`, there is no `SORT` or `COLLECT`, and the only filter is one
 `d._score >= x` (or `> x`) threshold. Otherwise K is 100, or the `LIMIT`'s
 `offset + count` when that is larger, so a `FILTER`, `SORT` or `COLLECT`
 works on at least the 100 nearest documents, not only on the first `LIMIT`
@@ -215,12 +329,120 @@ LIMIT 10
 RETURN d
 ```
 
-returns up to 10 German documents among the 100 nearest. EXPLAIN shows K as
-`top_k` on the `vector_search` source, and `limit_pushdown` when `LIMIT` is
-K.
+returns up to 10 German documents among the 100 nearest, and none when those
+are all in other languages. To find the nearest German documents wherever they
+are, let the search itself look at German documents only:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+  OPTIONS { filter: d.lang == "de" }
+LIMIT 10
+RETURN d
+```
+
+EXPLAIN shows K as `top_k` on the `vector_search` source, `limit_pushdown` when
+`LIMIT` is K, and the options `model` and `filter`.
 
 `VECTOR_SEARCH` is reserved as a source name. It is not valid as a normal
 function call.
+
+### Search options
+
+`OPTIONS` after the search says what is searched and how much of it is read:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+  OPTIONS {
+    k: 500,
+    model: "text-embedding-3-small",
+    filter: d.lang == @lang AND d.year >= 2020
+  }
+FILTER LOWER(d.status) == "published"
+SORT d.year DESC
+LIMIT 10
+RETURN d
+```
+
+| Option | Value | Default |
+|---|---|---|
+| `k` | a whole number from 1 to 10,000: how many of the nearest documents are read | the `LIMIT` rule above |
+| `model` | a string: only documents with this `model_name` are searched, compared exactly | every model |
+| `filter` | comparisons that a document must pass to be searched | every document |
+
+`TEXT_SEARCH` takes `k` only.
+
+- `k` counts what is read, `LIMIT` what is returned. The search reads `k`
+  documents, or fewer if there are no more, and the rest of the query works on
+  those: with `k: 5` and `LIMIT 10` there are at most 5 rows. A larger `k`
+  costs memory and time, since each of those documents is read whole.
+- `model` and `filter` hold before the nearest are taken, a `FILTER` after. So
+  `OPTIONS { k: 5, model: "a" }` gives the 5 nearest of model `a`, and
+  `OPTIONS { k: 5 } FILTER d.model_name == "a"` those of model `a` among the 5
+  nearest of all.
+- `filter` holds one or more comparisons joined by `AND`. Each compares a field
+  of the search variable with a constant by `==`, `!=`, `<`, `<=`, `>` or `>=`,
+  or looks it up in a list with `IN`. A constant is a string, a number,
+  `true`, `false`, `null`, a bind variable, or a list of those. They mean what
+  they mean in a `FILTER`: a missing field is null, and values of different
+  types are never ordered. Equalities on one field may be joined by `OR`,
+  since they are such a list: `d.lang == "de" OR d.lang == "fr"`. Anything
+  else, such as another `OR`, a function or another variable, is an error here
+  and belongs in a `FILTER` with a larger `k`.
+- `d._score` is not known before the search, so a threshold on it is a `FILTER`.
+- Values of `k` and `model` are literals or bind variables. An unknown option,
+  one given twice and a value of another kind are errors.
+
+The filter is checked for each vector as the index is scanned. In paged mode,
+where documents are not in memory, the nearest documents are read and checked
+first, which is quick when many documents pass. When too few of them do, the
+search reads the documents that an index on a field compared with `==` or a
+short `IN` list names, as a `FILTER` does, or without such an index the whole
+collection. There, an index on the filtered field is worth having.
+
+## Text Search Source
+
+Full-text search is a source as well, with the collection, the words to look
+for and the fields to look in:
+
+```cgql
+FOR d IN TEXT_SEARCH(documents, @query, ["title", "content"])
+FILTER d.lang == "en"
+FOR v, e IN 1..1 OUTBOUND d._id relationships
+FILTER e.confidence >= 0.8
+RETURN { document: d._key, score: d._score, related: v._key }
+```
+
+- The query is a string literal or a bind variable that holds a string.
+- The fields are a nonempty array of string literals, or a bind variable that
+  holds such an array. Each names a string at the top level of a document;
+  other values hold no text. A name must not be empty, start with `-`, be
+  `_key` or `_key_rank`, or occur twice.
+
+The hits, their scores and their order are those of
+[`POST /api/search/text`](http-api.md) for the same input. A document matches
+when any word of the query occurs in any of the fields, with words read as
+described under [plain text search](../dataops/03-retrieval.md#plain-text-bm25).
+There is no phrase or prefix syntax.
+Equal scores come in key order. A query without a word, an empty collection and
+a field no document has give no rows.
+
+`d._score` is the BM25 score. It is above zero, has no upper bound and depends
+on the collection, so it ranks the hits of one search and does not compare with
+the `_score` of a `VECTOR_SEARCH`.
+
+The search reads the K best hits under the rule of the
+[vector source](#vector-search-source): `OPTIONS { k: 500 }` sets it. Without
+that, `LIMIT` is K when `TEXT_SEARCH` is the only `FOR`, there is no `SORT` or
+`COLLECT`, and the only filter is one `d._score >= x` (or `> x`) threshold.
+Otherwise K is 100, or the `LIMIT`'s `offset + count` when that is larger. In
+the example above the filter and the traversal work on the 100 best hits, and a
+`COLLECT WITH COUNT` counts at most that many: give a `k` to count more.
+EXPLAIN shows the fields and K (`top_k`) on the `text_search` source.
+
+Like `VECTOR_SEARCH`, it is the first `FOR` of the outermost query and not a
+function. Its name is not reserved: `text_search` can still name a variable or
+a collection. The first search of a collection and field list builds the text
+index, and so does the first one after a write to the collection.
 
 ## Filters
 
@@ -314,17 +536,17 @@ The current positions and restrictions are:
 | Position | Support and checked example |
 |---|---|
 | `FOR` source, `LET` expression, `FILTER` | Supported: [iteration](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_for.cgql), [LET and object projection](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_let_return.cgql), and the filter above |
-| `SORT` or `RETURN` in a read query without `COLLECT` | Supported: [sorting](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_sort.cgql) and [nested read queries](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_nested.cgql) |
-| `COLLECT` grouping expressions and `AGGREGATE` arguments | Supported; computed before grouping: [group key](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_collect.cgql), [aggregate](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_aggregate.cgql) |
-| `SORT` or `RETURN` after `COLLECT` in the same query | Rejected during parsing/desugaring, even for an uncorrelated subquery: [SORT rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_postcollect_sort.cgql), [RETURN rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_postcollect_return.cgql) |
+| `SORT` or `RETURN` in a read query | Supported: [sorting](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_sort.cgql) and [nested read queries](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_nested.cgql) |
+| `COLLECT` grouping expressions and `AGGREGATE` arguments | Supported; computed for each row, before grouping: [group key](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_collect.cgql), [aggregate](../../crates/cognigraph-query/tests/corpus/exec/sq_expr_aggregate.cgql) |
+| `LET`, `FILTER`, `SORT` or `RETURN` after `COLLECT` | Supported; computed for each group, whose names it can read: [LET](../../crates/cognigraph-query/tests/corpus/exec/sq_aftercollect_let.cgql), [SORT](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_sort.cgql), [RETURN](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_return.cgql) |
 | Inline subquery in `COLLECT … INTO name = expression` | Not lifted; rejected by validation: [rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_into_inline.cgql). Precompute it with `LET`, then project the variable: [working form](../../crates/cognigraph-query/tests/corpus/exec/sq_precollect_into.cgql) |
 | Inline subquery in a mutation selector or payload (`INSERT`, `UPDATE`, `REPLACE`, `REMOVE`, or an `UPSERT` operand) | Not lifted; rejected by validation: [payload rejection](../../crates/cognigraph-query/tests/corpus/validate_err/sq_mutation_operand.cgql). Use the supported body forms described under [Mutations](#mutations) |
 | Mutation inside a subquery | Rejected by the read-query grammar: [rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_contains_mutation.cgql) |
 | Subquery in a mutation's `RETURN` | Rejected during parsing/desugaring: lifted, it would run before the write and could not see `NEW` or `OLD` ([rejection](../../crates/cognigraph-query/tests/corpus/parse_err/sq_mutation_return.cgql)). Return `NEW` or `OLD` and read related documents in a separate query |
 
-For a post-`COLLECT` result, precompute the subquery before grouping **and carry
-its value through `COLLECT`** using a group binding, aggregate, or `INTO`
-projection. Merely moving it to a `LET` does not keep that variable in scope:
+A subquery after a `COLLECT` cannot read a variable that ended there. Carry
+the value [through the `COLLECT`](#after-collect), as this query does with a
+subquery computed before it:
 
 ```cgql
 FOR d IN documents
@@ -333,7 +555,7 @@ COLLECT size = size WITH COUNT INTO n
 RETURN {size, n}
 ```
 
-The [rewrite corpus case](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_rewrite.cgql)
+This [corpus case](../../crates/cognigraph-query/tests/corpus/exec/sq_postcollect_rewrite.cgql)
 returns `[{"size":4,"n":4}]` on the shared corpus. The rejected inline positions
 currently report `subqueries are only allowed as LET values`; that diagnostic
 describes the validator's internal form, not a ban on supported expression
@@ -353,10 +575,91 @@ now in the execution corpus. User-variable shadowing remains invalid.
 
 `{ x }` is `{ x: x }`, and may be mixed with explicit fields: `{ title, id: d._id }`.
 
+### After COLLECT
+
+`FILTER` and `LET` may follow a `COLLECT`, in any order and number, before
+`SORT`, `LIMIT` and `RETURN`. They run once for each group:
+
+```cgql
+FOR d IN docs
+  COLLECT lang = d.lang AGGREGATE size = SUM(d.size) WITH COUNT INTO n
+  FILTER n > 20
+  LET mean = size / n
+  SORT mean DESC
+  RETURN { lang, n, mean }
+```
+
+A `FILTER` here chooses groups, not rows. A condition on the rows belongs
+before the `COLLECT`, where it also narrows what is read.
+
+Every variable bound above ends at the `COLLECT`, in a subquery the enclosing
+ones too. Reading one after it is an error that names it:
+
+```text
+variable `d` ends at the COLLECT; after it only the names the COLLECT makes are in scope, so take the value along as a key, an aggregate or with INTO
+```
+
+A name that ended is free again: `COLLECT` itself, a `LET` after it or a
+`FOR` in a subquery may bind it. A second `FOR` or `COLLECT` cannot follow in
+the same query; put the grouping in a subquery and iterate over it:
+
+```cgql
+FOR g IN (FOR d IN docs COLLECT lang = d.lang WITH COUNT INTO n RETURN { lang, n })
+  FOR l IN languages
+    FILTER l._key == g.lang
+    RETURN { name: l.name, n: g.n }
+```
+
+### Aggregates
+
+`AGGREGATE name = FUNC(expr)` evaluates `expr` for each row and gives the
+group's values to one of these functions, whose name may be in any case:
+
+| Function | Value | Skips | Over no rows |
+|---|---|---|---|
+| `SUM` | the total, a double | what is not a number | `0.0` |
+| `AVG` | the mean, a double | what is not a number | `null` |
+| `MIN`, `MAX` | the first and the last value in [`SORT`](#sort) order | `null` | `null` |
+| `COUNT` | how many values, an integer | nothing | `0` |
+| `COUNT_DISTINCT` | how many different values, an integer | nothing: `null` is one value | `0` |
+| `UNIQUE` | an array of the different values, each as it first came | nothing: `null` is one value | `[]` |
+
+Each equals the array function over the group's list: with `INTO xs = expr`,
+`COUNT` is `LENGTH(xs)`, `COUNT_DISTINCT` is `LENGTH(UNIQUE(xs))` and the
+others are the function of the same name. A missing field is `null`, so
+`COUNT(d.lang)` is the size of the group, as `WITH COUNT INTO` is. To count
+the rows that have a value, count what is not `null`:
+
+```cgql
+FOR d IN docs
+  COLLECT AGGREGATE langs = COUNT_DISTINCT(d.lang), tagged = SUM(d.lang != null ? 1 : 0)
+  RETURN { langs, tagged }
+```
+
+Values are compared as `COLLECT` keys are, so `2` and `2.0` are one.
+`COUNT_DISTINCT` and `UNIQUE` keep a key for each different value of a group,
+which counts towards the [memory budget](#memory); no aggregate
+keeps the group's rows. Any other name is refused, with the list of these.
+
 ### Grouping without a binding
 
 `COLLECT WITH COUNT INTO n` is valid with no grouping binding — it counts the
-rows reaching the clause.
+rows reaching the clause. All of them form one group, so the clause returns
+exactly one row, also when no row reaches it:
+
+```cgql
+FOR d IN docs
+  FILTER d.status == "missing"
+  COLLECT AGGREGATE total = SUM(d.size), largest = MAX(d.size)
+  INTO rows = d._key WITH COUNT INTO n
+  RETURN { n, total, largest, rows }
+```
+
+returns `[{ "n": 0, "total": 0.0, "largest": null, "rows": [] }]` when nothing
+matches: the count is 0, `INTO` binds an empty array, and an aggregate is its
+function over an empty array ([see above](#aggregates)). The same holds in a
+subquery, which then yields `[0]` and not `[]` for a count. To keep the row
+only when something matched, drop it with `FILTER n > 0`.
 
 `RETURN` accepts any expression:
 
@@ -375,10 +678,11 @@ Supported literals:
 
 - strings with the full JSON escape set
   (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`)
-- numbers with required leading digits, for example `1`, `1.5`, `-1`. A
-  number without a fraction is an integer (64-bit, signed or unsigned) and
-  stays one in results and stored documents; a number with a fraction, or an
-  integer too large for 64 bits, is a double
+- numbers with required leading digits, for example `1`, `1.5`, `-1`, `1e-7`,
+  `1.5E+3`. A number without a fraction and an exponent is an integer (64-bit,
+  signed or unsigned) and stays one in results and stored documents; any other,
+  and an integer too large for 64 bits, is a double, so `1e3` is `1000.0`. One
+  too large for a double (`1e400`) is refused
 - booleans: `true`, `false`
 - `null`
 - arrays
@@ -387,7 +691,8 @@ Supported literals:
 Supported references:
 
 - identifiers: `d`
-- paths: `d.title`, `d.metadata.source`
+- paths: `d.title`, `d.metadata.source`, `` d.`first-name` ``
+- elements and computed fields: `d.tags[0]`, `d["title"]`, `d[@field]`
 - bind variables: `@category` (one token: `@ category` does not parse)
 
 A field may also be read off a parenthesised expression or a function result,
@@ -398,16 +703,42 @@ RETURN DOCUMENT(e._to).name
 RETURN (cond ? a : b).label
 ```
 
+Square brackets after any value read one part of it, chosen by an expression:
+
+```cgql
+FOR d IN documents
+FILTER d.tags[0] == "ai"
+RETURN { last: d.tags[-1], chosen: d[@field], total: d.lines[@i].price }
+```
+
+- An array takes a number: `0` is the first element, `-1` the last. A fraction
+  is cut off.
+- An object takes a string, the name of the field.
+- Everything else gives `null`: an index past either end, a field that is not
+  there, a string for an array, a number for an object or any index of another
+  value.
+
+`d["title"]` with a string written in the query is the path `d.title`, with the
+same pushdown and index use. An index that is a number, a bind variable or
+another expression is evaluated per row, after the document is read.
+
 Supported operators, from highest to lowest precedence:
 
 | Precedence | Operators |
 |------------|-----------|
-| 1 | `NOT`, unary `-` |
+| 1 | unary `-` |
 | 2 | `*`, `/` |
 | 3 | `+`, `-` |
-| 4 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN` |
-| 5 | `AND` |
-| 6 | `OR` |
+| 4 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN` |
+| 5 | `NOT` |
+| 6 | `AND` |
+| 7 | `OR` |
+
+A leading `NOT` covers the whole comparison after it: `NOT d.a == 1` is
+`NOT (d.a == 1)`, and `NOT d.a IN @list` is `NOT (d.a IN @list)`, which can
+also be written `d.a NOT IN @list`. `IN` is false when its right side is not
+an array, so `NOT IN` is then true. After an operator, `NOT` applies to the
+one operand that follows: `a == NOT b` is `a == (NOT b)`.
 
 Numbers compare by exact value regardless of their JSON representation: a
 stored integer `2` equals the literal `2` and `2.0`, an integer equals a
@@ -426,6 +757,12 @@ operand is signed or unsigned, and `/` when it also leaves no remainder
 `9223372036854775808`. Otherwise the operation runs on doubles, where
 division by zero yields `null`. Unary `-` keeps an integer in the same
 range.
+
+Arithmetic on `null` gives `null`: `d.price * 2` is `null` for a document
+without a `price`. Use `COALESCE(d.price, 0)` where a missing number counts as
+zero, in particular in an update such as `{ n: COALESCE(d.n, 0) + 1 }`, which
+would otherwise store `null`. An operand that is neither a number nor `null`
+fails the query, whatever the other operand is.
 
 A unique index keys a value by its JSON spelling, so it treats `7` and `7.0`
 as different values although `==` calls them equal; an equality filter
@@ -446,7 +783,7 @@ Function calls are parsed:
 FILTER LENGTH(d.title) > 3
 ```
 
-`VECTOR_SEARCH` is reserved for source syntax.
+`VECTOR_SEARCH` and `TEXT_SEARCH` are sources and cannot be called here.
 
 ## Built-in Functions
 
@@ -462,11 +799,13 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `UPPER(s)` / `LOWER(s)` / `TRIM(s)` | 1 | string transforms; non-string → null |
 | `CONTAINS(s, needle)` | 2 | substring test → bool |
 | `STARTS_WITH(s, prefix)` | 2 | prefix test → bool |
-| `SUBSTRING(s, start[, len])` | 2–3 | char-based; negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
+| `SUBSTRING(s, start[, len])` | 2–3 | char-based, so not for the byte offsets of a [stored span](#byte-spans); negative arguments → null; fractions truncate toward zero; a start or length past the end, however large, clamps at the end |
+| `BYTE_SPAN(s, start, end[, left[, right]])` | 3–5 | the text from byte `start` up to byte `end`, in UTF-8, with up to `left` characters before it and `right` after it; see [byte spans](#byte-spans) |
+| `BYTE_LENGTH(s)` | 1 | length in UTF-8 bytes; non-string → null |
 | `CONCAT(...)` | 1+ | strings/numbers/bools concatenated, numbers printed as `TO_STRING` prints them; nulls skipped; arrays/objects → null |
 | `SPLIT(s, sep)` | 2 | array of strings; empty separator → null |
 | `ABS(n)` / `FLOOR(n)` / `CEIL(n)` / `ROUND(n)` | 1 | an integer gives an integer, exact over the whole 64-bit range (`ABS(-5)` is `5`, `FLOOR(9007199254740993)` is itself); a double gives a double (`FLOOR(2.5)` is `2.0`); non-number → null; ROUND is half-away-from-zero |
-| `MIN(arr)` / `MAX(arr)` | 1 | over numeric elements, by exact value; returns that element as given (an integer stays an integer, `MAX([2, 2.5])` is 2.5, `MIN([2, 3])` is 2); of equal values the first; none → null |
+| `MIN(arr)` / `MAX(arr)` | 1 | the first and the last element in the [`SORT`](#sort) order, nulls skipped, returned as given: numbers by exact value (an integer stays an integer, `MAX([2, 2.5])` is 2.5), strings by codepoint, so ISO dates in chronological order (`MIN(["2026-02-01", "2025-12-31"])` is `"2025-12-31"`); in a list of several types, bool < number < string < array < object; of equal values the first; none → null |
 | `SUM(arr)` | 1 | sum of numeric elements, as a double; integers are added exactly and the total is rounded once, so `SUM([9007199254740993, -9007199254740992])` is 1, and a total above 2^53 is the nearest double; none → 0; never a negative zero (`SUM([-0.0])` is 0) |
 | `AVG(arr)` | 1 | mean of numeric elements, as a double, from the same total as `SUM`; none → null; never a negative zero |
 | `FIRST(arr)` / `LAST(arr)` | 1 | element or null |
@@ -487,6 +826,9 @@ lenient at execution time: a wrong type yields `null` (which is falsy in
 | `PARSE_IDENTIFIER(doc_or_id)` | 1 | `{ collection, key }` from a `collection/key` id, split at the first `/` (a key may contain `/`); non-identifier (no `/`, or an empty collection or key) → null |
 | `DOCUMENT(id_or_array)` | 1 | fetch by `collection/key`; array → array of results, positions preserved. Missing or non-identifier → null. See below |
 | `HAS(obj, key)` | 2 | attribute existence → bool |
+| `MERGE(obj, ...)` | 1+ | one object with the fields of all, the last value of each; shallow; one argument may be the array of the objects; see [objects](#objects) |
+| `UNSET(obj, name, ...)` | 2+ | the object without the named fields; names are strings or arrays of strings |
+| `KEEP(obj, name, ...)` | 2+ | the object with only the named fields; names as for `UNSET` |
 | `COSINE_SIMILARITY(a, b)` | 2 | cosine similarity of two numeric arrays; null on mismatch/zero norm |
 | `TYPENAME(v)` | 1 | "null", "bool", "number", "string", "array", "object" |
 | `NOW()` | 0 | UTC time as an RFC 3339 string, sampled once on first use and shared by all rows and lookup passes in that execution |
@@ -567,9 +909,9 @@ Two behaviours follow from how it executes, and are worth knowing:
   a non-boolean `FILTER` or a `FOR` source that is not an array, built on
   that placeholder (`FOR y IN (DOCUMENT(id).n == 7 ? [1] : 42)`), does not
   fail the query; the round is run again with the document. A type error
-  that remains once every read is fetched (a field that is not a number, a
-  missing document's `null` in arithmetic, a `FOR` source that is still a
-  scalar) still fails, as do the query's budgets.
+  that remains once every read is fetched (a string in arithmetic, a `FOR`
+  source that is still a scalar) still fails, as do the query's budgets. A
+  document that does not exist reads as `null`, so arithmetic on it is `null`.
 
 A traversal start that names no variable (a literal, a bind variable or an
 expression of those) is evaluated once before the query runs, so `DOCUMENT()` is
@@ -607,7 +949,8 @@ eagerly, before any storage access: a missing bind variable fails with
 
 Strings are Unicode throughout. `LENGTH` and `SUBSTRING` operate on
 characters (codepoints), never bytes; `UPPER`/`LOWER` use full Unicode case
-mapping (`UPPER("straße")` is `"STRASSE"`).
+mapping (`UPPER("straße")` is `"STRASSE"`). Only `BYTE_SPAN` and
+`BYTE_LENGTH` count bytes.
 
 - **Collation**: `SORT` orders strings by codepoint by default; append
   `COLLATE "de"` (any BCP-47 locale) to a SORT clause for locale-aware
@@ -624,6 +967,66 @@ mapping (`UPPER("straße")` is `"STRASSE"`).
   to choose a target. This supersedes implicit literal/write normalization;
   existing data is not migrated. Construction evidence still uses its explicit
   NFC boundary before hashes and byte spans.
+
+### Byte spans
+
+A fact that [construction](../dataops/04-semantic-neurons.md) (Enterprise) built
+stores where its evidence is as UTF-8 byte offsets, `trigger_start` and
+`trigger_end`, into the text of its chunk as stored, which is NFC, not into the
+file it came from. `BYTE_SPAN` takes both as they are.
+In a text with letters outside ASCII, `SUBSTRING` would return other words
+without an error. With `@text` "Zoë Müller is chief medical officer of the
+group":
+
+```cgql
+RETURN {
+  evidence: BYTE_SPAN(@text, 16, 37),
+  passage: BYTE_SPAN(@text, 16, 37, 3, 7),
+  wrong: SUBSTRING(@text, 16, 21)
+}
+```
+
+returns `"chief medical officer"`, `"is chief medical officer of the"` and
+`"ief medical officer o"`.
+
+- The end is an offset, not a length, and is not part of the text returned.
+- `left` and `right` add context, counted in characters, and stop at the ends of
+  the text. `left` alone is for both sides. An offset moved by hand, such as
+  `start - 40`, can fall inside a letter; the context never does.
+- An offset inside a character or past the end, an end before the start, and an
+  argument that is not a whole number of zero or more give `null`.
+
+[Reading the evidence of a fact](../dataops/04-semantic-neurons.md#read-the-evidence-of-a-fact)
+has the query from a fact to its text.
+
+### Objects
+
+`MERGE`, `UNSET` and `KEEP` make an object out of others, so a query can return
+or store a document with one field more or fewer without listing the rest. With
+`p` being `{ name: "Ada", old: 1, meta: { x: 1, y: 2 } }`:
+
+| Expression | Result |
+|---|---|
+| `MERGE(p, { old: 2, z: 3 })` | `{ name: "Ada", old: 2, meta: { x: 1, y: 2 }, z: 3 }` |
+| `MERGE(p, { meta: { x: 9 } })` | `{ name: "Ada", old: 1, meta: { x: 9 } }` |
+| `MERGE(p, { meta: MERGE(p.meta, { x: 9 }) })` | `{ name: "Ada", old: 1, meta: { x: 9, y: 2 } }` |
+| `UNSET(p, "old", "meta")` | `{ name: "Ada" }` |
+| `KEEP(p, "name", "zz")` | `{ name: "Ada" }` |
+
+- `MERGE` is shallow, as `UPDATE` is: an object inside a field is replaced
+  whole. A null is a value like any other and does not remove the field.
+- A name is a field of the object itself, not a path: `"meta.x"` names a field
+  spelled with a dot. A name the object does not have is ignored.
+- An argument that is not an object where one is expected gives `null`, a null
+  or missing one too, and so does a name that is not a string.
+  `MERGE(p, p.extra)` is null for a document without `extra`; write
+  `MERGE(p, COALESCE(p.extra, {}))` if it may be missing.
+- A document read by a query carries `_vector` in place of its `embedding`
+  (see [the HTTP reference](http-api.md)), so the field to leave out is
+  `_vector`.
+
+[Removing a field](#mutations) from a stored document is a `REPLACE` with
+`UNSET`.
 
 ## Null Semantics
 
@@ -661,7 +1064,7 @@ than 16,384 rows is done in runs and merges so that it can stop as well.
 A single built-in function call is not interrupted: the budget is checked
 between rows, not inside a call. Nor is a source read in progress, but none
 starts after the budget is spent: it is checked before each scan, each
-traversal and each `VECTOR_SEARCH`, in subqueries too, so a query whose
+traversal and each `VECTOR_SEARCH` or `TEXT_SEARCH`, in subqueries too, so a query whose
 parsing and planning used up the budget starts no read, and a query that
 runs out of time during one read stops there instead of starting the next. Each built-in takes time about linear in the size of
 its arguments, except `SORTED` and `SORTED_UNIQUE` (n log n comparisons) and
@@ -698,9 +1101,9 @@ built: the second `FOR` of `FOR a IN c FOR b IN c` is charged
 allocating the product. `COLLECT` and `SORT` are charged the rows they read.
 A filter that the scan applies itself leaves only the rows that passed.
 
-A join `FILTER a.x == b.y` is served from a hash index when the key is a
-string. Any other key type expands every inner row for that outer row and is
-charged for all of them.
+A join `FILTER a.x == b.y` is served from a hash index whatever type the key
+has, and is charged for the rows that match. A missing field joins as `null`,
+as `==` compares it, so rows without the field match each other.
 
 `x IN list` costs the same per row however long the list is when the list
 is a bind variable (`IN @ids`), an array of literals, or a variable bound to
@@ -736,7 +1139,8 @@ field map is allocated a node at a time.
   with it, not copied, so a large document on
   either side is counted once, where it was fetched, however many rows it
   joins), what `COLLECT` keeps per group (its keys, one running value per
-  aggregate, and the values `INTO` captures), and each result, a mutation's
+  aggregate, the different values of `UNIQUE`, and the values `INTO`
+  captures), and each result, a mutation's
   `RETURN` values included. A `LET` whose subquery does not read the row,
   such as `LET allowed = (FOR r IN roles RETURN r._key)`, is held once and
   shared by every row, so it is counted once however many rows follow it.
@@ -744,7 +1148,8 @@ field map is allocated a node at a time.
   `UPSERT` search reads, by `_key` or by a scan (a search over the budget
   fails before its own row is written, and earlier rows stay written), the
   rows a subquery
-  builds, which are returned when the subquery finishes, and the rows of a
+  builds, which are returned when the subquery finishes, the keys by which
+  `COUNT_DISTINCT` and `UNIQUE` tell values apart, and the rows of a
   pass that is repeated to resolve `DOCUMENT()` or a correlated traversal.
 - Kept for one row of a mutation, whichever kind it is, and only when
   `RETURN` uses them: `OLD`, the stored document, until the row is done, and
@@ -840,7 +1245,8 @@ is counted on its own, and the subquery as a whole is one operand of the
 expression it stands in. A long `a == 1 OR a == 2 OR …` chain does count;
 pass the values as a bind variable and test them with `IN`.
 
-Clause and operator keywords are reserved and cannot name a variable:
+Clause and operator keywords are reserved and cannot name a variable, or a
+collection outside [backticks](#names):
 `AGGREGATE`, `ANALYZE`, `AND`, `ANY`, `ASC`, `COLLATE`, `COLLECT`,
 `COUNT`, `DESC`, `DISTINCT`, `EXPLAIN`, `FALSE`, `FILTER`, `FOR`, `IN`,
 `INBOUND`, `INTO`, `LET`, `LIMIT`, `NOT`, `NULL`, `OR`, `OUTBOUND`,
@@ -852,7 +1258,7 @@ starts a clause or ends the chain.
 
 A path such as `d.address.city` is one step however many names it has. A
 field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
-level each.
+level each, and so is each `[index]`.
 
 ### Value nesting
 
@@ -868,8 +1274,19 @@ expression tree and over values. They are sized from measured stack use.
 
 ## Parse Errors
 
-Parse errors report a 1-based line and column position when the failure comes
-from the grammar, formatted as `parse error at line L, column C: <message>`.
+A parse error names the position (line and column, from 1), the text found
+there, what could stand in its place and, where one is near enough, the word
+that was probably meant:
+
+```text
+parse error at line 1, column 16: unexpected `FLITER`: expected an operator, FOR, LET, FILTER, COLLECT, SORT, LIMIT, RETURN, INSERT, UPDATE, REPLACE, REMOVE or UPSERT; did you mean `FILTER`?
+```
+
+A suggestion is also made for the operators of other languages (`=`, `&&`,
+`||`, `!`), for a string between single quotes and for a misspelt function
+name (`` unknown function `LENGHT`; did you mean `LENGTH`? ``). The form
+`parse error at line L, column C: <message>` is stable; the message is written
+for people and may change.
 
 ## Comments
 
@@ -889,19 +1306,28 @@ The validator checks:
 - variables are declared once, and traversal variables are distinct
 - variable names do not use reserved words
 - object projection fields are unique
-- collection names do not use reserved words
 - every function name is known and called with an accepted number of
-  arguments; `VECTOR_SEARCH` is not used as a normal function
+  arguments; `VECTOR_SEARCH` and `TEXT_SEARCH` are not used as functions
 - `LIMIT` is greater than zero and at most 10,000; a `LIMIT`
   bind variable is checked before execution to be a non-negative integer
 - traversal depth is at most 10, a traversal start is not
   a literal that could never be an id, and a start that reads no variable
   does not call `DOCUMENT()`
-- vector search input is a bind variable or numeric array literal, and
-  `VECTOR_SEARCH` is the first `FOR` of the outermost query
+- a traversal lists each [edge collection](#several-edge-collections) once
+- a [traversal option](#traversal-options) is known, given once, and a literal
+  of its kind or a bind variable; a bound value is checked before the traversal
+- vector search input is a bind variable or numeric array literal; a text
+  search has a string query and an array of field names, each a literal or a
+  bind variable; and either search has its number of arguments and is the first
+  `FOR` of the outermost query
+- a [search option](#search-options) is known, given once, and of its kind; a
+  bound value is checked before the search
 - subqueries are `LET` values (expression-position subqueries are rewritten
   into `LET`s first) and nest no deeper than 4 levels
 - `COLLATE` names a valid locale
+- after a `COLLECT` no expression, and no `FOR` source, names a variable bound
+  before it
+- `AGGREGATE` names one of its [functions](#aggregates)
 - mutation rules: no `COLLECT` with a mutation, an `UPSERT` search names a
   field, a mutation query contains no `DOCUMENT()` and no correlated traversal
   start, and `EXPLAIN ANALYZE` is refused for a mutation
@@ -914,8 +1340,8 @@ logical plan. A logical plan contains:
 - the body: an ordered list of operations executed as written — `FOR` over a
   collection scan, vector search, traversal, array variable or array
   expression; `LET`; `LET` subqueries, planned in advance and marked
-  correlated or not; and `FILTER`
-- optional `COLLECT`, `SORT` and `LIMIT`, and whether `RETURN` is `DISTINCT`
+  correlated or not; `FILTER`; and at most one `COLLECT`
+- optional `SORT` and `LIMIT`, and whether `RETURN` is `DISTINCT`
 - an optional mutation clause
 - the projection from `RETURN` (optional in a mutation query)
 - the `EXPLAIN` and `EXPLAIN ANALYZE` flags, the sorted unique bind variable
@@ -944,7 +1370,7 @@ file-driven dual-engine corpus, including:
 - bind variables
 - the full built-in function registry and expression semantics
 - vector search over document `embedding` arrays using cosine similarity
-- traversal over edge collections with `_from` and `_to` fields
+- traversal over one or several edge collections with `_from` and `_to` fields
 - LET bindings and subqueries, multiple FOR sources, COLLECT/AGGREGATE/INTO,
   DISTINCT, and EXPLAIN/EXPLAIN ANALYZE of reads
 
@@ -977,12 +1403,13 @@ calls:
 - collection scan -> `list_documents`, `list_documents_projected`, or
   `list_documents_filtered` as the plan permits
 - vector search -> `vector_search`
+- text search -> `text_search`
 - traversal -> `traverse`
 
 Sorting, residual filters, limits, and projections are evaluated by the CGQL
 layer after the backend source operation returns rows. Projection, supported
-filter conjuncts, scan limits, vector thresholds, and exact-depth-1 traversal
-confidence can be pushed into backend capabilities; the detailed semantic
+filter conjuncts, scan limits, vector thresholds, traversal options and
+exact-depth-1 traversal confidence can be pushed into backend capabilities; the detailed semantic
 guards are in the Pushdown section below.
 
 Lua uses one query entry point: `graph.query(query, bind_vars)` executes parsed
@@ -1015,7 +1442,36 @@ REMOVE "key" IN documents RETURN OLD
 FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 ```
 
-- **UPDATE merges (partial update); REPLACE swaps the whole document.**
+- **UPDATE merges (partial update); REPLACE swaps the whole document.** The
+  merge is shallow, and a null in it is stored as a null. For one level more,
+  merge the field in the query. `MERGE` with a field that is missing or holds
+  something else than an object is null, and the null would be stored. Say what
+  a missing field starts from, and filter if it can hold something else:
+
+  ```cgql
+  FOR p IN people
+  UPDATE p._key WITH { meta: MERGE(COALESCE(p.meta, {}), { x: 9 }) } IN people
+  ```
+- **To remove a field, replace the document with itself without it**:
+
+  ```cgql
+  FOR p IN people
+  FILTER HAS(p, "old")
+  REPLACE p._key WITH UNSET(p, "old") IN people
+  ```
+
+  Everything else stays, `created_at`, the stored embedding and the ends of an
+  edge included; `updated_at` is new. `UNSET(p, "_vector")` removes the
+  embedding. The document is written back as the statement read it, so a change
+  that another request makes to it in between is lost, which an `UPDATE` of
+  other fields does not risk. A field inside a field goes with an `UPDATE` of
+  the documents that have it:
+
+  ```cgql
+  FOR p IN people
+  FILTER HAS(p.meta, "old")
+  UPDATE p._key WITH { meta: UNSET(p.meta, "old") } IN people
+  ```
 - `UPSERT search INSERT doc UPDATE merge IN collection`: the search object
   selects a candidate by `_key` when present, then checks every search field.
   Otherwise it selects the first document (key order) whose fields all equal
@@ -1121,15 +1577,18 @@ work. Iterating `null` yields no rows (missing document fields); iterating
 any other non-array is an error.
 
 Execution: every collection-scan site is **materialized once** per query
-with its own projection/filter pushdown; nested loops run in memory.
-Correlated join predicates are evaluated in-engine. A top-level `FILTER`
+with its own projection/filter pushdown, in the order written; nested loops
+run in memory. When few rows reach a collection `FOR b` with a condition
+`b.path == expr`, only the documents with their values are read from it (see
+[joins](#pushdown-collection-scans)). A top-level `FILTER`
 conjunct `b.path == expr` on a collection `FOR b`, where `expr` does not read
 `b` and reads only variables bound before `FOR b` (no subquery), groups
 that collection by `b.path` once and answers each outer row by hash lookup;
 the whole `FILTER` still applies to what the lookup returns. When `expr`
 reads `b` anywhere (inside a conditional, a function argument, a field of a
 call), or reads a variable bound by a later `FOR`, the pair is evaluated
-row by row instead. EXPLAIN shows
+row by row instead. A document that is not read, or that the lookup does not
+return, cannot fail the query through another condition. EXPLAIN shows
 each source's strategy. LIMIT pushdown applies only to single-FOR bodies.
 
 ### Subqueries (LET and expression positions)
@@ -1144,11 +1603,11 @@ The parenthesized body is the full read grammar (COLLECT/SORT/LIMIT/
 DISTINCT included) and always evaluates to an array. Subqueries referencing
 outer variables are correlated and run per row; uncorrelated ones run once.
 The `COLLECT` scope rule holds inside a subquery: after its `COLLECT` only
-the group names are in scope, so its `SORT` and `RETURN` cannot read the
-enclosing row's variables. To use one there, carry it through the grouping
+the group names are in scope, so what follows it cannot read the enclosing
+row's variables. To use one there, carry it through the grouping
 as a group binding, an aggregate or an `INTO` projection. A `COLLECT` name
 may reuse the name of an enclosing variable: the clauses before the
-`COLLECT` read the enclosing value, `SORT` and `RETURN` read the group
+`COLLECT` read the enclosing value, those after it read the group
 binding, and the subquery is correlated when it reads the enclosing value.
 A bare `COLLECT … INTO` reads every enclosing variable it captures, so a
 subquery holding one, at any depth, is correlated whenever the enclosing
@@ -1157,9 +1616,9 @@ before it, the same values a reference to them would read.
 Expression-position subqueries are lowered to this LET form as described
 [above](#subqueries-in-expression-position); the remaining placement restrictions
 are listed there. Subqueries contain no mutations and nesting depth is at most
-4. `VECTOR_SEARCH` is restricted to the outermost first FOR. In read queries,
-a traversal may appear inside a subquery and start from the enclosing row;
-mutation queries retain the [dynamic-read restrictions](#mutations).
+4. `VECTOR_SEARCH` and `TEXT_SEARCH` are restricted to the outermost first
+FOR. In read queries, a traversal may appear inside a subquery and start from
+the enclosing row; mutation queries retain the [dynamic-read restrictions](#mutations).
 
 Budgets: `max_source_rows` counts all materialized source rows — scans,
 array expansions, and each correlated re-execution — against one shared
@@ -1199,17 +1658,26 @@ returns a single row:
 ```
 
 `sources` lists every FOR site in execution (pre-)order — kinds:
-`collection_scan`, `var_ref`, `expression`, `vector_search`, `traversal`;
+`collection_scan`, `var_ref`, `expression`, `vector_search`, `text_search`,
+`traversal`, with its options as `min_confidence` and `unique_vertices` and
+its edge collections in `edges`, each as
+`{"collection": "cites", "direction": "INBOUND"}`;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
+A `collection_scan` that can be read for the values of a
+[join](#pushdown-collection-scans) lists the fields as `"join": ["customer"]`.
+
 Both executors return the identical document, except that a storage
-backend adds `lookup` to a `collection_scan` whose pushed equality it reads
-from an index instead of scanning:
+backend adds `lookup` to a `collection_scan` with an index it can read
+instead of scanning, for a pushed `==`, `IN` or range or for a join:
 `"lookup": {"index": "email_unique", "field": "email"}`, or
-`{"index": "primary", "field": "_key"}` for the primary key (see
-[index lookups](#pushdown-collection-scans)). Plain `EXPLAIN` decides it
-from the path, without the bind value; `EXPLAIN ANALYZE` decides it for the
-bound value. `EXPLAIN` and `ANALYZE` are reserved words.
+`{"index": "primary", "field": "_key"}` for the primary key, or
+`{"index": "adjacency", "field": "_from"}` for the edges of a vertex (see
+[index lookups](#pushdown-collection-scans)). With an `order`, as in
+`{"index": "total", "field": "total", "order": "DESC"}`, the index gives the
+first rows of the `SORT` without a scan ([sorted reads](#pushdown-collection-scans)).
+Plain `EXPLAIN` decides it from the paths, without bind values, the size of a
+list or the width of a range. `EXPLAIN` and `ANALYZE` are reserved words.
 
 ### EXPLAIN ANALYZE
 
@@ -1240,6 +1708,11 @@ aggregate across their per-row executions. Each stage also reports
 
 Materialized sources report actual `rows`, `fetches`, and `fetch_ms`; a
 correlated traversal aggregates fetches for its distinct start values.
+On a storage backend `lookup` is the index a collection was read by, with
+`order` when it was read in the order of the `SORT`, and is
+absent when it was scanned; for an index on several fields `field` names them
+all, as in `"team, status"`. A collection read for the values of a join has
+`join_values`, the number of values for each field: `{"customer": 12}`.
 `stats.document_fetches` counts distinct backend lookup attempts, including
 absent documents, and `stats.document_fetch_ms` measures their combined wall
 time. `stats.source_rows` is the cumulative budget-unit count defined above.
@@ -1256,24 +1729,31 @@ a write behind an analysis prefix is a footgun this language refuses
 The executor delegates work to the backend when semantics allow:
 
 - **Projection pushdown** — when the plan only touches `var.attr` paths,
-  only those top-level fields (plus `_key`/`_id`) are cloned. Any
-  whole-document use (`RETURN d`, bare `INTO`) disables it.
+  only those top-level fields (plus `_key`/`_id`) are cloned.
+  `KEEP(var, "a", "b")` with the names written in the query counts as those
+  paths. Any whole-document use (`RETURN d`, `MERGE(d, …)`, bare `INTO`)
+  disables it.
 - **Filter pushdown** — `AND`-conjuncts of the form
   `var.path <op> literal-or-@bind` with `==  !=  <  <=  >  >=  IN` are
   applied by the backend during the scan, so non-matching documents are
-  never materialized. `IN` takes a fully-literal array or a bind variable
+  never materialized. A literal can be a negative number or a list. `IN` takes a
+  list of literals and bind variables, or a bind variable
   (membership by CGQL value equality; the flipped form — `literal IN
   var.path` — is array-contains on a document field and stays in-engine). Semantics are identical to in-engine evaluation (numbers
   compare by value, strings lexicographically, mixed types never order,
   missing paths read null); the engine re-applies filters after the fetch
-  as a correctness belt. Anything else (OR, functions, LET references)
-  stays in-engine as a residual filter.
+  as a correctness belt. An `OR` whose every term is an equality, or an `IN`
+  with a written list, on the same field is pushed as the one list it is:
+  `d.kind == "a" OR d.kind == "b"` is `d.kind IN ["a", "b"]`. Anything else
+  (another `OR`, functions, other variables) stays in-engine as a residual
+  filter.
 - **Index lookups** — a pushed `var._key == value` reads that one
   document, a pushed `var._key IN [...]` (literal list or bound list)
   reads the listed keys that exist, and a pushed `var.field == value` on a single-field unique
   index reads the documents the index names, instead of scanning; the
   other pushed predicates are then checked on what was read, so results
-  are those of the scan. The value must be a string, a boolean or a number
+  are those of the scan. On an edge collection `_from` and `_to` are looked
+  up in the index that traversals use. The value must be a string, a boolean or a number
   (stored integers and doubles that equal it are all found; above 2^53 an
   integer finds only itself); `null`, arrays and objects scan. A path
   segment that itself contains `.` names a literal key and never uses an
@@ -1282,26 +1762,92 @@ The executor delegates work to the backend when semantics allow:
   its fields come to more than 256 combinations (five zero-valued fields
   give 243, six give 729); then a narrower index answers or the filter
   scans, with the same rows. Compound unique constraints are not
-  used for reads. EXPLAIN reports a single-field index, and the primary key
-  for a `_key` list, as `lookup`; a lookup through a compound non-unique
-  index is not shown there.
-- **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
+  used for reads. EXPLAIN reports a single-field index as `lookup`; an equality
+  lookup through a compound non-unique index is shown by `EXPLAIN ANALYZE` only.
+- **Lists** — an `IN` list, an `OR` of equalities included, is looked up
+  value by value in the same indexes, also together with `==` on the other
+  fields of a compound one. It is looked up while it is short: its values and
+  the documents they name may come to an eighth of the collection, or 16 when
+  that is more. Past that one scan costs less than as many single reads, and
+  the collection is scanned; a list of `_key` values has no such limit. A list
+  with `null`, an array or an object in it scans. When an `==` has an index
+  too, the list is read only if it names fewer documents.
+- **Ranges** — a pushed `<`, `<=`, `>` or `>=` with a number or a string reads
+  the documents within its bounds, by `_key` or by an index that has the
+  compared field first or right after fields compared with `==`: a non-unique
+  index on `customer, total` answers
+  `o.customer == "c7" AND o.total >= 100 AND o.total < 200`. A unique index does
+  when it is on that one field. A range is read this way while its documents
+  come to no more than an eighth of the collection, or 16 when that is more;
+  a wider one scans. When an `==` has an index too, the range is read if it
+  names fewer documents; it is not looked at when the `==` names 16 or fewer,
+  or when a list is looked up.
+- **Sorted reads** — `SORT` with a `LIMIT` reads the first `offset + count` rows
+  in the order of an index instead of reading and sorting the collection:
+  the newest 20 orders of a customer are 20 documents read with a non-unique
+  index on `customer, created`, and a page after a key
+  (`FILTER d._key > @after SORT d._key LIMIT 100`) needs no index. It is done
+  when
+  - the scan is the only `FOR`, there is no `COLLECT`, and all filters are
+    pushed;
+  - every `SORT` key is a field of the document, all in one direction, without
+    `COLLATE`;
+  - the sort is on `_key` alone, or an index has exactly the fields of the
+    `SORT`, in that order, after any it has that are compared with `==`.
+    A unique index has to be on one field. A sparse one leaves out documents
+    without the field, so it serves the sort only when a range on the field
+    leaves them out too;
+  - `offset + count` is at most an eighth of the collection, or 16 when that is
+    more.
+
+  Rows with equal values follow in the order of their keys in both
+  directions, as they do after a scan. A filter that the index does not answer
+  is applied to the rows as they are read. When it keeps so few that a scan
+  costs less, or another index names few enough documents to sort, the
+  documents are read that way, with the same result.
+- **Joins** — a condition that compares a field of a collection with a value
+  from the rows before it, `o.customer == c._key` or
+  `o.customer IN c.accounts`, limits what is read to the documents with
+  their values, as if the query had listed them. An index on the field makes
+  it a lookup under the rules above; without one the collection is walked once
+  and the other documents are not copied out of it. The conditions on those
+  rows apply first, functions and `LET` included, and so does a `LIMIT` that
+  a subquery only decorates: a page of 10 rows with a subquery each reads the
+  documents of those 10. It is done when
+  - the condition is an `AND`-conjunct of a `FILTER` in the body of the
+    scan, and its value is computed from variables bound before it, from
+    sources, lists and `LET` expressions. A value from a `LET` subquery, a
+    traversal that starts at a row or `DOCUMENT()` is known only when the
+    query runs, and an array or object is compared element by element: these
+    read the collection;
+  - there are at most an eighth as many distinct values as documents in the
+    collection, or 16 when that is more, and finding them is no more work than
+    reading the collection. Long strings and lists that the conditions read
+    count by their size.
+
+  Every other join reads the collection and is answered by hash lookup or row
+  by row, with the same rows in the same order.
+- **Conditions on groups** — a `FILTER` after a `COLLECT` is applied to the
+  groups. It never narrows what a source reads, even when a group has the name
+  of a row variable.
+- **LIMIT pushdown** — without `COLLECT` or a `SORT` (see sorted reads above), and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.
-- **Vector top-K** — on a `VECTOR_SEARCH` source, `LIMIT` becomes the
-  number of nearest hits read only under the conditions in
+- **Search top-K** — on a `VECTOR_SEARCH` or `TEXT_SEARCH` source, `LIMIT`
+  becomes the number of best hits read only under the conditions in
   [Vector Search Source](#vector-search-source); otherwise the search reads
-  100, or `offset + count` when larger.
+  100, or `offset + count` when larger. The option `k` replaces both.
 - **Vector threshold pushdown** — a `var._score >= x` (or `> x`) conjunct
   on a `VECTOR_SEARCH` source becomes the backend search threshold
-  (top-K-above-threshold equals filtering top-K). `model_name` is
-  deliberately NOT pushed from filters: scoping the search to a model
-  changes results from "top-K then filter" to "top-K within model" — that
-  needs explicit syntax, deferred.
+  (top-K-above-threshold equals filtering top-K). No other `FILTER` is
+  pushed into a search: "top-K, then filter" and "top-K of what passes" are
+  different rows. The options [`model` and `filter`](#search-options) ask for
+  the second.
 - **Traversal confidence pushdown** — an `edge.confidence >= x` conjunct
   becomes `min_confidence` ONLY for exact depth `1..1` traversals: at
   deeper ranges, expansion-time pruning also removes paths THROUGH weak
-  edges, which a post-`FILTER` does not.
+  edges, which a post-`FILTER` does not. To ask for that, use the option
+  [`minConfidence`](#traversal-options); with both, the higher one counts.
 
 Execution budgets count **materialized** source rows, so a pushed filter
 also shrinks budget pressure.
@@ -1315,7 +1861,8 @@ desugaring.
 Still unsupported:
 
 - JOIN/OUTER keywords (nested FOR + FILTER is the join syntax)
-- inline subqueries in `SORT`/`RETURN` after `COLLECT` in the same query
+- a second `FOR` or `COLLECT` after `COLLECT` in the same query (iterate over
+  the grouping as a [subquery](#after-collect))
 - inline subqueries in a `COLLECT … INTO` projection or mutation selector/payload
   (precompute with a body `LET` instead)
 - mutations inside subqueries; dynamic `DOCUMENT()` or row-dependent traversal
@@ -1327,6 +1874,7 @@ Still unsupported:
 - user-defined functions
 - string interpolation
 - block comments
-- quoted identifiers
+- quoted variable names (collections and fields can be [quoted](#names))
+- computed object keys (`{ [expr]: 1 }`) and ranges in brackets (`xs[1..3]`)
 - wildcard projections
 - backend-specific storage hints

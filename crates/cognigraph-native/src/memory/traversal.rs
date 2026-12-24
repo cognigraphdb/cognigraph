@@ -11,69 +11,95 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use cognigraph_core::{
-    Direction, MAX_TRAVERSAL_BYTES, MAX_TRAVERSAL_PATHS, Result, TraversalOpts, TraversalPath,
+    CogniGraphError, Direction, MAX_TRAVERSAL_BYTES, MAX_TRAVERSAL_PATHS, Result, TraversalOpts,
+    TraversalPath, UniqueVertices,
 };
 use serde_json::Value;
 
-use super::AdjacencyIndex;
-use super::helpers::{confidence, edge_matches, next_vertex};
+use super::adjacency::{AdjacencyIndex, Neighbor};
+use super::helpers::confidence;
+
+/// An edge: the place of its collection in the list of the traversal, and its
+/// key there. Two collections may use the same key.
+pub(super) type EdgeId<'a> = (usize, &'a str);
 
 /// A shared document and the length of its JSON text.
 type Shared = (Arc<Value>, usize);
 
 struct Node<'a> {
-    vertex_id: String,
+    vertex_id: Arc<str>,
     vertex: Arc<Value>,
-    edge: Option<&'a str>,
+    edge: Option<EdgeId<'a>>,
     parent: Option<usize>,
     depth: usize,
+    /// The product of the path's edge confidences.
+    confidence: f64,
     /// JSON bytes of vertices on the path. Count edges when returning it.
     bytes: usize,
 }
 
-/// Where the walk reads its documents from.
+/// Where the walk reads its documents from: indexes, edges and vertices of one
+/// moment.
 pub(super) trait TraversalSource {
     /// The vertex document for `vertex_id`; a placeholder when it is
     /// absent, an error when it exists and cannot be read.
     fn vertex(&self, vertex_id: &str) -> Result<Arc<Value>>;
-    fn index(&self) -> &AdjacencyIndex;
-    fn current(&self) -> bool;
-    /// The edge document for `key`, if it still exists.
-    fn edge(&self, key: &str) -> Result<Option<Arc<Value>>>;
+    /// The index of each listed edge collection, in that order.
+    fn indexes(&self) -> &[Arc<AdjacencyIndex>];
+    /// The edge document of `edge`.
+    fn edge(&self, edge: EdgeId) -> Result<Option<Arc<Value>>>;
 }
 
-/// Every path from `start_vertex` within `opts`, breadth first, in the order
-/// the per-path copying traversal returned them.
-pub(super) fn walk(
-    source: &impl TraversalSource,
-    start_vertex: &str,
+/// One edge to follow from a vertex, as its index has it.
+struct Step<'a> {
+    id: EdgeId<'a>,
+    edge: &'a Neighbor,
+}
+
+/// The steps from `vertex`: the edge collections in the order listed, of each
+/// the outbound edges before the inbound ones, in key order.
+fn steps<'a>(
+    source: &'a impl TraversalSource,
+    vertex: &str,
     opts: &TraversalOpts,
-) -> Result<Vec<TraversalPath>> {
-    if source.current() {
-        let paths = walk_once(source, start_vertex, opts, true);
-        // A paged writer may have moved a projected edge before its
-        // evidence was read. Retry once using actual rows for every step.
-        if source.current() {
-            return paths;
-        }
-    }
-    walk_once(source, start_vertex, opts, false)
+) -> impl Iterator<Item = Step<'a>> {
+    let listed = opts.edges.iter().zip(source.indexes()).enumerate();
+    listed.flat_map(move |(place, (edges, graph))| {
+        let direction = edges.direction;
+        let outbound = (direction != Direction::Inbound)
+            .then(|| graph.adjacent(vertex, true))
+            .into_iter()
+            .flatten();
+        let inbound = (direction != Direction::Outbound)
+            .then(|| graph.adjacent(vertex, false))
+            .into_iter()
+            .flatten();
+        outbound.chain(inbound).map(move |edge| Step {
+            id: (place, &edge.key),
+            edge,
+        })
+    })
 }
 
-fn walk_once<'a>(
+/// The paths from `start_vertex` within `opts`, breadth first: every simple
+/// one, or the one kept for each vertex (see [`UniqueVertices`]).
+pub(super) fn walk<'a>(
     source: &'a impl TraversalSource,
     start_vertex: &str,
     opts: &TraversalOpts,
-    projected: bool,
 ) -> Result<Vec<TraversalPath>> {
     let mut vertices: HashMap<String, Shared> = HashMap::new();
-    let mut edges: HashMap<&'a str, Option<Shared>> = HashMap::new();
-    let mut load = |key: &'a str| -> Result<Option<Shared>> {
-        if let Some(edge) = edges.get(key) {
+    let mut edges: HashMap<EdgeId<'a>, Shared> = HashMap::new();
+    let mut load = |id: EdgeId<'a>| -> Result<Shared> {
+        if let Some(edge) = edges.get(&id) {
             return Ok(edge.clone());
         }
-        let edge = source.edge(key)?.map(shared);
-        edges.insert(key, edge.clone());
+        let edge = source.edge(id)?.ok_or_else(|| {
+            let place = &opts.edges[id.0].collection;
+            CogniGraphError::BackendError(format!("indexed edge {place}/{} has no row", id.1))
+        })?;
+        let edge = shared(edge);
+        edges.insert(id, edge.clone());
         Ok(edge)
     };
     let mut vertex = |id: &str| -> Result<Shared> {
@@ -87,13 +113,17 @@ fn walk_once<'a>(
 
     let (start, start_bytes) = vertex(start_vertex)?;
     let mut nodes = vec![Node {
-        vertex_id: start_vertex.to_string(),
+        vertex_id: start_vertex.into(),
         vertex: start,
         edge: None,
         parent: None,
         depth: 0,
+        confidence: 1.0,
         bytes: start_bytes,
     }];
+    // The node of each vertex met, when a vertex may have only one.
+    let mut reached = (opts.unique_vertices == UniqueVertices::Global)
+        .then(|| HashMap::from([(Arc::<str>::from(start_vertex), 0usize)]));
     let mut queue = VecDeque::from([0usize]);
     let mut paths = Vec::new();
     let (mut expanded, mut returned_bytes) = (0usize, 0usize);
@@ -101,13 +131,13 @@ fn walk_once<'a>(
     while let Some(index) = queue.pop_front() {
         let depth = nodes[index].depth;
         if depth >= opts.min_depth as usize && depth <= opts.max_depth as usize {
-            let Some((path, bytes)) = path_to(&nodes, index, opts, &mut load)? else {
-                // A missing projected edge invalidates this attempt.
-                continue;
-            };
+            let (path, bytes) = path_to(&nodes, index, opts, &mut load)?;
             returned_bytes = returned_bytes.saturating_add(bytes);
             if returned_bytes > MAX_TRAVERSAL_BYTES {
-                return Err(cognigraph_core::traversal_bytes_exceeded(start_vertex));
+                return Err(cognigraph_core::traversal_bytes_exceeded(
+                    start_vertex,
+                    opts,
+                ));
             }
             paths.push(path);
         }
@@ -115,67 +145,51 @@ fn walk_once<'a>(
             continue;
         }
         let current = nodes[index].vertex_id.clone();
-        let graph = source.index();
-        let outbound = (!matches!(opts.direction, Direction::Inbound))
-            .then(|| graph.adjacent(&current, true))
-            .into_iter()
-            .flatten()
-            .map(|edge| (edge, edge.to));
-        // A self-loop moved since the index was built is still one step.
-        let inbound = (!matches!(opts.direction, Direction::Outbound))
-            .then(|| graph.adjacent(&current, false))
-            .into_iter()
-            .flatten()
-            .filter(|edge| !matches!(opts.direction, Direction::Any) || edge.from != edge.to)
-            .map(|edge| (edge, edge.from));
-        for (entry, neighbor) in outbound.chain(inbound) {
-            let key = entry.key.as_str();
-            let next = if projected {
-                if opts
-                    .min_confidence
-                    .is_some_and(|min| entry.confidence < min)
-                {
-                    continue;
-                }
-                let Some(id) = neighbor else {
-                    continue;
-                };
-                let name = &graph.vertices[id].name;
-                if on_path(&nodes, index, name) {
-                    continue;
-                }
-                name.to_string()
-            } else {
-                let Some((edge, _)) = load(key)? else {
-                    continue;
-                };
-                if !edge_matches(&edge, &current, opts.direction)
-                    || opts
-                        .min_confidence
-                        .is_some_and(|min| confidence(&edge) < min)
-                {
-                    continue;
-                }
-                let Some(next) = next_vertex(&edge, &current, opts.direction) else {
-                    continue;
-                };
-                if on_path(&nodes, index, &next) {
-                    continue;
-                }
-                next
+        for step in steps(source, &current, opts) {
+            let own = step.edge.confidence;
+            if opts.min_confidence.is_some_and(|min| own < min) {
+                continue;
+            }
+            let Some(next) = &step.edge.vertex else {
+                continue;
             };
+            let confidence = nodes[index].confidence * own;
+            match &reached {
+                None if on_path(&nodes, index, next) => continue,
+                None => {}
+                Some(reached) => {
+                    if let Some(&known) = reached.get(&**next) {
+                        // One level down nothing is expanded yet, so a better
+                        // path there can still take the vertex over.
+                        if nodes[known].depth == depth + 1 && confidence > nodes[known].confidence {
+                            let bytes = nodes[index].bytes.saturating_add(vertex(next)?.1);
+                            let node = &mut nodes[known];
+                            (node.edge, node.parent) = (Some(step.id), Some(index));
+                            (node.confidence, node.bytes) = (confidence, bytes);
+                        }
+                        continue;
+                    }
+                }
+            }
             expanded += 1;
             if expanded > MAX_TRAVERSAL_PATHS {
-                return Err(cognigraph_core::traversal_budget_exceeded(start_vertex));
+                return Err(cognigraph_core::traversal_budget_exceeded(
+                    start_vertex,
+                    opts,
+                ));
             }
-            let (next_doc, vertex_bytes) = vertex(&next)?;
+            let (next_doc, vertex_bytes) = vertex(next)?;
             let bytes = nodes[index].bytes.saturating_add(vertex_bytes);
+            if let Some(reached) = &mut reached {
+                reached.insert(next.clone(), nodes.len());
+            }
             nodes.push(Node {
-                vertex_id: next,
+                vertex_id: next.clone(),
                 vertex: next_doc,
-                edge: Some(key),
+                edge: Some(step.id),
                 parent: Some(index),
                 depth: depth + 1,
+                confidence,
                 bytes,
             });
             queue.push_back(nodes.len() - 1);
@@ -208,8 +222,8 @@ fn path_to<'a>(
     nodes: &[Node<'a>],
     index: usize,
     opts: &TraversalOpts,
-    load: &mut impl FnMut(&'a str) -> Result<Option<Shared>>,
-) -> Result<Option<(TraversalPath, usize)>> {
+    load: &mut impl FnMut(EdgeId<'a>) -> Result<Shared>,
+) -> Result<(TraversalPath, usize)> {
     let mut bytes = nodes[index].bytes;
     let depth = nodes[index].depth;
     let mut vertices = Vec::with_capacity(depth + 1);
@@ -218,10 +232,8 @@ fn path_to<'a>(
     while let Some(position) = at {
         let node = &nodes[position];
         vertices.push(node.vertex.clone());
-        if let Some(key) = node.edge {
-            let Some((edge, len)) = load(key)? else {
-                return Ok(None);
-            };
+        if let Some(id) = node.edge {
+            let (edge, len) = load(id)?;
             bytes = bytes.saturating_add(len);
             edges.push(edge);
         }
@@ -231,7 +243,7 @@ fn path_to<'a>(
     edges.reverse();
     let score = edges.iter().map(|edge| confidence(edge)).product::<f64>()
         * opts.path_decay.powi(depth as i32);
-    Ok(Some((
+    Ok((
         TraversalPath {
             vertices,
             edges,
@@ -239,5 +251,5 @@ fn path_to<'a>(
             score,
         },
         bytes,
-    )))
+    ))
 }

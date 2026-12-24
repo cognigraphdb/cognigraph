@@ -8,13 +8,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cognigraph_core::{FieldPredicate, IndexLookup, SortOrder};
 use serde_json::Value;
 
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
 use super::eval::eval_expr;
+use super::join_index::JoinIndex;
 use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
-use super::pipeline::{apply_collect_sort_limit, apply_projection};
+use super::pipeline::{apply_projection, apply_sort_limit, collect_rows};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
 /// Materialized rows per For site.
@@ -37,16 +39,12 @@ pub(super) enum SiteRows {
     /// them — O(outer x site) environment clones. Grouping once turns the
     /// per-row cost into a hash lookup.
     ///
-    /// Only STRING values are bucketed. A string can never equal a non-string
-    /// under `values_equal`, so restricting the index to strings lets the
-    /// lookup skip every other document without changing which rows survive;
-    /// a non-string correlated key falls back to the full expansion.
+    /// Keys of every type are looked up; see [`JoinIndex`].
     IndexedDocs {
         docs: Vec<Arc<Value>>,
-        path: Vec<String>,
-        buckets: HashMap<String, Vec<usize>>,
+        index: JoinIndex,
     },
-    /// Vector-search / traversal results — full environments because those
+    /// Search / traversal results — full environments because those
     /// sources bind more than one variable (score, edge/path vars).
     Envs(Vec<Env>),
     /// A traversal whose start depends on the enclosing row (D2), so it cannot
@@ -130,16 +128,8 @@ fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Val
     }
 }
 
-/// Value at `path` inside `doc`, mirroring `eval_identifier`: a missing
+/// Value at `path` inside `doc`, mirroring `identifier_ref`: a missing
 /// segment yields null rather than an error.
-fn doc_path_value<'a>(doc: &'a Value, path: &[String]) -> Option<&'a Value> {
-    let mut value = doc;
-    for part in path {
-        value = value.get(part)?;
-    }
-    Some(value)
-}
-
 pub(super) type Materialized = HashMap<usize, SiteRows>;
 
 /// Per-stage execution statistics: rows/runs from settled phases, plus all
@@ -161,9 +151,26 @@ pub(super) struct SiteStat {
     pub fetches: u64,
 }
 
+/// What a collection was read by.
+#[derive(Debug, Default)]
+pub(super) struct SiteFilter {
+    pub predicates: Vec<FieldPredicate>,
+    /// How many of them, the last ones, came from rows read before.
+    pub joined: usize,
+    /// The index that gave the first rows of a SORT, and the order.
+    pub in_order: Option<(IndexLookup, SortOrder)>,
+}
+
+impl SiteFilter {
+    pub fn joined(&self) -> &[FieldPredicate] {
+        &self.predicates[self.predicates.len() - self.joined..]
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct AnalyzeState {
     pub sites: HashMap<usize, SiteStat>,
+    pub filters: HashMap<usize, SiteFilter>,
     pub stages: Vec<StageStat>,
     pub document_fetches: u64,
     pub document_fetch_ms: f64,
@@ -292,6 +299,14 @@ impl<'a> RunCx<'a> {
         }
     }
 
+    pub fn record_filter(&self, site: usize, filter: SiteFilter) {
+        if let Some(analyze) = &self.analyze
+            && let Ok(mut state) = analyze.lock()
+        {
+            state.filters.insert(site, filter);
+        }
+    }
+
     pub(super) fn record_stage(&self, stage: usize, rows: usize) {
         if let Some(analyze) = &self.analyze
             && let Ok(mut state) = analyze.lock()
@@ -321,7 +336,7 @@ impl<'a> RunCx<'a> {
     /// Called before a scan, a traversal or an `UPSERT` search starts. A
     /// read in progress cannot be interrupted, so a query that ran out of
     /// time or was cancelled during one stops here instead of starting the
-    /// next. (A vector search is always the query's first source, so no read
+    /// next. (A search is always the query's first source, so no read
     /// comes before it.) Returns how many rows the read may fetch: `wanted`,
     /// the read's own limit, but no more than [`Self::fetch_allowance`].
     pub fn begin_source_read(
@@ -441,8 +456,7 @@ pub(super) fn stage_count(plan: &LogicalPlan) -> usize {
             _ => 1,
         })
         .sum();
-    body + usize::from(plan.collect.is_some())
-        + usize::from(plan.sort.is_some())
+    body + usize::from(plan.sort.is_some())
         + usize::from(plan.limit.is_some())
         + usize::from(plan.projection.is_some())
 }
@@ -450,14 +464,16 @@ pub(super) fn stage_count(plan: &LogicalPlan) -> usize {
 /// Number of For sites a plan consumes, nested subqueries included — used
 /// to keep site numbering aligned across per-row subquery re-executions.
 pub(super) fn count_sites(plan: &LogicalPlan) -> usize {
-    plan.body
-        .iter()
-        .map(|op| match op {
-            PlanOp::For { .. } => 1,
-            PlanOp::LetSubquery { plan, .. } => count_sites(plan),
-            _ => 0,
-        })
-        .sum()
+    plan.body.iter().map(count_op_sites).sum()
+}
+
+/// The sites one op of a body consumes.
+pub(super) fn count_op_sites(op: &PlanOp) -> usize {
+    match op {
+        PlanOp::For { .. } => 1,
+        PlanOp::LetSubquery { plan, .. } => count_sites(plan),
+        _ => 0,
+    }
 }
 
 /// Execute a full plan (body + tail) from an initial environment.
@@ -498,7 +514,7 @@ fn run_plan_staged(
 }
 
 /// Rows that survived the head of a plan — the body before the deferred
-/// suffix, then COLLECT/SORT/LIMIT — plus the positional counters the
+/// suffix, then SORT/LIMIT — plus the positional counters the
 /// deferred suffix and the projection will use. Splitting the plan here lets
 /// the backend fetch-and-retry loop repeat only the phase that actually
 /// recorded a miss.
@@ -559,17 +575,13 @@ fn run_plan_head_staged(
     let deferred_site = *site;
     let deferred_stage = *stage;
     for op in &plan.body[split..] {
-        match op {
-            PlanOp::For { .. } => *site += 1,
-            PlanOp::LetSubquery { plan: subplan, .. } => {
-                *site += count_sites(subplan);
-                *stage += stage_count(subplan);
-            }
-            _ => {}
-        }
+        *site += count_op_sites(op);
         *stage += 1;
+        if let PlanOp::LetSubquery { plan: subplan, .. } = op {
+            *stage += stage_count(subplan);
+        }
     }
-    apply_collect_sort_limit(plan, &mut rows, cx, stage)?;
+    apply_sort_limit(plan, &mut rows, cx, stage)?;
     Ok(HeadRows {
         rows,
         deferred_site,
@@ -612,7 +624,8 @@ pub(super) fn run_plan_deferred_tail(
     apply_projection(plan, &mut rows, cx, &mut stage)
 }
 
-fn deferred_split(plan: &LogicalPlan) -> usize {
+/// Where the part of the body that runs after `LIMIT` starts.
+pub(super) fn deferred_split(plan: &LogicalPlan) -> usize {
     plan.deferred_start
         .unwrap_or(plan.body.len())
         .min(plan.body.len())
@@ -795,6 +808,11 @@ fn run_ops(
                 cx.record_stage(*stage, rows.len());
                 *stage += 1;
             }
+            PlanOp::Collect(collect) => {
+                rows = collect_rows(collect, &rows, cx)?;
+                cx.record_stage(*stage, rows.len());
+                *stage += 1;
+            }
         }
     }
     Ok(rows)
@@ -806,9 +824,10 @@ fn index_site(
     site: usize,
     path: &[String],
     collection: &str,
+    deadline: &Deadline,
 ) -> Result<(), ExecutionError> {
-    if let Some(SiteRows::IndexedDocs { path: existing, .. }) = materialized.get(&site)
-        && existing == path
+    if let Some(SiteRows::IndexedDocs { index, .. }) = materialized.get(&site)
+        && index.is_on(path)
     {
         return Ok(());
     }
@@ -823,20 +842,8 @@ fn index_site(
             return Err(ExecutionError::CollectionNotFound(collection.to_string()));
         }
     };
-    let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, doc) in docs.iter().enumerate() {
-        if let Some(Value::String(key)) = doc_path_value(doc, path) {
-            buckets.entry(key.clone()).or_default().push(i);
-        }
-    }
-    materialized.insert(
-        site,
-        SiteRows::IndexedDocs {
-            docs,
-            path: path.to_vec(),
-            buckets,
-        },
-    );
+    let index = JoinIndex::build(&docs, path, deadline)?;
+    materialized.insert(site, SiteRows::IndexedDocs { docs, index });
     Ok(())
 }
 
@@ -853,7 +860,7 @@ fn correlated_eq_hint(
     var: &str,
     row: &Env,
 ) -> Option<(Vec<String>, crate::ast::Expr)> {
-    for op in &plan.body {
+    for op in plan.row_ops() {
         if let PlanOp::Filter(filter) = op
             && let Some(hint) = eq_conjunct(filter, var, row)
         {
@@ -912,6 +919,7 @@ fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
         Expr::Binary { left, right, .. } => bound_in(left, row) && bound_in(right, row),
         Expr::FunctionCall { args, .. } => args.iter().all(|a| bound_in(a, row)),
         Expr::Field { base, .. } => bound_in(base, row),
+        Expr::Index { base, index } => bound_in(base, row) && bound_in(index, row),
         Expr::Conditional {
             condition,
             then_branch,
@@ -936,6 +944,7 @@ pub(super) fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
         Expr::Binary { left, right, .. } => mentions_var(left, var) || mentions_var(right, var),
         Expr::FunctionCall { args, .. } => args.iter().any(|a| mentions_var(a, var)),
         Expr::Field { base, .. } => mentions_var(base, var),
+        Expr::Index { base, index } => mentions_var(base, var) || mentions_var(index, var),
         Expr::Conditional {
             condition,
             then_branch,
@@ -1008,9 +1017,8 @@ fn expand_for(
             // serve each outer row by hash lookup instead of expanding the
             // whole site and letting FILTER throw it away.
             if let Some((path, expr)) = correlated_eq {
-                index_site(materialized, this_site, path, collection)?;
-                let Some(SiteRows::IndexedDocs { docs, buckets, .. }) =
-                    materialized.get(&this_site)
+                index_site(materialized, this_site, path, collection, &cx.deadline)?;
+                let Some(SiteRows::IndexedDocs { docs, index }) = materialized.get(&this_site)
                 else {
                     return Err(ExecutionError::CollectionNotFound(collection.clone()));
                 };
@@ -1020,37 +1028,17 @@ fn expand_for(
                 let mut ticks = 0u32;
                 for env in &rows {
                     cx.deadline.check()?;
-                    match eval_expr(expr, env, &cx.eval())? {
-                        Value::String(key) => {
-                            let matches = buckets.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                            cx.charge_joined(
-                                env,
-                                matches.len(),
-                                per_row.saturating_mul(matches.len() as u64),
-                            )?;
-                            for &i in matches {
-                                cx.deadline.check_every(&mut ticks)?;
-                                let mut next = env.clone();
-                                next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[i])));
-                                out.push(next);
-                            }
-                        }
-                        // Non-string key: the index cannot answer it, so fall
-                        // back to the full expansion for this row only. It is
-                        // charged like any other join before it is built.
-                        _ => {
-                            cx.charge_joined(
-                                env,
-                                docs.len(),
-                                per_row.saturating_mul(docs.len() as u64),
-                            )?;
-                            for doc in docs {
-                                cx.deadline.check_every(&mut ticks)?;
-                                let mut next = env.clone();
-                                next.insert(var.to_string(), Binding::Row(Arc::clone(doc)));
-                                out.push(next);
-                            }
-                        }
+                    let matches = index.candidates(&eval_expr(expr, env, &cx.eval())?);
+                    cx.charge_joined(
+                        env,
+                        matches.len(),
+                        per_row.saturating_mul(matches.len() as u64),
+                    )?;
+                    for &at in matches {
+                        cx.deadline.check_every(&mut ticks)?;
+                        let mut next = env.clone();
+                        next.insert(var.to_string(), Binding::Row(Arc::clone(&docs[at])));
+                        out.push(next);
                     }
                 }
                 return Ok(out);
@@ -1156,8 +1144,10 @@ fn expand_for(
             }
             Ok(out)
         }
-        PlanSource::VectorSearch { .. } | PlanSource::Traversal { .. } => {
-            // An uncorrelated traversal (and every VECTOR_SEARCH) is
+        PlanSource::VectorSearch { .. }
+        | PlanSource::TextSearch { .. }
+        | PlanSource::Traversal { .. } => {
+            // An uncorrelated traversal (and every search) is
             // materialized before the run. In the first-FOR case `rows` is the
             // single synthetic env, and the site moves out without a clone.
             let outermost = rows.len() == 1 && rows[0].is_empty();

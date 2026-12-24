@@ -1,0 +1,1 @@
+EXPLAIN FOR d IN documents FILTER d.`first-name` == 1 AND d.meta["a.b"] == 2 AND d["title"] == "x" RETURN d["Zoë"]

@@ -47,7 +47,7 @@ fn injected(error: impl std::fmt::Display, row: &str) {
 }
 
 fn traversal(depth: u32) -> TraversalOpts {
-    serde_json::from_value(json!({"edge_collection": "links", "max_depth": depth})).unwrap()
+    serde_json::from_value(json!({"edges": [{"collection": "links"}], "max_depth": depth})).unwrap()
 }
 
 #[tokio::test]
@@ -141,6 +141,7 @@ async fn vector_search_fails_on_an_unreadable_candidate(storage: StorageMode) {
         threshold: None,
         limit: 3,
         model_name: None,
+        filter: Vec::new(),
     };
     let hits = backend
         .vector_search("vecs", &[1.0, 0.0], &opts)

@@ -28,17 +28,19 @@ describe("CGQL editor validation", () => {
     const query = "FOR d documents\nRETURN d";
     const diagnostic = diagnosticFromCgqlError(
       query,
-      "Query execution error: parse error at line 2, column 7: expected kw_in",
+      "Query execution error: parse error at line 2, column 7: unexpected `documents`: expected `,` or IN",
       1,
     );
     expect(diagnostic.from).toBe(6);
-    expect(diagnostic.message).toBe("expected kw_in");
+    expect(diagnostic.message).toBe("unexpected `documents`: expected `,` or IN");
   });
 
   test("marks unknown identifiers and missing bind variables", () => {
     const query = "FOR d IN documents FILTER nope == @missing RETURN d";
     expect(diagnosticFromCgqlError(query, "identifier `nope` is not in scope", 0).from).toBe(26);
     expect(diagnosticFromCgqlError(query, "missing bind variables: missing", 0).from).toBe(34);
+    const misspelt = "Validation error: unknown function `LENGHT`; did you mean `LENGTH`?";
+    expect(diagnosticFromCgqlError("RETURN [LENGTH([]), LENGHT([])]", misspelt, 0).from).toBe(20);
   });
 
   test("accepts only JSON objects as bind variables", () => {
@@ -49,7 +51,7 @@ describe("CGQL editor validation", () => {
 
   test("reports missing bind variables outside strings and comments", () => {
     const query =
-      'FOR d IN documents // ignore @comment\n  FILTER d.category == @category AND d.note == "@literal"\n  RETURN d';
+      'FOR d IN documents // ignore @comment\n  FILTER d.category == @category AND d.note == "@literal" AND d.`@name` == 1\n  RETURN d';
     expect(missingBindVariableDiagnostics(query, {})).toEqual([
       expect.objectContaining({
         from: query.indexOf("@category"),

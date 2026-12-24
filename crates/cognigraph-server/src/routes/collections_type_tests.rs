@@ -129,3 +129,53 @@ async fn a_write_of_the_other_kind_is_refused_in_the_catalog_s_words() {
         );
     }
 }
+
+/// What `POST /api/collections` answers to a body, status and text.
+async fn post(state: &AppState, body: Value) -> (u16, String) {
+    use axum::body::{Body, to_bytes};
+    use tower::ServiceExt;
+
+    let request = axum::http::Request::post("/")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let answer = router().with_state(state.clone()).oneshot(request);
+    let answer = answer.await.unwrap();
+    let status = answer.status().as_u16();
+    let text = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(text.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn a_field_the_route_does_not_know_creates_nothing() {
+    let state = AppState::new(NativeBackend::new());
+    for (body, field) in [
+        // A snapshot calls the type of a collection `type`.
+        (json!({"name": "links", "type": "edge"}), "type"),
+        (json!({"name": "links", "type": "document"}), "type"),
+        (json!({"name": "links", "type": null}), "type"),
+        (
+            json!({"name": "links", "collection_type": "edge", "type": "edge"}),
+            "type",
+        ),
+        (
+            json!({"name": "links", "collectionType": "edge"}),
+            "collectionType",
+        ),
+        (json!({"name": "links", "indexes": []}), "indexes"),
+    ] {
+        let (status, text) = post(&state, body.clone()).await;
+        assert_eq!(status, 422, "{body}: {text}");
+        let told = format!("unknown field `{field}`, expected `name` or `collection_type`");
+        assert!(text.contains(&told), "{body}: {text}");
+        assert!(state.backend.list_collections().await.unwrap().is_empty());
+    }
+    let (status, text) = post(&state, json!({"name": "links", "collection_type": "edge"})).await;
+    assert_eq!((status, text.contains("\"edge\"")), (200, true), "{text}");
+    let (status, text) = post(&state, json!({"name": "notes", "collection_type": null})).await;
+    assert_eq!(
+        (status, text.contains("\"document\"")),
+        (200, true),
+        "{text}"
+    );
+}

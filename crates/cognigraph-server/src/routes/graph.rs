@@ -3,7 +3,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 
-use cognigraph_core::{Direction, TraversalOpts};
+use cognigraph_core::{Direction, EdgeSource, TraversalOpts};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -175,10 +175,10 @@ async fn traverse(
     let opts = TraversalOpts {
         max_depth: req.max_depth,
         min_depth: req.min_depth,
-        direction: req.direction,
-        edge_collection: req.edge_collection,
+        edges: vec![EdgeSource::new(req.edge_collection, req.direction)],
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
+        unique_vertices: Default::default(),
     };
 
     let backend = state.backend.clone();

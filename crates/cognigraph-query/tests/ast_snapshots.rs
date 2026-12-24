@@ -44,7 +44,6 @@ fn collection_query_ast_shape() {
                 }
             ],
             "distinct": false,
-            "collect": null,
             "mutation": null,
             "sort": {
                 "collation": null,
@@ -98,9 +97,11 @@ fn traversal_query_ast_shape() {
                             "path_var": "p",
                             "min_depth": 1,
                             "max_depth": 3,
-                            "direction": "Outbound",
                             "start": { "BindVar": "start" },
-                            "edge_collection": "relationships"
+                            "edges": [
+                                { "collection": "relationships", "direction": "Outbound" }
+                            ],
+                            "options": []
                         }
                     }
                 },
@@ -115,7 +116,6 @@ fn traversal_query_ast_shape() {
                 }
             ],
             "distinct": false,
-            "collect": null,
             "mutation": null,
             "sort": null,
             "limit": null,
@@ -161,13 +161,13 @@ fn vector_query_ast_shape() {
                         "VectorSearch": {
                             "var": "d",
                             "collection": "documents",
-                            "vector": { "BindVar": "embedding" }
+                            "vector": { "BindVar": "embedding" },
+                            "options": []
                         }
                     }
                 }
             ],
             "distinct": false,
-            "collect": null,
             "mutation": null,
             "sort": null,
             "limit": {

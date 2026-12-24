@@ -1,0 +1,5 @@
+FOR d IN documents
+FILTER d._key IN ["b", "d"]
+LET small = KEEP(d, "_key", "score", "note", "nested")
+SORT d._key
+RETURN [MERGE(small, { score: 10, added: d.title }), UNSET(small, "score", ["nested"]), MERGE(d, d.missing), KEEP(d.nested, "list")]

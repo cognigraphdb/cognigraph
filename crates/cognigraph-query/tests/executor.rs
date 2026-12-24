@@ -312,7 +312,7 @@ fn explain_analyze_reports_stage_statistics() {
     assert_eq!(stage("FILTER")["rows"], 2, "n >= 2 keeps two rows");
     // The correlated subquery ran once per surviving outer row.
     assert_eq!(stage("FOR x")["runs"], 2);
-    assert_eq!(stage("FOR x")["rows"], 6, "3 scanned rows per run");
+    assert_eq!(stage("FOR x")["rows"], 2, "one document matches per run");
     assert_eq!(stage("RETURN")["rows"], 2);
     assert_eq!(doc["stats"]["result_rows"], 2);
     // Sources: the outer scan and the subquery scan, each materialized once.
@@ -411,8 +411,7 @@ fn correlated_subquery_equality_matches_the_unindexed_expansion() {
     .unwrap();
     assert_eq!(rows, vec![json!(2), json!(1), json!(0)]);
 
-    // A NON-string correlated key must fall back to the full expansion and
-    // still find the numeric endpoint.
+    // A number is looked up the same way and finds the numeric endpoint.
     let rows = parse_and_execute(
         "FOR n IN [7] LET r = (FOR e IN links FILTER e._to == n RETURN e._id) RETURN r",
         &dataset,
@@ -644,11 +643,10 @@ fn desugars_subqueries_in_expression_position() {
     assert_eq!(rows, vec![json!("many")]);
 }
 
-/// The one position the lift is NOT valid: COLLECT drops row variables, so a
-/// subquery after it would not see what it reads. Refused with an explanation
-/// rather than silently answering from the wrong scope.
+/// After a COLLECT the lifted LET runs for each group, so a subquery there
+/// sees the names the COLLECT makes and is refused what ended at it.
 #[test]
-fn refuses_to_lift_a_subquery_past_collect() {
+fn lifts_a_subquery_after_collect_into_the_groups() {
     let dataset = InMemoryDataset::new().with_collection(
         "rows",
         vec![
@@ -656,19 +654,26 @@ fn refuses_to_lift_a_subquery_past_collect() {
             json!({ "_id": "rows/b", "k": 1 }),
         ],
     );
-    let err = cognigraph_query::parse_query(
-        "FOR r IN rows COLLECT k = r.k WITH COUNT INTO n \
-         RETURN { k: k, extra: LENGTH((FOR x IN rows RETURN 1)) }",
-    )
-    .unwrap_err();
-    let message = err.to_string();
-    assert!(message.contains("COLLECT"), "message: {message}");
+    let grouped = |filter: &str| {
+        parse_and_execute(
+            &format!(
+                "FOR r IN rows COLLECT k = r.k WITH COUNT INTO n \
+                 RETURN {{ k: k, extra: LENGTH((FOR x IN rows {filter} RETURN 1)), n: n }}"
+            ),
+            &dataset,
+            &HashMap::new(),
+        )
+    };
+    let expected = vec![json!({ "k": 1, "extra": 2, "n": 2 })];
+    assert_eq!(grouped("").unwrap(), expected);
+    assert_eq!(grouped("FILTER x.k == k").unwrap(), expected);
+    let error = grouped("FILTER x.k == r.k").unwrap_err();
     assert!(
-        message.contains("LET"),
-        "should say what to do instead: {message}"
+        error.to_string().contains("`r` ends at the COLLECT"),
+        "{error}"
     );
 
-    // The same query with the LET written before the COLLECT is accepted.
+    // The same with the LET written before the COLLECT.
     let rows = parse_and_execute(
         "FOR r IN rows LET extra = LENGTH((FOR x IN rows RETURN 1)) \
          COLLECT k = r.k, e = extra WITH COUNT INTO n RETURN { k: k, extra: e, n: n }",
@@ -676,7 +681,7 @@ fn refuses_to_lift_a_subquery_past_collect() {
         &HashMap::new(),
     )
     .unwrap();
-    assert_eq!(rows, vec![json!({ "k": 1, "extra": 2, "n": 2 })]);
+    assert_eq!(rows, expected);
 }
 
 /// D6 — array helpers. `SLICE` was wanted immediately (top-N of a subquery

@@ -63,7 +63,7 @@ async fn client_plan_errors_return_matching_bad_requests_before_backend_access()
     for query in [
         "RETURN",
         "RETURN unknown",
-        include_str!("../../../cognigraph-query/tests/corpus/parse_err/sq_postcollect_return.cgql"),
+        include_str!("../../../cognigraph-query/tests/corpus/parse_err/sq_mutation_return.cgql"),
         include_str!("../../../cognigraph-query/tests/corpus/validate_err/sq_into_inline.cgql"),
     ] {
         for prefix in ["", "EXPLAIN ", "EXPLAIN ANALYZE "] {

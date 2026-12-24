@@ -120,7 +120,7 @@ fn exit_codes_and_the_stdout_report() {
     );
     assert_eq!(rejected.status.code(), Some(3));
     let report: serde_json::Value = serde_json::from_slice(&rejected.stdout).unwrap();
-    assert_eq!(report["errors"].as_array().unwrap().len(), 5);
+    assert_eq!(report["errors"].as_array().unwrap().len(), 3);
 
     let dry = import(
         &fixture("3.12/vpack"),

@@ -2,7 +2,7 @@
 //! native backend.
 
 use cognigraph_core::{
-    CollectionType, Direction, FieldPredicate, GraphBackend, PredicateOp, TraversalOpts,
+    CollectionType, Direction, EdgeSource, FieldPredicate, GraphBackend, PredicateOp, TraversalOpts,
 };
 use cognigraph_native::NativeBackend;
 use serde_json::json;
@@ -98,6 +98,7 @@ async fn sidecar_mode_full_lifecycle() {
         threshold: None,
         limit: 5,
         model_name: None,
+        filter: Vec::new(),
     };
     let hits = backend.vector_search("vecs", &query, &opts).await.unwrap();
     assert_eq!(hits.len(), 5);
@@ -155,6 +156,7 @@ async fn sidecar_delta_avoids_rebuilds() {
         threshold: None,
         limit: 3,
         model_name: None,
+        filter: Vec::new(),
     };
     backend
         .vector_search("vecs", &[1.0, 0.0], &opts)
@@ -333,6 +335,7 @@ async fn paged_mode_conformance_and_lifecycle() {
                 threshold: None,
                 limit: 3,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await
@@ -344,10 +347,10 @@ async fn paged_mode_conformance_and_lifecycle() {
             &TraversalOpts {
                 max_depth: 1,
                 min_depth: 1,
-                direction: Direction::Outbound,
-                edge_collection: "rels".into(),
+                edges: vec![EdgeSource::new("rels", Direction::Outbound)],
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

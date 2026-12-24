@@ -402,8 +402,9 @@ pub trait GraphBackend: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// The index `list_documents_filtered` reads instead of scanning when a
-    /// predicate is `path == value`: `"primary"` for `_key`, otherwise an
+    /// The index `list_documents_filtered` can read instead of scanning when
+    /// a predicate is `path == value`, or `path IN values` with a short list
+    /// of such values: `"primary"` for `_key`, otherwise an
     /// index name from `list_indexes`. `value` is `None` when it is not yet
     /// known (EXPLAIN over a bind variable); the answer then covers the
     /// values the backend can look up. Results never depend on it — it
@@ -417,7 +418,58 @@ pub trait GraphBackend: Send + Sync {
         Ok(None)
     }
 
-    /// Whether the named index answers equality filters (the index
+    /// The index `list_documents_filtered` reads for exactly this filter,
+    /// `None` when it scans. `equality_index` says which index can answer a
+    /// predicate; this one says which of them did, and whether an `IN` list
+    /// was short enough to be looked up at all.
+    async fn filter_index(
+        &self,
+        _collection: &str,
+        _predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        Ok(None)
+    }
+
+    /// The index, if any, that keeps its documents in an order this filter and
+    /// `sort` can be read in: with `==` on its first fields, then a range
+    /// (`<`, `<=`, `>`, `>=`) on the next one, or the fields of the sort.
+    /// `filter` holds the comparisons an index can look up ([`is_looked_up`]).
+    /// Without a sort it is an index for a range. It describes what can be
+    /// read, for EXPLAIN; whether it is depends on the values and the limit.
+    async fn ordered_index(
+        &self,
+        _collection: &str,
+        _filter: &[ComparedField],
+        _sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        Ok(None)
+    }
+
+    /// The first `limit` documents of `collection` that match `predicates`,
+    /// in the order of `sort`, read through an index without reading the rest
+    /// of the collection. `None` when no index keeps that order or a scan
+    /// costs less: the caller then reads the collection and sorts it.
+    /// Predicates and `fields` mean what they mean in
+    /// [`GraphBackend::list_documents_filtered`].
+    async fn list_documents_sorted(
+        &self,
+        _collection: &str,
+        _predicates: &[FieldPredicate],
+        _sort: &SortOrder,
+        _fields: Option<&[String]>,
+        _limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        Ok(None)
+    }
+
+    /// How many documents a collection holds, when the backend knows without
+    /// reading them. CGQL uses it to decide whether a join is worth
+    /// narrowing to the values its outer rows have; without it none is.
+    async fn document_count(&self, _collection: &str) -> Result<Option<usize>> {
+        Ok(None)
+    }
+
+    /// Whether the named index answers filters at all (the index
     /// listing's `used_for_reads`). It describes the access path only;
     /// results never depend on it. The default is a backend that reads none.
     async fn index_answers_equality(&self, _collection: &str, _name: &str) -> Result<bool> {

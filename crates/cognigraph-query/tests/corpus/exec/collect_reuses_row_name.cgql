@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT d = { score: d.category == null ? 2 : 1 } WITH COUNT INTO n FILTER d.score == 2 RETURN { d, n }

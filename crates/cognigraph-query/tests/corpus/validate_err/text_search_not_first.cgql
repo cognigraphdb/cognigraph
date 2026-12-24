@@ -1,0 +1,1 @@
+FOR a IN documents FOR d IN TEXT_SEARCH(documents, "rust", ["content"]) RETURN d

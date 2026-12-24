@@ -1,7 +1,8 @@
 # ArangoDB dump import contract
 
 - Status: contract frozen 2026-09-23; implemented in
-  v2.7.31 by `cognigraph import --from-arangodump`.
+  v2.7.31 by `cognigraph import --from-arangodump`. Collection names were
+  widened on 2026-12-23 to every name CGQL can quote.
 - Executable form: [`scripts/arangodump_reader.ts`](../../scripts/arangodump_reader.ts),
   qualified against the [fixtures](../../fixtures/arangodump/README.md) by
   `bun scripts/check-arangodump-fixtures.ts`
@@ -136,12 +137,16 @@ ArangoDB writes none for an empty collection (`missing_data_file`).
   structure may declare a given `parameters.name`. A second declaration
   gives `duplicate_collection` with the collection name and the second
   structure file. Several numbered data parts under one structure are valid.
-- **Names.** A collection name must be a CGQL identifier
-  (`[A-Za-z][A-Za-z0-9_]*`, so `order-lines` and extended Unicode names are
-  `incompatible_collection_name`) and must not be a CGQL reserved word or a
-  collection the server owns (`count`, `facts`, `entities`, `side_views`…:
-  `reserved_collection_name`). The reader takes both lists from the server
-  sources. V1 does not rename.
+- **Names.** A collection keeps its name, whatever it is spelled with:
+  `order-lines`, `filter` and extended Unicode names are imported, and CGQL
+  reads them [between backticks](cgql.md#names). Two kinds of name are refused.
+  A name nothing could address gives `incompatible_collection_name`: an empty
+  one, one with a slash or NUL, or one that begins with `$sq`, `$edge_` or
+  `$path_`, which CGQL keeps for its own variables. The name of a collection
+  the server owns (`facts`, `entities`, `side_views`…, in that exact case)
+  gives `reserved_collection_name`. The reader takes both lists from the server
+  sources. The import does not rename. Give such a collection another name in
+  ArangoDB before exporting it, also in the edges that point into it.
 - **Documents.** `_key` must be a non-empty string without NUL. An invalid
   key gives `invalid_document` with the data file and line. Keys must be
   unique per collection (`duplicate_key`). `_id`, when present, must equal

@@ -1,9 +1,7 @@
 //! Document CRUD bodies for the `GraphBackend` impl — synchronous inherent
 //! methods; `backend.rs` delegates to them.
 
-use cognigraph_core::{
-    CogniGraphError, CollectionType, DocumentId, FieldPredicate, PredicateOp, Result,
-};
+use cognigraph_core::{CogniGraphError, CollectionType, DocumentId, FieldPredicate, Result};
 use serde_json::Value;
 use std::ops::Bound;
 use tracing::debug;
@@ -352,16 +350,9 @@ impl NativeBackend {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return Ok(self
-                .require_store()?
-                .scan_collection_page(collection_name, limit, offset)?
+                .published_collection(collection_name)?
+                .scan_page(collection_name, limit, offset)?
                 .into_iter()
                 .map(|doc| self.without_vector(doc))
                 .collect());
@@ -384,16 +375,9 @@ impl NativeBackend {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return Ok(self
-                .require_store()?
-                .scan_collection_page(collection_name, limit, offset)?
+                .published_collection(collection_name)?
+                .scan_page(collection_name, limit, offset)?
                 .into_iter()
                 .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
@@ -443,16 +427,9 @@ impl NativeBackend {
         limit: usize,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return Ok(self
-                .require_store()?
-                .scan_collection_after_key(collection_name, after_key, limit)?
+                .published_collection(collection_name)?
+                .scan_after_key(collection_name, after_key, limit)?
                 .into_iter()
                 .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
@@ -471,50 +448,6 @@ impl NativeBackend {
     /// Filtered scan: predicates run BY REFERENCE before any clone, so a
     /// selective filter never materializes the losers (or their embedding
     /// arrays). Paging applies after filtering, per the trait contract.
-    /// Edge keys to consider when a predicate pins `_from`/`_to` to one vertex,
-    /// or None when no such predicate applies (caller falls back to the scan).
-    ///
-    /// Deliberately narrow: only `Eq` against a string on an EDGE collection.
-    /// Anything else — a range, a non-edge collection, a non-string value —
-    /// keeps the previous behaviour, so this can only make queries faster, never
-    /// change which rows they return.
-    fn adjacency_candidates(
-        &self,
-        collection_name: &str,
-        predicates: &[FieldPredicate],
-    ) -> Result<Option<Vec<String>>> {
-        let pinned = predicates.iter().find_map(|p| {
-            if p.op != PredicateOp::Eq || p.path.len() != 1 {
-                return None;
-            }
-            let vertex = p.value.as_str()?;
-            match p.path[0].as_str() {
-                "_from" => Some((true, vertex.to_string())),
-                "_to" => Some((false, vertex.to_string())),
-                _ => None,
-            }
-        });
-        let Some((outbound, vertex)) = pinned else {
-            return Ok(None);
-        };
-        {
-            let state = self.read_state()?;
-            let Some(kind) = state.collection_types.get(collection_name) else {
-                return Ok(None);
-            };
-            if *kind != CollectionType::Edge {
-                return Ok(None);
-            }
-        }
-        let index = self.edge_adjacency(collection_name)?;
-        Ok(Some(
-            index
-                .adjacent(&vertex, outbound)
-                .map(|edge| edge.key.clone())
-                .collect(),
-        ))
-    }
-
     pub(super) fn list_documents_filtered_impl(
         &self,
         collection_name: &str,
@@ -529,70 +462,34 @@ impl NativeBackend {
                 None => doc.clone(),
             }
         };
-        // An equality on `_from`/`_to` is an adjacency lookup, not a scan. The
-        // index already existed for traversal; using it here is what makes a
-        // correlated `FILTER e._to == <vertex>` affordable — on a 17.6k-edge
-        // collection the scan cost ~49 ms per outer row against ~3 ms for the
-        // indexed lookup.
-        // An equality on `_key`, on a single-field unique index or on every
-        // field of a non-unique index reads the holders the index names, the
-        // same way.
-        let candidates = match self.adjacency_candidates(collection_name, predicates)? {
-            Some(candidates) => Some(candidates),
-            None => {
-                let found = {
-                    let state = self.read_state()?;
-                    super::indexes::equality_candidates(&state, collection_name, predicates)
-                };
-                match found {
-                    Some(candidates) => Some(candidates),
-                    // A non-unique index that can answer is built on first use.
-                    None if self.build_lookups(collection_name, predicates)? => {
-                        let state = self.read_state()?;
-                        super::indexes::equality_candidates(&state, collection_name, predicates)
-                    }
-                    None => None,
-                }
-            }
-        };
+        let (state, candidates) = self.indexed_candidates(collection_name, predicates)?;
         let prepared = PredicateSet::new(predicates);
         if let Some(candidates) = candidates {
+            let stored = self.rows_of(state)?;
             let mut rows = Vec::new();
             let mut skipped = 0usize;
             let offset = offset.unwrap_or(0);
             let limit = limit.unwrap_or(usize::MAX);
-            for key in candidates {
+            for key in candidates.keys {
                 // The limit is checked before a row is read, as the scan's
                 // `take` does, so a limit of zero returns nothing.
                 if rows.len() >= limit {
                     break;
                 }
-                // Keep the candidate borrowed through rejection, offset and
-                // projection. Only a selected full row needs its own copy.
-                let (shared, state);
-                let candidate = if self.paged() {
-                    shared = self.fetch_paged(collection_name, &key)?;
-                    shared.as_deref()
-                } else {
-                    state = self.read_state()?;
-                    state
-                        .collections
-                        .get(collection_name)
-                        .and_then(|rows| rows.get(&key))
-                };
-                let Some(doc) = candidate else {
+                // Only a selected full row needs its own copy.
+                let Some(doc) = stored.get(collection_name, &key)? else {
                     continue;
                 };
                 // An index narrows by one predicate only; every predicate is
                 // still applied, so results are identical to the scan path.
-                if !prepared.matches(doc) {
+                if !prepared.matches(&doc) {
                     continue;
                 }
                 if skipped < offset {
                     skipped += 1;
                     continue;
                 }
-                rows.push(select(doc));
+                rows.push(select(&doc));
             }
             return Ok(rows);
         }
@@ -600,16 +497,10 @@ impl NativeBackend {
         self.filtered_scans
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
+            let stored = self.published_rows(&state, collection_name)?;
             drop(state);
-            return Ok(self
-                .require_store()?
-                .scan_collection_filtered(collection_name, predicates, limit, offset, |doc| {
+            return Ok(stored
+                .scan_filtered(collection_name, predicates, limit, offset, |doc| {
                     self.without_vector(doc)
                 })?
                 .into_iter()
@@ -619,7 +510,6 @@ impl NativeBackend {
                 })
                 .collect());
         }
-        let state = self.read_state()?;
         let collection = collection(&state, collection_name)?;
         Ok(collection
             .values()

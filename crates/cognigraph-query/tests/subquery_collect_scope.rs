@@ -116,7 +116,7 @@ fn an_outer_variable_is_out_of_scope_after_a_collect_in_a_subquery() {
     .unwrap();
     assert_eq!(
         cognigraph_query::validate_query(&query),
-        Err(ValidationError::UnknownIdentifier("p".into()))
+        Err(ValidationError::EndedAtCollect("p".into()))
     );
 }
 

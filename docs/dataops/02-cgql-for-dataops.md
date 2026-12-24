@@ -48,6 +48,15 @@ FOR d IN docs
   RETURN { status: status, n: n }
 ```
 
+A total, without a key. It is one row, 0 when nothing matches:
+
+```cgql
+FOR d IN docs
+  FILTER d.status == "failed"
+  COLLECT WITH COUNT INTO n
+  RETURN n
+```
+
 Aggregates:
 
 ```cgql
@@ -65,8 +74,22 @@ FOR d IN docs
   RETURN { year: year, titles: titles }
 ```
 
-After `COLLECT`, only the collect bindings are in scope — the row
-variable `d` is gone by design.
+How many different values, and only the groups that matter. `FILTER` and `LET`
+after `COLLECT` work on the groups:
+
+```cgql
+FOR c IN chunks_raw
+  COLLECT doc = c.doc_key
+  AGGREGATE langs = COUNT_DISTINCT(c.lang), chars = SUM(LENGTH(c.text))
+  WITH COUNT INTO chunks
+  FILTER chunks > 20
+  LET mean = chars / chunks
+  SORT mean DESC
+  RETURN { doc, chunks, langs, mean }
+```
+
+After `COLLECT`, only the names it makes are in scope — the row
+variable `c` is gone by design.
 
 Deduplication:
 
@@ -124,7 +147,37 @@ FOR v, e, p IN 1..3 OUTBOUND @start document_relations
 ```
 
 (bind `start` to e.g. `"docs/a1"`; directions: `OUTBOUND`, `INBOUND`,
-`ANY`). Vector search as a source:
+`ANY`). `e` is the last edge of each path, so this filter says nothing about
+the edges before it. To ask it of every edge, make it an option of the
+traversal, which then follows no edge below it. An edge without a confidence
+counts as `1`:
+
+```cgql
+FOR v, e, p IN 1..3 OUTBOUND @start document_relations
+  OPTIONS { minConfidence: 0.8 }
+  RETURN { vertex: v._id, hops: p.depth }
+```
+
+Links often sit in more than one collection. List them to let a path change from
+one to another, with a direction of its own where one points the other way:
+
+```cgql
+FOR v, e, p IN 1..3 OUTBOUND @start document_relations, INBOUND cites
+  RETURN { vertex: v._id, by: e._id, hops: p.depth }
+```
+
+A traversal returns a row for every path, so a document reached in three ways
+appears three times, and a densely linked graph soon has too many paths to
+list. To ask only what can be reached, take each document once, by its
+shortest path:
+
+```cgql
+FOR v, e, p IN 1..5 OUTBOUND @start document_relations
+  OPTIONS { minConfidence: 0.8, uniqueVertices: "global" }
+  RETURN { vertex: v._id, hops: p.depth }
+```
+
+Vector search as a source:
 
 ```cgql
 FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
@@ -135,6 +188,30 @@ FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
 
 The `_score >=` filter is pushed into the backend search as its
 threshold.
+
+To search only some of the documents, say so in `OPTIONS`. A `FILTER` would
+work on the nearest documents of the whole collection and could leave none:
+
+```cgql
+FOR d IN VECTOR_SEARCH(chunks_raw, @embedding)
+  OPTIONS { filter: d.source == "handbook" AND d.year >= 2024 }
+  LIMIT 10
+  RETURN { key: d._key, score: d._score }
+```
+
+Full-text search as a source, here to count the hits per source system. It
+needs no embeddings:
+
+```cgql
+FOR d IN TEXT_SEARCH(chunks_raw, @query, ["title", "content"])
+  COLLECT source = d.source WITH COUNT INTO hits
+  SORT hits DESC
+  RETURN { source, hits }
+```
+
+A `FILTER`, `SORT` or `COLLECT` works on the 100 best hits, or on
+`offset + count` of the `LIMIT` when that is larger. `OPTIONS { k: 5000 }` after
+either search reads that many instead, up to 10,000.
 
 ## EXPLAIN — check what the engine will actually do
 
@@ -147,8 +224,10 @@ cognigraph query 'EXPLAIN FOR d IN docs FILTER d.status == "final" LIMIT 5 RETUR
 
 Look for the filter and limit attached to the *source* — that means the
 scan itself is doing the work (projection/filter/limit pushdown) instead
-of materializing the collection. `EXPLAIN ANALYZE` executes and adds
-per-stage row counts and per-source fetch stats:
+of materializing the collection. A `lookup` on a source names the index it
+can be read by, `join` the fields whose values come from the rows before it.
+`EXPLAIN ANALYZE` executes and adds per-stage row counts, per-source fetch
+stats and the index that was read:
 
 ```sh
 cognigraph query 'EXPLAIN ANALYZE FOR d IN docs FILTER d.year >= 2025 RETURN d._key'
@@ -169,9 +248,9 @@ cap first.
 
 ## DataOps queries worth keeping around
 
-(Note the shape: a subquery is only valid as a `LET`'s whole value —
-`LENGTH(FOR ...)` inline does not parse. Bind the subquery first, then
-measure it.)
+(Note the shape: a subquery stands in parentheses of its own, so an inline
+one is `LENGTH((FOR ... RETURN 1))` with two pairs. Binding it with `LET`
+first, as here, reads better and does the same work.)
 
 ```cgql
 // collections' health after a load: docs with no chunks

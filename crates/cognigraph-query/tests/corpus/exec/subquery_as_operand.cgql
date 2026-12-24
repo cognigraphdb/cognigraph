@@ -1,0 +1,1 @@
+LET size = LENGTH((FOR d IN documents RETURN 1)) LET first = (FOR d IN documents SORT d._key RETURN d.title) RETURN [size, FIRST(first)]

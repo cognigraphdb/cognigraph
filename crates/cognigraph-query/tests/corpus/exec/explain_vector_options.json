@@ -1,0 +1,1 @@
+[{"sources":[{"kind":"vector_search","collection":"documents","var":"d","depth":0,"limit_pushdown":null,"top_k":300,"threshold_pushdown":null,"model":"@m","filter":[".category IN [\"notes\"]"]}],"pipeline":["FOR d","LIMIT 5","RETURN"],"bind_vars":["m"]}]

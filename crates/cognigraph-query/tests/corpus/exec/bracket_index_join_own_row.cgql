@@ -1,0 +1,1 @@
+FOR a IN documents FOR b IN documents FILTER b.title == ["delta", "Alpha"][LENGTH(b.title) - 5] SORT a._key RETURN [a._key, b._key]

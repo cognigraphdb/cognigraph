@@ -1,6 +1,8 @@
 //! Durability and import/export tests for the persistent native backend.
 
-use cognigraph_core::{CogniGraphError, CollectionType, Direction, GraphBackend, TraversalOpts};
+use cognigraph_core::{
+    CogniGraphError, CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts,
+};
 use cognigraph_native::NativeBackend;
 use serde_json::json;
 use std::collections::HashMap;
@@ -114,10 +116,10 @@ async fn data_survives_reopen() {
             &TraversalOpts {
                 max_depth: 1,
                 min_depth: 1,
-                direction: Direction::Outbound,
-                edge_collection: "relationships".into(),
+                edges: vec![EdgeSource::new("relationships", Direction::Outbound)],
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

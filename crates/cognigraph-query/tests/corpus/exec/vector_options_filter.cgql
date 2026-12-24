@@ -1,0 +1,2 @@
+// binds: {"category": "research", "k": 1}
+FOR d IN VECTOR_SEARCH(documents, [0.0, 1.0]) OPTIONS { k: @k, filter: d.category != @category AND d.meta.source.name == null } RETURN d._key

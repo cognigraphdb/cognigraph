@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use cognigraph_core::{Direction, GraphBackend, TraversalOpts};
+use cognigraph_core::{Direction, EdgeSource, GraphBackend, TraversalOpts};
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::json;
 
@@ -12,10 +12,10 @@ fn opts() -> TraversalOpts {
     TraversalOpts {
         max_depth: 3,
         min_depth: 1,
-        direction: Direction::Outbound,
-        edge_collection: "links".into(),
+        edges: vec![EdgeSource::new("links", Direction::Outbound)],
         min_confidence: None,
         path_decay: 1.0,
+        unique_vertices: Default::default(),
     }
 }
 
@@ -168,9 +168,10 @@ async fn filtered_evidence_survives_reopen_in_both_modes() {
             db.create_edge("links",json!({"_key":format!("{from}{to}"),"_from":format!("v/{from}"),"_to":format!("v/{to}"),"confidence":c,"proof":[from,to]})).await.unwrap();
         }
         let options = TraversalOpts {
-            direction: Direction::Any,
+            edges: vec![EdgeSource::new("links", Direction::Any)],
             min_confidence: Some(0.5),
             path_decay: 0.5,
+            unique_vertices: Default::default(),
             ..opts()
         };
         let paths = db.traverse("v/a", &options).await.unwrap();

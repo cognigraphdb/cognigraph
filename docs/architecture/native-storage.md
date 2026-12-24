@@ -39,21 +39,23 @@ memory change, the collection stamps, the published store identity (generation
 and revisions) and cache/sidecar updates all change together. Readers keep the
 previously published state during the commit instead of waiting for it, and
 never see a write before it is committed (and durable, except inside a
-many-row CGQL statement: see Durability below). Paged point reads validate the
+many-row CGQL statement: see Durability below). In paged and sidecar
+mode rows are read from the store, which a commit changes before its change is
+published, so the writer leaves readers a store snapshot from before the commit.
+Every read of a row, scan and search goes there until the publication, so all
+reads see a write at the same moment. Paged point reads validate the
 resident key/catalog state and hold the read lock through any redb fetch and
 cache fill, so a fill that read the store before a publication finishes before
 that publication replaces it. Collection drop clears its cached documents and
 loaded sidecar at publication, preventing stale fills and reads across
 drop/recreate. A row that exists and cannot be read (an I/O error, an
 unreadable value) fails the search, traversal or edge upsert that needs it;
-only a row that no longer exists is skipped: a text hit or vector candidate
-deleted since its index was built, or the vertex at the end of a dangling
-edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
-revision check to their publication. A sidecar vector search re-ranks each candidate
-from its stored row and takes the model filter and the returned document
-from that same row, so a hit never pairs one revision of a document with
-another revision's vector; a candidate the published state does not hold
-yet is left out, as a document read leaves it out. Derived structures (text indexes,
+the vertex at the end of a dangling edge, which no longer exists, is no failure: a
+traversal returns it as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
+revision check to their publication. A sidecar vector search takes the vectors written
+since the file was built, and a snapshot of the store, under one hold of the lock; it
+scans, filters, scores and returns from these, so its answer is of one moment
+whatever is written while it runs. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.
 
@@ -288,7 +290,8 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    [native backend benchmarks](../research/benchmarks/native-backend.md)). O(1)
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
-   adjacency index** (derivative stamped per edge collection; traversal,
+   adjacency index** (built once for each edge collection, then kept current by its
+   writes; traversal,
    `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables were
    never built: redb-primary (paged) reads build the same adjacency index
    from a redb scan of the edge collection.
@@ -337,7 +340,8 @@ Derivative filenames use SHA-256 identities under the database directory;
 collection names are opaque data and never become path components. Text-index
 identity encodes the collection and ordered field list as a JSON tuple. A warm
 open requires matching identity, exact Tantivy schema, and the collection's
-committed revision.
+committed revision. The schema names the rule by which words were read, so an
+index saved by a version with another rule is rebuilt by the first search.
 Vector sidecars use the same safe filename helper. Previously named derivatives
 are left untouched and rebuilt under the new names on demand; this can temporarily
 increase disk usage and make the first search slower. The redb truth is unchanged.
@@ -398,8 +402,7 @@ reading it while the next copy replaces the directory.
 Every write stamps the collections it names, when it publishes (after its
 commit, under the exclusive state lock), with a fresh value of a process-wide
 counter. The
-in-memory derived indexes (the quantized vector index of embedded mode and the
-adjacency index of an edge collection, in both storage modes) and in-memory
+quantized vector index of embedded mode and in-memory
 text indexes are current while their stamp equals their collection's stamp;
 persistent text indexes use the collection's published revision instead. A
 write to one collection therefore leaves every other collection's indexes in
@@ -408,34 +411,66 @@ place.
 A stale index is rebuilt by the first read that needs it. Reads of the same
 collection that miss together wait for that build and use its result. The build
 holds the shared state lock only while it copies what the index needs (the
-embeddings, the edge endpoints, the indexed text fields); the index itself is
+embeddings, the indexed text fields); the index itself is
 assembled without it, so writes commit during the build. The read then takes
 the lock again and uses the index only if its collection's stamp has not moved;
 after three builds overtaken by writes to the same collection it builds and
 searches under one hold of the lock, so it always finishes. Lock order is
 build gate, then state lock.
 
+The adjacency index of an edge collection is built by the first read that needs
+it and then follows the writes. Each commit leaves the edges it wrote beside the
+index when it publishes, and the next read puts them in, so a read after a write
+costs what was written and not the size of the collection. When more edges are
+waiting than 1,000 and an eighth of the collection, the index is given up and the
+next read builds it again, which costs less then. A resident collection is read
+for a build under the shared state lock; a paged one is read from a snapshot of
+the store without the lock, and the commits that overtake the build are put in
+when it is done. The index is in parts that its copies share, so a paged
+traversal keeps the index it started with at no cost while writes change a few
+parts of the current one.
+
 `get_edges` reads the adjacency index of its edge collection: it takes the
 edge keys listed for the vertex on the asked side (both sides for `any`, a
-self-loop once), reads those edges in key order and keeps each one whose stored
-`_from` or `_to` still names the vertex. Its cost follows the vertex's degree,
-not the collection's size. In paged mode the edges are read like any other
+self-loop once) and reads those edges in key order. Its cost follows the vertex's
+degree, not the collection's size. In paged mode the edges are read like any other
 document, through the document cache, so an `embedding` field on an edge is
 left out as it is from `get_document`. `get_edges_page` walks the same keys
-from its cursor in key order and reads, re-checks and clones only the page's
-edges plus one, to learn whether more remain.
+from its cursor in key order and reads only the page's edges plus one, to learn
+whether more remain.
+
+A read that an index answers shows one state of the store: the index and the
+rows are of one moment, so a batch that moves a row is seen whole or not at all.
+This holds for `get_edges` and its page, for a filter on `_key`, `_from`, `_to`
+or an indexed field, and for the filter of a vector search. A resident read
+keeps the state lock from the lookup to its last row. A paged one takes a
+snapshot of the store under the lock that covers the lookup, and reads the rows
+from it without the lock.
 
 A traversal expands each vertex from the same index: it takes the keys
-listed for the vertex on the asked side (both sides for `any`), follows
-each key once per expansion, so a self-loop listed on both sides is one
-step, and keeps a step only when the edge's stored `_from` and `_to`
-still connect the vertex in the asked direction. One-way walks skip the opposite list entirely.
-Before and after using projected endpoints, a paged walk checks the stamp of
-the traversed edge collection and whether a commit touching it is in progress.
-If either check finds such a commit or a changed stamp, the walk checks
-endpoints and confidence using the same rows it returns as evidence. Writes
-to unrelated collections leave projected filtering available, so rejected
-edges and dead ends below the minimum depth need no evidence reads.
+listed for the vertex on the asked side (both sides for `any`) and follows
+each once, a self-loop listed on both sides too. One-way walks skip the
+opposite list entirely. Endpoints and confidence come from the index, so an
+edge that is rejected, or that only leads to a dead end below the minimum depth,
+is never read. A traversal of several edge collections takes the index of each
+and walks them together, telling an edge by its collection and key.
+When each vertex is to be returned once, a vertex is expanded at most once and
+the walk keeps one path to it: the first one found, replaced by another of the
+same length whose confidences multiply to more. That is settled from the index,
+so only the edges of kept paths are read as evidence.
+
+A traversal shows one state of the store: its indexes, its edges and its
+vertices are of one moment, so a batch is seen whole or not at all, also when it
+changes several collections. The two storage modes get there differently:
+
+- A resident traversal walks under one hold of the state lock, once all its
+  indexes are current under it. After three builds given up because of writes it
+  builds the missing ones under the lock.
+- A paged traversal holds no lock during the walk. It opens a snapshot of the
+  store as published together with the indexes, under one hold of the lock, and reads every edge and vertex from it. The document cache holds published
+  rows, so it serves and keeps a row of the walk only while nothing newer of that
+  row's collection has been published; after that the rest of the collection's
+  rows come from the snapshot and leave the cache as it is.
 
 A filtered listing with an equality on `_key`, or on the one field of a
 unique constraint, reads only the documents named by the key or by the
@@ -448,6 +483,15 @@ since their equal values cannot be listed. `equality_index` answers which index
 a lookup uses, for EXPLAIN, and `index_answers_equality` whether an index
 serves reads, for the index listing. Compound unique constraints are
 enforced only, never read.
+
+The filter of a vector search (`VectorSearchOpts::filter`) takes the same
+predicates and holds before the candidates are cut to the best few. With
+documents in memory, each scanned vector looks its document up. In paged mode
+judging a document reads its row, so the nearest are judged first, in growing
+steps, up to a quarter of the documents there are to judge. If they do not
+yield enough, the keys that pass are collected, from an index as above or from
+one walk of the collection, and only keys are kept; the scan then skips every
+other vector. Both ways give the same candidates.
 
 A declaration whose collection does not exist, which a store written before
 v2.9.82 can hold, answers no read and reports that it serves none; opening
@@ -470,6 +514,23 @@ have 6,561), so they are counted before any is listed, and an index whose
 lookup would read more than 256 value keys (`MAX_LOOKUP_KEYS` in
 `lookup_keys.rs`) does not answer and is not built for that filter: a
 narrower index answers, or the listing scans.
+
+Value keys say which values are equal, not which is greater, so ranges and
+sorts read other entries of the same index: its values in the order of `SORT`,
+then the document key (`ordered.rs`, `ordered` in `NativeState`). Unique
+indexes on one field have them as well. They are kept in the same way: in
+memory only, so the store format and older stores are not affected, built
+under the write lock by the first read that can use them, and changed with
+the other entries in every write. A collection's keys are in order already
+and serve `_key` without any of this. Documents without the field stand under
+`null`, except in a sparse index. The bounds of a range are places between two
+entries, and only values of the constant's own kind lie between them, as a
+filter compares them. A sorted read (`list_documents_sorted`) follows the
+entries and reads documents one at a time until it has as many as it was asked
+for; from the end for `DESC`, though documents with equal values are taken in
+key order there too. Such a read costs more per document than a scan does, so
+it is not begun, or is given up part of the way, when it is plain that a scan
+costs less (`give_up` in `ordered_read.rs`).
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.

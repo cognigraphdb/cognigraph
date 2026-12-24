@@ -4,10 +4,14 @@
 //! planning, in-memory execution, and execution through `GraphBackend`.
 
 pub mod ast;
+mod comparison;
 pub mod executor;
 pub mod functions;
 mod parser;
 pub mod planner;
+mod search_options;
+mod spelling;
+mod traversal_options;
 pub mod validation;
 
 pub use ast::*;

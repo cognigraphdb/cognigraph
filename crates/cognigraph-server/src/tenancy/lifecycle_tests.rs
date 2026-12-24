@@ -157,6 +157,7 @@ impl Fixture {
                     limit: 10,
                     threshold: None,
                     model_name: None,
+                    filter: Vec::new(),
                 },
             )
             .await

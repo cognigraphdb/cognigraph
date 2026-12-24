@@ -14,7 +14,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use cognigraph_core::{CollectionType, Direction, GraphBackend, TraversalOpts};
+use cognigraph_core::{CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts};
 use cognigraph_native::NativeBackend;
 use serde_json::json;
 
@@ -93,10 +93,10 @@ fn main() {
     let opts = TraversalOpts {
         max_depth: LAYERS as u32,
         min_depth: 1,
-        direction: Direction::Outbound,
-        edge_collection: "links".into(),
+        edges: vec![EdgeSource::new("links", Direction::Outbound)],
         min_confidence: None,
         path_decay: 1.0,
+        unique_vertices: Default::default(),
     };
     for width in [4, 8] {
         let backend = NativeBackend::new();

@@ -39,3 +39,20 @@ FOR d IN VECTOR_SEARCH(documents, @embedding)
 LIMIT 10
 RETURN { document: d, score: d._score }
 ```
+
+The nearest among some of the documents:
+
+```cgql
+FOR d IN VECTOR_SEARCH(documents, @embedding)
+  OPTIONS { filter: d.lang == "de", model: @model }
+LIMIT 10
+RETURN { document: d, score: d._score }
+```
+
+Full-text source:
+
+```cgql
+FOR d IN TEXT_SEARCH(documents, @query, ["title", "content"])
+LIMIT 10
+RETURN { document: d, score: d._score }
+```

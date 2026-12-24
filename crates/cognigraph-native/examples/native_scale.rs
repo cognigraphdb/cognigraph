@@ -1,6 +1,8 @@
 //! Offline scale probe. See docs/architecture/native-storage.md.
 //! Run seed and measure as separate processes over a new disposable store.
-use cognigraph_core::{CollectionType, Direction, GraphBackend, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{
+    CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts,
+};
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::json;
 use std::{collections::BinaryHeap, time::Instant};
@@ -133,6 +135,7 @@ async fn main() {
             limit: 10,
             threshold: None,
             model_name: None,
+            filter: Vec::new(),
         };
         let mut times = vec![];
         let mut top = Vec::new();
@@ -164,10 +167,10 @@ async fn main() {
             let opts = TraversalOpts {
                 max_depth: depth,
                 min_depth: 1,
-                direction: Direction::Outbound,
-                edge_collection: "rels".into(),
+                edges: vec![EdgeSource::new("rels", Direction::Outbound)],
                 min_confidence: Some(0.5),
                 path_decay: 1.0,
+                unique_vertices: Default::default(),
             };
             let mut times = vec![];
             for _ in 0..=k {

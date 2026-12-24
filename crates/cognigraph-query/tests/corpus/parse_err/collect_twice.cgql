@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT cat = d.category COLLECT WITH COUNT INTO n RETURN n

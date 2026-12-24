@@ -32,14 +32,13 @@ const STRUCTURE = /^(?<stem>.+_[0-9a-f]{32})\.structure\.json$/s;
 const DATA = /^(?<stem>.+_[0-9a-f]{32})(?:\.(?<part>\d+))?\.data\.json(?<gz>\.gz)?$/s;
 const VPACK = /^.+_[0-9a-f]{32}(?:\.\d+)?\.data\.vpack(?:\.gz)?$/s;
 const VIEW = /^(?<name>.+)\.view\.json$/s;
-const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const IMPLICIT_INDEXES = new Set(["primary", "edge"]);
 const UNIQUE_TYPES = new Set(["persistent", "hash", "skiplist"]);
 const MARKER_DOCUMENT = 2300;
 const KINDS: Record<number, string> = { 2: "document", 3: "edge" };
 
 type Problem = { code: string } & Record<string, Json>;
-type Reserved = [Set<string>, Set<string>];
+type Reserved = [string[], Set<string>];
 
 // A decimal's PyFloat wrapper is a JSON scalar, even on a path ending in ".value".
 const isObject = (value: Json): value is Record<string, Json> =>
@@ -60,14 +59,12 @@ function exceedsDocumentDepth(value: Json, remaining = 100): boolean {
   return children.some((child: Json) => exceedsDocumentDepth(child, remaining - 1));
 }
 
-/** CGQL reserved words and server-owned collection names, read from the Rust
- * sources so the contract cannot drift from what the server refuses. */
+/** Prefixes of the variables CGQL generates and server-owned collection names,
+ * read from the Rust sources so the contract cannot drift from the server. */
 export function reservedNames(root: string = ROOT): Reserved {
-  const validation = readFileSync(join(root, "crates/cognigraph-query/src/validation.rs"), "utf8");
-  const body = (validation.split("fn is_reserved_word")[1] ?? "").split("\n}")[0] ?? "";
-  const words = new Set(
-    [...body.matchAll(/"([A-Z_]+)"/g)].map((m) => (m[1] as string).toLowerCase()),
-  );
+  const ast = readFileSync(join(root, "crates/cognigraph-query/src/ast.rs"), "utf8");
+  const body = (ast.split("fn is_generated_var")[1] ?? "").split("\n}")[0] ?? "";
+  const generated = [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string);
   // The collection lists live in the core snapshot module; the server's guard re-exports them.
   const system = [
     "crates/cognigraph-core/src/snapshot.rs",
@@ -83,10 +80,10 @@ export function reservedNames(root: string = ROOT): Reserved {
     for (const m of text.matchAll(/"([a-z_]+)"/g)) owned.add(m[1] as string);
     for (const constant of text.matchAll(/\b([A-Z_]+_COLLECTION)\b/g)) {
       const pattern = new RegExp(`${constant[1]}\\s*:\\s*&str\\s*=\\s*"([a-z_]+)"`, "g");
-      for (const m of (system + validation).matchAll(pattern)) owned.add(m[1] as string);
+      for (const m of system.matchAll(pattern)) owned.add(m[1] as string);
     }
   }
-  return [words, owned];
+  return [generated, owned];
 }
 
 class Rejected extends Error {
@@ -262,12 +259,13 @@ function classify(directory: string, limits: Limits): [Record<string, Json>, Lay
   return [metadata, layout];
 }
 
-export function checkName(name: string, [words, owned]: Reserved): Problem | null {
-  if (!IDENTIFIER.test(name)) return error("incompatible_collection_name", { collection: name });
-  if (words.has(name.toLowerCase()) || owned.has(name)) {
-    return error("reserved_collection_name", { collection: name });
+/** Any name the store holds is accepted, since CGQL reads it between backticks,
+ * except one CGQL keeps for its own variables and one the server owns. */
+export function checkName(name: string, [generated, owned]: Reserved): Problem | null {
+  if (!name || /[/\0]/.test(name) || generated.some((prefix) => name.startsWith(prefix))) {
+    return error("incompatible_collection_name", { collection: name });
   }
-  return null;
+  return owned.has(name) ? error("reserved_collection_name", { collection: name }) : null;
 }
 
 type Constraint = { collection: string; unique: true; fields: string[]; sparse: boolean };

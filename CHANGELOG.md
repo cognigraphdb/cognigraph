@@ -3,6 +3,111 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.13.0 - 2026-12-24
+
+CGQL and the reads behind it. Two changes are breaking: check clients that
+create collections, and tools that read `EXPLAIN` of a traversal. Stores need no
+migration.
+
+- Data integrity: a read that ran while a batch was being written could mix the
+  state before the batch with the one after it, and miss a row that the batch
+  moved. This held for the edges of a vertex, filters answered by an index,
+  vector search and, with documents on disk, traversals. Each now reads one
+  state.
+- **Breaking:** `POST /api/collections` refuses a field it does not know with 422
+  and names the two it does. `"type": "edge"` used to make a document collection
+  without a word; the field is `collection_type`.
+- **Breaking:** `EXPLAIN` lists the collections of a traversal in `edges`, each
+  with its `direction`, in place of `edge_collection` and `direction`.
+- An index answers ranges (`<`, `<=`, `>`, `>=`) and gives the first rows of a
+  `SORT` with a `LIMIT` in either direction, so the latest rows of a large
+  collection are read without sorting it. Paging by `_key` needs no index. The
+  ordered entries are kept in memory, built by the first query that uses them. A
+  sort whose filter keeps almost no rows takes somewhat longer than before.
+- Joins to a few rows, `IN` lists and an `OR` of equalities on one field read
+  only the documents they name. `EXPLAIN` shows the index and the order used.
+- The first read after an edge is written no longer indexes the whole edge
+  collection again. The index of the edges takes more memory in return.
+- Traversals take `OPTIONS { minConfidence, uniqueVertices: "global" }`: a
+  minimum for every edge of a path, and one row for each vertex reached. One
+  traversal can follow several edge collections, each in its own direction.
+- `VECTOR_SEARCH` takes `OPTIONS { k, model, filter }`, where the filter holds
+  before the nearest are taken, and `TEXT_SEARCH` takes `k`.
+- `LET`, `FILTER` and subqueries may follow a `COLLECT`. `AGGREGATE` also takes
+  `COUNT`, `COUNT_DISTINCT` and `UNIQUE`.
+- New functions: `MERGE`, `UNSET` and `KEEP` for objects, `BYTE_SPAN` and
+  `BYTE_LENGTH` for the evidence text of a fact.
+- Numbers may have an exponent, such as `1e-7`.
+- For callers of the Rust crates: `TraversalOpts` has `edges` in place of
+  `edge_collection` and `direction`, and `Query` and `LogicalPlan` keep
+  `COLLECT` as a step of `body`.
+- Dependencies: `thiserror` 2.0.24 and `@codemirror/view` 6.44.5.
+
+## v2.12.0 - 2026-12-23
+
+CGQL and text search. One change is breaking: check queries that count or
+aggregate without a key and rely on getting no row.
+
+- CGQL searches text: `FOR d IN TEXT_SEARCH(documents, @query, ["title",
+  "content"])` gives the hits of `POST /api/search/text`, best first, with the
+  BM25 score in `d._score`. They can be filtered, joined, traversed from,
+  grouped or used to drive a change in the same query. Like `VECTOR_SEARCH` it
+  is the first `FOR` of the query and reads at least the 100 best hits when
+  anything stands between it and `LIMIT`.
+- **Breaking:** `COLLECT` without a key gives one row when there is nothing to
+  group: the count is 0, `INTO` is an empty array, `SUM` is 0 and `AVG`, `MIN`
+  and `MAX` are null. It used to give no row. `COLLECT` with a key still gives
+  none.
+- Text search finds a word in any case, in every script. A search for `ΣΟΦΟΣ`,
+  `İstanbul` or `KIRMIZI` could miss documents with that very word. Letters
+  that share a capital now count as one, which includes the Turkish `ı` and
+  `i`. It applies to hybrid search too. Text indexes saved by an earlier version
+  are rebuilt by the first search that uses them.
+- A misplaced `VECTOR_SEARCH`, or one used as a function, is refused with a
+  message that shows how to write it.
+
+## v2.11.1 - 2026-12-23
+
+- `cognigraph import --from-arangodump` imports a collection whatever its name
+  is spelled with, such as `order-lines` or `filter`; CGQL reads it between
+  backticks. One such name used to reject the whole dump. Names of collections
+  the server owns are still refused, and so are the few CGQL cannot read, which
+  the import reference lists.
+
+## v2.11.0 - 2026-12-23
+
+CGQL. Three changes are breaking: check queries that use `NOT`, `MIN`, `MAX` or
+arithmetic on fields that may be missing.
+
+- Security: a short malformed query could keep the parser busy for hours. Any
+  caller allowed to send a query could do it. Such a query is now refused at
+  once.
+- **Breaking:** `NOT` covers the whole comparison after it, so `NOT d.a == 1`
+  means `NOT (d.a == 1)`. `NOT IN` is an operator.
+- **Breaking:** `MIN` and `MAX` return the first and last value in the `SORT`
+  order for every type and skip null.
+- **Breaking:** arithmetic on null gives null instead of failing the query. On
+  a string, boolean, array or object it still fails.
+- Joins on number, boolean and null keys are looked up like joins on strings.
+  They used to expand every inner row and could run out of the query's memory
+  budget.
+- Names between backticks reach any collection or field, such as
+  `` `my-items` ``, and object keys may be strings. `value[index]` reads an
+  array element, from the end when negative, or a field.
+- Syntax errors name the text that does not fit, list what may stand there and
+  suggest what was probably meant. An unknown function suggests the nearest one.
+- For callers of the query crate: a reserved word used as a collection is a
+  parse error, `ValidationError::ReservedCollectionName` is gone and
+  `ValidationError::UnknownFunction` has a second field.
+- Console: the first query sorts by a field that exists, and the editor
+  highlights every function and quoted names.
+- Documentation: the guides no longer describe traversal options and a subquery
+  limit that CGQL does not have.
+- Dependencies: `mimalloc` 3.7.3, the memory allocator of the server in the
+  Docker image, now published by the allocator's own author. In a concurrent
+  load comparison on arm64 it was as fast as 0.1.52 and held less memory.
+  `thiserror` 2.0.23, `uuid` 1.30.0 and `zstd` 0.14.6.
+
 ## v2.10.7 - 2026-12-22
 
 - Dependencies: `rustix` 1.1.7 and `@codemirror/view` 6.44.4, the current

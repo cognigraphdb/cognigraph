@@ -13,6 +13,7 @@ async fn vector_search_uses_exact_cosine() {
                 threshold: Some(0.0),
                 limit: 2,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await
@@ -282,6 +283,7 @@ async fn quantized_vector_search_matches_exact_brute_force() {
                 threshold: None,
                 limit: 10,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await
@@ -302,6 +304,7 @@ async fn quantized_index_invalidates_on_write() {
         threshold: None,
         limit: 1,
         model_name: None,
+        filter: Vec::new(),
     };
     // Prime the index. Query [0.6, 0.8]: best existing angle is c [0.8, 0.6].
     let query = [0.6, 0.8];

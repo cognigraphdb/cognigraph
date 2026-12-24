@@ -9,6 +9,7 @@ fn opts() -> VectorSearchOpts {
         threshold: None,
         limit: 10,
         model_name: None,
+        filter: Vec::new(),
     }
 }
 

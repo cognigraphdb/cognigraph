@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::ast::{BinaryOp, Expr, UnaryOp};
 use crate::functions::{self, exact_integer, integer_value};
 
+use super::access::{eval_field, eval_index};
 use super::depth::check_depth;
 use super::memory::MemoryMeter;
 use super::{BindVars, Binding, Env, ExecutionError};
@@ -42,6 +43,14 @@ pub(super) struct EvalCtx<'a> {
     /// Set once this round of a backend read has met a read it could not
     /// resolve yet; see [`eval_expr`].
     pub provisional: Option<&'a AtomicBool>,
+}
+
+impl<'a> EvalCtx<'a> {
+    pub fn bind_var(&self, name: &str) -> Result<&'a Value, ExecutionError> {
+        self.bind_vars
+            .get(name)
+            .ok_or_else(|| ExecutionError::BindVariableNotFound(name.to_string()))
+    }
 }
 
 /// `IN` lists that are the same for every row of a query, hashed once:
@@ -101,10 +110,7 @@ fn cached_list(
     }
     let set = match list {
         Expr::BindVar(name) => {
-            let value = ctx
-                .bind_vars
-                .get(name)
-                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            let value = ctx.bind_var(name)?;
             check_depth(value)?;
             membership_of(value)
         }
@@ -154,10 +160,7 @@ fn eval_in(
     };
     match list {
         Expr::BindVar(name) => {
-            let value = ctx
-                .bind_vars
-                .get(name)
-                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
+            let value = ctx.bind_var(name)?;
             check_depth(value)?;
             Ok(contains(value))
         }
@@ -226,7 +229,11 @@ pub(super) fn is_provisional(flag: Option<&AtomicBool>) -> bool {
     flag.is_some_and(|flag| flag.load(AtomicOrdering::Relaxed))
 }
 
-fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, ExecutionError> {
+pub(super) fn eval_node(
+    expr: &Expr,
+    env: &Env,
+    ctx: &EvalCtx<'_>,
+) -> Result<Value, ExecutionError> {
     match expr {
         Expr::Conditional {
             condition,
@@ -241,22 +248,10 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
             };
             eval_node(taken, env, ctx)
         }
-        Expr::Field { base, name } => {
-            let value = eval_node(base, env, ctx)?;
-            Ok(value.get(name).cloned().unwrap_or(Value::Null))
-        }
-        Expr::Identifier(parts) => eval_identifier(parts, env, ctx),
-        Expr::BindVar(name) => {
-            let value = ctx
-                .bind_vars
-                .get(name)
-                .ok_or_else(|| ExecutionError::BindVariableNotFound(name.clone()))?;
-            check_depth(value)?;
-            if let Some(memory) = ctx.memory {
-                memory.read_value(value)?;
-            }
-            Ok(value.clone())
-        }
+        Expr::Field { base, name } => eval_field(base, name, env, ctx),
+        Expr::Index { base, index } => eval_index(base, index, env, ctx),
+        Expr::Identifier(parts) => read(identifier_ref(parts, env)?, ctx),
+        Expr::BindVar(name) => read(ctx.bind_var(name)?, ctx),
         Expr::String(value) => {
             if let Some(memory) = ctx.memory {
                 memory.read(48 + value.len() as u64)?;
@@ -290,7 +285,10 @@ fn eval_node(expr: &Expr, env: &Env, ctx: &EvalCtx<'_>) -> Result<Value, Executi
 }
 
 /// The value an identifier path names, in place.
-fn identifier_ref<'v>(parts: &[String], env: &'v Env) -> Result<&'v Value, ExecutionError> {
+pub(super) fn identifier_ref<'v>(
+    parts: &[String],
+    env: &'v Env,
+) -> Result<&'v Value, ExecutionError> {
     let Some(root) = parts.first() else {
         return Ok(&NULL);
     };
@@ -312,12 +310,8 @@ fn identifier_ref<'v>(parts: &[String], env: &'v Env) -> Result<&'v Value, Execu
     Ok(value)
 }
 
-fn eval_identifier(
-    parts: &[String],
-    env: &Env,
-    ctx: &EvalCtx<'_>,
-) -> Result<Value, ExecutionError> {
-    let value = identifier_ref(parts, env)?;
+/// A copy of a value the query holds.
+pub(super) fn read(value: &Value, ctx: &EvalCtx<'_>) -> Result<Value, ExecutionError> {
     // Checked and counted before the copy, so a value that is too deep or
     // over budget is never duplicated.
     check_depth(value)?;
@@ -336,10 +330,15 @@ fn eval_unary(
     let value = eval_node(expr, env, ctx)?;
     match op {
         UnaryOp::Not => Ok(Value::Bool(!bool_from(&value)?)),
-        UnaryOp::Neg => match exact_integer(&value).and_then(|n| integer_value(-n)) {
-            Some(negated) => Ok(negated),
-            None => Ok(json!(-number_from_value(&value)?)),
-        },
+        UnaryOp::Neg => negated(&value),
+    }
+}
+
+/// `-value`, exact for an integer.
+pub(crate) fn negated(value: &Value) -> Result<Value, ExecutionError> {
+    match exact_integer(value).and_then(|n| integer_value(-n)) {
+        Some(negated) => Ok(negated),
+        None => Ok(operand(value)?.map_or(Value::Null, |n| json!(-n))),
     }
 }
 
@@ -393,9 +392,13 @@ fn eval_binary(
 /// between -2^63 and 2^64 - 1, whichever 64-bit kind each operand is, and a
 /// division only when it leaves no remainder. Anything else is computed as
 /// doubles, where a division by zero yields null.
+///
+/// A null operand gives null, once the other one is known to be null or a
+/// number: a missing field is no reason to fail the query, a string is.
 fn arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, ExecutionError> {
-    let l = number_from_value(left)?;
-    let r = number_from_value(right)?;
+    let (Some(l), Some(r)) = (operand(left)?, operand(right)?) else {
+        return Ok(Value::Null);
+    };
     if let (Some(a), Some(b)) = (exact_integer(left), exact_integer(right)) {
         let exact = match op {
             BinaryOp::Add => a.checked_add(b),
@@ -461,7 +464,7 @@ fn eval_function(
         return Err(ExecutionError::UnsupportedFunction(name.to_string()));
     };
     if name.eq_ignore_ascii_case("NOW") {
-        let value = ctx.now.get_or_init(|| def.call(&[]));
+        let value = ctx.now.get_or_init(|| def.call(Vec::new()));
         if let Some(memory) = ctx.memory {
             memory.read_value(value)?;
         }
@@ -486,7 +489,7 @@ fn eval_function(
         .map(|arg| eval_node(arg, env, ctx))
         .collect::<Result<Vec<_>, _>>()?;
     let Some(memory) = ctx.memory else {
-        return Ok(def.call(&values));
+        return Ok(def.call(values));
     };
     // The one built-in whose result can be far larger than its arguments.
     if name.eq_ignore_ascii_case("REGEX_REPLACE") {
@@ -496,11 +499,18 @@ fn eval_function(
         memory.read_value(&replaced)?;
         return Ok(replaced);
     }
-    let result = def.call(&values);
+    let result = def.call(values);
     memory.read_value(&result)?;
     Ok(result)
 }
 
-pub(super) fn number_from_value(value: &Value) -> Result<f64, ExecutionError> {
-    value.as_f64().ok_or(ExecutionError::ExpectedNumber)
+/// An arithmetic operand: a number, or nothing for a null.
+fn operand(value: &Value) -> Result<Option<f64>, ExecutionError> {
+    match value {
+        Value::Null => Ok(None),
+        _ => value
+            .as_f64()
+            .map(Some)
+            .ok_or(ExecutionError::ExpectedNumber),
+    }
 }

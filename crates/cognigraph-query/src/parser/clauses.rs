@@ -1,10 +1,13 @@
 use pest::iterators::Pair;
 
 use crate::ast::*;
+use crate::search_options::{TEXT_SEARCH, VECTOR_SEARCH};
+use crate::validation::is_reserved_function_name;
 
 use super::expr::{
-    build_expr, first_non_keyword, is_keyword_rule, next_non_keyword, next_text, parse_string,
+    build_expr, first_non_keyword, is_fixed, next_non_keyword, next_text, parse_string, parts,
 };
+use super::names::{bare_name, innermost, name_of, root_of};
 use super::{ParseError, Rule};
 
 pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseError> {
@@ -13,29 +16,50 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
         Rule::expr_for => {
             let mut inner = source.into_inner();
             let var = next_text(&mut inner, "FOR variable")?;
-            let expr = build_expr(next_non_keyword(&mut inner, "FOR source expression")?)?;
-            // A bare single-segment identifier is a name: an in-scope
-            // variable or a collection, resolved at plan time.
-            match expr {
-                Expr::Identifier(parts) if parts.len() == 1 => Ok(ForClause::Collection {
-                    var,
-                    collection: parts.into_iter().next().unwrap(),
-                }),
-                expr => Ok(ForClause::Expression { var, expr }),
+            let source = next_non_keyword(&mut inner, "FOR source expression")?;
+            let options = inner.next().map(build_options).transpose()?;
+            let misplaced = || {
+                Err(ParseError::new(
+                    "OPTIONS stands after VECTOR_SEARCH, TEXT_SEARCH or a traversal, \
+                     not after another source",
+                ))
+            };
+            // A bare name is an in-scope variable or a collection, resolved at
+            // plan time.
+            if let Some(name) = bare_name(source.clone()) {
+                if options.is_some() {
+                    return misplaced();
+                }
+                let collection = root_of(&name)?;
+                return Ok(ForClause::Collection { var, collection });
             }
-        }
-        Rule::vector_for => {
-            let mut inner = source.into_inner();
-            let var = next_text(&mut inner, "vector variable")?;
-            let vector_source = next_non_keyword(&mut inner, "VECTOR_SEARCH source")?;
-            let mut vector_inner = vector_source.into_inner();
-            let collection = next_text(&mut vector_inner, "vector collection")?;
-            let vector = build_expr(next_non_keyword(&mut vector_inner, "vector expression")?)?;
-            Ok(ForClause::VectorSearch {
-                var,
-                collection,
-                vector,
-            })
+            if let Some((collection, [vector])) = search_source(source.clone(), VECTOR_SEARCH) {
+                return Ok(ForClause::VectorSearch {
+                    var,
+                    collection: name_of(&collection),
+                    vector: build_expr(vector)?,
+                    options: options.unwrap_or_default(),
+                });
+            }
+            if let Some((collection, [query, fields])) = search_source(source.clone(), TEXT_SEARCH)
+            {
+                return Ok(ForClause::TextSearch {
+                    var,
+                    collection: name_of(&collection),
+                    query: build_expr(query)?,
+                    fields: build_expr(fields)?,
+                    options: options.unwrap_or_default(),
+                });
+            }
+            let expr = build_expr(source)?;
+            // A search with other arguments is a call, which validation
+            // refuses for its arguments whatever its options are.
+            let search = matches!(&expr, Expr::FunctionCall { name, .. }
+                if is_reserved_function_name(name));
+            if options.is_some() && !search {
+                return misplaced();
+            }
+            Ok(ForClause::Expression { var, expr })
         }
         Rule::traversal_for => {
             let mut inner = source.into_inner();
@@ -65,20 +89,78 @@ pub(super) fn build_for_clause(pair: Pair<'_, Rule>) -> Result<ForClause, ParseE
             let (min_depth, max_depth) = build_depth_range(range)?;
             let direction = build_direction(next_non_keyword(&mut inner, "traversal direction")?)?;
             let start = build_expr(next_non_keyword(&mut inner, "traversal start")?)?;
-            let edge_collection = next_text(&mut inner, "edge collection")?;
+            let (mut edges, mut options) = (Vec::new(), Vec::new());
+            for part in inner {
+                match part.as_rule() {
+                    Rule::edge_source => edges.push(build_edge_source(part, direction)?),
+                    Rule::source_options => options = build_options(part)?,
+                    _ => {}
+                }
+            }
             Ok(ForClause::Traversal {
                 vertex_var,
                 edge_var,
                 path_var,
                 min_depth,
                 max_depth,
-                direction,
                 start,
-                edge_collection,
+                edges,
+                options,
             })
         }
         _ => Err(ParseError::new("unknown FOR clause form")),
     }
+}
+
+/// One edge collection of a traversal, with `direction` when it has none of
+/// its own.
+fn build_edge_source(pair: Pair<'_, Rule>, direction: Direction) -> Result<EdgeSource, ParseError> {
+    let mut inner = pair.into_inner();
+    let own = inner
+        .peek()
+        .filter(|first| first.as_rule() == Rule::direction);
+    let direction = match own {
+        Some(own) => {
+            inner.next();
+            build_direction(own)?
+        }
+        None => direction,
+    };
+    Ok(EdgeSource {
+        collection: next_text(&mut inner, "edge collection")?,
+        direction,
+    })
+}
+
+/// The fields of the object after `OPTIONS`.
+fn build_options(pair: Pair<'_, Rule>) -> Result<Vec<ObjectField>, ParseError> {
+    let object = pair
+        .into_inner()
+        .find(|part| part.as_rule() == Rule::object);
+    match object.map(build_expr).transpose()? {
+        Some(Expr::Object(options)) => Ok(options),
+        _ => Err(ParseError::new("OPTIONS takes an object")),
+    }
+}
+
+/// The collection and the other `N` arguments of a search source, such as
+/// `VECTOR_SEARCH(collection, vector)`. Any other use of the name stays a
+/// call, which validation refuses as reserved.
+fn search_source<'i, const N: usize>(
+    source: Pair<'i, Rule>,
+    name: &str,
+) -> Option<(Pair<'i, Rule>, [Pair<'i, Rule>; N])> {
+    let call = innermost(source);
+    if call.as_rule() != Rule::function_call {
+        return None;
+    }
+    let mut parts = parts(call);
+    if !parts.next()?.as_str().eq_ignore_ascii_case(name) {
+        return None;
+    }
+    let collection = bare_name(parts.next()?)?;
+    let rest = parts.collect::<Vec<_>>().try_into().ok()?;
+    Some((collection, rest))
 }
 
 fn build_depth_range(pair: Pair<'_, Rule>) -> Result<(u32, u32), ParseError> {
@@ -124,7 +206,7 @@ pub(super) fn build_sort_clause(pair: Pair<'_, Rule>) -> Result<SortClause, Pars
                         direction = SortDirection::Desc;
                     }
                 }
-                rule if is_keyword_rule(rule) => {}
+                rule if is_fixed(rule) => {}
                 _ => expr = Some(build_expr(part)?),
             }
         }
@@ -208,7 +290,7 @@ pub(super) fn build_collect_clause(pair: Pair<'_, Rule>) -> Result<CollectClause
                 let mut inner = part.into_inner();
                 let name = next_text(&mut inner, "INTO variable")?;
                 let projection = inner
-                    .find(|p| !is_keyword_rule(p.as_rule()))
+                    .find(|p| !is_fixed(p.as_rule()))
                     .map(build_expr)
                     .transpose()?;
                 into = Some(CollectInto { name, projection });
@@ -232,23 +314,16 @@ pub(super) fn build_let_clause(pair: Pair<'_, Rule>) -> Result<LetClause, ParseE
     let mut inner = pair.into_inner();
     let name = next_text(&mut inner, "LET variable")?;
     let value = next_non_keyword(&mut inner, "LET expression")?;
-    let expr = match value.as_rule() {
-        Rule::subquery => {
-            let body = value
-                .into_inner()
-                .find(|p| p.as_rule() == Rule::read_query)
-                .ok_or_else(|| ParseError::new("empty subquery"))?;
-            Expr::Subquery(Box::new(super::build_query_body(body)?))
-        }
-        _ => build_expr(value)?,
-    };
+    // A value that is nothing but a parenthesized read query comes back as a
+    // subquery, the one form the planner reads.
+    let expr = build_expr(value)?;
     Ok(LetClause { name, expr })
 }
 
 pub(super) fn build_limit_clause(pair: Pair<'_, Rule>) -> Result<LimitClause, ParseError> {
     let values = pair
         .into_inner()
-        .filter(|pair| !is_keyword_rule(pair.as_rule()))
+        .filter(|pair| !is_fixed(pair.as_rule()))
         .map(build_limit_value)
         .collect::<Result<Vec<_>, _>>()?;
     match values.as_slice() {

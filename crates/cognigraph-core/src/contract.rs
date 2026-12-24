@@ -13,17 +13,23 @@ use serde_json::json;
 use crate::error::CogniGraphError;
 use crate::traits::GraphBackend;
 use crate::types::{
-    BatchOp, CollectionType, Direction, IndexDef, IndexType, TraversalOpts, VectorSearchOpts,
+    BatchOp, CollectionType, Direction, EdgeSource, IndexDef, IndexType, TraversalOpts,
+    VectorSearchOpts,
 };
 
 mod traversal;
-pub use traversal::traversal_confidence_contract;
+pub use traversal::{
+    traversal_confidence_contract, traversal_edge_sources_contract,
+    traversal_unique_vertices_contract,
+};
 
 mod edge_lookup;
 pub use edge_lookup::edge_lookup_contract;
 
 mod edge_page;
 pub use edge_page::edge_page_contract;
+mod vector_filter;
+pub use vector_filter::vector_filter_contract;
 mod vector_query;
 pub use vector_query::vector_query_contract;
 mod vector_range;
@@ -333,10 +339,10 @@ pub async fn edges_and_traversal_contract(backend: &dyn GraphBackend, prefix: &s
             &TraversalOpts {
                 max_depth: 2,
                 min_depth: 0,
-                direction: Direction::Outbound,
-                edge_collection: rels.clone(),
+                edges: vec![EdgeSource::new(rels.clone(), Direction::Outbound)],
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await
@@ -395,6 +401,7 @@ pub async fn vector_search_contract(backend: &dyn GraphBackend, prefix: &str) {
                 threshold: Some(0.0),
                 limit: 2,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await
@@ -857,9 +864,12 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     edge_lookup_contract(backend, prefix).await;
     edge_page_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
+    traversal_unique_vertices_contract(backend, prefix).await;
+    traversal_edge_sources_contract(backend, prefix).await;
     vector_search_contract(backend, prefix).await;
     vector_query_contract(backend, prefix).await;
     vector_range_contract(backend, prefix).await;
+    vector_filter_contract(backend, prefix).await;
     filtered_scan_contract(backend, prefix).await;
     after_key_scan_contract(backend, prefix).await;
     unique_index_contract(backend, prefix).await;

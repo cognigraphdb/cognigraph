@@ -512,16 +512,8 @@
             "key": "l2"
           },
           {
-            "code": "incompatible_collection_name",
-            "collection": "order-lines"
-          },
-          {
             "code": "reserved_collection_name",
             "collection": "facts"
-          },
-          {
-            "code": "reserved_collection_name",
-            "collection": "count"
           }
         ]
       },
@@ -1321,16 +1313,8 @@
             "key": "l2"
           },
           {
-            "code": "incompatible_collection_name",
-            "collection": "order-lines"
-          },
-          {
             "code": "reserved_collection_name",
             "collection": "facts"
-          },
-          {
-            "code": "reserved_collection_name",
-            "collection": "count"
           }
         ]
       },

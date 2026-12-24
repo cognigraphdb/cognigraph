@@ -67,7 +67,7 @@ impl GraphBackend for ChainBackend {
         Ok([0, 100, 200].into_iter().map(Self::vertex).collect())
     }
     async fn traverse(&self, start: &str, opts: &TraversalOpts) -> Result<Vec<TraversalPath>> {
-        assert_eq!(opts.edge_collection, "knows");
+        assert_eq!(opts.edges[0].collection, "knows");
         self.traversals.lock().unwrap().push(start.to_string());
         self.visit().await;
         let from = key_of(start);

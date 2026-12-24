@@ -112,20 +112,53 @@ pub fn json_text_len(value: &serde_json::Value) -> usize {
 
 /// The error a backend returns when a traversal returns more document bytes
 /// than [`MAX_TRAVERSAL_BYTES`].
-pub fn traversal_bytes_exceeded(start_vertex: &str) -> crate::CogniGraphError {
+pub fn traversal_bytes_exceeded(
+    start_vertex: &str,
+    opts: &TraversalOpts,
+) -> crate::CogniGraphError {
     crate::CogniGraphError::ValidationError(format!(
-        "traversal from `{start_vertex}` returns more than {} MiB of documents along its paths; \
-         lower the depth, narrow the direction or raise the minimum confidence",
-        MAX_TRAVERSAL_BYTES >> 20
+        "traversal from `{start_vertex}` returns more than {} MiB of documents along its paths; {}",
+        MAX_TRAVERSAL_BYTES >> 20,
+        ways_to_shrink(opts)
     ))
 }
 
 /// The error a backend returns when a traversal runs past its path budget.
-pub fn traversal_budget_exceeded(start_vertex: &str) -> crate::CogniGraphError {
+pub fn traversal_budget_exceeded(
+    start_vertex: &str,
+    opts: &TraversalOpts,
+) -> crate::CogniGraphError {
     crate::CogniGraphError::ValidationError(format!(
-        "traversal from `{start_vertex}` expands more than {MAX_TRAVERSAL_PATHS} paths; \
-         lower the depth, narrow the direction or raise the minimum confidence"
+        "traversal from `{start_vertex}` expands more than {MAX_TRAVERSAL_PATHS} paths; {}",
+        ways_to_shrink(opts)
     ))
+}
+
+/// What the caller of this traversal can still change to make it smaller.
+fn ways_to_shrink(opts: &TraversalOpts) -> String {
+    let mut ways = Vec::new();
+    if opts.max_depth > 1 {
+        ways.push("lower the depth");
+    }
+    if opts.edges.len() > 1 {
+        ways.push("follow fewer edge collections");
+    }
+    if opts.edges.iter().any(|e| e.direction == Direction::Any) {
+        ways.push("follow one direction");
+    }
+    ways.push(match opts.min_confidence {
+        Some(_) => "raise the minimum confidence",
+        None => "set a minimum confidence",
+    });
+    if opts.unique_vertices == UniqueVertices::Path {
+        ways.push("return each vertex once, in CGQL with `OPTIONS { uniqueVertices: \"global\" }`");
+    }
+    let last = ways.pop().unwrap_or_default();
+    if ways.is_empty() {
+        last.to_string()
+    } else {
+        format!("{} or {last}", ways.join(", "))
+    }
 }
 
 /// Refuse a traversal depth above [`MAX_TRAVERSAL_DEPTH`] at a typed entry point.
@@ -136,6 +169,59 @@ pub fn check_traversal_depth(max_depth: u32) -> crate::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// How often a traversal may return a vertex.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UniqueVertices {
+    /// Once per path that reaches it: every simple path is returned.
+    #[default]
+    Path,
+    /// Once: by the path with the fewest edges and, of those, the highest
+    /// product of edge confidences; the first one found when they are equal.
+    /// Vertices are expanded in the order they were reached, and at each the
+    /// edge collections in the order listed, the edges of each in key order,
+    /// outbound before inbound, so a kept path always continues the kept path
+    /// of the vertex before it. The start is reached at depth zero, and a
+    /// vertex nearer than `min_depth` is not returned. Each vertex is expanded
+    /// once, so the cost follows the edges and not the paths.
+    Global,
+}
+
+/// An edge collection a traversal follows, and in which direction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeSource {
+    pub collection: String,
+    #[serde(default)]
+    pub direction: Direction,
+}
+
+impl EdgeSource {
+    pub fn new(collection: impl Into<String>, direction: Direction) -> Self {
+        Self {
+            collection: collection.into(),
+            direction,
+        }
+    }
+}
+
+/// Refuse a traversal over no edge collection, and one that lists a
+/// collection twice: its edges would be followed twice.
+pub fn check_edge_sources(edges: &[EdgeSource]) -> crate::Result<()> {
+    if edges.is_empty() {
+        return Err(crate::CogniGraphError::ValidationError(
+            "a traversal needs an edge collection".into(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    match edges.iter().find(|edges| !seen.insert(&edges.collection)) {
+        Some(twice) => Err(crate::CogniGraphError::ValidationError(format!(
+            "edge collection `{}` is listed more than once in a traversal",
+            twice.collection
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Options for graph traversal
@@ -149,12 +235,10 @@ pub struct TraversalOpts {
     #[serde(default = "default_min_depth")]
     pub min_depth: u32,
 
-    /// Traversal direction
-    #[serde(default)]
-    pub direction: Direction,
-
-    /// Edge collection to traverse
-    pub edge_collection: String,
+    /// The edge collections to follow, each listed once. A path may change
+    /// from one to another at any vertex, and every limit holds for the
+    /// traversal as a whole. At each vertex they are followed in this order.
+    pub edges: Vec<EdgeSource>,
 
     /// Inclusive minimum confidence for every edge in a path. A failing edge
     /// excludes that path and all extensions, including before `min_depth`.
@@ -167,6 +251,10 @@ pub struct TraversalOpts {
     /// confidences multiplied by this factor once per traversed edge.
     #[serde(default = "default_path_decay")]
     pub path_decay: f64,
+
+    /// Whether a vertex is returned for every path to it or once.
+    #[serde(default)]
+    pub unique_vertices: UniqueVertices,
 }
 
 fn default_max_depth() -> u32 {
@@ -255,12 +343,12 @@ mod tests {
 
     #[test]
     fn traversal_opts_serde_defaults() {
-        let json = r#"{"edge_collection": "edges"}"#;
+        let json = r#"{"edges": [{"collection": "links"}]}"#;
         let opts: TraversalOpts = serde_json::from_str(json).unwrap();
         assert_eq!(opts.max_depth, 3);
         assert_eq!(opts.min_depth, 1);
         assert!((opts.path_decay - 0.8).abs() < f64::EPSILON);
-        assert_eq!(opts.direction, Direction::Outbound);
+        assert_eq!(opts.edges, [EdgeSource::new("links", Direction::Outbound)]);
         assert!(opts.min_confidence.is_none());
     }
 

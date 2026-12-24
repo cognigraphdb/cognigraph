@@ -1,0 +1,1 @@
+FOR d IN numbers COLLECT AGGREGATE n = COUNT(d.v), k = COUNT_DISTINCT(d.v) RETURN [n, k]

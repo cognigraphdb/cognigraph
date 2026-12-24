@@ -1,0 +1,1 @@
+FOR d IN documents COLLECT k = d.x RETURN filter

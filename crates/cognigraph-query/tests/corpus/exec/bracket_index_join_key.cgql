@@ -1,0 +1,1 @@
+FOR a IN documents FOR b IN documents FILTER b.title == ["Alpha", "Beta"][LENGTH(a.tags) - 1] SORT a._key, b._key RETURN [a._key, b._key]

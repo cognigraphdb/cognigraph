@@ -46,6 +46,17 @@ fn saved(
     index
 }
 
+/// The shared rule refuses at least what the index library asserts on.
+#[test]
+fn every_accepted_field_name_is_one_the_index_can_hold() {
+    for name in ["", "-", "-a", "a", "a-b", "a.b", "é", " ", "_key", KEY_RANK] {
+        let accepted = validate_text_search_fields(&[name.to_string()]).is_ok();
+        let holdable = tantivy::schema::is_valid_field_name(name);
+        let own = name == "_key" || name == KEY_RANK;
+        assert_eq!(accepted, holdable && !own, "`{name}`");
+    }
+}
+
 #[test]
 fn warm_open_requires_exact_identity_schema_and_generation() {
     let dir = std::env::temp_dir().join(format!("cognigraph-index-{}", uuid::Uuid::new_v4()));
@@ -73,6 +84,41 @@ fn warm_open_requires_exact_identity_schema_and_generation() {
     std::fs::write(dir.join("GENERATION"), "1").unwrap();
     assert!(TextIndex::open_if_current(&dir, &fields, "revision-one", &identity).is_none());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A saved index holds words as they were read when it was built. One that
+/// read them another way (here the library's own rule, which an earlier
+/// version used) would miss words the query now looks for, so it is not
+/// opened, whatever its stamps say.
+#[test]
+fn a_saved_index_that_read_words_differently_is_not_opened() {
+    let dir = TempDir::new();
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let fields = vec!["a".to_string()];
+    let identity = index_identity(None, "docs", &fields);
+    let mut schema = Schema::builder();
+    let key = schema.add_text_field("_key", STRING | STORED);
+    schema.add_u64_field(KEY_RANK, FAST);
+    let text = schema.add_text_field("a", tantivy::schema::TEXT);
+    let index = Index::create_in_dir(&dir.0, schema.build()).unwrap();
+    let mut writer = index.writer::<TantivyDocument>(15_000_000).unwrap();
+    writer
+        .add_document(tantivy::doc!(key => "one", text => "ΣΟΦΟΣ"))
+        .unwrap();
+    writer.commit().unwrap();
+    drop(writer);
+    std::fs::write(dir.0.join("IDENTITY"), &identity).unwrap();
+    std::fs::write(dir.0.join("REVISION"), "1").unwrap();
+    assert!(TextIndex::open_if_current(&dir.0, &fields, "1", &identity).is_none());
+
+    std::fs::remove_dir_all(&dir.0).unwrap();
+    let docs = documents(&[("one", "ΣΟΦΟΣ")]);
+    drop(saved(&docs, &fields, "1", &dir.0, &identity));
+    let warm = TextIndex::open_if_current(&dir.0, &fields, "1", &identity).unwrap();
+    for form in ["ΣΟΦΟΣ", "σοφος", "Σοφος"] {
+        assert_eq!(keys(&warm, form), ["one"], "{form}");
+        assert_eq!(warm.term_coverage(form), 1.0, "{form}");
+    }
 }
 
 /// A search that already holds an index opened from a saved copy must keep

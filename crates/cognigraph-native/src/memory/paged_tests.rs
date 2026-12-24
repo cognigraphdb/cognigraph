@@ -28,6 +28,9 @@ pub(super) enum PausePoint {
     /// In a paged traversal, after it takes the adjacency index and before
     /// it reads an edge.
     TraversalEdges,
+    /// In a read through an index, after the index named the rows and before
+    /// they are read.
+    IndexedRows,
     /// In a paged text search, after it scored its hits and before it reads
     /// their documents.
     TextScored,
@@ -75,6 +78,10 @@ impl Database {
         let path = std::env::temp_dir().join(format!("cg-paged-race-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
+    }
+
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.0
     }
 
     pub(super) fn open(&self) -> NativeBackend {
@@ -126,6 +133,7 @@ fn search(backend: &NativeBackend, query: &[f64]) -> Vec<cognigraph_core::Search
                 limit: 1,
                 threshold: Some(0.9),
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .unwrap()

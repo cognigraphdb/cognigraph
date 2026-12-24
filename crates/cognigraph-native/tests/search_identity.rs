@@ -76,6 +76,7 @@ async fn derivative_identity_is_safe_and_distinct_across_restarts() {
                         threshold: None,
                         limit: 10,
                         model_name: None,
+                        filter: Vec::new(),
                     },
                 )
                 .await

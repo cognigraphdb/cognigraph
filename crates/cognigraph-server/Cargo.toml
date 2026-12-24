@@ -46,7 +46,7 @@ unicode-normalization = "0.1.26"
 # requests many times slower. Only the static container build targets musl;
 # every other build keeps its system allocator.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "3.7.3", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

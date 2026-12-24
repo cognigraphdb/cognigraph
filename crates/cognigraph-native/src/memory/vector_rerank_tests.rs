@@ -42,6 +42,7 @@ async fn paged_re_rank_reads_each_candidate_row_once() {
         threshold: None,
         limit: 5,
         model_name: None,
+        filter: Vec::new(),
     };
     // Opens the sidecar; the measured search below scans it as is.
     backend

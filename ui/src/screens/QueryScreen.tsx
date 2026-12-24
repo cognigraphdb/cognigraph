@@ -20,7 +20,7 @@ import {
 import { SEARCH_MODE_META, type SearchMode } from "../lib/search.ts";
 import type { Notify } from "../types.ts";
 
-const defaultQuery = "FOR d IN documents\n  SORT d.updatedAt DESC\n  LIMIT 25\n  RETURN d";
+const defaultQuery = "FOR d IN documents\n  SORT d.updated_at DESC\n  LIMIT 25\n  RETURN d";
 
 export function QueryScreen({ api, notify }: { api: CogniGraphApi; notify: Notify }) {
   const [query, setQuery] = useState(defaultQuery);

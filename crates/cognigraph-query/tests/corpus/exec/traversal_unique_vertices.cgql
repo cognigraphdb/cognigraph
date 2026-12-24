@@ -1,0 +1,2 @@
+// binds: {"unique": "global"}
+FOR v, e IN 0..3 ANY "documents/a" relationships OPTIONS { uniqueVertices: @unique } SORT v._key RETURN [v._key, e._key]

@@ -19,8 +19,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
+    BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
+    FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
+    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath,
 };
 
 use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
@@ -523,7 +524,9 @@ impl GraphBackend for GuardedBackend {
         opts: &TraversalOpts,
     ) -> Result<Vec<TraversalPath>> {
         deny_system_vertex(start_vertex)?;
-        deny_system_collection(&opts.edge_collection)?;
+        for edges in &opts.edges {
+            deny_system_collection(&edges.collection)?;
+        }
         let paths = self.inner.traverse(start_vertex, opts).await?;
         for path in &paths {
             for vertex in &path.vertices {
@@ -642,6 +645,58 @@ impl GraphBackend for GuardedBackend {
         self.inner.equality_index(collection, path, value).await
     }
 
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.filter_index(collection, predicates).await
+    }
+
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.ordered_index(collection, filter, sort).await
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        deny_system_collection(collection)?;
+        let found = self
+            .inner
+            .list_documents_sorted(collection, predicates, sort, fields, limit)
+            .await?;
+        for document in found.iter().flat_map(|found| &found.documents) {
+            deny_system_vertices_in_value(document)?;
+        }
+        Ok(found)
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        // A hidden collection has no size to tell.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.document_count(collection).await
+    }
+
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
         // Describes an access path only; a hidden collection has none.
         if deny_system_collection(collection).is_err() {
@@ -671,8 +726,12 @@ impl GraphBackend for GuardedBackend {
 }
 
 #[cfg(test)]
+mod access_path_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use cognigraph_core::EdgeSource;
     use cognigraph_native::NativeBackend;
     use serde_json::json;
 
@@ -853,14 +912,24 @@ mod tests {
             TraversalOpts {
                 max_depth: 2,
                 min_depth: 1,
-                direction: Direction::Any,
-                edge_collection: edge_collection.into(),
+                edges: vec![EdgeSource::new(edge_collection, Direction::Any)],
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             }
         }
         assert_forbidden(backend.traverse("_users/admin", &opts("rels")).await);
         assert_forbidden(backend.traverse("notes/n1", &opts("_tokens")).await);
+        // Wherever it stands in the list, as an existing one or not.
+        for at in 0..3 {
+            for hidden in ["_tokens", "_users", "_nothing"] {
+                let mut several = opts("rels");
+                several.edges.push(EdgeSource::new("more", Direction::Any));
+                let hidden = EdgeSource::new(hidden, Direction::Any);
+                several.edges.insert(at, hidden);
+                assert_forbidden(backend.traverse("notes/n1", &several).await);
+            }
+        }
     }
 
     #[tokio::test]
@@ -966,6 +1035,7 @@ mod tests {
             threshold: None,
             limit: 10,
             model_name: None,
+            filter: Vec::new(),
         };
         assert_forbidden(backend.vector_search("_users", &[0.0], &opts).await);
         assert_forbidden(backend.text_search("_users", "secret", &[], 10).await);
@@ -1045,6 +1115,15 @@ mod tests {
             "LET t = (FOR t IN _tokens RETURN t) RETURN t",
             "FOR u IN _users UPDATE u._key WITH { role: \"Admin\" } IN _users",
             "INSERT { user: \"u1\" } INTO _tokens",
+            "FOR u IN `_users` RETURN u",
+            "FOR u IN (`_users`) RETURN u",
+            "FOR n IN notes RETURN (FOR u IN `_users` RETURN u)[0].name",
+            "RETURN [1][LENGTH((FOR u IN `_users` RETURN u))]",
+            "FOR v IN 0..1 OUTBOUND \"notes/n1\" `_users` RETURN v",
+            "FOR u IN VECTOR_SEARCH(_users, [1.0]) RETURN u",
+            "FOR u IN TEXT_SEARCH(_users, \"admin\", [\"username\"]) RETURN u",
+            "FOR u IN text_search(`_users`, \"admin\", [\"username\"]) RETURN u",
+            "INSERT { user: \"u1\" } INTO `_tokens`",
         ] {
             assert_forbidden(backend.query(query, HashMap::new()).await);
         }
@@ -1075,12 +1154,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, vec![json!("accepted")]);
+        let search = "FOR n IN TEXT_SEARCH(neurons, \"accepted\", [\"status\"])";
+        let rows = backend
+            .query(&format!("{search} RETURN n.status"), HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(rows, vec![json!("accepted")]);
+        let write = format!("{search} UPDATE n._key WITH {{ status: \"rejected\" }} IN neurons");
+        assert_managed_forbidden(backend.query(&write, HashMap::new()).await);
 
         for query in [
             "INSERT { _key: \"bypass\" } INTO neurons",
             "UPDATE \"neuron-1\" WITH { status: \"accepted\" } IN neurons",
             "REPLACE \"neuron-1\" WITH { status: \"accepted\" } IN neurons",
             "REMOVE \"neuron-1\" IN neurons",
+            "REMOVE \"neuron-1\" IN `neurons`",
             "UPSERT { _key: \"neuron-1\" } INSERT { status: \"proposed\" } UPDATE { status: \"accepted\" } IN neurons",
         ] {
             assert_managed_forbidden(backend.query(query, HashMap::new()).await);
@@ -1252,10 +1340,10 @@ mod tests {
                     &TraversalOpts {
                         max_depth: 1,
                         min_depth: 1,
-                        direction: Direction::Outbound,
-                        edge_collection: "legacy_rels".into(),
+                        edges: vec![EdgeSource::new("legacy_rels", Direction::Outbound)],
                         min_confidence: None,
                         path_decay: 0.8,
+                        unique_vertices: Default::default(),
                     },
                 )
                 .await,

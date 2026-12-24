@@ -10,7 +10,9 @@ use cognigraph_core::GraphBackend;
 use serde_json::Value;
 
 use super::run::RunCx;
-use super::{Env, ExecutionError, backend_execution_error, eval, fetch_together, materialize, run};
+use super::{
+    ExecutionError, backend_execution_error, eval, fetch_together, materialize, run, traversal,
+};
 use crate::planner::LogicalPlan;
 
 pub(super) async fn execute_read(
@@ -22,8 +24,9 @@ pub(super) async fn execute_read(
     if plan_reads_documents(plan) {
         return run_with_documents(plan, backend, cx, materialized).await;
     }
-    let mut site = 0;
-    run::run_plan(plan, Env::new(), &mut materialized, &mut site, cx, true)
+    let mut head = run::run_plan_head(plan, &mut materialized, cx, true)?;
+    materialize::materialize_deferred(plan, backend, cx, &mut materialized, &mut head.rows).await?;
+    run::run_plan_deferred_tail(plan, head, &mut materialized, cx, true)
 }
 
 /// Ids `DOCUMENT()` asked for but could not resolve, recorded during a run.
@@ -124,13 +127,13 @@ async fn run_with_documents(
         ..PendingTraversals::default()
     };
 
-    // The plan splits at the deferral boundary: the head (main body, COLLECT,
-    // SORT, LIMIT) decides which rows survive; the tail (deferred LETs and the
+    // The plan splits at the deferral boundary: the head (main body, SORT,
+    // LIMIT) decides which rows survive; the tail (deferred LETs and the
     // projection) decorates them. Retrying repeats only the phase that missed,
     // and whether the head CAN miss is known statically — when it cannot, it
     // runs exactly once and pays no defensive clone of the sites.
     let rounds = round_limit(plan);
-    let head = if head_reads_backend(plan) {
+    let mut head = if head_reads_backend(plan) {
         let mut settled = None;
         for _ in 0..rounds {
             // `single_pass: false` borrows the sites instead of consuming
@@ -169,6 +172,8 @@ async fn run_with_documents(
         head
     };
     let mut sites = materialized;
+    // What decorates the rows is read once it is known which are left.
+    materialize::materialize_deferred(plan, backend, shared, &mut sites, &mut head.rows).await?;
 
     // Tail rounds re-run only the deferred suffix and the projection over the
     // surviving rows. `single_pass: false` borrows the deferred sites instead
@@ -381,7 +386,7 @@ fn hit_of_path(
 
 /// How many places in this expression reach the backend mid-row: each
 /// `DOCUMENT()` call inside it.
-fn expr_reads(expr: &crate::ast::Expr) -> usize {
+pub(super) fn expr_reads(expr: &crate::ast::Expr) -> usize {
     use crate::ast::Expr;
     match expr {
         Expr::FunctionCall { name, args } => {
@@ -391,6 +396,7 @@ fn expr_reads(expr: &crate::ast::Expr) -> usize {
         // `DOCUMENT(x).name` is a Field over the call, so this arm is what
         // makes the common form detectable at all.
         Expr::Field { base, .. } => expr_reads(base),
+        Expr::Index { base, index } => expr_reads(base) + expr_reads(index),
         Expr::Array(items) => items.iter().map(expr_reads).sum(),
         Expr::Object(fields) => fields.iter().map(|f| expr_reads(&f.value)).sum(),
         Expr::Unary { expr, .. } => expr_reads(expr),
@@ -400,7 +406,13 @@ fn expr_reads(expr: &crate::ast::Expr) -> usize {
             then_branch,
             else_branch,
         } => expr_reads(condition) + expr_reads(then_branch) + expr_reads(else_branch),
-        _ => 0,
+        Expr::Identifier(_)
+        | Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Subquery(_) => 0,
     }
 }
 
@@ -416,44 +428,27 @@ fn op_reads(op: &crate::planner::PlanOp) -> usize {
         PlanOp::For {
             source: PlanSource::Traversal { start, .. },
             ..
-        } => usize::from(materialize::is_correlated_start(start)) + expr_reads(start),
+        } => usize::from(traversal::is_correlated_start(start)) + expr_reads(start),
         PlanOp::For {
             source: PlanSource::Expression(expr),
             ..
         } => expr_reads(expr),
-        _ => 0,
+        PlanOp::For { .. } => 0,
+        PlanOp::Collect(collect) => collect.exprs().map(expr_reads).sum(),
     }
 }
 
-/// Reads in COLLECT and SORT, which belong to the head.
-fn collect_and_sort_reads(plan: &LogicalPlan) -> usize {
-    let sort = plan.sort.as_ref().map_or(0, |sort| {
+/// Reads in SORT, which belong to the head.
+fn sort_reads(plan: &LogicalPlan) -> usize {
+    plan.sort.as_ref().map_or(0, |sort| {
         sort.keys.iter().map(|key| expr_reads(&key.expr)).sum()
-    });
-    let collect = plan.collect.as_ref().map_or(0, |collect| {
-        collect
-            .into
-            .as_ref()
-            .and_then(|into| into.projection.as_ref())
-            .map_or(0, expr_reads)
-            + collect
-                .bindings
-                .iter()
-                .map(|b| expr_reads(&b.expr))
-                .sum::<usize>()
-            + collect
-                .aggregates
-                .iter()
-                .map(|a| expr_reads(&a.expr))
-                .sum::<usize>()
-    });
-    sort + collect
+    })
 }
 
 /// How many read sites the plan holds, nested subqueries included.
 fn plan_reads(plan: &LogicalPlan) -> usize {
     plan.body.iter().map(op_reads).sum::<usize>()
-        + collect_and_sort_reads(plan)
+        + sort_reads(plan)
         + plan.projection.as_ref().map_or(0, expr_reads)
 }
 
@@ -463,14 +458,11 @@ fn plan_reads_documents(plan: &LogicalPlan) -> bool {
     plan_reads(plan) > 0
 }
 
-/// True when the HEAD of the plan — the ops before the deferral split, plus
-/// COLLECT and SORT — can record a miss. When it cannot, the retry loop runs
+/// True when the HEAD of the plan — the ops before the deferral split, and
+/// SORT — can record a miss. When it cannot, the retry loop runs
 /// the head exactly once, single-pass; every miss then belongs to the
 /// deferred suffix or the projection, which retry over the surviving rows.
 fn head_reads_backend(plan: &LogicalPlan) -> bool {
-    let split = plan
-        .deferred_start
-        .unwrap_or(plan.body.len())
-        .min(plan.body.len());
-    plan.body[..split].iter().map(op_reads).sum::<usize>() + collect_and_sort_reads(plan) > 0
+    let head = &plan.body[..run::deferred_split(plan)];
+    head.iter().map(op_reads).sum::<usize>() + sort_reads(plan) > 0
 }

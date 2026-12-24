@@ -198,7 +198,8 @@ export const SHOP: Dataset = {
   ],
 };
 
-// Every problem ArangoDB itself lets a user create but the importer must refuse.
+// Every problem ArangoDB itself lets a user create but the importer must refuse,
+// beside names it accepts because CGQL can quote them (`order-lines`, `count`).
 export const BROKEN: Dataset = {
   database: "broken",
   collections: [
@@ -223,9 +224,7 @@ export const BROKEN: Dataset = {
 export const BROKEN_ERRORS = [
   { code: "unresolved_edge", collection: "links", key: "l1" },
   { code: "unresolved_edge", collection: "links", key: "l2" },
-  { code: "incompatible_collection_name", collection: "order-lines" },
   { code: "reserved_collection_name", collection: "facts" },
-  { code: "reserved_collection_name", collection: "count" },
 ];
 
 export const DATASETS: Record<string, Dataset> = { shop: SHOP, broken: BROKEN };

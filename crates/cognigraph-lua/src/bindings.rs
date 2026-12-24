@@ -7,7 +7,7 @@ use tokio::runtime::Handle;
 use crate::LuaExecutionControl;
 use crate::binding_limits as limits;
 
-use cognigraph_core::{Direction, GraphBackend, TraversalOpts, VectorSearchOpts};
+use cognigraph_core::{Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts};
 
 /// Registers graph primitives on the Lua `graph` global table.
 ///
@@ -201,25 +201,27 @@ pub(crate) fn register_graph_bindings_with_control(
         let traverse_fn = lua.create_function(
             move |lua, (start_vertex, opts): (String, Option<LuaTable>)| {
                 let opts_table = opts.as_ref();
+                let edge_collection = opts_table
+                    .and_then(|t| t.get::<String>("edge_collection").ok())
+                    .unwrap_or_else(|| "document_relations".into());
+                let direction = opts_table
+                    .and_then(|t| t.get::<String>("direction").ok())
+                    .map(|s| parse_direction(Some(&s)))
+                    .transpose()?
+                    .unwrap_or_default();
                 let traversal_opts = TraversalOpts {
-                    edge_collection: opts_table
-                        .and_then(|t| t.get::<String>("edge_collection").ok())
-                        .unwrap_or_else(|| "document_relations".into()),
+                    edges: vec![EdgeSource::new(edge_collection, direction)],
                     max_depth: opts_table
                         .and_then(|t| t.get::<u32>("max_depth").ok())
                         .unwrap_or(3),
                     min_depth: opts_table
                         .and_then(|t| t.get::<u32>("min_depth").ok())
                         .unwrap_or(1),
-                    direction: opts_table
-                        .and_then(|t| t.get::<String>("direction").ok())
-                        .map(|s| parse_direction(Some(&s)))
-                        .transpose()?
-                        .unwrap_or_default(),
                     min_confidence: opts_table.and_then(|t| t.get::<f64>("min_confidence").ok()),
                     path_decay: opts_table
                         .and_then(|t| t.get::<f64>("path_decay").ok())
                         .unwrap_or(0.8),
+                    unique_vertices: Default::default(),
                 };
                 cognigraph_core::check_traversal_depth(traversal_opts.max_depth)
                     .map_err(|error| backend_error("graph.traverse", error))?;
@@ -287,6 +289,7 @@ pub(crate) fn register_graph_bindings_with_control(
                     ),
                     limit,
                     model_name: opts_table.and_then(|t| t.get::<String>("model_name").ok()),
+                    filter: Vec::new(),
                 };
                 let hits = control
                     .block_on(

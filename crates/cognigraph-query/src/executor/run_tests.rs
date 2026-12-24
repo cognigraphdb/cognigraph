@@ -27,9 +27,13 @@ fn outer_rows(keys: &[Value]) -> Vec<Env> {
 }
 
 fn inner_docs() -> Vec<Value> {
+    inner_docs_with(json!("x"))
+}
+
+fn inner_docs_with(k: Value) -> Vec<Value> {
     vec![
-        json!({"_key": "b0", "k": "x", "pad": "p".repeat(64)}),
-        json!({"_key": "b1", "k": "x", "pad": "p".repeat(64)}),
+        json!({"_key": "b0", "k": k, "pad": "p".repeat(64)}),
+        json!({"_key": "b1", "k": k, "pad": "p".repeat(64)}),
     ]
 }
 
@@ -129,8 +133,9 @@ fn the_join_index_binds_each_inner_document_by_pointer() {
 }
 
 #[test]
-fn a_non_string_key_falls_back_to_pointers_too() {
-    let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(inner_docs()))]);
+fn a_join_on_a_number_shares_its_documents_too() {
+    let mut materialized: Materialized =
+        HashMap::from([(0, SiteRows::Docs(inner_docs_with(json!(1.0))))]);
     let hint = (
         vec!["k".to_string()],
         Expr::Identifier(vec!["a".into(), "k".into()]),
@@ -175,9 +180,9 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
         path_var: "p".into(),
         min_depth: 1,
         max_depth: 1,
-        direction: crate::ast::Direction::Outbound,
         start: Expr::String("hubs/h".into()),
-        edge_collection: "links".into(),
+        edges: vec![outbound("links")],
+        options: Vec::new(),
     };
     let rows = expand_for(
         "b",
@@ -198,7 +203,8 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
 /// Bytes a two-row join over the two inner documents charges, read from a
 /// meter that has a limit and so counts.
 fn charged(keys: &[Value], correlated_eq: Option<&(Vec<String>, Expr)>) -> u64 {
-    let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(inner_docs()))]);
+    let docs = inner_docs_with(keys[0].clone());
+    let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(docs))]);
     let bind_vars = HashMap::new();
     let budget = ExecutionBudget {
         max_memory_bytes: Some(u64::MAX / 2),
@@ -244,7 +250,7 @@ fn a_joined_row_is_charged_its_variables_not_the_document_again() {
     assert_eq!(
         charged(&[json!(1), json!(1)], Some(&hint)),
         expected,
-        "non-string fallback"
+        "join index on a number"
     );
 }
 
@@ -269,6 +275,13 @@ impl TraversalSource for Hits {
     }
 }
 
+fn outbound(collection: &str) -> crate::ast::EdgeSource {
+    crate::ast::EdgeSource {
+        collection: collection.into(),
+        direction: crate::ast::Direction::Outbound,
+    }
+}
+
 /// Expand `FOR b, e IN … OUTBOUND a.k edges` over two outer rows. Returns the
 /// rows and what the memory meter retained for them.
 fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
@@ -278,10 +291,13 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
     let opts = cognigraph_core::TraversalOpts {
         max_depth: 1,
         min_depth: 1,
-        direction: cognigraph_core::Direction::Outbound,
-        edge_collection: "edges".into(),
+        edges: vec![cognigraph_core::EdgeSource::new(
+            "edges",
+            cognigraph_core::Direction::Outbound,
+        )],
         min_confidence: None,
         path_decay: 1.0,
+        unique_vertices: Default::default(),
     };
     let mut materialized: Materialized = HashMap::from([(
         0,
@@ -298,9 +314,9 @@ fn expand_traversal(source: &Hits) -> (Vec<Env>, u64) {
             path_var: "p".into(),
             min_depth: 1,
             max_depth: 1,
-            direction: crate::ast::Direction::Outbound,
             start: Expr::Identifier(vec!["a".into(), "k".into()]),
-            edge_collection: "edges".into(),
+            edges: vec![outbound("edges")],
+            options: Vec::new(),
         },
         0,
         outer_rows(&[json!("v/1"), json!("v/2")]),

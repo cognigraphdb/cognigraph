@@ -1,6 +1,6 @@
 use cognigraph_query::{
-    Direction, Expr, LimitClause, LimitValue, PlanError, PlanSource, SortClause, SortDirection,
-    SortKey, ValidationError, parse_and_plan,
+    Direction, EdgeSource, Expr, LimitClause, LimitValue, PlanError, PlanSource, SortClause,
+    SortDirection, SortKey, ValidationError, parse_and_plan,
 };
 
 #[test]
@@ -53,7 +53,8 @@ fn plans_vector_search() {
         plan.first_source(),
         Some(PlanSource::VectorSearch {
             collection: "documents".into(),
-            vector: Expr::BindVar("embedding".into())
+            vector: Expr::BindVar("embedding".into()),
+            options: Vec::new(),
         })
     );
     assert_eq!(plan.bind_vars, vec!["embedding"]);
@@ -77,9 +78,12 @@ fn plans_traversal() {
             path_var: "p".into(),
             min_depth: 1,
             max_depth: 3,
-            direction: Direction::Any,
             start: Expr::BindVar("start".into()),
-            edge_collection: "relationships".into()
+            edges: vec![EdgeSource {
+                collection: "relationships".into(),
+                direction: Direction::Any,
+            }],
+            options: Vec::new(),
         })
     );
     assert_eq!(plan.filters().len(), 1);
@@ -121,7 +125,6 @@ fn logical_plan_is_serializable() {
             ],
             "distinct": false,
             "max_limit": 10000,
-            "collect": null,
             "mutation": null,
             "sort": null,
             "limit": {

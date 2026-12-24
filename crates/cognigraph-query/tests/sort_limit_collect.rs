@@ -117,13 +117,14 @@ fn grouped_aggregates_equal_the_functions_over_the_group() {
 
 #[test]
 fn an_aggregate_over_text_only_is_what_the_function_gives() {
+    // SUM and AVG find no number; MIN finds the one text.
     let data = InMemoryDataset::new().with_collection(
         "c",
         vec![json!({"g": 1, "v": "x"}), json!({"g": 1, "v": null})],
     );
     let rows = run(
         "FOR d IN c COLLECT g = d.g AGGREGATE s = SUM(d.v), m = AVG(d.v), lo = MIN(d.v) \
-         RETURN [s, m, lo, SUM([]), AVG([]), MIN([])]",
+         RETURN [s, m, lo, SUM([]), AVG([]), MIN([\"x\", null])]",
         &data,
     );
     let cells = rows[0].as_array().unwrap();

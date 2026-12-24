@@ -1,6 +1,9 @@
+mod adjacency;
+mod adjacency_upkeep;
 mod backend;
 mod batch;
 mod bulk;
+mod candidates;
 pub use bulk::BulkInsertRefusal;
 pub(crate) use indexes::{reads_marker, value_key};
 pub use stored_rows::UniqueConflict;
@@ -14,6 +17,8 @@ mod commit_tests;
 mod derivative_tests;
 mod derived;
 mod documents;
+#[cfg(test)]
+mod edge_collections_tests;
 mod edges;
 #[cfg(test)]
 mod edges_tests;
@@ -21,16 +26,22 @@ mod edges_tests;
 mod group_commit_tests;
 mod helpers;
 mod import;
+mod indexed_read;
 mod indexes;
 #[cfg(test)]
 mod key_portability_tests;
 mod lifecycle;
 #[cfg(test)]
+mod list_lookup_tests;
+#[cfg(test)]
 mod lookup_key_bound_tests;
 mod lookup_keys;
 #[cfg(test)]
 mod lookup_tests;
+mod ordered;
+mod ordered_read;
 mod paged;
+mod paged_read;
 #[cfg(test)]
 mod paged_tests;
 mod paged_text;
@@ -38,8 +49,11 @@ mod paged_text;
 mod paged_text_hydration_tests;
 #[cfg(test)]
 mod paged_text_revision_tests;
+mod paged_traversal;
 #[cfg(test)]
 mod paged_traversal_move_tests;
+#[cfg(test)]
+mod paged_traversal_snapshot_tests;
 mod search;
 #[cfg(test)]
 mod secondary_lookup_tests;
@@ -55,7 +69,10 @@ mod text_index_save;
 #[cfg(test)]
 mod text_index_save_tests;
 mod traversal;
+#[cfg(test)]
+mod traversal_unique_tests;
 mod vector;
+mod vector_filter;
 #[cfg(test)]
 mod vector_marker_lookup_tests;
 mod vectors;
@@ -132,10 +149,11 @@ pub struct NativeBackend {
     /// One build per index identity at a time.
     text_index_gates: std::sync::Arc<crate::build_gate::BuildGates>,
     text_index_builds: AtomicU64,
-    /// Lazily built adjacency indexes per edge collection.
-    adjacency: RwLock<HashMap<String, std::sync::Arc<AdjacencyIndex>>>,
-    /// Builds of the resident quantized vector and adjacency indexes —
-    /// diagnostics and tests.
+    /// The adjacency index of each edge collection that was read, kept
+    /// current by the writes to it; see `adjacency_upkeep.rs`.
+    adjacency: RwLock<adjacency_upkeep::KeptIndexes>,
+    /// Builds of the quantized vector and adjacency indexes — diagnostics
+    /// and tests.
     quantized_builds: AtomicU64,
     adjacency_builds: AtomicU64,
     /// (from, to, relation_type) -> edge key per edge collection: the
@@ -162,30 +180,6 @@ pub struct NativeBackend {
 
 /// (from, to, relation_type) → edge key for one edge collection.
 type TripleIndex = HashMap<(String, String, String), String>;
-
-/// Vertex → edge-key lists for one edge collection; a generation-stamped
-/// rebuildable derivative like every other index. Traversals become
-/// O(degree) instead of O(E) per call.
-#[derive(Default)]
-struct AdjacencyIndex {
-    version: u64,
-    ids: HashMap<std::sync::Arc<str>, usize>,
-    vertices: Vec<AdjacentVertex>,
-    edges: Vec<IndexedEdge>,
-}
-
-struct AdjacentVertex {
-    name: std::sync::Arc<str>,
-    outbound: Vec<usize>,
-    inbound: Vec<usize>,
-}
-
-struct IndexedEdge {
-    key: String,
-    from: Option<usize>,
-    to: Option<usize>,
-    confidence: f64,
-}
 
 /// Int8-quantized embeddings for one collection: a two-stage search scans
 /// these (4x smaller, integer dot products), then re-ranks the oversampled
@@ -234,10 +228,13 @@ struct NativeState {
     shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
-    /// Paged collections whose durable rows may be ahead of their stamps.
+    /// Entries of indexes in the order of their values; see `ordered.rs`.
+    ordered: ordered::OrderedIndexes,
+    /// The store as it is published, while a commit makes it newer, for the
+    /// modes that read rows from it.
     /// The sole writer sets this before unlocking for commit and clears it
     /// under the publication lock on either success or failure.
-    committing: std::collections::HashSet<String>,
+    before_commit: Option<std::sync::Arc<redb::ReadTransaction>>,
     /// The store identity of the last published commit. Readers compare
     /// derived structures against this, never against the store directly,
     /// because a commit becomes durable before its memory change is
@@ -282,8 +279,10 @@ impl Published {
 
     /// Mirrors `RedbStore::collection_revision`: the store-wide revision for
     /// a collection without its own.
-    fn collection_revision(&self, collection: &str) -> Option<uuid::Uuid> {
-        self.collections.get(collection).copied().or(self.revision)
+    fn collection_revision(&self, collection: &str) -> Result<uuid::Uuid> {
+        let own = self.collections.get(collection).copied();
+        own.or(self.revision)
+            .ok_or_else(|| CogniGraphError::BackendError("no published store revision".into()))
     }
 }
 
@@ -408,7 +407,8 @@ impl NativeBackend {
                 unique,
                 shared: Default::default(),
                 lookups: Default::default(),
-                committing: Default::default(),
+                ordered: Default::default(),
+                before_commit: None,
                 published,
             }),
             storage_mode,
@@ -443,16 +443,6 @@ impl NativeBackend {
         };
         backend.verify_vector_constraints()?;
         Ok(backend)
-    }
-
-    /// Adjacency for an edge collection in EITHER storage mode.
-    ///
-    /// Traversal already had this index (built per mode, in two places); the
-    /// filtered-listing path did not, so `FILTER e._to == x` cost a full
-    /// collection scan while the equivalent traversal was ~16x faster on the
-    /// same rows. Both now come through here.
-    fn edge_adjacency(&self, edge_collection: &str) -> Result<std::sync::Arc<AdjacencyIndex>> {
-        self.adjacency_index(edge_collection)
     }
 
     fn paged(&self) -> bool {
@@ -685,13 +675,8 @@ impl NativeBackend {
             self.record_collection_writes(ops);
             return Ok(());
         };
-        if self.paged() {
-            for op in ops {
-                let name = op.collection();
-                if !session.committing.contains(name) {
-                    session.committing.insert(name.to_owned());
-                }
-            }
+        if self.vector_mode == VectorMode::Sidecar {
+            session.before_commit = Some(store.snapshot()?.transaction());
         }
         session.state = None;
         let committed = self.commit(store, ops);
@@ -699,7 +684,7 @@ impl NativeBackend {
             Some(self.state.write().map_err(|_| {
                 CogniGraphError::BackendError("native backend lock poisoned".into())
             })?);
-        session.committing.clear();
+        session.before_commit = None;
         let committed = committed?;
         self.record_collection_writes(ops);
         session.published.record(ops, committed);

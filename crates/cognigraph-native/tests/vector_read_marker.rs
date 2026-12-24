@@ -7,7 +7,7 @@
 //! `embedding` itself and no marker.
 
 use cognigraph_core::{
-    BatchOp, CollectionType, Direction, GraphBackend, TraversalOpts, VectorSearchOpts,
+    BatchOp, CollectionType, Direction, EdgeSource, GraphBackend, TraversalOpts, VectorSearchOpts,
 };
 use cognigraph_native::{NativeBackend, StorageMode, VectorMode};
 use serde_json::{Value, json};
@@ -131,6 +131,7 @@ async fn check(backend: &NativeBackend, mode: &str) {
                 threshold: None,
                 limit: 1,
                 model_name: None,
+                filter: Vec::new(),
             },
         )
         .await
@@ -147,10 +148,10 @@ async fn check(backend: &NativeBackend, mode: &str) {
             &TraversalOpts {
                 max_depth: 1,
                 min_depth: 1,
-                direction: Direction::Outbound,
-                edge_collection: "links".into(),
+                edges: vec![EdgeSource::new("links", Direction::Outbound)],
                 min_confidence: None,
                 path_decay: 0.8,
+                unique_vertices: Default::default(),
             },
         )
         .await

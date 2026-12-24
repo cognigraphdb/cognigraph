@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use cognigraph_core::{CogniGraphError, CollectionType, Direction, Result};
+use cognigraph_core::{CogniGraphError, CollectionType, Result};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -152,36 +152,6 @@ pub(super) fn full_vertex_doc(state: &NativeState, vertex_id: &str) -> Value {
         .and_then(|docs| docs.get(key))
         .cloned()
         .unwrap_or_else(|| json!({ "_id": vertex_id }))
-}
-
-pub(super) fn edge_matches(edge: &Value, vertex_id: &str, direction: Direction) -> bool {
-    match direction {
-        Direction::Outbound => edge.get("_from").and_then(Value::as_str) == Some(vertex_id),
-        Direction::Inbound => edge.get("_to").and_then(Value::as_str) == Some(vertex_id),
-        Direction::Any => {
-            edge.get("_from").and_then(Value::as_str) == Some(vertex_id)
-                || edge.get("_to").and_then(Value::as_str) == Some(vertex_id)
-        }
-    }
-}
-
-pub(super) fn next_vertex(edge: &Value, current: &str, direction: Direction) -> Option<String> {
-    match direction {
-        Direction::Outbound => edge.get("_to").and_then(Value::as_str).map(str::to_string),
-        Direction::Inbound => edge
-            .get("_from")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        Direction::Any => {
-            let from = edge.get("_from").and_then(Value::as_str)?;
-            let to = edge.get("_to").and_then(Value::as_str)?;
-            if from == current {
-                Some(to.to_string())
-            } else {
-                Some(from.to_string())
-            }
-        }
-    }
 }
 
 pub(super) fn confidence(edge: &Value) -> f64 {

@@ -1,15 +1,26 @@
+mod access;
+mod bm25;
 mod depth;
 mod eval;
 mod explain;
+mod explain_lookups;
 mod fetch_together;
+mod join_cost;
+mod join_index;
+mod join_values;
+mod join_walk;
 mod limit;
 mod materialize;
 mod memory;
 mod mutation;
 mod pipeline;
+mod pushdown;
 mod resolve;
 mod run;
-mod vector_top_k;
+mod text_source;
+mod top_k;
+mod traversal;
+mod vector_source;
 
 use std::collections::HashMap;
 
@@ -20,6 +31,8 @@ use crate::planner::{LogicalPlan, PlanError, parse_and_plan};
 use cognigraph_core::{CogniGraphError, GraphBackend};
 
 pub use depth::MAX_VALUE_DEPTH;
+pub(crate) use eval::negated;
+pub(crate) use limit::validation;
 use materialize::materialize_memory;
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
@@ -38,26 +51,28 @@ async fn analyze_backend(
     let results = resolve::execute_read(plan, backend, &cx).await?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
     let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
-    let mut report = {
-        let state = cx
+    let (mut report, filters) = {
+        let mut state = cx
             .analyze
             .as_ref()
             .and_then(|a| a.lock().ok())
             .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
-        explain::analyze_report(plan, &state, total_ms, source_rows, results.len())
+        let filters = std::mem::take(&mut state.filters);
+        let report = explain::analyze_report(plan, &state, total_ms, source_rows, results.len())?;
+        (report, filters)
     };
-    explain::annotate_lookups(plan, backend, Some(bind_vars), &mut report).await?;
+    explain_lookups::add_reads(filters, backend, &mut report).await?;
     Ok(report)
 }
 
 /// Plain EXPLAIN against a backend: the static plan plus the index each
-/// pushed equality reads.
+/// collection scan can be read by.
 async fn explain_backend(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
 ) -> Result<Vec<Value>, ExecutionError> {
-    let mut report = explain::explain_plan(plan);
-    explain::annotate_lookups(plan, backend, None, &mut report).await?;
+    let mut report = explain::explain_plan(plan)?;
+    explain_lookups::add_usable_indexes(plan, backend, &mut report).await?;
     Ok(report)
 }
 
@@ -83,13 +98,7 @@ fn analyze_memory(
         .as_ref()
         .and_then(|a| a.lock().ok())
         .ok_or_else(|| ExecutionError::Backend("analyze state poisoned".into()))?;
-    Ok(explain::analyze_report(
-        plan,
-        &state,
-        total_ms,
-        source_rows,
-        results.len(),
-    ))
+    explain::analyze_report(plan, &state, total_ms, source_rows, results.len())
 }
 
 /// In-memory dataset used to test CGQL semantics without a storage backend.
@@ -580,7 +589,7 @@ pub fn execute_plan(
     bind_vars: &BindVars,
 ) -> Result<Vec<Value>, ExecutionError> {
     if plan.explain && !plan.analyze {
-        return Ok(explain::explain_plan(plan));
+        return explain::explain_plan(plan);
     }
     if plan.mutation.is_some() {
         return Err(ExecutionError::MutationUnsupported);
@@ -628,24 +637,7 @@ impl run::TraversalSource for InMemoryDataset {
     ) -> Result<Option<std::sync::Arc<Vec<run::TraversalHit>>>, ExecutionError> {
         // The whole dataset is in hand, so a correlated traversal is answered
         // on the spot — no miss, and no second round.
-        materialize::traversal_hits(
-            self,
-            start,
-            &opts.edge_collection,
-            from_core_direction(opts.direction),
-            opts.min_depth,
-            opts.max_depth,
-            opts.path_decay,
-        )
-        .map(|hits| Some(std::sync::Arc::new(hits)))
-    }
-}
-
-fn from_core_direction(direction: cognigraph_core::Direction) -> crate::ast::Direction {
-    match direction {
-        cognigraph_core::Direction::Outbound => crate::ast::Direction::Outbound,
-        cognigraph_core::Direction::Inbound => crate::ast::Direction::Inbound,
-        cognigraph_core::Direction::Any => crate::ast::Direction::Any,
+        traversal::hits(self, start, opts).map(|hits| Some(std::sync::Arc::new(hits)))
     }
 }
 

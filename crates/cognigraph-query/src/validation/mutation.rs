@@ -16,25 +16,21 @@ pub(super) fn validate_backend_reads(query: &Query) -> Result<(), ValidationErro
             BodyClause::For(ForClause::VectorSearch { vector, .. }) => {
                 validate_expr(vector, false)?;
             }
+            BodyClause::For(ForClause::TextSearch { query, fields, .. }) => {
+                validate_expr(query, false)?;
+                validate_expr(fields, false)?;
+            }
             BodyClause::For(ForClause::Traversal { start, .. }) => {
                 validate_expr(start, true)?;
             }
+            BodyClause::Collect(collect) => {
+                for expr in collect.exprs() {
+                    validate_expr(expr, false)?;
+                }
+            }
         }
     }
-    // These clauses can occur in a mutation's read subqueries.
-    if let Some(collect) = &query.collect {
-        for binding in &collect.bindings {
-            validate_expr(&binding.expr, false)?;
-        }
-        for aggregate in &collect.aggregates {
-            validate_expr(&aggregate.expr, false)?;
-        }
-        if let Some(into) = &collect.into
-            && let Some(projection) = &into.projection
-        {
-            validate_expr(projection, false)?;
-        }
-    }
+    // As COLLECT, in a mutation's read subqueries.
     if let Some(sort) = &query.sort {
         for key in &sort.keys {
             validate_expr(&key.expr, false)?;
@@ -76,6 +72,10 @@ fn validate_expr(expr: &Expr, traversal_start: bool) -> Result<(), ValidationErr
         }
         Expr::Field { base, .. } | Expr::Unary { expr: base, .. } => {
             validate_expr(base, traversal_start)?;
+        }
+        Expr::Index { base, index } => {
+            validate_expr(base, traversal_start)?;
+            validate_expr(index, traversal_start)?;
         }
         Expr::Array(items) => {
             for item in items {

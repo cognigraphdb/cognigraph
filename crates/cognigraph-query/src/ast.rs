@@ -1,11 +1,21 @@
 use serde::{Deserialize, Serialize};
 
+use crate::search_options::{TEXT_SEARCH, VECTOR_SEARCH};
+
 /// A variable the parser invented: an inline subquery's result, or the edge
 /// or path of a traversal that did not name them. `$` is not a legal
 /// identifier character, so nothing can read it, and a bare `INTO` does not
 /// capture it.
 pub(crate) fn is_synthetic_var(name: &str) -> bool {
     name.starts_with('$')
+}
+
+/// The names the engine invents. Any other name starting with `$` is free for
+/// a collection or a field, which are named in the store.
+pub(crate) fn is_generated_var(name: &str) -> bool {
+    ["$sq", "$edge_", "$path_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 /// A parsed CGQL query.
@@ -19,8 +29,9 @@ pub struct Query {
     /// FOR / LET / FILTER in written order — v2 positional semantics: each
     /// clause sees exactly the variables bound above it. Zero FORs means
     /// the body runs on one synthetic row (`RETURN 1`, `LET x = (…)`).
+    /// One COLLECT may stand among them, and only LET and FILTER after it:
+    /// they see the names it makes and none from above it.
     pub body: Vec<BodyClause>,
-    pub collect: Option<CollectClause>,
     pub sort: Option<SortClause>,
     pub limit: Option<LimitClause>,
     pub distinct: bool,
@@ -95,8 +106,27 @@ impl Query {
                 Expr::FunctionCall { args, .. } => {
                     args.iter().for_each(|arg| walk_expr(arg, scope, out))
                 }
+                Expr::Field { base, .. } => walk_expr(base, scope, out),
+                Expr::Index { base, index } => {
+                    walk_expr(base, scope, out);
+                    walk_expr(index, scope, out);
+                }
+                Expr::Conditional {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    walk_expr(condition, scope, out);
+                    walk_expr(then_branch, scope, out);
+                    walk_expr(else_branch, scope, out);
+                }
                 Expr::Subquery(query) => query.collect_collections(&mut scope.clone(), out),
-                _ => {}
+                Expr::Identifier(_)
+                | Expr::BindVar(_)
+                | Expr::String(_)
+                | Expr::Number(_)
+                | Expr::Bool(_)
+                | Expr::Null => {}
             }
         }
 
@@ -116,9 +146,22 @@ impl Query {
                     var,
                     collection,
                     vector,
+                    ..
                 }) => {
                     out.insert(collection.clone());
                     walk_expr(vector, scope, out);
+                    scope.insert(var.clone());
+                }
+                BodyClause::For(ForClause::TextSearch {
+                    var,
+                    collection,
+                    query,
+                    fields,
+                    ..
+                }) => {
+                    out.insert(collection.clone());
+                    walk_expr(query, scope, out);
+                    walk_expr(fields, scope, out);
                     scope.insert(var.clone());
                 }
                 BodyClause::For(ForClause::Traversal {
@@ -126,10 +169,10 @@ impl Query {
                     edge_var,
                     path_var,
                     start,
-                    edge_collection,
+                    edges,
                     ..
                 }) => {
-                    out.insert(edge_collection.clone());
+                    out.extend(edges.iter().map(|edges| edges.collection.clone()));
                     walk_expr(start, scope, out);
                     scope.insert(vertex_var.clone());
                     scope.insert(edge_var.clone());
@@ -140,19 +183,10 @@ impl Query {
                     scope.insert(let_clause.name.clone());
                 }
                 BodyClause::Filter(filter) => walk_expr(filter, scope, out),
-            }
-        }
-        if let Some(collect) = &self.collect {
-            for binding in &collect.bindings {
-                walk_expr(&binding.expr, scope, out);
-            }
-            for aggregate in &collect.aggregates {
-                walk_expr(&aggregate.expr, scope, out);
-            }
-            if let Some(into) = &collect.into
-                && let Some(projection) = &into.projection
-            {
-                walk_expr(projection, scope, out);
+                BodyClause::Collect(collect) => {
+                    collect.exprs().for_each(|expr| walk_expr(expr, scope, out));
+                    *scope = collect.names().cloned().collect();
+                }
             }
         }
         if let Some(sort) = &self.sort {
@@ -209,6 +243,7 @@ pub enum BodyClause {
     For(ForClause),
     Let(LetClause),
     Filter(Expr),
+    Collect(CollectClause),
 }
 
 /// A per-row variable binding, evaluated at its position in the body.
@@ -231,6 +266,18 @@ pub enum ForClause {
         var: String,
         collection: String,
         vector: Expr,
+        /// `OPTIONS { … }`, empty without one.
+        options: Vec<ObjectField>,
+    },
+    /// `FOR x IN TEXT_SEARCH(collection, query, fields)`: the best BM25
+    /// matches of the query's words in those fields.
+    TextSearch {
+        var: String,
+        collection: String,
+        query: Expr,
+        fields: Expr,
+        /// `OPTIONS { … }`, empty without one.
+        options: Vec<ObjectField>,
     },
     Traversal {
         vertex_var: String,
@@ -238,10 +285,31 @@ pub enum ForClause {
         path_var: String,
         min_depth: u32,
         max_depth: u32,
-        direction: Direction,
         start: Expr,
-        edge_collection: String,
+        /// The edge collections to follow, in this order.
+        edges: Vec<EdgeSource>,
+        /// `OPTIONS { … }`, empty without one.
+        options: Vec<ObjectField>,
     },
+}
+
+impl ForClause {
+    /// The name of a source that searches an index. It may only be the first
+    /// FOR of the outermost query.
+    pub(crate) fn search_name(&self) -> Option<&'static str> {
+        match self {
+            Self::VectorSearch { .. } => Some(VECTOR_SEARCH),
+            Self::TextSearch { .. } => Some(TEXT_SEARCH),
+            Self::Collection { .. } | Self::Expression { .. } | Self::Traversal { .. } => None,
+        }
+    }
+}
+
+/// An edge collection of a traversal, and the direction it is followed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeSource {
+    pub collection: String,
+    pub direction: Direction,
 }
 
 /// Traversal direction.
@@ -294,6 +362,34 @@ pub struct CollectClause {
     pub count_into: Option<String>,
 }
 
+impl CollectClause {
+    /// The variables in scope after it.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        self.bindings
+            .iter()
+            .map(|binding| &binding.name)
+            .chain(self.aggregates.iter().map(|aggregate| &aggregate.name))
+            .chain(self.into.iter().map(|into| &into.name))
+            .chain(&self.count_into)
+    }
+
+    /// What it computes for each row.
+    pub(crate) fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        self.bindings
+            .iter()
+            .map(|binding| &binding.expr)
+            .chain(self.aggregates.iter().map(|aggregate| &aggregate.expr))
+            .chain(self.into.iter().filter_map(|into| into.projection.as_ref()))
+    }
+
+    /// Whether it keeps every variable of each row: a bare `INTO`.
+    pub(crate) fn captures_rows(&self) -> bool {
+        self.into
+            .as_ref()
+            .is_some_and(|into| into.projection.is_none())
+    }
+}
+
 /// `INTO name [= expr]`: binds each group's captured rows as an array.
 /// With a projection expression, captures that value per row; without one,
 /// captures an object of all in-scope variables per row.
@@ -303,7 +399,8 @@ pub struct CollectInto {
     pub projection: Option<Expr>,
 }
 
-/// Per-group aggregate: `name = FUNC(expr)` where FUNC is SUM/MIN/MAX/AVG.
+/// Per-group aggregate: `name = FUNC(expr)`, where FUNC is one of
+/// [`AGGREGATES`](crate::functions::AGGREGATES).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AggregateBinding {
     pub name: String,
@@ -394,6 +491,13 @@ pub enum Expr {
     Field {
         base: Box<Expr>,
         name: String,
+    },
+    /// `base[index]`: an element of an array by position, a field of an object
+    /// by name; null for anything else. A literal name on an identifier is part
+    /// of its path instead, so `d["a"]` and `d.a` are one expression.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
     },
     /// `cond ? then : otherwise`. Only `true` takes the then-branch, matching
     /// how FILTER treats truth — a non-boolean condition is not "truthy".

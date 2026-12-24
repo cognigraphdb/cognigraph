@@ -24,9 +24,9 @@ use cognigraph_cache::{
     CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapshot, InMemoryCache, QueryCache,
 };
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
+    FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
+    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -445,6 +445,40 @@ impl GraphBackend for RoutedBackend {
         self.store()?.equality_index(collection, path, value).await
     }
 
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        self.store()?.filter_index(collection, predicates).await
+    }
+
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        self.store()?.ordered_index(collection, filter, sort).await
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        self.store()?
+            .list_documents_sorted(collection, predicates, sort, fields, limit)
+            .await
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        self.store()?.document_count(collection).await
+    }
+
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
         self.store()?.index_answers_equality(collection, name).await
     }
@@ -737,6 +771,42 @@ impl GraphBackend for TenantScoped {
         value: Option<&Value>,
     ) -> Result<Option<String>> {
         scoped!(self, self.inner.equality_index(collection, path, value))
+    }
+
+    async fn filter_index(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+    ) -> Result<Option<IndexLookup>> {
+        scoped!(self, self.inner.filter_index(collection, predicates))
+    }
+
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        scoped!(self, self.inner.ordered_index(collection, filter, sort))
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        scoped!(
+            self,
+            self.inner
+                .list_documents_sorted(collection, predicates, sort, fields, limit)
+        )
+    }
+
+    async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
+        scoped!(self, self.inner.document_count(collection))
     }
 
     async fn index_answers_equality(&self, collection: &str, name: &str) -> Result<bool> {
@@ -1111,7 +1181,7 @@ mod tests {
                     .await
                     .unwrap();
                 routed.text_search("docs", "oldvocabulary", &["text".into()], 10).await.unwrap();
-                routed.vector_search("docs", &[1.0,0.0], &VectorSearchOpts { limit: 10, threshold: None, model_name: None }).await.unwrap();
+                routed.vector_search("docs", &[1.0,0.0], &VectorSearchOpts { limit: 10, threshold: None, model_name: None, filter: Vec::new() }).await.unwrap();
             })
             .await;
         assert!(registry.open_tenants().contains(&"acme".to_string()));
