@@ -3,6 +3,46 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.13.0 - 2026-12-24
+
+CGQL and the reads behind it. Two changes are breaking: check clients that
+create collections, and tools that read `EXPLAIN` of a traversal. Stores need no
+migration.
+
+- Data integrity: a read that ran while a batch was being written could mix the
+  state before the batch with the one after it, and miss a row that the batch
+  moved. This held for the edges of a vertex, filters answered by an index,
+  vector search and, with documents on disk, traversals. Each now reads one
+  state.
+- **Breaking:** `POST /api/collections` refuses a field it does not know with 422
+  and names the two it does. `"type": "edge"` used to make a document collection
+  without a word; the field is `collection_type`.
+- **Breaking:** `EXPLAIN` lists the collections of a traversal in `edges`, each
+  with its `direction`, in place of `edge_collection` and `direction`.
+- An index answers ranges (`<`, `<=`, `>`, `>=`) and gives the first rows of a
+  `SORT` with a `LIMIT` in either direction, so the latest rows of a large
+  collection are read without sorting it. Paging by `_key` needs no index. The
+  ordered entries are kept in memory, built by the first query that uses them. A
+  sort whose filter keeps almost no rows takes somewhat longer than before.
+- Joins to a few rows, `IN` lists and an `OR` of equalities on one field read
+  only the documents they name. `EXPLAIN` shows the index and the order used.
+- The first read after an edge is written no longer indexes the whole edge
+  collection again. The index of the edges takes more memory in return.
+- Traversals take `OPTIONS { minConfidence, uniqueVertices: "global" }`: a
+  minimum for every edge of a path, and one row for each vertex reached. One
+  traversal can follow several edge collections, each in its own direction.
+- `VECTOR_SEARCH` takes `OPTIONS { k, model, filter }`, where the filter holds
+  before the nearest are taken, and `TEXT_SEARCH` takes `k`.
+- `LET`, `FILTER` and subqueries may follow a `COLLECT`. `AGGREGATE` also takes
+  `COUNT`, `COUNT_DISTINCT` and `UNIQUE`.
+- New functions: `MERGE`, `UNSET` and `KEEP` for objects, `BYTE_SPAN` and
+  `BYTE_LENGTH` for the evidence text of a fact.
+- Numbers may have an exponent, such as `1e-7`.
+- For callers of the Rust crates: `TraversalOpts` has `edges` in place of
+  `edge_collection` and `direction`, and `Query` and `LogicalPlan` keep
+  `COLLECT` as a step of `body`.
+- Dependencies: `thiserror` 2.0.24 and `@codemirror/view` 6.44.5.
+
 ## v2.12.0 - 2026-12-23
 
 CGQL and text search. One change is breaking: check queries that count or
