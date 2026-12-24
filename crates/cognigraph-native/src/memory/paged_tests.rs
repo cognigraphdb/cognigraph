@@ -28,6 +28,9 @@ pub(super) enum PausePoint {
     /// In a paged traversal, after it takes the adjacency index and before
     /// it reads an edge.
     TraversalEdges,
+    /// In a read through an index, after the index named the rows and before
+    /// they are read.
+    IndexedRows,
     /// In a paged text search, after it scored its hits and before it reads
     /// their documents.
     TextScored,

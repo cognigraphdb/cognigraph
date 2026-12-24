@@ -4,6 +4,7 @@ mod build_gate;
 mod derivative;
 mod dot;
 mod memory;
+mod parts;
 pub mod repair;
 mod sidecar;
 mod storage;

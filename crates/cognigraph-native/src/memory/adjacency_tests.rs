@@ -199,8 +199,8 @@ fn a_change_copies_only_the_parts_it_touches() {
     assert_eq!(copied, 2);
     assert_eq!(index.edges.unshared_with(&before.edges), 1);
     // The names are spread over the parts.
-    let most = before.vertices.0.iter().map(|part| part.len()).max();
-    assert!(most.unwrap() < 200, "{most:?} of 10,000 in one part");
+    let most = before.vertices.largest();
+    assert!(most < 200, "{most} of 10,000 in one part");
 }
 
 #[test]

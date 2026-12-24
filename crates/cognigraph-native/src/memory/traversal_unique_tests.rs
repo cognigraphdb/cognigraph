@@ -168,3 +168,31 @@ fn a_path_that_takes_over_brings_its_own_size() {
         }
     }
 }
+
+#[test]
+fn a_loop_is_in_no_path() {
+    let db = Database::new();
+    let paged = uncached(&db);
+    for backend in [&paged, &NativeBackend::new()] {
+        edges(
+            backend,
+            [
+                json!({"_key": "k", "_from": "v/a", "_to": "v/b"}),
+                json!({"_key": "l", "_from": "v/a", "_to": "v/a"}),
+            ],
+        );
+        for direction in ["outbound", "inbound", "any"] {
+            for unique in ["path", "global"] {
+                let given = json!({"edges": [{"collection": "e", "direction": direction}],
+                    "unique_vertices": unique});
+                let paths = backend.traverse_impl("v/a", &opts(given)).unwrap();
+                let out = if direction == "inbound" {
+                    vec![]
+                } else {
+                    vec!["v/a -k- v/b"]
+                };
+                assert_eq!(render(&paths), out, "{direction}, {unique}");
+            }
+        }
+    }
+}

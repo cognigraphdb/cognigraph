@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use cognigraph_core::scoring::embedding_in_range;
-use cognigraph_core::{CogniGraphError, PredicateSet, Result, SearchHit, VectorSearchOpts};
+use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
 use serde_json::Value;
 
 use crate::sidecar::{SidecarEntry, VectorSidecar, partition, sidecar_path};
@@ -24,7 +24,12 @@ impl NativeBackend {
         // A rebuilt sidecar must include every write before its revision
         // stamp. Keep snapshot/build/publication ordered with writers; an old
         // build must not replace a sidecar that already absorbed a new delta.
-        let state = self.read_state()?;
+        // The index of a filter names its documents in the same state.
+        let (state, named) = if self.paged() && !opts.filter.is_empty() {
+            self.indexed_candidates(collection_name, &opts.filter)?
+        } else {
+            (self.read_state()?, None)
+        };
         // Nothing is built for a collection that does not exist.
         if !state.collection_types.contains_key(collection_name) {
             return Err(CogniGraphError::CollectionNotFound(
@@ -40,8 +45,8 @@ impl NativeBackend {
             .as_ref()
             .expect("persistent backend has a path");
         // The collection's published revision, not the store's: a commit is
-        // durable before its delta is applied, and comparing against the
-        // store would rebuild the sidecar in that window. Commits to other
+        // durable before its delta is applied, and a sidecar of the store in
+        // that window would hold vectors no read shows yet. Commits to other
         // collections leave it unchanged.
         let revision = state.published.collection_revision(collection_name)?;
         let current = |s: &&std::sync::Arc<VectorSidecar>| {
@@ -76,15 +81,15 @@ impl NativeBackend {
                         None => {
                             self.sidecar_rebuilds.fetch_add(1, AtomicOrdering::Relaxed);
                             let mut entries = Vec::new();
-                            let read_at =
-                                store.for_each_document(collection_name, |key, doc| {
-                                    if let Some((vector, model)) = searchable(&doc) {
-                                        entries.push(SidecarEntry::new(key, &vector, model));
-                                    }
-                                    Ok(())
-                                })?;
+                            let rows = self.published_store(&state)?;
+                            rows.for_each_document(collection_name, |key, doc| {
+                                if let Some((vector, model)) = searchable(&doc) {
+                                    entries.push(SidecarEntry::new(key, &vector, model));
+                                }
+                                Ok(())
+                            })?;
                             let (dim, base, extras) = partition(entries);
-                            VectorSidecar::build(&path, read_at, dim, base, extras)?
+                            VectorSidecar::build(&path, revision, dim, base, extras)?
                         }
                     };
                     let sidecar = std::sync::Arc::new(sidecar);
@@ -96,42 +101,41 @@ impl NativeBackend {
             }
         };
 
-        // Candidate resolution takes its own read locks. Never recursively
-        // acquire the state lock while a writer could be waiting for it.
-        drop(state);
-        check_query_length(collection_name, query_vector.len(), sidecar.dimensions())?;
-        let candidates = self.sidecar_candidates(collection_name, &sidecar, query_vector, opts)?;
-        let filter = PredicateSet::new(&opts.filter);
+        // From here on the search reads what this state has, whatever is
+        // written meanwhile: the vectors of the view and the stored rows of
+        // the snapshot. A resident filter reads the documents of the state,
+        // so it keeps the lock until the candidates are found.
+        let view = sidecar.view()?;
+        let read = self.paged_read(&state)?;
+        let docs = match opts.filter.is_empty() || self.paged() {
+            true => {
+                drop(state);
+                None
+            }
+            false => Some(state),
+        };
+        #[cfg(test)]
+        self.pause_paged_test(super::paged_tests::PausePoint::IndexedRows);
+        check_query_length(collection_name, query_vector.len(), view.dimensions())?;
+        let candidates = match docs {
+            Some(state) => {
+                let docs = collection(&state, collection_name)?;
+                super::vector_filter::among(&view, docs, query_vector, opts)
+            }
+            None if opts.filter.is_empty() => {
+                super::vector_filter::nearest(&view, query_vector, opts, |_| true)
+            }
+            None => {
+                self.paged_candidates(collection_name, &view, &read, named, query_vector, opts)?
+            }
+        };
+        // The stored row holds the exact vector, and the returned document is
+        // that row without it. One that cannot be read fails the search.
         let mut scored: Vec<(f64, Value)> = Vec::new();
-
-        if self.paged() {
-            for key in candidates {
-                // One read: the stored row gives the exact vector, and the
-                // returned document is that row without it. A candidate
-                // deleted since the scan is skipped; an unreadable one fails.
-                let row = self.fetch_paged_row(collection_name, &key)?;
-                scored.extend(row.and_then(|row| self.ranked(row, query_vector, opts, &filter)));
-            }
-            return Ok(best_hits(scored, opts.limit));
-        }
-        // Resident: the stored row holds the exact vector, and the model,
-        // the filter, the score and the returned document all come from that
-        // one row, as a whole-document read does. The published document can
-        // be a revision older than the row (a write is durable before it is
-        // published), so taking any of them from it could pair one revision
-        // with another's vector. A key the published state does not hold is
-        // skipped; a row that cannot be read fails the search rather than
-        // dropping the candidate.
-        let state = self.read_state()?;
-        let docs = collection(&state, collection_name)?;
         for key in candidates {
-            if !docs.contains_key(&key) {
-                continue;
-            }
-            let row = store.get_document_raw(collection_name, &key)?;
-            scored.extend(row.and_then(|row| self.ranked(row, query_vector, opts, &filter)));
+            let row = read.stored(collection_name, &key)?;
+            scored.extend(row.and_then(|row| self.ranked(row, query_vector, opts)));
         }
-        drop(state);
         Ok(best_hits(scored, opts.limit))
     }
 

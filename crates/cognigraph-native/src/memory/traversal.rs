@@ -70,14 +70,10 @@ fn steps<'a>(
             .then(|| graph.adjacent(vertex, true))
             .into_iter()
             .flatten();
-        // Outbound already has the self-loops.
         let inbound = (direction != Direction::Outbound)
             .then(|| graph.adjacent(vertex, false))
             .into_iter()
-            .flatten()
-            .filter(move |edge| {
-                direction != Direction::Any || edge.vertex.as_deref() != Some(vertex)
-            });
+            .flatten();
         outbound.chain(inbound).map(move |edge| Step {
             id: (place, &edge.key),
             edge,

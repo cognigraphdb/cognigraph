@@ -351,7 +351,7 @@ impl GraphBackend for NativeBackend {
         collection: &str,
         predicates: &[FieldPredicate],
     ) -> Result<Option<IndexLookup>> {
-        let found = self.indexed_candidates(collection, predicates)?;
+        let found = self.indexed_candidates(collection, predicates)?.1;
         Ok(found.and_then(|found| found.by))
     }
 

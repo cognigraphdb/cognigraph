@@ -1,14 +1,13 @@
 //! A sidecar search between a write's storage commit and its publication.
-//! The sidecar still lists the published revision while the store already
-//! holds the committed one; each hit must filter, score and return one
-//! revision of its document, never one revision's model and document with
-//! another revision's vector.
+//! The store already holds the committed revision then, and every read shows
+//! the published one: a hit filters, scores and returns that one, as a read of
+//! the whole document does.
 
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use cognigraph_core::{FieldPredicate, PredicateOp, SearchHit, VectorSearchOpts};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::super::paged_tests::{Pause, PausePoint};
 use super::super::{NativeBackend, StorageMode, VectorMode};
@@ -117,16 +116,14 @@ fn replace_paused(
 }
 
 #[test]
-fn rerank_requires_the_committed_embedding_to_be_searchable() {
+fn a_vector_is_searched_from_its_publication_on() {
     for mode in [StorageMode::Resident, StorageMode::Paged] {
         for (x, expected) in [(1e60, 0), (1e-60, 0), (1.0, 1)] {
             let (_store, backend) = replace_paused(mode, "same", "same", x, |backend| {
                 for model in [None, Some("same")] {
-                    assert_eq!(
-                        search(backend, &[1.0, 0.0], model).len(),
-                        expected,
-                        "during {mode:?} {x}"
-                    );
+                    let hits = |query| search(backend, query, model).len();
+                    assert_eq!(hits(&[1.0, 0.0]), 0, "during {mode:?} {x}");
+                    assert_eq!(hits(&[0.0, 1.0]), 1, "during {mode:?} {x}");
                 }
                 assert!(search(backend, &[1.0, 0.0], Some("other")).is_empty());
             });
@@ -151,13 +148,13 @@ fn a_filtered_hit_uses_one_revision() {
     };
     for storage in [StorageMode::Resident, StorageMode::Paged] {
         let (_store, backend) = replace_paused(storage, "old", "new", 1.0, |backend| {
+            let hits = |query: &[f64], name| search_where(backend, query, None, filter(name));
+            let old = hits(&[0.0, 1.0], "old");
+            assert_eq!(old.len(), 1, "{storage:?}");
+            assert_eq!(model(&old[0]), "old");
+            assert!(hits(&[1.0, 0.0], "old").is_empty(), "{storage:?}");
             for query in [[1.0, 0.0], [0.0, 1.0]] {
-                let hits = search_where(backend, &query, None, filter("old"));
-                assert!(
-                    hits.is_empty(),
-                    "{storage:?} {query:?}: {:?}",
-                    hits[0].document
-                );
+                assert!(hits(&query, "new").is_empty(), "{storage:?} {query:?}");
             }
         });
         let hits = search_where(&backend, &[1.0, 0.0], None, filter("new"));
@@ -171,31 +168,21 @@ fn check_window(storage: StorageMode, from: &'static str, to: &'static str) {
     // The backend is dropped before its store directory.
     let (_store, backend) = replace_paused(storage, from, to, 1.0, |backend| {
         // The published revision has `from` with [0, 1]; the committed one
-        // has `to` with [1, 0]. Neither is `from` with [1, 0].
-        let hits = search(backend, &[1.0, 0.0], Some(from));
-        assert!(
-            hits.is_empty(),
-            "{storage:?}: a {from} search with [1, 0] matched neither revision but returned {:?}",
-            hits.iter()
-                .map(|hit| (hit.score, hit.document.clone()))
-                .collect::<Vec<(f64, Value)>>()
-        );
-        // Without a model filter the vector that scored a hit is the vector
-        // of the document it returns.
-        for hit in search(backend, &[1.0, 0.0], None) {
-            assert_eq!(
-                model(&hit),
-                to,
-                "{storage:?}: [1, 0] scored {} for a document of the revision without it",
-                hit.score
+        // has `to` with [1, 0] and is not shown yet.
+        for name in [Some(from), Some(to), None] {
+            let hits = search(backend, &[1.0, 0.0], name);
+            assert!(
+                hits.is_empty(),
+                "{storage:?}, {name:?}: {:?}",
+                hits[0].document
             );
         }
-        for hit in search(backend, &[0.0, 1.0], None) {
-            assert_eq!(
-                model(&hit),
-                from,
-                "{storage:?}: [0, 1] scored the other revision"
-            );
+        assert!(search(backend, &[0.0, 1.0], Some(to)).is_empty());
+        for name in [Some(from), None] {
+            let hits = search(backend, &[0.0, 1.0], name);
+            assert_eq!(hits.len(), 1, "{storage:?}, {name:?}");
+            assert_eq!(model(&hits[0]), from);
+            assert_eq!(hits[0].score, 1.0);
         }
     });
 
@@ -224,11 +211,10 @@ fn a_paged_sidecar_hit_uses_one_revision() {
     check_window(StorageMode::Paged, "beta", "alpha");
 }
 
-/// A delete that is durable and not yet published: the sidecar and the
-/// published state still list the row, the store no longer holds it. The
-/// search skips it rather than failing, and afterwards it is gone.
+/// A delete that is durable and not yet published: the store no longer holds
+/// the row, and it is still found, as by every read. Afterwards it is gone.
 #[test]
-fn a_row_deleted_but_not_yet_published_is_skipped() {
+fn a_row_deleted_but_not_yet_published_is_still_found() {
     for storage in [StorageMode::Resident, StorageMode::Paged] {
         let store = Store::new();
         let backend = store.open(storage);
@@ -252,10 +238,9 @@ fn a_row_deleted_but_not_yet_published_is_skipped() {
             assert!(writer_backend.delete_document_impl("c", "a").unwrap());
         });
         arrived_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(
-            search(&backend, &[1.0, 0.0], Some("alpha")).is_empty(),
-            "{storage:?}: a row the store no longer holds was returned"
-        );
+        let hits = search(&backend, &[1.0, 0.0], Some("alpha"));
+        assert_eq!(hits.len(), 1, "{storage:?}");
+        assert!(backend.get_document_impl("c", "a").unwrap().is_some());
         resume_tx.send(()).unwrap();
         writer.join().unwrap();
         assert!(search(&backend, &[1.0, 0.0], None).is_empty());
@@ -264,9 +249,7 @@ fn a_row_deleted_but_not_yet_published_is_skipped() {
 }
 
 /// A create that is durable and not yet published, met by a cold sidecar
-/// build: the build reads the store, so it lists the new row, but a
-/// whole-document read does not find it yet. The search leaves it out until
-/// it is published, then finds it.
+/// build: the search leaves the row out until it is published, then finds it.
 #[test]
 fn a_row_created_but_not_yet_published_is_not_returned_by_a_cold_build() {
     for storage in [StorageMode::Resident, StorageMode::Paged] {

@@ -16,12 +16,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use cognigraph_core::{CogniGraphError, Result};
 use memmap2::Mmap;
 use rayon::prelude::*;
 use uuid::Uuid;
+
+use crate::parts::Parts;
 
 const MAGIC: &[u8; 8] = b"CGVEC3\0\0";
 const HEADER_LEN: usize = 8 + 4 + 4 + 16;
@@ -56,7 +58,15 @@ pub(crate) struct VectorSidecar {
     /// Incremental writes since the base file was built: `Some` = new or
     /// changed vector (shadows the base slot for that key), `None` = the
     /// key is no longer searchable (deleted, or embedding removed).
-    delta: RwLock<HashMap<String, Option<DeltaSlot>>>,
+    delta: RwLock<Delta>,
+}
+
+type Delta = Parts<Option<Arc<DeltaSlot>>>;
+
+/// A sidecar as it was at one moment, whatever is written to it later.
+pub(crate) struct SidecarView {
+    file: Arc<VectorSidecar>,
+    delta: Delta,
 }
 
 pub(crate) struct DeltaSlot {
@@ -291,7 +301,7 @@ impl VectorSidecar {
             model_slots,
             models,
             extras,
-            delta: RwLock::new(HashMap::new()),
+            delta: RwLock::default(),
         })
     }
 
@@ -332,34 +342,48 @@ impl VectorSidecar {
         // Any length is kept; an empty vector is not searchable.
         let slot = vector
             .filter(|vector| !vector.is_empty())
-            .map(|vector| quantize(vector, model));
+            .map(|vector| Arc::new(quantize(vector, model)));
         self.delta
             .write()
             .map_err(|_| sidecar_err("delta lock poisoned"))?
-            .insert(key.to_string(), slot);
+            .part_mut(key)
+            .insert(key.into(), slot);
         Ok(())
     }
 
+    /// The sidecar as it is now.
+    pub(crate) fn view(self: &Arc<Self>) -> Result<SidecarView> {
+        let delta = self.delta.read();
+        Ok(SidecarView {
+            file: self.clone(),
+            delta: delta
+                .map_err(|_| sidecar_err("delta lock poisoned"))?
+                .clone(),
+        })
+    }
+}
+
+impl SidecarView {
     /// The lengths of the vectors this sidecar searches: the base file's
     /// dimension when the base holds slots, and those of vectors written
     /// since its build. A base slot deleted since the build still counts
     /// until the next rebuild.
     pub(crate) fn dimensions(&self) -> Vec<usize> {
         let mut dimensions = Vec::new();
-        if !self.keys.is_empty() {
-            dimensions.push(self.dim);
+        if !self.file.keys.is_empty() {
+            dimensions.push(self.file.dim);
         }
-        dimensions.extend(self.extras.iter().map(|(_, slot)| slot.values.len()));
-        if let Ok(delta) = self.delta.read() {
-            dimensions.extend(delta.values().flatten().map(|slot| slot.values.len()));
-        }
+        let extras = self.file.extras.iter().map(|(_, slot)| slot.values.len());
+        dimensions.extend(extras);
+        let written = self.delta.iter().filter_map(|(_, slot)| slot.as_ref());
+        dimensions.extend(written.map(|slot| slot.values.len()));
         dimensions
     }
 
     /// How many vectors a scan looks at, to within the rows written since the
     /// file was built.
     pub(crate) fn vectors(&self) -> usize {
-        self.keys.len() + self.extras.len()
+        self.file.keys.len() + self.file.extras.len()
     }
 
     /// Stage-1 scan over the mmap'd base (keys shadowed by the delta are
@@ -377,16 +401,15 @@ impl VectorSidecar {
         if query_norm == 0.0 {
             return Vec::new();
         }
-        let delta = match self.delta.read() {
-            Ok(delta) => delta,
-            Err(_) => return Vec::new(),
-        };
+        let file = &self.file;
+        // Nothing is looked up in an empty delta.
+        let delta = Some(&self.delta).filter(|delta| delta.len() > 0);
         // Keys are copied for the kept base candidates only. The file holds
         // one length; a query of another searches only the rows in memory.
-        let mut candidates: Vec<(f64, String)> = if query.len() == self.dim {
-            self.scan_base(query, query_norm, &delta, model, &passes, take)
+        let mut candidates: Vec<(f64, String)> = if query.len() == file.dim {
+            file.scan_base(query, query_norm, delta, model, &passes, take)
                 .into_iter()
-                .map(|(score, slot)| (score, self.keys[slot].clone()))
+                .map(|(score, slot)| (score, file.keys[slot].clone()))
                 .collect()
         } else {
             Vec::new()
@@ -399,14 +422,15 @@ impl VectorSidecar {
             .iter()
             .map(|v| (v / q_scale).round().clamp(-127.0, 127.0) as i8)
             .collect();
-        let extras = self
+        let extras = file
             .extras
             .iter()
-            .filter(|(key, _)| !delta.contains_key(key))
-            .map(|(key, slot)| (key, slot));
-        let written = delta
+            .filter(|(key, _)| !self.delta.contains(key))
+            .map(|(key, slot)| (key.as_str(), slot));
+        let written = self
+            .delta
             .iter()
-            .filter_map(|(key, slot)| slot.as_ref().map(|slot| (key, slot)));
+            .filter_map(|(key, slot)| Some((&**key, slot.as_deref()?)));
         for (key, slot) in extras.chain(written) {
             if model.is_some_and(|model| slot.model.as_deref() != Some(model)) {
                 continue;
@@ -417,7 +441,7 @@ impl VectorSidecar {
             let dot = crate::dot::dot(&q_values, &slot.values, |v| v);
             candidates.push((
                 dot as f64 * q_scale * slot.scale / (query_norm * slot.norm),
-                key.clone(),
+                key.to_string(),
             ));
         }
         candidates
@@ -425,14 +449,16 @@ impl VectorSidecar {
         candidates.truncate(take);
         candidates
     }
+}
 
+impl VectorSidecar {
     /// The best `take` base slots as (approx_score, slot), best first, ties
     /// broken by key.
     fn scan_base(
         &self,
         query: &[f64],
         query_norm: f64,
-        delta: &HashMap<String, Option<DeltaSlot>>,
+        delta: Option<&Delta>,
         model: Option<&str>,
         passes: impl Fn(&str) -> bool + Sync,
         take: usize,
@@ -449,7 +475,7 @@ impl VectorSidecar {
             .into_par_iter()
             .with_min_len(crate::topk::split_len(self.keys.len()))
             .filter_map(|slot| {
-                if delta.contains_key(&self.keys[slot]) {
+                if delta.is_some_and(|delta| delta.contains(&self.keys[slot])) {
                     return None; // shadowed by an incremental write
                 }
                 if model.is_some() && model_id != Some(&self.model_slots[slot]) {

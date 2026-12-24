@@ -6,14 +6,15 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use cognigraph_core::Result;
+use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
 
 use crate::storage_snapshot::StoreSnapshot;
 
 use super::{NativeBackend, NativeState};
 
-/// The store as it was published at one moment.
+/// The store as it was published at one moment. A resident store with its
+/// vectors in a sidecar has rows to read there too.
 pub(super) struct PagedRead<'a> {
     backend: &'a NativeBackend,
     snapshot: StoreSnapshot<'a>,
@@ -22,6 +23,15 @@ pub(super) struct PagedRead<'a> {
 }
 
 impl PagedRead<'_> {
+    /// One document of that moment as stored, with its vector.
+    pub(super) fn stored(&self, collection: &str, key: &str) -> Result<Option<Value>> {
+        self.snapshot.document(collection, key)
+    }
+
+    pub(super) fn snapshot(&self) -> &StoreSnapshot<'_> {
+        &self.snapshot
+    }
+
     /// One document of that moment, without its stored vector. The document
     /// cache holds published rows, so it serves and keeps the row only while
     /// nothing newer of its collection is published.
@@ -45,6 +55,23 @@ impl NativeBackend {
             Some(txn) => Ok(store.snapshot_at(txn.clone())),
             None => store.snapshot(),
         }
+    }
+
+    /// The same for a read of one collection, which must exist.
+    pub(super) fn published_rows(
+        &self,
+        state: &NativeState,
+        collection: &str,
+    ) -> Result<StoreSnapshot<'_>> {
+        if !state.collection_types.contains_key(collection) {
+            return Err(CogniGraphError::CollectionNotFound(collection.to_string()));
+        }
+        self.published_store(state)
+    }
+
+    /// The same as it is published now.
+    pub(super) fn published_collection(&self, collection: &str) -> Result<StoreSnapshot<'_>> {
+        self.published_rows(&*self.read_state()?, collection)
     }
 
     /// Reads of the store as the state the caller holds publishes it, for the

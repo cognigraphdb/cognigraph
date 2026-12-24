@@ -2,6 +2,8 @@
 //! slots, keys, model names and the rows of other lengths. A file of another
 //! revision, an older format or a damaged trailer is not reused.
 
+use std::sync::Arc;
+
 use uuid::Uuid;
 
 use super::{SidecarEntry, VectorSidecar};
@@ -48,28 +50,45 @@ fn a_reopened_file_searches_like_the_one_built() {
     let dir = TempDir::new();
     let revision = Uuid::new_v4();
     let path = build(&dir, revision);
-    let sidecar = VectorSidecar::open_if_current(&path, revision).unwrap();
+    let sidecar = Arc::new(VectorSidecar::open_if_current(&path, revision).unwrap());
 
     assert_eq!(sidecar.keys, ["a", "b", "c"]);
     assert_eq!(sidecar.applied_revision(), revision);
-    let mut dimensions = sidecar.dimensions();
+    let mut dimensions = sidecar.view().unwrap().dimensions();
     dimensions.sort();
     assert_eq!(dimensions, [2, 3]);
     let keys = |hits: Vec<(f64, String)>| hits.into_iter().map(|(_, k)| k).collect::<Vec<_>>();
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 1.0], 1, None, |_| true)),
+        keys(
+            sidecar
+                .view()
+                .unwrap()
+                .scan_top(&[0.0, 1.0], 1, None, |_| true)
+        ),
         ["b"]
     );
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 1.0], 3, Some("model-a"), |_| true)),
+        keys(
+            sidecar
+                .view()
+                .unwrap()
+                .scan_top(&[0.0, 1.0], 3, Some("model-a"), |_| true)
+        ),
         ["c", "a"]
     );
     assert_eq!(
-        keys(sidecar.scan_top(&[0.0, 0.0, 1.0], 3, Some("model-w"), |_| true)),
+        keys(
+            sidecar
+                .view()
+                .unwrap()
+                .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-w"), |_| true)
+        ),
         ["w"]
     );
     assert!(
         sidecar
+            .view()
+            .unwrap()
             .scan_top(&[0.0, 0.0, 1.0], 3, Some("model-a"), |_| true)
             .is_empty()
     );
@@ -120,7 +139,7 @@ fn a_slot_of_another_length_is_refused_at_build() {
 fn the_applied_revision_moves_only_when_marked() {
     let dir = TempDir::new();
     let revision = Uuid::new_v4();
-    let sidecar = VectorSidecar::open(&build(&dir, revision)).unwrap();
+    let sidecar = Arc::new(VectorSidecar::open(&build(&dir, revision)).unwrap());
     sidecar.apply_delta("d", Some(&[1.0, 1.0]), None).unwrap();
     assert_eq!(sidecar.applied_revision(), revision);
     let next = Uuid::new_v4();

@@ -2,18 +2,17 @@
 //! costs the degree of its vertices and not the size of the collection.
 //!
 //! An index is built once from the rows and then takes the writes to them
-//! ([`AdjacencyIndex::apply`]). A copy is cheap and stays as it is: the index
-//! is in parts that copies share, and a change copies the parts it touches.
-//! A walk that reads without the state lock keeps such a copy.
+//! ([`AdjacencyIndex::apply`]). A copy is cheap and stays as it is (see
+//! [`Parts`]): a walk that reads without the state lock keeps one. A write that
+//! follows a copy costs one part of the vertices for each end of its edge, and
+//! one part of the edges.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
 
-/// Parts of an index. A write that follows a copy costs one part of the
-/// vertices for each end of its edge, and one part of the edges.
-const PARTS: usize = 256;
+use crate::parts::Parts;
 
 #[derive(Clone, Default)]
 pub(super) struct AdjacencyIndex {
@@ -101,10 +100,8 @@ impl EdgeChange {
 impl AdjacencyIndex {
     /// An empty index with room for the edges of a collection.
     pub(super) fn with_room_for(edges: usize) -> Self {
-        let room = edges / PARTS;
-        let part = || Arc::new(HashMap::with_capacity(room + room / 8));
         Self {
-            edges: Parts((0..PARTS).map(|_| part()).collect()),
+            edges: Parts::with_room_for(edges),
             ..Self::default()
         }
     }
@@ -232,59 +229,6 @@ fn merge(list: &mut Vec<Neighbor>, mut changed: Vec<(Arc<str>, Option<Neighbor>)
         list.extend(edge);
     }
     list.extend(old);
-}
-
-/// A map in parts that its copies share until one of them changes.
-#[derive(Clone)]
-struct Parts<T>(Vec<Arc<HashMap<Arc<str>, T>>>);
-
-impl<T> Default for Parts<T> {
-    fn default() -> Self {
-        Self(vec![Arc::default(); PARTS])
-    }
-}
-
-impl<T> Parts<T> {
-    fn part(&self, name: &str) -> &HashMap<Arc<str>, T> {
-        &self.0[part_of(name)]
-    }
-
-    fn get(&self, name: &str) -> Option<&T> {
-        self.part(name).get(name)
-    }
-
-    /// The name as the map has it.
-    fn name(&self, name: &str) -> Option<&Arc<str>> {
-        Some(self.part(name).get_key_value(name)?.0)
-    }
-
-    #[cfg(test)]
-    fn iter(&self) -> impl Iterator<Item = (&Arc<str>, &T)> {
-        self.0.iter().flat_map(|part| part.iter())
-    }
-
-    #[cfg(test)]
-    fn unshared_with(&self, other: &Self) -> usize {
-        let pairs = self.0.iter().zip(&other.0);
-        pairs.filter(|(a, b)| !Arc::ptr_eq(a, b)).count()
-    }
-}
-
-impl<T: Clone> Parts<T> {
-    fn part_mut(&mut self, name: &str) -> &mut HashMap<Arc<str>, T> {
-        Arc::make_mut(&mut self.0[part_of(name)])
-    }
-}
-
-/// Spreads names over the parts. The maps have a hash of their own that
-/// resists chosen names; names chosen to share a part only make it larger.
-fn part_of(name: &str) -> usize {
-    let hash = name.as_bytes().chunks(8).fold(0u64, |hash, chunk| {
-        let mut word = [0; 8];
-        word[..chunk.len()].copy_from_slice(chunk);
-        (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(0x517c_c1b7_2722_0a95)
-    });
-    (hash >> 56) as usize % PARTS
 }
 
 #[cfg(test)]

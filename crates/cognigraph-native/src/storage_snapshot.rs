@@ -2,9 +2,10 @@
 //! rows of the same revision: every read through it sees the store as it
 //! was when it was taken, whatever commits after.
 
+use std::ops::Bound;
 use std::sync::Arc;
 
-use cognigraph_core::Result;
+use cognigraph_core::{FieldPredicate, PredicateSet, Result};
 use redb::{ReadableDatabase, ReadableTable};
 use serde_json::Value;
 use uuid::Uuid;
@@ -70,6 +71,105 @@ impl StoreSnapshot<'_> {
             ))),
             None => Ok(None),
         }
+    }
+
+    /// Range-scan one collection with limit/offset applied mid-scan.
+    pub(crate) fn scan_page(
+        &self,
+        collection: &str,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<Value>> {
+        let table = self.txn.open_table(DOCUMENTS).map_err(store_err)?;
+        let start = format!("{collection}{SEP}");
+        let end = format!("{collection}\u{1}");
+        table
+            .range(start.as_str()..end.as_str())
+            .map_err(store_err)?
+            .skip(offset.unwrap_or(0))
+            .take(limit.unwrap_or(usize::MAX))
+            .map(|entry| {
+                let (key, value) = entry.map_err(store_err)?;
+                parse_stored(key.value(), value.value())
+            })
+            .collect()
+    }
+
+    /// Range-scan one collection strictly after a document key. The redb
+    /// table is ordered by `collection NUL key`, so this maps directly to a
+    /// primary-key cursor without walking the skipped prefix.
+    pub(crate) fn scan_after_key(
+        &self,
+        collection: &str,
+        after_key: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Value>> {
+        let table = self.txn.open_table(DOCUMENTS).map_err(store_err)?;
+        let start = after_key.map_or_else(
+            || format!("{collection}{SEP}"),
+            |key| composite_key(collection, key),
+        );
+        let end = format!("{collection}\u{1}");
+        let lower = if after_key.is_some() {
+            Bound::Excluded(start.as_str())
+        } else {
+            Bound::Included(start.as_str())
+        };
+        table
+            .range((lower, Bound::Excluded(end.as_str())))
+            .map_err(store_err)?
+            .take(limit)
+            .map(|entry| {
+                let (key, value) = entry.map_err(store_err)?;
+                parse_stored(key.value(), value.value())
+            })
+            .collect()
+    }
+
+    /// Filter one collection while walking the redb range, retaining only the
+    /// requested post-filter page. Like [`Self::for_each_document`], this
+    /// never materializes every document in the collection before applying a
+    /// selective predicate or limit.
+    pub(crate) fn scan_filtered(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        limit: Option<usize>,
+        offset: Option<usize>,
+        // The document as a read returns it; predicates see that document.
+        read_as: impl Fn(Value) -> Value,
+    ) -> Result<Vec<Value>> {
+        let table = self.txn.open_table(DOCUMENTS).map_err(store_err)?;
+        let start = format!("{collection}{SEP}");
+        let end = format!("{collection}\u{1}");
+        let offset = offset.unwrap_or(0);
+        let limit = limit.unwrap_or(usize::MAX);
+        let mut matched = 0usize;
+        let mut rows = Vec::new();
+
+        if limit == 0 {
+            return Ok(rows);
+        }
+        let prepared = PredicateSet::new(predicates);
+        for entry in table
+            .range(start.as_str()..end.as_str())
+            .map_err(store_err)?
+        {
+            let (key, value) = entry.map_err(store_err)?;
+            let document = read_as(parse_stored(key.value(), value.value())?);
+            if !prepared.matches(&document) {
+                continue;
+            }
+            if matched < offset {
+                matched = matched.saturating_add(1);
+                continue;
+            }
+            rows.push(document);
+            if rows.len() == limit {
+                break;
+            }
+        }
+        Ok(rows)
     }
 
     /// Visit every document of `collection` in key order, one row at a

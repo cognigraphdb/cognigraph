@@ -9,12 +9,14 @@
 //! one document each and is always read by them.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::RwLockReadGuard;
 
 use cognigraph_core::{
     CollectionType, FieldPredicate, IndexDef, IndexLookup, PredicateOp, Result, lookup_allowance,
 };
 use serde_json::Value;
 
+use super::adjacency::AdjacencyIndex;
 use super::indexes::{index_name, reads_marker, value_key};
 use super::lookup_keys::{
     MAX_LOOKUP_KEYS, compared_values, equal_value_keys, names_field, value_keys,
@@ -261,15 +263,94 @@ fn in_order((def, mut keys): Holders<'_>) -> Named {
     })
 }
 
-/// What the entries of `state` say of a filter. `endpoints` are the edges a
-/// list of vertices names, with what finding them counts for.
+/// The vertices a filter names for an end of an edge.
+struct Ends<'p> {
+    /// The one an `==` names.
+    one: Option<(&'p FieldPredicate, bool, &'p str)>,
+    /// Those of each `IN` list. A list with anything but strings is left to
+    /// the scan.
+    lists: Vec<(&'p FieldPredicate, bool, BTreeSet<&'p str>)>,
+}
+
+impl<'p> Ends<'p> {
+    fn of(predicates: &'p [FieldPredicate]) -> Self {
+        let ends = || {
+            let end = |p: &'p FieldPredicate| Some((p, endpoint(&p.path)?));
+            predicates.iter().filter_map(end)
+        };
+        Self {
+            one: ends()
+                .filter(|(p, _)| p.op == PredicateOp::Eq)
+                .find_map(|(p, outbound)| Some((p, outbound, p.value.as_str()?))),
+            lists: ends()
+                .filter(|(p, _)| p.op == PredicateOp::In)
+                .filter_map(|(p, outbound)| {
+                    let vertices = p.value.as_array()?.iter().map(Value::as_str);
+                    Some((p, outbound, vertices.collect::<Option<_>>()?))
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether the edge index can answer for no more than `most` vertices.
+    fn wanted(&self, most: usize) -> bool {
+        self.one.is_some() || self.lists.iter().any(|(_, _, list)| list.len() <= most)
+    }
+
+    /// The edges at the one vertex: on a collection of 17,600 edges a scan
+    /// cost some 49 ms for each outer row and this some 3 ms.
+    fn at_one(&self, index: &AdjacencyIndex) -> Option<Candidates> {
+        let (p, outbound, vertex) = self.one?;
+        let edges = index.adjacent(vertex, outbound);
+        Some(Candidates {
+            keys: edges.map(|edge| edge.key.to_string()).collect(),
+            by: lookup(ADJACENCY, &p.path),
+        })
+    }
+
+    /// The edges at any vertex of a list, when the vertices and the edges
+    /// come to no more than `most`.
+    fn at_any(&self, index: &AdjacencyIndex, most: usize) -> Option<Candidates> {
+        self.lists.iter().find_map(|(p, outbound, vertices)| {
+            let mut left = most.checked_sub(vertices.len())?;
+            for vertex in vertices {
+                left = left.checked_sub(index.degree(vertex, *outbound))?;
+            }
+            let edges = vertices.iter().flat_map(|v| index.adjacent(v, *outbound));
+            let mut keys: Vec<String> = edges.map(|edge| edge.key.to_string()).collect();
+            keys.sort_unstable();
+            let by = lookup(ADJACENCY, &p.path);
+            Some(Candidates { keys, by })
+        })
+    }
+}
+
+/// What the entries of `state`, and the index of its edges when the filter
+/// wants it, say of a filter.
 fn named(
     state: &NativeState,
     collection: &str,
     predicates: &[FieldPredicate],
-    endpoints: &mut Option<(usize, Candidates)>,
-    allowance: usize,
+    ends: &Ends<'_>,
+    adjacency: Option<&AdjacencyIndex>,
 ) -> Named {
+    let Some(documents) = state.document_count(collection) else {
+        return Named::Scan;
+    };
+    // Nothing is in an empty list.
+    let empty = predicates
+        .iter()
+        .find(|p| p.op == PredicateOp::In && p.value.as_array().is_some_and(Vec::is_empty));
+    if let Some(p) = empty {
+        let index = equality_index(state, collection, &p.path, None);
+        return Named::Found(Candidates {
+            keys: Vec::new(),
+            by: index.and_then(|index| lookup(&index, &p.path)),
+        });
+    }
+    if let Some(edges) = adjacency.and_then(|index| ends.at_one(index)) {
+        return Named::Found(edges);
+    }
     if let Some(found) = single_document(state, collection, predicates) {
         return Named::Found(found);
     }
@@ -297,8 +378,8 @@ fn named(
             });
         }
     }
-    let most = allowance.min(fewer);
-    if let Some((_, edges)) = endpoints.take_if(|(reads, _)| *reads <= most) {
+    let most = lookup_allowance(documents).min(fewer);
+    if let Some(edges) = adjacency.and_then(|index| ends.at_any(index, most)) {
         return Named::Found(edges);
     }
     let unique = predicates
@@ -339,119 +420,33 @@ impl NativeState {
 }
 
 impl NativeBackend {
-    /// The documents an index names for the filter, `None` when none answers
-    /// it and the collection has to be scanned, as one that does not exist
-    /// also is: the scan reports it.
+    /// The documents an index names for the filter, with the state in which
+    /// it names them; `None` when no index answers it and the collection has
+    /// to be scanned, as one that does not exist also is: the scan reports it.
     pub(super) fn indexed_candidates(
         &self,
         collection: &str,
         predicates: &[FieldPredicate],
-    ) -> Result<Option<Candidates>> {
-        let (edges, allowance) = {
-            let state = self.read_state()?;
-            let (Some(kind), Some(documents)) = (
-                state.collection_types.get(collection),
-                state.document_count(collection),
-            ) else {
-                return Ok(None);
-            };
-            (*kind == CollectionType::Edge, lookup_allowance(documents))
-        };
-        // Nothing is in an empty list.
-        let empty = predicates
-            .iter()
-            .find(|p| p.op == PredicateOp::In && p.value.as_array().is_some_and(Vec::is_empty));
-        if let Some(p) = empty {
-            let index = equality_index(&*self.read_state()?, collection, &p.path, None);
-            return Ok(Some(Candidates {
-                keys: Vec::new(),
-                by: index.and_then(|index| lookup(&index, &p.path)),
-            }));
-        }
-        let mut endpoints = None;
-        if edges {
-            if let Some(edges) = self.edges_at(collection, predicates)? {
-                return Ok(Some(edges));
-            }
-            endpoints = self.edges_at_any(collection, predicates, allowance)?;
-        }
+    ) -> Result<(RwLockReadGuard<'_, NativeState>, Option<Candidates>)> {
+        let ends = Ends::of(predicates);
         loop {
-            let missing = {
-                let state = self.read_state()?;
-                match named(&state, collection, predicates, &mut endpoints, allowance) {
-                    Named::Found(found) => return Ok(Some(found)),
-                    Named::Scan => return Ok(None),
-                    Named::Build(missing) => missing,
-                }
+            let mut state = self.read_state()?;
+            let mut adjacency = None;
+            if state.collection_types.get(collection) == Some(&CollectionType::Edge)
+                && ends.wanted(state.document_count(collection).map_or(0, lookup_allowance))
+            {
+                drop(state);
+                let (current, mut indexes) = self.read_with_adjacency(&[collection])?;
+                (state, adjacency) = (current, indexes.pop());
+            }
+            let missing = match named(&state, collection, predicates, &ends, adjacency.as_deref()) {
+                Named::Found(found) => return Ok((state, Some(found))),
+                Named::Scan => return Ok((state, None)),
+                Named::Build(missing) => missing,
             };
+            drop(state);
             self.build_lookups(collection, &missing)?;
         }
-    }
-
-    /// The edges at the one vertex an `==` on `_from` or `_to` names, from
-    /// the index a traversal uses: on a collection of 17,600 edges a scan
-    /// cost some 49 ms for each outer row and this some 3 ms.
-    fn edges_at(
-        &self,
-        collection: &str,
-        predicates: &[FieldPredicate],
-    ) -> Result<Option<Candidates>> {
-        let pinned = predicates
-            .iter()
-            .filter(|p| p.op == PredicateOp::Eq)
-            .find_map(|p| Some((p, endpoint(&p.path)?, p.value.as_str()?)));
-        let Some((p, outbound, vertex)) = pinned else {
-            return Ok(None);
-        };
-        let index = self.adjacency_index(collection)?;
-        Ok(Some(Candidates {
-            keys: index
-                .adjacent(vertex, outbound)
-                .map(|edge| edge.key.to_string())
-                .collect(),
-            by: lookup(ADJACENCY, &p.path),
-        }))
-    }
-
-    /// The edges at any of the vertices an `IN` list on `_from` or `_to`
-    /// names, in key order, and how many vertices and edges that is; `None`
-    /// when it is more than `most`. A list with anything but strings is left
-    /// to the scan.
-    fn edges_at_any(
-        &self,
-        collection: &str,
-        predicates: &[FieldPredicate],
-        most: usize,
-    ) -> Result<Option<(usize, Candidates)>> {
-        let lists = predicates
-            .iter()
-            .filter(|p| p.op == PredicateOp::In)
-            .filter_map(|p| {
-                let vertices: Option<BTreeSet<&str>> =
-                    p.value.as_array()?.iter().map(Value::as_str).collect();
-                Some((p, endpoint(&p.path)?, vertices?))
-            })
-            .filter(|(_, _, vertices)| vertices.len() <= most);
-        for (p, outbound, vertices) in lists {
-            let index = self.adjacency_index(collection)?;
-            let edges: usize = vertices
-                .iter()
-                .map(|vertex| index.degree(vertex, outbound))
-                .sum();
-            let reads = vertices.len() + edges;
-            if reads > most {
-                continue;
-            }
-            let mut keys: Vec<String> = vertices
-                .iter()
-                .flat_map(|vertex| index.adjacent(vertex, outbound))
-                .map(|edge| edge.key.to_string())
-                .collect();
-            keys.sort_unstable();
-            let by = lookup(ADJACENCY, &p.path);
-            return Ok(Some((reads, Candidates { keys, by })));
-        }
-        Ok(None)
     }
 
     /// Build the entries of the indexes `wanted`, those that still exist and

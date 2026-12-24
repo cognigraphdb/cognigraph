@@ -156,7 +156,8 @@ impl NativeBackend {
         }
     }
 
-    /// The index of a collection as it is now.
+    /// Tests: the index of a collection as it is now.
+    #[cfg(test)]
     pub(super) fn adjacency_index(&self, name: &str) -> Result<Arc<AdjacencyIndex>> {
         Ok(self.read_with_adjacency(&[name])?.1.remove(0))
     }

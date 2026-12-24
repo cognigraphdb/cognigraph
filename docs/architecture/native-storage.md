@@ -39,25 +39,23 @@ memory change, the collection stamps, the published store identity (generation
 and revisions) and cache/sidecar updates all change together. Readers keep the
 previously published state during the commit instead of waiting for it, and
 never see a write before it is committed (and durable, except inside a
-many-row CGQL statement: see Durability below). In paged mode the rows are in
-the store, which a commit changes before its change is published, so the writer
-leaves readers a store snapshot from before the commit. Paged point reads and
-traversals read from it until the publication; scans and text search read the
-store itself, which can be that one commit ahead. Paged point reads validate the
+many-row CGQL statement: see Durability below). In paged and sidecar
+mode rows are read from the store, which a commit changes before its change is
+published, so the writer leaves readers a store snapshot from before the commit.
+Every read of a row, scan and search goes there until the publication, so all
+reads see a write at the same moment. Paged point reads validate the
 resident key/catalog state and hold the read lock through any redb fetch and
 cache fill, so a fill that read the store before a publication finishes before
 that publication replaces it. Collection drop clears its cached documents and
 loaded sidecar at publication, preventing stale fills and reads across
 drop/recreate. A row that exists and cannot be read (an I/O error, an
 unreadable value) fails the search, traversal or edge upsert that needs it;
-only a row that no longer exists is skipped: a text hit or vector candidate
-deleted since its index was built, or the vertex at the end of a dangling
-edge, which a traversal returns as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
-revision check to their publication. A sidecar vector search re-ranks each candidate
-from its stored row and takes the model, the search filter and the returned
-document from that same row, so a hit never pairs one revision of a document
-with another revision's vector; a candidate the published state does not hold
-yet is left out, as a document read leaves it out. Derived structures (text indexes,
+the vertex at the end of a dangling edge, which no longer exists, is no failure: a
+traversal returns it as `{"_id": …}`. Cold vector-sidecar builds hold the read lock from their
+revision check to their publication. A sidecar vector search takes the vectors written
+since the file was built, and a snapshot of the store, under one hold of the lock; it
+scans, filters, scores and returns from these, so its answer is of one moment
+whatever is written while it runs. Derived structures (text indexes,
 vector sidecars) compare against the published identity, never the store's
 own, because the store moves at commit and memory only at publication.
 
@@ -434,13 +432,20 @@ parts of the current one.
 
 `get_edges` reads the adjacency index of its edge collection: it takes the
 edge keys listed for the vertex on the asked side (both sides for `any`, a
-self-loop once), reads those edges in key order and keeps each one whose stored
-`_from` or `_to` still names the vertex. Its cost follows the vertex's degree,
-not the collection's size. In paged mode the edges are read like any other
+self-loop once) and reads those edges in key order. Its cost follows the vertex's
+degree, not the collection's size. In paged mode the edges are read like any other
 document, through the document cache, so an `embedding` field on an edge is
 left out as it is from `get_document`. `get_edges_page` walks the same keys
-from its cursor in key order and reads, re-checks and clones only the page's
-edges plus one, to learn whether more remain.
+from its cursor in key order and reads only the page's edges plus one, to learn
+whether more remain.
+
+A read that an index answers shows one state of the store: the index and the
+rows are of one moment, so a batch that moves a row is seen whole or not at all.
+This holds for `get_edges` and its page, for a filter on `_key`, `_from`, `_to`
+or an indexed field, and for the filter of a vector search. A resident read
+keeps the state lock from the lookup to its last row. A paged one takes a
+snapshot of the store under the lock that covers the lookup, and reads the rows
+from it without the lock.
 
 A traversal expands each vertex from the same index: it takes the keys
 listed for the vertex on the asked side (both sides for `any`) and follows
@@ -459,11 +464,10 @@ vertices are of one moment, so a batch is seen whole or not at all, also when it
 changes several collections. The two storage modes get there differently:
 
 - A resident traversal walks under one hold of the state lock, once all its
-  indexes are current under it. After three tries overtaken by writes it builds
-  the stale ones under the lock.
+  indexes are current under it. After three builds given up because of writes it
+  builds the missing ones under the lock.
 - A paged traversal holds no lock during the walk. It opens a snapshot of the
-  store as published, takes the indexes at the revisions the collections have in
-  it, and reads every edge and vertex from it. The document cache holds published
+  store as published together with the indexes, under one hold of the lock, and reads every edge and vertex from it. The document cache holds published
   rows, so it serves and keeps a row of the walk only while nothing newer of that
   row's collection has been published; after that the rest of the collection's
   rows come from the snapshot and leave the cache as it is.

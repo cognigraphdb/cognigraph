@@ -275,3 +275,19 @@ fn random_writes_leave_the_index_the_rows_build() {
         assert_eq!(builds(&backend), 1, "{mode}");
     }
 }
+
+#[test]
+fn a_collection_dropped_and_made_again_has_only_its_new_edges() {
+    let db = Database::new();
+    for (mode, backend) in modes(&db) {
+        for (key, to) in [("k", "v/b"), ("n", "v/c")] {
+            block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+            block(backend.create_edge("e", edge(key, "v/a", to))).unwrap();
+            assert_current(&backend, mode);
+            let edges = backend.get_edges_impl("e", "v/a", Direction::Any).unwrap();
+            let keys: Vec<_> = edges.iter().map(|edge| &edge["_key"]).collect();
+            assert_eq!(keys, [key], "{mode}");
+            block(backend.drop_collection("e")).unwrap();
+        }
+    }
+}

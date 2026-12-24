@@ -350,16 +350,9 @@ impl NativeBackend {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return Ok(self
-                .require_store()?
-                .scan_collection_page(collection_name, limit, offset)?
+                .published_collection(collection_name)?
+                .scan_page(collection_name, limit, offset)?
                 .into_iter()
                 .map(|doc| self.without_vector(doc))
                 .collect());
@@ -382,16 +375,9 @@ impl NativeBackend {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return Ok(self
-                .require_store()?
-                .scan_collection_page(collection_name, limit, offset)?
+                .published_collection(collection_name)?
+                .scan_page(collection_name, limit, offset)?
                 .into_iter()
                 .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
@@ -441,16 +427,9 @@ impl NativeBackend {
         limit: usize,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return Ok(self
-                .require_store()?
-                .scan_collection_after_key(collection_name, after_key, limit)?
+                .published_collection(collection_name)?
+                .scan_after_key(collection_name, after_key, limit)?
                 .into_iter()
                 .map(|doc| project_fields(&self.without_vector(doc), fields))
                 .collect());
@@ -483,9 +462,10 @@ impl NativeBackend {
                 None => doc.clone(),
             }
         };
-        let candidates = self.indexed_candidates(collection_name, predicates)?;
+        let (state, candidates) = self.indexed_candidates(collection_name, predicates)?;
         let prepared = PredicateSet::new(predicates);
         if let Some(candidates) = candidates {
+            let stored = self.rows_of(state)?;
             let mut rows = Vec::new();
             let mut skipped = 0usize;
             let offset = offset.unwrap_or(0);
@@ -496,32 +476,20 @@ impl NativeBackend {
                 if rows.len() >= limit {
                     break;
                 }
-                // Keep the candidate borrowed through rejection, offset and
-                // projection. Only a selected full row needs its own copy.
-                let (shared, state);
-                let candidate = if self.paged() {
-                    shared = self.fetch_paged(collection_name, &key)?;
-                    shared.as_deref()
-                } else {
-                    state = self.read_state()?;
-                    state
-                        .collections
-                        .get(collection_name)
-                        .and_then(|rows| rows.get(&key))
-                };
-                let Some(doc) = candidate else {
+                // Only a selected full row needs its own copy.
+                let Some(doc) = stored.get(collection_name, &key)? else {
                     continue;
                 };
                 // An index narrows by one predicate only; every predicate is
                 // still applied, so results are identical to the scan path.
-                if !prepared.matches(doc) {
+                if !prepared.matches(&doc) {
                     continue;
                 }
                 if skipped < offset {
                     skipped += 1;
                     continue;
                 }
-                rows.push(select(doc));
+                rows.push(select(&doc));
             }
             return Ok(rows);
         }
@@ -529,16 +497,10 @@ impl NativeBackend {
         self.filtered_scans
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
+            let stored = self.published_rows(&state, collection_name)?;
             drop(state);
-            return Ok(self
-                .require_store()?
-                .scan_collection_filtered(collection_name, predicates, limit, offset, |doc| {
+            return Ok(stored
+                .scan_filtered(collection_name, predicates, limit, offset, |doc| {
                     self.without_vector(doc)
                 })?
                 .into_iter()
@@ -548,7 +510,6 @@ impl NativeBackend {
                 })
                 .collect());
         }
-        let state = self.read_state()?;
         let collection = collection(&state, collection_name)?;
         Ok(collection
             .values()

@@ -26,6 +26,7 @@ mod edges_tests;
 mod group_commit_tests;
 mod helpers;
 mod import;
+mod indexed_read;
 mod indexes;
 #[cfg(test)]
 mod key_portability_tests;
@@ -225,7 +226,8 @@ struct NativeState {
     shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
-    /// Paged mode: the store as it is published, while a commit makes it newer.
+    /// The store as it is published, while a commit makes it newer, for the
+    /// modes that read rows from it.
     /// The sole writer sets this before unlocking for commit and clears it
     /// under the publication lock on either success or failure.
     before_commit: Option<std::sync::Arc<redb::ReadTransaction>>,
@@ -668,7 +670,7 @@ impl NativeBackend {
             self.record_collection_writes(ops);
             return Ok(());
         };
-        if self.paged() {
+        if self.vector_mode == VectorMode::Sidecar {
             session.before_commit = Some(store.snapshot()?.transaction());
         }
         session.state = None;

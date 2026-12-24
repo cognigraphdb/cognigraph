@@ -105,6 +105,8 @@ impl NativeBackend {
             |a, b| crate::topk::score_descending(a.0, b.0).then(a.1.cmp(&b.1)),
         );
 
+        #[cfg(test)]
+        self.pause_paged_test(super::paged_tests::PausePoint::IndexedRows);
         // Stage 2: exact f64 re-rank of the candidates; thresholds and
         // returned scores use exact cosine only.
         let mut scored: Vec<(f64, &Value)> = candidates
@@ -248,13 +250,6 @@ impl NativeBackend {
             fields,
         );
         if self.paged() {
-            let state = self.read_state()?;
-            if !state.keys.contains_key(collection_name) {
-                return Err(CogniGraphError::CollectionNotFound(
-                    collection_name.to_string(),
-                ));
-            }
-            drop(state);
             return self.text_search_paged(collection_name, query, fields, limit);
         }
         let index_dir = self
