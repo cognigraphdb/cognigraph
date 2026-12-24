@@ -352,6 +352,19 @@ pub enum MutationClause {
     },
 }
 
+impl MutationClause {
+    /// The collection it writes to.
+    pub fn collection(&self) -> &str {
+        match self {
+            Self::Insert { collection, .. }
+            | Self::Update { collection, .. }
+            | Self::Replace { collection, .. }
+            | Self::Remove { collection, .. }
+            | Self::Upsert { collection, .. } => collection,
+        }
+    }
+}
+
 /// Grouping: rows collapse to one row per distinct key tuple. After
 /// COLLECT only the binding names (and the count variable) are in scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

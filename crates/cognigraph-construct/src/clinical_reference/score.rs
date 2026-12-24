@@ -332,7 +332,7 @@ fn clinical_space(product: &str, conditions: &BTreeSet<String>) -> SpaceType {
 }
 
 fn ratio(numerator: usize, denominator: usize) -> Option<f64> {
-    (denominator != 0).then(|| numerator as f64 / denominator as f64)
+    (denominator != 0).then_some(numerator as f64 / denominator as f64)
 }
 
 #[cfg(test)]

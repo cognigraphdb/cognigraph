@@ -318,6 +318,18 @@ pub trait GraphBackend: Send + Sync {
         ))
     }
 
+    /// Start noting who writes to `collection`, before reading what a later
+    /// write will be computed from. A backend that answers this refuses the
+    /// writes made inside [`WriteWatch::guard`] as described there, whichever
+    /// of its methods they are made with, and notes every other write. One
+    /// that cannot keeps this error, and a caller that needs the guard fails
+    /// before it has written anything.
+    async fn watch_writes(&self, _collection: &str) -> Result<WriteWatch> {
+        Err(crate::CogniGraphError::BackendError(
+            "conditional writes unavailable".into(),
+        ))
+    }
+
     // --- Graph traversal ---
 
     /// Traverse the graph from a starting vertex using the per-edge confidence

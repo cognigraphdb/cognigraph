@@ -192,6 +192,9 @@ impl GraphBackend for FaultyBackend {
     ) -> Result<Vec<Value>> {
         self.inner.apply_updates(watch, merges).await
     }
+    async fn watch_writes(&self, c: &str) -> Result<cognigraph_core::WriteWatch> {
+        self.inner.watch_writes(c).await
+    }
     async fn replace_document(&self, c: &str, key: &str, doc: Value) -> Result<Value> {
         self.inner.replace_document(c, key, doc).await
     }

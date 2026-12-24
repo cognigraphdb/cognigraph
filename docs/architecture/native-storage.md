@@ -161,6 +161,12 @@ Notes:
   request is durable when it returns, and makes the deferred rows durable
   with it. A create in an existing
   collection does not rewrite its catalog row.
+- A CGQL mutation that computes a row from its document watches the
+  collection from before it reads. The store notes the keys that others write
+  to a watched collection, under the writer lock and before readers can see
+  the commit, and refuses to commit the row if its key is among them. The
+  statement then [computes the row again](../reference/cgql.md#documents-that-others-change).
+  Writes that no statement watches are not noted.
 - Every successful mutation updates `data_revision` in that same transaction.
   Failed mutations leave it unchanged. Unlike a numeric generation, this UUID
   does not repeat when a backup is restored and different writes follow.

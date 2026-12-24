@@ -220,7 +220,7 @@ Rewrites:
 | Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |
 | Stream transactions | none | `POST /api/batch` |
-| `_rev` / `If-Match` optimistic locking | none | Not supported |
+| `_rev` / `If-Match` optimistic locking | none | Not needed within a statement: a row whose document another client changed is [computed again](cgql.md#documents-that-others-change), where AQL fails with a write-write conflict. Between two requests, test a field of your own in the `FILTER` |
 
 ## Search and vectors
 
@@ -291,7 +291,7 @@ measured faster than the correlated traversal at collection scale (see the
 - Named graphs, `PRUNE` on anything but confidence, shortest-path functions
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
 - Multi-statement and stream transactions
-- `_rev`-based optimistic concurrency
+- `_rev`-based optimistic concurrency between requests
 - User-defined AQL functions (Lua fills this role with a different model)
 - Foxx microservices
 

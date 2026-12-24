@@ -1462,10 +1462,9 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 
   Everything else stays, `created_at`, the stored embedding and the ends of an
   edge included; `updated_at` is new. `UNSET(p, "_vector")` removes the
-  embedding. The document is written back as the statement read it, so a change
-  that another request makes to it in between is lost, which an `UPDATE` of
-  other fields does not risk. A field inside a field goes with an `UPDATE` of
-  the documents that have it:
+  embedding. A change that another client makes to the document in between
+  [is kept](#documents-that-others-change). A field inside a field goes with an
+  `UPDATE` of the documents that have it:
 
   ```cgql
   FOR p IN people
@@ -1488,8 +1487,9 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   other fields.
 - The search and the write are separate steps. Two statements running at
   the same time with the same search can both find nothing and both insert.
-  A unique index on a search field makes the second insert fail with a
-  conflict (409) instead.
+  With `_key` in the search and in the new document, or with a unique index on
+  a search field, the second one finds the document of the first and updates
+  it.
 - `OLD` and `NEW` are read only when the statement's `RETURN` uses them; a
   mutation without `RETURN` issues only its writes (and an `UPSERT` its
   search). Under a [memory budget](#memory), an `UPDATE` whose `RETURN` uses
@@ -1542,6 +1542,54 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   of heterogeneous writes, use `GraphBackend::execute_batch`, `POST /api/batch`,
   or `graph.batch`; the native backend commits the whole group in one redb
   transaction.
+
+### Documents that others change
+
+A mutation reads its documents, computes each row and writes it. If another
+client changes or deletes the document of a row in between, the row is not
+written over that change. It is computed again from the current documents, with
+its `FILTER`s and `LET`s, and then written. Counters, claims and edits of a
+whole document therefore need no lock and no retry in the client:
+
+```cgql
+FOR d IN counters
+FILTER d._key == @key
+UPDATE d._key WITH { n: d.n + 1 } IN counters
+RETURN NEW.n
+```
+
+```cgql
+FOR job IN (
+  FOR j IN jobs FILTER j.state == "new" SORT j.created_at LIMIT 1 RETURN j
+)
+UPDATE job._key WITH { state: "taken", worker: @worker } IN jobs
+RETURN NEW
+```
+
+- A row whose document no longer passes the `FILTER`s, or is gone, is left out
+  of the answer. If the rows come from a subquery or a search and none is
+  written yet, the statement starts over, so each worker above takes a job of
+  its own.
+- `OLD` is the document that the write replaced.
+- `UPSERT` searches again if the document it found has changed, or if one it
+  did not find is in the way of its insert.
+- Only the document a row writes is protected. A value taken from other
+  documents, such as a total, is as they were when the row was computed.
+- `UPDATE "a" WITH { seen: true } IN c` reads nothing that could be out of
+  date and is written as it is. The same is true of a `FOR` over a list or
+  another collection, unless a `LET` reads the collection that is written.
+- A row that is computed again also reads what the statement itself has written
+  by then. If that could be the reason why the row has other values now, or is
+  not found, the statement fails with a conflict (409) and the rows before it
+  stay written. This does not happen to a row computed only from its own
+  document, or from documents looked up by `_key` that the statement has not
+  written, if the `FOR` reads a collection, the vertices one step away or a
+  subquery that returns whole documents (`RETURN j` above). In any other
+  subquery a changed row cannot always be told from the others.
+- A search looks for the document among its `k` best hits again. If it is not
+  there any more and the statement has written rows, that is a conflict too.
+- A statement tries until its time budget ends. Without one it answers 409
+  after 10,000 refused writes in a row.
 
 ## v2: Multiple FOR, positional semantics, subqueries (2026-07-04)
 

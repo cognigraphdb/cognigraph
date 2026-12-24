@@ -166,16 +166,8 @@ pub fn deny_system_collections_in_cgql(query: &str) -> Result<()> {
             deny_system_collection(&collection)?;
         }
         if let Some(mutation) = parsed.mutation {
-            use cognigraph_query::MutationClause;
-            let collection = match mutation {
-                MutationClause::Insert { collection, .. }
-                | MutationClause::Update { collection, .. }
-                | MutationClause::Replace { collection, .. }
-                | MutationClause::Remove { collection, .. }
-                | MutationClause::Upsert { collection, .. } => collection,
-            };
-            deny_managed_collection_mutation(&collection)?;
-            deny_generated_collection_mutation(&collection)?;
+            deny_managed_collection_mutation(mutation.collection())?;
+            deny_generated_collection_mutation(mutation.collection())?;
         }
     }
     Ok(())
@@ -484,6 +476,11 @@ impl GraphBackend for GuardedBackend {
             deny_system_vertices_in_value(result)?;
         }
         Ok(results)
+    }
+
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        deny_public_collection_mutation(collection)?;
+        self.inner.watch_writes(collection).await
     }
 
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>> {

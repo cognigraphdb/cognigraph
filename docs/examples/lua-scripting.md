@@ -318,6 +318,18 @@ return graph.query([[
 ]], { slug = "home" })
 ```
 
+To change a value that other clients change too, compute it in the query. A
+statement is computed again when its document has changed in the meantime; a
+script that reads a document and writes the result back is not.
+
+```lua
+return graph.query([[
+    FOR p IN pages FILTER p._key == @key
+    UPDATE p._key WITH { hits: p.hits + 1 } IN pages
+    RETURN NEW.hits
+]], { key = "home" })
+```
+
 ## Complex Workflows
 
 These examples use Native graph primitives.

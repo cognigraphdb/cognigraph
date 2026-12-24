@@ -84,6 +84,11 @@ impl GraphBackend for CountingBackend {
             .await
     }
 
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        // No test has a second writer.
+        Ok(cognigraph_core::WriteWatches::default().start(collection))
+    }
+
     async fn create_document(&self, collection: &str, doc: Value) -> Result<DocumentId> {
         let key = doc["_key"].as_str().unwrap_or("new").to_string();
         self.writes.lock().unwrap().push(format!("insert {key}"));

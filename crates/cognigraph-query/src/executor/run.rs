@@ -222,6 +222,22 @@ impl<'a> RunCx<'a> {
         }
     }
 
+    /// The context to compute a row of a mutation again: with row budgets of
+    /// its own, and a `later` time if the statement has no other row. The
+    /// memory in use and the deadline stay the statement's.
+    pub fn again(&self, later: bool) -> Self {
+        Self {
+            now: match later {
+                true => Arc::default(),
+                false => self.now.clone(),
+            },
+            used_rows: Arc::default(),
+            used_intermediate_rows: Arc::default(),
+            lists: Arc::default(),
+            ..self.clone()
+        }
+    }
+
     /// Let this run's values stand on reads not fetched yet: the backend
     /// read loop sets the flag when a read misses, and runs the round again.
     pub fn with_provisional(mut self, flag: &'a std::sync::atomic::AtomicBool) -> Self {

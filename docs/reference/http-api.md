@@ -612,7 +612,7 @@ signing, separation of duties and rollback procedure are in the
 | 403 | The query reads protected data, a mutation was sent to the read-only route, or `/api/search/query` got a `language` other than `cgql` |
 | 404 | A collection the query names does not exist, or `UPDATE`/`REPLACE` names a document that does not exist |
 | 408 | The request timed out, while the query waited for an [execution slot](cgql.md#concurrency-and-cancellation) or while it ran. The query is stopped. No JSON body |
-| 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`) |
+| 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`), or it could not be completed while [others changed its documents](cgql.md#documents-that-others-change) |
 | 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After` |
 | 500 | The backend failed while executing a valid query |
 | 503 | The backend is unavailable, or a control record the request depends on (its tenant or a user) cannot be read |

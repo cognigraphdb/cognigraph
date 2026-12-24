@@ -193,6 +193,12 @@ impl GraphBackend for NativeBackend {
         self.execute_batch_impl(ops, Some(&watch))
     }
 
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        // A writer notes and publishes its commit under the write lock.
+        let _published = self.read_state()?;
+        Ok(self.write_watches.start(collection))
+    }
+
     async fn traverse(
         &self,
         start_vertex: &str,

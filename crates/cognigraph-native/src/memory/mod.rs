@@ -139,6 +139,7 @@ pub struct NativeBackend {
     write_version: AtomicU64,
     collection_versions: RwLock<HashMap<String, u64>>,
     update_watches: cognigraph_core::UpdateWatches,
+    write_watches: cognigraph_core::WriteWatches,
     quantized_gates: crate::build_gate::BuildGates,
     adjacency_gates: crate::build_gate::BuildGates,
     quantized: RwLock<HashMap<String, std::sync::Arc<QuantizedIndex>>>,
@@ -397,6 +398,7 @@ impl NativeBackend {
         lifecycle::sweep_derivatives(path.as_ref(), store.database_id(), collection_types.keys());
         let backend = Self {
             update_watches: Default::default(),
+            write_watches: Default::default(),
             writer: Default::default(),
             state: RwLock::new(NativeState {
                 collections,
@@ -671,6 +673,14 @@ impl NativeBackend {
                 _ => {}
             }
         }
+        self.write_watches
+            .check(ops.iter().filter_map(|op| match op {
+                StoreOp::PutDocument {
+                    collection, key, ..
+                }
+                | StoreOp::DeleteDocument { collection, key } => Some((*collection, *key)),
+                _ => None,
+            }))?;
         let Some(store) = &self.store else {
             self.record_collection_writes(ops);
             return Ok(());

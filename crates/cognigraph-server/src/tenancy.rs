@@ -373,6 +373,10 @@ impl GraphBackend for RoutedBackend {
         self.store()?.apply_updates(watch, merges).await
     }
 
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        self.store()?.watch_writes(collection).await
+    }
+
     async fn traverse(
         &self,
         start_vertex: &str,
@@ -695,6 +699,10 @@ impl GraphBackend for TenantScoped {
         merges: Vec<Value>,
     ) -> Result<Vec<Value>> {
         scoped!(self, self.inner.apply_updates(watch, merges))
+    }
+
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        scoped!(self, self.inner.watch_writes(collection))
     }
 
     async fn traverse(

@@ -46,6 +46,9 @@ impl GraphBackend for Counting {
     fn backend_name(&self) -> &str {
         "counting-native"
     }
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        self.inner.watch_writes(collection).await
+    }
     async fn create_document(&self, collection: &str, doc: Value) -> Result<DocumentId> {
         self.inner.create_document(collection, doc).await
     }
