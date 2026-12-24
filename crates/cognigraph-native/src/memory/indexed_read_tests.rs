@@ -54,7 +54,7 @@ fn insert(collection: &str, doc: Value) -> BatchOp {
     }
 }
 
-fn moving(n: usize) -> [BatchOp; 2] {
+fn moving(n: usize) -> [BatchOp; 3] {
     let key = format!("k{n}");
     [
         insert(
@@ -65,6 +65,11 @@ fn moving(n: usize) -> [BatchOp; 2] {
             "d",
             json!({"_key": key, "email": "one@x", "tag": "moving", "part": 1,
                 "embedding": [1.0, 0.0]}),
+        ),
+        // A vector of another length than most.
+        insert(
+            "d",
+            json!({"_key": format!("l{n}"), "email": "long@x", "embedding": [1.0, 0.0, 0.0]}),
         ),
     ]
 }
@@ -99,10 +104,10 @@ fn seed(backend: &NativeBackend) {
 
 /// The batch that leads to state `n` from the one before it.
 fn step(backend: &NativeBackend, n: usize) {
-    let mut ops: Vec<_> = ["d", "e"]
-        .map(|collection| BatchOp::Delete {
+    let mut ops: Vec<_> = [("d", "k"), ("e", "k"), ("d", "l")]
+        .map(|(collection, letter)| BatchOp::Delete {
             collection: collection.into(),
-            key: format!("k{}", n - 1),
+            key: format!("{letter}{}", n - 1),
         })
         .into();
     ops.extend(moving(n));
@@ -156,14 +161,14 @@ fn summed(rows: &[Value]) -> usize {
     numbers[0] as usize
 }
 
-fn searched(backend: &NativeBackend, filter: Vec<FieldPredicate>) -> usize {
+fn searched(backend: &NativeBackend, query: &[f64], filter: Vec<FieldPredicate>) -> usize {
     let opts = VectorSearchOpts {
         limit: 1,
         threshold: Some(0.9),
         filter,
         model_name: None,
     };
-    let hits = backend.vector_search_impl("d", &[1.0, 0.0], &opts).unwrap();
+    let hits = backend.vector_search_impl("d", query, &opts).unwrap();
     moved(&hits.into_iter().map(|hit| hit.document).collect::<Vec<_>>())
 }
 
@@ -205,12 +210,15 @@ const READS: &[Read] = &[
         moved(&list(b, "d", &[is("tag", json!(["moving", "none"]))]))
     }),
     ("index of two fields", |b| summed(&list(b, "d", &both(1)))),
-    ("vector search", |b| searched(b, Vec::new())),
+    ("vector search", |b| searched(b, &[1.0, 0.0], Vec::new())),
+    ("vector search, another length", |b| {
+        searched(b, &[1.0, 0.0, 0.0], Vec::new())
+    }),
     ("vector search, filter with an index", |b| {
-        searched(b, vec![is("tag", json!("moving"))])
+        searched(b, &[1.0, 0.0], vec![is("tag", json!("moving"))])
     }),
     ("vector search, filter without one", |b| {
-        searched(b, vec![is("part", json!(1))])
+        searched(b, &[1.0, 0.0], vec![is("part", json!(1))])
     }),
 ];
 
@@ -309,6 +317,8 @@ fn a_read_while_a_batch_commits_shows_what_is_published() {
                 commit.wait();
                 let reads = READS.iter().chain(SCANS);
                 let during: Vec<_> = reads.map(|(what, read)| (what, read(&backend))).collect();
+                // One build for what is published, whatever the store has.
+                assert_eq!(backend.text_index_build_count(), n as u64 + 1, "{mode}");
                 commit.release();
                 writer.join().unwrap();
                 for (what, seen) in during {
@@ -324,7 +334,8 @@ fn a_read_while_a_batch_commits_shows_what_is_published() {
 
 #[test]
 fn a_collection_that_is_not_there_is_an_error_and_not_empty() {
-    const READS: &[(&str, fn(&NativeBackend) -> cognigraph_core::Result<usize>)] = &[
+    type Try = fn(&NativeBackend) -> cognigraph_core::Result<usize>;
+    const READS: &[(&str, Try)] = &[
         ("scan", |b| {
             Ok(b.list_documents_impl("no", None, None)?.len())
         }),

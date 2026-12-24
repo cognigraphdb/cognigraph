@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use cognigraph_core::{BatchOp, CollectionType, Direction, GraphBackend};
+use cognigraph_core::{
+    BatchOp, CollectionType, Direction, FieldPredicate, GraphBackend, PredicateOp, lookup_allowance,
+};
 use serde_json::{Value, json};
 
 use super::super::adjacency::{AdjacencyIndex, tests::built};
@@ -289,5 +291,30 @@ fn a_collection_dropped_and_made_again_has_only_its_new_edges() {
             assert_eq!(keys, [key], "{mode}");
             block(backend.drop_collection("e")).unwrap();
         }
+    }
+}
+
+#[test]
+fn a_list_too_long_to_look_up_needs_no_index() {
+    let list = |field: &str, vertices: usize| FieldPredicate {
+        path: vec![field.into()],
+        op: PredicateOp::In,
+        value: (0..vertices).map(|n| json!(format!("v/{n}"))).collect(),
+    };
+    let long = lookup_allowance(1) + 1;
+    let db = Database::new();
+    for (mode, backend) in modes(&db) {
+        block(backend.ensure_collection("e", CollectionType::Edge)).unwrap();
+        block(backend.create_edge("e", edge("k", "v/0", "v/a"))).unwrap();
+        let by = |filter: &[FieldPredicate]| {
+            let index = block(backend.filter_index("e", filter)).unwrap();
+            index.map(|index| index.field)
+        };
+        assert_eq!(by(&[list("_from", long)]), None, "{mode}");
+        assert_eq!(builds(&backend), 0, "{mode}");
+        // Of two lists the one that is short enough.
+        let both = [list("_from", long), list("_to", long - 1)];
+        assert_eq!(by(&both).as_deref(), Some("_to"), "{mode}");
+        assert_eq!(builds(&backend), 1, "{mode}");
     }
 }
