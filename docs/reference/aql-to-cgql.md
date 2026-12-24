@@ -287,7 +287,7 @@ measured faster than the correlated traversal at collection scale (see the
 ## What has no equivalent and no workaround
 
 - Cursor streaming and `batchSize`
-- `@@collection` bind variables and dynamic attribute access
+- `@@collection` bind variables
 - Named graphs, `PRUNE` on anything but confidence, shortest-path functions
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
 - Multi-statement and stream transactions
