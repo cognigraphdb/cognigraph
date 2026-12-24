@@ -4346,10 +4346,22 @@ paths:
         '200': { description: '{collections[{name, collection_type, count}], count}' }
     post:
       summary: Create an ordinary collection explicitly (idempotent ensure; DocumentsWrite scope; system and M25 managed names reserved)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, example: notes }
+                collection_type: { type: string, nullable: true, enum: [document, edge, null], default: document }
       responses:
         '200': { description: '{name, collection_type}; an existing collection of the same type answers 200 unchanged' }
         '403': { description: "Name is a protected M25 semantic-control, construction-derived, or system collection" }
         '409': { description: "The collection exists with the other type; the message names the stored type (drop it first to change its type)" }
+        '422': { description: "The body has a field other than name and collection_type, or lacks the name; nothing is created" }
   /api/collections/{name}:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }

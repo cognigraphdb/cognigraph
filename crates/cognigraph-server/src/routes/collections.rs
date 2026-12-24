@@ -181,7 +181,10 @@ pub(super) async fn drop_index(
     ))
 }
 
+/// A field it does not know is refused: a collection keeps its type until it
+/// is dropped, so a misspelt `collection_type` would be found late.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateRequest {
     name: String,
     /// "document" (default) or "edge".
