@@ -467,9 +467,9 @@ fn one_way_walk_skips_the_opposite_adjacency_list() {
         (Direction::Inbound, "v/a", 0),
         (Direction::Any, "v/b", 50 + 50 * 50),
     ] {
-        super::derived::VISITED.set(0);
+        super::adjacency::VISITED.set(0);
         backend.traverse_impl(start, &opts(direction, 2)).unwrap();
-        assert_eq!(super::derived::VISITED.get(), expected);
+        assert_eq!(super::adjacency::VISITED.get(), expected);
     }
 }
 

@@ -11,8 +11,9 @@ use uuid::Uuid;
 
 use crate::storage::StoreOp;
 
+use super::adjacency::AdjacencyIndex;
 use super::indexes::{self, Entries};
-use super::{AdjacencyIndex, NativeBackend, NativeState};
+use super::{NativeBackend, NativeState};
 
 use super::helpers::{
     check_collection_type, check_shape, collection, collection_mut, edge_key, edge_matches,
@@ -230,7 +231,7 @@ impl NativeBackend {
         vertex_id: &str,
         direction: Direction,
     ) -> Result<Vec<Value>> {
-        let index = self.edge_adjacency(collection_name)?;
+        let index = self.adjacency_index(collection_name)?;
         let keys = adjacency_keys(&index, vertex_id, direction);
         self.matching_edges(
             collection_name,
@@ -252,7 +253,7 @@ impl NativeBackend {
         after_key: Option<&str>,
         limit: usize,
     ) -> Result<EdgePage> {
-        let index = self.edge_adjacency(collection_name)?;
+        let index = self.adjacency_index(collection_name)?;
         let keys = adjacency_keys(&index, vertex_id, direction);
         let lower = after_key.map_or(Bound::Unbounded, Bound::Excluded);
         let candidates = keys.range::<str, _>((lower, Bound::Unbounded)).copied();
@@ -313,18 +314,10 @@ fn adjacency_keys<'i>(
 ) -> BTreeSet<&'i str> {
     let mut keys = BTreeSet::new();
     if matches!(direction, Direction::Outbound | Direction::Any) {
-        keys.extend(
-            index
-                .adjacent(vertex_id, true)
-                .map(|edge| edge.key.as_str()),
-        );
+        keys.extend(index.adjacent(vertex_id, true).map(|edge| &*edge.key));
     }
     if matches!(direction, Direction::Inbound | Direction::Any) {
-        keys.extend(
-            index
-                .adjacent(vertex_id, false)
-                .map(|edge| edge.key.as_str()),
-        );
+        keys.extend(index.adjacent(vertex_id, false).map(|edge| &*edge.key));
     }
     keys
 }

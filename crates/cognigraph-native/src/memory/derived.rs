@@ -1,6 +1,6 @@
-//! The resident derived read indexes (quantized vectors, adjacency) and the
-//! per-collection stamps that decide when every derived index, text included,
-//! is current.
+//! The resident quantized vectors, and the per-collection stamps that decide
+//! when they and the text indexes are current. The adjacency indexes follow
+//! the writes instead; see `adjacency_upkeep.rs`.
 //!
 //! Each write stamps the collections it names with a fresh value of the
 //! process-wide write counter, inside `persist`, under the state write lock.
@@ -14,14 +14,14 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
-use cognigraph_core::{CogniGraphError, EdgeSource, Result};
+use cognigraph_core::{CogniGraphError, Result};
 use serde_json::Value;
 
 use crate::build_gate::BuildGates;
 use crate::storage::StoreOp;
 
 use super::helpers::collection;
-use super::{AdjacencyIndex, NativeBackend, NativeState, QuantizedEntry, QuantizedIndex, quantize};
+use super::{NativeBackend, NativeState, QuantizedEntry, QuantizedIndex, quantize};
 
 /// How many times a reader rebuilds an index that a write to the same
 /// collection made stale before it could use it; after that it builds under
@@ -33,12 +33,6 @@ pub(super) trait Stamped {
 }
 
 impl Stamped for QuantizedIndex {
-    fn stamp(&self) -> u64 {
-        self.version
-    }
-}
-
-impl Stamped for AdjacencyIndex {
     fn stamp(&self) -> u64 {
         self.version
     }
@@ -77,6 +71,7 @@ impl NativeBackend {
                 versions.insert(op.collection().to_string(), version);
             }
         }
+        self.adjacency_after_commit(ops);
     }
 
     /// The cached index of `collection` if it is current, else the one
@@ -132,38 +127,12 @@ impl NativeBackend {
         Ok(quantized_from(version, rows))
     }
 
-    /// Adjacency of a resident edge collection, copied under the read lock.
-    pub(super) fn build_adjacency(&self, edge_collection: &str) -> Result<AdjacencyIndex> {
-        let index = {
-            let state = self.read_state()?;
-            self.adjacency_of(&state, edge_collection)?
-        };
-        self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
-        #[cfg(test)]
-        self.pause_paged_test(super::paged_tests::PausePoint::AdjacencyBuild);
-        Ok(index)
-    }
-
     pub(super) fn quantized_index(&self, collection_name: &str) -> Result<Arc<QuantizedIndex>> {
         self.derived_index(
             &self.quantized,
             &self.quantized_gates,
             collection_name,
             || self.build_quantized(collection_name),
-        )
-    }
-
-    /// The adjacency of an edge collection as it is now, in either storage
-    /// mode.
-    pub(super) fn adjacency_index(&self, edge_collection: &str) -> Result<Arc<AdjacencyIndex>> {
-        if self.paged() {
-            return Ok(self.paged_graph(&[edge_collection])?.1.remove(0));
-        }
-        self.derived_index(
-            &self.adjacency,
-            &self.adjacency_gates,
-            edge_collection,
-            || self.build_adjacency(edge_collection),
         )
     }
 
@@ -186,31 +155,6 @@ impl NativeBackend {
         Ok((self.read_state()?, None))
     }
 
-    /// The index of each listed resident edge collection, in that order.
-    pub(super) fn adjacency_indexes(
-        &self,
-        edges: &[EdgeSource],
-    ) -> Result<Vec<Arc<AdjacencyIndex>>> {
-        let indexes = edges
-            .iter()
-            .map(|edges| self.adjacency_index(&edges.collection));
-        indexes.collect()
-    }
-
-    /// Whether the `indexes` of all listed edge collections show the data
-    /// under the read lock the caller holds, so that a batch over two of them
-    /// is seen whole or not at all.
-    pub(super) fn adjacency_current(
-        &self,
-        edges: &[EdgeSource],
-        indexes: &[Arc<AdjacencyIndex>],
-    ) -> bool {
-        edges
-            .iter()
-            .zip(indexes)
-            .all(|(edges, index)| self.collection_version(&edges.collection) == index.version)
-    }
-
     /// Build under the caller's read lock and publish: the last resort when
     /// writes to the collection keep outrunning unlocked builds.
     pub(super) fn quantized_index_locked(
@@ -224,34 +168,6 @@ impl NativeBackend {
         ));
         self.quantized_builds.fetch_add(1, AtomicOrdering::Relaxed);
         store_derived(&self.quantized, collection_name, index.clone())?;
-        Ok(index)
-    }
-
-    /// The current adjacency of a resident edge collection, built under the
-    /// caller's read lock when the cached one is stale.
-    pub(super) fn adjacency_index_locked(
-        &self,
-        state: &NativeState,
-        edge_collection: &str,
-    ) -> Result<Arc<AdjacencyIndex>> {
-        if let Some(index) = self.current_derived(&self.adjacency, edge_collection)? {
-            return Ok(index);
-        }
-        let index = Arc::new(self.adjacency_of(state, edge_collection)?);
-        self.adjacency_builds.fetch_add(1, AtomicOrdering::Relaxed);
-        store_derived(&self.adjacency, edge_collection, index.clone())?;
-        Ok(index)
-    }
-
-    fn adjacency_of(&self, state: &NativeState, edge_collection: &str) -> Result<AdjacencyIndex> {
-        let edges = collection(state, edge_collection)?;
-        let mut index = AdjacencyIndex {
-            version: self.collection_version(edge_collection),
-            ..Default::default()
-        };
-        for (key, edge) in edges {
-            index.add(key, edge);
-        }
         Ok(index)
     }
 }
@@ -273,75 +189,6 @@ fn store_derived<T: Stamped>(
         cache.insert(collection.to_string(), index);
     }
     Ok(())
-}
-
-impl AdjacencyIndex {
-    fn intern(&mut self, vertex: &str) -> usize {
-        if let Some(id) = self.ids.get(vertex) {
-            return *id;
-        }
-        let name: Arc<str> = vertex.into();
-        let id = self.vertices.len();
-        self.ids.insert(name.clone(), id);
-        self.vertices.push(super::AdjacentVertex {
-            name,
-            outbound: Vec::new(),
-            inbound: Vec::new(),
-        });
-        id
-    }
-
-    pub(super) fn add(&mut self, key: &str, edge: &Value) {
-        let id = self.edges.len();
-        let from = edge
-            .get("_from")
-            .and_then(Value::as_str)
-            .map(|v| self.intern(v));
-        let to = edge
-            .get("_to")
-            .and_then(Value::as_str)
-            .map(|v| self.intern(v));
-        if let Some(v) = from {
-            self.vertices[v].outbound.push(id);
-        }
-        if let Some(v) = to {
-            self.vertices[v].inbound.push(id);
-        }
-        self.edges.push(super::IndexedEdge {
-            key: key.to_owned(),
-            from,
-            to,
-            confidence: super::helpers::confidence(edge),
-        });
-    }
-
-    /// How many edges leave or enter `vertex`.
-    pub(super) fn degree(&self, vertex: &str, outbound: bool) -> usize {
-        self.ids.get(vertex).map_or(0, |&id| {
-            let vertex = &self.vertices[id];
-            if outbound {
-                vertex.outbound.len()
-            } else {
-                vertex.inbound.len()
-            }
-        })
-    }
-
-    pub(super) fn adjacent(
-        &self,
-        vertex: &str,
-        outbound: bool,
-    ) -> impl Iterator<Item = &super::IndexedEdge> {
-        let ids = self.ids.get(vertex).map(|&id| {
-            let v = &self.vertices[id];
-            if outbound { &v.outbound } else { &v.inbound }
-        });
-        ids.into_iter().flatten().map(|&id| {
-            #[cfg(test)]
-            VISITED.set(VISITED.get() + 1);
-            &self.edges[id]
-        })
-    }
 }
 
 /// The embedded-mode vectors of `collection` with their documents' model
@@ -383,9 +230,4 @@ fn quantized_from(version: u64, rows: Vec<VectorRow>) -> QuantizedIndex {
         })
         .collect();
     QuantizedIndex { version, entries }
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

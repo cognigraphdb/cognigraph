@@ -29,25 +29,14 @@ impl NativeBackend {
         if self.paged() {
             return self.traverse_paged(start_vertex, opts);
         }
-        // Cached adjacency indexes (stamped per edge collection): traversals
-        // are O(degree) per vertex instead of O(E) per call. Confidence and
-        // direction filters apply at expansion time.
-        let (state, indexes) = self.read_with_current(
-            || self.adjacency_indexes(&opts.edges),
-            |_, indexes| self.adjacency_current(&opts.edges, indexes),
-        )?;
-        let names = opts.edges.iter().map(|edges| &edges.collection);
-        let indexes = match indexes {
-            Some(indexes) => indexes,
-            None => names
-                .clone()
-                .map(|name| self.adjacency_index_locked(&state, name))
-                .collect::<Result<_>>()?,
-        };
+        let names = opts.edges.iter().map(|edges| edges.collection.as_str());
+        let names: Vec<&str> = names.collect();
+        let (state, indexes) = self.read_with_adjacency(&names)?;
         let source = ResidentSource {
             state: &state,
             indexes: &indexes,
             edges: names
+                .iter()
                 .map(|name| collection(&state, name))
                 .collect::<Result<_>>()?,
         };
@@ -410,7 +399,7 @@ fn no_vocabulary() -> TextSearchResult {
 struct ResidentSource<'a> {
     state: &'a NativeState,
     /// Of each listed edge collection, its index and its rows.
-    indexes: &'a [Arc<super::AdjacencyIndex>],
+    indexes: &'a [Arc<super::adjacency::AdjacencyIndex>],
     edges: Vec<&'a std::collections::BTreeMap<String, Value>>,
 }
 
@@ -419,7 +408,7 @@ impl super::traversal::TraversalSource for ResidentSource<'_> {
         Ok(Arc::new(full_vertex_doc(self.state, vertex_id)))
     }
 
-    fn indexes(&self) -> &[Arc<super::AdjacencyIndex>] {
+    fn indexes(&self) -> &[Arc<super::adjacency::AdjacencyIndex>] {
         self.indexes
     }
 

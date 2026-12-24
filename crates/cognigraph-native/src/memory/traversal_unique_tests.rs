@@ -8,7 +8,7 @@ use cognigraph_core::{CollectionType, GraphBackend, TraversalOpts};
 use serde_json::{Value, json};
 
 use super::NativeBackend;
-use super::derived::VISITED;
+use super::adjacency::VISITED;
 use super::paged_tests::Database;
 use super::paged_traversal_move_tests::{block, id, render, traverse_around, uncached};
 

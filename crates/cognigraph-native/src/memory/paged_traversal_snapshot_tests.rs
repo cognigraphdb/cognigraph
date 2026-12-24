@@ -109,12 +109,12 @@ fn state_of(backend: &NativeBackend, list: &[&str]) -> usize {
 }
 
 /// Pauses the next operation that reaches `point`.
-struct Held {
+pub(super) struct Held {
     arrived: mpsc::Receiver<()>,
     resume: mpsc::Sender<()>,
 }
 
-fn hold(backend: &NativeBackend, point: PausePoint) -> Held {
+pub(super) fn hold(backend: &NativeBackend, point: PausePoint) -> Held {
     let (arrive, arrived) = mpsc::channel();
     let (resume, resumed) = mpsc::channel();
     *backend.paged_pause.lock().unwrap() = Some(Pause {
@@ -126,16 +126,16 @@ fn hold(backend: &NativeBackend, point: PausePoint) -> Held {
 }
 
 impl Held {
-    fn wait(&self) {
+    pub(super) fn wait(&self) {
         self.arrived.recv_timeout(Duration::from_secs(10)).unwrap();
     }
 
-    fn release(self) {
+    pub(super) fn release(self) {
         self.resume.send(()).unwrap();
     }
 }
 
-fn in_thread<T: Send + 'static>(
+pub(super) fn in_thread<T: Send + 'static>(
     backend: &Arc<NativeBackend>,
     work: impl FnOnce(&NativeBackend) -> T + Send + 'static,
 ) -> JoinHandle<T> {
@@ -234,7 +234,7 @@ fn a_read_while_a_batch_commits_leaves_no_newer_row_for_a_walk() {
 }
 
 #[test]
-fn a_batch_that_overtakes_a_build_is_not_seen_either() {
+fn a_batch_that_overtakes_a_build_is_seen_whole() {
     for list in LISTS {
         for overtaken in 0..list.len() {
             let db = Database::new();
@@ -250,7 +250,7 @@ fn a_batch_that_overtakes_a_build_is_not_seen_either() {
             build.wait();
             step(&backend, 1);
             build.release();
-            assert_eq!(state(&walk.join().unwrap(), list), 0, "{overtaken}");
+            assert_eq!(state(&walk.join().unwrap(), list), 1, "{overtaken}");
             assert_eq!(state_of(&backend, list), 1, "{overtaken}");
         }
     }
@@ -306,12 +306,11 @@ fn a_reader_that_waited_for_a_build_reads_what_is_published_at_its_turn() {
         std::thread::sleep(Duration::from_millis(100));
         step(&backend, 1);
         build.release();
-        assert_eq!(first.join().unwrap(), 0);
+        assert_eq!(first.join().unwrap(), 1);
         assert_eq!(waiting.join().unwrap(), 1);
-        // The newer indexes are the ones that stay.
         assert_eq!(state_of(&backend, list), 1);
         let builds = backend.adjacency_builds.load(Ordering::SeqCst);
-        assert_eq!(builds, 2 * list.len() as u64);
+        assert_eq!(builds, list.len() as u64);
     }
 }
 
@@ -369,11 +368,11 @@ fn a_build_overtaken_by_a_drop_leaves_no_index() {
     let db = Database::new();
     let backend = graph(&db, 1 << 20);
     let build = hold(&backend, PausePoint::AdjacencyBuild);
-    let walk = in_thread(&backend, |backend| traverse(backend, &["one"]).unwrap());
+    let walk = in_thread(&backend, |backend| traverse(backend, &["one"]));
     build.wait();
     drop_collection(&backend, "one");
     build.release();
-    assert_eq!(state(&walk.join().unwrap(), &["one"]), 0);
+    assert_gone(walk.join().unwrap());
     assert_eq!(backend.derivatives_in_memory("one"), 0);
 }
 

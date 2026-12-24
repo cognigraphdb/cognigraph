@@ -403,11 +403,11 @@ impl NativeBackend {
         let Some((p, outbound, vertex)) = pinned else {
             return Ok(None);
         };
-        let index = self.edge_adjacency(collection)?;
+        let index = self.adjacency_index(collection)?;
         Ok(Some(Candidates {
             keys: index
                 .adjacent(vertex, outbound)
-                .map(|edge| edge.key.clone())
+                .map(|edge| edge.key.to_string())
                 .collect(),
             by: lookup(ADJACENCY, &p.path),
         }))
@@ -433,7 +433,7 @@ impl NativeBackend {
             })
             .filter(|(_, _, vertices)| vertices.len() <= most);
         for (p, outbound, vertices) in lists {
-            let index = self.edge_adjacency(collection)?;
+            let index = self.adjacency_index(collection)?;
             let edges: usize = vertices
                 .iter()
                 .map(|vertex| index.degree(vertex, outbound))
@@ -445,7 +445,7 @@ impl NativeBackend {
             let mut keys: Vec<String> = vertices
                 .iter()
                 .flat_map(|vertex| index.adjacent(vertex, outbound))
-                .map(|edge| edge.key.clone())
+                .map(|edge| edge.key.to_string())
                 .collect();
             keys.sort_unstable();
             let by = lookup(ADJACENCY, &p.path);

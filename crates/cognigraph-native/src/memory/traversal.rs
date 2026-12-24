@@ -16,8 +16,8 @@ use cognigraph_core::{
 };
 use serde_json::Value;
 
+use super::adjacency::{AdjacencyIndex, Neighbor};
 use super::helpers::confidence;
-use super::{AdjacencyIndex, IndexedEdge};
 
 /// An edge: the place of its collection in the list of the traversal, and its
 /// key there. Two collections may use the same key.
@@ -53,9 +53,7 @@ pub(super) trait TraversalSource {
 /// One edge to follow from a vertex, as its index has it.
 struct Step<'a> {
     id: EdgeId<'a>,
-    edge: &'a IndexedEdge,
-    /// The vertex it leads to, when the edge names one.
-    next: Option<&'a Arc<str>>,
+    edge: &'a Neighbor,
 }
 
 /// The steps from `vertex`: the edge collections in the order listed, of each
@@ -71,19 +69,18 @@ fn steps<'a>(
         let outbound = (direction != Direction::Inbound)
             .then(|| graph.adjacent(vertex, true))
             .into_iter()
-            .flatten()
-            .map(|edge| (edge, edge.to));
+            .flatten();
         // Outbound already has the self-loops.
         let inbound = (direction != Direction::Outbound)
             .then(|| graph.adjacent(vertex, false))
             .into_iter()
             .flatten()
-            .filter(move |edge| direction != Direction::Any || edge.from != edge.to)
-            .map(|edge| (edge, edge.from));
-        outbound.chain(inbound).map(move |(edge, next)| Step {
-            id: (place, edge.key.as_str()),
+            .filter(move |edge| {
+                direction != Direction::Any || edge.vertex.as_deref() != Some(vertex)
+            });
+        outbound.chain(inbound).map(move |edge| Step {
+            id: (place, &edge.key),
             edge,
-            next: next.map(|id| &graph.vertices[id].name),
         })
     })
 }
@@ -157,7 +154,7 @@ pub(super) fn walk<'a>(
             if opts.min_confidence.is_some_and(|min| own < min) {
                 continue;
             }
-            let Some(next) = step.next else {
+            let Some(next) = &step.edge.vertex else {
                 continue;
             };
             let confidence = nodes[index].confidence * own;

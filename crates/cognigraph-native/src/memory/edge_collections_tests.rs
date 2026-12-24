@@ -55,15 +55,8 @@ fn pause(backend: &NativeBackend) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
 #[test]
 fn a_batch_over_two_collections_is_seen_whole_or_not_at_all() {
     for mode in [StorageMode::Resident, StorageMode::Paged] {
-        // Two batches overtake one try of a resident traversal; with all its
-        // tries overtaken it builds under the lock. A paged one needs no
-        // second try.
-        let tries = super::derived::UNLOCKED_BUILD_ATTEMPTS;
-        let most = match mode {
-            StorageMode::Paged => 2,
-            _ => 2 * tries + 1,
-        };
-        for batches in 1..=most {
+        // One batch lands in the build of each index.
+        for batches in 1..=2 {
             let db = Database::new();
             let backend = match mode {
                 StorageMode::Paged => db.open(),
@@ -146,9 +139,9 @@ fn a_moved_edge_is_followed_in_the_direction_of_its_collection() {
     assert_eq!(render(&after), ["v/a -k- v/b", "v/a -k- v/b -k- v/d"]);
 }
 
-/// Each index is built once and stays while its own collection is unchanged.
+/// Each index is built once and follows the writes to its collection.
 #[test]
-fn a_write_rebuilds_the_index_of_its_own_collection_only() {
+fn a_write_rebuilds_no_index() {
     let db = Database::new();
     for backend in [Arc::new(NativeBackend::new()), uncached(&db)] {
         collections(&backend);
@@ -159,9 +152,7 @@ fn a_write_rebuilds_the_index_of_its_own_collection_only() {
         assert_eq!(builds(), 2);
         edge(&backend, "two", "l", "v/a", "v/e");
         assert_eq!(backend.traverse_impl("v/a", &opts(2)).unwrap().len(), 3);
-        assert_eq!(builds(), 3);
-        backend.traverse_impl("v/a", &opts(2)).unwrap();
-        assert_eq!(builds(), 3);
+        assert_eq!(builds(), 2);
     }
 }
 

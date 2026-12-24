@@ -78,7 +78,7 @@ fn keys(backend: &NativeBackend, vertex: &str, dir: Direction) -> Vec<String> {
 }
 
 #[test]
-fn edge_lookups_use_the_adjacency_index_built_once_per_write() {
+fn edge_lookups_use_the_adjacency_index_that_writes_keep_current() {
     let dir = TempDir::new();
     for (mode, backend) in backends(&dir) {
         seed(&backend);
@@ -113,7 +113,7 @@ fn edge_lookups_use_the_adjacency_index_built_once_per_write() {
             ["k0", "k1", "k5", "k9"],
             "{mode}: a self-loop written after the build appears once"
         );
-        assert_eq!(builds(), 2, "{mode}: a write costs one rebuild");
+        assert_eq!(builds(), 1, "{mode}: a write costs no rebuild");
     }
 }
 

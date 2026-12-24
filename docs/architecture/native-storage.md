@@ -292,7 +292,8 @@ Planned evolution, in order, each behind the same `GraphBackend` contract:
    [native backend benchmarks](../research/benchmarks/native-backend.md)). O(1)
    upsert lookup, ~345x on 10k edges.
 1. ~~Persistent adjacency index~~ **Delivered as a cached in-memory
-   adjacency index** (derivative stamped per edge collection; traversal,
+   adjacency index** (built once for each edge collection, then kept current by its
+   writes; traversal,
    `get_edges` and `_from`/`_to` equality filters are O(degree)). redb `edges_from/to` tables were
    never built: redb-primary (paged) reads build the same adjacency index
    from a redb scan of the edge collection.
@@ -403,28 +404,33 @@ reading it while the next copy replaces the directory.
 Every write stamps the collections it names, when it publishes (after its
 commit, under the exclusive state lock), with a fresh value of a process-wide
 counter. The
-in-memory derived indexes (the quantized vector index of embedded mode and the
-adjacency index of a resident edge collection) and in-memory
+quantized vector index of embedded mode and in-memory
 text indexes are current while their stamp equals their collection's stamp;
-persistent text indexes and the adjacency index of a paged edge collection use
-the collection's published revision instead. A
+persistent text indexes use the collection's published revision instead. A
 write to one collection therefore leaves every other collection's indexes in
 place.
 
 A stale index is rebuilt by the first read that needs it. Reads of the same
 collection that miss together wait for that build and use its result. The build
 holds the shared state lock only while it copies what the index needs (the
-embeddings, the edge endpoints, the indexed text fields); the index itself is
+embeddings, the indexed text fields); the index itself is
 assembled without it, so writes commit during the build. The read then takes
 the lock again and uses the index only if its collection's stamp has not moved;
 after three builds overtaken by writes to the same collection it builds and
 searches under one hold of the lock, so it always finishes. Lock order is
 build gate, then state lock.
 
-The adjacency index of a paged edge collection is built from a snapshot of the
-store as it is published when the build's turn has come, and the read that
-builds it goes on with that same snapshot. No write can make such a build
-useless, so there is no second try.
+The adjacency index of an edge collection is built by the first read that needs
+it and then follows the writes. Each commit leaves the edges it wrote beside the
+index when it publishes, and the next read puts them in, so a read after a write
+costs what was written and not the size of the collection. When more edges are
+waiting than 1,000 and an eighth of the collection, the index is given up and the
+next read builds it again, which costs less then. A resident collection is read
+for a build under the shared state lock; a paged one is read from a snapshot of
+the store without the lock, and the commits that overtake the build are put in
+when it is done. The index is in parts that its copies share, so a paged
+traversal keeps the index it started with at no cost while writes change a few
+parts of the current one.
 
 `get_edges` reads the adjacency index of its edge collection: it takes the
 edge keys listed for the vertex on the asked side (both sides for `any`, a

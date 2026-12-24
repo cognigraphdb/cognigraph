@@ -174,12 +174,12 @@ fn writes_to_another_collection_keep_this_collections_indexes() {
         assert!(vector_a(&backend).contains(&"a-late".to_string()));
         assert!(text_a(&backend).contains(&"a-late".to_string()));
 
-        // An edge write rebuilds only the adjacency, and the traversal sees it.
+        // An edge write rebuilds nothing, and the traversal sees it.
         let before = traverse_a(&backend);
         link_a(&backend, "a0", "a-late");
         assert_eq!(traverse_a(&backend), before + 1);
         search_a(&backend);
-        assert_eq!(builds(&backend), [2, 2, 2], "persistent={persistent}");
+        assert_eq!(builds(&backend), [2, 1, 2], "persistent={persistent}");
     }
 }
 
@@ -249,10 +249,13 @@ fn readers_during_a_paused_build(
 }
 
 #[test]
-fn concurrent_first_reads_after_a_write_build_each_index_once() {
+fn concurrent_first_reads_build_each_index_once() {
     let backend = Arc::new(NativeBackend::new());
     seed(&backend, 200);
-    search_a(&backend);
+    // The adjacency is built by the first read only, the others after a write
+    // as well.
+    vector_a(&backend);
+    text_a(&backend);
     write_a(&backend, "a-new", 300);
     link_a(&backend, "a0", "a-new");
 

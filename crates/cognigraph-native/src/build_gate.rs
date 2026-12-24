@@ -42,22 +42,6 @@ impl BuildGates {
         work()
     }
 
-    /// Run `work` while no other thread runs work for any of `keys`. The gates
-    /// are taken in the order of the keys, so that of two callers with the same
-    /// keys neither holds what the other waits for.
-    pub(crate) fn exclusive_all<T>(&self, keys: &[&str], work: impl FnOnce() -> T) -> T {
-        fn enter<T>(gates: &BuildGates, keys: &[&str], work: impl FnOnce() -> T) -> T {
-            match keys {
-                [] => work(),
-                [key, others @ ..] => gates.exclusive(key, || enter(gates, others, work)),
-            }
-        }
-        let mut keys = keys.to_vec();
-        keys.sort_unstable();
-        keys.dedup();
-        enter(self, &keys, work)
-    }
-
     fn registry(&self) -> MutexGuard<'_, HashMap<String, Gate>> {
         self.gates.lock().unwrap_or_else(PoisonError::into_inner)
     }

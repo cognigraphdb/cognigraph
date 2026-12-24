@@ -6,9 +6,10 @@ use std::sync::Arc;
 use cognigraph_core::{Result, TraversalOpts, TraversalPath};
 use serde_json::{Value, json};
 
+use super::NativeBackend;
+use super::adjacency::AdjacencyIndex;
 use super::paged_read::PagedRead;
 use super::traversal::{EdgeId, TraversalSource, walk};
-use super::{AdjacencyIndex, NativeBackend};
 
 impl NativeBackend {
     pub(super) fn traverse_paged(
@@ -18,7 +19,9 @@ impl NativeBackend {
     ) -> Result<Vec<TraversalPath>> {
         let names = opts.edges.iter().map(|edges| edges.collection.as_str());
         let edges: Vec<&str> = names.collect();
-        let (read, indexes) = self.paged_graph(&edges)?;
+        let (state, indexes) = self.read_with_adjacency(&edges)?;
+        let read = self.paged_read(&state)?;
+        drop(state);
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::TraversalEdges);
         let source = PagedSource {

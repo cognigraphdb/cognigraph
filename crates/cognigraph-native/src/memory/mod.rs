@@ -1,3 +1,5 @@
+mod adjacency;
+mod adjacency_upkeep;
 mod backend;
 mod batch;
 mod bulk;
@@ -144,10 +146,11 @@ pub struct NativeBackend {
     /// One build per index identity at a time.
     text_index_gates: std::sync::Arc<crate::build_gate::BuildGates>,
     text_index_builds: AtomicU64,
-    /// Lazily built adjacency indexes per edge collection.
-    adjacency: RwLock<HashMap<String, std::sync::Arc<AdjacencyIndex>>>,
-    /// Builds of the resident quantized vector and adjacency indexes —
-    /// diagnostics and tests.
+    /// The adjacency index of each edge collection that was read, kept
+    /// current by the writes to it; see `adjacency_upkeep.rs`.
+    adjacency: RwLock<adjacency_upkeep::KeptIndexes>,
+    /// Builds of the quantized vector and adjacency indexes — diagnostics
+    /// and tests.
     quantized_builds: AtomicU64,
     adjacency_builds: AtomicU64,
     /// (from, to, relation_type) -> edge key per edge collection: the
@@ -174,33 +177,6 @@ pub struct NativeBackend {
 
 /// (from, to, relation_type) → edge key for one edge collection.
 type TripleIndex = HashMap<(String, String, String), String>;
-
-/// Vertex → edge-key lists for one edge collection; a generation-stamped
-/// rebuildable derivative like every other index. Traversals become
-/// O(degree) instead of O(E) per call.
-#[derive(Default)]
-struct AdjacencyIndex {
-    /// The last write of the collection it was built from.
-    version: u64,
-    /// In paged mode instead: the collection's revision in the store.
-    revision: uuid::Uuid,
-    ids: HashMap<std::sync::Arc<str>, usize>,
-    vertices: Vec<AdjacentVertex>,
-    edges: Vec<IndexedEdge>,
-}
-
-struct AdjacentVertex {
-    name: std::sync::Arc<str>,
-    outbound: Vec<usize>,
-    inbound: Vec<usize>,
-}
-
-struct IndexedEdge {
-    key: String,
-    from: Option<usize>,
-    to: Option<usize>,
-    confidence: f64,
-}
 
 /// Int8-quantized embeddings for one collection: a two-stage search scans
 /// these (4x smaller, integer dot products), then re-ranks the oversampled
@@ -460,16 +436,6 @@ impl NativeBackend {
         };
         backend.verify_vector_constraints()?;
         Ok(backend)
-    }
-
-    /// Adjacency for an edge collection in EITHER storage mode.
-    ///
-    /// Traversal already had this index (built per mode, in two places); the
-    /// filtered-listing path did not, so `FILTER e._to == x` cost a full
-    /// collection scan while the equivalent traversal was ~16x faster on the
-    /// same rows. Both now come through here.
-    fn edge_adjacency(&self, edge_collection: &str) -> Result<std::sync::Arc<AdjacencyIndex>> {
-        self.adjacency_index(edge_collection)
     }
 
     fn paged(&self) -> bool {
