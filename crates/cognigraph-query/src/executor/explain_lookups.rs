@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use cognigraph_core::{GraphBackend, IndexLookup, PredicateOp};
+use cognigraph_core::{
+    ComparedField, GraphBackend, IndexLookup, PredicateOp, SortOrder, is_looked_up,
+};
 use serde_json::{Map, Value, json};
 
 use crate::comparison::{PushPredicate, PushValue};
@@ -18,7 +20,30 @@ use super::{ExecutionError, backend_execution_error};
 struct Scan {
     collection: String,
     predicates: Vec<PushPredicate>,
+    /// The SORT whose first rows are all the query needs.
+    sort: Option<SortOrder>,
     join: Vec<Vec<String>>,
+}
+
+impl Scan {
+    /// The comparisons an index may be read for. One with a bind variable is
+    /// taken to be: its value is not known yet.
+    fn compared(&self) -> Vec<ComparedField> {
+        let looked_up = |p: &&PushPredicate| match &p.value {
+            PushValue::Literal(value) => is_looked_up(p.op, value),
+            PushValue::Bind(_) => p.op == PredicateOp::Eq || p.op.is_range(),
+            PushValue::List(_) => false,
+        };
+        let compared = |p: &PushPredicate| ComparedField {
+            path: p.path.clone(),
+            op: p.op,
+        };
+        self.predicates
+            .iter()
+            .filter(looked_up)
+            .map(compared)
+            .collect()
+    }
 }
 
 /// Each FOR source in report order, with what a collection scan is read by.
@@ -28,11 +53,15 @@ fn scans(plan: &LogicalPlan, outer: Option<&Scope<'_, '_>>, out: &mut Vec<Option
         let scope = Scope::at(plan, index, first_site, outer);
         match op {
             PlanOp::For { var, source } => out.push(match source {
-                PlanSource::CollectionScan { collection } => Some(Scan {
-                    collection: collection.clone(),
-                    predicates: analyze_scan(plan, index, var).predicates,
-                    join: join_paths(var, &scope),
-                }),
+                PlanSource::CollectionScan { collection } => {
+                    let pushdown = analyze_scan(plan, index, var);
+                    Some(Scan {
+                        collection: collection.clone(),
+                        predicates: pushdown.predicates,
+                        sort: pushdown.sorted.map(|(order, _)| order),
+                        join: join_paths(var, &scope),
+                    })
+                }
                 _ => None,
             }),
             PlanOp::LetSubquery { plan: subplan, .. } => scans(subplan, Some(&scope), out),
@@ -51,16 +80,20 @@ fn sources(report: &mut [Value]) -> impl Iterator<Item = &mut Map<String, Value>
         .filter_map(Value::as_object_mut)
 }
 
-fn add_lookup(source: &mut Map<String, Value>, by: IndexLookup) {
-    source.insert(
-        "lookup".into(),
-        json!({ "index": by.index, "field": by.field }),
-    );
+/// `sort` is the SORT the index was read in the order of.
+fn add_lookup(source: &mut Map<String, Value>, by: IndexLookup, sort: Option<&SortOrder>) {
+    let mut lookup = json!({ "index": by.index, "field": by.field });
+    if let Some(sort) = sort {
+        lookup["order"] = json!(sort.direction());
+    }
+    source.insert("lookup".into(), lookup);
 }
 
-/// Plain EXPLAIN: name the first index that can answer a pushed equality or
-/// list, or a join. It reads neither bind variables nor documents, so
-/// whether a list or a join is short enough to be looked up is not known.
+/// Plain EXPLAIN: name an index that has the order of the SORT, or the first
+/// that can answer a pushed equality or list, or a join, or else one for a
+/// range. It reads neither bind variables nor documents, so whether a list,
+/// a join or a range is short enough to be looked up is not known, nor
+/// whether the rows of an equality are so few that they are sorted instead.
 pub(super) async fn add_usable_indexes(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
@@ -72,30 +105,59 @@ pub(super) async fn add_usable_indexes(
         let Some(scan) = site else {
             continue;
         };
-        let pushed = scan.predicates.iter().filter_map(|p| {
-            let literal = match &p.value {
-                PushValue::Literal(value) => Some(value),
-                PushValue::Bind(_) | PushValue::List(_) => None,
-            };
-            match p.op {
-                PredicateOp::Eq => Some((&p.path, literal)),
-                PredicateOp::In => Some((&p.path, None)),
-                _ => None,
-            }
-        });
-        for (path, value) in pushed.chain(scan.join.iter().map(|path| (path, None))) {
-            let index = backend
-                .equality_index(&scan.collection, path, value)
+        let compared = scan.compared();
+        let in_order = |sort| backend.ordered_index(&scan.collection, &compared, sort);
+        let sorted = match &scan.sort {
+            Some(sort) => in_order(Some(sort))
                 .await
-                .map_err(backend_execution_error)?;
-            if let Some(index) = index {
-                let field = path.join(".");
-                add_lookup(source, IndexLookup { index, field });
-                break;
-            }
+                .map_err(backend_execution_error)?,
+            None => None,
+        };
+        // Rows it has to skip may be too many when another index finds some.
+        let (sorted, spare) = match sorted {
+            Some(found) if found.answers == scan.predicates.len() => (Some(found), None),
+            found => (None, found),
+        };
+        if let Some(found) = sorted {
+            add_lookup(source, found.by, scan.sort.as_ref());
+        } else if let Some(by) = equality_index(&scan, backend).await? {
+            add_lookup(source, by, None);
+        } else if let Some(found) = spare {
+            add_lookup(source, found.by, scan.sort.as_ref());
+        } else if let Some(found) = in_order(None).await.map_err(backend_execution_error)? {
+            add_lookup(source, found.by, None);
         }
     }
     Ok(())
+}
+
+/// The first index that can answer an equality, a list or a join.
+async fn equality_index(
+    scan: &Scan,
+    backend: &dyn GraphBackend,
+) -> Result<Option<IndexLookup>, ExecutionError> {
+    let pushed = scan.predicates.iter().filter_map(|p| {
+        let literal = match &p.value {
+            PushValue::Literal(value) => Some(value),
+            PushValue::Bind(_) | PushValue::List(_) => None,
+        };
+        match p.op {
+            PredicateOp::Eq => Some((&p.path, literal)),
+            PredicateOp::In => Some((&p.path, None)),
+            _ => None,
+        }
+    });
+    for (path, value) in pushed.chain(scan.join.iter().map(|path| (path, None))) {
+        let index = backend
+            .equality_index(&scan.collection, path, value)
+            .await
+            .map_err(backend_execution_error)?;
+        if let Some(index) = index {
+            let field = path.join(".");
+            return Ok(Some(IndexLookup { index, field }));
+        }
+    }
+    Ok(None)
 }
 
 /// EXPLAIN ANALYZE: the index each collection was read by, and how many
@@ -112,12 +174,16 @@ pub(super) async fn add_reads(
         ) else {
             continue;
         };
-        let by = backend
-            .filter_index(collection, &filter.predicates)
-            .await
-            .map_err(backend_execution_error)?;
-        if let Some(by) = by {
-            add_lookup(source, by);
+        if let Some((by, sort)) = &filter.in_order {
+            add_lookup(source, by.clone(), Some(sort));
+        } else {
+            let by = backend
+                .filter_index(collection, &filter.predicates)
+                .await
+                .map_err(backend_execution_error)?;
+            if let Some(by) = by {
+                add_lookup(source, by, None);
+            }
         }
         // Of two conditions on a field the shorter list is the one to know.
         let mut values: Map<String, Value> = Map::new();

@@ -1,0 +1,292 @@
+//! The entries of an index in the order `SORT` puts values in, for ranges
+//! and for a `SORT` with a `LIMIT`.
+//!
+//! They are kept in memory beside the entries `==` is looked up in, of a
+//! unique index and a non-unique one alike. The first read that can use them
+//! builds them from the documents (`candidates.rs`); from then on every write
+//! keeps them current with the other entries (`indexes.rs`). The store holds
+//! the definition of an index only, so its format says nothing of an order.
+
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap, btree_set};
+
+use cognigraph_core::{
+    ComparedField, FieldPredicate, IndexDef, PredicateOp, SortOrder, is_looked_up, value_kind,
+    value_order,
+};
+use serde_json::Value;
+
+use super::indexes::{field_value, reads_marker};
+use super::lookup_keys::names_field;
+use super::vectors::EMBEDDING;
+
+/// Collection -> index -> entries.
+pub(super) type OrderedIndexes = HashMap<String, HashMap<String, Ordered>>;
+
+/// A value of an entry, or a place between two kinds of value.
+#[derive(Debug, Clone)]
+enum Part {
+    /// Before the values of this kind and after those of the kinds below it.
+    Before(u8),
+    Is(Value),
+}
+
+/// After every value.
+const END: Part = Part::Before(u8::MAX);
+
+impl Ord for Part {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let place = |part: &Part| match part {
+            Part::Before(kind) => (*kind, false),
+            Part::Is(value) => (value_kind(value), true),
+        };
+        match (self, other) {
+            (Part::Is(left), Part::Is(right)) => value_order(left, right),
+            _ => place(self).cmp(&place(other)),
+        }
+    }
+}
+
+impl PartialOrd for Part {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Part {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Part {}
+
+/// A document's values under the fields of an index, in their order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Values(Box<[Part]>);
+
+impl Values {
+    /// `None` when a sparse index leaves the document out, as it does one
+    /// without a field or with `null` there.
+    pub(super) fn of(def: &IndexDef, doc: &Value) -> Option<Self> {
+        let value = |field: &String| {
+            let value = field_value(doc, field).unwrap_or(&Value::Null);
+            (!(def.sparse && value.is_null())).then(|| Part::Is(value.clone()))
+        };
+        def.fields
+            .iter()
+            .map(value)
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+}
+
+/// Values, then the key of the document that has them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Entry {
+    values: Values,
+    key: Box<str>,
+}
+
+/// The entries from one place up to another.
+#[derive(Debug)]
+pub(super) struct Span {
+    from: Entry,
+    to: Entry,
+}
+
+fn place(values: impl IntoIterator<Item = Part>) -> Entry {
+    // No key comes before the empty one.
+    let (values, key) = (Values(values.into_iter().collect()), "".into());
+    Entry { values, key }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Ordered(BTreeSet<Entry>);
+
+impl Ordered {
+    pub(super) fn of(entries: Vec<(Values, String)>) -> Self {
+        let entry = |(values, key): (Values, String)| Entry {
+            values,
+            key: key.into(),
+        };
+        Self(entries.into_iter().map(entry).collect())
+    }
+
+    pub(super) fn insert(&mut self, values: Values, key: &str) {
+        let key = key.into();
+        self.0.insert(Entry { values, key });
+    }
+
+    pub(super) fn remove(&mut self, values: Values, key: &str) {
+        let key = key.into();
+        self.0.remove(&Entry { values, key });
+    }
+
+    /// The keys of a span by value, equal values by key.
+    pub(super) fn ascending<'a>(&'a self, span: &Span) -> impl Iterator<Item = &'a str> + use<'a> {
+        let entries = (span.from < span.to).then(|| self.0.range(&span.from..&span.to));
+        entries.into_iter().flatten().map(|entry| &*entry.key)
+    }
+
+    /// The keys of a span from the last value to the first, equal values
+    /// still by key.
+    pub(super) fn descending<'a>(&'a self, span: Span) -> Descending<'a> {
+        Descending {
+            entries: &self.0,
+            left: span,
+            equal: None,
+        }
+    }
+}
+
+pub(super) struct Descending<'a> {
+    entries: &'a BTreeSet<Entry>,
+    left: Span,
+    /// What is left of the documents with one value.
+    equal: Option<btree_set::Range<'a, Entry>>,
+}
+
+impl<'a> Iterator for Descending<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        loop {
+            if let Some(entry) = self.equal.as_mut().and_then(Iterator::next) {
+                return Some(&entry.key);
+            }
+            let Span { from, to } = &mut self.left;
+            if from >= to {
+                return None;
+            }
+            let last = self.entries.range(&*from..&*to).next_back()?;
+            let first = Entry {
+                values: last.values.clone(),
+                key: "".into(),
+            };
+            self.equal = Some(self.entries.range(&first..&*to));
+            *to = first;
+        }
+    }
+}
+
+/// Whether an index can be kept in order: not one over the vector, which
+/// reads leave out, nor one over its marker, which is never stored.
+fn keeps_order(def: &IndexDef) -> bool {
+    let vector = |field: &String| field.split('.').next() == Some(EMBEDDING);
+    !reads_marker(def) && !def.fields.iter().any(vector)
+}
+
+/// A comparison an index can find documents for, or `None`.
+pub(super) type Compared<'p> = Option<(&'p [String], PredicateOp)>;
+
+/// What an index in order makes of a filter: `==` on its first fields, then
+/// ranges on the next one. The numbers are places in the filter.
+#[derive(Debug)]
+pub(super) struct Fit {
+    pub equal: Vec<usize>,
+    pub ranges: Vec<usize>,
+}
+
+impl Fit {
+    pub(super) fn answers(&self) -> usize {
+        self.equal.len() + self.ranges.len()
+    }
+
+    /// How `def` can be read for the comparisons, of which `None` are those
+    /// no index finds documents for, and for a sort when there is one:
+    /// `None` when it cannot, or when it lacks documents of the answer.
+    pub(super) fn new(
+        def: &IndexDef,
+        filter: &[Compared<'_>],
+        sort: Option<&SortOrder>,
+    ) -> Option<Self> {
+        if (def.unique && def.fields.len() > 1) || !keeps_order(def) {
+            return None;
+        }
+        // The places of the wanted comparisons with a field.
+        let on = |field: &str, wanted: fn(PredicateOp) -> bool| -> Vec<usize> {
+            let compares = |(at, compared): (usize, &Compared<'_>)| {
+                let (path, op) = (*compared)?;
+                (wanted(op) && names_field(path, field)).then_some(at)
+            };
+            filter.iter().enumerate().filter_map(compares).collect()
+        };
+        let is_equal = |op| op == PredicateOp::Eq;
+        let equal: Vec<usize> = def
+            .fields
+            .iter()
+            .map_while(|field| on(field, is_equal).first().copied())
+            .collect();
+        let rest = &def.fields[equal.len()..];
+        let ranges = on(rest.first()?, PredicateOp::is_range);
+        if let Some(sort) = sort {
+            // What `==` fixes is the same in every document.
+            let fixed = &def.fields[..equal.len()];
+            let mut sorted = sort.paths.iter();
+            let mut by = sorted
+                .by_ref()
+                .filter(|path| !fixed.iter().any(|field| names_field(path, field)));
+            // Were a field left, it would order equal documents, not their keys.
+            let same = rest
+                .iter()
+                .all(|field| by.next().is_some_and(|path| names_field(path, field)));
+            if !same || by.next().is_some() {
+                return None;
+            }
+        } else if ranges.is_empty() {
+            return None;
+        }
+        // A sparse index has the documents with a value in every field.
+        if def.sparse && (rest.len() > 1 || ranges.is_empty()) {
+            return None;
+        }
+        Some(Self { equal, ranges })
+    }
+
+    /// The entries `filter` names.
+    pub(super) fn span(&self, filter: &[FieldPredicate]) -> Span {
+        let after_equal = |rest: &[Part]| {
+            let equal = self.equal.iter().map(|&at| filter[at].value.clone());
+            place(equal.map(Part::Is).chain(rest.iter().cloned()))
+        };
+        let mut span = Span {
+            from: after_equal(&[]),
+            to: after_equal(&[END]),
+        };
+        for predicate in self.ranges.iter().map(|&at| &filter[at]) {
+            let value = Part::Is(predicate.value.clone());
+            // Only values of one kind are in an order for a filter.
+            let kind = value_kind(&predicate.value);
+            let (first, last) = (Part::Before(kind), Part::Before(kind + 1));
+            let (from, to) = match predicate.op {
+                PredicateOp::Lt => (vec![first], vec![value]),
+                PredicateOp::Le => (vec![first], vec![value, END]),
+                PredicateOp::Gt => (vec![value, END], vec![last]),
+                _ => (vec![value], vec![last]),
+            };
+            span.from = span.from.max(after_equal(&from));
+            span.to = span.to.min(after_equal(&to));
+        }
+        span
+    }
+}
+
+/// The comparisons of a filter as [`Fit::new`] takes them.
+pub(super) fn compared(filter: &[FieldPredicate]) -> Vec<Compared<'_>> {
+    let filter = filter.iter();
+    filter
+        .map(|p| is_looked_up(p.op, &p.value).then_some((p.path.as_slice(), p.op)))
+        .collect()
+}
+
+pub(super) fn compared_fields(filter: &[ComparedField]) -> Vec<Compared<'_>> {
+    filter
+        .iter()
+        .map(|p| Some((p.path.as_slice(), p.op)))
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "ordered_tests.rs"]
+mod tests;

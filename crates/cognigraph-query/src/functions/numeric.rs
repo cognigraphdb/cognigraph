@@ -2,7 +2,8 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
-use super::value::{Distinct, total_order};
+use super::total_order;
+use super::value::Distinct;
 
 pub(super) fn fn_cosine_similarity(args: &[Value]) -> Value {
     let (Some(a), Some(b)) = (

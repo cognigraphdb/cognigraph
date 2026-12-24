@@ -6,7 +6,8 @@
 //! its values and the documents they name come to no more than
 //! [`lookup_allowance`] of the collection: past that one walk of the
 //! collection is cheaper than as many single reads. A list of keys names
-//! one document each and is always read by them.
+//! one document each and is always read by them. A range (`ordered_read.rs`)
+//! is read under the same rule, by the index that keeps its field in order.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::RwLockReadGuard;
@@ -21,10 +22,12 @@ use super::indexes::{index_name, reads_marker, value_key};
 use super::lookup_keys::{
     MAX_LOOKUP_KEYS, compared_values, equal_value_keys, names_field, value_keys,
 };
+use super::ordered::{Ordered, Values};
+use super::ordered_read::{by_range, may_be_narrower};
 use super::{NativeBackend, NativeState};
 
 /// The name reported for a lookup by `_key`.
-const PRIMARY: &str = "primary";
+pub(super) const PRIMARY: &str = "primary";
 /// The name reported for a lookup of edges by the vertex at one end.
 const ADJACENCY: &str = "adjacency";
 
@@ -39,26 +42,35 @@ pub(super) struct Candidates {
 /// What the indexes of a collection make of a filter.
 enum Named {
     Found(Candidates),
-    /// Non-unique indexes that can answer and have no entries yet.
-    Build(Vec<IndexDef>),
+    /// Indexes that can answer and have no entries for it yet.
+    Build(Vec<Wanted>),
     Scan,
 }
 
-fn lookup(index: &str, path: &[String]) -> Option<IndexLookup> {
-    Some(IndexLookup {
+/// Entries to build before an index can answer.
+#[derive(Debug, Clone)]
+pub(super) enum Wanted {
+    /// Those `==` is looked up in.
+    Equal(IndexDef),
+    /// Those in the order of the values.
+    Order(IndexDef),
+}
+
+pub(super) fn lookup(index: &str, path: &[String]) -> IndexLookup {
+    IndexLookup {
         index: index.to_string(),
         field: path.join("."),
-    })
+    }
 }
 
-fn lookup_by(def: &IndexDef) -> Option<IndexLookup> {
-    Some(IndexLookup {
+pub(super) fn lookup_by(def: &IndexDef) -> IndexLookup {
+    IndexLookup {
         index: index_name(def),
         field: def.fields.join(", "),
-    })
+    }
 }
 
-fn is_key(path: &[String]) -> bool {
+pub(super) fn is_key(path: &[String]) -> bool {
     path.len() == 1 && path[0] == "_key"
 }
 
@@ -148,7 +160,7 @@ fn single_document(
             if is_key(&p.path) {
                 return Some(Candidates {
                     keys: vec![p.value.as_str()?.to_string()],
-                    by: lookup(PRIMARY, &p.path),
+                    by: Some(lookup(PRIMARY, &p.path)),
                 });
             }
             let def = single_field_index_on(state, collection, &p.path)?;
@@ -164,7 +176,7 @@ fn single_document(
             keys.dedup();
             Some(Candidates {
                 keys,
-                by: lookup_by(def),
+                by: Some(lookup_by(def)),
             })
         })
 }
@@ -209,7 +221,7 @@ fn read<'a>(
     collection: &str,
     covering: &[(&'a IndexDef, Vec<Vec<Value>>)],
     most: usize,
-) -> std::result::Result<Option<Holders<'a>>, Vec<IndexDef>> {
+) -> std::result::Result<Option<Holders<'a>>, Vec<Wanted>> {
     let mut missing = Vec::new();
     for (def, values) in covering {
         let entries = state
@@ -217,7 +229,7 @@ fn read<'a>(
             .get(collection)
             .and_then(|per_index| per_index.get(&index_name(def)));
         let Some(entries) = entries else {
-            missing.push((*def).clone());
+            missing.push(Wanted::Equal((*def).clone()));
             continue;
         };
         let found = value_keys(values)
@@ -259,7 +271,7 @@ fn in_order((def, mut keys): Holders<'_>) -> Named {
     keys.sort_unstable();
     Named::Found(Candidates {
         keys: keys.into_iter().cloned().collect(),
-        by: lookup_by(def),
+        by: Some(lookup_by(def)),
     })
 }
 
@@ -304,7 +316,7 @@ impl<'p> Ends<'p> {
         let edges = index.adjacent(vertex, outbound);
         Some(Candidates {
             keys: edges.map(|edge| edge.key.to_string()).collect(),
-            by: lookup(ADJACENCY, &p.path),
+            by: Some(lookup(ADJACENCY, &p.path)),
         })
     }
 
@@ -319,7 +331,7 @@ impl<'p> Ends<'p> {
             let edges = vertices.iter().flat_map(|v| index.adjacent(v, *outbound));
             let mut keys: Vec<String> = edges.map(|edge| edge.key.to_string()).collect();
             keys.sort_unstable();
-            let by = lookup(ADJACENCY, &p.path);
+            let by = Some(lookup(ADJACENCY, &p.path));
             Some(Candidates { keys, by })
         })
     }
@@ -345,7 +357,7 @@ fn named(
         let index = equality_index(state, collection, &p.path, None);
         return Named::Found(Candidates {
             keys: Vec::new(),
-            by: index.and_then(|index| lookup(&index, &p.path)),
+            by: index.map(|index| lookup(&index, &p.path)),
         });
     }
     if let Some(edges) = adjacency.and_then(|index| ends.at_one(index)) {
@@ -374,7 +386,7 @@ fn named(
         if keys.len() <= fewer {
             return Named::Found(Candidates {
                 keys: keys.into_iter().map(str::to_string).collect(),
-                by: lookup(PRIMARY, &p.path),
+                by: Some(lookup(PRIMARY, &p.path)),
             });
         }
     }
@@ -404,9 +416,18 @@ fn named(
     }
     let listed = covering(state, collection, predicates, true, most);
     match read(state, collection, &listed, most) {
-        Ok(listed) => listed.or(exact).map_or(Named::Scan, in_order),
-        Err(missing) => Named::Build(missing),
+        Ok(Some(listed)) => return in_order(listed),
+        Ok(None) => {}
+        Err(missing) => return Named::Build(missing),
     }
+    if may_be_narrower(fewer) {
+        match by_range(state, collection, predicates, most) {
+            Ok(Some(range)) => return Named::Found(range),
+            Ok(None) => {}
+            Err(missing) => return Named::Build(missing),
+        }
+    }
+    exact.map_or(Named::Scan, in_order)
 }
 
 impl NativeState {
@@ -449,36 +470,54 @@ impl NativeBackend {
         }
     }
 
-    /// Build the entries of the indexes `wanted`, those that still exist and
+    /// Build the entries that are `wanted` of indexes that still exist and
     /// have none, from the documents, under the write lock so no write is
     /// missed.
-    fn build_lookups(&self, collection: &str, wanted: &[IndexDef]) -> Result<()> {
+    pub(super) fn build_lookups(&self, collection: &str, wanted: &[Wanted]) -> Result<()> {
         let mut state = self.write_state()?;
-        let mut built: Vec<(&IndexDef, HashMap<String, BTreeSet<String>>)> = wanted
-            .iter()
-            .filter(|def| {
-                state
-                    .indexes
-                    .get(collection)
-                    .is_some_and(|defs| defs.contains(def))
-                    && !lookup_built(&state, collection, &index_name(def))
-            })
-            .map(|def| (def, HashMap::new()))
-            .collect();
-        if built.is_empty() {
+        let declared = |def: &IndexDef| {
+            let defs = state.indexes.get(collection);
+            defs.is_some_and(|defs| defs.contains(def))
+        };
+        let mut equal: Vec<(&IndexDef, HashMap<String, BTreeSet<String>>)> = Vec::new();
+        let mut ordered: Vec<(&IndexDef, Vec<(Values, String)>)> = Vec::new();
+        for wanted in wanted {
+            match wanted {
+                Wanted::Equal(def) => {
+                    if declared(def) && !lookup_built(&state, collection, &index_name(def)) {
+                        equal.push((def, HashMap::new()));
+                    }
+                }
+                Wanted::Order(def) => {
+                    if declared(def) && state.ordered_entries(collection, def).is_none() {
+                        ordered.push((def, Vec::new()));
+                    }
+                }
+            }
+        }
+        if equal.is_empty() && ordered.is_empty() {
             return Ok(());
         }
         self.for_each_stored_document(&state, collection, |key, doc| {
-            for (def, map) in &mut built {
+            for (def, map) in &mut equal {
                 if let Some(vk) = value_key(def, doc) {
                     map.entry(vk).or_default().insert(key.to_string());
                 }
             }
+            for (def, entries) in &mut ordered {
+                if let Some(values) = Values::of(def, doc) {
+                    entries.push((values, key.to_string()));
+                }
+            }
             Ok(())
         })?;
-        let per_collection = state.lookups.entry(collection.to_string()).or_default();
-        for (def, map) in built {
-            per_collection.insert(index_name(def), map);
+        for (def, map) in equal {
+            let built = state.lookups.entry(collection.to_string()).or_default();
+            built.insert(index_name(def), map);
+        }
+        for (def, entries) in ordered {
+            let built = state.ordered.entry(collection.to_string()).or_default();
+            built.insert(index_name(def), Ordered::of(entries));
         }
         Ok(())
     }

@@ -1,10 +1,10 @@
 //! Pushdown analysis: what of a plan the backend can apply while it reads a
 //! source. Shared by materialization and EXPLAIN.
 
-use crate::ast::{Expr, LimitClause, MutationClause};
-use crate::comparison::{PushPredicate, PushValue, as_push_predicate, push_conjuncts};
+use crate::ast::{Expr, LimitClause, MutationClause, SortClause, SortDirection};
+use crate::comparison::{PushPredicate, PushValue, as_push_predicate, push_conjuncts, var_path};
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
-use cognigraph_core::PredicateOp;
+use cognigraph_core::{PredicateOp, SortOrder};
 
 use super::{BindVars, ExecutionError};
 
@@ -22,6 +22,9 @@ pub(super) struct ScanPushdown {
     /// plan whose body has exactly this one For, with no SORT/COLLECT and no
     /// residual filters.
     pub fetch_limit: Option<LimitClause>,
+    /// SORT with a LIMIT, under the conditions of `fetch_limit` but for the
+    /// SORT: a backend with an index in this order reads the first rows only.
+    pub sorted: Option<(SortOrder, LimitClause)>,
 }
 
 /// Analyze pushdown for the For op at `for_index` in `plan.body`.
@@ -46,23 +49,36 @@ pub(super) fn analyze_scan(plan: &LogicalPlan, for_index: usize, var: &str) -> S
         }
     }
     let single_for = for_count == 1 && matches!(&plan.body[for_index], PlanOp::For { .. });
-    let fetch_limit = match &plan.limit {
-        Some(limit)
-            if single_for
-                && plan.sort.is_none()
-                && plan.collect().is_none()
-                && all_filters_pushed =>
-        {
-            Some(limit.clone())
-        }
-        _ => None,
+    // Then LIMIT takes the first of the documents the backend finds.
+    let limit = plan
+        .limit
+        .clone()
+        .filter(|_| single_for && plan.collect().is_none() && all_filters_pushed);
+    let (fetch_limit, sorted) = match &plan.sort {
+        None => (limit, None),
+        Some(sort) => (None, sort_order(sort, var).zip(limit)),
     };
     ScanPushdown {
         fields,
         predicates,
         all_filters_pushed,
         fetch_limit,
+        sorted,
     }
+}
+
+/// The order of a SORT over nothing but fields of `var`, in one direction,
+/// as the values themselves are ordered: a language has another order.
+fn sort_order(sort: &SortClause, var: &str) -> Option<SortOrder> {
+    let direction = sort.keys.first()?.direction;
+    if sort.collation.is_some() || sort.keys.iter().any(|key| key.direction != direction) {
+        return None;
+    }
+    let paths = sort.keys.iter().map(|key| var_path(&key.expr, var));
+    Some(SortOrder {
+        paths: paths.collect::<Option<_>>()?,
+        descending: direction == SortDirection::Desc,
+    })
 }
 
 /// A `var._score >= x` (or `> x`) conjunct anywhere in this plan's body

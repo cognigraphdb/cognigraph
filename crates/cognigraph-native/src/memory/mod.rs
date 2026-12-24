@@ -38,6 +38,8 @@ mod lookup_key_bound_tests;
 mod lookup_keys;
 #[cfg(test)]
 mod lookup_tests;
+mod ordered;
+mod ordered_read;
 mod paged;
 mod paged_read;
 #[cfg(test)]
@@ -226,6 +228,8 @@ struct NativeState {
     shared: shared_holders::SharedHolders,
     /// Built non-unique index entries; see `indexes.rs`.
     lookups: indexes::Lookups,
+    /// Entries of indexes in the order of their values; see `ordered.rs`.
+    ordered: ordered::OrderedIndexes,
     /// The store as it is published, while a commit makes it newer, for the
     /// modes that read rows from it.
     /// The sole writer sets this before unlocking for commit and clears it
@@ -403,6 +407,7 @@ impl NativeBackend {
                 unique,
                 shared: Default::default(),
                 lookups: Default::default(),
+                ordered: Default::default(),
                 before_commit: None,
                 published,
             }),

@@ -209,7 +209,7 @@ impl NativeBackend {
         edge: &Value,
     ) -> Result<(Entries, Entries)> {
         let added = indexes::entries_of(state, collection_name, edge);
-        if !state.lookups.contains_key(collection_name) {
+        if !indexes::any_built(state, collection_name) {
             return Ok((Vec::new(), added));
         }
         let removed = self

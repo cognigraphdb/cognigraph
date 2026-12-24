@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::ast::ObjectField;
+use crate::ast::{LimitClause, ObjectField};
 use crate::comparison::resolve_predicates;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
@@ -25,7 +25,7 @@ use super::join_walk::narrow;
 use super::pushdown::{
     analyze_scan, resolve_push_number, traversal_min_confidence, vector_threshold,
 };
-use super::run::{Materialized, RunCx, SiteRows, count_op_sites, deferred_split};
+use super::run::{Materialized, RunCx, SiteFilter, SiteRows, count_op_sites, deferred_split};
 use super::text_source::TextSource;
 use super::top_k::top_k;
 use super::traversal::{self, is_correlated_start, start_id};
@@ -254,12 +254,11 @@ impl Reading<'_, '_> {
         let Self { backend, cx, .. } = *self;
         let plan = scope.plan;
         let pushdown = analyze_scan(plan, index, var);
-        let fetch_limit = pushdown
-            .fetch_limit
-            .as_ref()
-            .map(|l| super::limit::resolve_limit(l, cx.bind_vars, plan.max_limit))
-            .transpose()?
-            .map(super::limit::ResolvedLimit::fetch_len);
+        let fetch_len = |limit: &LimitClause| {
+            super::limit::resolve_limit(limit, cx.bind_vars, plan.max_limit)
+                .map(super::limit::ResolvedLimit::fetch_len)
+        };
+        let fetch_limit = pushdown.fetch_limit.as_ref().map(fetch_len).transpose()?;
         let mut predicates = resolve_predicates(&pushdown.predicates, cx.bind_vars)
             .map_err(ExecutionError::BindVariableNotFound)?;
         // The values are held until the documents are read.
@@ -268,24 +267,47 @@ impl Reading<'_, '_> {
         let joined = narrow(collection, &keys, backend, cx, self.sites, self.standing).await?;
         let joined_keys = joined.len();
         predicates.extend(joined);
-        // Never fetch more than the source-row cap can admit.
-        let fetch_limit = cx.begin_source_read(fetch_limit)?;
-        let fetch_started = std::time::Instant::now();
         let fields = pushdown.fields.as_deref();
-        let rows = match (predicates.as_slice(), fields) {
-            ([], Some(fields)) => {
-                backend
-                    .list_documents_projected(collection, fields, fetch_limit, None)
+        let fetch_started = std::time::Instant::now();
+        // Never fetch more than the source-row cap can admit.
+        let sorted = match &pushdown.sorted {
+            Some((order, limit)) => {
+                let limit = cx.begin_source_read(Some(fetch_len(limit)?))?;
+                let limit = limit.unwrap_or(usize::MAX);
+                let found = backend
+                    .list_documents_sorted(collection, &predicates, order, fields, limit)
                     .await
+                    .map_err(backend_execution_error)?;
+                found.map(|found| (found.documents, (found.by, order.clone())))
             }
-            ([], None) => backend.list_documents(collection, fetch_limit, None).await,
-            (predicates, fields) => {
-                backend
-                    .list_documents_filtered(collection, predicates, fields, fetch_limit, None)
-                    .await
+            None => None,
+        };
+        let (rows, in_order) = match sorted {
+            Some((rows, by)) => (rows, Some(by)),
+            None => {
+                let fetch_limit = cx.begin_source_read(fetch_limit)?;
+                let rows = match (predicates.as_slice(), fields) {
+                    ([], Some(fields)) => {
+                        backend
+                            .list_documents_projected(collection, fields, fetch_limit, None)
+                            .await
+                    }
+                    ([], None) => backend.list_documents(collection, fetch_limit, None).await,
+                    (predicates, fields) => {
+                        backend
+                            .list_documents_filtered(
+                                collection,
+                                predicates,
+                                fields,
+                                fetch_limit,
+                                None,
+                            )
+                            .await
+                    }
+                };
+                (rows.map_err(backend_execution_error)?, None)
             }
-        }
-        .map_err(backend_execution_error)?;
+        };
         cx.memory.release_to(mark);
         cx.charge(rows.len())?;
         cx.record_site(
@@ -293,7 +315,14 @@ impl Reading<'_, '_> {
             rows.len(),
             fetch_started.elapsed().as_secs_f64() * 1000.0,
         );
-        cx.record_filter(site, predicates, joined_keys);
+        cx.record_filter(
+            site,
+            SiteFilter {
+                predicates,
+                joined: joined_keys,
+                in_order,
+            },
+        );
         keep_site(cx, self.sites, site, SiteRows::Docs(rows))
     }
 }

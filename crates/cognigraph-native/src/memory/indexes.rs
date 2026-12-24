@@ -10,6 +10,8 @@
 //! Only its definition persists: its entries are built from the documents
 //! the first time a filter can use it (`candidates.rs`), and from then on
 //! every write keeps them current, in the same places it keeps unique entries.
+//! The entries in order of either kind of index (`ordered.rs`) are built and
+//! kept in the same way.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -19,16 +21,46 @@ use serde_json::Value;
 use crate::storage::StoreOp;
 
 use super::candidates::lookup_built;
+use super::ordered::Values;
 use super::shared_holders::{holders, is_shared, release};
 
 use super::{NativeBackend, NativeState};
 
-/// One `(index, value key)` pair a document contributes.
+/// What a document contributes to one index.
 #[derive(Debug, Clone)]
 pub(super) struct Entry {
     index: String,
-    value_key: String,
-    unique: bool,
+    held: Held,
+}
+
+/// Under what a document stands in an index.
+#[derive(Debug, Clone)]
+enum Held {
+    /// The value key of a unique index.
+    Unique(String),
+    /// The value key of a non-unique index.
+    Shared(String),
+    /// The values of an index of either kind that is kept in order.
+    InOrder(Values),
+}
+
+impl Entry {
+    /// The value key when the index is unique.
+    fn unique(&self) -> Option<&str> {
+        match &self.held {
+            Held::Unique(value_key) => Some(value_key),
+            _ => None,
+        }
+    }
+}
+
+/// The unique entries: index and value key.
+fn unique(entries: &Entries) -> impl Iterator<Item = (&str, &str)> {
+    let unique = |entry: &'_ Entry| entry.unique().is_some();
+    entries
+        .iter()
+        .filter(move |entry| unique(entry))
+        .filter_map(|entry| Some((entry.index.as_str(), entry.unique()?)))
 }
 
 /// The entries one document contributes.
@@ -46,7 +78,7 @@ pub(super) fn index_name(def: &IndexDef) -> String {
 
 /// Resolve a dotted path; `None` when any segment is absent or crosses a
 /// non-object. Field names containing `.` are not addressable.
-fn field_value<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
+pub(super) fn field_value<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.')
         .try_fold(doc, |current, segment| current.as_object()?.get(segment))
 }
@@ -132,27 +164,42 @@ fn violation(collection: &str, index: &str, existing: &str) -> CogniGraphError {
     }
 }
 
+/// Whether an index of `collection` that is not unique, or is kept in order,
+/// has entries.
+pub(super) fn any_built(state: &NativeState, collection: &str) -> bool {
+    state.lookups.contains_key(collection) || state.ordered.contains_key(collection)
+}
+
 /// Entries a document contributes to every unique index of `collection`
-/// and to every non-unique one whose entries are built; none to one over
-/// the read marker.
+/// and to every other entry set that is built; none to an index over the
+/// read marker.
 pub(super) fn entries_of(state: &NativeState, collection: &str, doc: &Value) -> Entries {
     let Some(defs) = state.indexes.get(collection) else {
         return Vec::new();
     };
-    defs.iter()
-        .filter(|def| !reads_marker(def))
-        .filter_map(|def| {
-            let index = index_name(def);
-            if !def.unique && !lookup_built(state, collection, &index) {
-                return None;
-            }
-            Some(Entry {
-                index,
-                value_key: value_key(def, doc)?,
-                unique: def.unique,
-            })
-        })
-        .collect()
+    let mut entries = Vec::with_capacity(defs.len());
+    for def in defs.iter().filter(|def| !reads_marker(def)) {
+        let index = index_name(def);
+        if state.ordered_entries(collection, def).is_some()
+            && let Some(values) = Values::of(def, doc)
+        {
+            entries.push(Entry {
+                index: index.clone(),
+                held: Held::InOrder(values),
+            });
+        }
+        if (def.unique || lookup_built(state, collection, &index))
+            && let Some(value_key) = value_key(def, doc)
+        {
+            let held = if def.unique {
+                Held::Unique(value_key)
+            } else {
+                Held::Shared(value_key)
+            };
+            entries.push(Entry { index, held });
+        }
+    }
+    entries
 }
 
 /// In-flight holders for one batch: every row that holds a value after the
@@ -170,16 +217,12 @@ pub(super) fn check(
     doc: &Value,
 ) -> Result<Entries> {
     let entries = entries_of(state, collection, doc);
-    for Entry {
-        index,
-        value_key: vk,
-        ..
-    } in entries.iter().filter(|entry| entry.unique)
-    {
+    for (index, vk) in unique(&entries) {
         // A row that already holds the value may keep it, beside any other
         // holder of a value shared before the constraint covered it; any
         // other row holding it refuses the write.
-        let current = match shadow.get(&(collection.to_string(), index.clone(), vk.clone())) {
+        let current = match shadow.get(&(collection.to_string(), index.to_string(), vk.to_string()))
+        {
             Some(pending) => pending.clone(),
             None => holders(state, collection, index, vk),
         };
@@ -203,10 +246,10 @@ pub(super) fn shadow_write(
     removed: &Entries,
     added: &Entries,
 ) {
-    for entry in removed.iter().filter(|entry| entry.unique) {
+    for entry in unique(removed) {
         pending(shadow, state, collection, entry).remove(key);
     }
-    for entry in added.iter().filter(|entry| entry.unique) {
+    for entry in unique(added) {
         pending(shadow, state, collection, entry).insert(key.to_string());
     }
 }
@@ -216,20 +259,15 @@ fn pending<'a>(
     shadow: &'a mut Shadow,
     state: &NativeState,
     collection: &str,
-    entry: &Entry,
+    (index, value_key): (&str, &str),
 ) -> &'a mut BTreeSet<String> {
     shadow
-        .entry((
-            collection.into(),
-            entry.index.clone(),
-            entry.value_key.clone(),
-        ))
-        .or_insert_with(|| holders(state, collection, &entry.index, &entry.value_key))
+        .entry((collection.into(), index.into(), value_key.into()))
+        .or_insert_with(|| holders(state, collection, index, value_key))
 }
 
 /// Store operations for one document's unique entry delta: deletes before
-/// puts so an unchanged value nets to a put. Non-unique entries are not
-/// stored.
+/// puts so an unchanged value nets to a put. Other entries are not stored.
 pub(super) fn ops<'a>(
     collection: &'a str,
     key: &'a str,
@@ -237,18 +275,18 @@ pub(super) fn ops<'a>(
     added: &'a Entries,
 ) -> Vec<StoreOp<'a>> {
     let mut ops = Vec::with_capacity(removed.len() + added.len());
-    for entry in removed.iter().filter(|entry| entry.unique) {
+    for (index, value_key) in unique(removed) {
         ops.push(StoreOp::DeleteIndexEntry {
             collection,
-            index: &entry.index,
-            value_key: &entry.value_key,
+            index,
+            value_key,
         });
     }
-    for entry in added.iter().filter(|entry| entry.unique) {
+    for (index, value_key) in unique(added) {
         ops.push(StoreOp::PutIndexEntry {
             collection,
-            index: &entry.index,
-            value_key: &entry.value_key,
+            index,
+            value_key,
             doc_key: key,
         });
     }
@@ -263,56 +301,64 @@ pub(super) fn apply(
     removed: &Entries,
     added: &Entries,
 ) {
-    let keeps = |entry: &Entry| {
-        added.iter().any(|kept| {
-            kept.unique && kept.index == entry.index && kept.value_key == entry.value_key
-        })
-    };
-    for entry in removed.iter().filter(|entry| entry.unique) {
+    let keeps = |entry| unique(added).any(|kept| kept == entry);
+    for (index, vk) in unique(removed) {
         // A row that keeps a shared value goes on holding it beside the
         // others; releasing it first would end the sharing record.
-        if keeps(entry) && is_shared(state, collection, &entry.index, &entry.value_key) {
+        if keeps((index, vk)) && is_shared(state, collection, index, vk) {
             continue;
         }
-        release(state, collection, &entry.index, &entry.value_key, key);
+        release(state, collection, index, vk, key);
     }
-    for Entry {
-        index,
-        value_key: vk,
-        ..
-    } in added.iter().filter(|entry| entry.unique)
-    {
+    for (index, vk) in unique(added) {
         // A shared value keeps its record; the row that writes it already
         // holds it, so it may stand as the recorded holder.
         state
             .unique
             .entry(collection.to_string())
             .or_default()
-            .entry(index.clone())
+            .entry(index.to_string())
             .or_default()
-            .insert(vk.clone(), key.to_string());
+            .insert(vk.to_string(), key.to_string());
     }
-    let Some(per_collection) = state.lookups.get_mut(collection) else {
-        return;
-    };
-    for entry in removed.iter().filter(|entry| !entry.unique) {
-        if let Some(holders) = per_collection
-            .get_mut(&entry.index)
-            .and_then(|map| map.get_mut(&entry.value_key))
-        {
-            holders.remove(key);
-            if holders.is_empty() {
-                per_collection
-                    .get_mut(&entry.index)
-                    .map(|map| map.remove(&entry.value_key));
+    let mut lookups = state.lookups.get_mut(collection);
+    let mut ordered = state.ordered.get_mut(collection);
+    for Entry { index, held } in removed {
+        match held {
+            Held::Unique(_) => {}
+            Held::Shared(value_key) => {
+                let Some(map) = lookups.as_mut().and_then(|built| built.get_mut(index)) else {
+                    continue;
+                };
+                if let Some(holders) = map.get_mut(value_key) {
+                    holders.remove(key);
+                    if holders.is_empty() {
+                        map.remove(value_key);
+                    }
+                }
+            }
+            Held::InOrder(values) => {
+                if let Some(entries) = ordered.as_mut().and_then(|built| built.get_mut(index)) {
+                    entries.remove(values.clone(), key);
+                }
             }
         }
     }
-    for entry in added.iter().filter(|entry| !entry.unique) {
-        if let Some(map) = per_collection.get_mut(&entry.index) {
-            map.entry(entry.value_key.clone())
-                .or_default()
-                .insert(key.to_string());
+    for Entry { index, held } in added {
+        match held {
+            Held::Unique(_) => {}
+            Held::Shared(value_key) => {
+                if let Some(map) = lookups.as_mut().and_then(|built| built.get_mut(index)) {
+                    map.entry(value_key.clone())
+                        .or_default()
+                        .insert(key.to_string());
+                }
+            }
+            Held::InOrder(values) => {
+                if let Some(entries) = ordered.as_mut().and_then(|built| built.get_mut(index)) {
+                    entries.insert(values.clone(), key);
+                }
+            }
         }
     }
 }
@@ -485,6 +531,9 @@ impl NativeBackend {
         if let Some(per_collection) = state.lookups.get_mut(collection) {
             per_collection.remove(name);
         }
+        if let Some(per_collection) = state.ordered.get_mut(collection) {
+            per_collection.remove(name);
+        }
         Ok(true)
     }
 
@@ -494,6 +543,7 @@ impl NativeBackend {
         state.unique.remove(collection);
         state.shared.remove(collection);
         state.lookups.remove(collection);
+        state.ordered.remove(collection);
     }
 }
 

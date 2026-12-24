@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use cognigraph_core::{FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp};
+use cognigraph_core::{FieldPredicate, GraphBackend, IndexDef, IndexType, PredicateOp, SortOrder};
 use cognigraph_native::NativeBackend;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{CURRENT_TENANT, RoutedBackend, TenantRegistry, TenantScoped};
 
@@ -99,6 +99,13 @@ async fn each_tenant_answers_for_its_own_documents() {
         assert_eq!(count, Some(documents), "{tenant}");
         let by = scoped.filter_index("users", &filter).await.unwrap();
         assert_eq!(by.as_ref().map(|by| by.index.as_str()), expected);
+        let last = SortOrder {
+            paths: vec![vec!["email".into()]],
+            descending: true,
+        };
+        let (told, first) = in_order(&scoped, &last).await;
+        assert_eq!(told.as_deref(), expected, "{tenant}");
+        assert_eq!(first, indexed.then(|| json!("1@x")), "{tenant}");
         // The router, inside the tenant's scope.
         CURRENT_TENANT
             .scope(tenant.to_string(), async {
@@ -106,7 +113,25 @@ async fn each_tenant_answers_for_its_own_documents() {
                 assert_eq!(count, Some(documents), "{tenant}");
                 let by = routed.filter_index("users", &filter).await.unwrap();
                 assert_eq!(by.as_ref().map(|by| by.index.as_str()), expected);
+                let (told, first) = in_order(routed.as_ref(), &last).await;
+                assert_eq!(told.as_deref(), expected, "{tenant}");
+                assert_eq!(first, indexed.then(|| json!("1@x")), "{tenant}");
             })
             .await;
     }
+}
+
+/// The index a sort can be read by, and the address of the first document it
+/// gives.
+async fn in_order(backend: &dyn GraphBackend, sort: &SortOrder) -> (Option<String>, Option<Value>) {
+    let told = backend
+        .ordered_index("users", &[], Some(sort))
+        .await
+        .unwrap();
+    let found = backend
+        .list_documents_sorted("users", &[], sort, None, 1)
+        .await
+        .unwrap();
+    let first = found.map(|mut found| found.documents[0]["email"].take());
+    (told.map(|told| told.by.index), first)
 }

@@ -46,14 +46,29 @@ impl Row<'_> {
 impl Rows<'_> {
     pub(super) fn get(&self, collection: &str, key: &str) -> Result<Option<Row<'_>>> {
         Ok(match self {
-            Rows::Resident(state) => state
-                .collections
-                .get(collection)
-                .and_then(|rows| rows.get(key))
-                .map(Row::Resident),
-            Rows::Paged(read) => read.document(collection, key)?.map(Row::Paged),
+            Rows::Resident(state) => state.row(collection, key).map(Row::Resident),
+            Rows::Paged(read) => {
+                #[cfg(test)]
+                ROW_READS.set(ROW_READS.get() + 1);
+                read.document(collection, key)?.map(Row::Paged)
+            }
         })
     }
+}
+
+impl NativeState {
+    /// A document of a resident collection.
+    pub(super) fn row(&self, collection: &str, key: &str) -> Option<&Value> {
+        #[cfg(test)]
+        ROW_READS.set(ROW_READS.get() + 1);
+        self.collections.get(collection)?.get(key)
+    }
+}
+
+// Rows this thread has read by their keys.
+#[cfg(test)]
+thread_local! {
+    pub(super) static ROW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl NativeBackend {

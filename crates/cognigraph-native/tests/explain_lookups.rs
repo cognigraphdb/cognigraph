@@ -97,10 +97,23 @@ async fn explain_names_the_index_an_equality_reads() {
         Some(json!({"index": "team_idx", "field": "team"}))
     );
 
+    // So does either kind of index for a range.
+    for (range, index, field) in [
+        ("p.team > 1", "team_idx", "team"),
+        (r#"p.email > "p""#, "email_unique", "email"),
+    ] {
+        let query = format!("EXPLAIN FOR p IN people FILTER {range} RETURN p");
+        assert_eq!(
+            lookup(&sources(&backend, &query, json!({})).await),
+            Some(json!({"index": index, "field": field})),
+            "{query}"
+        );
+    }
+
     for scan in [
-        "EXPLAIN FOR p IN people FILTER p.team > 1 RETURN p",
+        "EXPLAIN FOR p IN people FILTER p.team != 1 RETURN p",
+        "EXPLAIN FOR p IN people FILTER p.team > null RETURN p",
         "EXPLAIN FOR p IN people FILTER p.email == null RETURN p",
-        r#"EXPLAIN FOR p IN people FILTER p.email > "p" RETURN p"#,
         "EXPLAIN FOR p IN people RETURN p",
         r#"EXPLAIN FOR p IN nobody FILTER p._key == "x" RETURN p"#,
     ] {

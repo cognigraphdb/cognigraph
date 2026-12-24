@@ -25,6 +25,13 @@ pub enum PredicateOp {
     In,
 }
 
+impl PredicateOp {
+    /// One of `<`, `<=`, `>` and `>=`.
+    pub fn is_range(self) -> bool {
+        matches!(self, Self::Lt | Self::Le | Self::Gt | Self::Ge)
+    }
+}
+
 /// One pushed-down comparison: `doc.<path> <op> <value>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldPredicate {

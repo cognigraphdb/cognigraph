@@ -514,6 +514,23 @@ have 6,561), so they are counted before any is listed, and an index whose
 lookup would read more than 256 value keys (`MAX_LOOKUP_KEYS` in
 `lookup_keys.rs`) does not answer and is not built for that filter: a
 narrower index answers, or the listing scans.
+
+Value keys say which values are equal, not which is greater, so ranges and
+sorts read other entries of the same index: its values in the order of `SORT`,
+then the document key (`ordered.rs`, `ordered` in `NativeState`). Unique
+indexes on one field have them as well. They are kept in the same way: in
+memory only, so the store format and older stores are not affected, built
+under the write lock by the first read that can use them, and changed with
+the other entries in every write. A collection's keys are in order already
+and serve `_key` without any of this. Documents without the field stand under
+`null`, except in a sparse index. The bounds of a range are places between two
+entries, and only values of the constant's own kind lie between them, as a
+filter compares them. A sorted read (`list_documents_sorted`) follows the
+entries and reads documents one at a time until it has as many as it was asked
+for; from the end for `DESC`, though documents with equal values are taken in
+key order there too. Such a read costs more per document than a scan does, so
+it is not begun, or is given up part of the way, when it is plain that a scan
+costs less (`give_up` in `ordered_read.rs`).
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.

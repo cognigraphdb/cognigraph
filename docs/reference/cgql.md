@@ -1669,13 +1669,15 @@ A `collection_scan` that can be read for the values of a
 
 Both executors return the identical document, except that a storage
 backend adds `lookup` to a `collection_scan` with an index it can read
-instead of scanning, for a pushed `==` or `IN` or for a join:
+instead of scanning, for a pushed `==`, `IN` or range or for a join:
 `"lookup": {"index": "email_unique", "field": "email"}`, or
 `{"index": "primary", "field": "_key"}` for the primary key, or
 `{"index": "adjacency", "field": "_from"}` for the edges of a vertex (see
-[index lookups](#pushdown-collection-scans)). Plain `EXPLAIN` decides it
-from the path, without bind values or the size of a list. `EXPLAIN` and
-`ANALYZE` are reserved words.
+[index lookups](#pushdown-collection-scans)). With an `order`, as in
+`{"index": "total", "field": "total", "order": "DESC"}`, the index gives the
+first rows of the `SORT` without a scan ([sorted reads](#pushdown-collection-scans)).
+Plain `EXPLAIN` decides it from the paths, without bind values, the size of a
+list or the width of a range. `EXPLAIN` and `ANALYZE` are reserved words.
 
 ### EXPLAIN ANALYZE
 
@@ -1706,7 +1708,8 @@ aggregate across their per-row executions. Each stage also reports
 
 Materialized sources report actual `rows`, `fetches`, and `fetch_ms`; a
 correlated traversal aggregates fetches for its distinct start values.
-On a storage backend `lookup` is the index a collection was read by, and is
+On a storage backend `lookup` is the index a collection was read by, with
+`order` when it was read in the order of the `SORT`, and is
 absent when it was scanned; for an index on several fields `field` names them
 all, as in `"team, status"`. A collection read for the values of a join has
 `join_values`, the number of values for each field: `{"customer": 12}`.
@@ -1759,8 +1762,8 @@ The executor delegates work to the backend when semantics allow:
   its fields come to more than 256 combinations (five zero-valued fields
   give 243, six give 729); then a narrower index answers or the filter
   scans, with the same rows. Compound unique constraints are not
-  used for reads. EXPLAIN reports a single-field index as `lookup`; a lookup
-  through a compound non-unique index is shown by `EXPLAIN ANALYZE` only.
+  used for reads. EXPLAIN reports a single-field index as `lookup`; an equality
+  lookup through a compound non-unique index is shown by `EXPLAIN ANALYZE` only.
 - **Lists** — an `IN` list, an `OR` of equalities included, is looked up
   value by value in the same indexes, also together with `==` on the other
   fields of a compound one. It is looked up while it is short: its values and
@@ -1769,6 +1772,39 @@ The executor delegates work to the backend when semantics allow:
   the collection is scanned; a list of `_key` values has no such limit. A list
   with `null`, an array or an object in it scans. When an `==` has an index
   too, the list is read only if it names fewer documents.
+- **Ranges** — a pushed `<`, `<=`, `>` or `>=` with a number or a string reads
+  the documents within its bounds, by `_key` or by an index that has the
+  compared field first or right after fields compared with `==`: a non-unique
+  index on `customer, total` answers
+  `o.customer == "c7" AND o.total >= 100 AND o.total < 200`. A unique index does
+  when it is on that one field. A range is read this way while its documents
+  come to no more than an eighth of the collection, or 16 when that is more;
+  a wider one scans. When an `==` has an index too, the range is read if it
+  names fewer documents; it is not looked at when the `==` names 16 or fewer,
+  or when a list is looked up.
+- **Sorted reads** — `SORT` with a `LIMIT` reads the first `offset + count` rows
+  in the order of an index instead of reading and sorting the collection:
+  the newest 20 orders of a customer are 20 documents read with a non-unique
+  index on `customer, created`, and a page after a key
+  (`FILTER d._key > @after SORT d._key LIMIT 100`) needs no index. It is done
+  when
+  - the scan is the only `FOR`, there is no `COLLECT`, and all filters are
+    pushed;
+  - every `SORT` key is a field of the document, all in one direction, without
+    `COLLATE`;
+  - the sort is on `_key` alone, or an index has exactly the fields of the
+    `SORT`, in that order, after any it has that are compared with `==`.
+    A unique index has to be on one field. A sparse one leaves out documents
+    without the field, so it serves the sort only when a range on the field
+    leaves them out too;
+  - `offset + count` is at most an eighth of the collection, or 16 when that is
+    more.
+
+  Rows with equal values follow in the order of their keys in both
+  directions, as they do after a scan. A filter that the index does not answer
+  is applied to the rows as they are read. When it keeps so few that a scan
+  costs less, or another index names few enough documents to sort, the
+  documents are read that way, with the same result.
 - **Joins** — a condition that compares a field of a collection with a value
   from the rows before it, `o.customer == c._key` or
   `o.customer IN c.accounts`, limits what is read to the documents with
@@ -1794,7 +1830,7 @@ The executor delegates work to the backend when semantics allow:
 - **Conditions on groups** — a `FILTER` after a `COLLECT` is applied to the
   groups. It never narrows what a source reads, even when a group has the name
   of a row variable.
-- **LIMIT pushdown** — without `SORT` or `COLLECT`, and with all filters
+- **LIMIT pushdown** — without `COLLECT` or a `SORT` (see sorted reads above), and with all filters
   either absent or fully pushed, only the first `offset + count` matching
   rows are fetched.
 - **Search top-K** — on a `VECTOR_SEARCH` or `TEXT_SEARCH` source, `LIMIT`

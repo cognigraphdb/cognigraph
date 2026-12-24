@@ -24,9 +24,9 @@ use cognigraph_cache::{
     CacheConfig, CacheHit, CacheKey, CacheStats, CacheStatsSnapshot, InMemoryCache, QueryCache,
 };
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TraversalOpts,
-    TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
+    FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
+    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -453,6 +453,28 @@ impl GraphBackend for RoutedBackend {
         self.store()?.filter_index(collection, predicates).await
     }
 
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        self.store()?.ordered_index(collection, filter, sort).await
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        self.store()?
+            .list_documents_sorted(collection, predicates, sort, fields, limit)
+            .await
+    }
+
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
         self.store()?.document_count(collection).await
     }
@@ -757,6 +779,30 @@ impl GraphBackend for TenantScoped {
         predicates: &[FieldPredicate],
     ) -> Result<Option<IndexLookup>> {
         scoped!(self, self.inner.filter_index(collection, predicates))
+    }
+
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        scoped!(self, self.inner.ordered_index(collection, filter, sort))
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        scoped!(
+            self,
+            self.inner
+                .list_documents_sorted(collection, predicates, sort, fields, limit)
+        )
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {

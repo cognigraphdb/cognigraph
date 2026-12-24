@@ -4392,7 +4392,9 @@ paths:
         serve equality filters on all its fields for strings, booleans and
         numbers. Null, array and object comparisons scan. Above 256 combinations
         of equivalent numeric spellings the planner uses a narrower index or
-        scans. `used_for_reads` indicates eligibility for lookups.
+        scans. The same indexes serve ranges and a `SORT` with a `LIMIT` on
+        the field after those compared with `==`. `used_for_reads` indicates
+        eligibility for lookups.
         With `sparse: true`, rows missing an indexed field or containing null
         there are exempt. Otherwise absent fields index as null. Field paths
         may be dotted. A unique declaration over duplicate values returns 409

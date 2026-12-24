@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cognigraph_core::FieldPredicate;
+use cognigraph_core::{FieldPredicate, IndexLookup, SortOrder};
 use serde_json::Value;
 
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
@@ -157,6 +157,8 @@ pub(super) struct SiteFilter {
     pub predicates: Vec<FieldPredicate>,
     /// How many of them, the last ones, came from rows read before.
     pub joined: usize,
+    /// The index that gave the first rows of a SORT, and the order.
+    pub in_order: Option<(IndexLookup, SortOrder)>,
 }
 
 impl SiteFilter {
@@ -297,13 +299,11 @@ impl<'a> RunCx<'a> {
         }
     }
 
-    pub fn record_filter(&self, site: usize, predicates: Vec<FieldPredicate>, joined: usize) {
+    pub fn record_filter(&self, site: usize, filter: SiteFilter) {
         if let Some(analyze) = &self.analyze
             && let Ok(mut state) = analyze.lock()
         {
-            state
-                .filters
-                .insert(site, SiteFilter { predicates, joined });
+            state.filters.insert(site, filter);
         }
     }
 

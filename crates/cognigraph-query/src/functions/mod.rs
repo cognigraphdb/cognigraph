@@ -11,8 +11,9 @@ mod regex;
 mod string;
 mod value;
 
+pub(crate) use cognigraph_core::value_order as total_order;
 pub(crate) use numeric::{AGGREGATES, Kept, Running, exact_integer, integer_value};
-pub(crate) use value::{Distinct, total_order, write_canonical};
+pub(crate) use value::{Distinct, write_canonical};
 
 use serde_json::Value;
 

@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TraversalOpts,
-    TraversalPath,
+    BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
+    FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
+    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath,
 };
 
 use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
@@ -655,6 +655,38 @@ impl GraphBackend for GuardedBackend {
             return Ok(None);
         }
         self.inner.filter_index(collection, predicates).await
+    }
+
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err() {
+            return Ok(None);
+        }
+        self.inner.ordered_index(collection, filter, sort).await
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        deny_system_collection(collection)?;
+        let found = self
+            .inner
+            .list_documents_sorted(collection, predicates, sort, fields, limit)
+            .await?;
+        for document in found.iter().flat_map(|found| &found.documents) {
+            deny_system_vertices_in_value(document)?;
+        }
+        Ok(found)
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {

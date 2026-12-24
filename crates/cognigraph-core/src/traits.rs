@@ -430,6 +430,38 @@ pub trait GraphBackend: Send + Sync {
         Ok(None)
     }
 
+    /// The index, if any, that keeps its documents in an order this filter and
+    /// `sort` can be read in: with `==` on its first fields, then a range
+    /// (`<`, `<=`, `>`, `>=`) on the next one, or the fields of the sort.
+    /// `filter` holds the comparisons an index can look up ([`is_looked_up`]).
+    /// Without a sort it is an index for a range. It describes what can be
+    /// read, for EXPLAIN; whether it is depends on the values and the limit.
+    async fn ordered_index(
+        &self,
+        _collection: &str,
+        _filter: &[ComparedField],
+        _sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        Ok(None)
+    }
+
+    /// The first `limit` documents of `collection` that match `predicates`,
+    /// in the order of `sort`, read through an index without reading the rest
+    /// of the collection. `None` when no index keeps that order or a scan
+    /// costs less: the caller then reads the collection and sorts it.
+    /// Predicates and `fields` mean what they mean in
+    /// [`GraphBackend::list_documents_filtered`].
+    async fn list_documents_sorted(
+        &self,
+        _collection: &str,
+        _predicates: &[FieldPredicate],
+        _sort: &SortOrder,
+        _fields: Option<&[String]>,
+        _limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        Ok(None)
+    }
+
     /// How many documents a collection holds, when the backend knows without
     /// reading them. CGQL uses it to decide whether a join is worth
     /// narrowing to the values its outer rows have; without it none is.
@@ -437,7 +469,7 @@ pub trait GraphBackend: Send + Sync {
         Ok(None)
     }
 
-    /// Whether the named index answers equality filters (the index
+    /// Whether the named index answers filters at all (the index
     /// listing's `used_for_reads`). It describes the access path only;
     /// results never depend on it. The default is a backend that reads none.
     async fn index_answers_equality(&self, _collection: &str, _name: &str) -> Result<bool> {

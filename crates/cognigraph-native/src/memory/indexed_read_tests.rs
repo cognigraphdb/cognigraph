@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, Direction, FieldPredicate, GraphBackend, IndexDef,
-    PredicateOp, VectorSearchOpts,
+    PredicateOp, SortOrder, VectorSearchOpts,
 };
 use serde_json::{Value, json};
 
@@ -161,6 +161,24 @@ fn summed(rows: &[Value]) -> usize {
     numbers[0] as usize
 }
 
+/// A range from `first` on.
+fn from(field: &str, first: &str) -> FieldPredicate {
+    FieldPredicate {
+        op: PredicateOp::Ge,
+        ..is(field, json!(first))
+    }
+}
+
+/// The last document by its `tag`, read in that order.
+fn last(backend: &NativeBackend, filter: &[FieldPredicate]) -> Vec<Value> {
+    let sort = SortOrder {
+        paths: vec![vec!["tag".into()]],
+        descending: true,
+    };
+    let found = backend.list_documents_sorted_impl("d", filter, &sort, None, 1);
+    found.unwrap().expect("no index has the order").documents
+}
+
 fn searched(backend: &NativeBackend, query: &[f64], filter: Vec<FieldPredicate>) -> usize {
     let opts = VectorSearchOpts {
         limit: 1,
@@ -210,6 +228,16 @@ const READS: &[Read] = &[
         moved(&list(b, "d", &[is("tag", json!(["moving", "none"]))]))
     }),
     ("index of two fields", |b| summed(&list(b, "d", &both(1)))),
+    ("a range", |b| {
+        moved(&list(b, "d", &[from("tag", "moving")]))
+    }),
+    ("a range of _key", |b| {
+        summed(&list(b, "d", &[from("_key", "x")]))
+    }),
+    ("the first of a sort", |b| moved(&last(b, &[]))),
+    ("the first of a sort, with a filter", |b| {
+        moved(&last(b, &[is("part", json!(1))]))
+    }),
     ("vector search", |b| searched(b, &[1.0, 0.0], Vec::new())),
     ("vector search, another length", |b| {
         searched(b, &[1.0, 0.0, 0.0], Vec::new())
@@ -307,7 +335,7 @@ fn a_read_while_a_batch_commits_shows_what_is_published() {
         for (mode, backend) in modes(&db, STORED) {
             // An index gets its entries under the write lock, so the read that
             // needs them first waits for the commit.
-            for filter in [vec![is("tag", json!(1))], both(1)] {
+            for filter in [vec![is("tag", json!(1))], vec![from("tag", "z")], both(1)] {
                 block(backend.filter_index("d", &filter)).unwrap();
             }
             // In the first round nothing else is built either.

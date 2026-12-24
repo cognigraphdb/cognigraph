@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use cognigraph_core::{
-    BatchOp, CollectionInfo, CollectionType, Direction, DocumentId, FieldPredicate, GraphBackend,
-    IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    BatchOp, CollectionInfo, CollectionType, ComparedField, Direction, DocumentId, FieldPredicate,
+    GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result, SearchHit, SortOrder,
+    SortedDocuments, TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use cognigraph_native::NativeBackend;
 use serde_json::Value;
@@ -134,6 +134,31 @@ impl GraphBackend for CountingBackend {
         predicates: &[FieldPredicate],
     ) -> Result<Option<IndexLookup>> {
         self.inner.filter_index(c, predicates).await
+    }
+    async fn ordered_index(
+        &self,
+        c: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        self.inner.ordered_index(c, filter, sort).await
+    }
+    async fn list_documents_sorted(
+        &self,
+        c: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        let found = self
+            .inner
+            .list_documents_sorted(c, predicates, sort, fields, limit)
+            .await?;
+        if let Some(found) = &found {
+            self.read(c, &found.documents);
+        }
+        Ok(found)
     }
     async fn document_count(&self, c: &str) -> Result<Option<usize>> {
         self.inner.document_count(c).await

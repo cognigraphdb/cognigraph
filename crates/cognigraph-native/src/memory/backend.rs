@@ -7,9 +7,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use cognigraph_core::{
-    BatchOp, CogniGraphError, CollectionType, Direction, DocumentId, EdgePage, FieldPredicate,
-    GraphBackend, IndexDef, IndexLookup, QueryLanguage, Result, SearchHit, TextSearchResult,
-    TraversalOpts, TraversalPath, VectorSearchOpts,
+    BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
+    FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
+    SearchHit, SortOrder, SortedDocuments, TextSearchResult, TraversalOpts, TraversalPath,
+    VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -353,6 +354,26 @@ impl GraphBackend for NativeBackend {
     ) -> Result<Option<IndexLookup>> {
         let found = self.indexed_candidates(collection, predicates)?.1;
         Ok(found.and_then(|found| found.by))
+    }
+
+    async fn ordered_index(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        sort: Option<&SortOrder>,
+    ) -> Result<Option<OrderedIndex>> {
+        self.ordered_index_impl(collection, filter, sort)
+    }
+
+    async fn list_documents_sorted(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        sort: &SortOrder,
+        fields: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Option<SortedDocuments>> {
+        self.list_documents_sorted_impl(collection, predicates, sort, fields, limit)
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {
