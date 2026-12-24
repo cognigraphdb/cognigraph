@@ -65,7 +65,8 @@ impl NativeBackend {
     }
 
     /// Note the edges a commit wrote. Every commit does, under the state write
-    /// lock, together with its publication.
+    /// lock, together with its publication; a dropped collection loses its
+    /// index with its other derivatives.
     pub(super) fn adjacency_after_commit(&self, ops: &[StoreOp<'_>]) {
         let Ok(mut kept) = self.kept_indexes() else {
             return;
@@ -82,10 +83,6 @@ impl NativeBackend {
                 } if kept.contains_key(*collection) => (*collection, EdgeChange::put(key, doc)),
                 StoreOp::DeleteDocument { collection, key } => {
                     (*collection, EdgeChange::delete(key))
-                }
-                StoreOp::DropCollection { name } => {
-                    kept.remove(*name);
-                    continue;
                 }
                 _ => continue,
             };

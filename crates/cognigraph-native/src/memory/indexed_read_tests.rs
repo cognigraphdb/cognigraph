@@ -322,6 +322,49 @@ fn a_read_while_a_batch_commits_shows_what_is_published() {
     }
 }
 
+#[test]
+fn a_collection_that_is_not_there_is_an_error_and_not_empty() {
+    const READS: &[(&str, fn(&NativeBackend) -> cognigraph_core::Result<usize>)] = &[
+        ("scan", |b| {
+            Ok(b.list_documents_impl("no", None, None)?.len())
+        }),
+        ("scan of fields", |b| {
+            Ok(b.list_documents_projected_impl("no", &[], None, None)?
+                .len())
+        }),
+        ("scan after a key", |b| {
+            Ok(b.list_documents_after_key_impl("no", None, &[], 5)?.len())
+        }),
+        ("filtered scan", |b| {
+            let filter = [is("kind", json!("sum"))];
+            let rows = b.list_documents_filtered_impl("no", &filter, None, None, None);
+            Ok(rows?.len())
+        }),
+        ("filter on _key", |b| {
+            let filter = [is("_key", json!("a"))];
+            let rows = b.list_documents_filtered_impl("no", &filter, None, None, None);
+            Ok(rows?.len())
+        }),
+        ("get_edges", |b| {
+            Ok(b.get_edges_impl("no", "d/a", Direction::Any)?.len())
+        }),
+        ("text search", |b| {
+            let found = b.text_search_impl("no", "word", &["text".to_string()], 5)?;
+            Ok(found.hits.len())
+        }),
+    ];
+    let db = Database::new();
+    for (mode, backend) in modes(&db, ALL) {
+        for (what, read) in READS {
+            let missing = read(&backend);
+            assert!(
+                matches!(missing, Err(CogniGraphError::CollectionNotFound(_))),
+                "{mode}, {what}: {missing:?}"
+            );
+        }
+    }
+}
+
 /// Unpaced writes and reads: no answer is older than the one before it.
 #[test]
 fn no_read_mixes_states_under_constant_writes() {
