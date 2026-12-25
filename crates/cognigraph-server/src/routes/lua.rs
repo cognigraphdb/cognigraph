@@ -59,29 +59,34 @@ async fn execute_script(
     // Every authenticated request carries a user, so a request without one
     // reached a server with authentication disabled, where Lua is read-only.
     let authentication_disabled = user.is_none();
-    let control = cognigraph_lua::LuaExecutionControl::new(state.cgql_budget);
-    let _cancel_on_drop = CancelOnDrop(control.clone());
     let embedder = super::search::script_embedder(&state, &context);
     // The time budget starts when the script does, not while it waits here.
-    let slot = state.cgql_slots.take().await?;
+    let mut slot = state.cgql_slots.take(state.cgql_budget).await?;
+    let control = cognigraph_lua::LuaExecutionControl::new(state.cgql_budget);
+    let _cancel_on_drop = CancelOnDrop(control.clone());
     let worker_control = control.clone();
     // The supervisor survives an HTTP timeout long enough to join the worker
     // and invalidate cached results even after partial writes or a panic.
     let execution = tokio::spawn(context.scope(async move {
         let execution = tokio::task::spawn_blocking(move || {
+            // The thread may have been long in coming.
+            worker_control.set_time_budget(slot.start().time_budget_ms);
             let handle = tokio::runtime::Handle::current();
             let engine = cognigraph_lua::LuaEngine::with_host(cognigraph_lua::ScriptHost {
                 backend,
                 handle,
                 allow_writes,
-                control: worker_control,
+                control: worker_control.clone(),
                 embedder,
             })
             .map_err(|e| cognigraph_core::CogniGraphError::LuaError(e.to_string()))?;
             engine.set_instruction_limit(instruction_limit);
             let result = engine
                 .execute_with(&req.script, &req.params)
-                .map_err(|failed| super::lua_errors::script_error(failed, authentication_disabled));
+                .map_err(|failed| {
+                    let error = super::lua_errors::script_error(failed, authentication_disabled);
+                    slot.judge(error, worker_control.attempted_write())
+                });
             // What the script held is not needed for the answer.
             drop(engine);
             Answer::result(result?).map(|answer| slot.send(answer))

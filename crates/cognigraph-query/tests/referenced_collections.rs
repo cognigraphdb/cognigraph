@@ -110,3 +110,18 @@ fn text_search_source_is_reported() {
         );
     }
 }
+
+/// Access rules ask which collections a query names, wherever that is.
+#[test]
+fn a_collection_named_in_an_index_after_an_expansion_is_reported() {
+    for query in [
+        "RETURN [[1]][*][LENGTH((FOR u IN hidden RETURN u))]",
+        "LET a = [[[1]]][*][*][LENGTH((FOR u IN hidden RETURN u))] RETURN a",
+        "LET a = (FOR u IN hidden RETURN u)[*].name RETURN a",
+    ] {
+        let named = parse_query(query)
+            .unwrap_or_else(|e| panic!("{query}: {e}"))
+            .referenced_collections();
+        assert_eq!(named.into_iter().collect::<Vec<_>>(), ["hidden"], "{query}");
+    }
+}

@@ -158,17 +158,15 @@ fn deny_managed_vertices_in_mutation(value: &serde_json::Value) -> Result<()> {
 
 /// Statically reject a CGQL query that reads or writes any system collection,
 /// or mutates a governed Semantic Neuron collection. Managed collection reads
-/// remain available. Unparseable queries pass — the executor reports the
-/// parse error with its usual diagnostics.
-pub fn deny_system_collections_in_cgql(query: &str) -> Result<()> {
-    if let Ok(parsed) = cognigraph_query::parse_query(query) {
-        for collection in parsed.referenced_collections() {
-            deny_system_collection(&collection)?;
-        }
-        if let Some(mutation) = parsed.mutation {
-            deny_managed_collection_mutation(mutation.collection())?;
-            deny_generated_collection_mutation(mutation.collection())?;
-        }
+/// remain available. The executor asks this about the query it has parsed, so
+/// that the text is parsed once.
+pub fn allow_cgql(query: &cognigraph_query::Query) -> Result<()> {
+    for collection in query.referenced_collections() {
+        deny_system_collection(&collection)?;
+    }
+    if let Some(mutation) = &query.mutation {
+        deny_managed_collection_mutation(mutation.collection())?;
+        deny_generated_collection_mutation(mutation.collection())?;
     }
     Ok(())
 }
@@ -635,8 +633,18 @@ impl GraphBackend for GuardedBackend {
                 "queries require a backend with parsed CGQL support".into(),
             ));
         }
-        deny_system_collections_in_cgql(query)?;
-        match cognigraph_query::parse_and_execute_backend(query, self, &bind_vars).await {
+        let done = cognigraph_query::parse_and_execute_backend_controlled(
+            query,
+            self,
+            &bind_vars,
+            cognigraph_query::QueryMode::ReadOnly,
+            cognigraph_query::ExecutionBudget::default(),
+            cognigraph_query::Control {
+                allow: Some(&allow_cgql),
+                ..Default::default()
+            },
+        );
+        match done.await {
             Ok(rows) => Ok(rows),
             Err(cognigraph_query::ExecutionError::Forbidden(message)) => {
                 Err(CogniGraphError::Forbidden(message))

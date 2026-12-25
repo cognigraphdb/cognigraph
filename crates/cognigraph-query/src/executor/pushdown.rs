@@ -242,9 +242,9 @@ fn collect_attrs(
             }
         }
         Expr::Field { base, .. } => collect_attrs(base, var, attrs, whole),
-        Expr::Index { base, index } => {
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             collect_attrs(base, var, attrs, whole);
-            collect_attrs(index, var, attrs, whole);
+            collect_attrs(part, var, attrs, whole);
         }
         Expr::Conditional {
             condition,
@@ -276,7 +276,12 @@ fn collect_attrs(
             // Subqueries are pre-planned into PlanOp::LetSubquery; an Expr
             // subquery inside a plan expression cannot occur.
         }
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
+        Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => {}
     }
 }
 

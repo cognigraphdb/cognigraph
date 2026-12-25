@@ -45,7 +45,7 @@ impl Sending {
             if unsent < most {
                 return;
             }
-            // Requests that end with a 408 here have done nothing wrong.
+            // Requests that are refused for this have done nothing wrong.
             if !std::mem::replace(&mut told, true) {
                 tracing::warn!(
                     unsent_bytes = unsent,

@@ -29,8 +29,9 @@ directory into a new Native store.
    query text, between backticks if they are not identifiers.
 5. **Bracket access reads one part.** `d["attr"]`, `d[@key]`, `arr[0]` and
    `arr[-1]` work; a range (`arr[1..3]`) does not. Use `SLICE`.
-6. **No array operators.** `arr[*]`, `arr[* FILTER …]`, `ALL IN`, `ANY IN`,
-   `NONE IN`: rewrite as a subquery or `FOR` over the array.
+6. **Of the array operators only `[*]`.** `arr[*]` and `arr[*].attr` work;
+   `arr[* FILTER …]`, `[**]`, `ALL IN`, `ANY IN` and `NONE IN` do not: rewrite
+   them as a subquery, `FLATTEN` or `FOR` over the array.
 7. **One `LIMIT`, one `SORT`, and `FILTER` may not follow them.** AQL lets you
    filter after a limit; CGQL rejects it. Use a subquery.
 8. **Results come back whole.** There is no cursor API with `batchSize`; a
@@ -109,8 +110,9 @@ directory into a new Native store.
 | `LIKE "a%"` | `STARTS_WITH(s, "a")`, `CONTAINS(s, "x")`, or `REGEX_TEST(s, "^a")` | Rewrite |
 | `=~` `!~` | `REGEX_TEST(s, pattern)` / `NOT REGEX_TEST(…)` | Rewrite |
 | `ALL ==`, `ANY ==`, `NONE ==`, `ALL IN`, `ANY IN`, `NONE IN` | none | `LENGTH((FOR x IN arr FILTER x == v RETURN 1)) > 0` |
-| `arr[*]`, `arr[*].attr`, `arr[* FILTER …]` | none | `(FOR x IN arr RETURN x.attr)` |
-| `arr[**]` | `FLATTEN(arr, depth)` | Rewrite |
+| `arr[*]`, `arr[*].attr`, `arr[*].items[*].name` | same; [what follows is read of each element](cgql.md), and what is not an array gives `[]` | Supported |
+| `arr[* FILTER … LIMIT … RETURN …]` | `(FOR x IN arr FILTER … LIMIT … RETURN …)` | Rewrite |
+| `arr[**]`, `arr[**].attr` | `FLATTEN(arr)`, `FLATTEN(arr)[*].attr` | Rewrite |
 | `arr[0]`, `arr[-1]` | same | Supported |
 | `arr[1..3]` | `SLICE(arr, 1, 3)` | Rewrite |
 | `doc["attr"]`, `doc[@key]` | same | Supported |

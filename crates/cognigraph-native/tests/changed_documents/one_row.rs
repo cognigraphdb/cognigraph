@@ -34,6 +34,26 @@ async fn a_change_to_another_document_costs_nothing() {
 }
 
 #[tokio::test]
+async fn a_list_expanded_for_the_row_is_read_again_too() {
+    let store = Meddler::new("c", &[json!({"_key": "a", "items": [{"n": 1}]})])
+        .await
+        .before(
+            0,
+            vec![merge("c", "a", json!({"items": [{"n": 1}, {"n": 2}]}))],
+        );
+    let query = "FOR d IN c FILTER 1 IN d.items[*].n \
+                 UPDATE d._key WITH {all: d.items[*].n} IN c RETURN NEW.all[*]";
+    assert_eq!(store.run(query).await.unwrap(), [json!([1, 2])]);
+    assert_eq!(store.stored("c", "a", "all").await, json!([1, 2]));
+
+    let store = Meddler::new("c", &[json!({"_key": "a", "items": [{"n": 1}]})])
+        .await
+        .before(0, vec![merge("c", "a", json!({"items": [{"n": 2}]}))]);
+    assert_eq!(store.run(query).await.unwrap(), [json!(null); 0]);
+    assert_eq!(store.stored("c", "a", "all").await, json!(null));
+}
+
+#[tokio::test]
 async fn a_replace_keeps_a_field_another_writer_set() {
     let store = Meddler::new("c", &[json!({"_key": "a", "n": 1, "draft": true})])
         .await

@@ -183,12 +183,15 @@ fn rejects_reserved_variable_name() {
 #[test]
 fn the_grammar_and_the_validator_reserve_the_same_words() {
     let grammar = include_str!("../src/grammar.pest");
-    let (_, reserved) = grammar.split_once("\nreserved = {").unwrap();
+    let (_, reserved) = grammar.split_once("\nreserved = @{").unwrap();
     let reserved = reserved.split_once('}').unwrap().0;
+    // The `e` of a number is one letter.
     let words = |text: &str| -> Vec<String> {
-        text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter_map(|name| name.strip_prefix("kw_"))
-            .map(str::to_ascii_uppercase)
+        text.split("^\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .filter(|word| word.len() > 1)
+            .map(str::to_string)
             .collect()
     };
     let reserved = words(reserved);

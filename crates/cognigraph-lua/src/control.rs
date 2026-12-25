@@ -25,6 +25,9 @@ pub struct LuaExecutionControl(Arc<State>);
 
 struct State {
     budget: ExecutionBudget,
+    /// The time in `budget`, or what it was shortened to; `u64::MAX` when
+    /// there is no limit.
+    time_budget_ms: AtomicU64,
     /// `u64::MAX`, which the count cannot reach, when there is no limit.
     limit: AtomicU64,
     count: AtomicU64,
@@ -49,6 +52,7 @@ impl LuaExecutionControl {
     pub fn new(budget: ExecutionBudget) -> Self {
         Self(Arc::new(State {
             budget,
+            time_budget_ms: AtomicU64::new(budget.time_budget_ms.unwrap_or(u64::MAX)),
             limit: AtomicU64::new(DEFAULT_INSTRUCTION_LIMIT),
             count: AtomicU64::new(0),
             stopped: AtomicU8::new(0),
@@ -61,6 +65,18 @@ impl LuaExecutionControl {
             cancelled: watch::channel(false).0,
             query_cancellation: Cancellation::new(),
         }))
+    }
+
+    /// How long a script that starts after this may take, for a caller that
+    /// knows it only then.
+    pub fn set_time_budget(&self, milliseconds: Option<u64>) {
+        let milliseconds = milliseconds.unwrap_or(u64::MAX);
+        self.0.time_budget_ms.store(milliseconds, Ordering::Relaxed);
+    }
+
+    fn time_budget_ms(&self) -> Option<u64> {
+        let milliseconds = self.0.time_budget_ms.load(Ordering::Relaxed);
+        (milliseconds != u64::MAX).then_some(milliseconds)
     }
 
     /// Signal a dropped/timed-out request to its worker and pending callbacks.
@@ -117,9 +133,9 @@ impl LuaExecutionControl {
         self.0.stopped_at.store(0, Ordering::Relaxed);
         self.0.look_now.store(false, Ordering::Relaxed);
         // A budget that reaches past the end of the clock never runs out.
-        let budget = self.0.budget.time_budget_ms;
-        *self.0.deadline.lock().expect("Lua deadline lock") =
-            budget.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+        *self.0.deadline.lock().expect("Lua deadline lock") = self
+            .time_budget_ms()
+            .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
         self.check()
     }
 
@@ -149,8 +165,11 @@ impl LuaExecutionControl {
     }
 
     /// The limits the script and each of its queries run under.
-    pub(crate) fn budget(&self) -> &ExecutionBudget {
-        &self.0.budget
+    pub(crate) fn budget(&self) -> ExecutionBudget {
+        ExecutionBudget {
+            time_budget_ms: self.time_budget_ms(),
+            ..self.0.budget
+        }
     }
 
     /// Run `script` on a stack of its own, which [`Self::check`] measures.

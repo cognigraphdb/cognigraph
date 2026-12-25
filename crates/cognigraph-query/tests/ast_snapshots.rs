@@ -212,3 +212,23 @@ fn limit_bind_ast_shape() {
         json!({ "offset": 1, "count": { "bind": "n" } })
     );
 }
+
+/// The accesses after `[*]` read the element, so nothing takes them for a
+/// path of the document.
+#[test]
+fn array_expansion_ast_shape() {
+    let ast = parsed_json("FOR d IN c RETURN d.items[*].of[*][0].n");
+    assert_eq!(
+        ast["return_expr"],
+        json!({ "Expand": {
+            "base": { "Identifier": ["d", "items"] },
+            "each": { "Expand": {
+                "base": { "Field": { "base": "Current", "name": "of" } },
+                "each": { "Field": {
+                    "base": { "Index": { "base": "Current", "index": { "Number": 0 } } },
+                    "name": "n"
+                } }
+            } }
+        } })
+    );
+}

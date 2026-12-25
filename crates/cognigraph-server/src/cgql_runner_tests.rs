@@ -221,26 +221,39 @@ async fn the_write_route_sweeps_cached_results_whatever_becomes_of_the_query() {
     let failed = generation(&state);
     assert!(failed > written);
 
-    // A write whose request is dropped is swept when its query has stopped,
-    // although nobody is waiting for the answer.
-    let long_write = format!(
-        "FOR a IN c LET x = ({}) UPDATE a._key WITH {{ seen: LENGTH(x) }} IN c",
-        "FOR b IN c LET y = (FOR d IN c FILTER d.n == b.n + a.n RETURN 1) RETURN LENGTH(y)"
+    // One that is stopped before its first document has changed nothing.
+    let long = LONG.replace(
+        "RETURN LENGTH(x)",
+        "UPDATE a._key WITH { seen: LENGTH(x) } IN c",
     );
-    let dropped = tokio::spawn(send(app.clone(), query("/api/query", &long_write)));
+    let dropped = tokio::spawn(send(app.clone(), query("/api/query", &long)));
     wait_until("the write starts", || state.cgql_slots.free() == 1);
+    dropped.abort();
+    wait_until("the dropped query ends", || state.cgql_slots.free() == 2);
+    assert_eq!(seen(&app).await, 0);
     assert_eq!(generation(&state), failed);
+
+    // A write whose request is dropped after that is swept when its query has
+    // stopped, although nobody is waiting for the answer. Each row sorts
+    // 3,000 numbers.
+    let slow = "FOR a IN c LET all = (FOR b IN c RETURN b.n) \
+                UPDATE a._key WITH { seen: LENGTH(SORTED(all)) } IN c";
+    let dropped = tokio::spawn(send(app.clone(), query("/api/query", slow)));
+    while seen(&app).await == 0 {
+        assert!(!dropped.is_finished(), "it wrote nothing");
+    }
     dropped.abort();
     let swept = wait_until("the dropped write is swept", || generation(&state) > failed);
     assert!(swept < Duration::from_secs(5), "{swept:?}");
     assert_eq!(state.cgql_slots.free(), 2);
-    // It was stopped before its first document.
-    let seen = send(
-        app.clone(),
-        query("/api/query", "FOR d IN c FILTER d.seen != null RETURN 1"),
-    )
-    .await;
-    assert_eq!(seen.1["count"], 0, "{seen:?}");
+    assert!(seen(&app).await < 3_000);
+}
+
+/// How many documents a write has marked.
+async fn seen(app: &Router) -> u64 {
+    let text = "FOR d IN c FILTER d.seen != null RETURN 1";
+    let (_, body) = send(app.clone(), query("/api/search/query", text)).await;
+    body["count"].as_u64().unwrap()
 }
 
 #[test]

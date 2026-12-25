@@ -1,9 +1,15 @@
-WHITESPACE = _{ " " | "\t" | NEWLINE }
+// Tried after every token, and mostly in vain: a range is one attempt for tab
+// and line feed. `NEWLINE` would be three.
+WHITESPACE = _{ " " | '\t'..'\n' | "\r" }
 COMMENT = _{ "//" ~ (!NEWLINE ~ ANY)* }
 
-query = { SOI ~ (kw_explain ~ kw_analyze?)? ~ (mutation_query | read_query) ~ EOI }
-read_query = { (for_clause | let_clause | filter_clause)* ~ (collect_clause ~ (let_clause | filter_clause)*)? ~ sort_clause? ~ limit_clause? ~ return_clause }
-mutation_query = { (for_clause ~ (let_clause | filter_clause)*)? ~ mutation_clause ~ return_clause? }
+query = { SOI ~ (kw_explain ~ kw_analyze?)? ~ statement ~ EOI }
+// What a mutation may start with is read before it is known whether one
+// follows. As two alternatives, every other query was read as a mutation up to
+// its `RETURN` and then once more.
+statement = { (for_clause ~ (let_clause | filter_clause)*)? ~ (mutation_clause ~ return_clause? | read_clauses) }
+read_query = { read_clauses }
+read_clauses = _{ (for_clause | let_clause | filter_clause)* ~ (collect_clause ~ (let_clause | filter_clause)*)? ~ sort_clause? ~ limit_clause? ~ return_clause }
 mutation_clause = { upsert_clause | insert_clause | update_clause | replace_clause | remove_clause }
 // Mutation operands are additive expressions: a bare IN would be ambiguous
 // with the collection separator. Parenthesize to use comparisons.
@@ -73,9 +79,13 @@ unary_expr = { unary_operation | postfix_expr }
 // Postfix access, so any value can be read into: `DOCUMENT(e._to).name`,
 // `d.tags[0]`. A bare `e._to` still parses as `path`, which primary tries
 // first; the builder folds what follows it into the same path where it can.
-postfix_expr = { primary ~ (field_access | index_access)* }
+postfix_expr = { primary ~ (field_access | expansion | index_access)* }
 field_access = { "." ~ name }
 index_access = { "[" ~ expr ~ close_bracket }
+// `d.tags[*]`: what follows it reads every element.
+expansion = { "[" ~ "*" ~ expansion_end }
+// A rule of its own, so that a message can say what else AQL allows here.
+expansion_end = { "]" }
 
 unary_operation = { unary_op ~ unary_expr }
 unary_op = { kw_not | "-" }
@@ -125,11 +135,16 @@ close_brace = { "}" }
 // Words that name no variable, and no collection unless quoted, so that a
 // clause with an operand left out does not take the next keyword for it. The
 // validator holds the same list for the variables a query declares.
-reserved = {
-    kw_aggregate | kw_analyze | kw_and | kw_any | kw_asc | kw_desc | kw_collate | kw_collect
-    | kw_count | kw_distinct | kw_explain | kw_into | kw_let | kw_with | kw_filter | kw_for
-    | kw_in | kw_inbound | kw_limit | kw_not | kw_null | kw_or | kw_outbound | kw_return
-    | kw_sort | kw_true | kw_false | kw_vector_search
+//
+// One token, tried before every variable. The first word that fits is taken,
+// so a word stands after those it begins: `IN` after `INTO`.
+reserved = @{
+    (
+        ^"AGGREGATE" | ^"ANALYZE" | ^"AND" | ^"ANY" | ^"ASC" | ^"DESC" | ^"COLLATE" | ^"COLLECT"
+        | ^"COUNT" | ^"DISTINCT" | ^"EXPLAIN" | ^"INTO" | ^"LET" | ^"WITH" | ^"FILTER" | ^"FOR"
+        | ^"INBOUND" | ^"IN" | ^"LIMIT" | ^"NOT" | ^"NULL" | ^"OR" | ^"OUTBOUND" | ^"RETURN"
+        | ^"SORT" | ^"TRUE" | ^"FALSE" | ^"VECTOR_SEARCH"
+    ) ~ !ident_char
 }
 
 // Keywords are atomic with a word-boundary guard so they never prefix-match
@@ -166,7 +181,6 @@ kw_or = @{ ^"OR" ~ !ident_char }
 kw_outbound = @{ ^"OUTBOUND" ~ !ident_char }
 kw_return = @{ ^"RETURN" ~ !ident_char }
 kw_sort = @{ ^"SORT" ~ !ident_char }
-kw_vector_search = @{ ^"VECTOR_SEARCH" ~ !ident_char }
 kw_true = @{ ^"TRUE" ~ !ident_char }
 
 ident_char = _{ ASCII_ALPHANUMERIC | "_" }

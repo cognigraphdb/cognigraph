@@ -2,6 +2,7 @@
 //! of it.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cognigraph_core::{CogniGraphError, FieldPredicate, GraphBackend, PredicateOp, WriteWatch};
 use serde_json::Value;
@@ -37,6 +38,8 @@ pub(super) struct RowWriter<'a> {
     projection: Option<&'a Expr>,
     wants_old: bool,
     wants_new: bool,
+    /// Raised right before the first write.
+    attempted: Option<&'a AtomicBool>,
 }
 
 impl<'a> RowWriter<'a> {
@@ -44,6 +47,7 @@ impl<'a> RowWriter<'a> {
         plan: &'a LogicalPlan,
         mutation: &'a MutationClause,
         backend: &'a dyn GraphBackend,
+        attempted: Option<&'a AtomicBool>,
     ) -> Self {
         let projection = plan.projection.as_ref();
         let returns = |var| projection.is_some_and(|projection| mentions_var(projection, var));
@@ -53,6 +57,7 @@ impl<'a> RowWriter<'a> {
             projection,
             wants_old: returns("OLD"),
             wants_new: returns("NEW"),
+            attempted,
         }
     }
 
@@ -93,6 +98,16 @@ impl<'a> RowWriter<'a> {
         Ok(Attempt::Written { key, returned })
     }
 
+    /// To be called right before the store is asked to write: what was read
+    /// for the row may have taken until the time was up or the caller gone.
+    fn begin_write(&self, cx: &RunCx<'_>) -> Result<(), ExecutionError> {
+        cx.deadline.check()?;
+        if let Some(attempted) = self.attempted {
+            attempted.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
     /// `None` when the document has changed.
     async fn document(
         &self,
@@ -109,6 +124,7 @@ impl<'a> RowWriter<'a> {
             MutationClause::Insert { doc, .. } => {
                 let doc = value(doc)?;
                 held.new_document(&doc)?;
+                self.begin_write(cx)?;
                 let (key, new) = self.insert(collection, doc).await.map_err(backend_err)?;
                 done(key, Value::Null, new)
             }
@@ -119,6 +135,7 @@ impl<'a> RowWriter<'a> {
                 held.old(&old)?;
                 let patch = value(with)?;
                 let old = held.updated(old, &patch)?;
+                self.begin_write(cx)?;
                 let write = backend.update_document(collection, &key, patch);
                 match unless_changed(watch, &key, write).await? {
                     Some(new) => done(key, old, new),
@@ -131,6 +148,7 @@ impl<'a> RowWriter<'a> {
                 held.old(&old)?;
                 let doc = value(with)?;
                 held.new_document(&doc)?;
+                self.begin_write(cx)?;
                 let write = backend.replace_document(collection, &key, doc);
                 match unless_changed(watch, &key, write).await? {
                     Some(new) => done(key, old, new),
@@ -141,6 +159,7 @@ impl<'a> RowWriter<'a> {
                 let key = document_key_of(&value(key)?, collection)?;
                 let old = self.old(&key, self.wants_old).await?;
                 held.old(&old)?;
+                self.begin_write(cx)?;
                 let write = backend.delete_document(collection, &key);
                 match unless_changed(watch, &key, write).await? {
                     // Somebody else has removed it.
@@ -165,6 +184,7 @@ impl<'a> RowWriter<'a> {
                         .to_string();
                     let patch = value(update)?;
                     let old = held.updated(old, &patch)?;
+                    self.begin_write(cx)?;
                     let write = backend.update_document(collection, &key, patch);
                     return match unless_changed(watch, &key, write).await? {
                         Some(new) => done(key, old, new),
@@ -174,6 +194,7 @@ impl<'a> RowWriter<'a> {
                 let doc = value(insert)?;
                 held.new_document(&doc)?;
                 let named = doc.get("_key").and_then(Value::as_str).map(str::to_string);
+                self.begin_write(cx)?;
                 let write = self.insert(collection, doc);
                 let created = match watch {
                     Some(watch) => watch.guard(write).await,

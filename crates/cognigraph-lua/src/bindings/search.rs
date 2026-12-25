@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use cognigraph_core::{
     CogniGraphError, FieldPredicate, PredicateOp, QueryLanguage, VectorSearchOpts,
 };
-use cognigraph_query::{ExecutionError, QueryMode};
+use cognigraph_query::{Control, ExecutionError, QueryMode};
 use mlua::prelude::*;
 use serde_json::{Value, json};
 
@@ -41,14 +41,17 @@ pub(super) fn query(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaValue,
     let control = call.control;
     let budget = control.query_budget()?;
     let store = graph.reader();
-    let run = cognigraph_query::parse_and_execute_backend_cancellable(
+    let run = cognigraph_query::parse_and_execute_backend_controlled(
         &query,
         &*store,
         &bind_vars,
         mode,
         budget,
-        control.query_cancellation(),
-        control.write_attempt(),
+        Control {
+            cancellation: Some(control.query_cancellation()),
+            attempted_write: Some(control.write_attempt()),
+            allow: None,
+        },
     );
     let done = control.block_on(&host.handle, run)?;
     graph.has_room()?;
@@ -59,7 +62,7 @@ pub(super) fn query(graph: &Graph, call: &mut Arguments<'_>) -> Result<LuaValue,
         }
         Err(ExecutionError::MutationNotAllowed) => Err(write_denied(call.operation)),
         Err(error) => {
-            let error = error.into_error(control.budget());
+            let error = error.into_error(&control.budget());
             Err(Failed::binding(call.operation, error))
         }
     }

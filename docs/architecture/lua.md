@@ -54,7 +54,7 @@
 
 | Resource | Bound |
 |---|---|
-| Scripts at once | `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`, the number of CPUs by default, shared with the CGQL queries of the HTTP routes. A script keeps its slot until it has really stopped, and its own queries need no other. A script also waits while clients have yet to take answers of as much text as all slots may hold. Waiting uses none of the time budget |
+| Scripts at once | `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`, the number of CPUs by default, shared with the CGQL queries of the HTTP routes. A script keeps its slot until it has really stopped, and its own queries need no other. A script also waits while clients have yet to take answers of as much text as all slots may hold. Waiting uses none of the time budget. A script that waited until little of the request's time is left has [less than its budget](../reference/cgql.md#concurrency-and-cancellation), or is not run at all: it gets 429 with `capacity_exceeded` |
 | Lua instructions | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`, 1,000,000,000 by default (one second of a tight loop, up to eight of a script that builds tables or text), checked every 1,000 instructions. 0 sets no limit |
 | Elapsed time | The CGQL time budget, one deadline for the script, every binding it calls, the conversion of values in both directions and every string pattern it matches |
 | Memory | The Lua state may allocate `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` (1 GiB by default) beyond what the engine holds before the script starts. An allocation past it is refused before it is made and stops the script with `lua_limit_exceeded`; `pcall` can catch the refusal but cannot allocate past the ceiling. 0 sets no ceiling |

@@ -728,6 +728,7 @@ Supported references:
 - identifiers: `d`
 - paths: `d.title`, `d.metadata.source`, `` d.`first-name` ``
 - elements and computed fields: `d.tags[0]`, `d["title"]`, `d[@field]`
+- one part of every element: `d.lines[*].price`
 - bind variables: `@category` (one token: `@ category` does not parse)
 
 A field may also be read off a parenthesised expression or a function result,
@@ -756,6 +757,37 @@ RETURN { last: d.tags[-1], chosen: d[@field], total: d.lines[@i].price }
 `d["title"]` with a string written in the query is the path `d.title`, with the
 same pushdown and index use. An index that is a number, a bind variable or
 another expression is evaluated per row, after the document is read.
+
+`[*]` after any value reads every element of an array. What follows it is applied
+to each element, and the result is an array of the same length:
+
+```cgql
+FOR v, e, p IN 1..3 OUTBOUND @start relationships
+FILTER "documents/b" IN p.vertices[*]._id
+RETURN { ids: p.vertices[*]._id, scores: p.edges[*].confidence }
+```
+
+| Expression | Gives | The same as |
+|---|---|---|
+| `d.lines[*]` | the elements | `(FOR x IN d.lines RETURN x)` |
+| `d.lines[*].item.name` | a field of each | `(FOR x IN d.lines RETURN x.item.name)` |
+| `d.lines[*].tags[0]`, `d.pairs[*][0]` | an element of each | `(FOR x IN d.lines RETURN x.tags[0])` |
+| `d.lines[*].parts[*].id` | an array for each element | an array of arrays; `FLATTEN` makes one of them |
+| `(d.lines[*].name)[0]` | the first name | parentheses end what is read of each element |
+
+- A field an element does not have is `null` in the result.
+- A value that is not an array gives `[]`. A `FOR` over it, as in the
+  subquery, fails unless it is `null`.
+- `d.tags[*].name` is not the path `d.tags.name`. It is evaluated per row and
+  no index on `tags.name` is used.
+- The new array counts against the [memory budget](#memory).
+- An index after it, as in `d.pairs[*][d.at]`, reads the row and not the element.
+  It is computed once for all elements.
+- It works wherever an expression does, also where a subquery does not: in the
+  `RETURN` of a mutation and after `INTO`.
+- Nothing else can stand between the brackets. For the `FILTER`, `LIMIT` and
+  `RETURN` that AQL allows there write a subquery, and for `[**]` write
+  `FLATTEN`.
 
 Supported operators, from highest to lowest precedence:
 
@@ -1115,9 +1147,28 @@ request timeout's 408.
 Over HTTP a query does not run on the server's async workers. Each one is
 handed to a separate thread, and at most
 `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` run at once (default: the number of
-CPUs). A query beyond that waits for a slot. Waiting does not use its time
-budget; the request timeout bounds it and answers 408. Lua scripts take their
+CPUs). A query beyond that waits for a slot. Lua scripts take their
 slots from the same number, one for a script and the queries it runs.
+
+Waiting does not use the time budget, but the request timeout counts from the
+arrival of the request. So that no query is stored and then answered with 408:
+
+- A query that has no slot after nine tenths of the request timeout is not run.
+  It gets 429 with `capacity_exceeded` and `Retry-After`.
+- One that starts late, after a wait or because its request was slow to arrive,
+  may run until 95 % of the request timeout have passed. With the default
+  settings a delay of up to 1.5 seconds changes nothing. If the time is not
+  enough, the answer is 429 as well, as long as the query has not begun to
+  write, and otherwise 422 with the shorter `limit`.
+- The time is checked right before every document is written, after what the
+  row itself reads, such as the search of an `UPSERT`.
+
+With a time budget that is off, or is longer than 95 % of the request timeout by
+itself, a query that has started runs until the request ends. Its last
+write can then be stored although the answer is 408.
+
+A query that needs more than its whole budget also gets 429 when it starts late,
+so limit how often a client repeats it. Without a delay it gets 422.
 
 A query stops when the request that asked for it goes away, because the
 client disconnected or the request timed out. It reads that signal where it
@@ -1305,7 +1356,7 @@ starts a clause or ends the chain.
 
 A path such as `d.address.city` is one step however many names it has. A
 field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
-level each, and so is each `[index]`.
+level each, and so is each `[index]` and each `[*]`.
 
 ### Value nesting
 
@@ -1427,7 +1478,7 @@ It is read-only. `parse_and_execute` and `execute_plan` take an
 `EXPLAIN` of a mutation returns its plan, since it runs nothing, and
 `EXPLAIN ANALYZE` of one is refused by validation. Mutations run only against
 a `GraphBackend`, through `parse_and_execute_backend_with_mode` (or its
-`_with_options` and `_cancellable` forms) with `QueryMode::ReadWrite`; to
+`_with_options` and `_controlled` forms) with `QueryMode::ReadWrite`; to
 check one in a test, use a `NativeBackend::new()`, which keeps its data in
 memory. `parse_and_execute_backend` is read-only and refuses a mutation with
 `ExecutionError::MutationNotAllowed`.

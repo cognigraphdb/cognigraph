@@ -1,0 +1,2 @@
+FOR d IN documents FILTER "ai" IN d.tags[*] AND LENGTH(d.meta[*].source) == 0
+COLLECT tags = d.tags[*] WITH COUNT INTO n SORT LENGTH(tags) RETURN [tags, n]

@@ -107,9 +107,9 @@ impl Query {
                     args.iter().for_each(|arg| walk_expr(arg, scope, out))
                 }
                 Expr::Field { base, .. } => walk_expr(base, scope, out),
-                Expr::Index { base, index } => {
+                Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
                     walk_expr(base, scope, out);
-                    walk_expr(index, scope, out);
+                    walk_expr(part, scope, out);
                 }
                 Expr::Conditional {
                     condition,
@@ -126,7 +126,8 @@ impl Query {
                 | Expr::String(_)
                 | Expr::Number(_)
                 | Expr::Bool(_)
-                | Expr::Null => {}
+                | Expr::Null
+                | Expr::Current => {}
             }
         }
 
@@ -512,6 +513,15 @@ pub enum Expr {
         base: Box<Expr>,
         index: Box<Expr>,
     },
+    /// `base[*]` and the accesses after it: a list of what `each` reads of
+    /// every element, itself [`Expr::Current`]. Empty when the base is not an
+    /// array.
+    Expand {
+        base: Box<Expr>,
+        each: Box<Expr>,
+    },
+    /// The element that the innermost `Expand` around it is at.
+    Current,
     /// `cond ? then : otherwise`. Only `true` takes the then-branch, matching
     /// how FILTER treats truth — a non-boolean condition is not "truthy".
     Conditional {

@@ -45,6 +45,7 @@ mod provider_failure;
 mod recent_errors;
 #[cfg(feature = "enterprise")]
 mod refusals;
+mod request_time;
 mod routes;
 #[cfg(feature = "enterprise")]
 mod semantic_repairs;

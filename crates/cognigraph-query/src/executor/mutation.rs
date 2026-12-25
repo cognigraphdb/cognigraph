@@ -7,6 +7,7 @@
 //! written: see `mutation_again.rs`.
 
 use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
 
 use cognigraph_core::{GraphBackend, WriteWatch, durability};
 use serde_json::Value;
@@ -37,12 +38,13 @@ pub(super) async fn execute_mutation(
     bind_vars: &BindVars,
     budget: &ExecutionBudget,
     deadline: Deadline,
+    attempted_write: Option<&AtomicBool>,
 ) -> Result<Vec<Value>, ExecutionError> {
     let mutation = plan
         .mutation
         .as_ref()
         .ok_or_else(|| ExecutionError::Backend("missing mutation clause".into()))?;
-    let writer = RowWriter::new(plan, mutation, backend);
+    let writer = RowWriter::new(plan, mutation, backend, attempted_write);
     let collection = mutation.collection();
     let mut refusals = 0;
     let out = loop {

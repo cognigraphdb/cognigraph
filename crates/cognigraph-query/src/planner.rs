@@ -340,9 +340,9 @@ pub(crate) fn expr_reads_into(expr: &Expr, out: &mut BTreeSet<String>) {
         }
         Expr::FunctionCall { args, .. } => args.iter().for_each(|arg| expr_reads_into(arg, out)),
         Expr::Field { base, .. } => expr_reads_into(base, out),
-        Expr::Index { base, index } => {
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             expr_reads_into(base, out);
-            expr_reads_into(index, out);
+            expr_reads_into(part, out);
         }
         Expr::Conditional {
             condition,
@@ -354,7 +354,12 @@ pub(crate) fn expr_reads_into(expr: &Expr, out: &mut BTreeSet<String>) {
             expr_reads_into(else_branch, out);
         }
         Expr::Subquery(subquery) => out.extend(free_var_roots(subquery)),
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
+        Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => {}
     }
 }
 
@@ -565,9 +570,9 @@ fn collect_free(expr: &Expr, bound: &BTreeSet<String>, free: &mut BTreeSet<Strin
             }
         }
         Expr::Field { base, .. } => collect_free(base, bound, free),
-        Expr::Index { base, index } => {
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             collect_free(base, bound, free);
-            collect_free(index, bound, free);
+            collect_free(part, bound, free);
         }
         Expr::Conditional {
             condition,
@@ -596,6 +601,11 @@ fn collect_free(expr: &Expr, bound: &BTreeSet<String>, free: &mut BTreeSet<Strin
                 }
             }
         }
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
+        Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => {}
     }
 }

@@ -667,9 +667,10 @@ signing, separation of duties and rollback procedure are in the
 | 400 | The query does not parse or validate, a bind variable is missing or unexpected, a value the query computed has the wrong type (`FOR x IN 1`, `1 + "a"`, a non-boolean `FILTER`, an `UPSERT` search that is not an object), a `COLLATE` locale is unknown, or a mutation key is not a key of its collection |
 | 403 | The query reads protected data, a mutation was sent to the read-only route, or `/api/search/query` got a `language` other than `cgql` |
 | 404 | A collection the query names does not exist, or `UPDATE`/`REPLACE` names a document that does not exist |
-| 408 | The request timed out, while the query waited for an [execution slot](cgql.md#concurrency-and-cancellation), for clients to take earlier answers, or while it ran. The query is stopped. No JSON body |
+| 408 | The request timed out while the query ran, which its time budget normally prevents. The query is stopped. What a mutation had written stays, and its last write may have been stored too: read the documents before you send it again. No JSON body |
 | 409 | A mutation hit an existing key (`code: "document_conflict"`) or a unique constraint (`code: "unique_violation"`), or it could not be completed while [others changed its documents](cgql.md#documents-that-others-change) |
-| 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After` |
+| 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After`. A mutation stopped at a time `limit` below the configured one [started late](cgql.md#concurrency-and-cancellation) and had begun to write: read the documents before you send it again |
+| 429 | Too little of the request's time was left (`code: "capacity_exceeded"`): the query [waited](cgql.md#concurrency-and-cancellation) for an execution slot, or for clients to take earlier answers, or its request was slow to arrive. Nothing was written, so it can be sent again after `Retry-After` |
 | 500 | The backend failed while executing a valid query |
 | 503 | The backend is unavailable, or a control record the request depends on (its tenant or a user) cannot be read |
 
@@ -718,6 +719,7 @@ error:
 | `graph.query()` failed | as on the CGQL routes (400, 403, 404, 409, 422 with `query_budget_exceeded`) | as on those routes |
 | `graph.transaction()` gave up, because other clients changed what it reads in each of 1,000 attempts | 409 | `document_conflict` |
 | `graph.embed()` without a provider, or with one that fails | 503, 502 | `provider_not_configured`, `provider_unavailable` |
+| The script waited for an execution slot, or its request was slow to arrive, until too little of the request's time was left. It has written nothing and can be sent again after `Retry-After` | 429 | `capacity_exceeded` |
 | A write without `documents:write` | 403 | `forbidden` |
 | A store fault inside a binding, or an engine fault | 500 | `internal_error` |
 

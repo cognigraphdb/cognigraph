@@ -42,7 +42,9 @@ impl<'e> Cost<'e> {
                 Expr::Identifier(path) => cost.paths.push(path),
                 Expr::BindVar(name) => cost.fixed += bind_vars.get(name).map_or(0, units),
                 Expr::Field { base, .. } => left.push(base),
-                Expr::Index { base, index } => left.extend([base.as_ref(), index.as_ref()]),
+                Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
+                    left.extend([base.as_ref(), part.as_ref()]);
+                }
                 Expr::Conditional {
                     condition,
                     then_branch,
@@ -63,7 +65,8 @@ impl<'e> Cost<'e> {
                 | Expr::String(_)
                 | Expr::Number(_)
                 | Expr::Bool(_)
-                | Expr::Null => {}
+                | Expr::Null
+                | Expr::Current => {}
             }
         }
         cost

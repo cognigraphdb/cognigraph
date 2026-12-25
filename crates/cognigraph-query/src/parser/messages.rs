@@ -97,8 +97,11 @@ impl Expected {
         match rule {
             Rule::query => {
                 self.fixed.push(Rule::kw_explain);
+                self.add(Rule::statement);
+            }
+            Rule::statement => {
                 self.add(Rule::read_query);
-                self.add(Rule::mutation_query);
+                self.add(Rule::mutation_clause);
             }
             Rule::read_query => self.fixed.extend([
                 Rule::kw_for,
@@ -109,10 +112,6 @@ impl Expected {
                 Rule::kw_limit,
                 Rule::kw_return,
             ]),
-            Rule::mutation_query => {
-                self.fixed.push(Rule::kw_for);
-                self.add(Rule::mutation_clause);
-            }
             Rule::mutation_clause => self.fixed.extend(MUTATIONS),
             Rule::for_clause => self.fixed.push(Rule::kw_for),
             Rule::let_clause => self.fixed.push(Rule::kw_let),
@@ -169,7 +168,9 @@ impl Expected {
             | Rule::kw_and
             | Rule::kw_or
             | Rule::field_access
-            | Rule::index_access => self.operator = true,
+            | Rule::index_access
+            | Rule::expansion => self.operator = true,
+            Rule::expansion_end => self.fixed.push(Rule::close_bracket),
             Rule::EOI => self.end = true,
             _ => self.fixed.push(rule),
         }
@@ -317,7 +318,17 @@ fn quoted(found: &str) -> String {
     }
 }
 
+/// What AQL also allows in `[*]`, and what to write for it.
+const ONLY_A_STAR: &str = "nothing else can stand in `[*]`. Write a subquery, such as \
+     `(FOR x IN list FILTER x.a > 1 RETURN x.a)`, or `FLATTEN` for `[**]`";
+
 fn hint(found: &str, expected: &Expected, rules: &[Rule]) -> Option<String> {
+    let in_star = ["*", "FILTER", "LIMIT", "RETURN"];
+    if rules.contains(&Rule::expansion_end)
+        && in_star.iter().any(|word| found.eq_ignore_ascii_case(word))
+    {
+        return Some(ONLY_A_STAR.into());
+    }
     let meant = match found {
         "=" if expected.comparison => "==".into(),
         "&&" if expected.operator => "AND".into(),

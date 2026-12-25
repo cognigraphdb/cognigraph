@@ -1,0 +1,1 @@
+FOR e IN relationships FILTER e._key == "e1" RETURN [DOCUMENT(e._from).tags[*], DOCUMENT([e._from, e._to])[*].title]

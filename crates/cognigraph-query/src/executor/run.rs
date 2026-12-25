@@ -264,6 +264,8 @@ impl<'a> RunCx<'a> {
             memory: self.memory.enabled().then_some(&self.memory),
             lists: Some(&self.lists),
             provisional: self.provisional,
+            deadline: &self.deadline,
+            within: None,
         }
     }
 
@@ -871,11 +873,13 @@ fn index_site(
 ///
 /// Restricted to a top-level conjunct so the surviving FILTER still applies the
 /// whole expression: the index only narrows candidates, it never decides.
-fn correlated_eq_hint(
-    plan: &LogicalPlan,
+///
+/// The expression is the plan's own, not a copy: see [`super::eval::ListCache`].
+fn correlated_eq_hint<'p>(
+    plan: &'p LogicalPlan,
     var: &str,
     row: &Env,
-) -> Option<(Vec<String>, crate::ast::Expr)> {
+) -> Option<(Vec<String>, &'p crate::ast::Expr)> {
     for op in plan.row_ops() {
         if let PlanOp::Filter(filter) = op
             && let Some(hint) = eq_conjunct(filter, var, row)
@@ -886,11 +890,11 @@ fn correlated_eq_hint(
     None
 }
 
-fn eq_conjunct(
-    expr: &crate::ast::Expr,
+fn eq_conjunct<'p>(
+    expr: &'p crate::ast::Expr,
     var: &str,
     row: &Env,
-) -> Option<(Vec<String>, crate::ast::Expr)> {
+) -> Option<(Vec<String>, &'p crate::ast::Expr)> {
     use crate::ast::{BinaryOp, Expr};
     match expr {
         Expr::Binary {
@@ -904,11 +908,11 @@ fn eq_conjunct(
             right,
         } => scan_path(left, var)
             .filter(|_| !mentions_var(right, var) && bound_in(right, row))
-            .map(|path| (path, (**right).clone()))
+            .map(|path| (path, right.as_ref()))
             .or_else(|| {
                 scan_path(right, var)
                     .filter(|_| !mentions_var(left, var) && bound_in(left, row))
-                    .map(|path| (path, (**left).clone()))
+                    .map(|path| (path, left.as_ref()))
             }),
         _ => None,
     }
@@ -928,14 +932,21 @@ fn bound_in(expr: &crate::ast::Expr, row: &Env) -> bool {
     use crate::ast::Expr;
     match expr {
         Expr::Identifier(parts) => parts.first().is_some_and(|p| row.contains_key(p)),
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => true,
+        Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => true,
         Expr::Array(items) => items.iter().all(|i| bound_in(i, row)),
         Expr::Object(fields) => fields.iter().all(|f| bound_in(&f.value, row)),
         Expr::Unary { expr, .. } => bound_in(expr, row),
         Expr::Binary { left, right, .. } => bound_in(left, row) && bound_in(right, row),
         Expr::FunctionCall { args, .. } => args.iter().all(|a| bound_in(a, row)),
         Expr::Field { base, .. } => bound_in(base, row),
-        Expr::Index { base, index } => bound_in(base, row) && bound_in(index, row),
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
+            bound_in(base, row) && bound_in(part, row)
+        }
         Expr::Conditional {
             condition,
             then_branch,
@@ -953,14 +964,21 @@ pub(super) fn mentions_var(expr: &crate::ast::Expr, var: &str) -> bool {
     use crate::ast::Expr;
     match expr {
         Expr::Identifier(parts) => parts.first().is_some_and(|p| p == var),
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => false,
+        Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => false,
         Expr::Array(items) => items.iter().any(|i| mentions_var(i, var)),
         Expr::Object(fields) => fields.iter().any(|f| mentions_var(&f.value, var)),
         Expr::Unary { expr, .. } => mentions_var(expr, var),
         Expr::Binary { left, right, .. } => mentions_var(left, var) || mentions_var(right, var),
         Expr::FunctionCall { args, .. } => args.iter().any(|a| mentions_var(a, var)),
         Expr::Field { base, .. } => mentions_var(base, var),
-        Expr::Index { base, index } => mentions_var(base, var) || mentions_var(index, var),
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
+            mentions_var(base, var) || mentions_var(part, var)
+        }
         Expr::Conditional {
             condition,
             then_branch,
@@ -979,7 +997,7 @@ struct ExpandOpts<'a> {
     /// The site may be consumed by move (body runs exactly once).
     single_pass: bool,
     /// `var.path == <row-fixed expr>` to serve from a hash index (D1b).
-    correlated_eq: Option<&'a (Vec<String>, crate::ast::Expr)>,
+    correlated_eq: Option<&'a (Vec<String>, &'a crate::ast::Expr)>,
 }
 
 /// Hold each value `env` owns by pointer, so the rows a `FOR` builds from it

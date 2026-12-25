@@ -195,9 +195,9 @@ both editions.
   chart's `metrics.serviceMonitor.bearerTokenSecret`).
   Every answer is counted, including a 408 from the request timeout and a
   429 from the rate limiter.
-- Load envelope (single node with 12 CPU threads, 2026-12-25 benchmarks): ~115k
+- Load envelope (single node with 12 CPU threads, 2026-12-25 benchmarks): ~110k
   point reads/s with p99 < 3 ms and ~75k small CGQL queries/s with p99 < 4 ms at
-  128 concurrent clients; vector search saturates CPU around 22k req/s
+  128 concurrent clients; vector search saturates CPU around 20k req/s
   (rayon parallelizes each query across all cores). Durable single writes reach
   ~220/s, whatever the number of clients, and batches of 100 ~115/s: put writes
   into batches. See the [dated benchmark results](../research/benchmarks/native-backend.md).

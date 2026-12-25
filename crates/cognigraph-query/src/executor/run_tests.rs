@@ -69,7 +69,7 @@ fn assert_shared(rows: &[Env], docs_per_outer: usize) {
 fn expand(
     rows: Vec<Env>,
     materialized: &mut Materialized,
-    correlated_eq: Option<&(Vec<String>, Expr)>,
+    correlated_eq: Option<&(Vec<String>, &Expr)>,
     single_pass: bool,
 ) -> Vec<Env> {
     let bind_vars = HashMap::new();
@@ -119,10 +119,8 @@ fn a_cross_product_reuses_a_site_it_already_converted() {
 #[test]
 fn the_join_index_binds_each_inner_document_by_pointer() {
     let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(inner_docs()))]);
-    let hint = (
-        vec!["k".to_string()],
-        Expr::Identifier(vec!["a".into(), "k".into()]),
-    );
+    let value = Expr::Identifier(vec!["a".into(), "k".into()]);
+    let hint = (vec!["k".to_string()], &value);
     let rows = expand(
         outer_rows(&[json!("x"), json!("x")]),
         &mut materialized,
@@ -136,10 +134,8 @@ fn the_join_index_binds_each_inner_document_by_pointer() {
 fn a_join_on_a_number_shares_its_documents_too() {
     let mut materialized: Materialized =
         HashMap::from([(0, SiteRows::Docs(inner_docs_with(json!(1.0))))]);
-    let hint = (
-        vec!["k".to_string()],
-        Expr::Identifier(vec!["a".into(), "k".into()]),
-    );
+    let value = Expr::Identifier(vec!["a".into(), "k".into()]);
+    let hint = (vec!["k".to_string()], &value);
     let rows = expand(
         outer_rows(&[json!(1), json!(1)]),
         &mut materialized,
@@ -202,7 +198,7 @@ fn a_materialized_traversal_binds_its_vertices_by_pointer() {
 
 /// Bytes a two-row join over the two inner documents charges, read from a
 /// meter that has a limit and so counts.
-fn charged(keys: &[Value], correlated_eq: Option<&(Vec<String>, Expr)>) -> u64 {
+fn charged(keys: &[Value], correlated_eq: Option<&(Vec<String>, &Expr)>) -> u64 {
     let docs = inner_docs_with(keys[0].clone());
     let mut materialized: Materialized = HashMap::from([(0, SiteRows::Docs(docs))]);
     let bind_vars = HashMap::new();
@@ -233,10 +229,8 @@ fn a_joined_row_is_charged_its_variables_not_the_document_again() {
     // Each of the four rows holds `a` and `b` by pointer: one binding each.
     // The documents themselves were charged when the site was fetched.
     let expected = 4 * (binding_weight("a") + binding_weight("b"));
-    let hint = (
-        vec!["k".to_string()],
-        Expr::Identifier(vec!["a".into(), "k".into()]),
-    );
+    let value = Expr::Identifier(vec!["a".into(), "k".into()]);
+    let hint = (vec!["k".to_string()], &value);
     assert_eq!(
         charged(&[json!("x"), json!("x")], None),
         expected,

@@ -296,24 +296,39 @@ whose machine is recorded only as Apple Silicon.
 
 | workload | conc | in memory req/s | p99 ms | persistent req/s | p99 ms |
 |---|---:|---:|---:|---:|---:|
-| GET point read | 8 | 91,677 | 0.157 | 90,357 | 0.148 |
-| GET point read | 128 | 115,427 | 2.394 | 121,787 | 2.313 |
-| POST search/query (CGQL) | 1 | 10,262 | 0.221 | 10,882 | 0.163 |
-| POST search/query (CGQL) | 128 | 74,721 | 3.547 | 74,700 | 3.474 |
-| POST search/vector | 128 | 22,170 | 21.524 | 23,065 | 20.039 |
-| POST insert | 128 | 100,176 | 3.099 | 221 | 1,259.934 |
-| POST batch (100 inserts) | 128 | 3,426 | 98.932 | 116 | 1,904.953 |
-| mixed 90% read / 10% write | 128 | 118,832 | 2.267 | 2,303 | 124.901 |
+| GET point read | 8 | 81,706 | 0.181 | 87,757 | 0.154 |
+| GET point read | 128 | 111,921 | 2.446 | 105,098 | 2.683 |
+| POST search/query (CGQL) | 1 | 15,473 | 0.083 | 16,235 | 0.122 |
+| POST search/query (CGQL) | 128 | 72,800 | 3.751 | 76,507 | 3.294 |
+| POST search/vector | 128 | 20,801 | 27.793 | 19,091 | 26.659 |
+| POST insert | 128 | 93,616 | 3.349 | 271 | 1,220.047 |
+| POST batch (100 inserts) | 128 | 3,424 | 99.618 | 116 | 2,187.867 |
+| mixed 90% read / 10% write | 128 | 106,266 | 2.707 | 2,310 | 137.679 |
+
+The text of a query is parsed once for each request in this build; before, it was
+parsed twice, and a query that reads was read twice in each parse. Both servers in
+turns, mean of six runs each:
+
+| CGQL, clients | before req/s | after req/s | |
+|---:|---:|---:|---:|
+| 1 | 12,079 | 15,721 | +30 % |
+| 8 | 48,260 | 57,250 | +19 % |
+| 128 | 68,986 | 75,599 | +10 % |
+
+The parser alone (`cargo bench -p cognigraph-query --bench parse`) takes 6.5 µs
+instead of 12.5 µs for `FOR p IN d FILTER p._key == "k77" RETURN p.name`, and
+14.7 µs instead of 24.8 µs for a filtered, sorted page of 129 characters.
 
 Readings:
 
-- **CGQL is about 40 % slower than in July**, at one client and at 128. The
-  language has grown, and a small query spends about a third of its time in the
-  parser. A query also runs on a thread of its own now, so that a long one does
-  not keep other requests waiting. For one client that costs about 18 %.
-- **Vector search is about 70 % faster.**
-- Point reads are about 15 % lower at 128 clients.
-- Limitation: a single run, on a machine that was not reserved for it.
+- **CGQL is slower than in July**: about 10 % at one client and 40 % at 128. The
+  language has grown; the parser takes about a tenth of the server's work for a
+  small query. A query also runs on a thread of its own now, so that a long one
+  does not keep other requests waiting. For one client that costs about 18 %.
+- **Vector search is about 60 % faster.**
+- Point reads are about 17 % lower at 128 clients.
+- Limitation: a single run, apart from the comparison in turns, on a machine that
+  was not reserved for it.
 
 ## Server under concurrent load (2026-07-03)
 

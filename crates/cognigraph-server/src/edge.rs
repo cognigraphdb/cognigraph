@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
+use tower::util::MapFutureLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::hardening::{Observability, RateLimiter, rate_limit};
 use crate::panic_boundary;
+use crate::request_time::RequestTime;
 
 /// Wrap the application in the request edge.
 pub fn edge<S>(
@@ -33,10 +35,14 @@ where
         Some(cors) => app.layer(cors),
         None => app,
     };
-    let app = app.layer(TimeoutLayer::with_status_code(
-        StatusCode::REQUEST_TIMEOUT,
-        timeout,
-    ));
+    let app = app
+        .layer(MapFutureLayer::new(move |request| {
+            RequestTime::new(timeout).scope(request)
+        }))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            timeout,
+        ));
     let app = match limiter {
         Some(limiter) => app.layer(axum::middleware::from_fn_with_state(limiter, rate_limit)),
         None => app,

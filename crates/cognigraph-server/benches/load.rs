@@ -5,7 +5,8 @@
 //! persistent (redb write-through) — the persistent pass is H4, measuring
 //! commit cost under concurrent writes (seed rate = sequential write
 //! throughput; the pure-write and mixed cells expose it under load).
-//! Run: cargo bench -p cognigraph-server --bench load
+//! Run: cargo bench -p cognigraph-server --bench load [-- part of a workload's name]
+//! `LOAD_SERVER` names another server binary to compare with.
 
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -72,7 +73,9 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
 
     // env_clear + a scratch cwd: the project .env must not leak in (it
     // contains API keys or local store settings).
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cognigraph-server"));
+    let server = std::env::var("LOAD_SERVER");
+    let server = server.unwrap_or(env!("CARGO_BIN_EXE_cognigraph-server").into());
+    let mut command = Command::new(server);
     command
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -244,6 +247,10 @@ async fn run_cell(
     concurrency: usize,
     make: fn(u64) -> Request,
 ) {
+    let named = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
+    if named.is_some_and(|named| !name.contains(named.as_str())) {
+        return;
+    }
     let deadline = Instant::now() + Duration::from_secs_f64(CELL_SECS);
     let counter = Arc::new(AtomicU64::new(0));
     let mut workers = Vec::new();

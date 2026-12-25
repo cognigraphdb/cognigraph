@@ -180,6 +180,11 @@ pub fn own_weight(value: &Value) -> u64 {
     }
 }
 
+/// The weight of a list with room for `len` elements, whatever they hold.
+pub(super) fn list_weight(len: usize) -> u64 {
+    (len as u64).saturating_mul(VALUE) + VALUE + ALLOCATION
+}
+
 /// The weight of an object that holds `fields`.
 fn fields_weight<'a>(fields: impl Iterator<Item = (&'a String, &'a Value)>) -> u64 {
     let (count, held) = fields.fold((0u64, VALUE), |(count, total), (name, item)| {

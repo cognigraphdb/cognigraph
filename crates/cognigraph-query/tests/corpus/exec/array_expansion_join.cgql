@@ -1,0 +1,2 @@
+LET wanted = (FOR d IN documents SORT d._key RETURN { id: d._id })
+FOR e IN relationships FILTER e._to IN wanted[*].id SORT e._key RETURN [e._key, e._to]

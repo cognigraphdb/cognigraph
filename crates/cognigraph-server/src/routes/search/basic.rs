@@ -153,8 +153,7 @@ pub(super) async fn raw_query(
             "public opaque backend-native queries are disabled; use parsed read-only CGQL".into(),
         )));
     }
-    // Parse public CGQL and enforce collection and read-only boundaries.
-    crate::system_collections::deny_system_collections_in_cgql(&req.query).map_err(AppError)?;
+    // Parses public CGQL and enforces collection and read-only boundaries.
     crate::cgql_runner::run(
         &state,
         req.query,

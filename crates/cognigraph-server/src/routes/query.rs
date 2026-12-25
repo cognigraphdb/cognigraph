@@ -35,9 +35,6 @@ async fn read_write_query(
     State(state): State<AppState>,
     Json(req): Json<QueryRequest>,
 ) -> Result<Answer, AppError> {
-    // System collections answer 403 up front; the executor-level guard
-    // would only surface as an opaque QueryError.
-    crate::system_collections::deny_system_collections_in_cgql(&req.query).map_err(AppError)?;
     // The read-write executor may already have applied earlier statements
     // when a later statement fails, so the runner sweeps cached results
     // before it answers, whatever the outcome.
@@ -115,6 +112,10 @@ mod tests {
             "INSERT { user: \"u1\", hash: \"h\" } INTO _tokens",
             "FOR u IN _users UPDATE u._key WITH { role: \"Admin\" } IN _users",
             "LET t = (FOR t IN _tokens RETURN t) RETURN t",
+            "RETURN [[1]][*][LENGTH((FOR t IN _tokens RETURN t))]",
+            // Refused for what they name, though they would not touch it.
+            "EXPLAIN FOR u IN _users RETURN u",
+            "FOR x IN [] INSERT { a: x } INTO _tokens",
         ] {
             let err = read_write_query(
                 State(state.clone()),
