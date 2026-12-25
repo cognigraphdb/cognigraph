@@ -54,7 +54,7 @@ unsafe extern "C-unwind" fn insert(state: *mut ffi::lua_State) -> c_int {
         let end = ffi::lua_rawlen(state, 1) as i64 + 1;
         let at = match ffi::lua_gettop(state) {
             2 => end,
-            3 => i64::from(host::check_int(state, 2)),
+            3 => host::clamped(host::position(state, 2)).into(),
             _ => host::raise_at_caller(state, "wrong number of arguments to 'insert'"),
         };
         let moves = end - at;

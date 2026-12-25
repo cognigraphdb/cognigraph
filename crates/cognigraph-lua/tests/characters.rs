@@ -42,6 +42,13 @@ fn text_is_cut_by_character() {
         ("3, 2", ""),
         ("20", ""),
         ("1, 1000", "Graph é theory"),
+        // Beyond every integer, on every processor.
+        ("1, math.huge", "Graph é theory"),
+        ("1, 2^63", "Graph é theory"),
+        ("7, 1e300", "é theory"),
+        ("math.huge", ""),
+        ("-math.huge, 5", "Graph"),
+        ("1, -math.huge", ""),
     ];
     for (positions, expected) in cases {
         let script = format!(r#"return utf8.sub("Graph é theory", {positions})"#);

@@ -72,8 +72,8 @@ unsafe extern "C-unwind" fn sub(state: *mut ffi::lua_State) -> c_int {
     // SAFETY: as for `len`.
     unsafe {
         let bytes = text(state);
-        let first = ffi::luaL_checkinteger(state, 2) as i64;
-        let last = ffi::luaL_optinteger(state, 3, -1) as i64;
+        let first = host::position(state, 2);
+        let last = host::optional_position(state, 3, -1);
         let Ok(text) = std::str::from_utf8(bytes) else {
             ffi::luaL_argerror(state, 1, c"text is not valid UTF-8".as_ptr());
             return 0;

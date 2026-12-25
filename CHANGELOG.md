@@ -3,6 +3,15 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.14.1 - 2026-12-25
+
+The first published release since 2.13.0. It contains 2.14.0, which has no images.
+
+- Lua: a position beyond every integer, as in `utf8.sub(text, 1, math.huge)`, stands
+  for the nearest end on every processor. On Intel and AMD servers it stood for the
+  lowest number, so that the text was empty there, and `table.insert` at `math.huge`
+  ran until the time budget.
+
 ## v2.14.0 - 2026-12-25
 
 Lua scripts, CGQL writes and answers under load. Several changes are breaking,

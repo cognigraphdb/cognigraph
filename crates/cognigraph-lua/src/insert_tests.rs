@@ -57,8 +57,8 @@ fn values_land_where_luajit_puts_them() {
           same(name .. ' nil', make, nil)
           same(name .. ' nothing', make)
           same(name .. ' too many', make, 1, 2, 3)
-          for _, at in ipairs({ 1, 2, 3, 0, -1, -7, 5, 6, 7, 20, 24, 25, 26, 41, 2.9, -2.9, '2', ' 0x2 ', 'x', 2^31,
-                                2^33, 2^40, 1/0, {}, true }) do
+          for _, at in ipairs({ 1, 2, 3, 0, -1, -7, 5, 6, 7, 20, 24, 25, 26, 41, 2.9, -2.9, '2', ' 0x2 ', 'x',
+                                2^31 - 1, {}, true }) do
             same(name .. ' at ' .. tostring(at), make, at, 'v')
             same(name .. ' nil at ' .. tostring(at), make, at, nil)
           end
@@ -72,6 +72,26 @@ fn values_land_where_luajit_puts_them() {
         lua.load(format!("{HARNESS}{script}")).eval().unwrap();
     assert!(compared > 200, "{compared}");
     assert_eq!(mismatch, None);
+}
+
+/// A position that an `int` of C cannot hold stands for the nearest one. It
+/// is compared with that one: what LuaJIT makes of such a number depends on
+/// the processor, and on x86-64 each call takes it 2^31 rounds.
+#[test]
+fn a_position_beyond_an_int_stands_for_the_nearest() {
+    let lua = both();
+    let script = r#"
+        local function make() return { 1, 2 } end
+        local nearest = run(table.insert, make, 2^31 - 1, 'v')
+        local wrong = {}
+        for _, at in ipairs({ 2^31, 2^32, 2^32 + 1, 2^33, 2^40, 2^63, 2^64, 1e300, 1/0, '1e300' }) do
+          local ours = run(rs.insert, make, at, 'v')
+          if ours ~= nearest then wrong[#wrong + 1] = tostring(at) .. ': ' .. ours end
+        end
+        return nearest, table.concat(wrong, '\n')"#;
+    let (nearest, wrong): (String, String) = lua.load(format!("{HARNESS}{script}")).eval().unwrap();
+    assert!(nearest.contains("number:2147483647=string:v"), "{nearest}");
+    assert_eq!(wrong, "");
 }
 
 /// The error names the line that called the function.

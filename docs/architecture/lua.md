@@ -61,7 +61,7 @@
 | Parameters | `params` are built in the script's memory and count towards it |
 | Values it hands over | Writing out a result, a document or bind variables as JSON keeps to the deadline and the cancellation, and each such value to `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, counted [as a query counts it](../reference/cgql.md#memory). A table used in many places counts in each of them, because JSON repeats it |
 | Nesting | A value crossing between the script and the host (its result, bind variables, documents it writes) is refused deeper than 128 levels, and so is a table that contains itself. The store keeps no document deeper than 100 levels |
-| Nested calls | A script runs on a stack of its own. Calls that nest through library functions (`string.gsub` with a function or a table, `pcall`, `xpcall`, `table.sort` with a comparison, `string.format` with a `__tostring`, a coroutine that resumes another) may use 5 MiB of it, and a script that needs more is stopped with `lua_limit_exceeded`. That is more than 2,000 levels of `gsub` and more than 10,000 of the others; 3 MiB more are kept for the function called last. Plain recursion does not count here. It ends with "stack overflow" at LuaJIT's limit for one coroutine, as does a route that needs much of that stack, and a `pcall` can catch that |
+| Nested calls | A script runs on a stack of its own. Calls that nest through library functions (`string.gsub` with a function or a table, `pcall`, `xpcall`, `table.sort` with a comparison, `string.format` with a `__tostring`, a coroutine that resumes another) may use 5 MiB of it, and a script that needs more is stopped with `lua_limit_exceeded`. That is more than 2,000 levels of `gsub` and more than 10,000 of the others; 3 MiB more are kept for the function called last. Plain recursion does not count here. It ends with "stack overflow" at LuaJIT's limit for one coroutine, as does a route that needs much of that stack, and a `pcall` can catch that; for `string.format` the processor decides which end comes first |
 | Rows from a binding | `graph.find_documents`, `graph.similarity`, `graph.text_search` and `graph.neighbors` return at most 1,000 rows, the cap of the HTTP search and relationships routes, and no more than `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` when it is set (`find_documents` counts its `offset` too). A `limit` above either, or one that is not a whole number of at least 1, is refused with the binding named, never replaced by the default. `graph.query` runs under the CGQL budgets; `graph.traverse` is capped as listed below |
 | Operations in one batch | `graph.batch` takes at most 10,000, as `POST /api/batch` does, and so does `graph.transaction` |
 | Output | `print` does not exist |
@@ -73,7 +73,9 @@ LuaJIT's: they are ports that give the same results, the same order and the
 same errors, and check the time budget and cancellation every 1,024 steps of
 their work. A pattern that backtracks over a long subject, or a sort of a long
 list, stops at the time budget like any other script work, and no `pcall`
-catches the stop.
+catches the stop. One result differs from LuaJIT's: a position that a 32-bit
+integer cannot hold stands for the nearest one that it can on every processor,
+where LuaJIT takes it for the lowest one on x86-64.
 
 Whatever else works on one long text or list finishes the call or the operation
 it is in: `string.rep`, `upper`, `format`, `table.concat`, `tonumber`, `..`, `<`,

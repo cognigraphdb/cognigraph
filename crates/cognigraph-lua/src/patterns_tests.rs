@@ -170,18 +170,22 @@ return compared, table.concat(mismatches, '\n')"#
 }
 
 /// Numbers that an `int` of C cannot hold: a position stands for the nearest
-/// end, as it does where LuaJIT converts it on this processor, and a limit is
-/// cut to its low bits.
-#[cfg(target_arch = "aarch64")]
+/// one, with which it is compared, because what LuaJIT makes of it depends on
+/// the processor. A limit is cut to its low bits.
 #[test]
-fn numbers_outside_an_int_agree_with_luajit() {
+fn numbers_outside_an_int_mean_the_same_on_every_processor() {
     let lua = both();
     let script = r#"
+        local function nearest(name, s, p, n, ...)
+          local int = n > 0 and 2147483647 or -2147483648
+          same(name .. ' at ' .. tostring(n),
+            show(pcall(string[name], s, p, int, ...)), show(pcall(rs[name], s, p, n, ...)))
+        end
         for _, n in ipairs({ 4294967297, -4294967297, 2147483648, -2147483649, 2^53, -2^53, 1e300,
                              -1e300, 1/0, -1/0, 2147483647, -2147483648 }) do
-          compare('find', 'aaa(%(ba', 'b+', n)
-          compare('match', 'aaa(%(ba', 'b+', n)
-          compare('find', 'aaa', 'a', n, true)
+          nearest('find', 'aaa(%(ba', 'b+', n)
+          nearest('match', 'aaa(%(ba', 'b+', n)
+          nearest('find', 'aaa', 'a', n, true)
           compare('gsub', 'aaa', 'a', 'b', n)
         end
         return compared, mismatches"#;

@@ -222,28 +222,28 @@ unsafe fn call_stopper(state: *mut ffi::lua_State) -> ! {
     }
 }
 
-/// Argument `index` as an `int` of C, as `lj_lib_checkint` reads it: a number
-/// that it cannot hold stands for the nearest end.
-pub(crate) unsafe fn check_int(state: *mut ffi::lua_State, index: c_int) -> c_int {
-    // SAFETY: `luaL_checkinteger` raises unless `index` holds a number.
-    clamped(unsafe { ffi::luaL_checkinteger(state, index) })
+/// Argument `index`, a position, as a whole number. One that an `i64` cannot
+/// hold stands for the nearest end. LuaJIT's own functions leave such a number
+/// to the processor: on x86-64 infinity is the lowest one, so that the text up
+/// to `math.huge` is empty there.
+pub(crate) unsafe fn position(state: *mut ffi::lua_State, index: c_int) -> i64 {
+    // SAFETY: `luaL_checknumber` raises unless `index` holds a number.
+    unsafe { ffi::luaL_checknumber(state, index) as i64 }
 }
 
 /// The same for an argument that may be left out.
-pub(crate) unsafe fn optional_int(
+pub(crate) unsafe fn optional_position(
     state: *mut ffi::lua_State,
     index: c_int,
-    otherwise: ffi::lua_Integer,
-) -> c_int {
-    // SAFETY: as for `check_int`.
-    clamped(unsafe { ffi::luaL_optinteger(state, index, otherwise) })
+    otherwise: i32,
+) -> i64 {
+    // SAFETY: as for `position`.
+    unsafe { ffi::luaL_optnumber(state, index, otherwise.into()) as i64 }
 }
 
-fn clamped(number: ffi::lua_Integer) -> c_int {
-    number.clamp(
-        c_int::MIN as ffi::lua_Integer,
-        c_int::MAX as ffi::lua_Integer,
-    ) as c_int
+/// `position` as an `int` of C, which is what LuaJIT's functions count with.
+pub(crate) fn clamped(position: i64) -> c_int {
+    position.clamp(c_int::MIN.into(), c_int::MAX.into()) as c_int
 }
 
 /// Raise `message` as LuaJIT raises a library function's errors: a string

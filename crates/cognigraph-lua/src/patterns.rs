@@ -163,7 +163,7 @@ unsafe fn find_aux(state: *mut ffi::lua_State, find: bool) -> c_int {
     unsafe {
         let src = check_bytes(state, 1);
         let pat = check_bytes(state, 2);
-        let start = i64::from(host::optional_int(state, 3, 1));
+        let start = i64::from(host::clamped(host::optional_position(state, 3, 1)));
         let start = if start < 0 {
             start + src.len() as i64
         } else {

@@ -106,6 +106,17 @@ const ROUTES: [(&str, &str); 16] = [
     ),
 ];
 
+/// Routes whose levels all use the Lua stack of one coroutine, which LuaJIT
+/// bounds. Where that ends before the thread's stack is used up, the script
+/// gets an error that it can catch, as from plain recursion. Which of the two
+/// comes first depends on what a level costs on this processor.
+const ON_ONE_LUA_STACK: [&str; 4] = [
+    "table.sort",
+    "__lt called by table.sort",
+    "string.format",
+    "table.sort as its own comparison, without a Lua function",
+];
+
 fn control() -> LuaExecutionControl {
     LuaExecutionControl::new(ExecutionBudget {
         time_budget_ms: Some(20_000),
@@ -146,12 +157,10 @@ fn endless_nesting_ends_and_the_next_script_runs() {
         match (name, outcome) {
             ("tostring as its own __tostring", Err((Ok(ScriptStop::InstructionLimit), _))) => {}
             (_, Err((Ok(ScriptStop::CallDepth), _))) => {}
-            // One coroutine has a Lua stack of its own, which LuaJIT bounds. Where
-            // a level needs much of it, that ends first, as plain recursion does,
-            // and the script can catch it.
+            // They catch the end of the Lua stack.
             (name, Ok(value)) if name.contains("pcall") => assert_eq!(value, json!("came back")),
-            ("table.sort" | "__lt called by table.sort", Err((Err(_), text)))
-                if text.contains("stack overflow") => {}
+            (name, Err((Err(_), text)))
+                if ON_ONE_LUA_STACK.contains(&name) && text.contains("stack overflow") => {}
             (_, other) => panic!("{name}: {other:?}"),
         }
     }

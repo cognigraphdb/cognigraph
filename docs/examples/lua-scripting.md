@@ -561,6 +561,8 @@ return { utf8.len(title), utf8.sub(title, 1, 9), utf8.sub(title, -11) }
 ```
 
 `utf8.sub` takes positions as `string.sub` does, negative ones from the end.
+Leave the last position of `string.sub` out to mean the end of the text. With
+`math.huge` there, the result is empty on a server with an Intel or AMD processor.
 `utf8.len` returns `nil` and the position of the first wrong byte when the text
 is not UTF-8. `utf8.charpattern` matches one character:
 
