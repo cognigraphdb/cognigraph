@@ -14,6 +14,7 @@ import {
   nonEmptyString,
   objectWith,
   optional,
+  present,
   shaped,
   string,
 } from "./shape.js";
@@ -134,6 +135,16 @@ export class CogniGraph {
   async mutate<T = unknown>(query: string, bindVars: BindVars = {}, options?: CallOptions) {
     const body = { query, bind_vars: bindVars };
     return results<T>(await this.send("POST", "/api/query", body, noRetry(options)));
+  }
+
+  /**
+   * Run a Lua script (`POST /api/lua/execute`) and return what it returned.
+   * The script reads `params`, any JSON value, as its global of that name.
+   * Never retried automatically: a script may write.
+   */
+  async lua<T = unknown>(script: string, params: unknown = {}, options?: CallOptions): Promise<T> {
+    const reply = await this.send("POST", "/api/lua/execute", { script, params }, noRetry(options));
+    return shaped<{ result: T }>("lua", reply.status, reply.body, { result: present }).result;
   }
 
   /** Atomic multi-operation write: every op applies or none does. */

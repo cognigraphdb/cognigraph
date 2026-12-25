@@ -13,6 +13,11 @@ use tokio::task::JoinHandle;
 
 use super::*;
 
+#[path = "serve_http2_tests.rs"]
+mod http2;
+#[path = "serve_unread_tests.rs"]
+mod unread;
+
 const HEAD: Duration = Duration::from_millis(300);
 /// How long `/slow` runs. A test that compares it with another wait of the
 /// same length leaves most of one such wait for a machine that stalls.
@@ -92,6 +97,7 @@ impl Server {
 fn limits() -> ServeLimits {
     ServeLimits {
         header_read_timeout: HEAD,
+        send_timeout: Duration::from_secs(30),
         max_connections: 64,
         shutdown_timeout: Duration::from_secs(5),
     }

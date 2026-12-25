@@ -9,10 +9,10 @@ use serde_json::{Map, Value, json};
 use crate::ast::{BinaryOp, Expr, UnaryOp};
 use crate::functions::{self, exact_integer, integer_value};
 
-use super::access::{eval_field, eval_index};
+use super::access::{Indexes, eval_expand, eval_field, eval_index};
 use super::depth::check_depth;
 use super::memory::MemoryMeter;
-use super::{BindVars, Binding, Env, ExecutionError};
+use super::{BindVars, Binding, Deadline, Env, ExecutionError};
 
 /// Documents `DOCUMENT()` may read.
 ///
@@ -43,6 +43,17 @@ pub(super) struct EvalCtx<'a> {
     /// Set once this round of a backend read has met a read it could not
     /// resolve yet; see [`eval_expr`].
     pub provisional: Option<&'a AtomicBool>,
+    /// For work that one row can repeat.
+    pub deadline: &'a Deadline,
+    /// The expansion the expression is in.
+    pub within: Option<Within<'a>>,
+}
+
+/// One element of an expansion, for what is read of it.
+#[derive(Clone, Copy)]
+pub(super) struct Within<'a> {
+    pub element: &'a Value,
+    pub indexes: &'a Indexes,
 }
 
 impl<'a> EvalCtx<'a> {
@@ -51,12 +62,19 @@ impl<'a> EvalCtx<'a> {
             .get(name)
             .ok_or_else(|| ExecutionError::BindVariableNotFound(name.to_string()))
     }
+
+    /// The parser makes `Expr::Current` only where there is an element.
+    pub fn element(&self) -> &'a Value {
+        self.within.map_or(&NULL, |within| within.element)
+    }
 }
 
 /// `IN` lists that are the same for every row of a query, hashed once:
-/// a bind variable, an array of literals, or a variable holding a shared
-/// value (an uncorrelated subquery's result). Keyed by the address of the
-/// list expression, which lives as long as the query's plan.
+/// a bind variable, an array of literals, a variable holding a shared
+/// value (an uncorrelated subquery's result), or an expansion of one of
+/// those. Keyed by the address of the list expression, which lives as long as
+/// the query's plan. Never evaluate a copy of an expression against it: the
+/// next copy may lie where that one was, and would be given its list.
 #[derive(Default)]
 pub(super) struct ListCache {
     lists: Mutex<HashMap<usize, CachedList>>,
@@ -67,15 +85,37 @@ struct CachedList {
     /// The shared value the set was built from; a later run of the
     /// subquery binds a new one, and the set is rebuilt for it.
     from: Option<Arc<Value>>,
+    /// The expression it is of, to stop when another one asks for its list.
+    #[cfg(debug_assertions)]
+    list: Expr,
 }
 
 static NULL: Value = Value::Null;
 
-fn is_literal(expr: &Expr) -> bool {
+pub(super) fn is_literal(expr: &Expr) -> bool {
     matches!(
         expr,
         Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null
     )
+}
+
+/// Whether `each` reads nothing but the element.
+fn reads_element_only(each: &Expr) -> bool {
+    match each {
+        Expr::Current => true,
+        Expr::Field { base, .. } => reads_element_only(base),
+        Expr::Index { base, index } => reads_element_only(base) && is_literal(index),
+        Expr::Expand { base, each } => reads_element_only(base) && reads_element_only(each),
+        _ => false,
+    }
+}
+
+/// What `expr` expands, where that is a bind variable or part of a variable.
+fn expanded(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::Expand { base, each } if reads_element_only(each) => Some(base),
+        _ => None,
+    }
 }
 
 /// The prepared set for `list`, if it is one the query can keep.
@@ -85,10 +125,11 @@ fn cached_list(
     env: &Env,
     ctx: &EvalCtx<'_>,
 ) -> Result<Option<Arc<Membership>>, ExecutionError> {
-    let shared = match list {
+    let base = expanded(list);
+    let shared = match base.unwrap_or(list) {
         Expr::BindVar(_) => None,
         Expr::Array(items) if items.iter().all(is_literal) => None,
-        Expr::Identifier(parts) if parts.len() == 1 => match env.get(&parts[0]) {
+        Expr::Identifier(parts) if parts.len() == 1 || base.is_some() => match env.get(&parts[0]) {
             Some(Binding::Shared(value)) => Some(value),
             _ => return Ok(None),
         },
@@ -104,6 +145,8 @@ fn cached_list(
             (Some(from), Some(value)) => Arc::ptr_eq(from, value),
             _ => false,
         };
+        #[cfg(debug_assertions)]
+        assert_eq!(found.list, *list, "a copied list was prepared");
         if current {
             return Ok(Some(found.set.clone()));
         }
@@ -121,6 +164,7 @@ fn cached_list(
                 .collect::<Result<Vec<_>, _>>()?;
             Membership::new(&values)
         }
+        Expr::Expand { .. } => membership_of(&eval_node(list, env, ctx)?),
         _ => membership_of(shared.map_or(&NULL, |value| value.as_ref())),
     };
     let set = Arc::new(set);
@@ -129,6 +173,8 @@ fn cached_list(
         CachedList {
             set: set.clone(),
             from: shared.cloned(),
+            #[cfg(debug_assertions)]
+            list: list.clone(),
         },
     );
     Ok(Some(set))
@@ -250,6 +296,8 @@ pub(super) fn eval_node(
         }
         Expr::Field { base, name } => eval_field(base, name, env, ctx),
         Expr::Index { base, index } => eval_index(base, index, env, ctx),
+        Expr::Expand { base, each } => eval_expand(base, each, env, ctx),
+        Expr::Current => read(ctx.element(), ctx),
         Expr::Identifier(parts) => read(identifier_ref(parts, env)?, ctx),
         Expr::BindVar(name) => read(ctx.bind_var(name)?, ctx),
         Expr::String(value) => {
@@ -514,3 +562,7 @@ fn operand(value: &Value) -> Result<Option<f64>, ExecutionError> {
             .ok_or(ExecutionError::ExpectedNumber),
     }
 }
+
+#[cfg(test)]
+#[path = "list_cache_tests.rs"]
+mod list_cache_tests;

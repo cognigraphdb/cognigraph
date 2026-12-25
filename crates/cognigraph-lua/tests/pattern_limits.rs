@@ -24,7 +24,7 @@ fn run(control: LuaExecutionControl, script: &str) -> Result<Result<Value, Strin
     let source = script.to_string();
     thread::spawn(move || {
         let engine = LuaEngine::with_control(control).expect("engine");
-        engine.set_instruction_limit(u32::MAX);
+        engine.set_instruction_limit(None);
         let result = engine.execute(&source).map_err(|error| error.to_string());
         let _ = done.send(result);
     });
@@ -140,7 +140,7 @@ fn pattern_errors_keep_the_script_position() {
             .contains("script:2: malformed pattern (ends with '%')"),
         "{error}"
     );
-    assert!(matches!(ScriptFailure::of(&error), ScriptFailure::Script));
+    assert!(matches!(error.failure, ScriptFailure::Script));
     for script in [
         "local ok, e = pcall(function() local r = ('a'):match('(') return r end) return e",
         "local ok, e = pcall(function() local r = ('a'):gsub('a', '%2') return r end) return e",
@@ -178,19 +178,19 @@ fn gsub_output_counts_against_the_memory_ceiling() {
         ..ExecutionBudget::unlimited()
     }))
     .unwrap();
-    engine.set_instruction_limit(u32::MAX);
+    engine.set_instruction_limit(None);
     let error = engine
         .execute("local s = string.rep('a', 2000) return #s:gsub('a', string.rep('b', 100000))")
         .unwrap_err();
     assert!(
         matches!(
-            ScriptFailure::of(&error),
+            error.failure,
             ScriptFailure::Stopped(ScriptStop::MemoryLimit)
         ),
         "{error}"
     );
     assert_eq!(
-        engine.execute("return ('abc'):gsub('b', 'x')").unwrap(),
+        engine.execute("return (('abc'):gsub('b', 'x'))").unwrap(),
         json!("axc")
     );
 }

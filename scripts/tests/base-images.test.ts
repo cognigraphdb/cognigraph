@@ -11,7 +11,10 @@ const OTHER = `sha256:${"b".repeat(64)}`;
 
 describe("Dockerfile base images", () => {
   test("every FROM names its tag and a pinned digest", () => {
-    const from = dockerfile.split("\n").filter((line) => /^FROM\s/i.test(line));
+    const lines = dockerfile.split("\n").filter((line) => /^FROM\s/i.test(line));
+    // A stage may also continue an earlier one.
+    const stages = lines.map((line) => line.split(/\s+/).at(-1));
+    const from = lines.filter((line) => !stages.includes(line.split(/\s+/)[1]));
     expect(from.length).toBeGreaterThan(2);
     const pins = parsePins(dockerfile);
     expect(pins).toHaveLength(from.length);

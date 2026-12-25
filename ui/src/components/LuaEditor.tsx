@@ -1,20 +1,24 @@
 import { StreamLanguage } from "@codemirror/language";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
+import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
+import { failureDiagnostics, type ScriptFailure } from "../lib/script-failure.ts";
 
 interface LuaEditorProps {
   value: string;
+  /** How the last run of this text failed; its line is marked. */
+  failure?: ScriptFailure;
   onChange: (value: string) => void;
   onRun: () => void;
 }
 
 /// CodeMirror editor for the Lua console — the CGQL editor's shell with
-/// Lua highlighting and no lint pipeline (scripts fail server-side with
-/// the engine's own line-numbered message).
-export function LuaEditor({ value, onChange, onRun }: LuaEditorProps) {
+/// Lua highlighting. A script is not checked while it is typed; the line at
+/// which its last run failed is marked.
+export function LuaEditor({ value, failure, onChange, onRun }: LuaEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -37,6 +41,7 @@ export function LuaEditor({ value, onChange, onRun }: LuaEditorProps) {
         extensions: [
           basicSetup,
           StreamLanguage.define(lua),
+          lintGutter(),
           Prec.highest(
             keymap.of([
               { key: "Mod-Enter", run: runShortcut },
@@ -68,6 +73,15 @@ export function LuaEditor({ value, onChange, onRun }: LuaEditorProps) {
     if (!view || value === view.state.doc.toString()) return;
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
   }, [value]);
+
+  const { message, line } = failure ?? {};
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const marks =
+      message === undefined ? [] : failureDiagnostics(view.state.doc, { message, line });
+    view.dispatch(setDiagnostics(view.state, marks));
+  }, [message, line]);
 
   return <div className="cgql-editor" ref={hostRef} />;
 }

@@ -27,5 +27,9 @@ regex = "1"
 tokio = { workspace = true }
 
 [[bench]]
+name = "parse"
+harness = false
+
+[[bench]]
 name = "set_functions"
 harness = false

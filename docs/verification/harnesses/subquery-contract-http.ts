@@ -53,9 +53,11 @@ export function bindVars(query: string): Record<string, Json> {
 
 /** A Lua literal for a JSON value, as the Python harness wrote it. */
 export function luaValue(value: Json): string {
-  if (value === null) return "nil";
+  if (value === null) return "graph.null";
   if (Array.isArray(value)) return `{${value.map(luaValue).join(",")}}`;
   if (typeof value === "object" && value.constructor === Object) {
+    // An empty table is a list in a script.
+    if (Object.keys(value).length === 0) return "graph.object()";
     return `{${Object.entries(value)
       .map(([k, v]) => `[${luaValue(k)}]=${luaValue(v)}`)
       .join(",")}}`;

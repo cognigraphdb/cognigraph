@@ -15,6 +15,31 @@ export interface Metafile {
   outputs: Record<string, MetafileOutput>;
 }
 
+export interface BundledPackages {
+  /** Directories of the packages whose code is in the bundle. */
+  packages: string[];
+  /** Those that came as one built file, which holds the packages they depend
+   * on without naming them. */
+  prebuilt: string[];
+}
+
+/** The packages in the bundle, whose licence notices go with the image. The
+ * directories are relative to the console. */
+export function bundledPackages(meta: Metafile): BundledPackages {
+  const packages = new Set<string>();
+  const prebuilt = new Set<string>();
+  const inputs = Object.values(meta.outputs).flatMap((output) => Object.keys(output.inputs));
+  for (const input of inputs) {
+    const path = /(?:^|\/)(node_modules\/(?:.*\/node_modules\/)?(?:@[^/]+\/)?[^/]+)\//.exec(
+      input,
+    )?.[1];
+    if (!path) continue;
+    packages.add(path);
+    if (/\.min\.(js|mjs|cjs)$/.test(input)) prebuilt.add(path);
+  }
+  return { packages: [...packages].sort(), prebuilt: [...prebuilt].sort() };
+}
+
 /** Libraries only some screens use, by the package paths they come from. */
 export const DEFERRED_LIBRARIES = [
   { library: "graph library", pattern: /(^|\/)node_modules\/@antv\// },

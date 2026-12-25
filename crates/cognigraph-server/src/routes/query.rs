@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use cognigraph_query::QueryMode;
 
+use crate::answer::Answer;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -33,21 +34,12 @@ struct QueryRequest {
 async fn read_write_query(
     State(state): State<AppState>,
     Json(req): Json<QueryRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
-    // System collections answer 403 up front; the executor-level guard
-    // would only surface as an opaque QueryError.
-    crate::system_collections::deny_system_collections_in_cgql(&req.query).map_err(AppError)?;
+) -> Result<Answer, AppError> {
     // The read-write executor may already have applied earlier statements
     // when a later statement fails, so the runner sweeps cached results
     // before it answers, whatever the outcome.
     let _ = req.invalidate;
-    let results =
-        crate::cgql_runner::run(&state, req.query, req.bind_vars, QueryMode::ReadWrite).await?;
-
-    Ok(Json(serde_json::json!({
-        "results": results,
-        "count": results.len(),
-    })))
+    crate::cgql_runner::run(&state, req.query, req.bind_vars, QueryMode::ReadWrite).await
 }
 
 #[cfg(test)]
@@ -120,6 +112,10 @@ mod tests {
             "INSERT { user: \"u1\", hash: \"h\" } INTO _tokens",
             "FOR u IN _users UPDATE u._key WITH { role: \"Admin\" } IN _users",
             "LET t = (FOR t IN _tokens RETURN t) RETURN t",
+            "RETURN [[1]][*][LENGTH((FOR t IN _tokens RETURN t))]",
+            // Refused for what they name, though they would not touch it.
+            "EXPLAIN FOR u IN _users RETURN u",
+            "FOR x IN [] INSERT { a: x } INTO _tokens",
         ] {
             let err = read_write_query(
                 State(state.clone()),
@@ -160,7 +156,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(rows.0["results"], serde_json::json!(["proposed"]));
+        assert_eq!(rows.json()["results"], serde_json::json!(["proposed"]));
 
         let error = read_write_query(
             State(state),

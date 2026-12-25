@@ -170,7 +170,12 @@ fn compared<'p>(condition: &'p Expr, var: &str) -> Option<(Vec<String>, &'p Expr
     }
     // A list or an object is compared element by element, which neither an
     // index nor a hashed list does.
-    let single = |value: &'p Expr| !matches!(value, Expr::Array(_) | Expr::Object(_));
+    let single = |value: &'p Expr| {
+        !matches!(
+            value,
+            Expr::Array(_) | Expr::Object(_) | Expr::Expand { .. }
+        )
+    };
     match op {
         BinaryOp::Eq => var_path(left, var)
             .map(|path| (path, right.as_ref()))

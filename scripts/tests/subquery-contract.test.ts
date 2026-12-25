@@ -40,14 +40,14 @@ describe("bind variables", () => {
 });
 
 describe("Lua literals", () => {
-  test("as the Python harness wrote them", () => {
+  test("keep null and an empty object apart from nil and an empty list", () => {
     const value = parseTyped(
       '{"a":[1,2.0,null,true,"x\\"\\né"],"b":{},"c":[],"d":9007199254740993}',
     );
     expect(luaValue(value)).toBe(
-      '{["a"]={1,2.0,nil,true,"x\\"\\né"},["b"]={},["c"]={},["d"]=9007199254740993}',
+      '{["a"]={1,2.0,graph.null,true,"x\\"\\né"},["b"]=graph.object(),["c"]={},["d"]=9007199254740993}',
     );
-    expect(luaValue(null)).toBe("nil");
+    expect(luaValue(null)).toBe("graph.null");
     expect(luaValue(false)).toBe("false");
   });
 });

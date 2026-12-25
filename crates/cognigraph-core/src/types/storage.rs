@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 /// One operation in an atomic batch (see `GraphBackend::execute_batch`).
+/// A field that it does not have is refused: an insert with its key beside
+/// `doc`, where an update has it, would be stored under another key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "lowercase")]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum BatchOp {
     Insert {
         collection: String,
@@ -30,6 +32,30 @@ pub enum BatchOp {
         collection: String,
         doc: serde_json::Value,
     },
+    /// Store an edge as `upsert_edge` does, once its `_key` is known: whole,
+    /// in the place of the one with that key, and in a new edge collection
+    /// when there is none. For callers inside the process; a client cannot
+    /// send it.
+    #[serde(skip)]
+    PutEdge {
+        collection: String,
+        doc: serde_json::Value,
+    },
+}
+
+/// Most operations one batch of a client may carry, over HTTP and from a
+/// script. A batch is one store transaction, so its size decides how long
+/// other writers wait.
+pub const MAX_BATCH_OPS: usize = 10_000;
+
+/// Refuse a batch over [`MAX_BATCH_OPS`] before anything is written.
+pub fn check_batch_size(ops: usize) -> crate::Result<()> {
+    if ops > MAX_BATCH_OPS {
+        return Err(crate::CogniGraphError::ValidationError(format!(
+            "a batch may carry at most {MAX_BATCH_OPS} operations, got {ops}"
+        )));
+    }
+    Ok(())
 }
 
 /// Index definition for a collection. Unique `persistent`/`hash`

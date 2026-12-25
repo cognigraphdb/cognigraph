@@ -2,7 +2,7 @@
 //! method; `backend.rs` delegates to it.
 
 use cognigraph_core::{BatchOp, CogniGraphError, CollectionType, Result};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ use crate::storage::StoreOp;
 
 use super::helpers::{
     check_shape, collection_mut, document_key, merge_json, stamp_document, stamp_edge,
+    type_mismatch,
 };
 use super::{NativeBackend, NativeState, VectorMode, indexes, vectors};
 
@@ -61,17 +62,21 @@ impl NativeBackend {
         let mut latest: HashMap<String, HashMap<String, usize>> = HashMap::new();
         let mut deltas: Vec<(indexes::Entries, indexes::Entries)> = Vec::new();
         let mut shadow: indexes::Shadow = Default::default();
-        let collection_type = |state: &NativeState, collection: &str| -> CollectionType {
-            state
-                .collection_types
-                .get(collection)
-                .copied()
-                .unwrap_or(CollectionType::Document)
+        // The collections that the batch creates.
+        let mut created: BTreeMap<String, CollectionType> = BTreeMap::new();
+        let mut collection_type = |collection: &str, new: CollectionType| -> CollectionType {
+            if let Some(known) = state.collection_types.get(collection) {
+                return *known;
+            }
+            *created.entry(collection.to_owned()).or_insert(new)
         };
-        let stamp = |collection: &str,
-                     key: &str,
-                     collection_type: CollectionType,
-                     value: Value|
+        // What is new gets the fields that every document or every edge has;
+        // what was there keeps its own and gets the time of the change, as
+        // after a single write.
+        let stamp_new = |collection: &str,
+                         key: &str,
+                         collection_type: CollectionType,
+                         value: Value|
          -> Result<Value> {
             check_shape(collection_type, &value)?;
             if collection_type == CollectionType::Edge {
@@ -79,6 +84,14 @@ impl NativeBackend {
             } else {
                 Ok(stamp_document(collection, key, value))
             }
+        };
+        let stamp_changed = |collection: &str,
+                             key: &str,
+                             collection_type: CollectionType,
+                             value: Value|
+         -> Result<Value> {
+            check_shape(collection_type, &value)?;
+            Ok(stamp_document(collection, key, value))
         };
         let earlier = |latest: &HashMap<String, HashMap<String, usize>>,
                        collection: &str,
@@ -120,14 +133,14 @@ impl NativeBackend {
             let index = planned.len();
             match op {
                 BatchOp::Insert { collection, doc } => {
-                    let collection_type = collection_type(&state, collection);
+                    let collection_type = collection_type(collection, CollectionType::Document);
                     let key = document_key(doc);
                     if key_exists(&state, &planned, &latest, collection, &key) {
                         return Err(CogniGraphError::DocumentConflict(format!(
                             "{collection}/{key}"
                         )));
                     }
-                    let doc = stamp(collection, &key, collection_type, doc.clone())?;
+                    let doc = stamp_new(collection, &key, collection_type, doc.clone())?;
                     let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
                     indexes::shadow_write(
                         &mut shadow,
@@ -153,7 +166,7 @@ impl NativeBackend {
                     // Only an object merges; anything else refuses the batch
                     // before an operation is planned, as a direct update does.
                     super::documents::check_patch(merge)?;
-                    let collection_type = collection_type(&state, collection);
+                    let collection_type = collection_type(collection, CollectionType::Document);
                     if !key_exists(&state, &planned, &latest, collection, key) {
                         return Err(CogniGraphError::DocumentNotFound {
                             collection: collection.clone(),
@@ -167,7 +180,7 @@ impl NativeBackend {
                         })?;
                     let removed = indexes::entries_of(&state, collection, &updated);
                     merge_json(&mut updated, merge.clone());
-                    let doc = stamp(collection, key, collection_type, updated)?;
+                    let doc = stamp_changed(collection, key, collection_type, updated)?;
                     let added = indexes::check(&state, &shadow, collection, key, &doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, key, &removed, &added);
                     deltas.push((removed, added));
@@ -183,7 +196,7 @@ impl NativeBackend {
                     key,
                     doc,
                 } => {
-                    let collection_type = collection_type(&state, collection);
+                    let collection_type = collection_type(collection, CollectionType::Document);
                     if !key_exists(&state, &planned, &latest, collection, key) {
                         return Err(CogniGraphError::DocumentNotFound {
                             collection: collection.clone(),
@@ -197,7 +210,7 @@ impl NativeBackend {
                         .unwrap_or_default();
                     let mut doc = doc.clone();
                     vectors::keep_read_vector(&mut doc, previous.as_ref());
-                    let doc = stamp(collection, key, collection_type, doc)?;
+                    let doc = stamp_changed(collection, key, collection_type, doc)?;
                     let added = indexes::check(&state, &shadow, collection, key, &doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, key, &removed, &added);
                     deltas.push((removed, added));
@@ -211,22 +224,25 @@ impl NativeBackend {
                 BatchOp::Upsert { collection, doc } => {
                     // Insert or merge, judged against the store and the
                     // earlier operations of this batch under the same lock.
-                    let collection_type = collection_type(&state, collection);
+                    let collection_type = collection_type(collection, CollectionType::Document);
                     let key = document_key(doc);
                     let existing = if key_exists(&state, &planned, &latest, collection, &key) {
                         base_doc(&state, &planned, &latest, collection, &key)?
                     } else {
                         None
                     };
-                    let (removed, merged) = match existing {
+                    let (removed, doc) = match existing {
                         Some(mut current) => {
                             let removed = indexes::entries_of(&state, collection, &current);
                             merge_json(&mut current, doc.clone());
-                            (removed, current)
+                            let doc = stamp_changed(collection, &key, collection_type, current)?;
+                            (removed, doc)
                         }
-                        None => (Vec::new(), doc.clone()),
+                        None => {
+                            let doc = stamp_new(collection, &key, collection_type, doc.clone())?;
+                            (Vec::new(), doc)
+                        }
                     };
-                    let doc = stamp(collection, &key, collection_type, merged)?;
                     let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
                     indexes::shadow_write(&mut shadow, &state, collection, &key, &removed, &added);
                     deltas.push((removed, added));
@@ -237,8 +253,28 @@ impl NativeBackend {
                         Effect::Put { doc },
                     ));
                 }
+                BatchOp::PutEdge { collection, doc } => {
+                    let edge = CollectionType::Edge;
+                    let collection_type = collection_type(collection, edge);
+                    if collection_type != edge {
+                        return Err(CogniGraphError::ValidationError(type_mismatch(
+                            collection,
+                            collection_type,
+                            edge,
+                        )));
+                    }
+                    let key = document_key(doc);
+                    let doc = stamp_new(collection, &key, edge, doc.clone())?;
+                    let removed = base_doc(&state, &planned, &latest, collection, &key)?
+                        .map(|old| indexes::entries_of(&state, collection, &old))
+                        .unwrap_or_default();
+                    let added = indexes::check(&state, &shadow, collection, &key, &doc)?;
+                    indexes::shadow_write(&mut shadow, &state, collection, &key, &removed, &added);
+                    deltas.push((removed, added));
+                    planned.push((collection.clone(), key, edge, Effect::Put { doc }));
+                }
                 BatchOp::Delete { collection, key } => {
-                    let collection_type = collection_type(&state, collection);
+                    let collection_type = collection_type(collection, CollectionType::Document);
                     if !key_exists(&state, &planned, &latest, collection, key) {
                         return Err(CogniGraphError::DocumentNotFound {
                             collection: collection.clone(),
@@ -273,16 +309,11 @@ impl NativeBackend {
         }
 
         // Phase 2: one committed transaction for the whole batch.
-        let implicit_collections: std::collections::BTreeSet<_> = planned
+        let mut store_ops: Vec<StoreOp<'_>> = created
             .iter()
-            .filter(|(collection, _, _, _)| !state.collection_types.contains_key(collection))
-            .map(|(collection, _, _, _)| collection.clone())
-            .collect();
-        let mut store_ops: Vec<StoreOp<'_>> = implicit_collections
-            .iter()
-            .map(|collection| StoreOp::PutCollection {
+            .map(|(collection, collection_type)| StoreOp::PutCollection {
                 name: collection,
-                collection_type: CollectionType::Document,
+                collection_type: *collection_type,
             })
             .collect();
         store_ops.extend(
@@ -303,11 +334,11 @@ impl NativeBackend {
         self.persist(&mut state, &store_ops)?;
         // Memory records the type the store just recorded, in every mode:
         // paged mode keeps no collection maps that would record it later.
-        for collection in &implicit_collections {
+        for (collection, collection_type) in &created {
             state
                 .collection_types
                 .entry(collection.clone())
-                .or_insert(CollectionType::Document);
+                .or_insert(*collection_type);
         }
 
         // Phase 3: apply to memory, cache, and sidecar delta.

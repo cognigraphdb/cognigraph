@@ -36,13 +36,13 @@ impl PagedRead<'_> {
     /// cache holds published rows, so it serves and keeps the row only while
     /// nothing newer of its collection is published.
     pub(super) fn document(&self, collection: &str, key: &str) -> Result<Option<Arc<Value>>> {
-        let stored = || self.snapshot.document_sized(collection, key);
+        let row = || self.snapshot.read_document(collection, key);
         let state = self.backend.read_state()?;
         if self.backend.collection_version(collection) <= self.version {
-            return self.backend.fetch_row(&state, collection, key, stored);
+            return self.backend.fetch_row(&state, collection, key, row);
         }
         drop(state);
-        Ok(stored()?.map(|(doc, _)| Arc::new(self.backend.without_vector(doc))))
+        Ok(row()?.map(|(doc, _)| Arc::new(doc)))
     }
 }
 

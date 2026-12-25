@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionInfo, CollectionType, Direction, DocumentId,
@@ -24,6 +25,8 @@ pub(crate) struct FaultyBackend {
     failing_lists: Mutex<HashSet<String>>,
     /// Collections whose single-document reads fail.
     failing_gets: Mutex<HashSet<String>>,
+    /// Collections whose reads take this long, on the thread that reads.
+    slow_reads: Mutex<HashMap<String, Duration>>,
     /// Collections whose document creates, deletes and batch writes fail.
     failing_writes: Mutex<HashSet<String>>,
     /// Collections whose single-document reads panic.
@@ -53,6 +56,18 @@ impl FaultyBackend {
     #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
     pub(crate) fn fail_lists(&self, collection: &str) {
         self.failing_lists.lock().unwrap().insert(collection.into());
+    }
+
+    pub(crate) fn slow_reads(&self, collection: &str, time: Duration) {
+        let mut slow = self.slow_reads.lock().unwrap();
+        slow.insert(collection.into(), time);
+    }
+
+    fn read_slowly(&self, collection: &str) {
+        let time = self.slow_reads.lock().unwrap().get(collection).copied();
+        if let Some(time) = time {
+            std::thread::sleep(time);
+        }
     }
 
     pub(crate) fn fail_gets(&self, collection: &str) {
@@ -164,6 +179,7 @@ impl GraphBackend for FaultyBackend {
         let panics = self.panicking_gets.lock().unwrap().contains(c);
         assert!(!panics, "synthetic store panic reading `{c}`");
         self.check(&self.failing_gets, c)?;
+        self.read_slowly(c);
         let doc = self.inner.get_document(c, key).await?;
         let pending = self
             .merge_after_next_get
@@ -191,6 +207,9 @@ impl GraphBackend for FaultyBackend {
         merges: Vec<Value>,
     ) -> Result<Vec<Value>> {
         self.inner.apply_updates(watch, merges).await
+    }
+    async fn watch_writes(&self, c: &str) -> Result<cognigraph_core::WriteWatch> {
+        self.inner.watch_writes(c).await
     }
     async fn replace_document(&self, c: &str, key: &str, doc: Value) -> Result<Value> {
         self.inner.replace_document(c, key, doc).await
@@ -229,6 +248,7 @@ impl GraphBackend for FaultyBackend {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         self.check(&self.failing_lists, c)?;
+        self.read_slowly(c);
         self.inner
             .list_documents_filtered(c, predicates, fields, limit, offset)
             .await
@@ -323,7 +343,8 @@ impl GraphBackend for FaultyBackend {
             | BatchOp::Update { collection, .. }
             | BatchOp::Replace { collection, .. }
             | BatchOp::Delete { collection, .. }
-            | BatchOp::Upsert { collection, .. }) = op;
+            | BatchOp::Upsert { collection, .. }
+            | BatchOp::PutEdge { collection, .. }) = op;
             self.check_write(collection)?;
         }
         let pending = self.before_next_batch.lock().unwrap().take();

@@ -3,8 +3,8 @@
 //! An expression may nest only so far, but a query could wrap the previous
 //! clause's value again in every clause, and copying, comparing, measuring
 //! and dropping a value all recurse over it. Bounding what may be read
-//! bounds what can be built: a value is never more than one clause deeper
-//! than this limit.
+//! bounds what can be built: a value is never deeper than this limit by more
+//! than one expression can nest and expand.
 
 use serde_json::Value;
 

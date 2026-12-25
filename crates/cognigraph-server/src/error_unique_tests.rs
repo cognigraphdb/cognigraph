@@ -33,11 +33,11 @@ async fn unique_violation_is_409_with_a_code() {
 }
 
 #[tokio::test]
-async fn key_conflict_keeps_its_shape_without_a_code() {
+async fn key_conflict_has_a_code_of_its_own() {
     let (status, json) = parts(AppError(CogniGraphError::DocumentConflict(
         "users/u1".into(),
     )))
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(json.get("code").is_none(), "{json}");
+    assert_eq!(json["code"], "document_conflict");
 }

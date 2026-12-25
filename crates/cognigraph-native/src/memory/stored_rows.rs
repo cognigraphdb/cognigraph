@@ -8,32 +8,35 @@ use serde_json::Value;
 
 use super::indexes::{index_name, portable_name, reads_marker, value_key};
 use super::{NativeBackend, NativeState};
+use crate::row_form::Form;
 
 impl NativeBackend {
-    /// Visit each row of `collection` in its stored form: with its vector
-    /// and without the read marker, the form every write derives its index
-    /// entries from. A resident tree holds each row with the vector taken
-    /// out, so entries built from it would not match the ones a later write
-    /// of the same row adds or removes.
-    pub(super) fn for_each_stored_document(
+    /// Visit each row of `collection` to build entries of an index. A write
+    /// derives them from the stored row, with its vector and without the read
+    /// marker. For an index over either, `form` is that form, or the entries
+    /// would not match the ones a later write of the same row adds or removes.
+    pub(super) fn for_each_indexed_document(
         &self,
         state: &NativeState,
         collection: &str,
+        form: Form,
         mut visit: impl FnMut(&str, &Value) -> Result<()>,
     ) -> Result<()> {
         if self.paged() {
             if let Some(store) = &self.store
                 && state.keys.contains_key(collection)
             {
-                store.for_each_document(collection, |key, doc| visit(&key, &doc))?;
+                store.for_each_document(collection, form, |key, doc| visit(&key, &doc))?;
             }
             return Ok(());
         }
         let Some(docs) = state.collections.get(collection) else {
             return Ok(());
         };
-        for key in docs.keys() {
-            if let Some(doc) = self.stored_document(state, collection, key)? {
+        for (key, doc) in docs {
+            if form == Form::Read {
+                visit(key, doc)?;
+            } else if let Some(doc) = self.stored_document(state, collection, key)? {
                 visit(key, &doc)?;
             }
         }
@@ -88,7 +91,7 @@ impl NativeBackend {
         for (collection, def) in affected {
             let name = index_name(&def);
             let mut holders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            self.for_each_stored_document(&state, &collection, |key, doc| {
+            self.for_each_indexed_document(&state, &collection, Form::Stored, |key, doc| {
                 if let Some(vk) = value_key(&def, doc) {
                     holders.entry(vk).or_default().push(key.to_string());
                 }

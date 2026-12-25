@@ -39,7 +39,7 @@ async fn state(time_budget_ms: u64, slots: usize) -> AppState {
         time_budget_ms: Some(time_budget_ms),
         ..ExecutionBudget::unlimited()
     };
-    state.cgql_slots = CgqlSlots::new(slots);
+    state.cgql_slots = CgqlSlots::new(slots, None);
     for n in 0..3_000 {
         state
             .backend
@@ -192,6 +192,14 @@ async fn the_write_route_sweeps_cached_results_whatever_becomes_of_the_query() {
     for text in ["FOR d IN c LIMIT 2 RETURN d.n", "RETURN 1 + \"a\""] {
         send(app.clone(), query("/api/search/query", text)).await;
     }
+    // Nor does a query of the write route that only reads.
+    for text in [
+        "FOR d IN c LIMIT 2 RETURN d.n",
+        "RETURN 1 + \"a\"",
+        "EXPLAIN REMOVE \"k1\" IN c",
+    ] {
+        send(app.clone(), query("/api/query", text)).await;
+    }
     assert_eq!(generation(&state), start);
 
     let (status, body) = send(
@@ -213,26 +221,39 @@ async fn the_write_route_sweeps_cached_results_whatever_becomes_of_the_query() {
     let failed = generation(&state);
     assert!(failed > written);
 
-    // A write whose request is dropped is swept when its query has stopped,
-    // although nobody is waiting for the answer.
-    let long_write = format!(
-        "FOR a IN c LET x = ({}) UPDATE a._key WITH {{ seen: LENGTH(x) }} IN c",
-        "FOR b IN c LET y = (FOR d IN c FILTER d.n == b.n + a.n RETURN 1) RETURN LENGTH(y)"
+    // One that is stopped before its first document has changed nothing.
+    let long = LONG.replace(
+        "RETURN LENGTH(x)",
+        "UPDATE a._key WITH { seen: LENGTH(x) } IN c",
     );
-    let dropped = tokio::spawn(send(app.clone(), query("/api/query", &long_write)));
+    let dropped = tokio::spawn(send(app.clone(), query("/api/query", &long)));
     wait_until("the write starts", || state.cgql_slots.free() == 1);
+    dropped.abort();
+    wait_until("the dropped query ends", || state.cgql_slots.free() == 2);
+    assert_eq!(seen(&app).await, 0);
     assert_eq!(generation(&state), failed);
+
+    // A write whose request is dropped after that is swept when its query has
+    // stopped, although nobody is waiting for the answer. Each row sorts
+    // 3,000 numbers.
+    let slow = "FOR a IN c LET all = (FOR b IN c RETURN b.n) \
+                UPDATE a._key WITH { seen: LENGTH(SORTED(all)) } IN c";
+    let dropped = tokio::spawn(send(app.clone(), query("/api/query", slow)));
+    while seen(&app).await == 0 {
+        assert!(!dropped.is_finished(), "it wrote nothing");
+    }
     dropped.abort();
     let swept = wait_until("the dropped write is swept", || generation(&state) > failed);
     assert!(swept < Duration::from_secs(5), "{swept:?}");
     assert_eq!(state.cgql_slots.free(), 2);
-    // It was stopped before its first document.
-    let seen = send(
-        app.clone(),
-        query("/api/query", "FOR d IN c FILTER d.seen != null RETURN 1"),
-    )
-    .await;
-    assert_eq!(seen.1["count"], 0, "{seen:?}");
+    assert!(seen(&app).await < 3_000);
+}
+
+/// How many documents a write has marked.
+async fn seen(app: &Router) -> u64 {
+    let text = "FOR d IN c FILTER d.seen != null RETURN 1";
+    let (_, body) = send(app.clone(), query("/api/search/query", text)).await;
+    body["count"].as_u64().unwrap()
 }
 
 #[test]
@@ -243,7 +264,7 @@ fn the_default_limit_is_the_number_of_cpus_and_never_zero() {
     assert!(cpus >= 1);
     assert_eq!(default_concurrency(), cpus);
     assert_eq!(CgqlSlots::default().limit(), cpus);
-    assert_eq!(CgqlSlots::new(0).limit(), 1);
-    assert_eq!(CgqlSlots::new(0).free(), 1);
-    assert_eq!(CgqlSlots::new(7).free(), 7);
+    assert_eq!(CgqlSlots::new(0, None).limit(), 1);
+    assert_eq!(CgqlSlots::new(0, None).free(), 1);
+    assert_eq!(CgqlSlots::new(7, None).free(), 7);
 }

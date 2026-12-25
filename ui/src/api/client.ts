@@ -3,13 +3,20 @@ import { parseExactJson } from "../lib/exact-json.ts";
 import type { ApiConfig, HealthSnapshot, JsonObject } from "../types.ts";
 
 export class ApiError extends Error {
+  /** The failing line of a script, and how the script got there. */
+  readonly line?: number;
+  readonly traceback?: string;
+
   constructor(
     message: string,
     readonly status: number,
     /** The server's error code, such as `tenant_required`, when it sent one. */
     readonly code?: string,
+    place: { line?: number; traceback?: string } = {},
   ) {
     super(message);
+    this.line = place.line;
+    this.traceback = place.traceback;
   }
 }
 
@@ -140,11 +147,18 @@ export class CogniGraphApi {
 
   private fail(response: Response, payload: unknown, endsSession = true): never {
     if (endsSession && response.status === 401 && this.config.token) this.onUnauthorized?.();
-    const detail = isObject(payload)
-      ? String(payload.error ?? payload.message ?? response.statusText)
-      : response.statusText;
-    const code = isObject(payload) && typeof payload.code === "string" ? payload.code : undefined;
-    throw new ApiError(detail || `Request failed with ${response.status}`, response.status, code);
+    const body = isObject(payload) ? payload : {};
+    const detail = String(body.error ?? body.message ?? response.statusText);
+    const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+    throw new ApiError(
+      detail || `Request failed with ${response.status}`,
+      response.status,
+      text(body.code),
+      {
+        line: typeof body.line === "number" ? body.line : undefined,
+        traceback: text(body.traceback),
+      },
+    );
   }
 
   get<T>(path: string, options: RequestOptions = {}) {

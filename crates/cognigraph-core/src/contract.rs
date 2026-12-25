@@ -24,7 +24,7 @@ pub use traversal::{
 };
 
 mod edge_lookup;
-pub use edge_lookup::edge_lookup_contract;
+pub use edge_lookup::{edge_keys_contract, edge_lookup_contract};
 
 mod edge_page;
 pub use edge_page::edge_page_contract;
@@ -88,6 +88,18 @@ pub async fn document_crud_contract(backend: &dyn GraphBackend, prefix: &str) {
 
     let listed = backend.list_documents(&col, Some(10), None).await.unwrap();
     assert_eq!(listed.len(), 1);
+
+    // What an insert returns is what a read returns, in full.
+    for doc in [
+        json!({ "_key": "two", "embedding": [1.0, 0.0], "n": 1.0 }),
+        json!({ "title": "A key of the store's choice" }),
+    ] {
+        let stored = backend.insert_document(&col, doc).await.unwrap();
+        let key = stored["_key"].as_str().unwrap();
+        assert_eq!(stored["_id"], json!(format!("{col}/{key}")));
+        let read = backend.get_document(&col, key).await.unwrap();
+        assert_eq!(read.as_ref(), Some(&stored));
+    }
 
     assert!(backend.delete_document(&col, "one").await.unwrap());
     assert!(!backend.delete_document(&col, "one").await.unwrap());
@@ -862,6 +874,7 @@ pub async fn run_all(backend: &dyn GraphBackend, prefix: &str) {
     missing_collection_update_contract(backend, prefix).await;
     edges_and_traversal_contract(backend, prefix).await;
     edge_lookup_contract(backend, prefix).await;
+    edge_keys_contract(backend, prefix).await;
     edge_page_contract(backend, prefix).await;
     traversal_confidence_contract(backend, prefix).await;
     traversal_unique_vertices_contract(backend, prefix).await;

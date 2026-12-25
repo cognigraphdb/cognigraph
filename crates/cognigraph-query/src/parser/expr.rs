@@ -93,10 +93,11 @@ fn build_object(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     Ok(Expr::Object(fields))
 }
 
-/// `primary` followed by zero or more `.field` and `[index]` accesses.
+/// `primary` followed by zero or more `.field`, `[index]` and `[*]` accesses.
 ///
 /// A field of an identifier, dotted or as a literal string between brackets,
-/// extends its path, so filters, joins and pushdown see one form of it.
+/// extends its path, so filters, joins and pushdown see one form of it. What
+/// follows a `[*]` starts again at the element.
 #[inline(never)]
 fn build_postfix(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     let mut inner = pair.into_inner();
@@ -106,8 +107,13 @@ fn build_postfix(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
     // Each access wraps the one before it, so the base sits this deep.
     let _levels = deeper(inner.clone().count())?;
     let mut expr = build_expr(base)?;
+    let mut expanded = Vec::new();
     for access in inner {
         let rule = access.as_rule();
+        if rule == Rule::expansion {
+            expanded.push(std::mem::replace(&mut expr, Expr::Current));
+            continue;
+        }
         let inner = access
             .into_inner()
             .next()
@@ -135,6 +141,12 @@ fn build_postfix(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
                 base: Box::new(base),
                 name,
             },
+        };
+    }
+    while let Some(base) = expanded.pop() {
+        expr = Expr::Expand {
+            base: Box::new(base),
+            each: Box::new(expr),
         };
     }
     Ok(expr)

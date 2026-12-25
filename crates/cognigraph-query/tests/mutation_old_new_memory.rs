@@ -42,6 +42,10 @@ impl GraphBackend for Store {
     fn backend_name(&self) -> &str {
         "store"
     }
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        // No test has a second writer.
+        Ok(cognigraph_core::WriteWatches::default().start(collection))
+    }
     async fn create_document(&self, collection: &str, doc: Value) -> Result<DocumentId> {
         let key = doc["_key"].as_str().unwrap().to_string();
         self.docs.lock().unwrap().insert(key.clone(), doc);

@@ -35,6 +35,20 @@ RUN for binary in /editions/*/cognigraph-server /editions/*/cognigraph; do \
         echo "$binary is not a static binary" >&2; exit 1; \
       fi; \
     done
+# What the licence notices of the runtime are made of: the crates in each
+# edition, the notice files of the unpacked crates, and the file Rust ships
+# for its standard library.
+COPY scripts/linked-crates.sh scripts/
+RUN mkdir -p /notices/crates \
+    && for edition in community enterprise; do \
+         CARGO_NET_OFFLINE=true sh scripts/linked-crates.sh "$edition" > "/notices/$edition.txt" || exit 1; \
+       done \
+    && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /notices/rust-standard-library.html \
+    && cd /usr/local/cargo/registry/src \
+    && find . -mindepth 2 -maxdepth 2 -type d | (cd /notices/crates && xargs mkdir -p) \
+    && find . -type f \( -iname 'licen[cs]e*' -o -iname '*[-_]licen[cs]e*' -o -iname 'copying*' -o -iname 'copyright*' \
+         -o -iname 'unlicense*' -o -iname 'notice*' -o -iname 'authors*' \) > /tmp/notice-files \
+    && tar -cf - -T /tmp/notice-files | tar -xf - -C /notices/crates
 # The runtime has no shell, so its filesystem is assembled here: the chosen
 # edition's binaries, the Railway start path kept as an alias of the server,
 # and a /data mount point owned by the runtime user.
@@ -47,6 +61,20 @@ RUN case "$COGNIGRAPH_EDITION" in \
     && cp "/editions/$COGNIGRAPH_EDITION/cognigraph-server" "/editions/$COGNIGRAPH_EDITION/cognigraph" /out/bin/ \
     && ln -s cognigraph-server /out/bin/cognigraph-entrypoint \
     && chown 10001:10001 /out/data
+
+# The notices of the libraries in this edition and in the console. A library
+# without one fails the build.
+FROM console AS notices
+ARG COGNIGRAPH_EDITION=community
+WORKDIR /app
+COPY licenses/ licenses/
+COPY scripts/third-party-notices.ts scripts/
+COPY scripts/lib/notices.ts scripts/lib/
+COPY scripts/policies/notice-exceptions.json scripts/policies/
+COPY --from=builder /notices/ /notices/
+RUN bun scripts/third-party-notices.ts --crates "/notices/$COGNIGRAPH_EDITION.txt" \
+      --registry /notices/crates --console /ui --output /out/THIRD-PARTY-NOTICES.txt \
+    && cp /notices/rust-standard-library.html /out/
 
 # Runtime stage: distroless static. CA certificates,
 # time zone data and base files; no C library, shell, package manager, curl
@@ -62,7 +90,11 @@ LABEL org.opencontainers.image.source="https://github.com/cognigraphdb/cognigrap
 COPY --from=builder /out/bin/ /usr/local/bin/
 COPY --from=builder --chown=10001:10001 /out/data /data
 COPY --from=console /ui/dist/ /ui/
-COPY LICENSE LICENSE-COMMERCIAL /usr/share/licenses/cognigraph/
+# Whatever mode the files have here, the runtime user can read them. The mode
+# would also go to a folder that the line creates, and nobody could enter it:
+# the notices come first and create it.
+COPY --from=notices /out/ /usr/share/licenses/cognigraph/
+COPY --chmod=0644 LICENSE LICENSE-COMMERCIAL crates/cognigraph-lua/LICENSE-LUAJIT /usr/share/licenses/cognigraph/
 USER 10001:10001
 ENV COGNIGRAPH_HOST=0.0.0.0 \
     COGNIGRAPH_PORT=3000 \

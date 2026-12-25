@@ -73,9 +73,9 @@ fn validate_expr(expr: &Expr, traversal_start: bool) -> Result<(), ValidationErr
         Expr::Field { base, .. } | Expr::Unary { expr: base, .. } => {
             validate_expr(base, traversal_start)?;
         }
-        Expr::Index { base, index } => {
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             validate_expr(base, traversal_start)?;
-            validate_expr(index, traversal_start)?;
+            validate_expr(part, traversal_start)?;
         }
         Expr::Array(items) => {
             for item in items {
@@ -114,7 +114,8 @@ fn validate_expr(expr: &Expr, traversal_start: bool) -> Result<(), ValidationErr
         | Expr::String(_)
         | Expr::Number(_)
         | Expr::Bool(_)
-        | Expr::Null => {}
+        | Expr::Null
+        | Expr::Current => {}
     }
     Ok(())
 }

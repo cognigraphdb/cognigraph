@@ -135,7 +135,10 @@ async fn a_rate_limited_request_is_counted_and_logged() {
     let observability = observability();
     let app = app(&observability, Some(1));
     assert_eq!(call(&app, "/fast").await.0, StatusCode::OK);
-    assert_eq!(call(&app, "/fast").await.0, StatusCode::TOO_MANY_REQUESTS);
+    let (status, body) = call(&app, "/fast").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let body = String::from_utf8(body).unwrap();
+    assert!(body.contains("rate_limited"), "{body}");
     assert_eq!(
         line(&observability, "cognigraph_requests_total"),
         "cognigraph_requests_total 2"

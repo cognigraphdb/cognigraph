@@ -21,6 +21,7 @@ mod neuron_evidence;
 mod neuron_pages;
 mod option_values;
 mod references;
+mod script;
 mod snapshot_export;
 mod snapshot_parts;
 mod store_repair;
@@ -215,6 +216,7 @@ fn run(api: &Api, command: Command) -> Result<Option<Value>, String> {
             let path = if write { "/query" } else { "/search/query" };
             Ok(Some(api.post(path, &body)?))
         }
+        Command::Lua(options) => script::run(api, options).map(Some),
         Command::DocGet { collection, key } => Ok(Some(
             api.get(&api_path(&["documents", &collection, &key], &[])?)?,
         )),

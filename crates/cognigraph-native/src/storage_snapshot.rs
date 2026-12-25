@@ -10,6 +10,7 @@ use redb::{ReadableDatabase, ReadableTable};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::row_form::{Form, parse_read_sized};
 use crate::storage::{DOCUMENTS, RedbStore, composite_key, parse_stored, revision_in, store_err};
 
 const SEP: char = '\u{0}';
@@ -46,15 +47,24 @@ impl StoreSnapshot<'_> {
 
     /// One document row as stored, `embedding` included.
     pub(crate) fn document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
-        Ok(self.document_sized(collection, key)?.map(|(doc, _)| doc))
+        self.row(collection, key, parse_stored)
     }
 
-    /// The same with the length of its stored JSON text.
-    pub(crate) fn document_sized(
+    /// One document as reads return it, and its length as JSON text.
+    pub(crate) fn read_document(
         &self,
         collection: &str,
         key: &str,
     ) -> Result<Option<(Value, usize)>> {
+        self.row(collection, key, parse_read_sized)
+    }
+
+    fn row<T>(
+        &self,
+        collection: &str,
+        key: &str,
+        parse: impl FnOnce(&str, &str) -> Result<T>,
+    ) -> Result<Option<T>> {
         #[cfg(test)]
         {
             self.store
@@ -65,15 +75,13 @@ impl StoreSnapshot<'_> {
         let table = self.txn.open_table(DOCUMENTS).map_err(store_err)?;
         let composite = composite_key(collection, key);
         match table.get(composite.as_str()).map_err(store_err)? {
-            Some(guard) => Ok(Some((
-                parse_stored(&composite, guard.value())?,
-                guard.value().len(),
-            ))),
+            Some(guard) => Ok(Some(parse(&composite, guard.value())?)),
             None => Ok(None),
         }
     }
 
-    /// Range-scan one collection with limit/offset applied mid-scan.
+    /// Range-scan one collection with limit/offset applied mid-scan; the
+    /// documents are as reads return them.
     pub(crate) fn scan_page(
         &self,
         collection: &str,
@@ -90,14 +98,15 @@ impl StoreSnapshot<'_> {
             .take(limit.unwrap_or(usize::MAX))
             .map(|entry| {
                 let (key, value) = entry.map_err(store_err)?;
-                parse_stored(key.value(), value.value())
+                Form::Read.parse(key.value(), value.value())
             })
             .collect()
     }
 
     /// Range-scan one collection strictly after a document key. The redb
     /// table is ordered by `collection NUL key`, so this maps directly to a
-    /// primary-key cursor without walking the skipped prefix.
+    /// primary-key cursor without walking the skipped prefix. The documents
+    /// are as reads return them.
     pub(crate) fn scan_after_key(
         &self,
         collection: &str,
@@ -121,7 +130,7 @@ impl StoreSnapshot<'_> {
             .take(limit)
             .map(|entry| {
                 let (key, value) = entry.map_err(store_err)?;
-                parse_stored(key.value(), value.value())
+                Form::Read.parse(key.value(), value.value())
             })
             .collect()
     }
@@ -129,15 +138,14 @@ impl StoreSnapshot<'_> {
     /// Filter one collection while walking the redb range, retaining only the
     /// requested post-filter page. Like [`Self::for_each_document`], this
     /// never materializes every document in the collection before applying a
-    /// selective predicate or limit.
+    /// selective predicate or limit. The documents are as reads return them,
+    /// and the predicates see the same.
     pub(crate) fn scan_filtered(
         &self,
         collection: &str,
         predicates: &[FieldPredicate],
         limit: Option<usize>,
         offset: Option<usize>,
-        // The document as a read returns it; predicates see that document.
-        read_as: impl Fn(Value) -> Value,
     ) -> Result<Vec<Value>> {
         let table = self.txn.open_table(DOCUMENTS).map_err(store_err)?;
         let start = format!("{collection}{SEP}");
@@ -156,7 +164,7 @@ impl StoreSnapshot<'_> {
             .map_err(store_err)?
         {
             let (key, value) = entry.map_err(store_err)?;
-            let document = read_as(parse_stored(key.value(), value.value())?);
+            let document = Form::Read.parse(key.value(), value.value())?;
             if !prepared.matches(&document) {
                 continue;
             }
@@ -177,6 +185,7 @@ impl StoreSnapshot<'_> {
     pub(crate) fn for_each_document(
         &self,
         collection: &str,
+        form: Form,
         mut visit: impl FnMut(String, Value) -> Result<()>,
     ) -> Result<()> {
         #[cfg(test)]
@@ -198,7 +207,7 @@ impl StoreSnapshot<'_> {
                 .unwrap_or_default();
             #[cfg(test)]
             self.store.injected_read_failure(collection, &doc_key)?;
-            visit(doc_key, parse_stored(key.value(), value.value())?)?;
+            visit(doc_key, form.parse(key.value(), value.value())?)?;
         }
         Ok(())
     }

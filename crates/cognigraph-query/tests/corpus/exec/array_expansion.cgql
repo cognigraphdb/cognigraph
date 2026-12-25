@@ -1,0 +1,5 @@
+// binds: {"f": "n"}
+FOR d IN documents
+LET made = [{ n: 1, of: [{ k: 1 }, {}] }, { n: d.title }, d.tags]
+SORT d._key
+RETURN { tags: d.tags[*], names: made[*].n, by: made[*][@f], first: made[*][0], nested: made[*].of[*].k, none: d.title[*].x, last: (made[*].n)[-1] }

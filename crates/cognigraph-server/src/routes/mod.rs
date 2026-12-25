@@ -33,6 +33,8 @@ mod neuron_read_failure_tests;
 pub(crate) mod neuron_transitions;
 #[cfg(feature = "enterprise")]
 pub mod neurons;
+#[cfg(test)]
+mod parallel_mutation_tests;
 #[cfg(feature = "enterprise")]
 pub mod promotions;
 pub mod query;

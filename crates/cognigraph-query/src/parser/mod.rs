@@ -99,14 +99,13 @@ pub fn parse_query(input: &str) -> Result<Query, ParseError> {
 fn build_query(pair: Pair<'_, Rule>) -> Result<Query, ParseError> {
     let mut explain = false;
     let mut analyze = false;
-    // query wraps an optional EXPLAIN [ANALYZE] prefix and either
-    // read_query or mutation_query; iterate its clauses.
+    // query wraps an optional EXPLAIN [ANALYZE] prefix and the statement.
     let mut body = None;
     for part in pair.into_inner() {
         match part.as_rule() {
             Rule::kw_explain => explain = true,
             Rule::kw_analyze => analyze = true,
-            Rule::read_query | Rule::mutation_query => body = Some(part),
+            Rule::statement => body = Some(part),
             _ => {}
         }
     }
@@ -118,7 +117,7 @@ fn build_query(pair: Pair<'_, Rule>) -> Result<Query, ParseError> {
     Ok(query)
 }
 
-/// Build a Query from a read_query or mutation_query pair — also the
+/// Build a Query from a statement or read_query pair — also the
 /// entry point for parenthesized subqueries (their pair IS a read_query).
 /// Subquery bind_vars stay empty; the top-level query collects them all.
 pub(super) fn build_subquery(pair: Pair<'_, Rule>) -> Result<Expr, ParseError> {
@@ -235,9 +234,11 @@ fn hoist_expr(
             }
         }
         Expr::Field { base, .. } => hoist_expr(base, counter, out)?,
-        Expr::Index { base, index } => {
+        // The part holds a subquery only in an index, which never reads the
+        // element.
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             hoist_expr(base, counter, out)?;
-            hoist_expr(index, counter, out)?;
+            hoist_expr(part, counter, out)?;
         }
         Expr::Unary { expr, .. } => hoist_expr(expr, counter, out)?,
         Expr::Binary { left, right, .. } => {
@@ -263,7 +264,8 @@ fn hoist_expr(
         | Expr::String(_)
         | Expr::Number(_)
         | Expr::Bool(_)
-        | Expr::Null => {}
+        | Expr::Null
+        | Expr::Current => {}
     }
     Ok(())
 }
@@ -412,9 +414,9 @@ fn collect_bind_vars_expr(expr: &Expr, vars: &mut BTreeSet<String>) {
         }
         Expr::Subquery(query) => collect_bind_vars_into(query, vars),
         Expr::Field { base, .. } => collect_bind_vars_expr(base, vars),
-        Expr::Index { base, index } => {
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             collect_bind_vars_expr(base, vars);
-            collect_bind_vars_expr(index, vars);
+            collect_bind_vars_expr(part, vars);
         }
         Expr::Conditional {
             condition,
@@ -445,6 +447,11 @@ fn collect_bind_vars_expr(expr: &Expr, vars: &mut BTreeSet<String>) {
                 collect_bind_vars_expr(arg, vars);
             }
         }
-        Expr::Identifier(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
+        Expr::Identifier(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => {}
     }
 }

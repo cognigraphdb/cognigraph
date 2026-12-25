@@ -332,6 +332,24 @@ async fn embed_query_cached(
     Ok(embedding)
 }
 
+/// `graph.embed` for a script: the vector a search route makes of the same
+/// text, from the same cache. The script runs on a thread of its own, outside
+/// the request's tenant, so each call enters `context` again.
+pub(super) fn script_embedder(
+    state: &AppState,
+    context: &crate::tenancy::TenantContext,
+) -> Option<cognigraph_lua::Embedder> {
+    let embedder = state.embedder.clone()?;
+    let (cache, context) = (state.cache.clone(), context.clone());
+    Some(std::sync::Arc::new(move |text: String| {
+        let (embedder, cache) = (embedder.clone(), cache.clone());
+        Box::pin(context.clone().scope(async move {
+            let vector = embed_query_cached(&*embedder, cache.as_deref(), &text).await;
+            vector.map_err(|error| error.0)
+        }))
+    }))
+}
+
 #[cfg(test)]
 #[path = "limit_tests.rs"]
 mod limit_tests;

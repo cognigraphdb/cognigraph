@@ -558,7 +558,9 @@ fn any_expr(expr: &Expr, hit: &impl Fn(&Expr) -> bool) -> bool {
             Expr::Binary { left, right, .. } => any_expr(left, hit) || any_expr(right, hit),
             Expr::FunctionCall { args, .. } => args.iter().any(|arg| any_expr(arg, hit)),
             Expr::Field { base, .. } => any_expr(base, hit),
-            Expr::Index { base, index } => any_expr(base, hit) || any_expr(index, hit),
+            Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
+                any_expr(base, hit) || any_expr(part, hit)
+            }
             Expr::Array(items) => items.iter().any(|item| any_expr(item, hit)),
             Expr::Object(fields) => fields.iter().any(|field| any_expr(&field.value, hit)),
             Expr::Conditional {
@@ -574,6 +576,7 @@ fn any_expr(expr: &Expr, hit: &impl Fn(&Expr) -> bool) -> bool {
             | Expr::Number(_)
             | Expr::Bool(_)
             | Expr::Null
+            | Expr::Current
             | Expr::Subquery(_) => false,
         }
 }
@@ -603,9 +606,9 @@ fn validate_expr(expr: &Expr, scope: &Scope) -> Result<(), ValidationError> {
             }
         }
         Expr::Field { base, .. } => validate_expr(base, scope)?,
-        Expr::Index { base, index } => {
+        Expr::Index { base, index: part } | Expr::Expand { base, each: part } => {
             validate_expr(base, scope)?;
-            validate_expr(index, scope)?;
+            validate_expr(part, scope)?;
         }
         Expr::Conditional {
             condition,
@@ -660,7 +663,12 @@ fn validate_expr(expr: &Expr, scope: &Scope) -> Result<(), ValidationError> {
         // intercepts them before this function runs; reaching one here
         // means an unsupported position.
         Expr::Subquery(_) => return Err(ValidationError::SubqueryPosition),
-        Expr::BindVar(_) | Expr::String(_) | Expr::Number(_) | Expr::Bool(_) | Expr::Null => {}
+        Expr::BindVar(_)
+        | Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Current => {}
     }
 
     Ok(())

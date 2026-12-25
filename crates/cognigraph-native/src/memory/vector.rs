@@ -5,6 +5,7 @@ use cognigraph_core::scoring::embedding_in_range;
 use cognigraph_core::{CogniGraphError, Result, SearchHit, VectorSearchOpts};
 use serde_json::Value;
 
+use crate::row_form::Form;
 use crate::sidecar::{SidecarEntry, VectorSidecar, partition, sidecar_path};
 
 use super::helpers::collection;
@@ -82,7 +83,7 @@ impl NativeBackend {
                             self.sidecar_rebuilds.fetch_add(1, AtomicOrdering::Relaxed);
                             let mut entries = Vec::new();
                             let rows = self.published_store(&state)?;
-                            rows.for_each_document(collection_name, |key, doc| {
+                            rows.for_each_document(collection_name, Form::Stored, |key, doc| {
                                 if let Some((vector, model)) = searchable(&doc) {
                                     entries.push(SidecarEntry::new(key, &vector, model));
                                 }

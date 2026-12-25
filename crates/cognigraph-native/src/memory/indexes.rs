@@ -18,6 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use cognigraph_core::{CogniGraphError, CollectionType, IndexDef, IndexType, Result};
 use serde_json::Value;
 
+use crate::row_form::Form;
 use crate::storage::StoreOp;
 
 use super::candidates::lookup_built;
@@ -411,7 +412,7 @@ impl NativeBackend {
     ) -> Result<HashMap<String, String>> {
         let name = index_name(def);
         let mut map: HashMap<String, String> = HashMap::new();
-        self.for_each_stored_document(state, collection, |key, doc| {
+        self.for_each_indexed_document(state, collection, Form::for_indexes([def]), |key, doc| {
             if let Some(vk) = value_key(def, doc)
                 && let Some(holder) = map.insert(vk, key.to_string())
             {

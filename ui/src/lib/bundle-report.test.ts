@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  bundledPackages,
   firstLoad,
   heavyInFirstLoad,
   type Metafile,
@@ -144,4 +145,24 @@ test("a stylesheet the page does not load is reported", () => {
 test("the page's own stylesheet is not reported", () => {
   const meta = split();
   expect(unloadedStyles(meta, firstLoad(meta, html))).toEqual([]);
+});
+
+test("the bundled packages are those with code in an output, wherever they are installed", () => {
+  const meta = split();
+  const entry = meta.outputs["./chunk-entry.js"];
+  if (entry) {
+    entry.inputs["../ui/node_modules/@antv/algorithm/node_modules/@antv/util/lib/index.js"] = {};
+    entry.inputs["node_modules/react/jsx-runtime.js"] = {};
+  }
+  expect(bundledPackages(meta)).toEqual({
+    packages: [
+      "node_modules/@antv/algorithm/node_modules/@antv/util",
+      "node_modules/@antv/g6",
+      "node_modules/@codemirror/view",
+      "node_modules/@lezer/highlight",
+      "node_modules/antd",
+      "node_modules/react",
+    ],
+    prebuilt: ["node_modules/@antv/g6"],
+  });
 });

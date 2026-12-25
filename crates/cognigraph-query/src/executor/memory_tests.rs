@@ -48,6 +48,31 @@ fn weights_follow_the_documented_formula() {
     assert_eq!(env_weight(&env), 177 + 160 + 16 + 3);
 }
 
+/// A value counted while it is built weighs what it weighs when it is done.
+#[test]
+fn own_weights_add_up_to_the_weight() {
+    fn sum(value: &serde_json::Value) -> u64 {
+        let members = match value {
+            serde_json::Value::Array(items) => items.iter().map(sum).sum(),
+            serde_json::Value::Object(fields) => fields.values().map(sum).sum(),
+            _ => 0,
+        };
+        own_weight(value) + members
+    }
+    let wide: serde_json::Map<_, _> = (0..13).map(|n| (format!("f{n}"), json!([n]))).collect();
+    for value in [
+        json!(null),
+        json!("text"),
+        json!([]),
+        json!({}),
+        json!([1, "ab", [], [[]]]),
+        json!({"k": 1, "name": "x", "list": [1, {"a": "b"}], "none": {}}),
+        json!(wide),
+    ] {
+        assert_eq!(sum(&value), weight(&value), "{value}");
+    }
+}
+
 #[test]
 fn an_unlimited_meter_counts_nothing_and_never_fails() {
     let meter = MemoryMeter::new(None);

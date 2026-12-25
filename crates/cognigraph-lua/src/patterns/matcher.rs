@@ -1,19 +1,18 @@
 //! The pattern matcher of LuaJIT 2.1's `lib_string.c` (`match` and its
-//! helpers), with offsets in place of pointers. Reading past either end
+//! helpers; licence in `LICENSE-LUAJIT`), with offsets in place of pointers. Reading past either end
 //! gives 0, as reading the C strings' terminators does, so a pattern ends at
 //! its first zero byte. Nothing here touches Lua: the caller hands in byte
 //! slices and turns captures into Lua values.
 
-use std::cell::Cell;
-
-use crate::LuaExecutionControl;
+use crate::host::{BYTES_PER_STEP, Meter, Stopped};
 
 /// LuaJIT's `LUA_MAXCAPTURES`.
 pub(super) const MAX_CAPTURES: usize = 32;
 /// LuaJIT's `LJ_MAX_XLEVEL`: deeper matching is "pattern too complex".
 const MAX_DEPTH: u32 = 200;
-/// Matching steps between two checks of the execution control.
-const CHECK_EVERY: u32 = 1 << 10;
+/// Bytes of a class read between two checks. A class can be as long as the
+/// pattern, and a match reads it again for every byte of the subject.
+const CLASS_BYTES: usize = 1 << 12;
 const UNFINISHED: isize = -1;
 const POSITION: isize = -2;
 
@@ -27,36 +26,14 @@ pub(super) enum Fault {
     Stop,
 }
 
+impl From<Stopped> for Fault {
+    fn from(_: Stopped) -> Self {
+        Self::Stop
+    }
+}
+
 fn pattern_error(message: &'static str) -> Fault {
     Fault::Pattern(message)
-}
-
-/// Counts matching steps and asks the control between them.
-pub(super) struct Meter {
-    control: LuaExecutionControl,
-    steps: Cell<u32>,
-}
-
-impl Meter {
-    pub(super) fn new(control: LuaExecutionControl) -> Self {
-        Self {
-            control,
-            steps: Cell::new(0),
-        }
-    }
-
-    fn step(&self) -> Result<(), Fault> {
-        let steps = self.steps.get() + 1;
-        if steps < CHECK_EVERY {
-            self.steps.set(steps);
-            return Ok(());
-        }
-        self.steps.set(0);
-        if self.control.check().is_err() {
-            return Err(Fault::Stop);
-        }
-        Ok(())
-    }
 }
 
 pub(super) struct Matcher<'a> {
@@ -118,6 +95,15 @@ impl<'a> Matcher<'a> {
             .ok_or_else(|| pattern_error("invalid pattern capture"))
     }
 
+    /// Before each byte of a class: a check every `CLASS_BYTES` of the pattern.
+    #[inline(always)]
+    fn class_byte(&self, p: usize) -> Result<(), Stopped> {
+        if p.is_multiple_of(CLASS_BYTES) {
+            return self.meter.check();
+        }
+        Ok(())
+    }
+
     #[inline(always)]
     fn class_end(&self, p: usize) -> Result<usize, Fault> {
         let mut p = p;
@@ -135,6 +121,7 @@ impl<'a> Matcher<'a> {
                     p += 1;
                 }
                 loop {
+                    self.class_byte(p)?;
                     if self.p(p) == 0 {
                         return Err(pattern_error("malformed pattern (missing ']')"));
                     }
@@ -152,7 +139,7 @@ impl<'a> Matcher<'a> {
         }
     }
 
-    fn match_bracket_class(&self, c: u8, p: usize, ec: usize) -> bool {
+    fn match_bracket_class(&self, c: u8, p: usize, ec: usize) -> Result<bool, Stopped> {
         let mut p = p;
         let mut sig = true;
         if self.p(p + 1) == b'^' {
@@ -162,32 +149,33 @@ impl<'a> Matcher<'a> {
         loop {
             p += 1;
             if p >= ec {
-                return !sig;
+                return Ok(!sig);
             }
+            self.class_byte(p)?;
             if self.p(p) == b'%' {
                 p += 1;
                 if match_class(c, self.p(p)) {
-                    return sig;
+                    return Ok(sig);
                 }
             } else if self.p(p + 1) == b'-' && p + 2 < ec {
                 p += 2;
                 if self.p(p - 2) <= c && c <= self.p(p) {
-                    return sig;
+                    return Ok(sig);
                 }
             } else if self.p(p) == c {
-                return sig;
+                return Ok(sig);
             }
         }
     }
 
     #[inline(always)]
-    fn single_match(&self, c: u8, p: usize, ep: usize) -> bool {
-        match self.p(p) {
+    fn single_match(&self, c: u8, p: usize, ep: usize) -> Result<bool, Stopped> {
+        Ok(match self.p(p) {
             b'.' => true,
             b'%' => match_class(c, self.p(p + 1)),
-            b'[' => self.match_bracket_class(c, p, ep - 1),
+            b'[' => self.match_bracket_class(c, p, ep - 1)?,
             literal => literal == c,
-        }
+        })
     }
 
     fn match_balance(&self, s: usize, p: usize) -> Result<Option<usize>, Fault> {
@@ -200,7 +188,7 @@ impl<'a> Matcher<'a> {
         let (open, close) = (self.p(p), self.p(p + 1));
         let mut depth = 1;
         for (index, &c) in self.src.iter().enumerate().skip(s + 1) {
-            self.meter.step()?;
+            self.meter.work(1)?;
             if c == close {
                 depth -= 1;
                 if depth == 0 {
@@ -215,8 +203,8 @@ impl<'a> Matcher<'a> {
 
     fn max_expand(&mut self, s: usize, p: usize, ep: usize) -> Result<Option<usize>, Fault> {
         let mut i = 0;
-        while s + i < self.src.len() && self.single_match(self.src[s + i], p, ep) {
-            self.meter.step()?;
+        while s + i < self.src.len() && self.single_match(self.src[s + i], p, ep)? {
+            self.meter.work(1)?;
             i += 1;
         }
         loop {
@@ -236,7 +224,7 @@ impl<'a> Matcher<'a> {
             if let Some(end) = self.do_match(s, ep + 1)? {
                 return Ok(Some(end));
             }
-            if s < self.src.len() && self.single_match(self.src[s], p, ep) {
+            if s < self.src.len() && self.single_match(self.src[s], p, ep)? {
                 s += 1;
             } else {
                 return Ok(None);
@@ -276,11 +264,12 @@ impl<'a> Matcher<'a> {
         let Ok(len) = usize::try_from(len) else {
             return Ok(None);
         };
-        if self.src.len() - s >= len && self.src[init..init + len] == self.src[s..s + len] {
-            Ok(Some(s + len))
-        } else {
-            Ok(None)
+        if self.src.len() - s < len {
+            return Ok(None);
         }
+        self.meter.work((len / BYTES_PER_STEP) as u32)?;
+        let same = self.src[init..init + len] == self.src[s..s + len];
+        Ok(same.then_some(s + len))
     }
 
     fn do_match(&mut self, s: usize, p: usize) -> Result<Option<usize>, Fault> {
@@ -290,7 +279,7 @@ impl<'a> Matcher<'a> {
         }
         // Each pass of the loop below consumes pattern, so counting entries
         // (and the scanning loops) bounds the work.
-        self.meter.step()?;
+        self.meter.work(1)?;
         let (mut s, mut p) = (s, p);
         let result = loop {
             match self.p(p) {
@@ -316,8 +305,8 @@ impl<'a> Matcher<'a> {
                     }
                     let ep = self.class_end(p)?;
                     let previous = if s == 0 { 0 } else { self.src[s - 1] };
-                    if self.match_bracket_class(previous, p, ep - 1)
-                        || !self.match_bracket_class(self.s(s), p, ep - 1)
+                    if self.match_bracket_class(previous, p, ep - 1)?
+                        || !self.match_bracket_class(self.s(s), p, ep - 1)?
                     {
                         break None;
                     }
@@ -338,7 +327,7 @@ impl<'a> Matcher<'a> {
                 }
                 _ => {
                     let ep = self.class_end(p)?;
-                    let m = s < self.src.len() && self.single_match(self.src[s], p, ep);
+                    let m = s < self.src.len() && self.single_match(self.src[s], p, ep)?;
                     match self.p(ep) {
                         b'?' => {
                             if m && let Some(end) = self.do_match(s + 1, ep + 1)? {

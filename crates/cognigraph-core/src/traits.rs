@@ -46,6 +46,20 @@ pub trait GraphBackend: Send + Sync {
     async fn create_document(&self, collection: &str, doc: serde_json::Value)
     -> Result<DocumentId>;
 
+    /// [`GraphBackend::create_document`], returning the document it stored, as
+    /// a read returns it. The default reads it back, so what it returns can
+    /// already be somebody else's version, or null when they deleted it; a
+    /// store that commits in one step overrides this.
+    async fn insert_document(
+        &self,
+        collection: &str,
+        doc: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let id = self.create_document(collection, doc).await?;
+        let stored = self.get_document(collection, &id.key).await?;
+        Ok(stored.unwrap_or_default())
+    }
+
     /// Retrieve a document by key. Returns None if not found.
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<serde_json::Value>>;
 
@@ -287,6 +301,32 @@ pub trait GraphBackend: Send + Sync {
         ))
     }
 
+    /// The keys, in order, of the edges that lead from one vertex to another in
+    /// one relation: mostly one or none. [`Self::upsert_edge`] changes the
+    /// first of them.
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        let edges = self
+            .get_edges(collection, from, Direction::Outbound)
+            .await?;
+        let mut keys: Vec<String> = edges
+            .iter()
+            .filter(|edge| {
+                let text = |field: &str| edge.get(field).and_then(serde_json::Value::as_str);
+                text("_to") == Some(to)
+                    && text("relation_type").unwrap_or_default() == relation_type
+            })
+            .filter_map(|edge| Some(edge.get("_key")?.as_str()?.to_owned()))
+            .collect();
+        keys.sort();
+        Ok(keys)
+    }
+
     /// Execute a batch of writes atomically: either every operation
     /// applies or none does. Backends without transactional batches keep
     /// the default. Returns the resulting document per op (null for
@@ -315,6 +355,18 @@ pub trait GraphBackend: Send + Sync {
     ) -> Result<Vec<serde_json::Value>> {
         Err(crate::CogniGraphError::BackendError(
             "conditional updates unavailable".into(),
+        ))
+    }
+
+    /// Start noting who writes to `collection`, before reading what a later
+    /// write will be computed from. A backend that answers this refuses the
+    /// writes made inside [`WriteWatch::guard`] as described there, whichever
+    /// of its methods they are made with, and notes every other write. One
+    /// that cannot keeps this error, and a caller that needs the guard fails
+    /// before it has written anything.
+    async fn watch_writes(&self, _collection: &str) -> Result<WriteWatch> {
+        Err(crate::CogniGraphError::BackendError(
+            "conditional writes unavailable".into(),
         ))
     }
 

@@ -54,10 +54,11 @@ The cache is not a simple key-value store. It is a **continuous retrieval signal
    eviction order as it was; a hit shares the cached list rather than
    copying it.
 6. **Invalidation**: Managed document, relationship, construction,
-   neuron-transition, batch, read-write CGQL, and write-capable Lua routes
-   invalidate result caches conservatively. An
-   invalidation generation prevents an older in-flight search from repopulating
-   stale results. Direct storage writes outside the server require explicit
+   neuron-transition and batch routes invalidate result caches conservatively.
+   So does a CGQL statement or a Lua script that has tried to write, whether it
+   ended well or not; one that only read leaves them. An invalidation
+   generation prevents an older in-flight search from repopulating stale
+   results. Direct storage writes outside the server require explicit
    clearing.
 
 ### Cache-Assisted Retrieval (Semantic, Hybrid and Graph-Augmented Search)

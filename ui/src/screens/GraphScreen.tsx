@@ -32,12 +32,20 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
   // and the edge collection comes from this tenant's actual catalog.
   const [startVertex, setStartVertex] = useState("");
   const [edgeCollections, setEdgeCollections] = useState<string[]>([]);
-  const [edgeCollection, setEdgeCollection] = useState<string>();
+  const [followed, setFollowed] = useState<string[]>([]);
+  const [uniqueVertices, setUniqueVertices] = useState("path");
   const [direction, setDirection] = useState("outbound");
   const [depth, setDepth] = useState(2);
   const [minConfidence, setMinConfidence] = useState(0.5);
   const [mode, setMode] = useState<"visual" | "json">("visual");
-  const inputKey = JSON.stringify([startVertex, edgeCollection, direction, depth, minConfidence]);
+  const inputKey = JSON.stringify([
+    startVertex,
+    followed,
+    uniqueVertices,
+    direction,
+    depth,
+    minConfidence,
+  ]);
   const { state: result, run: runResult } = useRequestResult<{
     graph: ExplorerGraph;
     positions: Positions;
@@ -72,7 +80,8 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
             "/graph/traverse",
             {
               start_vertex: vertexId,
-              edge_collection: edgeCollection,
+              edge_collections: followed,
+              unique_vertices: uniqueVertices,
               direction,
               min_depth: 1,
               max_depth: depth,
@@ -118,7 +127,8 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
       api,
       depth,
       direction,
-      edgeCollection,
+      followed,
+      uniqueVertices,
       minConfidence,
       notify,
       graph,
@@ -144,13 +154,13 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
           .filter((info) => info.collection_type === "edge")
           .map((info) => info.name);
         setEdgeCollections(edges);
-        setEdgeCollection((current) => current ?? edges[0]);
+        setFollowed((current) => (current.length > 0 ? current : edges.slice(0, 1)));
       })
       .catch(() => setEdgeCollections([]));
   }, [api]);
 
   const traverse = () => {
-    if (!startVertex.trim() || !edgeCollection) return;
+    if (!startVertex.trim() || followed.length === 0) return;
     void loadTraversal(startVertex.trim());
   };
 
@@ -172,11 +182,11 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
   // the edge was written to, so it appears regardless of the toolbar state.
   const edgeCreated = (from: string, collection: string) => {
     setEdgeDialog(false);
-    if (collection === edgeCollection && graph?.nodes.some((node) => node.id === from)) {
+    if (followed.includes(collection) && graph?.nodes.some((node) => node.id === from)) {
       void loadTraversal(from, true);
     } else {
       setStartVertex(from);
-      setEdgeCollection(collection);
+      setFollowed([collection]);
       setCreatedTraversal({ vertexId: from });
     }
   };
@@ -209,13 +219,15 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
             value={startVertex}
           />
         </Form.Item>
-        <Form.Item label="Edge collection" required>
+        <Form.Item label="Edge collections" required>
           <Select
             disabled={edgeCollections.length === 0}
-            onChange={setEdgeCollection}
+            maxTagCount="responsive"
+            mode="multiple"
+            onChange={setFollowed}
             options={edgeCollections.map((name) => ({ label: name, value: name }))}
             placeholder={edgeCollections.length === 0 ? "None in this tenant" : "Select"}
-            value={edgeCollection}
+            value={followed}
           />
         </Form.Item>
         <Form.Item label="Direction">
@@ -227,6 +239,16 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
               { label: "Any", value: "any" },
             ]}
             value={direction}
+          />
+        </Form.Item>
+        <Form.Item label="Paths">
+          <Select
+            onChange={setUniqueVertices}
+            options={[
+              { label: "Every path", value: "path" },
+              { label: "One per vertex", value: "global" },
+            ]}
+            value={uniqueVertices}
           />
         </Form.Item>
         <Form.Item label="Maximum depth">
@@ -257,7 +279,7 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
               <Play aria-hidden="true" size={17} weight="fill" />
             )
           }
-          disabled={running || !startVertex.trim() || !edgeCollection}
+          disabled={running || !startVertex.trim() || followed.length === 0}
           type="primary"
         >
           {running ? "Running…" : "Run traversal"}
@@ -311,7 +333,7 @@ export function GraphScreen({ api, notify, onOpenDocument }: GraphScreenProps) {
         <CreateEdgeDialog
           api={api}
           edgeCollections={edgeCollections}
-          initialCollection={edgeCollection}
+          initialCollection={followed[0]}
           initialFrom={selectedNodeId ?? (startVertex.trim() || undefined)}
           nodes={graph?.nodes ?? []}
           notify={notify}

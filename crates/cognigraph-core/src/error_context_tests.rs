@@ -48,6 +48,12 @@ fn every_variant() -> Vec<CogniGraphError> {
             operation: "graph.traverse".into(),
             source: Box::new(CogniGraphError::ValidationError("depth".into())),
         },
+        CogniGraphError::InScript {
+            source: Box::new(CogniGraphError::DocumentConflict("d".into())),
+            line: Some(3),
+            traceback: Some("stack traceback:".into()),
+            raised: Some(Box::new(serde_json::json!({ "code": "mine" }))),
+        },
     ]
 }
 
@@ -118,4 +124,27 @@ fn a_script_error_reads_as_a_lua_script_error() {
         };
         assert_eq!(error.to_string(), "Lua script error: boom");
     }
+}
+
+#[test]
+fn the_code_of_a_wrapped_error_is_its_own() {
+    let conflict = CogniGraphError::DocumentConflict("notes/a".into());
+    let wrapped = CogniGraphError::InScript {
+        source: Box::new(CogniGraphError::InOperation {
+            operation: "graph.create_document".into(),
+            source: Box::new(conflict),
+        }),
+        line: Some(3),
+        traceback: None,
+        raised: None,
+    };
+    assert_eq!(wrapped.code(), "document_conflict");
+    assert!(matches!(
+        wrapped.innermost(),
+        CogniGraphError::DocumentConflict(_)
+    ));
+    assert_eq!(
+        wrapped.to_string(),
+        "graph.create_document: Document conflict: notes/a"
+    );
 }

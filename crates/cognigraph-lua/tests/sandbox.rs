@@ -33,6 +33,7 @@ fn script_globals_are_an_exact_allow_list() {
             "math",
             "next",
             "pairs",
+            "params",
             "pcall",
             "rawequal",
             "rawget",
@@ -46,6 +47,7 @@ fn script_globals_are_an_exact_allow_list() {
             "tostring",
             "type",
             "unpack",
+            "utf8",
             "xpcall"
         ])
     );
@@ -102,7 +104,7 @@ fn instruction_limit_cannot_be_lifted_by_reenabling_the_jit() {
         "coroutine.wrap(function() while true do end end)()",
     ] {
         let engine = engine();
-        engine.set_instruction_limit(50_000);
+        engine.set_instruction_limit(Some(50_000));
         let error = engine.execute(script).unwrap_err().to_string();
         assert!(error.contains("instruction limit"), "{script}: {error}");
     }

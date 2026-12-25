@@ -86,6 +86,10 @@ spec:
               value: {{ include "cognigraph.whole" (list "server.cgql.maxSourceRows" .Values.server.cgql.maxSourceRows) | quote }}
             - name: COGNIGRAPH_CGQL_TIME_BUDGET_MS
               value: {{ include "cognigraph.whole" (list "server.cgql.timeBudgetMs" .Values.server.cgql.timeBudgetMs) | quote }}
+            - name: COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES
+              value: {{ include "cognigraph.whole" (list "server.cgql.maxConcurrentQueries" .Values.server.cgql.maxConcurrentQueries) | quote }}
+            - name: COGNIGRAPH_CGQL_MAX_MEMORY_BYTES
+              value: {{ include "cognigraph.whole" (list "server.cgql.maxMemoryBytes" .Values.server.cgql.maxMemoryBytes) | quote }}
             - name: COGNIGRAPH_LUA_INSTRUCTION_LIMIT
               value: {{ include "cognigraph.whole" (list "server.lua.instructionLimit" .Values.server.lua.instructionLimit) | quote }}
             - name: COGNIGRAPH_QUERY_CACHE_ENABLED

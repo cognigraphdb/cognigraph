@@ -83,7 +83,7 @@ itself.
 ## Cache and index maintenance
 
 - Server document, relationship, construction, neuron-transition, batch,
-  read-write CGQL, write-capable Lua, and other managed mutation routes clear
+  CGQL statements and Lua scripts that write, and other managed mutation routes clear
   search results conservatively. Public opaque backend-query routes are
   disabled. Invalidation is dependency-safe rather than
   limited to the collection named in the cache key, because

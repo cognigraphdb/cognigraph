@@ -67,9 +67,16 @@ cognigraph/
 │   ├── cognigraph-lua/           # Lua scripting engine
 │   │   └── src/
 │   │       ├── lib.rs
-│   │       ├── runtime.rs        # LuaEngine: sandboxed VM, instruction limits
+│   │       ├── runtime.rs        # LuaEngine: builds the VM, runs a script with its parameters
+│   │       ├── sandbox.rs        # Which globals a script has
 │   │       ├── control.rs        # Shared deadline, instruction count, cancellation
-│   │       └── bindings.rs       # Graph primitives exposed to Lua
+│   │       ├── stack.rs          # How deeply a script may nest its calls
+│   │       ├── values.rs         # Lua values to JSON and back
+│   │       ├── failure.rs        # ScriptFailure: what stopped a script
+│   │       ├── bindings/         # `graph`: documents, edges, search, transactions
+│   │       ├── transaction/      # Buffered writes, noted reads, commit and rerun
+│   │       ├── patterns/         # String patterns within the script's limits
+│   │       └── characters.rs     # `utf8`: text by character
 │   ├── cognigraph-artifacts/     # Shared M21-M24 CAS verification and offline custody bundles (Enterprise)
 │   │   └── src/
 │   │       ├── cas.rs            # Read-only tenant-scoped content-address verification
@@ -267,7 +274,7 @@ the hot record. Retention never means destructive purge in M17.
 3. **Handler** accesses shared `AppState` containing backend, embedder, and cache.
 4. For search routes: **Cache** is checked first. Strong similarity hits are returned directly. Above-floor weaker matches only reorder the fresh search results (a continuously weighted cached rank term); they never add a document. At or below the floor the fresh result is used without claiming cache assistance.
 5. **GraphBackend** dispatches typed operations to Native storage. HTTP and Lua execute parsed CGQL with the same collection guards and explicit read/write permissions.
-6. Server mutation-capable routes perform **dependency-safe result-cache invalidation** after the attempt (or after commit for typed single operations). This includes read-write CGQL and write-capable Lua. Writes made outside the server require an explicit result-cache clear.
+6. Server mutation-capable routes perform **dependency-safe result-cache invalidation** after the attempt (or after commit for typed single operations). This includes every CGQL statement and Lua script that tried to write. Writes made outside the server require an explicit result-cache clear.
 7. **Response** is serialized as JSON and returned to the client.
 
 Job submission returns after the durable record is committed. Later job work

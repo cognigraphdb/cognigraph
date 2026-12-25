@@ -10,12 +10,14 @@ use serde_json::json;
 fn request(max_depth: u32) -> TraverseRequest {
     TraverseRequest {
         start_vertex: "v/n0".into(),
-        edge_collection: "links".into(),
+        edge_collection: Some("links".into()),
+        edge_collections: None,
         max_depth,
         min_depth: 1,
         direction: Direction::Any,
         min_confidence: None,
         path_decay: 1.0,
+        unique_vertices: UniqueVertices::Path,
     }
 }
 
@@ -76,6 +78,7 @@ async fn traverse_refuses_depth_above_the_cap_and_a_traversal_past_its_budget() 
         assert!(message.contains(way), "{way}: {message}");
     }
 
-    let Json(body) = traverse(State(state), Json(request(3))).await.unwrap();
+    let answer = traverse(State(state), Json(request(3))).await.unwrap();
+    let body = answer.json();
     assert_eq!(body["count"], json!(9 + 72 + 504));
 }

@@ -82,6 +82,32 @@ the push hook, and of the daily dependency drift run) reports a pin whose tag no
 resolves to another digest; refresh it by replacing the digest with the one
 `docker buildx imagetools inspect IMAGE:TAG` prints.
 
+#### Licences in the image
+
+`/usr/share/licenses/cognigraph` in the image holds the product's own licences
+and the notices of the libraries it contains. The image has no shell; copy the
+folder out of a container that is never started:
+
+```sh
+docker create --name cognigraph-licenses cognigraph/cognigraph:latest
+docker cp cognigraph-licenses:/usr/share/licenses/cognigraph ./cognigraph-licenses
+docker rm cognigraph-licenses
+```
+
+| File | Holds |
+|---|---|
+| `LICENSE`, `LICENSE-COMMERCIAL` | The licences of CogniGraph |
+| `LICENSE-LUAJIT` | The notices of LuaJIT and Lua, for the parts translated from them |
+| `THIRD-PARTY-NOTICES.txt` | Every crate linked into the two binaries, musl, and every package in the console, each with its version, its licence and the texts that apply to it |
+| `rust-standard-library.html` | The notices of the Rust standard library, as Rust ships them |
+
+The image build writes the notices from the two lockfiles, for its own edition.
+`bun scripts/third-party-notices.ts --check` (part of `task ci`; build the
+console first) fails when a library has no notice text. Record where the text
+comes from in `scripts/policies/notice-exceptions.json`: another package from
+the same repository, a file in `licenses/`, or a section of the package's own
+README.
+
 ### Bare binary
 
 ```sh
@@ -97,7 +123,9 @@ jobs together, and exits within `COGNIGRAPH_SHUTDOWN_TIMEOUT_SECS` (25 s by
 default; set it below the orchestrator's stop grace period). systemd
 `Type=exec` works as-is. A connection must deliver each request head within
 `COGNIGRAPH_HEADER_READ_TIMEOUT_SECS` and the server holds at most
-`COGNIGRAPH_MAX_CONNECTIONS` connections ([configuration](configuration.md)).
+`COGNIGRAPH_MAX_CONNECTIONS` connections. A client that takes nothing of its
+answer for `COGNIGRAPH_REQUEST_TIMEOUT_SECS` is disconnected
+([configuration](configuration.md)).
 Supported build platforms are Linux `amd64`/`arm64` and macOS Apple
 Silicon: CI builds both editions on arm64 macOS and runs
 `scripts/check-platform-smoke.ts` (`task platform-smoke`: startup, `/health/database`, an
@@ -167,10 +195,12 @@ both editions.
   chart's `metrics.serviceMonitor.bearerTokenSecret`).
   Every answer is counted, including a 408 from the request timeout and a
   429 from the rate limiter.
-- Load envelope (single node, in-memory, 2026-07-03 benchmarks): ~135k
-  point reads/s and ~120k pushdown CGQL queries/s at 128 concurrent
-  clients with p99 < 3 ms; vector search saturates CPU around 13k req/s
-  (rayon parallelizes each query across all cores). See the [dated benchmark results](../research/benchmarks/native-backend.md).
+- Load envelope (single node with 12 CPU threads, 2026-12-25 benchmarks): ~110k
+  point reads/s with p99 < 3 ms and ~75k small CGQL queries/s with p99 < 4 ms at
+  128 concurrent clients; vector search saturates CPU around 20k req/s
+  (rayon parallelizes each query across all cores). Durable single writes reach
+  ~220/s, whatever the number of clients, and batches of 100 ~115/s: put writes
+  into batches. See the [dated benchmark results](../research/benchmarks/native-backend.md).
 
 ### Errors and logs
 
@@ -208,17 +238,35 @@ both editions.
 
 ## Capacity notes
 
-- Resident mode holds all documents in RAM; with embedded vectors, RAM ~=
-  dataset size. `sidecar` cuts vector RAM ~7x; `paged` keeps only keys + an
-  LRU cache resident for datasets larger than RAM.
+- Resident mode holds all documents in RAM, and small documents take several
+  times their size as JSON: 400,000 documents with five short fields (47 MiB of
+  JSON) take about 440 MiB, 4,000 with a text of 50 KB (191 MiB) about 290 MiB,
+  without the page cache.
+  Embedded vectors come on top; `sidecar` cuts vector RAM ~7x. `paged` keeps
+  only keys and an LRU cache for datasets larger than RAM: the same two stores
+  take 50 and 23 MiB once they are open.
+- Both modes read the file through a page cache of up to
+  `COGNIGRAPH_PAGE_CACHE_BYTES` (1 GiB by default), which fills as the store is
+  read and written, up to the size of the file.
 - Budgets (`COGNIGRAPH_CGQL_*`, `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`) are the guardrails against
   untrusted queries. An HTTP CGQL query runs on its own thread, at most
   `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` at once, so long queries do not
   keep health checks and other requests waiting. It is ended by its time
   budget (nine tenths of the request timeout by default) or by its request
-  going away. Worst-case CGQL memory is that limit times
-  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, which also caps what each Lua script
-  allocates.
+  going away. Plan three times that limit times
+  `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` for queries and scripts at their worst.
+  Two of the three are for those that run: the budget caps what a query keeps,
+  what a script allocates and, counted apart, each value a script returns,
+  writes or binds, and the text of an answer is written while its rows are
+  still there. With the defaults, a machine with 12 CPUs would need 36 GiB for
+  that. Lower one of the two where memory is short, always in a container:
+  the number of CPUs is the machine's when the container has no CPU limit.
+- The third is for finished answers. An answer stays in memory until its client
+  has taken it, without a slot. While such answers hold as much as all slots
+  together may, new queries and scripts wait. A client that takes nothing
+  is disconnected after `COGNIGRAPH_REQUEST_TIMEOUT_SECS`.
+- The process keeps freed memory to use it again; in the image it does not give
+  it back when a load ends. What it holds after a peak is not what it needs.
 - Single-node by design. HA/replication is out of scope for this phase;
   disaster recovery composes tested backend recovery, an M24 artifact bundle,
   and separately retained configuration/trust/secrets. No one component is a
@@ -284,14 +332,18 @@ document's stored `embedding`, so the document inspector does not show it. To ke
 `LIMIT` or set `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS`.
 
 Document content keeps the server's number text in the Collections screen,
-the document inspector and Query results: an integer past 2^53 such as
+the document inspector, Query results and Lua results: an integer past 2^53 such as
 `9007199254740993` and a float written as `1.0` are shown as stored, and an
 inspector edit sends them back unchanged, including when it resends a
 top-level object because a value inside it changed. This relies on the
 browser's `JSON.rawJSON` and the source text `JSON.parse` passes to a
 reviver; a browser without them shows such numbers as JavaScript prints them. Other screens
-(search results, Lua, Graph, Construct) show numbers as JavaScript prints
+(search results, Graph, Construct) show numbers as JavaScript prints
 them; their raw response is the download.
+
+The Lua screen sends the JSON of its **Parameters** field as `params`. When a
+script fails, the editor marks the line, and the result shows the message with
+the traceback under it.
 
 The Graph screen shows at most 300 nodes. A traversal or **Expand from
 here** that reaches more keeps the nodes already shown, adds the nearest

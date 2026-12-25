@@ -5,7 +5,8 @@
 //! persistent (redb write-through) — the persistent pass is H4, measuring
 //! commit cost under concurrent writes (seed rate = sequential write
 //! throughput; the pure-write and mixed cells expose it under load).
-//! Run: cargo bench -p cognigraph-server --bench load
+//! Run: cargo bench -p cognigraph-server --bench load [-- part of a workload's name]
+//! `LOAD_SERVER` names another server binary to compare with.
 
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -72,7 +73,9 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
 
     // env_clear + a scratch cwd: the project .env must not leak in (it
     // contains API keys or local store settings).
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cognigraph-server"));
+    let server = std::env::var("LOAD_SERVER");
+    let server = server.unwrap_or(env!("CARGO_BIN_EXE_cognigraph-server").into());
+    let mut command = Command::new(server);
     command
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -130,7 +133,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
                         "embedding": vector(i as u64),
                     });
                     let response = client
-                        .post(format!("{base}/documents"))
+                        .post(format!("{base}/api/documents"))
                         .json(&body)
                         .send()
                         .await
@@ -157,14 +160,14 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
 
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "GET point read", concurrency, |n| {
-                Request::Get(format!("/documents/bench/k{}", n as usize % DOCS))
+                Request::Get(format!("/api/documents/bench/k{}", n as usize % DOCS))
             })
             .await;
         }
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "POST search/query (CGQL)", concurrency, |_| {
                 Request::Post(
-                    "/search/query".into(),
+                    "/api/search/query".into(),
                     serde_json::json!({
                         "query": "FOR d IN bench FILTER d.category == \"c3\" LIMIT 10 RETURN d.title",
                     }),
@@ -175,7 +178,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "POST search/vector", concurrency, |n| {
                 Request::Post(
-                    "/search/vector".into(),
+                    "/api/search/vector".into(),
                     serde_json::json!({
                         "collection": "bench",
                         "vector": vector(n),
@@ -189,7 +192,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "POST insert (pure write)", concurrency, |n| {
                 Request::Post(
-                    "/documents".into(),
+                    "/api/documents".into(),
                     serde_json::json!({
                         "collection": "bench_inserts",
                         "value": n,
@@ -209,7 +212,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
                         })
                     })
                     .collect();
-                Request::Post("/batch".into(), serde_json::json!({ "ops": ops }))
+                Request::Post("/api/batch".into(), serde_json::json!({ "ops": ops }))
             })
             .await;
         }
@@ -217,14 +220,14 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
             run_cell(&client, &base, "mixed 90% read / 10% write", concurrency, |n| {
                 if n % 10 == 0 {
                     Request::Post(
-                        "/documents".into(),
+                        "/api/documents".into(),
                         serde_json::json!({
                             "collection": "bench_writes",
                             "value": n,
                         }),
                     )
                 } else {
-                    Request::Get(format!("/documents/bench/k{}", n as usize % DOCS))
+                    Request::Get(format!("/api/documents/bench/k{}", n as usize % DOCS))
                 }
             })
             .await;
@@ -244,6 +247,10 @@ async fn run_cell(
     concurrency: usize,
     make: fn(u64) -> Request,
 ) {
+    let named = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
+    if named.is_some_and(|named| !name.contains(named.as_str())) {
+        return;
+    }
     let deadline = Instant::now() + Duration::from_secs_f64(CELL_SECS);
     let counter = Arc::new(AtomicU64::new(0));
     let mut workers = Vec::new();

@@ -15,6 +15,8 @@ export const string: Check = (value) => typeof value === "string";
 export const nonEmptyString: Check = (value) => typeof value === "string" && value !== "";
 export const boolean: Check = (value) => typeof value === "boolean";
 export const count: Check = (value) => Number.isSafeInteger(value) && (value as number) >= 0;
+/** Any JSON value, null included. */
+export const present: Check = (value) => value !== undefined;
 export const optional =
   (check: Check): Check =>
   (value) =>

@@ -72,6 +72,7 @@ async fn a_panicking_handler_answers_500_and_is_counted_and_logged() {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
         let body: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(body["error"], PANIC_MESSAGE, "{path}");
+        assert_eq!(body["code"], "internal_error", "{path}");
     }
     assert_eq!(
         metric(&observability, "cognigraph_handler_panics_total"),

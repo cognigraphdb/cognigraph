@@ -30,6 +30,8 @@ pub(super) fn samples() -> Vec<(usize, Vec<String>)> {
              --max-record-bytes 10 --max-expanded-bytes 10 --max-files 10",
         ),
         (1, "query --write --bind k=1 RETURN"),
+        (1, "lua --param k=1 f.lua"),
+        (1, "lua --params {} -"),
         (2, "doc get c k"),
         (2, "doc list c --limit 5 --offset 0"),
         (2, "doc put c {}"),
@@ -233,6 +235,7 @@ pub(super) fn source_flags() -> BTreeSet<String> {
     let sources = [
         args,
         include_str!("embed.rs").to_string(),
+        include_str!("script.rs").to_string(),
         include_str!("arangodump/options.rs").to_string(),
     ];
     let mut flags = BTreeSet::new();

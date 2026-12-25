@@ -66,7 +66,8 @@ pub struct AppState {
     pub cgql_budget: cognigraph_query::ExecutionBudget,
     /// Bounds how many CGQL queries execute at once.
     pub cgql_slots: crate::cgql_runner::CgqlSlots,
-    pub lua_instruction_limit: u32,
+    /// Instructions one Lua script may run; `None` is no limit.
+    pub lua_instruction_limit: Option<u64>,
     /// Default TTL for newly issued API tokens (0 = non-expiring).
     pub token_ttl_secs: u64,
     /// Externally pinned M19 governance-root public key. This value comes from
@@ -174,7 +175,7 @@ impl AppState {
             jwt: None,
             cgql_budget: cognigraph_query::ExecutionBudget::default(),
             cgql_slots: crate::cgql_runner::CgqlSlots::default(),
-            lua_instruction_limit: 0,
+            lua_instruction_limit: Some(cognigraph_lua::DEFAULT_INSTRUCTION_LIMIT),
             token_ttl_secs: 0,
             #[cfg(feature = "enterprise")]
             governance_root_public_key: None,

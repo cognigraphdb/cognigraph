@@ -225,6 +225,10 @@ impl GraphBackend for RoutedBackend {
         self.store()?.create_document(collection, doc).await
     }
 
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        self.store()?.insert_document(collection, doc).await
+    }
+
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
         self.store()?.get_document(collection, key).await
     }
@@ -353,6 +357,18 @@ impl GraphBackend for RoutedBackend {
             .await
     }
 
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        self.store()?
+            .edge_keys(collection, from, to, relation_type)
+            .await
+    }
+
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
         self.store()?.execute_batch(ops).await
     }
@@ -371,6 +387,10 @@ impl GraphBackend for RoutedBackend {
         merges: Vec<Value>,
     ) -> Result<Vec<Value>> {
         self.store()?.apply_updates(watch, merges).await
+    }
+
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        self.store()?.watch_writes(collection).await
     }
 
     async fn traverse(
@@ -543,6 +563,10 @@ impl GraphBackend for TenantScoped {
         scoped!(self, self.inner.create_document(collection, doc))
     }
 
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        scoped!(self, self.inner.insert_document(collection, doc))
+    }
+
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
         scoped!(self, self.inner.get_document(collection, key))
     }
@@ -677,6 +701,19 @@ impl GraphBackend for TenantScoped {
         )
     }
 
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        scoped!(
+            self,
+            self.inner.edge_keys(collection, from, to, relation_type)
+        )
+    }
+
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<Value>> {
         scoped!(self, self.inner.execute_batch(ops))
     }
@@ -695,6 +732,10 @@ impl GraphBackend for TenantScoped {
         merges: Vec<Value>,
     ) -> Result<Vec<Value>> {
         scoped!(self, self.inner.apply_updates(watch, merges))
+    }
+
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        scoped!(self, self.inner.watch_writes(collection))
     }
 
     async fn traverse(

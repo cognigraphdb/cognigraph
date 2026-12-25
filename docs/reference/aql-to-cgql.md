@@ -29,8 +29,9 @@ directory into a new Native store.
    query text, between backticks if they are not identifiers.
 5. **Bracket access reads one part.** `d["attr"]`, `d[@key]`, `arr[0]` and
    `arr[-1]` work; a range (`arr[1..3]`) does not. Use `SLICE`.
-6. **No array operators.** `arr[*]`, `arr[* FILTER …]`, `ALL IN`, `ANY IN`,
-   `NONE IN`: rewrite as a subquery or `FOR` over the array.
+6. **Of the array operators only `[*]`.** `arr[*]` and `arr[*].attr` work;
+   `arr[* FILTER …]`, `[**]`, `ALL IN`, `ANY IN` and `NONE IN` do not: rewrite
+   them as a subquery, `FLATTEN` or `FOR` over the array.
 7. **One `LIMIT`, one `SORT`, and `FILTER` may not follow them.** AQL lets you
    filter after a limit; CGQL rejects it. Use a subquery.
 8. **Results come back whole.** There is no cursor API with `batchSize`; a
@@ -53,7 +54,7 @@ directory into a new Native store.
 | `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces. An object inside a field is replaced whole by a `PATCH`; Arango merges it too, unless `mergeObjects=false`. |
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
-| `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native; not a general transaction with reads. |
+| `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native. For a transaction that also reads, run a Lua script with [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction). |
 | ArangoSearch views, `SEARCH` clause | `FOR d IN TEXT_SEARCH(coll, @q, ["field"])` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | No view to define; the index is built from the fields the query names. Fusing text and vector scores is an HTTP endpoint. |
 | `/_api/database` | tenants (Enterprise) or one server per database | The Community build runs one tenant. |
 | `arangodump` / `arangorestore` | `cognigraph import --from-arangodump DIR --output STORE` imports a 3.11/3.12 JSON dump offline into a new store ([contract](arangodump-import.md)); unique indexes become constraints, other metadata is reported | Current `cognigraph export/import` and `/api/admin/export/import` use CogniGraph JSON snapshots, not Arango dumps. See [recovery](../operations/recovery.md). |
@@ -109,8 +110,9 @@ directory into a new Native store.
 | `LIKE "a%"` | `STARTS_WITH(s, "a")`, `CONTAINS(s, "x")`, or `REGEX_TEST(s, "^a")` | Rewrite |
 | `=~` `!~` | `REGEX_TEST(s, pattern)` / `NOT REGEX_TEST(…)` | Rewrite |
 | `ALL ==`, `ANY ==`, `NONE ==`, `ALL IN`, `ANY IN`, `NONE IN` | none | `LENGTH((FOR x IN arr FILTER x == v RETURN 1)) > 0` |
-| `arr[*]`, `arr[*].attr`, `arr[* FILTER …]` | none | `(FOR x IN arr RETURN x.attr)` |
-| `arr[**]` | `FLATTEN(arr, depth)` | Rewrite |
+| `arr[*]`, `arr[*].attr`, `arr[*].items[*].name` | same; [what follows is read of each element](cgql.md), and what is not an array gives `[]` | Supported |
+| `arr[* FILTER … LIMIT … RETURN …]` | `(FOR x IN arr FILTER … LIMIT … RETURN …)` | Rewrite |
+| `arr[**]`, `arr[**].attr` | `FLATTEN(arr)`, `FLATTEN(arr)[*].attr` | Rewrite |
 | `arr[0]`, `arr[-1]` | same | Supported |
 | `arr[1..3]` | `SLICE(arr, 1, 3)` | Rewrite |
 | `doc["attr"]`, `doc[@key]` | same | Supported |
@@ -146,7 +148,7 @@ directory into a new Native store.
 | `PRUNE e.confidence < x` with the `FILTER` that goes with it | `OPTIONS { minConfidence: x }` | Supported; a missing or non-numeric confidence counts as 1 |
 | Any other `PRUNE cond` | none | `FILTER` on `p`, or lower the depth |
 | `OPTIONS { order: "bfs", uniqueVertices: "global" }` | `OPTIONS { uniqueVertices: "global" }` | Supported; leave `order` and `bfs` out, a traversal is always breadth first. Of equally short paths CGQL keeps the one with the highest score, AQL any one |
-| `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed |
+| `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed. CGQL does not, because going round a cycle reaches nothing new and only adds rows; see [paths and cycles](cgql.md#paths-and-cycles) for a query that finds cycles |
 | `OPTIONS { edgeCollections: ["edges2"] }` | none | Refused; list only the collections to follow |
 | Any other option (`uniqueEdges`, `vertexCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
 | `SHORTEST_PATH`, `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | Bounded-depth traversal + client-side selection, or `/api/search/graph-augmented` |
@@ -219,8 +221,8 @@ Rewrites:
 | `DOCUMENT()` inside a mutation query | rejected | Read first, pass the value as a bind variable |
 | Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |
-| Stream transactions | none | `POST /api/batch` |
-| `_rev` / `If-Match` optimistic locking | none | Not supported |
+| Stream transactions | none | `POST /api/batch` for writes alone; a Lua script with [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction) to read, decide and write as one step |
+| `_rev` / `If-Match` optimistic locking | none | Not needed within a statement: a row whose document another client changed is [computed again](cgql.md#documents-that-others-change), where AQL fails with a write-write conflict. Between two requests, test a field of your own in the `FILTER` |
 
 ## Search and vectors
 
@@ -287,11 +289,12 @@ measured faster than the correlated traversal at collection scale (see the
 ## What has no equivalent and no workaround
 
 - Cursor streaming and `batchSize`
-- `@@collection` bind variables and dynamic attribute access
+- `@@collection` bind variables
 - Named graphs, `PRUNE` on anything but confidence, shortest-path functions
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
-- Multi-statement and stream transactions
-- `_rev`-based optimistic concurrency
+- Multi-statement and stream transactions (a Lua script has
+  [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction))
+- `_rev`-based optimistic concurrency between requests
 - User-defined AQL functions (Lua fills this role with a different model)
 - Foxx microservices
 

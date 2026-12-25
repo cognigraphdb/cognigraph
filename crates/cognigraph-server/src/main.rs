@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod alloc_probe;
+mod answer;
 #[cfg(feature = "enterprise")]
 mod artifact_attestations;
 #[cfg(feature = "enterprise")]
@@ -26,6 +27,7 @@ mod governance;
 #[cfg(all(test, feature = "enterprise"))]
 mod governance_tests;
 mod hardening;
+mod held_streams;
 #[cfg(feature = "enterprise")]
 mod jobs;
 mod login_throttle;
@@ -43,9 +45,12 @@ mod provider_failure;
 mod recent_errors;
 #[cfg(feature = "enterprise")]
 mod refusals;
+mod request_time;
 mod routes;
 #[cfg(feature = "enterprise")]
 mod semantic_repairs;
+mod send_timeout;
+mod sending;
 mod serve;
 #[cfg(feature = "enterprise")]
 mod side_views;
@@ -134,7 +139,10 @@ async fn serve() {
     let config = Config::from_env().unwrap_or_else(|error| config::refuse(&error.to_string()));
     // Read before `config` is taken apart below.
     let cgql_budget = config.cgql_budget();
-    let cgql_slots = cgql_runner::CgqlSlots::new(config.cgql_max_concurrent_queries);
+    let cgql_slots = cgql_runner::CgqlSlots::new(
+        config.cgql_max_concurrent_queries,
+        cgql_budget.max_memory_bytes,
+    );
     config
         .validate()
         .unwrap_or_else(|error| config::refuse(&error));
@@ -473,7 +481,7 @@ async fn serve() {
     state.cgql_budget = cgql_budget;
     state.cgql_slots = cgql_slots;
     tracing::info!(
-        max_concurrent_queries = state.cgql_slots.limit(),
+        max_concurrent_queries_and_scripts = state.cgql_slots.limit(),
         max_source_rows = ?state.cgql_budget.max_source_rows,
         time_budget_ms = ?state.cgql_budget.time_budget_ms,
         max_intermediate_rows = ?state.cgql_budget.max_intermediate_rows,
@@ -481,7 +489,8 @@ async fn serve() {
         "CGQL execution budgets"
     );
 
-    state.lua_instruction_limit = config.lua_instruction_limit;
+    state.lua_instruction_limit =
+        (config.lua_instruction_limit > 0).then_some(config.lua_instruction_limit);
     state.token_ttl_secs = config.token_ttl_secs;
     state.login_throttle = std::sync::Arc::new(crate::login_throttle::LoginThrottle::new(
         config.login_failure_limit,
@@ -828,6 +837,7 @@ async fn serve() {
 
     let limits = serve::ServeLimits {
         header_read_timeout: std::time::Duration::from_secs(config.header_read_timeout_secs),
+        send_timeout: std::time::Duration::from_secs(config.request_timeout_secs),
         max_connections: config.max_connections,
         shutdown_timeout: std::time::Duration::from_secs(config.shutdown_timeout_secs),
     };

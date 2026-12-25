@@ -1,17 +1,25 @@
 mod document;
+mod edge_sources;
 mod graph;
 mod number;
 mod order;
 mod predicate;
+mod read_set;
 mod search;
 mod storage;
+mod stored_form;
 mod update_watch;
+mod write_watch;
 
 pub use document::*;
+pub use edge_sources::*;
 pub use graph::*;
 pub use number::*;
 pub use order::*;
 pub use predicate::*;
+pub use read_set::*;
 pub use search::*;
 pub use storage::*;
+pub use stored_form::*;
 pub use update_watch::*;
+pub use write_watch::*;

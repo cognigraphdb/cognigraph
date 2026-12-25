@@ -160,10 +160,11 @@ pub struct Config {
     /// Per-query cap on the memory a query builds and keeps, in bytes
     /// (0 = unlimited).
     pub cgql_max_memory_bytes: u64,
-    /// CGQL queries that may execute at once; unset, the number of CPUs.
+    /// CGQL queries and Lua scripts that may execute at once; unset, the
+    /// number of CPUs.
     pub cgql_max_concurrent_queries: usize,
-    /// Lua instruction limit per script (0 = keep the engine default, 1M).
-    pub lua_instruction_limit: u32,
+    /// Instructions one Lua script may run (0 = unlimited).
+    pub lua_instruction_limit: u64,
     /// Per-IP requests per minute; 0 disables rate limiting.
     pub rate_limit_per_minute: u32,
     /// Whole-request timeout in seconds.
@@ -360,7 +361,11 @@ impl Config {
             cgql_max_concurrent_queries: s
                 .optional_whole("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES", 1)
                 .unwrap_or_else(crate::cgql_runner::default_concurrency),
-            lua_instruction_limit: s.whole("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", 0, 0),
+            lua_instruction_limit: s.whole(
+                "COGNIGRAPH_LUA_INSTRUCTION_LIMIT",
+                cognigraph_lua::DEFAULT_INSTRUCTION_LIMIT,
+                0,
+            ),
             rate_limit_per_minute: s.whole("COGNIGRAPH_RATE_LIMIT_PER_MINUTE", 0, 0),
             request_timeout_secs,
             header_read_timeout_secs: s.whole("COGNIGRAPH_HEADER_READ_TIMEOUT_SECS", 30, 1),

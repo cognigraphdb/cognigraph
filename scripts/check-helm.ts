@@ -152,6 +152,8 @@ const rejected: object[] = [
   // The server refuses what it cannot read; the chart must not round, default or
   // re-spell such a value on the way there.
   { server: { cgql: { maxSourceRows: 1.5 } } },
+  { server: { cgql: { maxConcurrentQueries: "all" } } },
+  { server: { cgql: { maxMemoryBytes: "256MiB" } } },
   { server: { rateLimitPerMinute: -1 } },
   { server: { requestTimeoutSecs: "30s" } },
   { storage: { mode: "paged", vectorMode: "sidecar", cacheBytes: "256MiB" } },
@@ -320,6 +322,8 @@ const WHOLE = [
   "COGNIGRAPH_RATE_LIMIT_PER_MINUTE",
   "COGNIGRAPH_CGQL_MAX_SOURCE_ROWS",
   "COGNIGRAPH_CGQL_TIME_BUDGET_MS",
+  "COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES",
+  "COGNIGRAPH_CGQL_MAX_MEMORY_BYTES",
   "COGNIGRAPH_LUA_INSTRUCTION_LIMIT",
   "COGNIGRAPH_JWT_TTL_SECS",
 ];
@@ -331,12 +335,23 @@ const FLAGS = [
 const large = {
   storage: { mode: "paged", vectorMode: "sidecar", cacheBytes: 268435456 },
   server: {
-    cgql: { maxSourceRows: 5000000, timeBudgetMs: 120000 },
+    cgql: {
+      maxSourceRows: 5000000,
+      timeBudgetMs: 120000,
+      maxConcurrentQueries: 16,
+      maxMemoryBytes: 1073741824,
+    },
     lua: { instructionLimit: 10000000 },
   },
 };
 for (const [extra, expected] of [
-  [{}, { COGNIGRAPH_CGQL_MAX_SOURCE_ROWS: "1000000" }],
+  [
+    {},
+    {
+      COGNIGRAPH_CGQL_MAX_SOURCE_ROWS: "1000000",
+      COGNIGRAPH_LUA_INSTRUCTION_LIMIT: "1000000000",
+    },
+  ],
   // Zero disables the paged document cache; it must reach the server, not
   // fall back to the server default.
   [
@@ -349,6 +364,8 @@ for (const [extra, expected] of [
       COGNIGRAPH_CGQL_MAX_SOURCE_ROWS: "5000000",
       COGNIGRAPH_CACHE_BYTES: "268435456",
       COGNIGRAPH_CGQL_TIME_BUDGET_MS: "120000",
+      COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES: "16",
+      COGNIGRAPH_CGQL_MAX_MEMORY_BYTES: "1073741824",
       COGNIGRAPH_LUA_INSTRUCTION_LIMIT: "10000000",
     },
   ],
@@ -365,6 +382,26 @@ for (const [extra, expected] of [
     check(env[name] === "true" || env[name] === "false", `${name}=${env[name]}`);
   for (const [name, value] of Object.entries(expected))
     check(env[name] === value, `${name}=${env[name]}`);
+}
+// What queries and scripts can hold must fit the pod with everything else in
+// it: the server's own defaults are one GiB for each CPU of the node. Scripts
+// that return as much as they hold take twice slots times budget, beside once
+// that for answers which clients have yet to take. The page cache takes up to
+// 1 GiB, the document cache of a paged store 256 MiB, and a pod without room
+// for data is of no use.
+{
+  const container = serverContainer(render({ auth }));
+  const setting = (name: string) =>
+    Number((container.env as EnvVar[]).find((item) => item.name === name)?.value);
+  const gib = /^(\d+)Gi$/.exec(container.resources.limits.memory)?.[1];
+  const queries =
+    3 *
+    setting("COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES") *
+    setting("COGNIGRAPH_CGQL_MAX_MEMORY_BYTES");
+  check(
+    queries > 0 && queries + 2.25 * 2 ** 30 <= Number(gib) * 2 ** 30,
+    `${queries} bytes of queries, the caches and 1 GiB of data do not fit ${gib} GiB`,
+  );
 }
 // The image sets a single-store path, which the server refuses beside a data
 // directory, so the multi-tenant variant must clear it.

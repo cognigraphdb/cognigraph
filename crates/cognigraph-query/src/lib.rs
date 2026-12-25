@@ -16,12 +16,13 @@ pub mod validation;
 
 pub use ast::*;
 pub use executor::{
-    Cancellation, DEFAULT_MAX_INTERMEDIATE_ROWS, DEFAULT_MAX_MEMORY_BYTES, ExecutionBudget,
-    QueryMode, parse_and_execute_backend_cancellable, parse_and_execute_backend_with_mode,
-    parse_and_execute_backend_with_options,
+    Allow, Cancellation, Control, DEFAULT_MAX_INTERMEDIATE_ROWS, DEFAULT_MAX_MEMORY_BYTES,
+    ExecutionBudget, QueryMode, parse_and_execute_backend_controlled,
+    parse_and_execute_backend_with_mode, parse_and_execute_backend_with_options,
 };
 pub use executor::{
-    ExecutionError, InMemoryDataset, MAX_VALUE_DEPTH, execute_plan, parse_and_execute,
+    ExecutionError, InMemoryDataset, MAX_VALUE_DEPTH, execute_plan, own_weight, parse_and_execute,
+    value_weight,
 };
 pub use executor::{execute_backend_plan, parse_and_execute_backend};
 pub use parser::{

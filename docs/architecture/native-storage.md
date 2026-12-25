@@ -70,7 +70,7 @@ Why this shape first:
 - redb is a pure-Rust embedded library (MIT/Apache, pinned) — a dependency in
   a different risk class from a third-party database server.
 
-Accepted limitation (resident mode, the default): **the dataset must fit in RAM.** Paged mode lifts this to a keys-resident ceiling. That is consistent with
+Accepted limitation (resident mode, the default): **the dataset must fit in RAM**, where small documents take several times their size as JSON ([capacity notes](../operations/running.md#capacity-notes)). Paged mode lifts this to a keys-resident ceiling. That is consistent with
 the product's current scale target and is revisited in "Migration path" below.
 
 ## redb schema (version 3)
@@ -129,7 +129,9 @@ Notes:
   document (the resident tree, the paged document cache, a paged read), so a
   read pays nothing for it; it is never stored. Every write path drops a
   written `_vector` (stamping, bulk insert, snapshot import), and the whole
-  document a partial update or an export starts from has none. A replace whose
+  document a partial update or an export starts from has none. A read of a
+  stored row does not parse the vector: its numbers, most of the row's text,
+  are cut out and counted first (`row_form.rs`). A replace whose
   body carries `_vector` and no `embedding` takes the stored vector over,
   so a read-modify-write keeps it.
 - Unique constraints are persisted, not derived: the definition and
@@ -161,6 +163,12 @@ Notes:
   request is durable when it returns, and makes the deferred rows durable
   with it. A create in an existing
   collection does not rewrite its catalog row.
+- A CGQL mutation that computes a row from its document watches the
+  collection from before it reads. The store notes the keys that others write
+  to a watched collection, under the writer lock and before readers can see
+  the commit, and refuses to commit the row if its key is among them. The
+  statement then [computes the row again](../reference/cgql.md#documents-that-others-change).
+  Writes that no statement watches are not noted.
 - Every successful mutation updates `data_revision` in that same transaction.
   Failed mutations leave it unchanged. Unlike a numeric generation, this UUID
   does not repeat when a backup is restored and different writes follow.
@@ -539,8 +547,10 @@ Index entries, unique or not, are derived from each row in its stored form:
 with its `embedding` and without the read-only `_vector` marker, which is
 the document every write path holds. A resident tree keeps the vector beside
 the row, so building entries over existing rows (a new declaration, a
-snapshot that declares one, the first lookup) reads each row through the
-same stored-document path the writes use, in every mode. `_vector` is
+snapshot that declares one, the first lookup) for an index with a field on
+`embedding` reads each row through the same stored-document path the writes
+use, in every mode. For any other index the row without its vector gives the
+same entries. `_vector` is
 derived on reads and never stored, so a declaration over it is refused. A
 definition over `_vector` that an earlier version recorded holds no entries,
 answers no lookup and enforces nothing: filters on the marker scan, and

@@ -12,6 +12,8 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::row_form::Form;
+
 const META: TableDefinition<'_, &str, u32> = TableDefinition::new("meta");
 pub(crate) const COLLECTIONS: TableDefinition<'_, &str, u8> = TableDefinition::new("collections");
 pub(crate) const DOCUMENTS: TableDefinition<'_, &str, &str> = TableDefinition::new("documents");
@@ -397,7 +399,7 @@ impl RedbStore {
     )> {
         let mut collections: HashMap<String, std::collections::BTreeMap<String, Value>> =
             HashMap::new();
-        let collection_types = self.load_each(|collection, key, doc| {
+        let collection_types = self.load_each(Form::Stored, |collection, key, doc| {
             collections
                 .entry(collection.to_string())
                 .or_default()
@@ -409,11 +411,12 @@ impl RedbStore {
         Ok((collections, collection_types))
     }
 
-    /// Every stored document, handed to `put` one at a time as it is
+    /// Every document in `form`, handed to `put` one at a time as it is
     /// parsed, so the caller never holds more than it keeps; returns the
     /// collection types.
     pub(crate) fn load_each(
         &self,
+        form: Form,
         mut put: impl FnMut(&str, &str, Value),
     ) -> Result<HashMap<String, CollectionType>> {
         let txn = self.db.begin_read().map_err(store_err)?;
@@ -433,7 +436,7 @@ impl RedbStore {
             let Some((collection, doc_key)) = composite.split_once(SEP) else {
                 return Err(store_err(format!("malformed document key `{composite}`")));
             };
-            put(collection, doc_key, parse_stored(composite, value.value())?);
+            put(collection, doc_key, form.parse(composite, value.value())?);
         }
 
         Ok(collection_types)
@@ -510,11 +513,12 @@ impl RedbStore {
     pub(crate) fn for_each_document(
         &self,
         collection: &str,
+        form: Form,
         visit: impl FnMut(String, Value) -> Result<()>,
     ) -> Result<Uuid> {
         let snapshot = self.snapshot()?;
         let revision = snapshot.collection_revision(collection)?;
-        snapshot.for_each_document(collection, visit)?;
+        snapshot.for_each_document(collection, form, visit)?;
         Ok(revision)
     }
 
@@ -537,7 +541,7 @@ impl RedbStore {
     #[cfg(test)]
     pub(crate) fn scan_collection(&self, collection: &str) -> Result<Vec<(String, Value)>> {
         let mut docs = Vec::new();
-        self.for_each_document(collection, |key, doc| {
+        self.for_each_document(collection, Form::Stored, |key, doc| {
             docs.push((key, doc));
             Ok(())
         })?;

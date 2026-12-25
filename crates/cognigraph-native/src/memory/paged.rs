@@ -107,18 +107,19 @@ impl NativeBackend {
         let state = self.read_state()?;
         self.fetch_row(&state, collection_name, key, || {
             self.published_store(&state)?
-                .document_sized(collection_name, key)
+                .read_document(collection_name, key)
         })
     }
 
     /// The published row under the caller's lock: from the cache, or else the
-    /// one `stored` reads, which is then cached.
+    /// one `read` reads as a read returns it, with its length as JSON text,
+    /// which is then cached.
     pub(super) fn fetch_row(
         &self,
         state: &NativeState,
         collection_name: &str,
         key: &str,
-        stored: impl FnOnce() -> Result<Option<(Value, usize)>>,
+        read: impl FnOnce() -> Result<Option<(Value, usize)>>,
     ) -> Result<Option<Arc<Value>>> {
         if !state
             .keys
@@ -134,25 +135,16 @@ impl NativeBackend {
         if let Some(doc) = hit {
             return Ok(Some(doc));
         }
-        let Some((doc, stored_bytes)) = stored()? else {
+        let Some((doc, size)) = read()? else {
             return Ok(None);
         };
-        // Unchanged rows already have an exact encoded length. Only a
-        // stripped embedding or marker requires recounting the smaller view.
-        let stripped = doc.get(super::vectors::EMBEDDING).is_some()
-            || doc.get(super::vectors::MARKER).is_some();
-        let doc = Arc::new(self.without_vector(doc));
+        let doc = Arc::new(doc);
         #[cfg(test)]
         self.pause_paged_test(super::paged_tests::PausePoint::ReadFill);
-        if let Some(cache) = &self.doc_cache {
-            let size = if stripped {
-                cognigraph_core::json_text_len(&doc)
-            } else {
-                stored_bytes
-            };
-            if let Ok(mut cache) = cache.lock() {
-                cache.put(collection_name, key, doc.clone(), size);
-            }
+        if let Some(cache) = &self.doc_cache
+            && let Ok(mut cache) = cache.lock()
+        {
+            cache.put(collection_name, key, doc.clone(), size);
         }
         Ok(Some(doc))
     }

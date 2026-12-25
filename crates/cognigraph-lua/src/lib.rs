@@ -7,7 +7,7 @@
 //!
 //! ```lua
 //! -- Find all documents in a collection
-//! local docs = graph.query("FOR doc IN documents RETURN doc", {})
+//! local docs = graph.query("FOR doc IN documents RETURN doc")
 //!
 //! -- Get a specific document
 //! local doc = graph.get_document("documents", "123")
@@ -20,7 +20,7 @@
 //! })
 //!
 //! -- Get neighbors of a vertex
-//! local edges = graph.neighbors("documents/123", "outbound")
+//! local edges = graph.neighbors("documents/123", { direction = "outbound" })
 //!
 //! -- Custom processing with full Lua capabilities
 //! local results = {}
@@ -32,93 +32,40 @@
 //! return results
 //! ```
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+mod arguments;
 mod binding_limits;
-pub mod bindings;
+mod bindings;
+mod characters;
 mod control;
 mod failure;
+mod host;
+mod insert;
+mod null;
 mod numbers;
 mod patterns;
-pub mod runtime;
+mod place;
+mod raised;
+mod reader;
+mod reentry;
+mod runtime;
+mod sandbox;
+mod sort;
+mod stack;
+mod transaction;
+mod values;
+mod watch;
 
-pub use control::LuaExecutionControl;
-pub use failure::{ScriptFailure, ScriptStop};
+pub use bindings::ScriptHost;
+pub use control::{DEFAULT_INSTRUCTION_LIMIT, LuaExecutionControl};
+pub use failure::{ScriptError, ScriptFailure, ScriptStop};
 pub use runtime::LuaEngine;
 
-/// Private marker preserved through mlua's `CallbackError` wrapper when a
-/// graph binding refuses an unauthorized write.
-#[derive(Debug)]
-pub(crate) struct WriteAccessDenied {
-    operation: String,
-    required_scope: String,
-}
+/// The vector of a text, made by the host's embedding provider.
+pub type Embedding = Pin<Box<dyn Future<Output = cognigraph_core::Result<Vec<f64>>> + Send>>;
 
-impl WriteAccessDenied {
-    pub(crate) fn new(operation: &str, required_scope: &str) -> Self {
-        Self {
-            operation: operation.into(),
-            required_scope: required_scope.into(),
-        }
-    }
-}
-
-impl std::fmt::Display for WriteAccessDenied {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{} requires {}",
-            self.operation, self.required_scope
-        )
-    }
-}
-
-impl std::error::Error for WriteAccessDenied {}
-
-/// Returns true only for the typed authorization denial raised by graph
-/// mutation bindings. String matching would risk turning unrelated Lua
-/// failures into HTTP 403 responses.
-pub fn is_write_access_denied(error: &mlua::Error) -> bool {
-    error.downcast_ref::<WriteAccessDenied>().is_some()
-}
-
-/// General name for the typed RBAC denial marker. The older
-/// `is_write_access_denied` export remains for compatibility.
-pub fn is_access_denied(error: &mlua::Error) -> bool {
-    is_write_access_denied(error)
-}
-
-/// Marker for a protected backend collection rejected below a Lua binding.
-#[derive(Debug)]
-pub(crate) struct ForbiddenBackendAccess {
-    operation: String,
-    message: String,
-}
-
-impl ForbiddenBackendAccess {
-    pub(crate) fn new(operation: &str, message: String) -> Self {
-        Self {
-            operation: operation.into(),
-            message,
-        }
-    }
-}
-
-impl std::fmt::Display for ForbiddenBackendAccess {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}: {}", self.operation, self.message)
-    }
-}
-
-impl std::error::Error for ForbiddenBackendAccess {}
-
-pub fn is_forbidden_backend_access(error: &mlua::Error) -> bool {
-    error.downcast_ref::<ForbiddenBackendAccess>().is_some()
-}
-
-/// Recognize a typed connection failure through mlua's callback wrappers.
-/// User-authored error strings must not turn ordinary script errors into 503s.
-pub fn is_backend_unavailable(error: &mlua::Error) -> bool {
-    matches!(
-        error.downcast_ref::<cognigraph_core::CogniGraphError>(),
-        Some(cognigraph_core::CogniGraphError::ConnectionError(_))
-    )
-}
+/// What `graph.embed` calls.
+pub type Embedder = Arc<dyn Fn(String) -> Embedding + Send + Sync>;

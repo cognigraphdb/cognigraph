@@ -1,6 +1,7 @@
-//! The guarded and tenant wrappers answer an edge page from their inner
-//! store's page, never by reading every edge of the vertex, and the guarded
-//! backend applies its system-collection checks to the page.
+//! The guarded and tenant wrappers answer an edge page, and a lookup of the
+//! edges between two vertices, from the same call of their inner store, never
+//! by reading every edge of the vertex. The guarded backend applies its
+//! system-collection checks to both.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -78,6 +79,15 @@ impl GraphBackend for PagesOnly {
         self.0
             .get_edges_page(collection, vertex_id, direction, after_key, limit)
             .await
+    }
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation: &str,
+    ) -> Result<Vec<String>> {
+        self.0.edge_keys(collection, from, to, relation).await
     }
     async fn traverse(&self, start: &str, opts: &TraversalOpts) -> Result<Vec<TraversalPath>> {
         self.0.traverse(start, opts).await
@@ -181,7 +191,18 @@ async fn the_guarded_backend_forwards_pages_and_checks_them() {
     );
 }
 
-/// A page of a system collection or a system vertex is refused before the
+#[tokio::test]
+async fn the_guarded_backend_forwards_the_lookup_of_an_edge() {
+    let store = seeded().await;
+    let (from, to) = ("notes/hub", "notes/e9");
+    let edge = json!({"_key": "e9", "_from": from, "_to": to, "relation_type": "r"});
+    store.create_edge("links", edge).await.unwrap();
+    let guarded = GuardedBackend::new(store);
+    let found = guarded.edge_keys("links", from, to, "r").await;
+    assert_eq!(found.unwrap(), ["e9"]);
+}
+
+/// What concerns a system collection or a system vertex is refused before the
 /// store is touched.
 #[tokio::test]
 async fn the_guarded_backend_refuses_system_pages_before_storage() {
@@ -197,6 +218,13 @@ async fn the_guarded_backend_refuses_system_pages_before_storage() {
             .get_edges_page("links", "_users/admin", Direction::Inbound, Some("e1"), 2)
             .await,
     );
+    for (collection, from, to) in [
+        ("_tokens", "notes/a", "notes/b"),
+        ("links", "_users/admin", "notes/b"),
+        ("links", "notes/a", "_users/admin"),
+    ] {
+        forbidden(guarded.edge_keys(collection, from, to, "r").await);
+    }
     store.assert_unused();
 }
 
@@ -250,4 +278,17 @@ async fn the_tenant_wrappers_forward_pages_to_the_tenants_store() {
         page_keys(&scoped, Some("a2")).await,
         (vec!["a3".into()], false)
     );
+
+    // The same for the edges between two vertices.
+    let (from, to) = ("notes/hub", "notes/z");
+    let edge = json!({"_key": "a9", "_from": from, "_to": to, "relation_type": "r"});
+    acme.create_edge("links", edge).await.unwrap();
+    for (tenant, keys) in [("acme", vec!["a9"]), ("other", vec![])] {
+        let found = CURRENT_TENANT
+            .scope(tenant.into(), routed.edge_keys("links", from, to, "r"))
+            .await;
+        assert_eq!(found.unwrap(), keys, "{tenant}");
+    }
+    let found = scoped.edge_keys("links", from, to, "r").await;
+    assert_eq!(found.unwrap(), ["a9"]);
 }

@@ -54,6 +54,28 @@ export function firstInexactNumber(text: string): string | undefined {
   return undefined;
 }
 
+/** JSON the user typed, or why it cannot be sent: `all` names the input and
+ * `one` a value in it. Where the runtime cannot keep a number's text, a
+ * number it would change is refused. */
+export function parseJsonInput(
+  source: string,
+  all: string,
+  one: string,
+  exactNumbers = exactNumbersSupported(),
+): { value: unknown } | { error: string } {
+  let value: unknown;
+  try {
+    value = exactNumbers ? parseExactJson(source) : JSON.parse(source);
+  } catch {
+    return { error: `${all} must be valid JSON` };
+  }
+  const inexact = exactNumbers ? undefined : firstInexactNumber(source);
+  if (inexact !== undefined) {
+    return { error: `${one} ${inexact} cannot be sent exactly in this browser` };
+  }
+  return { value };
+}
+
 /** A number kept with its original JSON text. */
 export function isExactNumber(value: unknown): value is RawJson {
   return exactJson.isRawJSON?.(value) ?? false;

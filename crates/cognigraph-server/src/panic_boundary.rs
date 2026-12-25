@@ -88,7 +88,7 @@ pub async fn catch_panic(
             tracing::error!(%method, %path, panic = %panic_text(payload.as_ref()), "request handler panicked");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": PANIC_MESSAGE })),
+                Json(serde_json::json!({ "error": PANIC_MESSAGE, "code": "internal_error" })),
             )
                 .into_response()
         }

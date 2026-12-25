@@ -1,0 +1,85 @@
+{
+  "crates": {
+    "htmlescape": {
+      "file": "licenses/htmlescape.txt",
+      "reason": "Neither the package nor its repository has a licence text"
+    },
+    "mimalloc": {
+      "text_of": "libmimalloc-sys",
+      "reason": "Published from the repository of the C library, whose text libmimalloc-sys carries"
+    },
+    "libmimalloc-sys": {
+      "text_of": "libmimalloc-sys",
+      "reason": "Published from the repository of the C library, whose text it carries in mimalloc/"
+    },
+    "mlua-sys": {
+      "text_of": "mlua",
+      "reason": "Published from the repository of mlua, whose package has the text"
+    },
+    "ownedbytes": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-bitpacker": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-columnar": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-common": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-query-grammar": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-sstable": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-stacker": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    },
+    "tantivy-tokenizer-api": {
+      "text_of": "tantivy",
+      "reason": "Published from the repository of tantivy, whose package has the text"
+    }
+  },
+  "console": {
+    "@antv/algorithm": {
+      "file": "licenses/antv.txt",
+      "reason": "Neither the package nor its repository has a licence text"
+    },
+    "@antv/event-emitter": {
+      "file": "licenses/antv.txt",
+      "reason": "Neither the package nor its repository has a licence text"
+    },
+    "@antv/g-lite": {
+      "text_of": "@antv/g",
+      "reason": "Published from the repository of @antv/g, whose package has the text"
+    },
+    "@antv/util@2.0.17": {
+      "file": "licenses/antv-util-2.txt",
+      "reason": "This version has another licence than version 3, and no text of it"
+    },
+    "@ant-design/icons-svg": {
+      "text_of": "@ant-design/icons",
+      "reason": "Published from the repository of @ant-design/icons, whose package has the text"
+    },
+    "is-mobile": {
+      "section_of": "README.md",
+      "reason": "The text is in the README, not in a file of its own"
+    }
+  },
+  "toolchain": [
+    {
+      "name": "musl libc",
+      "license": "MIT",
+      "file": "licenses/musl.txt"
+    }
+  ]
+}

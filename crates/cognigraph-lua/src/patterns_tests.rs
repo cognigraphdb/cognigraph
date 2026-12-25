@@ -4,15 +4,16 @@
 
 use mlua::prelude::*;
 
-use super::install;
+use super::FUNCTIONS;
 use crate::LuaExecutionControl;
+use crate::host::install;
 
 /// A plain LuaJIT state with the original functions in `string` and the
 /// port in `rs`.
 fn both() -> Lua {
     let lua = Lua::new();
     let rs = lua.create_table().unwrap();
-    install(&lua, &rs, LuaExecutionControl::default()).unwrap();
+    install(&lua, &rs, LuaExecutionControl::default(), FUNCTIONS).unwrap();
     lua.globals().set("rs", rs).unwrap();
     lua
 }
@@ -168,6 +169,32 @@ return compared, table.concat(mismatches, '\n')"#
     assert!(mismatches.is_empty(), "{mismatches}");
 }
 
+/// Numbers that an `int` of C cannot hold: a position stands for the nearest
+/// one, with which it is compared, because what LuaJIT makes of it depends on
+/// the processor. A limit is cut to its low bits.
+#[test]
+fn numbers_outside_an_int_mean_the_same_on_every_processor() {
+    let lua = both();
+    let script = r#"
+        local function nearest(name, s, p, n, ...)
+          local int = n > 0 and 2147483647 or -2147483648
+          same(name .. ' at ' .. tostring(n),
+            show(pcall(string[name], s, p, int, ...)), show(pcall(rs[name], s, p, n, ...)))
+        end
+        for _, n in ipairs({ 4294967297, -4294967297, 2147483648, -2147483649, 2^53, -2^53, 1e300,
+                             -1e300, 1/0, -1/0, 2147483647, -2147483648 }) do
+          nearest('find', 'aaa(%(ba', 'b+', n)
+          nearest('match', 'aaa(%(ba', 'b+', n)
+          nearest('find', 'aaa', 'a', n, true)
+          compare('gsub', 'aaa', 'a', 'b', n)
+        end
+        return compared, mismatches"#;
+    let (compared, mismatches): (u32, Vec<String>) =
+        lua.load(format!("{HARNESS}{script}")).eval().unwrap();
+    assert_eq!(compared, 48);
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 #[test]
 fn deep_patterns_and_long_subjects_agree_with_luajit() {
     let lua = both();
@@ -247,7 +274,7 @@ fn a_stop_passes_through_pcall() {
     let control = LuaExecutionControl::default();
     control.cancel();
     let rs = lua.create_table().unwrap();
-    install(&lua, &rs, control).unwrap();
+    install(&lua, &rs, control, FUNCTIONS).unwrap();
     lua.globals().set("rs", rs).unwrap();
     for call in [
         "rs.find(s, p)",

@@ -359,6 +359,16 @@ curl -X POST http://localhost:3000/api/graph/traverse \
     "min_confidence": 0.5,
     "path_decay": 0.8
   }'
+
+# Several edge collections, one of them in a direction of its own, and each
+# vertex once instead of every path that reaches it
+curl -X POST http://localhost:3000/api/graph/traverse \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "start_vertex": "people/ana",
+    "edge_collections": ["knows", {"edge_collection": "works_at", "direction": "any"}],
+    "unique_vertices": "global"
+  }'
 ```
 
 ---
@@ -528,7 +538,10 @@ The operations are `insert {collection, doc}`, `update {collection, key,
 merge}`, `replace {collection, key, doc}`, `delete {collection, key}` and
 `upsert {collection, doc}`. An upsert merges `doc` into the document with the
 same `_key` when one exists, counting earlier operations of the batch, and
-inserts it otherwise (under a generated key when `_key` is absent).
+inserts it otherwise (under a generated key when `_key` is absent). The key
+of an `insert` and an `upsert` is the `_key` in `doc`; an operation with a
+field it does not have, `key` for example, is refused with 422 and the batch
+writes nothing.
 
 ### Session login (JWT)
 
@@ -549,9 +562,17 @@ curl -X POST http://localhost:3000/api/auth/login \
 curl -X POST http://localhost:3000/api/lua/execute \
   -H 'Content-Type: application/json' \
   -d '{
-    "script": "return graph.find_documents(\"documents\", {limit = 5})"
+    "script": "return graph.find_documents(\"documents\", {limit = params.limit})",
+    "params": {"limit": 5}
   }'
 ```
+
+The script reads `params` as a global. Send every value that varies there, not
+as text in the script.
+
+The answer is `{"result": …}` with the one value the script returned. An empty
+Lua table is `[]`; `graph.object()` makes `{}` and `graph.null` a `null`. A
+value JSON cannot hold answers 422 and names its place.
 
 See [lua-scripting.md](lua-scripting.md) for comprehensive Lua examples.
 

@@ -206,7 +206,7 @@ export async function withServer<T>(
   directory: string,
   config: Env,
   base: Env,
-  check: (url: string) => Promise<T>,
+  check: (url: string, pid: number) => Promise<T>,
   options: ServerOptions = {},
 ): Promise<T> {
   const { defaults = DEFAULTS, attempts = 100, crash = false } = options;
@@ -237,7 +237,7 @@ export async function withServer<T>(
       }
     }
     if (!ready) throw new Error("server readiness timed out");
-    outcome = { passed: true, value: await check(url) };
+    outcome = { passed: true, value: await check(url, process_.pid) };
   } catch (error) {
     outcome = { passed: false, error };
   }

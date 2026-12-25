@@ -31,7 +31,7 @@ export class CogniGraphError extends Error {
   }
 }
 
-/** 400: CGQL syntax or validation failure, or a malformed request. */
+/** 400: a query or a script that does not parse, an invalid value, or a malformed request. */
 export class BadRequestError extends CogniGraphError {}
 /** 401: missing, expired or invalid credentials. */
 export class AuthenticationError extends CogniGraphError {}
@@ -39,11 +39,11 @@ export class AuthenticationError extends CogniGraphError {}
 export class ForbiddenError extends CogniGraphError {}
 /** 404: the document, collection or route does not exist. */
 export class NotFoundError extends CogniGraphError {}
-/** 409: a key or constraint conflict. */
+/** 409: a key or constraint conflict, or a document that others kept changing. */
 export class ConflictError extends CogniGraphError {}
 /** 409 with `code: "unique_violation"`: a declared unique constraint refused the write. */
 export class UniqueViolationError extends ConflictError {}
-/** 422: the request was understood but refused: a Lua script error or limit, or a CGQL budget stop. */
+/** 422: the request was understood but refused: a Lua script error or limit, or a CGQL budget stop. The `body` of a failed script has its `line`, a `traceback` and the `data` it raised. */
 export class UnprocessableError extends CogniGraphError {}
 /** 422 with `code: "query_budget_exceeded"`: a CGQL execution budget stopped the query; `body` has `budget`, `limit` and `unit`. The same request stops the same way, so it is not retried. */
 export class QueryBudgetError extends UnprocessableError {}

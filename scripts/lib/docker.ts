@@ -110,7 +110,7 @@ export function statusField(status: string, name: string): string[] {
   return (match[1] as string).split(/\s+/).filter(Boolean);
 }
 
-type Member = { name: string; type: string; size: number };
+type Member = { name: string; type: string; size: number; mode: number };
 
 function text(bytes: Uint8Array, at: number, length: number): string {
   const field = bytes.subarray(at, at + length);
@@ -161,12 +161,26 @@ export function tarMembers(bytes: Uint8Array): Member[] {
       const prefix = text(header, 345, 155);
       const name =
         pending.path ?? (prefix ? `${prefix}/${text(header, 0, 100)}` : text(header, 0, 100));
-      members.push({ name, type, size });
+      const mode = Number.parseInt(text(header, 100, 8).trim(), 8);
+      members.push({ name, type, size, mode });
       pending = {};
     }
     at = end;
   }
   return members;
+}
+
+/** Files and folders of an archive that users other than their owner cannot
+ * read. `docker cp` itself reads as root and does not notice. */
+export function closedToOthers(archive: Uint8Array): string[] {
+  const members = tarMembers(archive);
+  require(members.length > 0, "The packaged archive is empty");
+  return members
+    .filter(({ type, mode }) => {
+      const needed = type === "5" ? 0o005 : 0o004;
+      return (mode & needed) !== needed;
+    })
+    .map(({ name }) => name);
 }
 
 /** `docker cp` streams a tar archive; a present regular file yields one member with data. */

@@ -38,6 +38,7 @@ async fn respond(
         caller,
         Json(ExecuteRequest {
             script: script.into(),
+            ..Default::default()
         }),
     )
     .await
@@ -58,16 +59,12 @@ async fn expect(
     caller: Option<Extension<User>>,
     script: &str,
     status: StatusCode,
-    code: Option<&str>,
+    code: &str,
     needle: &str,
 ) {
     let (actual, body) = respond(state, caller, script).await;
     assert_eq!(actual, status, "{script}: {body}");
-    assert_eq!(
-        body.get("code").and_then(Value::as_str),
-        code,
-        "{script}: {body}"
-    );
+    assert_eq!(body["code"], code, "{script}: {body}");
     let message = body["error"].as_str().unwrap_or_default();
     assert!(message.contains(needle), "{script}: {message}");
 }
@@ -90,7 +87,7 @@ async fn a_script_that_does_not_parse_is_a_bad_request() {
             Some(user(Role::Editor)),
             script,
             StatusCode::BAD_REQUEST,
-            Some("lua_syntax_error"),
+            "lua_syntax_error",
             "syntax error",
         )
         .await;
@@ -103,10 +100,6 @@ async fn a_script_that_raises_an_error_is_unprocessable() {
     for (script, needle) in [
         (r#"error("boom")"#, "boom"),
         ("local t = nil; return t.x", "attempt to index"),
-        (
-            r#"return graph.neighbors("vecs/v", "sideways")"#,
-            "invalid direction",
-        ),
         (r#"return graph.get_document("vecs")"#, "graph.get_document"),
         ("return function() end", "function"),
     ] {
@@ -115,7 +108,7 @@ async fn a_script_that_raises_an_error_is_unprocessable() {
             Some(user(Role::Editor)),
             script,
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some("lua_script_error"),
+            "lua_script_error",
             needle,
         )
         .await;
@@ -125,25 +118,25 @@ async fn a_script_that_raises_an_error_is_unprocessable() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_script_stopped_at_a_limit_is_unprocessable() {
     let mut state = state().await;
-    state.lua_instruction_limit = 50_000;
+    state.lua_instruction_limit = Some(50_000);
     expect(
         &state,
         Some(user(Role::Editor)),
         "while true do end",
         StatusCode::UNPROCESSABLE_ENTITY,
-        Some("lua_limit_exceeded"),
+        "lua_limit_exceeded",
         "instruction limit",
     )
     .await;
 
-    state.lua_instruction_limit = u32::MAX;
+    state.lua_instruction_limit = None;
     state.cgql_budget.time_budget_ms = Some(50);
     expect(
         &state,
         Some(user(Role::Editor)),
         "while true do end",
         StatusCode::UNPROCESSABLE_ENTITY,
-        Some("lua_limit_exceeded"),
+        "lua_limit_exceeded",
         "time budget",
     )
     .await;
@@ -155,7 +148,7 @@ async fn a_script_stopped_at_a_limit_is_unprocessable() {
         Some(user(Role::Editor)),
         r#"return #string.rep("x", 1e8)"#,
         StatusCode::UNPROCESSABLE_ENTITY,
-        Some("lua_limit_exceeded"),
+        "lua_limit_exceeded",
         "memory limit",
     )
     .await;
@@ -170,31 +163,43 @@ async fn a_binding_refusal_keeps_its_own_status() {
         (
             r#"return graph.traverse("vecs/v", {edge_collection = "links", max_depth = 99})"#,
             StatusCode::BAD_REQUEST,
-            None,
+            "validation_error",
             "graph.traverse: Validation error: `max_depth` is 99",
+        ),
+        (
+            r#"return graph.neighbors("vecs/v", {direction = "sideways"})"#,
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            "graph.neighbors: Validation error: `direction` must be",
+        ),
+        (
+            r#"return graph.neighbors("vecs/v", {limt = 5})"#,
+            StatusCode::BAD_REQUEST,
+            "validation_error",
+            "graph.neighbors: Validation error: there is no option `limt`",
         ),
         (
             r#"return graph.similarity("vecs", {1, 0, 0})"#,
             StatusCode::BAD_REQUEST,
-            None,
+            "validation_error",
             "graph.similarity: Validation error: the query vector's dimension is 3",
         ),
         (
             r#"return graph.find_documents("vecs", {limit = 1e12})"#,
             StatusCode::BAD_REQUEST,
-            None,
+            "validation_error",
             "graph.find_documents: Validation error: `limit` is 1000000000000; the maximum is 1000",
         ),
         (
             r#"return graph.query("FOR d IN")"#,
             StatusCode::BAD_REQUEST,
-            None,
+            "validation_error",
             "graph.query",
         ),
         (
             r#"return graph.query("FOR d IN missing RETURN d")"#,
             StatusCode::NOT_FOUND,
-            None,
+            "collection_not_found",
             "missing",
         ),
     ] {
@@ -223,7 +228,7 @@ async fn a_binding_refusal_keeps_its_own_status() {
 }
 
 /// A Native store whose document reads fail with the given error, as a broken
-/// or unreachable store would.
+/// or unreachable store would, or panic when it is `PANIC`.
 struct BrokenReads(NativeBackend, CogniGraphError);
 
 #[async_trait]
@@ -235,7 +240,9 @@ impl GraphBackend for BrokenReads {
         self.0.create_document(collection, doc).await
     }
     async fn get_document(&self, _: &str, _: &str) -> Result<Option<Value>> {
-        Err(self.1.clone())
+        let error = self.1.clone();
+        assert!(!error.to_string().contains(PANIC), "{error}");
+        Err(error)
     }
     async fn update_document(&self, collection: &str, key: &str, patch: Value) -> Result<Value> {
         self.0.update_document(collection, key, patch).await
@@ -299,15 +306,17 @@ impl GraphBackend for BrokenReads {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_fault_inside_a_binding_is_still_a_server_error() {
-    for (error, status, needle) in [
+    for (error, status, code, needle) in [
         (
             CogniGraphError::BackendError("injected store read failure".into()),
             StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
             "injected store read failure",
         ),
         (
             CogniGraphError::ConnectionError("injected store outage".into()),
             StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
             "injected store outage",
         ),
     ] {
@@ -319,25 +328,46 @@ async fn a_store_fault_inside_a_binding_is_still_a_server_error() {
         )
         .await;
         assert_eq!(actual, status, "{body}");
-        assert!(body.get("code").is_none(), "{body}");
+        assert_eq!(body["code"], code, "{body}");
         let message = body["error"].as_str().unwrap();
         assert!(message.contains("graph.get_document"), "{message}");
         assert!(message.contains(needle), "{message}");
     }
 }
 
+const PANIC: &str = "panic with an internal detail";
+
+/// What a panic says is for the log, not for the caller.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_under_a_script_does_not_send_its_text() {
+    let error = CogniGraphError::BackendError(PANIC.into());
+    let state = AppState::new_shared(Arc::new(BrokenReads(NativeBackend::new(), error)));
+    let script = r#"return pcall(graph.get_document, "vecs", "v")"#;
+    let (status, body) = respond(&state, Some(user(Role::Editor)), script).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(!body.to_string().contains(PANIC), "{body}");
+    let text = body["error"].as_str().unwrap();
+    assert!(text.ends_with("the script did not finish"), "{text}");
+}
+
 /// A fault of the engine, and a stop for a request that was dropped, are
 /// not the caller's script: they stay 500.
 #[test]
 fn an_engine_fault_or_a_cancelled_run_is_a_server_error() {
-    let budget = cognigraph_query::ExecutionBudget::default();
     for failure in [
         cognigraph_lua::ScriptFailure::Engine,
         cognigraph_lua::ScriptFailure::Stopped(cognigraph_lua::ScriptStop::Cancelled),
     ] {
-        let error = super::super::lua_errors::script_error(failure, "fault".into(), false, &budget);
+        let failed = cognigraph_lua::ScriptError {
+            failure,
+            message: "fault".into(),
+            line: Some(3),
+            traceback: None,
+            raised: None,
+        };
+        let error = super::super::lua_errors::script_error(failed, false);
         assert!(
-            matches!(&error, CogniGraphError::LuaError(m) if m == "fault"),
+            matches!(error.innermost(), CogniGraphError::LuaError(m) if m == "fault"),
             "{error:?}"
         );
         assert_eq!(
@@ -370,8 +400,107 @@ async fn a_write_without_authentication_is_refused_as_read_only() {
         Some(user(Role::ScriptRunner)),
         r#"return graph.create_document("notes", {title = "x"})"#,
         StatusCode::FORBIDDEN,
-        None,
+        "forbidden",
         "graph.create_document requires documents:write",
     )
     .await;
+}
+
+/// The place is in fields of its own, and the text has neither a traceback
+/// nor, for a binding, a line that could be taken for the query's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_says_where_in_the_script_it_was() {
+    let state = state().await;
+    for (script, error, line) in [
+        (
+            "local x = 1\nreturn (",
+            "Lua script error: syntax error: script:2: unexpected symbol near '<eof>'",
+            2,
+        ),
+        (
+            "local x = 1\nerror('boom')",
+            "Lua script error: runtime error: script:2: boom",
+            2,
+        ),
+        (
+            "local x = 1\n\nlocal d = graph.create_document('vecs', { _key = 'v' })",
+            "graph.create_document: Document conflict: vecs/v",
+            3,
+        ),
+        (
+            "local x = 1\nlocal ok, e = pcall(function()\n graph.update_document('vecs', 'none', {})\nend)\nerror(e)",
+            "graph.update_document: Document not found: vecs/none",
+            3,
+        ),
+    ] {
+        let (_, body) = respond(&state, Some(user(Role::Editor)), script).await;
+        assert_eq!(body["error"], error, "{script}");
+        assert_eq!(body["line"], line, "{script}: {body}");
+        assert!(body.get("data").is_none(), "{body}");
+    }
+    let script = "local function check(d)\n  error('no title')\nend\ncheck({})";
+    let (_, body) = respond(&state, Some(user(Role::Editor)), script).await;
+    assert_eq!(
+        body["traceback"],
+        "script:2: in local 'check'\nscript:4: in main chunk"
+    );
+}
+
+/// Caught and raised again, an error answers as it would have at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_raised_again_keeps_its_status() {
+    let mut state = state().await;
+    state.cgql_budget.max_source_rows = Some(3);
+    for call in [
+        r#"graph.create_document("vecs", {_key = "v"})"#,
+        r#"graph.update_document("vecs", "none", {})"#,
+        r#"graph.find_documents("vecs", {limt = 1})"#,
+        r#"graph.get_document()"#,
+        r#"graph.query("FOR d IN missing RETURN d")"#,
+        r#"graph.query("FOR n IN [1,2,3,4,5] RETURN n")"#,
+        r#"graph.query("FOR u IN _users RETURN u")"#,
+        r#"graph.embed("text")"#,
+    ] {
+        let (status, at_once) = respond(&state, Some(user(Role::Editor)), call).await;
+        assert!(!status.is_success(), "{call}");
+        let script = format!("local ok, e = pcall(function() {call} end) error(e)");
+        let (again, body) = respond(&state, Some(user(Role::Editor)), &script).await;
+        assert_eq!(again, status, "{call}: {body}");
+        for field in ["error", "code", "line", "budget", "limit", "unit"] {
+            assert_eq!(body.get(field), at_once.get(field), "{call}: {field}");
+        }
+        // What the script saw is what the client is told.
+        let script = format!("local ok, e = pcall(function() {call} end) return e.code");
+        let (_, seen) = respond(&state, Some(user(Role::Editor)), &script).await;
+        assert_eq!(seen["result"], at_once["code"], "{call}");
+    }
+    // The same for what the caller may not do.
+    for call in [
+        r#"graph.create_document("vecs", {})"#,
+        r#"graph.query('REMOVE "v" IN vecs')"#,
+    ] {
+        let script = format!("local ok, e = pcall(function() {call} end) error(e)");
+        let (status, body) = respond(&state, Some(user(Role::ScriptRunner)), &script).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{call}: {body}");
+        assert_eq!(body["code"], "forbidden");
+    }
+}
+
+/// A script can answer with an error of its own making.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raised_table_reaches_the_client_as_data() {
+    let state = state().await;
+    let script = r#"error({ code = "out_of_stock", message = "nothing left", items = { "a" } })"#;
+    let (status, body) = respond(&state, Some(user(Role::Viewer)), script).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body,
+        json!({
+            "error": "Lua script error: runtime error: nothing left",
+            "code": "lua_script_error",
+            "line": 1,
+            "traceback": "script:1: in main chunk",
+            "data": { "code": "out_of_stock", "message": "nothing left", "items": ["a"] },
+        })
+    );
 }

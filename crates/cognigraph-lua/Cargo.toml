@@ -7,13 +7,20 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
 cognigraph-core = { path = "../cognigraph-core" }
 cognigraph-query = { path = "../cognigraph-query" }
 memchr = "2.8"
-mlua = { version = "0.12", features = ["luajit", "vendored", "async", "serialize"] }
+getrandom = { workspace = true }
+mlua = { version = "0.12", features = ["luajit", "vendored"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+stacker = "0.1"
 tokio = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 cognigraph-native = { path = "../cognigraph-native" }

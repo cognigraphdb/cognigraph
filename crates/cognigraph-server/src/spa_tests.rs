@@ -171,6 +171,7 @@ async fn unknown_api_paths_stay_json_404() {
     let answer = get("/api/definitely/not/a/route").await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
     assert!(answer.body.contains("Unknown API route"), "{}", answer.body);
+    assert!(answer.body.contains("unknown_route"), "{}", answer.body);
     assert!(
         answer
             .header("content-type")

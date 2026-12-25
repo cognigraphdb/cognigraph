@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use cognigraph_auth::User;
 use cognigraph_core::{CogniGraphError, VectorSearchOpts};
 
+use crate::answer::Answer;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -142,7 +143,7 @@ pub(super) async fn raw_query(
     State(state): State<AppState>,
     _user: Option<Extension<User>>,
     Json(req): Json<RawQueryRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Answer, AppError> {
     if req
         .language
         .as_deref()
@@ -152,20 +153,14 @@ pub(super) async fn raw_query(
             "public opaque backend-native queries are disabled; use parsed read-only CGQL".into(),
         )));
     }
-    // Parse public CGQL and enforce collection and read-only boundaries.
-    crate::system_collections::deny_system_collections_in_cgql(&req.query).map_err(AppError)?;
-    let results = crate::cgql_runner::run(
+    // Parses public CGQL and enforces collection and read-only boundaries.
+    crate::cgql_runner::run(
         &state,
         req.query,
         req.bind_vars,
         cognigraph_query::QueryMode::ReadOnly,
     )
-    .await?;
-
-    Ok(Json(serde_json::json!({
-        "results": results,
-        "count": results.len(),
-    })))
+    .await
 }
 
 #[cfg(test)]
@@ -331,7 +326,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(response.0["results"], serde_json::json!([1]));
+        assert_eq!(response.json()["results"], serde_json::json!([1]));
         backend.assert_unused();
     }
 }

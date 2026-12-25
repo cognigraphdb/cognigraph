@@ -53,36 +53,35 @@ fn whole_floats_are_floats_with_no_fraction() {
 }
 
 #[test]
-fn an_exact_integer_prints_and_serializes_its_digits() {
-    let value = ExactInteger::Signed(-9_007_199_254_740_993);
-    assert_eq!(value.to_string(), "-9007199254740993");
-    assert_eq!(serde_json::to_string(&value).unwrap(), "-9007199254740993");
-    let value = ExactInteger::Unsigned(u64::MAX);
-    assert_eq!(
-        serde_json::to_string(&value).unwrap(),
-        "18446744073709551615"
-    );
+fn an_exact_integer_keeps_its_digits_as_text_and_as_json() {
+    for (value, digits) in [
+        (json!(-9_007_199_254_740_993_i64), "-9007199254740993"),
+        (json!(u64::MAX), "18446744073709551615"),
+    ] {
+        let exact = ExactInteger::of(&number(value)).unwrap();
+        assert_eq!(exact.to_string(), digits);
+        assert_eq!(exact.number().to_string(), digits);
+    }
 }
 
 #[test]
-fn a_bare_exact_integer_crosses_both_ways() {
-    let lua = Lua::new();
-    let value = to_lua(&lua, &json!(9_007_199_254_740_993_u64)).unwrap();
-    assert!(matches!(value, LuaValue::UserData(_)), "{value:?}");
-    let back: serde_json::Value = from_lua(&lua, value).unwrap();
-    assert_eq!(back.to_string(), "9007199254740993");
-    let small = to_lua(&lua, &json!(7)).unwrap();
-    assert!(!matches!(small, LuaValue::UserData(_)));
+fn a_whole_number_is_a_float_only_where_one_was() {
+    let written = |value: serde_json::Value, was| whole(number(value), was).to_string();
+    assert_eq!(written(json!(3), false), "3");
+    assert_eq!(written(json!(3), true), "3.0");
+    assert_eq!(written(json!(-3), true), "-3.0");
 }
 
 #[test]
-fn whole_float_records_go_with_their_tables() {
+fn only_an_integer_without_a_double_is_an_opaque_value() {
     let lua = Lua::new();
-    let value = to_lua(&lua, &json!({"one": 1.0, "half": 0.5})).unwrap();
-    let floats = whole_floats(&lua).unwrap();
-    assert_eq!(floats.pairs::<LuaValue, LuaValue>().count(), 1);
-    drop(value);
-    lua.gc_collect().unwrap();
-    lua.gc_collect().unwrap();
-    assert_eq!(floats.pairs::<LuaValue, LuaValue>().count(), 0);
+    let of = |value| to_lua(&lua, &number(value)).unwrap();
+    assert!(matches!(
+        of(json!(9_007_199_254_740_993_u64)),
+        LuaValue::UserData(_)
+    ));
+    assert_eq!(of(json!(7)), LuaValue::Integer(7));
+    assert_eq!(of(json!(-7)), LuaValue::Integer(-7));
+    assert_eq!(of(json!(0.5)), LuaValue::Number(0.5));
+    assert_eq!(of(json!(1.0e300)), LuaValue::Number(1.0e300));
 }

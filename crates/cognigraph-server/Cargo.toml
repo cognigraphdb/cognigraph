@@ -31,6 +31,8 @@ tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "fs"] }
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio"] }
 tower = { version = "0.5", features = ["util"] }
+# How much of an answer a client has yet to take (send_timeout.rs).
+libc = "0.2"
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -9,6 +9,9 @@
 //! watch can tell that anything happened, but either half of the pair is
 //! enough for the refusal: the cases show what an update relies on, not
 //! that each half publishes on its own.
+//!
+//! The watch a CGQL mutation writes under hears of the same writes, and
+//! refuses a changed document on every path it can be written by.
 
 use std::collections::HashMap;
 
@@ -187,5 +190,97 @@ async fn every_write_path_makes_a_watched_update_refuse() {
                 .await
                 .unwrap();
         }
+    }
+}
+
+#[tokio::test]
+async fn every_write_path_is_noted_unless_the_watch_guards_it() {
+    for write in WRITES {
+        let dir = TempDir::new();
+        for (mode, backend) in modes(&dir) {
+            let edge = seed(&backend).await;
+            let (collection, key) = target(write, &edge);
+            let watch = backend.watch_writes(collection).await.unwrap();
+            let other = backend.watch_writes("other").await.unwrap();
+            watch.guard(perform(&backend, write)).await;
+            assert!(!watch.changed(&key), "own {write:?} in {mode}");
+            perform(&backend, write).await;
+            assert!(watch.changed(&key), "{write:?} in {mode}");
+            assert!(!other.changed(&key), "{write:?} in {mode}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_guard_refuses_a_changed_document_on_every_write_path() {
+    let dir = TempDir::new();
+    for (mode, backend) in modes(&dir) {
+        let edge = seed(&backend).await;
+        let new = |key: &str| json!({"_key": key, "n": 0});
+        for key in ["gone", "same"] {
+            backend.create_document("docs", new(key)).await.unwrap();
+        }
+        let docs = backend.watch_writes("docs").await.unwrap();
+        let links = backend.watch_writes("links").await.unwrap();
+        perform(&backend, Write::Update).await;
+        perform(&backend, Write::UpsertEdge).await;
+        backend.delete_document("docs", "gone").await.unwrap();
+        let state = backend.export_snapshot().await.unwrap();
+
+        let (c, k) = ("docs".to_string(), "a".to_string());
+        let merge = json!({"n": 9});
+        let batch = |op| backend.execute_batch(vec![op]);
+        let update = BatchOp::Update {
+            collection: c.clone(),
+            key: k.clone(),
+            merge: merge.clone(),
+        };
+        let delete = BatchOp::Delete {
+            collection: c,
+            key: k,
+        };
+        let bulk = async { backend.bulk_insert("docs", vec![new("new"), new("gone")]) };
+        let edges = backend.upsert_edge("links", "docs/a", "docs/b", "r", merge.clone());
+        for (path, refused) in [
+            (
+                "update",
+                docs.guard(backend.update_document("docs", "a", merge.clone()))
+                    .await
+                    .err(),
+            ),
+            (
+                "replace",
+                docs.guard(backend.replace_document("docs", "a", row()))
+                    .await
+                    .err(),
+            ),
+            (
+                "delete",
+                docs.guard(backend.delete_document("docs", "a")).await.err(),
+            ),
+            (
+                "create",
+                docs.guard(backend.create_document("docs", new("gone")))
+                    .await
+                    .err(),
+            ),
+            ("bulk insert", docs.guard(bulk).await.err()),
+            ("batch update", docs.guard(batch(update)).await.err()),
+            ("batch delete", docs.guard(batch(delete)).await.err()),
+            ("edge", links.guard(edges).await.err()),
+        ] {
+            assert!(
+                matches!(refused, Some(CogniGraphError::DocumentConflict(_))),
+                "{path} in {mode}: {refused:?}"
+            );
+        }
+        assert_eq!(backend.export_snapshot().await.unwrap(), state, "{mode}");
+        assert!(links.changed(&edge));
+
+        // The document next to it, and any without the guard, can be written.
+        docs.guard(backend.update_document("docs", "same", merge.clone()))
+            .await
+            .unwrap();
+        backend.update_document("docs", "a", merge).await.unwrap();
     }
 }

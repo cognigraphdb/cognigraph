@@ -155,12 +155,47 @@ edges with a score of `1.0`.
 A traversal returns one row per path, not per vertex: a vertex reached in three
 ways is three rows. A traversal that expands more than 10,000 paths stops with
 an error (HTTP 400), whatever its depth range. The engine enumerates every
-simple path, so the cost follows the number of paths: a dense graph reaches the
-budget at a small depth, a chain never does. Narrow the traversal with a lower
+path without a repeated vertex, so the cost follows the number of paths: a dense
+graph reaches the budget at a small depth, a chain never does. Narrow the
+traversal with a lower
 depth, one direction instead of `ANY`, fewer edge collections, or the options
 below. A `FILTER` drops paths only after they have been expanded, except
 `e.confidence >= x` on a depth of exactly `1..1`, which the traversal applies
 itself.
+
+### Paths and cycles
+
+A path never returns to a vertex it has passed. If Ann knows Bob and Bob knows
+Ann, a traversal from Ann gives Bob and stops there; it does not go back to Ann
+and count her as a result two steps away. Going round a cycle reaches nothing
+new, but every round would add rows and use up the path budget. The rule holds
+for each path by itself: two paths may still reach the same vertex, and each is
+a row. For one row per vertex use `uniqueVertices: "global"`
+([traversal options](#traversal-options)).
+
+Other databases differ. By default Cypher and AQL only forbid using the same
+edge twice in a path, so a path can return to a vertex. On a graph with cycles
+the same traversal can give more rows there. Compare results or timings only
+when both sides follow the same rule.
+
+A traversal therefore does not return a cycle itself. To find the cycles through
+a vertex, look for an edge that leads from the end of a path back to the start:
+
+```cgql
+FOR v, e, p IN 1..4 OUTBOUND @start pays
+  FOR back IN pays
+    FILTER back._from == v._id AND back._to == @start
+    RETURN {
+      accounts: (FOR x IN p.vertices RETURN x._id),
+      closed_by: back._id,
+      hops: p.depth + 1
+    }
+```
+
+With `@start` set to `accounts/a`, where a pays b, b pays a and c, and c pays a,
+this gives two rows: a, b with two hops and a, b, c with three. The closing edge
+adds one hop, so `1..4` finds cycles of two to five edges. An edge from a vertex
+to itself is not among them.
 
 ### Several edge collections
 
@@ -190,8 +225,8 @@ collection may have its own, written before its name: this query follows
   listed, the edges of each in `_key` order, outbound before inbound. Add a
   `SORT` when the order matters to the reader of the query.
 
-A traversal over HTTP (`/api/graph/traverse`) or in Lua (`graph.traverse`)
-follows one collection. Send a CGQL query, or call `graph.query`, for several.
+A traversal over HTTP ([`/api/graph/traverse`](http-api.md#graph)) and
+`graph.traverse` in Lua take them as `edge_collections`.
 
 ### Traversal options
 
@@ -207,7 +242,7 @@ RETURN { vertex: v._id, hops: p.depth, score: p.score }
 | Option | Value | Default |
 |---|---|---|
 | `minConfidence` | a number; every edge of a path must have at least this confidence | no minimum |
-| `uniqueVertices` | `"path"`: a row for every simple path. `"global"`: one row for each vertex | `"path"` |
+| `uniqueVertices` | `"path"`: a row for every path [without a repeated vertex](#paths-and-cycles). `"global"`: one row for each vertex | `"path"` |
 
 A value is a literal or a bind variable, never something read from a row. An
 unknown option, one given twice and a value of another kind are errors. The word
@@ -693,6 +728,7 @@ Supported references:
 - identifiers: `d`
 - paths: `d.title`, `d.metadata.source`, `` d.`first-name` ``
 - elements and computed fields: `d.tags[0]`, `d["title"]`, `d[@field]`
+- one part of every element: `d.lines[*].price`
 - bind variables: `@category` (one token: `@ category` does not parse)
 
 A field may also be read off a parenthesised expression or a function result,
@@ -721,6 +757,37 @@ RETURN { last: d.tags[-1], chosen: d[@field], total: d.lines[@i].price }
 `d["title"]` with a string written in the query is the path `d.title`, with the
 same pushdown and index use. An index that is a number, a bind variable or
 another expression is evaluated per row, after the document is read.
+
+`[*]` after any value reads every element of an array. What follows it is applied
+to each element, and the result is an array of the same length:
+
+```cgql
+FOR v, e, p IN 1..3 OUTBOUND @start relationships
+FILTER "documents/b" IN p.vertices[*]._id
+RETURN { ids: p.vertices[*]._id, scores: p.edges[*].confidence }
+```
+
+| Expression | Gives | The same as |
+|---|---|---|
+| `d.lines[*]` | the elements | `(FOR x IN d.lines RETURN x)` |
+| `d.lines[*].item.name` | a field of each | `(FOR x IN d.lines RETURN x.item.name)` |
+| `d.lines[*].tags[0]`, `d.pairs[*][0]` | an element of each | `(FOR x IN d.lines RETURN x.tags[0])` |
+| `d.lines[*].parts[*].id` | an array for each element | an array of arrays; `FLATTEN` makes one of them |
+| `(d.lines[*].name)[0]` | the first name | parentheses end what is read of each element |
+
+- A field an element does not have is `null` in the result.
+- A value that is not an array gives `[]`. A `FOR` over it, as in the
+  subquery, fails unless it is `null`.
+- `d.tags[*].name` is not the path `d.tags.name`. It is evaluated per row and
+  no index on `tags.name` is used.
+- The new array counts against the [memory budget](#memory).
+- An index after it, as in `d.pairs[*][d.at]`, reads the row and not the element.
+  It is computed once for all elements.
+- It works wherever an expression does, also where a subquery does not: in the
+  `RETURN` of a mutation and after `INTO`.
+- Nothing else can stand between the brackets. For the `FILTER`, `LIMIT` and
+  `RETURN` that AQL allows there write a subquery, and for `[**]` write
+  `FLATTEN`.
 
 Supported operators, from highest to lowest precedence:
 
@@ -878,8 +945,8 @@ array lookups and `EXPLAIN ANALYZE`; they never become successful null values
 or partial result rows. Public HTTP query routes and uncaught Lua
 `graph.query()` errors return 403 for forbidden access, 503 for backend
 connection failures, and 500 for other backend execution failures. A Lua
-script may catch the error with `pcall` and handle it; ordinary script error
-text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
+script may catch the error with `pcall`, which gives it the same `code` as the
+HTTP answer has, and handle it; ordinary script error text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
 inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
@@ -1080,8 +1147,28 @@ request timeout's 408.
 Over HTTP a query does not run on the server's async workers. Each one is
 handed to a separate thread, and at most
 `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` run at once (default: the number of
-CPUs). A query beyond that waits for a slot. Waiting does not use its time
-budget; the request timeout bounds it and answers 408.
+CPUs). A query beyond that waits for a slot. Lua scripts take their
+slots from the same number, one for a script and the queries it runs.
+
+Waiting does not use the time budget, but the request timeout counts from the
+arrival of the request. So that no query is stored and then answered with 408:
+
+- A query that has no slot after nine tenths of the request timeout is not run.
+  It gets 429 with `capacity_exceeded` and `Retry-After`.
+- One that starts late, after a wait or because its request was slow to arrive,
+  may run until 95 % of the request timeout have passed. With the default
+  settings a delay of up to 1.5 seconds changes nothing. If the time is not
+  enough, the answer is 429 as well, as long as the query has not begun to
+  write, and otherwise 422 with the shorter `limit`.
+- The time is checked right before every document is written, after what the
+  row itself reads, such as the search of an `UPSERT`.
+
+With a time budget that is off, or is longer than 95 % of the request timeout by
+itself, a query that has started runs until the request ends. Its last
+write can then be stored although the answer is 408.
+
+A query that needs more than its whole budget also gets 429 when it starts late,
+so limit how often a client repeats it. Without a delay it gets 422.
 
 A query stops when the request that asked for it goes away, because the
 client disconnected or the request timed out. It reads that signal where it
@@ -1089,8 +1176,20 @@ reads the time budget, so it ends at its next check, also when the time
 budget is off. A mutation that is stopped keeps the documents it had already
 written, as with any budget.
 
-The limit also bounds what CGQL can hold at once: concurrent queries times
-the memory budget.
+The limit also bounds what running queries and scripts can hold at once: about
+twice the number of concurrent queries times the memory budget. A query is counted by
+what it builds and keeps, and its answer is written as text before the rows are
+gone. A script can hold more than a query, because the budget applies on its own
+to the script's Lua values, to each value it hands over and to the query it is
+running.
+
+An answer no longer needs a slot while it is sent. When clients have yet to take
+answers of as much text as all slots together may hold, further queries and
+scripts wait, as they do for a slot, until enough of it is sent. The server logs
+`a query waits` with the two numbers. Everything together stays within about
+three times the number of concurrent queries times the memory budget. See the
+[capacity notes](../operations/running.md#capacity-notes) for how much memory to
+plan.
 
 ### Intermediate rows
 
@@ -1223,8 +1322,7 @@ execution and all graph callbacks; another query does not renew it. Parsing
 and planning consume the remaining allowance. A script that is cancelled
 stops a running `graph.query()` at its next deadline check. Other backend
 calls are cooperative: a synchronous operation must return before the script
-stops, and completed writes are not rolled back. Lua scripts do not draw on
-the HTTP concurrency limit above.
+stops, and completed writes are not rolled back.
 
 ## Query Text Limits
 
@@ -1258,7 +1356,7 @@ starts a clause or ends the chain.
 
 A path such as `d.address.city` is one step however many names it has. A
 field access on anything else (`FIRST(xs).a.b`, `{a: 1}.a`, `@doc.a`) is one
-level each, and so is each `[index]`.
+level each, and so is each `[index]` and each `[*]`.
 
 ### Value nesting
 
@@ -1380,7 +1478,7 @@ It is read-only. `parse_and_execute` and `execute_plan` take an
 `EXPLAIN` of a mutation returns its plan, since it runs nothing, and
 `EXPLAIN ANALYZE` of one is refused by validation. Mutations run only against
 a `GraphBackend`, through `parse_and_execute_backend_with_mode` (or its
-`_with_options` and `_cancellable` forms) with `QueryMode::ReadWrite`; to
+`_with_options` and `_controlled` forms) with `QueryMode::ReadWrite`; to
 check one in a test, use a `NativeBackend::new()`, which keeps its data in
 memory. `parse_and_execute_backend` is read-only and refuses a mutation with
 `ExecutionError::MutationNotAllowed`.
@@ -1415,7 +1513,11 @@ guards are in the Pushdown section below.
 Lua uses one query entry point: `graph.query(query, bind_vars)` executes parsed
 CGQL on Native storage. `graph.query_language` reports `cgql`. Query text is
 parsed under the caller's read/write permissions and execution budget; there is
-no opaque query passthrough.
+no opaque query passthrough. Bind variables follow the
+[rules for Lua tables](../architecture/lua.md#tables-and-null): `{}` is an empty
+list, `graph.object()` an empty object, and `graph.null` a `null`, which a
+plain `nil` cannot bind. The [parameters of a script](../examples/lua-scripting.md#parameters)
+can be passed on as bind variables as they are.
 
 ## Mutations
 
@@ -1462,10 +1564,9 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
 
   Everything else stays, `created_at`, the stored embedding and the ends of an
   edge included; `updated_at` is new. `UNSET(p, "_vector")` removes the
-  embedding. The document is written back as the statement read it, so a change
-  that another request makes to it in between is lost, which an `UPDATE` of
-  other fields does not risk. A field inside a field goes with an `UPDATE` of
-  the documents that have it:
+  embedding. A change that another client makes to the document in between
+  [is kept](#documents-that-others-change). A field inside a field goes with an
+  `UPDATE` of the documents that have it:
 
   ```cgql
   FOR p IN people
@@ -1488,12 +1589,15 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   other fields.
 - The search and the write are separate steps. Two statements running at
   the same time with the same search can both find nothing and both insert.
-  A unique index on a search field makes the second insert fail with a
-  conflict (409) instead.
+  With `_key` in the search and in the new document, or with a unique index on
+  a search field, the second one finds the document of the first and updates
+  it.
 - `OLD` and `NEW` are read only when the statement's `RETURN` uses them; a
   mutation without `RETURN` issues only its writes (and an `UPSERT` its
   search). Under a [memory budget](#memory), an `UPDATE` whose `RETURN` uses
   `NEW` reads the stored document first, to know how large `NEW` will be.
+- `NEW` is the document that the statement stored, also when another client
+  changes or deletes it before the statement answers.
 - `RETURN DISTINCT` returns each distinct projected value once, in the order
   it first occurred, as for a read; the statement still writes every row.
 - Keys accept a plain `_key` or a full `collection/key` id of the mutation's
@@ -1542,6 +1646,54 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   of heterogeneous writes, use `GraphBackend::execute_batch`, `POST /api/batch`,
   or `graph.batch`; the native backend commits the whole group in one redb
   transaction.
+
+### Documents that others change
+
+A mutation reads its documents, computes each row and writes it. If another
+client changes or deletes the document of a row in between, the row is not
+written over that change. It is computed again from the current documents, with
+its `FILTER`s and `LET`s, and then written. Counters, claims and edits of a
+whole document therefore need no lock and no retry in the client:
+
+```cgql
+FOR d IN counters
+FILTER d._key == @key
+UPDATE d._key WITH { n: d.n + 1 } IN counters
+RETURN NEW.n
+```
+
+```cgql
+FOR job IN (
+  FOR j IN jobs FILTER j.state == "new" SORT j.created_at LIMIT 1 RETURN j
+)
+UPDATE job._key WITH { state: "taken", worker: @worker } IN jobs
+RETURN NEW
+```
+
+- A row whose document no longer passes the `FILTER`s, or is gone, is left out
+  of the answer. If the rows come from a subquery or a search and none is
+  written yet, the statement starts over, so each worker above takes a job of
+  its own.
+- `OLD` is the document that the write replaced.
+- `UPSERT` searches again if the document it found has changed, or if one it
+  did not find is in the way of its insert.
+- Only the document a row writes is protected. A value taken from other
+  documents, such as a total, is as they were when the row was computed.
+- `UPDATE "a" WITH { seen: true } IN c` reads nothing that could be out of
+  date and is written as it is. The same is true of a `FOR` over a list or
+  another collection, unless a `LET` reads the collection that is written.
+- A row that is computed again also reads what the statement itself has written
+  by then. If that could be the reason why the row has other values now, or is
+  not found, the statement fails with a conflict (409) and the rows before it
+  stay written. This does not happen to a row computed only from its own
+  document, or from documents looked up by `_key` that the statement has not
+  written, if the `FOR` reads a collection, the vertices one step away or a
+  subquery that returns whole documents (`RETURN j` above). In any other
+  subquery a changed row cannot always be told from the others.
+- A search looks for the document among its `k` best hits again. If it is not
+  there any more and the statement has written rows, that is a conflict too.
+- A statement tries until its time budget ends. Without one it answers 409
+  after 10,000 refused writes in a row.
 
 ## v2: Multiple FOR, positional semantics, subqueries (2026-07-04)
 

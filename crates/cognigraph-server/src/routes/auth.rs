@@ -117,7 +117,8 @@ fn throttled(wait: u64) -> Response {
         StatusCode::TOO_MANY_REQUESTS,
         [(header::RETRY_AFTER, wait.to_string())],
         Json(serde_json::json!({
-            "error": format!("too many failed sign-ins; try again in {wait} seconds")
+            "error": format!("too many failed sign-ins; try again in {wait} seconds"),
+            "code": "rate_limited",
         })),
     )
         .into_response()

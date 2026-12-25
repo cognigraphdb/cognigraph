@@ -158,25 +158,15 @@ fn deny_managed_vertices_in_mutation(value: &serde_json::Value) -> Result<()> {
 
 /// Statically reject a CGQL query that reads or writes any system collection,
 /// or mutates a governed Semantic Neuron collection. Managed collection reads
-/// remain available. Unparseable queries pass — the executor reports the
-/// parse error with its usual diagnostics.
-pub fn deny_system_collections_in_cgql(query: &str) -> Result<()> {
-    if let Ok(parsed) = cognigraph_query::parse_query(query) {
-        for collection in parsed.referenced_collections() {
-            deny_system_collection(&collection)?;
-        }
-        if let Some(mutation) = parsed.mutation {
-            use cognigraph_query::MutationClause;
-            let collection = match mutation {
-                MutationClause::Insert { collection, .. }
-                | MutationClause::Update { collection, .. }
-                | MutationClause::Replace { collection, .. }
-                | MutationClause::Remove { collection, .. }
-                | MutationClause::Upsert { collection, .. } => collection,
-            };
-            deny_managed_collection_mutation(&collection)?;
-            deny_generated_collection_mutation(&collection)?;
-        }
+/// remain available. The executor asks this about the query it has parsed, so
+/// that the text is parsed once.
+pub fn allow_cgql(query: &cognigraph_query::Query) -> Result<()> {
+    for collection in query.referenced_collections() {
+        deny_system_collection(&collection)?;
+    }
+    if let Some(mutation) = &query.mutation {
+        deny_managed_collection_mutation(mutation.collection())?;
+        deny_generated_collection_mutation(mutation.collection())?;
     }
     Ok(())
 }
@@ -239,6 +229,17 @@ impl GraphBackend for GuardedBackend {
         deny_system_vertices_in_value(&doc)?;
         deny_managed_vertices_in_mutation(&doc)?;
         self.inner.create_document(collection, doc).await
+    }
+
+    async fn insert_document(
+        &self,
+        collection: &str,
+        doc: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        deny_public_collection_mutation(collection)?;
+        deny_system_vertices_in_value(&doc)?;
+        deny_managed_vertices_in_mutation(&doc)?;
+        self.inner.insert_document(collection, doc).await
     }
 
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<serde_json::Value>> {
@@ -459,6 +460,21 @@ impl GraphBackend for GuardedBackend {
         Ok(page)
     }
 
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        deny_system_collection(collection)?;
+        deny_system_vertex(from)?;
+        deny_system_vertex(to)?;
+        self.inner
+            .edge_keys(collection, from, to, relation_type)
+            .await
+    }
+
     async fn watch_updates(
         &self,
         collection: &str,
@@ -486,6 +502,13 @@ impl GraphBackend for GuardedBackend {
         Ok(results)
     }
 
+    /// A watch tells that a collection has changed and changes nothing, so it
+    /// is for all that a client may read.
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        deny_system_collection(collection)?;
+        self.inner.watch_writes(collection).await
+    }
+
     async fn execute_batch(&self, ops: Vec<BatchOp>) -> Result<Vec<serde_json::Value>> {
         for op in &ops {
             let (collection, value) = match op {
@@ -496,7 +519,9 @@ impl GraphBackend for GuardedBackend {
                 BatchOp::Replace {
                     collection, doc, ..
                 } => (collection, Some(doc)),
-                BatchOp::Upsert { collection, doc } => (collection, Some(doc)),
+                BatchOp::Upsert { collection, doc } | BatchOp::PutEdge { collection, doc } => {
+                    (collection, Some(doc))
+                }
                 BatchOp::Delete { collection, .. } => (collection, None),
             };
             deny_public_collection_mutation(collection)?;
@@ -608,8 +633,18 @@ impl GraphBackend for GuardedBackend {
                 "queries require a backend with parsed CGQL support".into(),
             ));
         }
-        deny_system_collections_in_cgql(query)?;
-        match cognigraph_query::parse_and_execute_backend(query, self, &bind_vars).await {
+        let done = cognigraph_query::parse_and_execute_backend_controlled(
+            query,
+            self,
+            &bind_vars,
+            cognigraph_query::QueryMode::ReadOnly,
+            cognigraph_query::ExecutionBudget::default(),
+            cognigraph_query::Control {
+                allow: Some(&allow_cgql),
+                ..Default::default()
+            },
+        );
+        match done.await {
             Ok(rows) => Ok(rows),
             Err(cognigraph_query::ExecutionError::Forbidden(message)) => {
                 Err(CogniGraphError::Forbidden(message))

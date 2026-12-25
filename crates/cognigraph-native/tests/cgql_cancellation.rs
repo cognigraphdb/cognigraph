@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use cognigraph_core::{CollectionType, GraphBackend};
 use cognigraph_native::NativeBackend;
 use cognigraph_query::{
-    Cancellation, ExecutionBudget, ExecutionError, QueryMode,
-    parse_and_execute_backend_cancellable, parse_and_execute_backend_with_options,
+    Cancellation, Control, ExecutionBudget, ExecutionError, QueryMode,
+    parse_and_execute_backend_controlled, parse_and_execute_backend_with_options,
 };
 use serde_json::{Value, json};
 
@@ -43,13 +43,16 @@ async fn run(
     query: &str,
     cancellation: &Cancellation,
 ) -> Result<Vec<Value>, ExecutionError> {
-    parse_and_execute_backend_cancellable(
+    parse_and_execute_backend_controlled(
         query,
         backend,
         &HashMap::new(),
         QueryMode::ReadWrite,
         ExecutionBudget::unlimited(),
-        cancellation,
+        Control {
+            cancellation: Some(cancellation),
+            ..Control::default()
+        },
     )
     .await
 }

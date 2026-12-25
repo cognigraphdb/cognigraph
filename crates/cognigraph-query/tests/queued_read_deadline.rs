@@ -14,7 +14,8 @@ use cognigraph_core::{
     TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use cognigraph_query::{
-    Cancellation, ExecutionBudget, ExecutionError, QueryMode, parse_and_execute_backend_cancellable,
+    Cancellation, Control, ExecutionBudget, ExecutionError, QueryMode,
+    parse_and_execute_backend_controlled,
 };
 use serde_json::{Value, json};
 use tokio::sync::Barrier;
@@ -157,13 +158,16 @@ async fn run(
     budget: ExecutionBudget,
     cancellation: &Cancellation,
 ) -> std::result::Result<Vec<Value>, ExecutionError> {
-    parse_and_execute_backend_cancellable(
+    parse_and_execute_backend_controlled(
         query,
         backend,
         &HashMap::new(),
         QueryMode::ReadOnly,
         budget,
-        cancellation,
+        Control {
+            cancellation: Some(cancellation),
+            ..Control::default()
+        },
     )
     .await
 }

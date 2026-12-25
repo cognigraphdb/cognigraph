@@ -32,6 +32,9 @@ COMMANDS
                                   offline: a NEW store without one unreadable row
   query [--write] [--bind k=JSON]... QUERY
                                   run CGQL (EXPLAIN supported; --write for mutations)
+  lua [--param k=JSON]... [--params JSON|@FILE] FILE|-
+                                  run a Lua script from FILE or standard input;
+                                  it reads the parameters as `params`
   doc get COLLECTION KEY
   doc list COLLECTION [--limit N] [--offset N]
                                   one page: 100 by default, at most 1000;

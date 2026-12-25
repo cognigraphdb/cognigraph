@@ -12,6 +12,7 @@ use super::NativeBackend;
 use super::candidates::Candidates;
 use super::helpers::cosine_from_values;
 use super::paged_read::PagedRead;
+use crate::row_form::Form;
 use crate::sidecar::SidecarView;
 
 /// How many candidates a search ranks exactly.
@@ -115,8 +116,8 @@ impl NativeBackend {
             self.filtered_scans
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             read.snapshot()
-                .for_each_document(collection_name, |key, doc| {
-                    if filter.matches(&self.without_vector(doc)) {
+                .for_each_document(collection_name, Form::Read, |key, doc| {
+                    if filter.matches(&doc) {
                         passing.insert(key);
                     }
                     Ok(())

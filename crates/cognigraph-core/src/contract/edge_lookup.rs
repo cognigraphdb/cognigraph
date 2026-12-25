@@ -145,3 +145,67 @@ pub async fn edge_lookup_contract(backend: &dyn GraphBackend, prefix: &str) {
     backend.drop_collection(&rels).await.unwrap();
     backend.drop_collection(&docs).await.unwrap();
 }
+
+/// `edge_keys` finds the edges between two vertices in one relation, in key
+/// order, and `upsert_edge` changes the first of them.
+pub async fn edge_keys_contract(backend: &dyn GraphBackend, prefix: &str) {
+    let docs = format!("{prefix}_joined_verts");
+    let rels = format!("{prefix}_joined_rels");
+    backend.drop_collection(&rels).await.ok();
+    backend
+        .ensure_collection(&rels, CollectionType::Edge)
+        .await
+        .unwrap();
+    // `hub` has many edges out and `a` many in, so either list can be the
+    // shorter one.
+    for (key, from, to, relation) in [
+        ("k9", "hub", "a", "r"),
+        ("k1", "hub", "a", "r"),
+        ("k0", "hub", "a", "s"),
+        ("k2", "a", "hub", "r"),
+        ("k3", "hub", "b", "r"),
+        ("k4", "hub", "c", "r"),
+        ("k5", "b", "a", "r"),
+        ("k6", "c", "a", "r"),
+        ("k7", "hub", "hub", "r"),
+    ] {
+        let mut edge = edge(&docs, key, from, to);
+        edge["relation_type"] = json!(relation);
+        backend.create_edge(&rels, edge).await.unwrap();
+    }
+    let v = |key: &str| format!("{docs}/{key}");
+    for (from, to, relation, expected) in [
+        ("hub", "a", "r", vec!["k1", "k9"]),
+        ("hub", "a", "s", vec!["k0"]),
+        ("a", "hub", "r", vec!["k2"]),
+        ("b", "a", "r", vec!["k5"]),
+        ("hub", "hub", "r", vec!["k7"]),
+        ("a", "b", "r", vec![]),
+        ("hub", "a", "t", vec![]),
+        ("hub", "a", "", vec![]),
+        ("absent", "a", "r", vec![]),
+        ("hub", "absent", "r", vec![]),
+    ] {
+        let found = backend.edge_keys(&rels, &v(from), &v(to), relation).await;
+        assert_eq!(found.unwrap(), expected, "{from} {to} {relation}");
+    }
+
+    // An edge that had its relation removed has the empty one.
+    let bare = json!({ "_from": v("b"), "_to": v("c") });
+    let created = backend.create_edge(&rels, bare.clone()).await;
+    let key = created.unwrap().key;
+    backend.replace_document(&rels, &key, bare).await.unwrap();
+    let found = backend.edge_keys(&rels, &v("b"), &v("c"), "").await;
+    assert_eq!(found.unwrap(), [key]);
+
+    let (from, to) = (v("hub"), v("a"));
+    let upserted = backend.upsert_edge(&rels, &from, &to, "r", json!({ "n": 1 }));
+    assert_eq!(upserted.await.unwrap()["_key"], json!("k1"));
+    backend.delete_document(&rels, "k1").await.unwrap();
+    let found = backend.edge_keys(&rels, &from, &to, "r").await;
+    assert_eq!(found.unwrap(), ["k9"]);
+
+    let missing = format!("{prefix}_joined_missing");
+    assert!(backend.edge_keys(&missing, &from, &to, "r").await.is_err());
+    backend.drop_collection(&rels).await.unwrap();
+}

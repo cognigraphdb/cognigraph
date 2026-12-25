@@ -439,3 +439,24 @@ fn parses_all_json_escapes() {
         Expr::String("a/b\u{8}c\u{c}d".to_string())
     );
 }
+
+/// Spaces, tabs and line ends of any system, and nothing else.
+#[test]
+fn words_are_kept_apart_by_white_space_only() {
+    for space in [" ", "\t", "\n", "\r\n", "\r", " \t\r\n "] {
+        let query =
+            format!("FOR{space}d{space}IN{space}c{space}RETURN{space}d.n{space}+{space}1{space}");
+        let parsed = parse_query(&query).unwrap_or_else(|e| panic!("{query:?}: {e}"));
+        assert_eq!(parsed, parse_query("FOR d IN c RETURN d.n + 1").unwrap());
+    }
+    for other in ["\u{b}", "\u{c}", "\u{8}", "\u{a0}", "\u{2028}", "\0"] {
+        assert!(
+            parse_query(&format!("RETURN{other}1")).is_err(),
+            "{other:?}"
+        );
+        assert!(
+            parse_query(&format!("RETURN 1{other}")).is_err(),
+            "{other:?}"
+        );
+    }
+}

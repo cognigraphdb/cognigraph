@@ -5,7 +5,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
 
-use cognigraph_core::BatchOp;
+use cognigraph_core::{BatchOp, check_batch_size};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -14,10 +14,8 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/", post(execute_batch))
 }
 
-/// Most operations one `POST /api/batch` request may carry.
-pub(crate) const MAX_BATCH_OPS: usize = 10_000;
-
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BatchRequest {
     ops: Vec<BatchOp>,
     /// Legacy per-collection cache hint. Accepted for wire compatibility;
@@ -30,14 +28,7 @@ async fn execute_batch(
     State(state): State<AppState>,
     Json(req): Json<BatchRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    if req.ops.len() > MAX_BATCH_OPS {
-        return Err(AppError(cognigraph_core::CogniGraphError::ValidationError(
-            format!(
-                "a batch may carry at most {MAX_BATCH_OPS} operations, got {}",
-                req.ops.len()
-            ),
-        )));
-    }
+    check_batch_size(req.ops.len())?;
     let execution = state.backend.execute_batch(req.ops).await;
     // Batch operations name their target collections, but cached search rows
     // may be keyed by a different embeddings collection. Always flush results;
@@ -50,6 +41,10 @@ async fn execute_batch(
         "count": results.len(),
     })))
 }
+
+#[cfg(test)]
+#[path = "batch_fields_tests.rs"]
+mod fields_tests;
 
 #[cfg(test)]
 #[path = "batch_limit_tests.rs"]

@@ -85,6 +85,7 @@ async fn repeated_failures_refuse_that_account_from_that_source() {
             .contains("too many failed sign-ins"),
         "{body}"
     );
+    assert_eq!(body["code"], "rate_limited");
     // Another source, and another account from this source, still sign in.
     assert_eq!(
         sign_in(&state, "192.0.2.2", "alice", PASSWORD).await.0,

@@ -1,7 +1,7 @@
 export type RequestResult<T> =
   | { status: "idle" | "pending" }
   | { status: "success"; data: T; elapsed: number }
-  | { status: "error"; error: string; elapsed: number };
+  | { status: "error"; error: string; elapsed: number; cause?: unknown };
 
 // A result belongs to one input scope and one execution within that scope.
 // Starting again clears the previous result; only the latest owner can publish.
@@ -64,6 +64,7 @@ export function createRequestResult<T>() {
           status: "error",
           error: error instanceof Error ? error.message : "Request failed",
           elapsed: Math.round(performance.now() - started),
+          cause: error,
         });
       } finally {
         if (inFlight === controller) inFlight = undefined;

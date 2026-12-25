@@ -8,6 +8,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  bundledPackages,
   firstLoad,
   heavyInFirstLoad,
   type Metafile,
@@ -30,6 +31,11 @@ for (const log of result.logs) console.error(log);
 if (!result.success) process.exit(1);
 
 const meta = result.metafile as unknown as Metafile;
+// For the licence notices, scripts/third-party-notices.ts.
+await Bun.write(
+  join(import.meta.dir, "bundled-packages.json"),
+  `${JSON.stringify(bundledPackages(meta), null, 2)}\n`,
+);
 const html = await Bun.file(join(outdir, "index.html")).text();
 const first = firstLoad(meta, html);
 

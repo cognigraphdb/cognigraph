@@ -418,6 +418,25 @@ fn a_value_at_the_depth_limit_is_usable_and_one_past_it_is_not() {
 }
 
 #[test]
+fn a_value_is_no_deeper_once_it_is_expanded() {
+    let mut deep = json!(1);
+    for _ in 0..MAX_VALUE_DEPTH + 1 {
+        deep = json!([deep]);
+    }
+    let binds = HashMap::from([("v".to_string(), deep.clone())]);
+    // Each element is within the limit, the list around them is new.
+    let rows = run_with("RETURN @v[*]".into(), binds.clone()).unwrap();
+    assert_eq!(rows, std::slice::from_ref(&deep));
+    let error = run_with("LET x = @v[*] RETURN x".into(), binds).unwrap_err();
+    assert!(error.contains("value nesting exceeds"), "{error}");
+    let binds = HashMap::from([("v".to_string(), json!([deep]))]);
+    let error = run_with("RETURN @v[*]".into(), binds.clone()).unwrap_err();
+    assert!(error.contains("value nesting exceeds"), "{error}");
+    let query = format!("RETURN @v{}", "[*]".repeat(MAX_EXPRESSION_DEPTH - 2));
+    assert_eq!(run_with(query, binds).unwrap().len(), 1);
+}
+
+#[test]
 fn deep_inputs_from_outside_the_query_are_refused_when_read() {
     let mut deep = json!(1);
     for _ in 0..MAX_VALUE_DEPTH + 1 {
@@ -457,6 +476,10 @@ fn worst_accepted_shapes_fit_in_half_the_server_stack_when_optimized() {
             " + insert".repeat(MAX_EXPRESSION_DEPTH)
         ),
         format!("{lets}RETURN {}", wrapped(&format!("a{last}"), levels)),
+        format!(
+            "{lets}RETURN a{last}{}",
+            "[*]".repeat(MAX_EXPRESSION_DEPTH - 2)
+        ),
     ] {
         on_stack(1024, move || {
             parse_and_execute(&query, &dataset(), &HashMap::new()).unwrap();

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use cognigraph_core::contract::edge_page_contract;
+use cognigraph_core::contract::{edge_keys_contract, edge_page_contract};
 use cognigraph_core::{
     CollectionType, Direction, DocumentId, GraphBackend, IndexDef, Result, SearchHit,
     TraversalOpts, TraversalPath, VectorSearchOpts,
@@ -89,6 +89,11 @@ impl GraphBackend for DefaultPaging {
     async fn drop_collection(&self, name: &str) -> Result<()> {
         self.0.drop_collection(name).await
     }
+}
+
+#[tokio::test]
+async fn the_default_lookup_of_an_edge_meets_the_contract() {
+    edge_keys_contract(&DefaultPaging(NativeBackend::new()), "default").await;
 }
 
 #[tokio::test]

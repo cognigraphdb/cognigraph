@@ -11,8 +11,11 @@ mod join_values;
 mod join_walk;
 mod limit;
 mod materialize;
+mod meaning;
 mod memory;
 mod mutation;
+mod mutation_again;
+mod mutation_write;
 mod pipeline;
 mod pushdown;
 mod resolve;
@@ -23,17 +26,21 @@ mod traversal;
 mod vector_source;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::planner::{LogicalPlan, PlanError, parse_and_plan};
+use crate::ast::Query;
+use crate::parser::parse_query;
+use crate::planner::{LogicalPlan, PlanError, parse_and_plan, plan_query};
 use cognigraph_core::{CogniGraphError, GraphBackend};
 
 pub use depth::MAX_VALUE_DEPTH;
 pub(crate) use eval::negated;
 pub(crate) use limit::validation;
 use materialize::materialize_memory;
+pub use memory::{own_weight, weight as value_weight};
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
 
@@ -50,7 +57,7 @@ async fn analyze_backend(
     let started = std::time::Instant::now();
     let results = resolve::execute_read(plan, backend, &cx).await?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
+    let source_rows = cx.used_rows.load(Ordering::Relaxed);
     let (mut report, filters) = {
         let mut state = cx
             .analyze
@@ -92,7 +99,7 @@ fn analyze_memory(
     let mut site = 0usize;
     let results = run_plan(plan, Env::new(), &mut materialized, &mut site, &cx, true)?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
+    let source_rows = cx.used_rows.load(Ordering::Relaxed);
     let state = cx
         .analyze
         .as_ref()
@@ -260,7 +267,7 @@ pub enum ExecutionError {
 /// it reads the time budget, so a cancelled query ends at its next deadline
 /// check, with or without a time budget.
 #[derive(Debug, Clone, Default)]
-pub struct Cancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct Cancellation(std::sync::Arc<AtomicBool>);
 
 impl Cancellation {
     pub fn new() -> Self {
@@ -268,11 +275,11 @@ impl Cancellation {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.0.store(true, Ordering::Relaxed);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -494,39 +501,55 @@ pub async fn parse_and_execute_backend_with_options(
     mode: QueryMode,
     budget: ExecutionBudget,
 ) -> Result<Vec<Value>, ExecutionError> {
-    execute_backend(input, backend, bind_vars, mode, budget, None).await
+    let control = Control::default();
+    parse_and_execute_backend_controlled(input, backend, bind_vars, mode, budget, control).await
 }
 
-/// Full-control entry point: mode, budget, and a flag the caller raises to
-/// stop the query. A cancelled query fails with [`ExecutionError::Cancelled`]
-/// at its next deadline check; a mutation keeps the documents it had already
-/// written.
-pub async fn parse_and_execute_backend_cancellable(
+/// Whether a query may run at all, asked once it is parsed.
+pub type Allow<'a> = dyn Fn(&Query) -> cognigraph_core::Result<()> + Sync + 'a;
+
+/// What a caller has to say about a query, and to learn of it, while it runs.
+#[derive(Clone, Copy, Default)]
+pub struct Control<'a> {
+    /// Raised by the caller to stop the query. It then fails with
+    /// [`ExecutionError::Cancelled`] at its next deadline check; a mutation
+    /// keeps the documents it had already written.
+    pub cancellation: Option<&'a Cancellation>,
+    /// Raised right before the query writes its first row, so the caller knows
+    /// also after a failure whether documents may have changed. A query that
+    /// ends before that leaves it as it was.
+    pub attempted_write: Option<&'a AtomicBool>,
+    /// Asked before the query is planned and before the backend is. What it
+    /// refuses ends the query. A caller that parses the text itself to look at
+    /// it has the text parsed twice.
+    pub allow: Option<&'a Allow<'a>>,
+}
+
+/// Full-control entry point: mode, budget and [`Control`].
+pub async fn parse_and_execute_backend_controlled(
     input: &str,
     backend: &dyn GraphBackend,
     bind_vars: &BindVars,
     mode: QueryMode,
     budget: ExecutionBudget,
-    cancellation: &Cancellation,
+    control: Control<'_>,
 ) -> Result<Vec<Value>, ExecutionError> {
-    execute_backend(input, backend, bind_vars, mode, budget, Some(cancellation)).await
-}
-
-async fn execute_backend(
-    input: &str,
-    backend: &dyn GraphBackend,
-    bind_vars: &BindVars,
-    mode: QueryMode,
-    budget: ExecutionBudget,
-    cancellation: Option<&Cancellation>,
-) -> Result<Vec<Value>, ExecutionError> {
+    let Control {
+        cancellation,
+        attempted_write,
+        allow,
+    } = control;
     // Parsing/planning consumes the caller's remaining wall-clock allowance;
     // starting after it would extend a Lua script's shared deadline.
     let deadline = Deadline::start(&budget, cancellation);
     if cancellation.is_some_and(Cancellation::is_cancelled) {
         return Err(ExecutionError::Cancelled);
     }
-    let plan = parse_and_plan(input)?;
+    let query = parse_query(input).map_err(PlanError::from)?;
+    if let Some(allow) = allow {
+        allow(&query).map_err(backend_execution_error)?;
+    }
+    let plan = plan_query(&query)?;
     // Plain EXPLAIN never touches data or bind variables — a mutation
     // under EXPLAIN is described, not executed, so read-only mode is fine.
     // EXPLAIN ANALYZE executes (validation already rejected mutations),
@@ -545,7 +568,15 @@ async fn execute_backend(
         }
         check_bind_vars(&plan.bind_vars, bind_vars)?;
         limit::precheck(&plan, bind_vars)?;
-        return execute_mutation(&plan, backend, bind_vars, &budget, deadline).await;
+        return execute_mutation(
+            &plan,
+            backend,
+            bind_vars,
+            &budget,
+            deadline,
+            attempted_write,
+        )
+        .await;
     }
     check_bind_vars(&plan.bind_vars, bind_vars)?;
     limit::precheck(&plan, bind_vars)?;

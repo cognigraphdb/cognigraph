@@ -50,6 +50,11 @@ impl GraphBackend for NativeBackend {
         self.create_document_impl(collection, doc)
     }
 
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        self.insert_document_impl(collection, doc, true)
+            .map(|(_, stored)| stored.unwrap_or_default())
+    }
+
     async fn get_document(&self, collection_name: &str, key: &str) -> Result<Option<Value>> {
         self.get_document_impl(collection_name, key)
     }
@@ -153,6 +158,16 @@ impl GraphBackend for NativeBackend {
         self.get_edges_page_impl(collection_name, vertex_id, direction, after_key, limit)
     }
 
+    async fn edge_keys(
+        &self,
+        collection_name: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        self.edge_keys_impl(collection_name, from, to, relation_type)
+    }
+
     /// Atomic batch: everything validated and prepared under the write
     /// lock, persisted in ONE redb transaction, and only then applied to
     /// memory/cache/sidecar — all-or-nothing by construction.
@@ -191,6 +206,12 @@ impl GraphBackend for NativeBackend {
             })
             .collect();
         self.execute_batch_impl(ops, Some(&watch))
+    }
+
+    async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
+        // A writer notes and publishes its commit under the write lock.
+        let _published = self.read_state()?;
+        Ok(self.write_watches.start(collection))
     }
 
     async fn traverse(

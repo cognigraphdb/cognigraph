@@ -120,6 +120,20 @@ pub enum CogniGraphError {
         operation: String,
         source: Box<CogniGraphError>,
     },
+
+    /// The error that ended a Lua script, with what is known about the place
+    /// it was raised at. It reads as the error it wraps; API layers answer as
+    /// they would for that one and add the rest in fields of their own.
+    #[error("{source}")]
+    InScript {
+        source: Box<CogniGraphError>,
+        /// The line of the script.
+        line: Option<u32>,
+        /// The Lua calls that led there.
+        traceback: Option<String>,
+        /// The table the script raised.
+        raised: Option<Box<serde_json::Value>>,
+    },
 }
 
 /// Why a Lua script failed, when the failure is the script's own.
@@ -135,10 +149,11 @@ pub enum ScriptErrorKind {
 
 impl CogniGraphError {
     /// The error that decides how to answer: the one an
-    /// [`InOperation`](Self::InOperation) wraps, at any depth, or this one.
+    /// [`InOperation`](Self::InOperation) or [`InScript`](Self::InScript)
+    /// wraps, at any depth, or this one.
     pub fn innermost(&self) -> &CogniGraphError {
         match self {
-            Self::InOperation { source, .. } => source.innermost(),
+            Self::InOperation { source, .. } | Self::InScript { source, .. } => source.innermost(),
             other => other,
         }
     }
@@ -203,6 +218,17 @@ impl Clone for CogniGraphError {
             Self::InOperation { operation, source } => Self::InOperation {
                 operation: operation.clone(),
                 source: source.clone(),
+            },
+            Self::InScript {
+                source,
+                line,
+                traceback,
+                raised,
+            } => Self::InScript {
+                source: source.clone(),
+                line: *line,
+                traceback: traceback.clone(),
+                raised: raised.clone(),
             },
         }
     }

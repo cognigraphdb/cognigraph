@@ -263,3 +263,47 @@ fn a_long_token_is_cut() {
         assert!(error.message.len() < 300, "{}", error.message.len());
     }
 }
+
+/// What AQL also writes there; a subquery does it here.
+#[test]
+fn an_expansion_takes_nothing_but_a_star() {
+    for (query, found, column) in [
+        ("FOR d IN c RETURN d.items[**]", "`*`", 28),
+        ("FOR d IN c RETURN d.items[* *].a", "`*`", 29),
+        ("FOR d IN c RETURN d.items[***].a", "`*`", 28),
+        (
+            "FOR d IN c RETURN d.items[* FILTER CURRENT.n > 1]",
+            "`FILTER`",
+            29,
+        ),
+        ("FOR d IN c RETURN d.items[* limit 2]", "`limit`", 29),
+        (
+            "FOR d IN c RETURN d.items[* RETURN CURRENT.a]",
+            "`RETURN`",
+            29,
+        ),
+    ] {
+        let error = refused(query);
+        assert_eq!(error.line_col, Some((1, column)), "{query}: {error}");
+        let expected = format!(
+            "unexpected {found}: expected `]`; nothing else can stand in `[*]`. Write a \
+             subquery, such as `(FOR x IN list FILTER x.a > 1 RETURN x.a)`, or `FLATTEN` \
+             for `[**]`"
+        );
+        assert_eq!(error.message, expected, "{query}");
+    }
+    for (query, message) in [
+        ("RETURN [1][* 1]", "unexpected `1`: expected `]`"),
+        ("RETURN [1][*", "unexpected end of the query: expected `]`"),
+        (
+            "RETURN [1][",
+            "unexpected end of the query: expected an expression",
+        ),
+        (
+            "RETURN [*]",
+            "unexpected `*`: expected an expression or `]`",
+        ),
+    ] {
+        assert_eq!(refused(query).message, message, "{query}");
+    }
+}
