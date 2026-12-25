@@ -3,9 +3,14 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
-## v2.14.1 - 2026-12-25
+## v2.14.2 - 2026-12-25
 
-The first published release since 2.13.0. It contains 2.14.0, which has no images.
+The first published release since 2.13.0. It contains 2.14.0 and 2.14.1, which have no
+images.
+
+- Dependencies: `prettyplease` 0.3.1, which only the build uses.
+
+## v2.14.1 - 2026-12-25
 
 - Lua: a position beyond every integer, as in `utf8.sub(text, 1, math.huge)`, stands
   for the nearest end on every processor. On Intel and AMD servers it stood for the
