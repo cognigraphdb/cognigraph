@@ -146,7 +146,7 @@ directory into a new Native store.
 | `PRUNE e.confidence < x` with the `FILTER` that goes with it | `OPTIONS { minConfidence: x }` | Supported; a missing or non-numeric confidence counts as 1 |
 | Any other `PRUNE cond` | none | `FILTER` on `p`, or lower the depth |
 | `OPTIONS { order: "bfs", uniqueVertices: "global" }` | `OPTIONS { uniqueVertices: "global" }` | Supported; leave `order` and `bfs` out, a traversal is always breadth first. Of equally short paths CGQL keeps the one with the highest score, AQL any one |
-| `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed |
+| `uniqueVertices: "path"` | same; it is the default | Differs: AQL's default is `"none"`, which returns to a vertex it has passed. CGQL does not, because going round a cycle reaches nothing new and only adds rows; see [paths and cycles](cgql.md#paths-and-cycles) for a query that finds cycles |
 | `OPTIONS { edgeCollections: ["edges2"] }` | none | Refused; list only the collections to follow |
 | Any other option (`uniqueEdges`, `vertexCollections`, `parallelism`, …) | none | Refused by name; AQL ignores one it does not know |
 | `SHORTEST_PATH`, `K_SHORTEST_PATHS`, `K_PATHS`, `ALL_SHORTEST_PATHS` | none | Bounded-depth traversal + client-side selection, or `/api/search/graph-augmented` |

@@ -155,12 +155,47 @@ edges with a score of `1.0`.
 A traversal returns one row per path, not per vertex: a vertex reached in three
 ways is three rows. A traversal that expands more than 10,000 paths stops with
 an error (HTTP 400), whatever its depth range. The engine enumerates every
-simple path, so the cost follows the number of paths: a dense graph reaches the
-budget at a small depth, a chain never does. Narrow the traversal with a lower
+path without a repeated vertex, so the cost follows the number of paths: a dense
+graph reaches the budget at a small depth, a chain never does. Narrow the
+traversal with a lower
 depth, one direction instead of `ANY`, fewer edge collections, or the options
 below. A `FILTER` drops paths only after they have been expanded, except
 `e.confidence >= x` on a depth of exactly `1..1`, which the traversal applies
 itself.
+
+### Paths and cycles
+
+A path never returns to a vertex it has passed. If Ann knows Bob and Bob knows
+Ann, a traversal from Ann gives Bob and stops there; it does not go back to Ann
+and count her as a result two steps away. Going round a cycle reaches nothing
+new, but every round would add rows and use up the path budget. The rule holds
+for each path by itself: two paths may still reach the same vertex, and each is
+a row. For one row per vertex use `uniqueVertices: "global"`
+([traversal options](#traversal-options)).
+
+Other databases differ. By default Cypher and AQL only forbid using the same
+edge twice in a path, so a path can return to a vertex. On a graph with cycles
+the same traversal can give more rows there. Compare results or timings only
+when both sides follow the same rule.
+
+A traversal therefore does not return a cycle itself. To find the cycles through
+a vertex, look for an edge that leads from the end of a path back to the start:
+
+```cgql
+FOR v, e, p IN 1..4 OUTBOUND @start pays
+  FOR back IN pays
+    FILTER back._from == v._id AND back._to == @start
+    RETURN {
+      accounts: (FOR x IN p.vertices RETURN x._id),
+      closed_by: back._id,
+      hops: p.depth + 1
+    }
+```
+
+With `@start` set to `accounts/a`, where a pays b, b pays a and c, and c pays a,
+this gives two rows: a, b with two hops and a, b, c with three. The closing edge
+adds one hop, so `1..4` finds cycles of two to five edges. An edge from a vertex
+to itself is not among them.
 
 ### Several edge collections
 
@@ -207,7 +242,7 @@ RETURN { vertex: v._id, hops: p.depth, score: p.score }
 | Option | Value | Default |
 |---|---|---|
 | `minConfidence` | a number; every edge of a path must have at least this confidence | no minimum |
-| `uniqueVertices` | `"path"`: a row for every simple path. `"global"`: one row for each vertex | `"path"` |
+| `uniqueVertices` | `"path"`: a row for every path [without a repeated vertex](#paths-and-cycles). `"global"`: one row for each vertex | `"path"` |
 
 A value is a literal or a bind variable, never something read from a row. An
 unknown option, one given twice and a value of another kind are errors. The word
