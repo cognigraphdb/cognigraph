@@ -44,6 +44,16 @@ async function rejection<E>(promise: Promise<unknown>): Promise<E> {
 }
 
 describe("requests", () => {
+  test("a script is sent with its parameters, an empty object without any", async () => {
+    const { db, calls } = client(ok({ result: [1, 2] }), ok({ result: 3 }));
+    expect(await db.lua<number[]>("return params.list", { list: [1, 2] })).toEqual([1, 2]);
+    expect(await db.lua<number>("return 3")).toBe(3);
+    expect(calls.map((call) => [call.url, call.body])).toEqual([
+      [`${BASE}api/lua/execute`, { script: "return params.list", params: { list: [1, 2] } }],
+      [`${BASE}api/lua/execute`, { script: "return 3", params: {} }],
+    ]);
+  });
+
   test("query and mutate send CGQL with bind_vars and a bearer token", async () => {
     const { db, calls } = client(ok({ results: [{ a: 1 }], count: 1 }));
     const rows = await db.query<{ a: number }>("FOR d IN notes FILTER d.n > @n RETURN d", { n: 2 });
@@ -463,6 +473,7 @@ describe("opt-in retries", () => {
     const writes: (() => Promise<unknown>)[] = [
       () => db.mutate("INSERT {} INTO notes"),
       () => db.batch([{ op: "delete", collection: "notes", key: "a" }]),
+      () => db.lua("return 1", {}, { idempotent: true }),
       () => db.documents.create("notes", {}),
       () => db.documents.update("notes", "a", {}),
       () => db.documents.replace("notes", "a", {}),

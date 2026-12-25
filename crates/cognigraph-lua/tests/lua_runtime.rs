@@ -117,7 +117,7 @@ fn instruction_limit_terminates_infinite_loop() {
 fn custom_instruction_limit_allows_short_work() {
     let engine = LuaEngine::new().expect("failed to create LuaEngine");
     // 100_000 instructions is plenty for a simple loop
-    engine.set_instruction_limit(100_000);
+    engine.set_instruction_limit(Some(100_000));
     let result = engine.execute(
         r#"
         local sum = 0
@@ -137,7 +137,7 @@ fn custom_instruction_limit_allows_short_work() {
 fn custom_instruction_limit_blocks_long_work() {
     let engine = LuaEngine::new().expect("failed to create LuaEngine");
     // Very tight limit -- 1000 instructions
-    engine.set_instruction_limit(1_000);
+    engine.set_instruction_limit(Some(1_000));
     let result = engine.execute(
         r#"
         local sum = 0
@@ -221,7 +221,10 @@ async fn graph_query_write_mode_is_rbac_gated() {
     .await
     .unwrap()
     .unwrap_err();
-    assert!(err.contains("not allowed"));
+    assert!(
+        err.contains("graph.query requires documents:write"),
+        "{err}"
+    );
 
     // Write-mode engine (granted by RBAC at the route): mutations work.
     let rw = backend.clone();
@@ -286,7 +289,10 @@ async fn direct_graph_mutations_require_write_mode() {
             let engine = cognigraph_lua::LuaEngine::with_backend(backend, handle).unwrap();
             engine.execute(script).map_err(|error| {
                 (
-                    cognigraph_lua::is_write_access_denied(&error),
+                    matches!(
+                        error.failure,
+                        cognigraph_lua::ScriptFailure::AccessDenied { .. }
+                    ),
                     error.to_string(),
                 )
             })
@@ -296,7 +302,7 @@ async fn direct_graph_mutations_require_write_mode() {
         .unwrap_err();
         assert!(
             err.0,
-            "{operation} must preserve the typed denial marker: {}",
+            "{operation} must say that access was denied: {}",
             err.1
         );
         let err = err.1;
@@ -330,7 +336,7 @@ async fn new_bindings_and_strict_directions() {
         assert(updated.title == "rust engine", "merge keeps fields")
         local replaced = graph.replace_document("articles", "a1", { title = "rewritten rust" })
         assert(replaced.reviewed == nil, "replace swaps")
-        local hits = graph.text_search("articles", "rust", { "title" }, 5)
+        local hits = graph.text_search("articles", "rust", { fields = { "title" }, limit = 5 })
         assert(#hits == 1 and hits[1].document._key == "a1")
         local results = graph.batch({
             { op = "insert", collection = "articles", doc = { _key = "a2", title = "two" } },
@@ -379,12 +385,12 @@ async fn new_bindings_and_strict_directions() {
         .unwrap_err();
     assert!(err.contains("the maximum is 10"), "{err}");
 
-    // Direction typos now error instead of silently meaning outbound.
-    let err = run(r#"return graph.neighbors("articles/a2", "in")"#)
+    // A wrong direction is an error and never means outbound.
+    let err = run(r#"return graph.neighbors("articles/a2", { direction = "in" })"#)
         .await
         .unwrap()
         .unwrap_err();
-    assert!(err.contains("invalid direction `in`"), "{err}");
+    assert!(err.contains("`direction` must be"), "{err}");
 }
 
 /// The container CVE dispositions for glibc `popen`, `system`, `fopen`

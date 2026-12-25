@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use cognigraph_core::{CollectionType, GraphBackend};
@@ -50,6 +51,7 @@ async fn run(
         QueryMode::ReadWrite,
         ExecutionBudget::unlimited(),
         cancellation,
+        &AtomicBool::new(false),
     )
     .await
 }

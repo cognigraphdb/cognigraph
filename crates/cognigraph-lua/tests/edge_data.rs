@@ -1,5 +1,5 @@
 //! `graph.upsert_edge` data: an empty table and a table with fields are an
-//! object; a scalar is refused by the store and nothing is written.
+//! object; a scalar is refused and nothing is written.
 
 use std::sync::Arc;
 
@@ -22,18 +22,22 @@ async fn run(backend: Arc<NativeBackend>, script: &str) -> Result<serde_json::Va
 async fn edge_data_is_an_object_and_a_scalar_is_refused() {
     let backend = Arc::new(NativeBackend::new());
     for data in ["{}", "{ weight = 2 }"] {
-        let script =
-            format!(r#"return graph.upsert_edge("docs/a", "docs/b", "links", {data}, "links")"#);
+        let script = format!(
+            r#"return graph.upsert_edge("docs/a", "docs/b", "links", {data}, {{ edge_collection = "links" }})"#
+        );
         let edge = run(backend.clone(), &script).await.unwrap();
         assert_eq!(edge["_from"], "docs/a", "{data}");
     }
     let error = run(
         backend.clone(),
-        r#"return graph.upsert_edge("docs/a", "docs/c", "links", 42, "links")"#,
+        r#"return graph.upsert_edge("docs/a", "docs/c", "links", 42, { edge_collection = "links" })"#,
     )
     .await
     .unwrap_err();
-    assert!(error.contains("edge data must be a JSON object"), "{error}");
+    assert!(
+        error.contains("`data` must be a table, not a number"),
+        "{error}"
+    );
     let edges = backend.list_documents("links", None, None).await.unwrap();
     assert_eq!(edges.len(), 1, "{edges:?}");
     assert_eq!(edges[0]["weight"], 2);

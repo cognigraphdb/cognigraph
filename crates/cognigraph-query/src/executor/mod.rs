@@ -11,6 +11,7 @@ mod join_values;
 mod join_walk;
 mod limit;
 mod materialize;
+mod meaning;
 mod memory;
 mod mutation;
 mod mutation_again;
@@ -25,6 +26,7 @@ mod traversal;
 mod vector_source;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use thiserror::Error;
@@ -36,7 +38,7 @@ pub use depth::MAX_VALUE_DEPTH;
 pub(crate) use eval::negated;
 pub(crate) use limit::validation;
 use materialize::materialize_memory;
-pub use memory::own_weight;
+pub use memory::{own_weight, weight as value_weight};
 use mutation::execute_mutation;
 use run::{RunCx, run_plan};
 
@@ -53,7 +55,7 @@ async fn analyze_backend(
     let started = std::time::Instant::now();
     let results = resolve::execute_read(plan, backend, &cx).await?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
+    let source_rows = cx.used_rows.load(Ordering::Relaxed);
     let (mut report, filters) = {
         let mut state = cx
             .analyze
@@ -95,7 +97,7 @@ fn analyze_memory(
     let mut site = 0usize;
     let results = run_plan(plan, Env::new(), &mut materialized, &mut site, &cx, true)?;
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let source_rows = cx.used_rows.load(std::sync::atomic::Ordering::Relaxed);
+    let source_rows = cx.used_rows.load(Ordering::Relaxed);
     let state = cx
         .analyze
         .as_ref()
@@ -263,7 +265,7 @@ pub enum ExecutionError {
 /// it reads the time budget, so a cancelled query ends at its next deadline
 /// check, with or without a time budget.
 #[derive(Debug, Clone, Default)]
-pub struct Cancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct Cancellation(std::sync::Arc<AtomicBool>);
 
 impl Cancellation {
     pub fn new() -> Self {
@@ -271,11 +273,11 @@ impl Cancellation {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.0.store(true, Ordering::Relaxed);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -497,13 +499,15 @@ pub async fn parse_and_execute_backend_with_options(
     mode: QueryMode,
     budget: ExecutionBudget,
 ) -> Result<Vec<Value>, ExecutionError> {
-    execute_backend(input, backend, bind_vars, mode, budget, None).await
+    execute_backend(input, backend, bind_vars, mode, budget, None, None).await
 }
 
 /// Full-control entry point: mode, budget, and a flag the caller raises to
 /// stop the query. A cancelled query fails with [`ExecutionError::Cancelled`]
 /// at its next deadline check; a mutation keeps the documents it had already
-/// written.
+/// written. `attempted_write` is raised before the query writes anything, so
+/// the caller knows also after a failure whether documents may have changed;
+/// a query that only reads leaves it as it was.
 pub async fn parse_and_execute_backend_cancellable(
     input: &str,
     backend: &dyn GraphBackend,
@@ -511,8 +515,18 @@ pub async fn parse_and_execute_backend_cancellable(
     mode: QueryMode,
     budget: ExecutionBudget,
     cancellation: &Cancellation,
+    attempted_write: &AtomicBool,
 ) -> Result<Vec<Value>, ExecutionError> {
-    execute_backend(input, backend, bind_vars, mode, budget, Some(cancellation)).await
+    execute_backend(
+        input,
+        backend,
+        bind_vars,
+        mode,
+        budget,
+        Some(cancellation),
+        Some(attempted_write),
+    )
+    .await
 }
 
 async fn execute_backend(
@@ -522,6 +536,7 @@ async fn execute_backend(
     mode: QueryMode,
     budget: ExecutionBudget,
     cancellation: Option<&Cancellation>,
+    attempted_write: Option<&AtomicBool>,
 ) -> Result<Vec<Value>, ExecutionError> {
     // Parsing/planning consumes the caller's remaining wall-clock allowance;
     // starting after it would extend a Lua script's shared deadline.
@@ -548,6 +563,9 @@ async fn execute_backend(
         }
         check_bind_vars(&plan.bind_vars, bind_vars)?;
         limit::precheck(&plan, bind_vars)?;
+        if let Some(attempted) = attempted_write {
+            attempted.store(true, Ordering::Relaxed);
+        }
         return execute_mutation(&plan, backend, bind_vars, &budget, deadline).await;
     }
     check_bind_vars(&plan.bind_vars, bind_vars)?;

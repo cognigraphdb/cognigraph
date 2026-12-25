@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cognigraph_core::{CogniGraphError, GraphBackend};
-use cognigraph_lua::{LuaEngine, LuaExecutionControl, ScriptFailure, ScriptStop};
+use cognigraph_lua::{LuaEngine, LuaExecutionControl, ScriptError, ScriptFailure, ScriptStop};
 use cognigraph_native::NativeBackend;
-use cognigraph_query::{ExecutionBudget, ExecutionError};
+use cognigraph_query::ExecutionBudget;
 use serde_json::json;
 
-/// Run `script` on a Native store holding `vecs/v` and classify its failure.
-async fn failure(script: &str, allow_writes: bool, control: LuaExecutionControl) -> ScriptFailure {
+/// Run `script` on a Native store holding `vecs/v` and give its failure.
+async fn failure(script: &str, allow_writes: bool, control: LuaExecutionControl) -> ScriptError {
     let backend = Arc::new(NativeBackend::new());
     backend
         .create_document("vecs", json!({"_key": "v", "embedding": [1.0, 0.0]}))
@@ -22,16 +22,17 @@ async fn failure(script: &str, allow_writes: bool, control: LuaExecutionControl)
     tokio::task::spawn_blocking(move || {
         let engine =
             LuaEngine::with_backend_control(backend, handle, allow_writes, control).unwrap();
-        engine.set_instruction_limit(50_000);
-        let error = engine.execute(&script).unwrap_err();
-        ScriptFailure::of(&error)
+        engine.set_instruction_limit(Some(50_000));
+        engine.execute(&script).unwrap_err()
     })
     .await
     .unwrap()
 }
 
 async fn of(script: &str) -> ScriptFailure {
-    failure(script, false, LuaExecutionControl::default()).await
+    failure(script, false, LuaExecutionControl::default())
+        .await
+        .failure
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -44,17 +45,36 @@ async fn text_that_does_not_parse_is_a_syntax_failure() {
     }
 }
 
+/// More values than fit on the Lua stack are refused like any two are.
+#[tokio::test(flavor = "multi_thread")]
+async fn any_number_of_results_but_one_is_a_script_failure() {
+    for (count, said) in [
+        (2, "2 values"),
+        (7_000, "7000 values"),
+        (7_990, "thousands of values"),
+        (7_999, "thousands of values"),
+    ] {
+        let script =
+            format!("local t = {{}} for i = 1, {count} do t[i] = 's' .. i end return unpack(t)");
+        let control = LuaExecutionControl::default();
+        let error = failure(&script, false, control).await;
+        assert!(matches!(error.failure, ScriptFailure::Script), "{error:?}");
+        let text = format!("the script returned {said}, but a script gives one value");
+        assert!(error.message.contains(&text), "{count}: {}", error.message);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn errors_the_script_raises_or_causes_are_script_failures() {
     for script in [
         r#"error("boom")"#,
         r#"error({code = 1})"#,
+        "error()",
         "local t = nil; return t.x",
-        r#"return graph.neighbors("vecs/v", "sideways")"#,
         r#"return graph.get_document("vecs")"#,
         r#"return graph.get_document({}, "v")"#,
         "return function() end",
-        r#"local ok, e = pcall(graph.neighbors, "vecs/v", "up"); error(e)"#,
+        r#"local ok, e = pcall(graph.get_document, "vecs"); error(e)"#,
     ] {
         let failure = of(script).await;
         assert!(
@@ -84,8 +104,8 @@ async fn a_stop_names_its_limit() {
     let handle = tokio::runtime::Handle::current();
     let stop = tokio::task::spawn_blocking(move || {
         let engine = LuaEngine::with_backend_control(backend, handle, false, timed).unwrap();
-        engine.set_instruction_limit(u32::MAX);
-        ScriptFailure::of(&engine.execute("while true do end").unwrap_err())
+        engine.set_instruction_limit(None);
+        engine.execute("while true do end").unwrap_err().failure
     })
     .await
     .unwrap();
@@ -104,8 +124,8 @@ async fn a_stop_names_its_limit() {
     let handle = tokio::runtime::Handle::current();
     let stop = tokio::task::spawn_blocking(move || {
         let engine = LuaEngine::with_backend_control(backend, handle, false, cancelled).unwrap();
-        engine.set_instruction_limit(u32::MAX);
-        ScriptFailure::of(&engine.execute("while true do end").unwrap_err())
+        engine.set_instruction_limit(None);
+        engine.execute("while true do end").unwrap_err().failure
     })
     .await
     .unwrap();
@@ -132,84 +152,87 @@ fn a_stop_reads_as_before() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_binding_keeps_the_store_error_whole() {
-    match of(r#"return graph.traverse("vecs/v", {edge_collection = "links", max_depth = 99})"#)
-        .await
-    {
-        ScriptFailure::Binding { operation, error } => {
-            assert_eq!(operation, "graph.traverse");
-            assert!(
-                matches!(&error, CogniGraphError::ValidationError(m) if m.contains("`max_depth` is 99")),
-                "{error:?}"
-            );
-        }
-        other => panic!("{other:?}"),
-    }
-    match of(r#"return graph.similarity("vecs", {1, 0, 0})"#).await {
-        ScriptFailure::Binding { operation, error } => {
-            assert_eq!(operation, "graph.similarity");
-            assert!(
-                matches!(error, CogniGraphError::ValidationError(_)),
-                "{error:?}"
-            );
-        }
-        other => panic!("{other:?}"),
-    }
+/// A budget past the end of the clock never runs out, and is no error.
+#[test]
+fn an_endless_time_budget_is_no_limit() {
+    let engine = LuaEngine::with_control(LuaExecutionControl::new(ExecutionBudget {
+        time_budget_ms: Some(u64::MAX),
+        ..ExecutionBudget::default()
+    }))
+    .unwrap();
+    assert_eq!(engine.execute("return 7").unwrap(), json!(7));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_query_keeps_the_execution_error_whole() {
-    for (script, expected) in [
+async fn a_binding_keeps_the_error_whole() {
+    for (script, operation, expected) in [
         (
-            r#"return graph.query("FOR d IN missing RETURN d")"#,
-            "collection",
+            r#"return graph.traverse("vecs/v", {edge_collection = "links", max_depth = 99})"#,
+            "graph.traverse",
+            "`max_depth` is 99; the maximum is 10",
         ),
         (
-            r#"return graph.query("INSERT {a: 1} INTO notes")"#,
-            "mutation",
+            r#"return graph.neighbors("vecs/v", {direction = "sideways"})"#,
+            "graph.neighbors",
+            r#"`direction` must be "outbound" or "inbound" or "any", not "sideways""#,
+        ),
+        (
+            r#"return graph.similarity("vecs", {1, 0, 0})"#,
+            "graph.similarity",
+            "dimension",
+        ),
+        (
+            r#"return graph.query("FOR d IN")"#,
+            "graph.query",
+            "expected",
         ),
     ] {
         match of(script).await {
-            ScriptFailure::Query { operation, error } => {
-                assert_eq!(operation, "graph.query");
-                let ok = match expected {
-                    "collection" => matches!(error, ExecutionError::CollectionNotFound(_)),
-                    _ => matches!(error, ExecutionError::MutationNotAllowed),
+            ScriptFailure::Binding {
+                operation: of,
+                error,
+            } => {
+                assert_eq!(of, operation);
+                let CogniGraphError::ValidationError(text) = &*error else {
+                    panic!("{script}: {error:?}");
                 };
-                assert!(ok, "{script}: {error:?}");
+                assert!(text.contains(expected), "{script}: {text}");
             }
             other => panic!("{script}: {other:?}"),
         }
+    }
+    match of(r#"return graph.query("FOR d IN missing RETURN d")"#).await {
+        ScriptFailure::Binding { error, .. } => assert!(
+            matches!(&*error, CogniGraphError::CollectionNotFound(name) if name == "missing"),
+            "{error:?}"
+        ),
+        other => panic!("{other:?}"),
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_write_names_operation_and_scope() {
-    match of(r#"return graph.create_document("notes", {title = "x"})"#).await {
-        ScriptFailure::AccessDenied {
-            operation,
-            required_scope,
-        } => {
-            assert_eq!(operation, "graph.create_document");
-            assert_eq!(required_scope, "documents:write");
-        }
-        other => panic!("{other:?}"),
-    }
-}
-
-/// An error raised outside any script call, by the engine itself, is the
-/// engine's: a host answers it as its own fault.
-#[test]
-fn an_error_outside_the_script_is_an_engine_failure() {
-    for error in [
-        mlua::Error::external("Lua sandbox left `os` reachable"),
-        mlua::Error::MemoryError("not enough memory".into()),
-        mlua::Error::StackError,
+    for (script, called) in [
+        (
+            r#"return graph.create_document("notes", {title = "x"})"#,
+            "graph.create_document",
+        ),
+        // Before anything is said about the arguments.
+        ("return graph.create_document()", "graph.create_document"),
+        (
+            r#"return graph.query("INSERT {a: 1} INTO notes")"#,
+            "graph.query",
+        ),
     ] {
-        assert!(
-            matches!(ScriptFailure::of(&error), ScriptFailure::Engine),
-            "{error}"
-        );
+        match of(script).await {
+            ScriptFailure::AccessDenied {
+                operation,
+                required_scope,
+            } => {
+                assert_eq!(operation, called);
+                assert_eq!(required_scope, "documents:write");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

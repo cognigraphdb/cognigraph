@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::EdgeSource;
+
 /// Direction for edge traversal
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,6 +20,20 @@ impl std::fmt::Display for Direction {
             Direction::Any => write!(f, "any"),
         }
     }
+}
+
+/// "collection `notes` is a document collection, not an edge collection":
+/// the types in the catalog's words.
+pub fn type_mismatch(name: &str, actual: CollectionType, wanted: CollectionType) -> String {
+    let with_article = |kind: CollectionType| match kind {
+        CollectionType::Edge => "an edge",
+        CollectionType::Document => "a document",
+    };
+    format!(
+        "collection `{name}` is {} collection, not {} collection",
+        with_article(actual),
+        with_article(wanted)
+    )
 }
 
 /// Collection type
@@ -151,7 +167,10 @@ fn ways_to_shrink(opts: &TraversalOpts) -> String {
         None => "set a minimum confidence",
     });
     if opts.unique_vertices == UniqueVertices::Path {
-        ways.push("return each vertex once, in CGQL with `OPTIONS { uniqueVertices: \"global\" }`");
+        ways.push(
+            "return each vertex once, with `unique_vertices` set to \"global\" or in CGQL with \
+             `OPTIONS { uniqueVertices: \"global\" }`",
+        );
     }
     let last = ways.pop().unwrap_or_default();
     if ways.is_empty() {
@@ -166,6 +185,18 @@ pub fn check_traversal_depth(max_depth: u32) -> crate::Result<()> {
     if max_depth > MAX_TRAVERSAL_DEPTH {
         return Err(crate::CogniGraphError::ValidationError(format!(
             "`max_depth` is {max_depth}; the maximum is {MAX_TRAVERSAL_DEPTH}"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse depths that a typed entry point cannot answer: one above
+/// [`MAX_TRAVERSAL_DEPTH`], or a shortest path longer than the longest.
+pub fn check_traversal_depths(min_depth: u32, max_depth: u32) -> crate::Result<()> {
+    check_traversal_depth(max_depth)?;
+    if min_depth > max_depth {
+        return Err(crate::CogniGraphError::ValidationError(format!(
+            "`min_depth` is {min_depth} and `max_depth` is {max_depth}, so there is no path"
         )));
     }
     Ok(())
@@ -187,41 +218,6 @@ pub enum UniqueVertices {
     /// vertex nearer than `min_depth` is not returned. Each vertex is expanded
     /// once, so the cost follows the edges and not the paths.
     Global,
-}
-
-/// An edge collection a traversal follows, and in which direction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EdgeSource {
-    pub collection: String,
-    #[serde(default)]
-    pub direction: Direction,
-}
-
-impl EdgeSource {
-    pub fn new(collection: impl Into<String>, direction: Direction) -> Self {
-        Self {
-            collection: collection.into(),
-            direction,
-        }
-    }
-}
-
-/// Refuse a traversal over no edge collection, and one that lists a
-/// collection twice: its edges would be followed twice.
-pub fn check_edge_sources(edges: &[EdgeSource]) -> crate::Result<()> {
-    if edges.is_empty() {
-        return Err(crate::CogniGraphError::ValidationError(
-            "a traversal needs an edge collection".into(),
-        ));
-    }
-    let mut seen = std::collections::HashSet::new();
-    match edges.iter().find(|edges| !seen.insert(&edges.collection)) {
-        Some(twice) => Err(crate::CogniGraphError::ValidationError(format!(
-            "edge collection `{}` is listed more than once in a traversal",
-            twice.collection
-        ))),
-        None => Ok(()),
-    }
 }
 
 /// Options for graph traversal

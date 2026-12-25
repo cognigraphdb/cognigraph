@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use cognigraph_core::{CogniGraphError, CollectionType, GraphBackend};
-use cognigraph_lua::{LuaEngine, LuaExecutionControl, ScriptFailure, ScriptStop};
+use cognigraph_lua::{LuaEngine, LuaExecutionControl, ScriptError, ScriptFailure, ScriptStop};
 use cognigraph_native::NativeBackend;
 use cognigraph_query::ExecutionBudget;
 use serde_json::{Value, json};
@@ -17,13 +17,13 @@ fn engine_with_memory(bytes: Option<u64>) -> LuaEngine {
         ..ExecutionBudget::unlimited()
     }))
     .unwrap();
-    engine.set_instruction_limit(u32::MAX);
+    engine.set_instruction_limit(None);
     engine
 }
 
-fn is_memory_stop(error: &mlua::Error) -> bool {
+fn is_memory_stop(error: &ScriptError) -> bool {
     matches!(
-        ScriptFailure::of(error),
+        error.failure,
         ScriptFailure::Stopped(ScriptStop::MemoryLimit)
     )
 }
@@ -94,7 +94,7 @@ async fn a_ceiling_reached_inside_a_binding_is_the_same_stop() {
 #[test]
 fn the_default_ceiling_is_the_query_memory_budget() {
     let engine = LuaEngine::new().unwrap();
-    engine.set_instruction_limit(u32::MAX);
+    engine.set_instruction_limit(None);
     // 1.5 GiB is above the default 1 GiB budget and is refused before it is
     // allocated.
     let error = engine
@@ -146,7 +146,7 @@ fn a_result_nested_beyond_128_levels_is_refused() {
     ] {
         let error = engine.execute(&script).unwrap_err();
         assert!(
-            matches!(ScriptFailure::of(&error), ScriptFailure::Script),
+            matches!(error.failure, ScriptFailure::Script),
             "{script}: {error}"
         );
     }
@@ -182,7 +182,7 @@ async fn bind_variables_and_documents_nested_beyond_128_levels_are_refused() {
         ] {
             let error = engine.execute(&script).unwrap_err();
             assert!(
-                matches!(ScriptFailure::of(&error), ScriptFailure::Script),
+                matches!(error.failure, ScriptFailure::Script),
                 "{script}: {error}"
             );
         }
@@ -222,12 +222,12 @@ async fn graph_with_edges(edges: usize) -> Arc<NativeBackend> {
     backend
 }
 
-fn validation_message(error: &mlua::Error) -> Option<String> {
-    match ScriptFailure::of(error) {
-        ScriptFailure::Binding {
-            error: CogniGraphError::ValidationError(message),
-            ..
-        } => Some(message),
+fn validation_message(error: &ScriptError) -> Option<String> {
+    match &error.failure {
+        ScriptFailure::Binding { error, .. } => match &**error {
+            CogniGraphError::ValidationError(message) => Some(message.clone()),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -252,11 +252,11 @@ async fn row_returning_bindings_refuse_a_limit_above_the_http_cap() {
                 "`limit` is 1000000000; the maximum is 1000",
             ),
             (
-                r#"return graph.text_search("notes", "alpha", nil, 1001)"#,
+                r#"return graph.text_search("notes", "alpha", {limit = 1001})"#,
                 "`limit` is 1001; the maximum is 1000",
             ),
             (
-                r#"return graph.neighbors("notes/a", "outbound", "links", 1001)"#,
+                r#"return graph.neighbors("notes/a", {edge_collection = "links", limit = 1001})"#,
                 "`limit` is 1001; the maximum is 1000",
             ),
         ] {
@@ -277,7 +277,7 @@ async fn row_returning_bindings_refuse_a_limit_above_the_http_cap() {
             r#"return graph.find_documents("notes", {offset = -1})"#,
             r#"return graph.find_documents("notes", {offset = 0.5})"#,
             r#"return graph.similarity("notes", {1, 0}, {limit = 0})"#,
-            r#"return graph.neighbors("notes/a", "outbound", "links", 0)"#,
+            r#"return graph.neighbors("notes/a", {edge_collection = "links", limit = 0})"#,
         ] {
             let error = engine.execute(script).unwrap_err();
             assert!(
@@ -291,11 +291,13 @@ async fn row_returning_bindings_refuse_a_limit_above_the_http_cap() {
             .unwrap();
         assert_eq!(at_cap, json!(3));
         let all = engine
-            .execute(r#"return #graph.neighbors("notes/a", "outbound", "links")"#)
+            .execute(r#"return #graph.neighbors("notes/a", {edge_collection = "links"})"#)
             .unwrap();
         assert_eq!(all, json!(3));
         let first = engine
-            .execute(r#"return #graph.neighbors("notes/a", "outbound", "links", 2)"#)
+            .execute(
+                r#"return #graph.neighbors("notes/a", {edge_collection = "links", limit = 2})"#,
+            )
             .unwrap();
         assert_eq!(first, json!(2));
     })
@@ -310,14 +312,14 @@ async fn neighbors_refuses_to_cut_a_vertex_with_more_edges_than_the_cap() {
     tokio::task::spawn_blocking(move || {
         let engine = LuaEngine::with_backend(backend, handle).unwrap();
         let error = engine
-            .execute(r#"return graph.neighbors("notes/a", "outbound", "links")"#)
+            .execute(r#"return graph.neighbors("notes/a", {edge_collection = "links"})"#)
             .unwrap_err();
         let message = validation_message(&error).unwrap_or_else(|| panic!("{error}"));
         assert!(message.contains("more than 1000 edges"), "{message}");
         // Asked for a page, it returns the page.
         assert_eq!(
             engine
-                .execute(r#"return #graph.neighbors("notes/a", "outbound", "links", 1000)"#)
+                .execute(r#"return #graph.neighbors("notes/a", {edge_collection = "links", limit = 1000})"#)
                 .unwrap(),
             json!(1000)
         );
@@ -340,9 +342,9 @@ async fn row_returning_bindings_respect_the_script_row_budget() {
             r#"return graph.find_documents("notes", {limit = 3})"#,
             r#"return graph.find_documents("notes", {limit = 1, offset = 2})"#,
             r#"return graph.similarity("notes", {1, 0}, {limit = 3})"#,
-            r#"return graph.text_search("notes", "alpha", nil, 3)"#,
-            r#"return graph.neighbors("notes/a", "outbound", "links", 3)"#,
-            r#"return graph.neighbors("notes/a", "outbound", "links")"#,
+            r#"return graph.text_search("notes", "alpha", {limit = 3})"#,
+            r#"return graph.neighbors("notes/a", {edge_collection = "links", limit = 3})"#,
+            r#"return graph.neighbors("notes/a", {edge_collection = "links"})"#,
         ] {
             let error = engine.execute(script).unwrap_err();
             assert!(

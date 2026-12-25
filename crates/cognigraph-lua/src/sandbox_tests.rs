@@ -39,12 +39,17 @@ fn loaded_names(lua: &Lua, registry_table: &str) -> Vec<String> {
 /// hold nothing but the libraries a script is allowed to use.
 #[test]
 fn registry_keeps_only_the_allowed_libraries() {
-    let engine = LuaEngine::new().unwrap();
+    let lua = Lua::new_with(
+        script_libraries() | mlua::StdLib::JIT,
+        mlua::LuaOptions::default(),
+    )
+    .unwrap();
+    sandbox(&lua).unwrap();
     assert_eq!(
-        loaded_names(&engine.lua, "_LOADED"),
+        loaded_names(&lua, "_LOADED"),
         ["_G", "bit", "coroutine", "math", "string", "table"]
     );
-    assert!(loaded_names(&engine.lua, "_PRELOAD").is_empty());
+    assert!(loaded_names(&lua, "_PRELOAD").is_empty());
 }
 
 /// A state built the old way (everything loaded, globals hidden) must be

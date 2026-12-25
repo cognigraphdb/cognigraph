@@ -8,7 +8,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 
 export const PASSWORD = "synthetic-client-password";
@@ -113,7 +113,8 @@ export async function startServer(options: StartOptions = {}): Promise<LiveServe
       COGNIGRAPH_EMBEDDING_PROVIDER: "none",
       COGNIGRAPH_NATIVE_PATH: join(directory, "store.redb"),
     };
-    child = Bun.spawn([binary], {
+    // It runs in a directory of its own, where a relative path means another file.
+    child = Bun.spawn([resolve(binary)], {
       cwd: directory,
       env,
       stdin: "ignore",

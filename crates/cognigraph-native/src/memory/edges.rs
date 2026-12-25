@@ -246,6 +246,40 @@ impl NativeBackend {
         Ok(EdgePage::take(edges, limit))
     }
 
+    /// The keys of the edges from one vertex to another in one relation, in
+    /// key order. It looks through the shorter one of the lists of the two and
+    /// reads only the edges that join them.
+    pub(super) fn edge_keys_impl(
+        &self,
+        collection_name: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        let (state, indexes) = self.read_with_adjacency(&[collection_name])?;
+        let (leaving, arriving) = (indexes[0].degree(from, true), indexes[0].degree(to, false));
+        let (vertex, other, outbound) = if leaving <= arriving {
+            (from, to, true)
+        } else {
+            (to, from, false)
+        };
+        let rows = self.rows_of(state)?;
+        let mut keys = Vec::new();
+        for edge in indexes[0].adjacent(vertex, outbound) {
+            if edge.vertex.as_deref() != Some(other) {
+                continue;
+            }
+            let row = rows.get(collection_name, &edge.key)?;
+            let relation = row.as_ref().and_then(|row| row.get("relation_type"));
+            if row.is_some()
+                && relation.and_then(Value::as_str).unwrap_or_default() == relation_type
+            {
+                keys.push(edge.key.to_string());
+            }
+        }
+        Ok(keys)
+    }
+
     /// The first `most` edges of a vertex after a key.
     fn edges_after(
         &self,

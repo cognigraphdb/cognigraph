@@ -20,6 +20,7 @@ tracing = { workspace = true }
 rayon = { workspace = true }
 lru = { workspace = true }
 redb = "5.0.1"
+memchr = "2.8"
 memmap2 = "0.9.11"
 tantivy = "0.27.0"
 

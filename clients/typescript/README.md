@@ -33,6 +33,7 @@ A complete runnable example is [docs/examples/typescript-client.ts](../../docs/e
 | `withToken(token)` → new client | — | — |
 | `query<T>(cgql, bindVars?)` → `T[]` | `POST /api/search/query` (read-only) | yes |
 | `mutate<T>(cgql, bindVars?)` → `T[]` | `POST /api/query` | no |
+| `lua<T>(script, params?)` → what the script returned; it reads `params`, any JSON value, as a global | `POST /api/lua/execute` | no |
 | `batch(ops)` → results | `POST /api/batch`, all-or-nothing, at most 10,000 operations | no |
 | `documents.get(collection, key)` → document or `null` | `GET /api/documents/{c}/{k}` | yes |
 | `documents.list(collection, { limit, offset })` → `{ results, count, nextOffset }`: one page, 100 documents when `limit` is omitted, at most 1000; `nextOffset` is `null` on the last page, and otherwise `offset` plus the rows of a nonempty page: any other value is a `ProtocolError`, and so is a page with a row that is not a document with a string `_id` and `_key` | `GET /api/documents` | yes |
@@ -72,12 +73,12 @@ with the signal's reason, at any point of the call, and is never retried.
 
 | Class | When | `retryable` |
 |---|---|---|
-| `BadRequestError` | 400: CGQL syntax or validation, malformed input | no |
+| `BadRequestError` | 400: CGQL or Lua syntax, validation, malformed input | no |
 | `AuthenticationError` | 401 | no |
 | `ForbiddenError` | 403; `code` may be `enterprise_feature_required` | no |
 | `NotFoundError` | 404 (except `documents.get`, which returns `null`) | no |
 | `ConflictError` / `UniqueViolationError` | 409; the latter for `code: "unique_violation"` | no |
-| `UnprocessableError` | 422: a Lua script error or limit (`code` `lua_script_error` or `lua_limit_exceeded`) | no |
+| `UnprocessableError` | 422: a Lua script error or limit (`code` `lua_script_error` or `lua_limit_exceeded`) ; `body` has the `line`, a `traceback` and the `data` that the script raised | no |
 | `QueryBudgetError` | 422 with `code: "query_budget_exceeded"`: a CGQL execution budget stopped `query` or `mutate`; `body` carries `budget`, `limit` and `unit`. An `UnprocessableError`; the same request stops the same way | no |
 | `TimeoutError` | 408, or no complete response within `timeoutMs`, headers and body (status 0) | yes |
 | `RateLimitError` | 429, with `retryAfterMs` from `Retry-After` | yes |
@@ -96,7 +97,7 @@ retryable failures (408, 429, 502, 503 other than `provider_not_configured`, 504
 (`query`, document reads, index listing, health, and `request` with
 `idempotent: true`) with full-jitter exponential backoff.
 It never waits less than the server's `Retry-After` and never more than
-`maxMs`. Mutations, batches, document writes, index changes and login are
+`maxMs`. Mutations, scripts, batches, document writes, index changes and login are
 never retried automatically, even with `idempotent: true` in their call
 options (that flag is for `request` only): a timed-out write may still have
 committed. For

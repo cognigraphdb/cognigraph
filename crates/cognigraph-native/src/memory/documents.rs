@@ -18,6 +18,18 @@ use super::{NativeBackend, VectorMode, indexes, vectors};
 
 impl NativeBackend {
     pub(super) fn create_document_impl(&self, collection: &str, doc: Value) -> Result<DocumentId> {
+        self.insert_document_impl(collection, doc, false)
+            .map(|(id, _)| id)
+    }
+
+    /// With `wanted` it also returns the document it stored, as a read
+    /// returns it.
+    pub(super) fn insert_document_impl(
+        &self,
+        collection: &str,
+        doc: Value,
+        wanted: bool,
+    ) -> Result<(DocumentId, Option<Value>)> {
         check_shape(CollectionType::Document, &doc)?;
         let key = document_key(&doc);
         let doc = stamp_document(collection, &key, doc);
@@ -60,8 +72,9 @@ impl NativeBackend {
                 .entry(collection.to_string())
                 .or_default()
                 .insert(key.clone());
-            self.cache_put(collection, &key, &self.without_vector(doc.clone()));
-            return Ok(DocumentId::new(collection, key));
+            let stored = self.without_vector(doc);
+            self.cache_put(collection, &key, &stored);
+            return Ok((DocumentId::new(collection, key), wanted.then_some(stored)));
         }
         if state
             .collections
@@ -92,9 +105,10 @@ impl NativeBackend {
         self.persist(&mut state, &ops)?;
         indexes::apply(&mut state, collection, &key, &indexes::NONE, &added);
         collection_mut(&mut state, collection, CollectionType::Document);
-        state.put_resident(collection, &key, doc, self.keeps_vectors());
+        let stored = state.put_resident(collection, &key, doc, self.keeps_vectors());
+        let stored = wanted.then(|| stored.clone());
         debug!(collection, key, "native document created");
-        Ok(DocumentId::new(collection, key))
+        Ok((DocumentId::new(collection, key), stored))
     }
 
     pub(super) fn get_document_impl(
@@ -350,12 +364,11 @@ impl NativeBackend {
         offset: Option<usize>,
     ) -> Result<Vec<Value>> {
         if self.paged() {
-            return Ok(self
-                .published_collection(collection_name)?
-                .scan_page(collection_name, limit, offset)?
-                .into_iter()
-                .map(|doc| self.without_vector(doc))
-                .collect());
+            return self.published_collection(collection_name)?.scan_page(
+                collection_name,
+                limit,
+                offset,
+            );
         }
         let state = self.read_state()?;
         let collection = collection(&state, collection_name)?;
@@ -379,7 +392,7 @@ impl NativeBackend {
                 .published_collection(collection_name)?
                 .scan_page(collection_name, limit, offset)?
                 .into_iter()
-                .map(|doc| project_fields(&self.without_vector(doc), fields))
+                .map(|doc| project_fields(&doc, fields))
                 .collect());
         }
         let state = self.read_state()?;
@@ -431,7 +444,7 @@ impl NativeBackend {
                 .published_collection(collection_name)?
                 .scan_after_key(collection_name, after_key, limit)?
                 .into_iter()
-                .map(|doc| project_fields(&self.without_vector(doc), fields))
+                .map(|doc| project_fields(&doc, fields))
                 .collect());
         }
 
@@ -500,9 +513,7 @@ impl NativeBackend {
             let stored = self.published_rows(&state, collection_name)?;
             drop(state);
             return Ok(stored
-                .scan_filtered(collection_name, predicates, limit, offset, |doc| {
-                    self.without_vector(doc)
-                })?
+                .scan_filtered(collection_name, predicates, limit, offset)?
                 .into_iter()
                 .map(|doc| match fields {
                     Some(fields) => project_fields(&doc, fields),

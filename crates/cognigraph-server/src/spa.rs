@@ -52,7 +52,7 @@ pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 pub async fn api_not_found() -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::NOT_FOUND,
-        Json(json!({ "error": "Unknown API route" })),
+        Json(json!({ "error": "Unknown API route", "code": "unknown_route" })),
     )
 }
 

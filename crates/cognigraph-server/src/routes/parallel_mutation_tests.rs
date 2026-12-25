@@ -101,6 +101,13 @@ async fn count_up(mode: &str, state: AppState, store: &NativeBackend) {
     let script = format!("return graph.query([[{query}]], {{k = 'a'}})");
     together(&app, "/api/lua/execute", json!({"script": script})).await;
     assert_eq!(n().await, 2 * CLIENTS, "Lua, {mode}");
+
+    let script = "return graph.transaction(function()
+        local counter = graph.get_document('counters', 'a')
+        graph.update_document('counters', 'a', { n = counter.n + 1 })
+    end)";
+    together(&app, "/api/lua/execute", json!({"script": script})).await;
+    assert_eq!(n().await, 3 * CLIENTS, "transaction, {mode}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

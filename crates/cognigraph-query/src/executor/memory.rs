@@ -151,7 +151,7 @@ impl MemoryMeter {
 /// elements; an object 640 bytes per six fields (rounded up) plus, per field,
 /// the key's length, 16, and whatever the value holds beyond its 32 bytes.
 /// It is a deterministic estimate, not an allocator measurement.
-pub(super) fn weight(value: &Value) -> u64 {
+pub fn weight(value: &Value) -> u64 {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => VALUE,
         Value::String(text) => VALUE + ALLOCATION + text.len() as u64,

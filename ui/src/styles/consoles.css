@@ -236,6 +236,24 @@
   overflow: auto;
 }
 
+/* The message stands right above its traceback instead of in the middle. */
+.result-body:has(.script-traceback) .result-empty {
+  min-height: 0;
+  padding: 24px;
+}
+
+.script-traceback {
+  overflow: auto;
+  margin: 0 24px 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #f8faf9;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
 .result-body .json-code,
 .graph-json-result {
   padding: 18px 24px 18px 52px;

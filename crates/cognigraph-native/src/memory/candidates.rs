@@ -25,6 +25,7 @@ use super::lookup_keys::{
 use super::ordered::{Ordered, Values};
 use super::ordered_read::{by_range, may_be_narrower};
 use super::{NativeBackend, NativeState};
+use crate::row_form::Form;
 
 /// The name reported for a lookup by `_key`.
 pub(super) const PRIMARY: &str = "primary";
@@ -498,7 +499,9 @@ impl NativeBackend {
         if equal.is_empty() && ordered.is_empty() {
             return Ok(());
         }
-        self.for_each_stored_document(&state, collection, |key, doc| {
+        let defs = equal.iter().map(|(def, _)| *def);
+        let form = Form::for_indexes(defs.chain(ordered.iter().map(|(def, _)| *def)));
+        self.for_each_indexed_document(&state, collection, form, |key, doc| {
             for (def, map) in &mut equal {
                 if let Some(vk) = value_key(def, doc) {
                     map.entry(vk).or_default().insert(key.to_string());

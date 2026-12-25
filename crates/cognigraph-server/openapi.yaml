@@ -3784,9 +3784,46 @@ components:
         unit: { type: string, enum: [rows, bytes, ms] }
     Error:
       type: object
+      required: [error]
       properties:
-        error: { type: string }
-        code: { type: string, description: 'Optional machine-readable error code; enterprise_feature_required for Community edition admission, provider_unavailable when an embedding or completion provider failed (502), provider_not_configured when a route needs an embedding provider the server has not configured (503), tenant_required when a sign-in without a tenant matches accounts in more than one tenant (401).' }
+        error: { type: string, description: The message for a person }
+        code:
+          type: string
+          description: What went wrong, as a stable name; the HTTP reference lists the status of each
+          enum:
+            - capacity_exceeded
+            - collection_not_found
+            - document_conflict
+            - document_not_found
+            - enterprise_feature_required
+            - forbidden
+            - internal_error
+            - lua_limit_exceeded
+            - lua_script_error
+            - lua_syntax_error
+            - provider_not_configured
+            - provider_unavailable
+            - query_budget_exceeded
+            - rate_limited
+            - tenant_required
+            - unauthorized
+            - unavailable
+            - unique_violation
+            - unknown_route
+            - unreadable_record
+            - validation_error
+        budget: { type: string, description: With query_budget_exceeded, the budget that ended the query }
+        limit: { type: integer, description: With query_budget_exceeded, the size of that budget }
+        unit: { type: string, description: With query_budget_exceeded, what the limit counts }
+    ScriptFailure:
+      description: The error answer of a script, with the place in it
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            line: { type: integer, minimum: 1, description: The line of the script at which it failed, when there is one }
+            traceback: { type: string, description: 'How the script got there, one call per line, the innermost first' }
+            data: { description: 'What the script raised, when it raised a table: error({ ... })' }
 paths:
   /health:
     get:
@@ -4089,14 +4126,31 @@ paths:
               required: [start_vertex]
               properties:
                 start_vertex: { type: string }
-                edge_collection: { type: string }
-                max_depth: { type: integer, default: 2 }
-                min_depth: { type: integer, default: 1 }
-                direction: { type: string, enum: [outbound, inbound, any] }
-                min_confidence: { type: number, nullable: true }
+                edge_collection: { type: string, nullable: true, default: document_relations, description: 'The one edge collection to follow' }
+                edge_collections:
+                  type: array
+                  nullable: true
+                  minItems: 1
+                  description: 'Several edge collections, in place of edge_collection. A path may change from one to another at any vertex. Each is named once'
+                  items:
+                    oneOf:
+                      - { type: string }
+                      - type: object
+                        required: [edge_collection]
+                        additionalProperties: false
+                        properties:
+                          edge_collection: { type: string }
+                          direction: { type: string, nullable: true, enum: [outbound, inbound, any, null], description: 'For this collection only; without it the direction of the request' }
+                max_depth: { type: integer, minimum: 0, maximum: 10, default: 3 }
+                min_depth: { type: integer, minimum: 0, default: 1, description: 'Not above max_depth' }
+                direction: { type: string, enum: [outbound, inbound, any], default: outbound }
+                min_confidence: { type: number, nullable: true, description: 'Edges below it are not followed' }
+                path_decay: { type: number, default: 0.8, description: 'The score of a path is multiplied by it once per step' }
+                unique_vertices: { type: string, enum: [path, global], default: path, description: 'path returns every path, global each vertex once, by the path with the fewest edges and, of those, the highest product of confidences' }
       responses:
         '200': { description: 'Traversal paths (vertices, edges, depth, score)' }
-        '400': { description: 'max_depth above 10, more than 10,000 expanded paths, or more than 64 MiB of vertex and edge documents along the paths' }
+        '400': { description: 'max_depth above 10, edge_collection together with edge_collections, an empty edge_collections or one that names a collection twice, more than 10,000 expanded paths, or more than 64 MiB of vertex and edge documents along the paths' }
+        '404': { description: 'An edge collection does not exist' }
   /api/search/vector:
     post:
       summary: Vector similarity search (raw vector)
@@ -4302,12 +4356,13 @@ paths:
             schema:
               type: object
               required: [ops]
+              additionalProperties: false
               properties:
                 ops:
                   type: array
                   items:
                     type: object
-                    description: 'insert {collection, doc} | update {collection, key, merge} | replace {collection, key, doc} | delete {collection, key} | upsert {collection, doc}: merge into the document with the same _key if one exists (earlier ops of the batch count), else insert'
+                    description: 'insert {collection, doc} | update {collection, key, merge} | replace {collection, key, doc} | delete {collection, key} | upsert {collection, doc}: merge into the document with the same _key if one exists (earlier ops of the batch count), else insert. The key of an inserted document is the _key in doc; a field that the operation does not have is refused'
                 invalidate:
                   type: array
                   items: { type: string }
@@ -4317,6 +4372,7 @@ paths:
         '200': { description: Per-op results; all-or-nothing }
         '400': { description: 'More than 10,000 operations; no operation executes', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Batch preflight found any mutation targeting a protected M25 or system collection; no operation executes }
+        '422': { description: 'An operation or the request lacks a field or has one it does not take; no operation executes. The body is text' }
         '500': { description: "Active backend does not provide atomic batches, or the transaction failed" }
   /api/lua/execute:
     post:
@@ -4328,17 +4384,33 @@ paths:
             schema:
               type: object
               required: [script]
+              additionalProperties: false
               properties:
                 script: { type: string }
+                params: { description: 'Any JSON value; the script reads it as the global params, which is an empty object when it is left out or null' }
       responses:
-        '200': { description: Script result }
-        '400': { description: 'The script does not parse (code lua_syntax_error), or a binding or graph.query refused its input as the matching HTTP route does; a binding error reads "<binding>: <error>"' }
-        '403': { description: 'Caller lacks lua:execute, a write lacks documents:write (with authentication disabled Lua is read-only and the message says so), data access is forbidden including DOCUMENT lookups, or graph.query would invoke opaque backend-native text' }
-        '404': { description: 'A binding or graph.query named a collection or document that does not exist' }
-        '409': { description: 'A binding''s write conflicted with a stored document or a unique constraint' }
-        '422': { description: 'The script raised an error or called a binding in a way it refuses (code lua_script_error), the instruction limit or time budget stopped it (code lua_limit_exceeded), or graph.query stopped at a budget (code query_budget_exceeded)' }
-        '500': { description: 'A store fault inside a binding, or a fault of the Lua engine' }
-        '503': { description: 'Typed backend connection failure from a graph binding' }
+        '200':
+          description: >-
+            {result}, the one value the script returned, as JSON; null when it
+            returned nothing. An empty Lua table is an empty list unless it was
+            read as an object or made with graph.object(), and a stored null
+            stays null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: { description: Any JSON value }
+        '400': { description: 'The script does not parse (code lua_syntax_error), or a binding or graph.query refused its input, an option among them (code validation_error); a binding error reads "<binding>: <error>"', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '403': { description: 'Caller lacks lua:execute, a write lacks documents:write (with authentication disabled Lua is read-only and the message says so), data access is forbidden including DOCUMENT lookups, or graph.query would invoke opaque backend-native text', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '404': { description: 'A binding or graph.query named a collection or document that does not exist', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '408': { description: 'The request timed out while the script waited for an execution slot or ran; the script is stopped, and what it wrote before stays' }
+        '409': { description: 'A write conflicted with a stored document or a unique constraint, or graph.transaction gave up on documents that others kept changing', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '422': { description: 'The script raised an error, called a binding in a way it refuses, returned more than one value, or returned, wrote or bound a value JSON cannot hold, which the message names by its place (code lua_script_error), the instruction limit, the time budget, the memory ceiling or the limit on nested library calls stopped it (code lua_limit_exceeded), or graph.query stopped at a budget (code query_budget_exceeded). A request with a field the route does not know, or without script, is 422 as well, with a text body', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '500': { description: 'A store fault inside a binding, or a fault of the Lua engine', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '502': { description: 'graph.embed got no usable answer from the embedding provider (code provider_unavailable)', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
+        '503': { description: 'Typed backend connection failure from a graph binding, or graph.embed on a server without an embedding provider (code provider_not_configured)', content: { application/json: { schema: { $ref: '#/components/schemas/ScriptFailure' } } } }
   /api/collections:
     get:
       summary: Collection catalog — names, types ("document"/"edge"), and counts (DocumentsRead scope)

@@ -6,6 +6,7 @@ import { HELPER as HARNESS_HELPER } from "../../docs/verification/harnesses/runt
 import { consoleAssets, isolatedEnv, startup } from "../check-container-startup";
 import {
   CommandError,
+  closedToOthers,
   docker,
   HELPER,
   packagedFileNonempty,
@@ -28,12 +29,18 @@ function spy<T extends object, K extends keyof T>(object: T, key: K) {
 }
 
 /** One ustar entry: a 512-byte header, then the data padded to 512 bytes. */
-function entry(name: string, data: string | Uint8Array, type = "0", size?: number): Uint8Array {
+function entry(
+  name: string,
+  data: string | Uint8Array,
+  type = "0",
+  size?: number,
+  mode = "644",
+): Uint8Array {
   const body = typeof data === "string" ? new TextEncoder().encode(data) : data;
   const header = new Uint8Array(512);
   const put = (text: string, at: number) => header.set(new TextEncoder().encode(text), at);
   put(name, 0);
-  put("0000644\0", 100);
+  put(`${mode.padStart(7, "0")}\0`, 100);
   put(`${(size ?? body.length).toString(8).padStart(11, "0")}\0`, 124);
   put(type, 156);
   put("ustar\x0000", 257);
@@ -105,26 +112,38 @@ describe("packaged files", () => {
     }
   });
 
+  test("a file or folder that other users cannot open is named", () => {
+    const folder = (mode: string) => entry("licenses/", "", "5", 0, mode);
+    const file = (mode: string) => entry("licenses/LICENSE", "text", "0", 4, mode);
+    expect(closedToOthers(archive(folder("755"), file("644")))).toEqual([]);
+    // A folder has to be entered as well as listed.
+    for (const mode of ["644", "750", "751", "754"]) {
+      expect(closedToOthers(archive(folder(mode), file("644")))).toEqual(["licenses/"]);
+    }
+    expect(closedToOthers(archive(folder("755"), file("640")))).toEqual(["licenses/LICENSE"]);
+    expect(() => closedToOthers(archive())).toThrow("empty");
+  });
+
   test("extended headers are not members and their size applies to the next entry", () => {
     const header = entry("PaxHeader/LICENSE", pax({ path: "long/LICENSE", size: "4" }), "x");
     expect(tarMembers(archive(header, entry("LICENSE", "1234", "0", 0), entry("B", "1")))).toEqual([
-      { name: "long/LICENSE", type: "0", size: 4 },
-      { name: "B", type: "0", size: 1 },
+      { name: "long/LICENSE", type: "0", size: 4, mode: 0o644 },
+      { name: "B", type: "0", size: 1, mode: 0o644 },
     ]);
     const attributes = entry("PaxHeader/LICENSE", pax({ "LIBARCHIVE.xattr.x": "eA==" }), "x");
     expect(packagedFileNonempty(archive(attributes, entry("LICENSE", "1234")))).toBe(true);
     const global = entry("pax_global_header", pax({ comment: "c" }), "g");
     expect(tarMembers(archive(global, entry("A", "1"), entry("B", "22")))).toEqual([
-      { name: "A", type: "0", size: 1 },
-      { name: "B", type: "0", size: 2 },
+      { name: "A", type: "0", size: 1, mode: 0o644 },
+      { name: "B", type: "0", size: 2, mode: 0o644 },
     ]);
   });
 
   test("data spanning several blocks is skipped exactly", () => {
     const big = "x".repeat(1500);
     expect(tarMembers(archive(entry("A", big), entry("B", "y")))).toEqual([
-      { name: "A", type: "0", size: 1500 },
-      { name: "B", type: "0", size: 1 },
+      { name: "A", type: "0", size: 1500, mode: 0o644 },
+      { name: "B", type: "0", size: 1, mode: 0o644 },
     ]);
   });
 

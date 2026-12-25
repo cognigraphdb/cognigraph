@@ -48,6 +48,7 @@ pub enum Command {
         write: bool,
         binds: Vec<(String, serde_json::Value)>,
     },
+    Lua(crate::script::Options),
     DocGet {
         collection: String,
         key: String,
@@ -436,6 +437,9 @@ COMMANDS
                                   offline: a NEW store without one unreadable row
   query [--write] [--bind k=JSON]... QUERY
                                   run CGQL (EXPLAIN supported; --write for mutations)
+  lua [--param k=JSON]... [--params JSON|@FILE] FILE|-
+                                  run a Lua script from FILE or standard input;
+                                  it reads the parameters as `params`
   doc get COLLECTION KEY
   doc list COLLECTION [--limit N] [--offset N]
                                   one page: 100 by default, at most 1000;
@@ -673,7 +677,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
 }
 
 /// Commands that read standard input themselves: a snapshot without a
-/// file, or a password when COGNIGRAPH_PASSWORD is unset.
+/// file, a script from `-`, or a password when COGNIGRAPH_PASSWORD is unset.
 fn reads_standard_input(command: &Command) -> bool {
     matches!(
         command,
@@ -682,7 +686,7 @@ fn reads_standard_input(command: &Command) -> bool {
             | Command::UserPassword { .. }
             | Command::TenantBootstrapAdmin { .. }
             | Command::Login { .. }
-    )
+    ) || matches!(command, Command::Lua(options) if options.file == "-")
 }
 
 fn required_value<'a>(
@@ -812,6 +816,7 @@ fn parse_command(rest: &[&str]) -> Result<Command, String> {
         ),
         ["import", tail @ ..] => parse_import(tail),
         ["query", tail @ ..] => parse_query(tail),
+        ["lua", tail @ ..] => crate::script::parse(tail).map(Command::Lua),
         ["doc", "get", collection, key] => Ok(Command::DocGet {
             collection: collection.to_string(),
             key: key.to_string(),
@@ -1697,14 +1702,7 @@ fn parse_query(tail: &[&str]) -> Result<Command, String> {
             "--write" => write = true,
             "--bind" => {
                 let pair = iter.next().ok_or("--bind requires NAME=JSON")?;
-                let (name, raw) = pair
-                    .split_once('=')
-                    .ok_or_else(|| format!("--bind expects NAME=JSON, got `{pair}`"))?;
-                // JSON value, falling back to a bare string for convenience
-                // (`--bind cat=research` works without inner quotes).
-                let value = serde_json::from_str(raw)
-                    .unwrap_or_else(|_| serde_json::Value::String(raw.to_string()));
-                binds.push((name.to_string(), value));
+                binds.push(crate::script::named_value("--bind", pair)?);
             }
             text if query.is_none() => query = Some(text.to_string()),
             other => return Err(format!("unexpected argument `{other}`")),

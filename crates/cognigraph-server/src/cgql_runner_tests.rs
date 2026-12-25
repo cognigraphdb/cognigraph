@@ -39,7 +39,7 @@ async fn state(time_budget_ms: u64, slots: usize) -> AppState {
         time_budget_ms: Some(time_budget_ms),
         ..ExecutionBudget::unlimited()
     };
-    state.cgql_slots = CgqlSlots::new(slots);
+    state.cgql_slots = CgqlSlots::new(slots, None);
     for n in 0..3_000 {
         state
             .backend
@@ -192,6 +192,14 @@ async fn the_write_route_sweeps_cached_results_whatever_becomes_of_the_query() {
     for text in ["FOR d IN c LIMIT 2 RETURN d.n", "RETURN 1 + \"a\""] {
         send(app.clone(), query("/api/search/query", text)).await;
     }
+    // Nor does a query of the write route that only reads.
+    for text in [
+        "FOR d IN c LIMIT 2 RETURN d.n",
+        "RETURN 1 + \"a\"",
+        "EXPLAIN REMOVE \"k1\" IN c",
+    ] {
+        send(app.clone(), query("/api/query", text)).await;
+    }
     assert_eq!(generation(&state), start);
 
     let (status, body) = send(
@@ -243,7 +251,7 @@ fn the_default_limit_is_the_number_of_cpus_and_never_zero() {
     assert!(cpus >= 1);
     assert_eq!(default_concurrency(), cpus);
     assert_eq!(CgqlSlots::default().limit(), cpus);
-    assert_eq!(CgqlSlots::new(0).limit(), 1);
-    assert_eq!(CgqlSlots::new(0).free(), 1);
-    assert_eq!(CgqlSlots::new(7).free(), 7);
+    assert_eq!(CgqlSlots::new(0, None).limit(), 1);
+    assert_eq!(CgqlSlots::new(0, None).free(), 1);
+    assert_eq!(CgqlSlots::new(7, None).free(), 7);
 }

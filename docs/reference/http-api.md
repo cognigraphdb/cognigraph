@@ -15,6 +15,44 @@ answer 404, and the tenant routes answer 403 with
 the routes of the running edition. `bun scripts/check-http-reference.ts`
 fails when this page and `openapi.yaml` list different routes.
 
+### Errors
+**Edition:** Community and Enterprise
+
+A request that fails answers with a JSON object. `error` is a message for a
+person and can change; `code` is a stable name to test for:
+
+```json
+{ "error": "Document not found: documents/42", "code": "document_not_found" }
+```
+
+| Code | Status | When |
+|---|---|---|
+| `validation_error` | 400 | The request, a query or one of its values is not valid |
+| `lua_syntax_error` | 400 | A Lua script does not parse |
+| `unauthorized` | 401 | The credentials are missing, wrong, expired or revoked |
+| `tenant_required` | 401 | A sign-in without a `tenant` matches accounts in several tenants |
+| `forbidden` | 403 | The caller's role does not allow it, or the data is protected |
+| `enterprise_feature_required` | 403 | The Community edition does not have the feature |
+| `document_not_found` | 404 | The document does not exist |
+| `collection_not_found` | 404 | The collection does not exist |
+| `unknown_route` | 404 | The API has no such route |
+| `document_conflict` | 409 | The write conflicts with what is stored, such as a key that is taken |
+| `unique_violation` | 409 | Another document has the value of a unique constraint |
+| `query_budget_exceeded` | 422 | A CGQL [execution budget](cgql.md#execution-budgets) ended the query; the body has `budget`, `limit` and `unit` |
+| `lua_script_error` | 422 | A Lua script raised an error or used a value it cannot |
+| `lua_limit_exceeded` | 422 | A Lua script reached one of [its limits](../architecture/lua.md#what-a-script-can-consume) |
+| `rate_limited` | 429 | Too many requests, or too many failed sign-ins |
+| `capacity_exceeded` | 429 | The server does as much of this as it may at once; try again after `Retry-After` |
+| `internal_error` | 500 | The server failed; its log has the details |
+| `provider_unavailable` | 502 | The embedding or completion provider failed |
+| `provider_not_configured` | 503 | The server runs without the provider the request needs |
+| `unavailable` | 503 | The store does not answer |
+| `unreadable_record` | 503 | A control record the request depends on cannot be read |
+
+Some refusals come before the route and have a text body or none: a body that
+is not JSON or does not have the fields the route takes (400, 415, 422), one
+that is too large (413), and a request that took too long (408).
+
 ### Documents
 **Edition:** Community and Enterprise
 
@@ -230,14 +268,14 @@ names must not be empty or start with `-`.
 Traversal is bounded the same way. `max_depth` on `/api/graph/traverse` and
 on the graph-augmented route may not exceed 10, and a traversal that expands
 more than 10,000 paths stops with HTTP 400 whatever depth was asked for. To
-list what can be reached in a densely linked graph, use a CGQL traversal with
-[`uniqueVertices: "global"`](cgql.md#traversal-options). CGQL can also follow
-[several edge collections](cgql.md#several-edge-collections) in one traversal,
-where this route takes one. A traversal whose paths carry more than 64 MiB of
-vertex and edge documents (their JSON text, counted once per path a document
-is on) also stops with HTTP 400: every path repeats its prefix, so large vertices, such as ones with
-embeddings, reach that limit with far fewer paths. Both budgets also apply
-to traversals in CGQL and to Lua `graph.traverse`.
+list what can be reached in a densely linked graph, set `unique_vertices` to
+`"global"` on `/api/graph/traverse`, or use a CGQL traversal with
+[`uniqueVertices: "global"`](cgql.md#traversal-options). A traversal whose
+paths carry more than 64 MiB of vertex and edge documents (their JSON text,
+counted once per path a document is on) also stops with HTTP 400: every path
+repeats its prefix, so large vertices, such as ones with embeddings, reach that
+limit with far fewer paths. Both budgets also apply to traversals in CGQL and to
+Lua `graph.traverse`.
 
 The graph-augmented route spends one such budget for the whole request: the
 paths and document bytes of every seed's traversal are added up, and once a
@@ -265,6 +303,24 @@ in this page), `limit`, `has_more`, and `next_after_key`: the key to pass as
 `after_key` for the next page, or `null` when no edges remain. An edge
 written or deleted between two pages changes only whether that edge
 appears; no other edge repeats or is skipped.
+
+`POST /api/graph/traverse` takes the same options as `graph.traverse` in Lua:
+
+| Field | Meaning | Without it |
+|---|---|---|
+| `start_vertex` | `_id` of the vertex to start at | required |
+| `edge_collection` | The one edge collection to follow | `document_relations` |
+| `edge_collections` | Several, in place of `edge_collection`: a list of names, or of `{ "edge_collection", "direction" }` for one with a direction of its own. A path may [change from one to another](cgql.md#several-edge-collections) at any vertex | |
+| `direction` | `outbound`, `inbound` or `any` | `outbound` |
+| `max_depth`, `min_depth` | Steps of the longest and of the shortest path returned | 3 and 1 |
+| `min_confidence` | Edges below it are not followed | every edge is |
+| `path_decay` | Factor on the score of a path for each step | 0.8 |
+| `unique_vertices` | `path` for every path, `global` for each vertex once, by [its best path](cgql.md#traversal-options) | `path` |
+
+The limits hold for the traversal as a whole, not for each collection. Both
+`edge_collection` and `edge_collections`, an empty list, or a collection named
+twice, or a `min_depth` above `max_depth` is refused with 400, and a collection that does not exist with 404.
+`global` is also the way out when a dense graph has too many paths.
 
 Generic edges cannot use a managed collection or point into a managed vertex
 collection. This prevents an ordinary relationship write from manufacturing a
@@ -611,8 +667,8 @@ signing, separation of duties and rollback procedure are in the
 | 400 | The query does not parse or validate, a bind variable is missing or unexpected, a value the query computed has the wrong type (`FOR x IN 1`, `1 + "a"`, a non-boolean `FILTER`, an `UPSERT` search that is not an object), a `COLLATE` locale is unknown, or a mutation key is not a key of its collection |
 | 403 | The query reads protected data, a mutation was sent to the read-only route, or `/api/search/query` got a `language` other than `cgql` |
 | 404 | A collection the query names does not exist, or `UPDATE`/`REPLACE` names a document that does not exist |
-| 408 | The request timed out, while the query waited for an [execution slot](cgql.md#concurrency-and-cancellation) or while it ran. The query is stopped. No JSON body |
-| 409 | A mutation hit an existing key or a unique constraint (`code: "unique_violation"`), or it could not be completed while [others changed its documents](cgql.md#documents-that-others-change) |
+| 408 | The request timed out, while the query waited for an [execution slot](cgql.md#concurrency-and-cancellation), for clients to take earlier answers, or while it ran. The query is stopped. No JSON body |
+| 409 | A mutation hit an existing key (`code: "document_conflict"`) or a unique constraint (`code: "unique_violation"`), or it could not be completed while [others changed its documents](cgql.md#documents-that-others-change) |
 | 422 | The query was stopped at an [execution budget](cgql.md#execution-budgets). The body has `code: "query_budget_exceeded"`, `budget`, `limit` and `unit`. The request fails the same way if repeated, so there is no `Retry-After` |
 | 500 | The backend failed while executing a valid query |
 | 503 | The backend is unavailable, or a control record the request depends on (its tenant or a user) cannot be read |
@@ -631,35 +687,63 @@ Lua `graph.query()` raises the same errors, and `POST /api/lua/execute`
 answers them with the same status and `code` as the CGQL routes, the message
 prefixed with `graph.query: `.
 
-### Lua script errors
+### Lua scripts
 
-`POST /api/lua/execute` answers a failure the script caused with 4xx and
-keeps 500 for a fault of the engine or the store, so a bad script is not
-counted or logged as a server error:
+`POST /api/lua/execute` takes `{"script": "...", "params": ...}` and answers
+`{"result": ...}`. `params` is any JSON value, which the script reads as the
+global `params`; it is an empty object when it is left out or `null`. A field
+with another name is refused with 422, so that a misspelled `params` does not
+run the script without its values.
+
+```json
+{
+  "script": "return graph.query(\"FOR d IN documents FILTER d._key == @key RETURN d\", params)",
+  "params": { "key": "42" }
+}
+```
+
+#### Lua script errors
+
+A failure the script caused answers 4xx, and 500 is kept for a fault of the
+engine or the store, so a bad script is not counted or logged as a server
+error:
 
 | Cause | Status | `code` |
 |---|---|---|
 | The script does not parse | 400 | `lua_syntax_error` |
-| The script raised an error, indexed `nil`, called a binding with arguments it refuses (an unknown direction, a missing argument), or returned, wrote or bound a value with no JSON form, such as a function, a list with a gap or NaN ([the rules](../architecture/lua.md#tables-and-null)), or returned more than one value | 422 | `lua_script_error` |
-| The instruction limit, the time budget or the memory ceiling stopped the script | 422 | `lua_limit_exceeded` |
-| A binding's store call refused its input, such as `graph.traverse` with `max_depth` above 10, `graph.similarity` with a vector of another dimension or a `limit` above 1,000 | as on the matching HTTP route (400, 404, 409) | as on that route |
-| `graph.query()` failed | as on the CGQL routes (400, 403, 404, 422 with `query_budget_exceeded`) | as on those routes |
-| A write without `documents:write` | 403 | none |
-| A store fault inside a binding, or an engine fault | 500 | none |
+| The script raised an error, indexed `nil`, called a binding without an argument it needs, with one of another type or with one too many, or returned, wrote or bound a value with no JSON form, such as a function, a list with a gap or NaN ([the rules](../architecture/lua.md#tables-and-null)), or returned more than one value | 422 | `lua_script_error` |
+| The instruction limit, the time budget, the memory ceiling or the limit on nested library calls stopped the script | 422 | `lua_limit_exceeded` |
+| A binding was given an option it does not have, or one with a value it cannot have: an unknown direction, a `max_depth` above 10, a `limit` above 1,000 | 400 | `validation_error` |
+| The store refused a binding's call, such as `graph.similarity` with a vector of another dimension or `graph.update_document` on a document that does not exist | as on the matching HTTP route (400, 404, 409) | as on that route |
+| `graph.query()` failed | as on the CGQL routes (400, 403, 404, 409, 422 with `query_budget_exceeded`) | as on those routes |
+| `graph.transaction()` gave up, because other clients changed what it reads in each of 1,000 attempts | 409 | `document_conflict` |
+| `graph.embed()` without a provider, or with one that fails | 503, 502 | `provider_not_configured`, `provider_unavailable` |
+| A write without `documents:write` | 403 | `forbidden` |
+| A store fault inside a binding, or an engine fault | 500 | `internal_error` |
 
-The message locates the script as `script:LINE:`, for a syntax error and
-for an error raised anywhere in the script, including inside a function it
-defines; a runtime error is followed by a Lua stack traceback:
+The body names the place in the script: `line` is the line at which it failed,
+and `traceback` the calls that led there, one per line with the innermost
+first. Either is left out when there is none; a script that does not parse has
+no traceback.
 
 ```json
-{"error": "Lua script error: syntax error: script:1: unexpected symbol near '<eof>'", "code": "lua_syntax_error"}
-{"error": "Lua script error: runtime error: script:2: attempt to index local 't' (a nil value)\nstack traceback: ...", "code": "lua_script_error"}
+{
+  "error": "graph.update_document: Document not found: pages/home",
+  "code": "document_not_found",
+  "line": 2,
+  "traceback": "script:2: in local 'publish'\nscript:5: in main chunk"
+}
 ```
 
-A binding's error reads `<binding>: <error>`, for example
-`graph.traverse: Validation error: ...`. A script that catches an error with
-`pcall` and raises a string of its own gets 422 `lua_script_error`; the
-instruction limit and the time budget cannot be caught.
+A binding's error reads `<binding>: <error>`, and one that Lua or the script
+itself raised `Lua script error: runtime error: script:LINE: ...`. A script that
+raises a table, as `error({ message = "...", ... })` does, answers 422
+`lua_script_error` with that table as `data` and its `message` in `error`. An
+error that is caught and raised again keeps its status and code, while one that
+is caught and replaced by the script's own is a `lua_script_error`. A stop at a
+limit cannot be caught. [Handling
+errors](../examples/lua-scripting.md#handling-errors) shows all of this from
+the script's side.
 
 With authentication disabled a request has no user and Lua stays read-only;
 a write binding or a writing `graph.query()` answers 403 with
@@ -723,7 +807,7 @@ trust boundary.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). An `update` merges a JSON object; any other `merge` value answers 400 and the whole batch writes nothing. At most 10,000 operations; a larger batch answers 400 and writes nothing |
+| POST | `/api/batch` | Atomic multi-op writes using Native all-or-nothing batches: `insert`, `update`, `replace`, `delete` and `upsert` (merge by `_key` if present, else insert). An `update` merges a JSON object; any other `merge` value answers 400 and the whole batch writes nothing. At most 10,000 operations; a larger batch answers 400 and writes nothing. A field that the operation does not have, such as `key` beside the `doc` of an insert, answers 422 and writes nothing; the key of an inserted document is its `_key` |
 
 ### Cache
 **Edition:** Community and Enterprise

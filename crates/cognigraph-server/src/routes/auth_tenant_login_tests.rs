@@ -108,5 +108,5 @@ async fn without_a_tenant_the_password_decides() {
     let (status, body) = login(&state, json!({ "username": "ann", "password": "wrong" })).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(body.to_string().contains("invalid credentials"), "{body}");
-    assert_eq!(body.get("code"), None, "{body}");
+    assert_eq!(body["code"], "unauthorized", "{body}");
 }

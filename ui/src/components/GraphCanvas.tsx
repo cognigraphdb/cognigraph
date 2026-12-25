@@ -4,6 +4,7 @@ import { CornersOut, LockSimple, LockSimpleOpen, Minus, Plus } from "@phosphor-i
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import documentIcon from "../assets/document.svg";
 import selectedDocumentIcon from "../assets/document-selected.svg";
+import { edgeCurves } from "../lib/graph-curves.ts";
 import type {
   ExplorerGraph,
   ExplorerNode,
@@ -165,6 +166,9 @@ export function GraphCanvas({
       if (kept.length > 0) instance.updateNodeData(kept);
       const newEdges = next.edges.filter((edge) => !drawnEdges.has(edge.id));
       if (newEdges.length > 0) instance.addEdgeData(newEdges);
+      // A new node or a second edge can be in the way of one drawn before.
+      const keptEdges = next.edges.filter((edge) => drawnEdges.has(edge.id));
+      if (keptEdges.length > 0) instance.updateEdgeData(keptEdges);
     } catch (error) {
       console.error("G6 graph data update failed", error);
       return;
@@ -251,7 +255,7 @@ function createGraph(
       style: nodeStyle,
     },
     edge: {
-      type: "line",
+      type: "quadratic",
       style: edgeStyle,
     },
     behaviors: [
@@ -279,8 +283,9 @@ function createGraph(
   });
 }
 
-/** G6 data for the graph. With `positions`, each node carries its position;
- * without, only its data, so an update restyles it where it stands. */
+/** G6 data for the graph. With `positions`, each node carries its position
+ * and each edge its curve; without, only their data, so an update restyles
+ * them where they stand. */
 function mapGraphData(
   graph: ExplorerGraph,
   rootId: string,
@@ -289,6 +294,7 @@ function mapGraphData(
   selectedPath?: ExplorerPath,
   positions?: Positions,
 ) {
+  const curves = positions && edgeCurves(graph.edges, positions);
   return {
     nodes: graph.nodes.map((node) => {
       const point = positions?.get(node.id);
@@ -310,6 +316,9 @@ function mapGraphData(
         id: relationship.id,
         source: relationship.from,
         target: relationship.to,
+        // The control point of the curve lies twice as far out as its middle,
+        // and G6 counts to the left.
+        ...(curves ? { style: { curveOffset: -2 * (curves.get(relationship.id) ?? 0) } } : {}),
         data: {
           relationship,
           selected: relationship.id === selectedEdgeId,

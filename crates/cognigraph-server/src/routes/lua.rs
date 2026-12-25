@@ -5,6 +5,7 @@ use axum::{Json, Router};
 use cognigraph_auth::{Scope, User};
 use serde::Deserialize;
 
+use crate::answer::Answer;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -12,9 +13,15 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/execute", post(execute_script))
 }
 
-#[derive(Deserialize)]
+/// A field it does not know is refused: a caller whose parameters came under
+/// another name would only see a script that finds none.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExecuteRequest {
     script: String,
+    /// What the script reads as `params`.
+    #[serde(default)]
+    params: serde_json::Value,
 }
 
 /// Dropping the HTTP future must signal its already-running blocking worker.
@@ -30,7 +37,7 @@ async fn execute_script(
     State(state): State<AppState>,
     user: Option<Extension<User>>,
     Json(req): Json<ExecuteRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Answer, AppError> {
     // The engine runs on a blocking thread, OUTSIDE the request's
     // CURRENT_TENANT task-local — an unpinned handle would silently route
     // every graph call to the DEFAULT tenant (cross-tenant read/write).
@@ -52,51 +59,53 @@ async fn execute_script(
     // Every authenticated request carries a user, so a request without one
     // reached a server with authentication disabled, where Lua is read-only.
     let authentication_disabled = user.is_none();
-    let budget = state.cgql_budget;
     let control = cognigraph_lua::LuaExecutionControl::new(state.cgql_budget);
     let _cancel_on_drop = CancelOnDrop(control.clone());
+    let embedder = super::search::script_embedder(&state, &context);
+    // The time budget starts when the script does, not while it waits here.
+    let slot = state.cgql_slots.take().await?;
+    let worker_control = control.clone();
     // The supervisor survives an HTTP timeout long enough to join the worker
     // and invalidate cached results even after partial writes or a panic.
     let execution = tokio::spawn(context.scope(async move {
         let execution = tokio::task::spawn_blocking(move || {
             let handle = tokio::runtime::Handle::current();
-            let engine = cognigraph_lua::LuaEngine::with_backend_control(
+            let engine = cognigraph_lua::LuaEngine::with_host(cognigraph_lua::ScriptHost {
                 backend,
                 handle,
                 allow_writes,
-                control,
-            )
-            .map_err(|e| cognigraph_core::CogniGraphError::LuaError(e.to_string()))?;
-            if instruction_limit > 0 {
-                engine.set_instruction_limit(instruction_limit);
-            }
-            engine.execute(&req.script).map_err(|error| {
-                super::lua_errors::script_error(
-                    cognigraph_lua::ScriptFailure::of(&error),
-                    error.to_string(),
-                    authentication_disabled,
-                    &budget,
-                )
+                control: worker_control,
+                embedder,
             })
+            .map_err(|e| cognigraph_core::CogniGraphError::LuaError(e.to_string()))?;
+            engine.set_instruction_limit(instruction_limit);
+            let result = engine
+                .execute_with(&req.script, &req.params)
+                .map_err(|failed| super::lua_errors::script_error(failed, authentication_disabled));
+            // What the script held is not needed for the answer.
+            drop(engine);
+            Answer::result(result?).map(|answer| slot.send(answer))
         })
         .await;
 
         // Lua is non-transactional: a script may mutate successfully and then
-        // error. Sweep result rows after every write-capable attempt, including a
-        // failed or panicked one, so cached documents cannot outlive that write.
-        if allow_writes {
+        // error. Sweep result rows after every attempt to write, including one of
+        // a script that failed or panicked, so cached documents cannot outlive it.
+        if control.attempted_write() {
             state.invalidate_search_results().await;
         }
         execution
     }))
     .await
-    .map_err(|e| cognigraph_core::CogniGraphError::LuaError(e.to_string()))?;
-    let result =
-        execution.map_err(|e| cognigraph_core::CogniGraphError::LuaError(e.to_string()))??;
+    .map_err(unfinished)?;
+    Ok(execution.map_err(unfinished)??)
+}
 
-    Ok(Json(serde_json::json!({
-        "result": result,
-    })))
+/// The worker panicked or the runtime is shutting down: a server failure. The
+/// text of a panic is for the log.
+fn unfinished(error: tokio::task::JoinError) -> cognigraph_core::CogniGraphError {
+    tracing::error!(%error, "Lua script did not finish");
+    cognigraph_core::CogniGraphError::LuaError("the script did not finish".into())
 }
 
 #[cfg(test)]
@@ -106,6 +115,26 @@ mod error_tests;
 #[cfg(test)]
 #[path = "lua_number_tests.rs"]
 mod number_tests;
+
+#[cfg(test)]
+#[path = "lua_slot_tests.rs"]
+mod slot_tests;
+
+#[cfg(test)]
+#[path = "lua_embed_tests.rs"]
+mod embed_tests;
+
+#[cfg(test)]
+#[path = "lua_params_tests.rs"]
+mod params_tests;
+
+#[cfg(test)]
+#[path = "lua_transaction_tests.rs"]
+mod transaction_tests;
+
+#[cfg(test)]
+#[path = "lua_cache_tests.rs"]
+mod cache_tests;
 
 #[cfg(test)]
 mod tests {
@@ -139,22 +168,24 @@ mod tests {
                 caller.clone(),
                 Json(ExecuteRequest {
                     script: r#"return graph.query("FOR n IN [1,2,3,4,5] RETURN n")"#.into(),
+                    ..Default::default()
                 }),
             )
             .await
             .unwrap_err();
             assert!(err.0.to_string().contains("row budget"), "{err:?}");
-            let Json(result) = execute_script(
+            let result = execute_script(
                 State(state.clone()),
                 caller,
                 Json(ExecuteRequest {
                     script: r#"return graph.query("FOR n IN [1,2] RETURN n")"#.into(),
+                    ..Default::default()
                 }),
             )
             .await
             .unwrap();
             // CGQL integer literals stay integers; Lua passes them through unchanged.
-            assert_eq!(result["result"], serde_json::json!([1, 2]));
+            assert_eq!(result.json()["result"], serde_json::json!([1, 2]));
         }
     }
 
@@ -174,7 +205,7 @@ mod tests {
         let cache = Arc::new(RoutedCache::new(registry.clone(), config));
         let mut state = AppState::new_shared(Arc::new(RoutedBackend::new(registry.clone())));
         state.cache = Some(cache.clone());
-        state.lua_instruction_limit = u32::MAX;
+        state.lua_instruction_limit = None;
         let acme = registry.store("acme").unwrap();
         acme.ensure_collection("notes", cognigraph_core::CollectionType::Document)
             .await
@@ -191,6 +222,7 @@ mod tests {
                     return n
                 "#
                     .into(),
+                    ..Default::default()
                 }),
             )
             .await
@@ -249,17 +281,18 @@ mod tests {
 
         CURRENT_TENANT
             .scope("acme".to_string(), async {
-                let Json(response) = execute_script(
+                let response = execute_script(
                     State(state.clone()),
                     Some(user(Role::Editor, "acme")),
                     Json(ExecuteRequest {
                         script: r#"return graph.create_document("notes", { body = "acme only" })"#
                             .into(),
+                        ..Default::default()
                     }),
                 )
                 .await
                 .unwrap();
-                assert!(response["result"]["_id"].is_string(), "{response}");
+                assert!(response.json()["result"]["_id"].is_string(), "{response:?}");
             })
             .await;
 
@@ -291,6 +324,7 @@ mod tests {
             Some(user(Role::ScriptRunner, "default")),
             Json(ExecuteRequest {
                 script: script.into(),
+                ..Default::default()
             }),
         )
         .await
@@ -300,7 +334,7 @@ mod tests {
             "ScriptRunner mutation error: {err:?}"
         );
         assert!(matches!(
-            err.0,
+            err.0.innermost(),
             cognigraph_core::CogniGraphError::Forbidden(_)
         ));
         assert_eq!(err.into_response().status(), StatusCode::FORBIDDEN);
@@ -313,16 +347,17 @@ mod tests {
             "denied Lua must not create the collection"
         );
 
-        let Json(response) = execute_script(
+        let response = execute_script(
             State(state.clone()),
             Some(user(Role::Editor, "default")),
             Json(ExecuteRequest {
                 script: script.into(),
+                ..Default::default()
             }),
         )
         .await
         .unwrap();
-        assert_eq!(response["result"]["_id"], "notes/n1");
+        assert_eq!(response.json()["result"]["_id"], "notes/n1");
         assert!(
             state
                 .backend
@@ -341,6 +376,7 @@ mod tests {
             Some(user(Role::ScriptRunner, "default")),
             Json(ExecuteRequest {
                 script: r#"return graph.query("REMOVE 'n1' IN notes", {})"#.into(),
+                ..Default::default()
             }),
         )
         .await
@@ -352,12 +388,16 @@ mod tests {
             Some(user(Role::Editor, "default")),
             Json(ExecuteRequest {
                 script: r#"return graph.query("REMOVE 'n1' IN notes", {})"#.into(),
+                ..Default::default()
             }),
         )
         .await
         .unwrap_err();
         assert!(
-            matches!(err.0, cognigraph_core::CogniGraphError::Forbidden(_)),
+            matches!(
+                err.0.innermost(),
+                cognigraph_core::CogniGraphError::Forbidden(_)
+            ),
             "Editor must not receive opaque query authority: {err:?}"
         );
 
@@ -367,12 +407,16 @@ mod tests {
             Json(ExecuteRequest {
                 script: r#"return graph.query("FOR d IN `_cognigraph_\\u006aobs` RETURN d", {})"#
                     .into(),
+                ..Default::default()
             }),
         )
         .await
         .unwrap_err();
         assert!(
-            matches!(err.0, cognigraph_core::CogniGraphError::Forbidden(_)),
+            matches!(
+                err.0.innermost(),
+                cognigraph_core::CogniGraphError::Forbidden(_)
+            ),
             "Admin must not receive opaque query authority: {err:?}"
         );
         assert!(
@@ -407,6 +451,7 @@ mod tests {
                 None,
                 Json(ExecuteRequest {
                     script: script.into(),
+                    ..Default::default()
                 }),
             )
             .await

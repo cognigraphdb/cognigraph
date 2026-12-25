@@ -6,6 +6,7 @@ mod dot;
 mod memory;
 mod parts;
 pub mod repair;
+mod row_form;
 mod sidecar;
 mod storage;
 mod storage_export;

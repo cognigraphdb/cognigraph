@@ -107,6 +107,12 @@ to force a downgrade.
 Production use of Enterprise capabilities still follows `LICENSE-COMMERCIAL`.
 There is no runtime license-key service in this change.
 
+### Third-party software
+
+The libraries in the published images keep their own licences. Their notices are
+in `/usr/share/licenses/cognigraph` in each image; see
+[licences in the image](docs/operations/running.md#licences-in-the-image).
+
 ## Contributing
 
 Contributions to either tier require the [Contributor License

@@ -233,6 +233,17 @@ impl GraphBackend for GuardedBackend {
         self.inner.create_document(collection, doc).await
     }
 
+    async fn insert_document(
+        &self,
+        collection: &str,
+        doc: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        deny_public_collection_mutation(collection)?;
+        deny_system_vertices_in_value(&doc)?;
+        deny_managed_vertices_in_mutation(&doc)?;
+        self.inner.insert_document(collection, doc).await
+    }
+
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<serde_json::Value>> {
         deny_system_collection(collection)?;
         let document = self.inner.get_document(collection, key).await?;
@@ -451,6 +462,21 @@ impl GraphBackend for GuardedBackend {
         Ok(page)
     }
 
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        deny_system_collection(collection)?;
+        deny_system_vertex(from)?;
+        deny_system_vertex(to)?;
+        self.inner
+            .edge_keys(collection, from, to, relation_type)
+            .await
+    }
+
     async fn watch_updates(
         &self,
         collection: &str,
@@ -478,8 +504,10 @@ impl GraphBackend for GuardedBackend {
         Ok(results)
     }
 
+    /// A watch tells that a collection has changed and changes nothing, so it
+    /// is for all that a client may read.
     async fn watch_writes(&self, collection: &str) -> Result<cognigraph_core::WriteWatch> {
-        deny_public_collection_mutation(collection)?;
+        deny_system_collection(collection)?;
         self.inner.watch_writes(collection).await
     }
 
@@ -493,7 +521,9 @@ impl GraphBackend for GuardedBackend {
                 BatchOp::Replace {
                     collection, doc, ..
                 } => (collection, Some(doc)),
-                BatchOp::Upsert { collection, doc } => (collection, Some(doc)),
+                BatchOp::Upsert { collection, doc } | BatchOp::PutEdge { collection, doc } => {
+                    (collection, Some(doc))
+                }
                 BatchOp::Delete { collection, .. } => (collection, None),
             };
             deny_public_collection_mutation(collection)?;

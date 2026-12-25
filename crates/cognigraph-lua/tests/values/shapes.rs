@@ -66,7 +66,7 @@ const PLACES: &[(&str, &str, &str)] = &[
         "doc.field",
     ),
     (
-        r#"graph.upsert_edge("docs/a", "docs/b", "knows", { field = VALUE }, "links")"#,
+        r#"graph.upsert_edge("docs/a", "docs/b", "knows", { field = VALUE }, { edge_collection = "links" })"#,
         "graph.upsert_edge: ",
         "data.field",
     ),
@@ -112,7 +112,7 @@ async fn a_result_that_is_no_table_is_refused_too() {
         ("return 0 / 0", "NaN"),
         ("return function() end", "function"),
         (r#"return "\255""#, "UTF-8"),
-        ("return select(2, pcall(graph.get_document))", "tostring"),
+        ("return coroutine.create(function() end)", "thread"),
     ] {
         let error = store.run(script).await.unwrap_err();
         assert!(
@@ -234,36 +234,36 @@ async fn a_vector_and_a_list_of_fields_are_read_whole_or_refused() {
             "graph.similarity: `vector[3]` does not fit",
         ),
         (
-            r#"return graph.text_search("docs", "a", { "title", 5 })"#,
-            "graph.text_search: `fields[2]` does not fit",
+            r#"return graph.text_search("docs", "a", { fields = { "title", 5 } })"#,
+            "graph.text_search: Validation error: `fields[2]` does not fit",
         ),
         (
             r#"return graph.similarity("docs", "text")"#,
-            "graph.similarity: `vector` must be a list",
+            "graph.similarity: `vector` must be a list, not text",
         ),
         (
-            r#"return graph.text_search("docs", "a", { "title", nil, "body" })"#,
-            "graph.text_search: `fields[2]`",
+            r#"return graph.text_search("docs", "a", { fields = { "title", nil, "body" } })"#,
+            "graph.text_search: Validation error: `fields[2]`",
         ),
         (
-            r#"return graph.text_search("docs", "a", { "title", boost = 2 })"#,
-            "graph.text_search: `fields.boost`",
+            r#"return graph.text_search("docs", "a", { fields = { "title", boost = 2 } })"#,
+            "graph.text_search: Validation error: `fields.boost`",
         ),
         (
-            r#"return graph.text_search("docs", "a", "title")"#,
-            "graph.text_search: `fields` must be a list",
+            r#"return graph.text_search("docs", "a", { fields = "title" })"#,
+            "graph.text_search: Validation error: `fields` must be a list, not text",
         ),
         (
             r#"return graph.query("RETURN 1", { 1, 2 })"#,
-            "graph.query: `bind_vars`",
+            "graph.query: `bind_vars` must be an object, not a list",
         ),
         (
             r#"return graph.query("RETURN 1", "text")"#,
-            "graph.query: `bind_vars` must be a table or nil, not a string",
+            "graph.query: `bind_vars` must be a table, not text",
         ),
         (
             r#"return graph.query("RETURN 1", graph.null)"#,
-            "graph.query: `bind_vars` must be a table or nil, not a null",
+            "graph.query: `bind_vars` must be a table, not null",
         ),
         (
             r#"return graph.batch({ { op = "insert" } })"#,
@@ -275,6 +275,10 @@ async fn a_vector_and_a_list_of_fields_are_read_whole_or_refused() {
             "graph.batch: `ops[2]` does not fit: missing field `key`",
         ),
         (
+            r#"return graph.batch({ { op = "insert", collection = "docs", key = "x", doc = {} } })"#,
+            "graph.batch: `ops[1]` does not fit: unknown field `key`",
+        ),
+        (
             r#"return graph.batch({ op = "delete", collection = "docs", key = "x" })"#,
             "graph.batch: `ops` must be a list",
         ),
@@ -283,8 +287,8 @@ async fn a_vector_and_a_list_of_fields_are_read_whole_or_refused() {
         assert!(error.starts_with(place), "{script}: {error}");
     }
     for script in [
-        r#"return graph.text_search("docs", "a", { "note" }, 5)"#,
-        r#"return graph.text_search("docs", "a", nil, 5)"#,
+        r#"return graph.text_search("docs", "a", { fields = { "note" }, limit = 5 })"#,
+        r#"return graph.text_search("docs", "a", { limit = 5 })"#,
         r#"return graph.text_search("docs", "a")"#,
         r#"return graph.similarity("docs", { 1, 0.5 })"#,
     ] {

@@ -86,7 +86,7 @@ impl<'a> Reader<'a> {
         self.built = before.saturating_add(cognigraph_query::own_weight(json));
         let limit = self.control.memory_limit();
         if limit.is_some_and(|limit| self.built > limit) {
-            return Err(LuaError::external(ScriptStop::MemoryLimit).into());
+            return Err(ScriptStop::MemoryLimit.into());
         }
         if before / CHECK_EVERY != self.built / CHECK_EVERY {
             self.control.check()?;
@@ -298,7 +298,7 @@ fn utf8(text: &LuaString) -> Read<String> {
     match text.to_str() {
         Ok(text) => Ok(text.to_string()),
         Err(_) => Err(refused(
-            "is text that is not valid UTF-8; string.sub can cut a character in two",
+            "is text that is not valid UTF-8; string.sub can cut a character in two, utf8.sub does not",
         )),
     }
 }

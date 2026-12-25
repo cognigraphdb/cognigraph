@@ -31,6 +31,8 @@ pub struct Meddler {
     acts: Mutex<HashMap<usize, Vec<Act>>>,
     /// Done before every write of the statement.
     always: Option<Vec<BatchOp>>,
+    /// Done right after a document was inserted, before anybody hears of it.
+    after_insert: Vec<BatchOp>,
     pub writes: AtomicUsize,
 }
 
@@ -71,6 +73,7 @@ impl Meddler {
             store: Arc::new(store),
             acts: Mutex::default(),
             always: None,
+            after_insert: Vec::new(),
             writes: AtomicUsize::new(0),
         }
     }
@@ -91,6 +94,11 @@ impl Meddler {
 
     pub fn always(mut self, ops: Vec<BatchOp>) -> Self {
         self.always = Some(ops);
+        self
+    }
+
+    pub fn after_insert(mut self, ops: Vec<BatchOp>) -> Self {
+        self.after_insert = ops;
         self
     }
 
@@ -146,6 +154,13 @@ impl Meddler {
         }
     }
 
+    async fn inserted(&self) {
+        let (store, ops) = (self.store.clone(), self.after_insert.clone());
+        tokio::spawn(async move { store.execute_batch(ops).await.unwrap() })
+            .await
+            .unwrap();
+    }
+
     pub async fn run(&self, query: &str) -> std::result::Result<Vec<Value>, ExecutionError> {
         self.run_within(query, &[], ExecutionBudget::default())
             .await
@@ -191,7 +206,15 @@ impl GraphBackend for Meddler {
     }
     async fn create_document(&self, collection: &str, doc: Value) -> Result<DocumentId> {
         self.meddle().await;
-        self.store.create_document(collection, doc).await
+        let id = self.store.create_document(collection, doc).await?;
+        self.inserted().await;
+        Ok(id)
+    }
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        self.meddle().await;
+        let stored = self.store.insert_document(collection, doc).await?;
+        self.inserted().await;
+        Ok(stored)
     }
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
         self.store.get_document(collection, key).await

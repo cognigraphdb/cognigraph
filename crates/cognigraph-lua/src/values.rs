@@ -23,9 +23,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::LuaExecutionControl;
-use crate::failure::ValueRefused;
+use crate::failure::{Failed, innermost};
 use crate::numbers::{self, WholeFloats};
-use crate::place::{Fault, describe, type_name};
+use crate::place::{Fault, a_type, describe};
 use crate::reader::Reader;
 
 /// Registry name of the weak-keyed table of tables that are objects: `false`
@@ -40,8 +40,8 @@ fn objects(lua: &Lua) -> LuaResult<LuaTable> {
 }
 
 /// What a store returned, as JSON.
-pub(crate) fn json<T: Serialize>(value: &T) -> LuaResult<Value> {
-    serde_json::to_value(value).map_err(LuaError::external)
+pub(crate) fn json<T: Serialize>(value: &T) -> Result<Value, Failed> {
+    serde_json::to_value(value).map_err(|error| Failed::Host(LuaError::external(error)))
 }
 
 /// A value for Lua. The engine's own memory ceiling holds its size.
@@ -49,7 +49,7 @@ pub(crate) fn to_lua(
     lua: &Lua,
     control: &LuaExecutionControl,
     json: &Value,
-) -> LuaResult<LuaValue> {
+) -> Result<LuaValue, Failed> {
     Writer {
         lua,
         control,
@@ -69,7 +69,7 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    fn value(&mut self, json: &Value) -> LuaResult<LuaValue> {
+    fn value(&mut self, json: &Value) -> Result<LuaValue, Failed> {
         self.made += 1;
         if self.made.is_multiple_of(VALUES_PER_CHECK) {
             self.control.check()?;
@@ -104,24 +104,19 @@ impl Writer<'_> {
 }
 
 /// `graph.object(table?)`: the table, from now on an object also when empty.
-pub(crate) fn mark_object(lua: &Lua, value: LuaValue) -> LuaResult<LuaTable> {
+pub(crate) fn mark_object(lua: &Lua, value: LuaValue) -> Result<LuaTable, Failed> {
     let table = match value {
         LuaValue::Nil => lua.create_table()?,
         LuaValue::Table(table) => table,
         other => {
-            return Err(not_a_table("graph.object: the argument", &other));
+            return Err(Failed::misuse(format!(
+                "graph.object: the argument must be a table or nil, not {}",
+                a_type(&other)
+            )));
         }
     };
     objects(lua)?.raw_set(&table, true)?;
     Ok(table)
-}
-
-/// The refusal of an argument that may only be a table or left out.
-pub(crate) fn not_a_table(argument: &str, value: &LuaValue) -> LuaError {
-    LuaError::external(ValueRefused(format!(
-        "{argument} must be a table or nil, not a {}",
-        type_name(value)
-    )))
 }
 
 /// What a script returned, as JSON.
@@ -129,113 +124,113 @@ pub(crate) fn result(
     lua: &Lua,
     control: &LuaExecutionControl,
     values: LuaMultiValue,
-) -> LuaResult<Value> {
+) -> Result<Value, Failed> {
     // `return x, nil` gives as much as `return x`.
     let given = values.iter().rposition(|value| !value.is_nil());
     if let Some(last @ 1..) = given {
-        return Err(LuaError::external(ValueRefused(format!(
-            "the script returned {} values, but a script gives one value: return a table that \
-             holds them all, or put the call in parentheses to keep its first value",
-            last + 1
-        ))));
+        return Err(several_values(last + 1));
     }
     let value = values.into_iter().next().unwrap_or(LuaValue::Nil);
     read(lua, control, "", "result", &value)
 }
 
+/// Why the values of a script could not even be taken from the Lua stack.
+pub(crate) fn unread_result(error: LuaError) -> Failed {
+    match innermost(&error) {
+        LuaError::StackError => several_values("thousands of"),
+        _ => Failed::from(error),
+    }
+}
+
+fn several_values(count: impl std::fmt::Display) -> Failed {
+    Failed::misuse(format!(
+        "the script returned {count} values, but a script gives one value: return a table that \
+         holds them all, or put the call in parentheses to keep its first value"
+    ))
+}
+
 /// The argument `name` of the binding `operation`, a list of one type.
-pub(crate) fn list_argument<T: DeserializeOwned>(
+pub(crate) fn list<T: DeserializeOwned>(
     lua: &Lua,
     control: &LuaExecutionControl,
-    operation: &str,
+    operation: &'static str,
     name: &str,
     value: &LuaValue,
-) -> LuaResult<Vec<T>> {
+) -> Result<Vec<T>, Failed> {
     let json = read(lua, control, operation, name, value)?;
-    typed_list(operation, name, json)
+    typed_list(name, json).map_err(|text| Failed::misuse(format!("{operation}: {text}")))
 }
 
 /// An argument that can only be an object, so an empty table is one: a
 /// document, a merge, the data of an edge, the bind variables.
-pub(crate) fn object_argument<T: DeserializeOwned>(
+pub(crate) fn object(
     lua: &Lua,
     control: &LuaExecutionControl,
-    operation: &str,
+    operation: &'static str,
     name: &str,
     value: &LuaValue,
-) -> LuaResult<T> {
-    let mut json = read(lua, control, operation, name, value)?;
-    object_if_empty(&mut json);
-    typed(operation, name, json)
+) -> Result<Map<String, Value>, Failed> {
+    match read(lua, control, operation, name, value)? {
+        Value::Object(fields) => Ok(fields),
+        Value::Array(items) if items.is_empty() => Ok(Map::new()),
+        _ => Err(Failed::misuse(format!(
+            "{operation}: `{name}` must be an object, not a list"
+        ))),
+    }
 }
 
 /// The operations of `graph.batch`. Their `doc` and `merge` are documents.
-pub(crate) fn batch_argument<T: DeserializeOwned>(
+pub(crate) fn batch<T: DeserializeOwned>(
     lua: &Lua,
     control: &LuaExecutionControl,
+    operation: &'static str,
     value: &LuaValue,
-) -> LuaResult<Vec<T>> {
-    let mut json = read(lua, control, "graph.batch", "ops", value)?;
-    for operation in json.as_array_mut().into_iter().flatten() {
+) -> Result<Vec<T>, Failed> {
+    let mut json = read(lua, control, operation, "ops", value)?;
+    for op in json.as_array_mut().into_iter().flatten() {
         for field in ["doc", "merge"] {
-            if let Some(document) = operation.get_mut(field) {
-                object_if_empty(document);
+            if let Some(document) = op.get_mut(field)
+                && document.as_array().is_some_and(Vec::is_empty)
+            {
+                *document = Value::Object(Map::new());
             }
         }
     }
-    typed_list("graph.batch", "ops", json)
-}
-
-fn object_if_empty(json: &mut Value) {
-    if json.as_array().is_some_and(Vec::is_empty) {
-        *json = Value::Object(Map::new());
-    }
-}
-
-fn typed<T: DeserializeOwned>(operation: &str, name: &str, json: Value) -> LuaResult<T> {
-    serde_json::from_value(json).map_err(|error| {
-        LuaError::external(ValueRefused(format!(
-            "{operation}: `{name}` does not fit: {error}"
-        )))
-    })
+    typed_list("ops", json).map_err(|text| Failed::misuse(format!("{operation}: {text}")))
 }
 
 /// Each item on its own, so that the message can say which one is wrong.
-fn typed_list<T: DeserializeOwned>(operation: &str, name: &str, json: Value) -> LuaResult<Vec<T>> {
+pub(crate) fn typed_list<T: DeserializeOwned>(name: &str, json: Value) -> Result<Vec<T>, String> {
     let Value::Array(items) = json else {
-        return Err(LuaError::external(ValueRefused(format!(
-            "{operation}: `{name}` must be a list"
-        ))));
+        return Err(format!("`{name}` must be a list"));
     };
     (1..)
         .zip(items)
         .map(|(at, item): (usize, _)| {
-            serde_json::from_value(item).map_err(|error| {
-                LuaError::external(ValueRefused(format!(
-                    "{operation}: `{name}[{at}]` does not fit: {error}"
-                )))
-            })
+            serde_json::from_value(item)
+                .map_err(|error| format!("`{name}[{at}]` does not fit: {error}"))
         })
         .collect()
 }
 
-fn read(
+/// A value as JSON. `operation` is empty for what no binding was given.
+pub(crate) fn read(
     lua: &Lua,
     control: &LuaExecutionControl,
     operation: &str,
     name: &str,
     value: &LuaValue,
-) -> LuaResult<Value> {
+) -> Result<Value, Failed> {
     let outcome = Reader::new(control, objects(lua)?, WholeFloats::of(lua)?).read(value);
     outcome.map_err(|fault| match *fault {
-        Fault::Stopped(error) => error,
+        Fault::Ended(failed) => failed,
         Fault::Refused { steps, reason } => {
             let place = describe(name, &steps, &reason);
-            LuaError::external(ValueRefused(if operation.is_empty() {
+            Failed::misuse(if operation.is_empty() {
                 place
             } else {
                 format!("{operation}: {place}")
-            }))
+            })
         }
     })
 }

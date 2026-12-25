@@ -3,8 +3,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 
-use cognigraph_core::{Direction, EdgeSource, TraversalOpts};
+use cognigraph_core::{
+    DEFAULT_EDGE_COLLECTION, Direction, NamedEdges, TraversalOpts, UniqueVertices,
+    named_edge_sources,
+};
 
+use crate::answer::Answer;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -30,7 +34,7 @@ struct CreateRelationshipRequest {
 }
 
 fn default_edge_collection() -> String {
-    "document_relations".into()
+    DEFAULT_EDGE_COLLECTION.into()
 }
 fn default_confidence() -> f64 {
     1.0
@@ -143,8 +147,13 @@ fn check_relationships_limit(limit: usize) -> Result<(), AppError> {
 #[derive(Deserialize)]
 struct TraverseRequest {
     start_vertex: String,
-    #[serde(default = "default_edge_collection")]
-    edge_collection: String,
+    /// The one edge collection to follow (defaults to "document_relations").
+    #[serde(default)]
+    edge_collection: Option<String>,
+    /// Several, in place of `edge_collection`: a path may change from one to
+    /// another at any vertex.
+    #[serde(default)]
+    edge_collections: Option<Vec<NamedEdges>>,
     #[serde(default = "default_max_depth")]
     max_depth: u32,
     #[serde(default = "default_min_depth")]
@@ -155,6 +164,9 @@ struct TraverseRequest {
     min_confidence: Option<f64>,
     #[serde(default = "default_path_decay")]
     path_decay: f64,
+    /// `path` (the default) returns every path, `global` each vertex once.
+    #[serde(default)]
+    unique_vertices: UniqueVertices,
 }
 
 fn default_max_depth() -> u32 {
@@ -170,28 +182,29 @@ fn default_path_decay() -> f64 {
 async fn traverse(
     State(state): State<AppState>,
     Json(req): Json<TraverseRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
-    cognigraph_core::check_traversal_depth(req.max_depth)?;
+) -> Result<Answer, AppError> {
+    cognigraph_core::check_traversal_depths(req.min_depth, req.max_depth)?;
     let opts = TraversalOpts {
         max_depth: req.max_depth,
         min_depth: req.min_depth,
-        edges: vec![EdgeSource::new(req.edge_collection, req.direction)],
+        edges: named_edge_sources(req.edge_collection, req.edge_collections, req.direction)?,
         min_confidence: req.min_confidence,
         path_decay: req.path_decay,
-        unique_vertices: Default::default(),
+        unique_vertices: req.unique_vertices,
     };
 
     let backend = state.backend.clone();
     let start = req.start_vertex;
-    let paths =
-        crate::offload::off_runtime(move || async move { backend.traverse(&start, &opts).await })
-            .await?;
-
-    Ok(Json(serde_json::json!({
-        "results": paths,
-        "count": paths.len(),
-    })))
+    let answer = crate::offload::off_runtime(move || async move {
+        Answer::rows(backend.traverse(&start, &opts).await?)
+    })
+    .await?;
+    Ok(answer)
 }
+
+#[cfg(test)]
+#[path = "graph_traverse_tests.rs"]
+mod traverse_tests;
 
 #[cfg(test)]
 mod tests {
@@ -218,12 +231,14 @@ mod tests {
     fn traversal(edge_collection: &str, start: &str) -> TraverseRequest {
         TraverseRequest {
             start_vertex: start.into(),
-            edge_collection: edge_collection.into(),
+            edge_collection: Some(edge_collection.into()),
+            edge_collections: None,
             max_depth: 2,
             min_depth: 1,
             direction: Direction::default(),
             min_confidence: None,
             path_decay: 0.8,
+            unique_vertices: UniqueVertices::Path,
         }
     }
 

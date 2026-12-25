@@ -62,29 +62,7 @@ impl IntoResponse for AppError {
             _ => (StatusCode::INTERNAL_SERVER_ERROR, self.0.to_string()),
         };
 
-        let mut body = serde_json::json!({ "error": message });
-        if let CogniGraphError::ScriptError { kind, .. } = cause {
-            body["code"] = serde_json::json!(match kind {
-                ScriptErrorKind::Syntax => "lua_syntax_error",
-                ScriptErrorKind::Runtime => "lua_script_error",
-                ScriptErrorKind::Limit => "lua_limit_exceeded",
-            });
-        }
-        if matches!(cause, CogniGraphError::EnterpriseFeatureRequired(_)) {
-            body["code"] = serde_json::json!("enterprise_feature_required");
-        }
-        if matches!(cause, CogniGraphError::UniqueViolation { .. }) {
-            body["code"] = serde_json::json!("unique_violation");
-        }
-        if matches!(cause, CogniGraphError::ProviderUnavailable { .. }) {
-            body["code"] = serde_json::json!("provider_unavailable");
-        }
-        if matches!(cause, CogniGraphError::TenantRequired) {
-            body["code"] = serde_json::json!("tenant_required");
-        }
-        if matches!(cause, CogniGraphError::ProviderNotConfigured { .. }) {
-            body["code"] = serde_json::json!("provider_not_configured");
-        }
+        let mut body = serde_json::json!({ "error": message, "code": cause.code() });
         if let CogniGraphError::QueryBudgetExceeded {
             budget,
             limit,
@@ -92,10 +70,26 @@ impl IntoResponse for AppError {
             ..
         } = cause
         {
-            body["code"] = serde_json::json!("query_budget_exceeded");
             body["budget"] = serde_json::json!(budget);
             body["limit"] = serde_json::json!(limit);
             body["unit"] = serde_json::json!(unit);
+        }
+        if let CogniGraphError::InScript {
+            line,
+            traceback,
+            raised,
+            ..
+        } = &self.0
+        {
+            if let Some(line) = line {
+                body["line"] = serde_json::json!(line);
+            }
+            if let Some(traceback) = traceback {
+                body["traceback"] = serde_json::json!(traceback);
+            }
+            if let Some(raised) = raised {
+                body["data"] = (**raised).clone();
+            }
         }
         let mut response = (status, axum::Json(body)).into_response();
         if retry_after {

@@ -303,7 +303,10 @@ pub async fn rate_limit(
     if !limiter.allow(addr.ip(), now) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            axum::Json(serde_json::json!({ "error": "rate limit exceeded" })),
+            axum::Json(serde_json::json!({
+                "error": "rate limit exceeded",
+                "code": "rate_limited",
+            })),
         )
             .into_response();
     }

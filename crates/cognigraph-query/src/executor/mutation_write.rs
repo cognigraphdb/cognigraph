@@ -109,12 +109,8 @@ impl<'a> RowWriter<'a> {
             MutationClause::Insert { doc, .. } => {
                 let doc = value(doc)?;
                 held.new_document(&doc)?;
-                let id = backend
-                    .create_document(collection, doc)
-                    .await
-                    .map_err(backend_err)?;
-                let new = self.inserted(&id.key).await?;
-                done(id.key, Value::Null, new)
+                let (key, new) = self.insert(collection, doc).await.map_err(backend_err)?;
+                done(key, Value::Null, new)
             }
             MutationClause::Update { key, with, .. } => {
                 let key = document_key_of(&value(key)?, collection)?;
@@ -178,16 +174,13 @@ impl<'a> RowWriter<'a> {
                 let doc = value(insert)?;
                 held.new_document(&doc)?;
                 let named = doc.get("_key").and_then(Value::as_str).map(str::to_string);
-                let write = backend.create_document(collection, doc);
+                let write = self.insert(collection, doc);
                 let created = match watch {
                     Some(watch) => watch.guard(write).await,
                     None => write.await,
                 };
                 match created {
-                    Ok(id) => {
-                        let new = self.inserted(&id.key).await?;
-                        done(id.key, Value::Null, new)
-                    }
+                    Ok((key, new)) => done(key, Value::Null, new),
                     // The document in the way may be one the search would
                     // find now, or its value one it would not insert again.
                     Err(error) => {
@@ -306,9 +299,21 @@ impl<'a> RowWriter<'a> {
             .unwrap_or(Value::Null))
     }
 
-    /// `NEW` of a document that was just inserted.
-    async fn inserted(&self, key: &str) -> Result<Value, ExecutionError> {
-        self.old(key, self.wants_new).await
+    /// Inserts `doc` and gives its key, with the stored document if `RETURN`
+    /// reads `NEW`.
+    async fn insert(
+        &self,
+        collection: &str,
+        doc: Value,
+    ) -> cognigraph_core::Result<(String, Value)> {
+        if !self.wants_new {
+            let id = self.backend.create_document(collection, doc).await?;
+            return Ok((id.key, Value::Null));
+        }
+        let given = doc.get("_key").and_then(Value::as_str).map(str::to_string);
+        let new = self.backend.insert_document(collection, doc).await?;
+        let key = new.get("_key").and_then(Value::as_str).map(str::to_string);
+        Ok((key.or(given).unwrap_or_default(), new))
     }
 }
 

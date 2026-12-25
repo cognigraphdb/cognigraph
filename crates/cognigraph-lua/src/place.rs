@@ -7,6 +7,9 @@ use std::fmt::Write;
 
 use mlua::prelude::*;
 
+use crate::failure::Failed;
+use crate::numbers::ExactInteger;
+
 /// Steps of a place that are written out; a deeper one ends in `…`.
 const SHOWN_STEPS: usize = 12;
 /// Characters of a name that are written out.
@@ -19,12 +22,12 @@ pub(crate) enum Fault {
     /// first.
     Refused { steps: Vec<String>, reason: String },
     /// A limit of the script, or a failure of the Lua state.
-    Stopped(LuaError),
+    Ended(Failed),
 }
 
-impl From<LuaError> for Box<Fault> {
-    fn from(error: LuaError) -> Self {
-        Box::new(Fault::Stopped(error))
+impl<T: Into<Failed>> From<T> for Box<Fault> {
+    fn from(failed: T) -> Self {
+        Box::new(Fault::Ended(failed.into()))
     }
 }
 
@@ -82,7 +85,21 @@ pub(crate) fn type_name(value: &LuaValue) -> &'static str {
     match value {
         LuaValue::LightUserData(_) => "null",
         LuaValue::Integer(_) => "number",
+        LuaValue::UserData(data) if data.is::<ExactInteger>() => "number",
         other => other.type_name(),
+    }
+}
+
+/// The type as a sentence names it: `a table`, `nil`.
+pub(crate) fn a_type(value: &LuaValue) -> &'static str {
+    match type_name(value) {
+        "boolean" => "a boolean",
+        "number" => "a number",
+        "string" => "text",
+        "table" => "a table",
+        "function" => "a function",
+        "thread" => "a coroutine",
+        other => other,
     }
 }
 

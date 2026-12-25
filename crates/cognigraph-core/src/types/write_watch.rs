@@ -11,6 +11,7 @@ use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::ReadSet;
 use crate::{CogniGraphError, Result};
 
 /// How many keys one watch tells apart, at most 4 MiB of hashes. After that
@@ -75,6 +76,20 @@ impl Watching {
             Written::Everything => true,
         }
     }
+
+    fn marked_changed(&self, mark: u64) -> bool {
+        match &*self.observer.written() {
+            Written::Keys(keys) => keys.contains(&mark),
+            Written::Everything => true,
+        }
+    }
+
+    fn any_changed(&self) -> bool {
+        match &*self.observer.written() {
+            Written::Keys(keys) => !keys.is_empty(),
+            Written::Everything => true,
+        }
+    }
 }
 
 tokio::task_local! {
@@ -88,6 +103,28 @@ impl WriteWatch {
     /// Whether somebody else has written, or deleted, this document.
     pub fn changed(&self, key: &str) -> bool {
         self.0.changed(key)
+    }
+
+    /// Whether somebody else has written, or deleted, any document of the
+    /// collection.
+    pub fn any_changed(&self) -> bool {
+        self.0.any_changed()
+    }
+
+    /// Whether every document counts as changed: somebody else has created or
+    /// dropped the collection, or written more of it than is told apart.
+    pub(super) fn all_changed(&self) -> bool {
+        matches!(*self.0.observer.written(), Written::Everything)
+    }
+
+    /// A number that stands for a key in [`Self::marked_changed`].
+    pub(super) fn mark(&self, key: &str) -> u64 {
+        self.0.registry.hasher.hash_one(key)
+    }
+
+    /// [`Self::changed`] for the key with this [mark](Self::mark).
+    pub(super) fn marked_changed(&self, mark: u64) -> bool {
+        self.0.marked_changed(mark)
     }
 
     /// Run `write` so that the backend refuses, with a conflict and before
@@ -139,9 +176,15 @@ impl WriteWatches {
     }
 
     /// Refuse the documents about to be written if the task runs inside a
-    /// [guard](WriteWatch::guard) and one of them has changed. Call it under
-    /// the writer lock, before the commit.
+    /// [guard](WriteWatch::guard) and one of them has changed, or inside a
+    /// [guard of what was read](ReadSet::guard) and any of that has. Call it
+    /// under the writer lock, before the commit.
     pub fn check<'a>(&self, mut writes: impl Iterator<Item = (&'a str, &'a str)>) -> Result<()> {
+        if ReadSet::refuses(|watch| Arc::ptr_eq(&self.0, &watch.0.registry)) {
+            return Err(CogniGraphError::DocumentConflict(
+                "what these writes were computed from has changed since it was read".into(),
+            ));
+        }
         GUARD
             .try_with(|guard| {
                 let refused = writes.find(|(collection, key)| {
@@ -164,8 +207,8 @@ impl WriteWatches {
             .unwrap_or(Ok(()))
     }
 
-    /// Note committed writes. No key is the whole collection. Call it before
-    /// readers can see them.
+    /// Note committed writes. No key is the whole collection, which has been
+    /// created or dropped. Call it before readers can see them.
     pub fn note<'a>(&self, writes: impl Iterator<Item = (&'a str, Option<&'a str>)>) {
         let observers = self.0.observers();
         if observers.is_empty() {

@@ -20,7 +20,7 @@
 
 .graph-toolbar {
   display: grid;
-  grid-template-columns: minmax(240px, 1.45fr) repeat(3, minmax(130px, 0.72fr)) minmax(150px, 0.9fr);
+  grid-template-columns: minmax(240px, 1.45fr) minmax(220px, 1.3fr) repeat(2, minmax(130px, 0.72fr));
   gap: 0;
   margin-top: 14px;
   border: 1px solid var(--border);
@@ -304,7 +304,7 @@
 
 @media (max-width: 1180px) {
   .graph-toolbar {
-    grid-template-columns: minmax(220px, 1.3fr) repeat(3, minmax(108px, 0.7fr)) 140px;
+    grid-template-columns: minmax(220px, 1.3fr) minmax(200px, 1.2fr) repeat(2, minmax(108px, 0.7fr));
   }
 
   .graph-explorer-surface {

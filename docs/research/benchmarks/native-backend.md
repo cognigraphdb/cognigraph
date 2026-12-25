@@ -288,6 +288,33 @@ rather than approximating that order). Staleness hazards are pinned by
 `upsert_edge_triple_index_survives_out_of_band_writes` (triple retargeted
 via the generic document API; out-of-band duplicate with a smaller key).
 
+## Server under concurrent load, repeated (2026-12-25)
+
+The same benchmark, one run on an Apple M4 Pro with 12 threads and a build after
+2.13.0. Compare with the [figures of July](#server-under-concurrent-load-2026-07-03),
+whose machine is recorded only as Apple Silicon.
+
+| workload | conc | in memory req/s | p99 ms | persistent req/s | p99 ms |
+|---|---:|---:|---:|---:|---:|
+| GET point read | 8 | 91,677 | 0.157 | 90,357 | 0.148 |
+| GET point read | 128 | 115,427 | 2.394 | 121,787 | 2.313 |
+| POST search/query (CGQL) | 1 | 10,262 | 0.221 | 10,882 | 0.163 |
+| POST search/query (CGQL) | 128 | 74,721 | 3.547 | 74,700 | 3.474 |
+| POST search/vector | 128 | 22,170 | 21.524 | 23,065 | 20.039 |
+| POST insert | 128 | 100,176 | 3.099 | 221 | 1,259.934 |
+| POST batch (100 inserts) | 128 | 3,426 | 98.932 | 116 | 1,904.953 |
+| mixed 90% read / 10% write | 128 | 118,832 | 2.267 | 2,303 | 124.901 |
+
+Readings:
+
+- **CGQL is about 40 % slower than in July**, at one client and at 128. The
+  language has grown, and a small query spends about a third of its time in the
+  parser. A query also runs on a thread of its own now, so that a long one does
+  not keep other requests waiting. For one client that costs about 18 %.
+- **Vector search is about 70 % faster.**
+- Point reads are about 15 % lower at 128 clients.
+- Limitation: a single run, on a machine that was not reserved for it.
+
 ## Server under concurrent load (2026-07-03)
 
 First concurrency measurement — everything before this row was

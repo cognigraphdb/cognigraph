@@ -294,10 +294,10 @@ async fn every_binding_keeps_numbers_both_ways() {
            local source = graph.get_document("events", "e")
            local data = source.nested
            data.near = source.near
-           local edge = graph.upsert_edge("events/e", "events/f", "links", data, "links")
+           local edge = graph.upsert_edge("events/e", "events/f", "links", data, { edge_collection = "links" })
            return {
              edge = edge,
-             neighbors = graph.neighbors("events/e", "outbound", "links"),
+             neighbors = graph.neighbors("events/e", { edge_collection = "links" }),
              paths = graph.traverse("events/e", { edge_collection = "links", max_depth = 1 }),
              replaced = graph.replace_document("events", "f", graph.get_document("events", "f")),
              updated = graph.update_document("events", "f", { seen = true }),
@@ -347,7 +347,7 @@ async fn search_hits_and_batch_results_keep_numbers() {
         backend,
         r#"local d = graph.get_document("events", "e")
            return {
-             text = graph.text_search("events", "alpha", { "title" }, 5)[1].document,
+             text = graph.text_search("events", "alpha", { fields = { "title" }, limit = 5 })[1].document,
              similar = graph.similarity("events", { 0.0, 0.5, 1.0, -2.0, 3 }, { threshold = 0 })[1].document,
              batch = graph.batch({ { op = "replace", collection = "events", key = "e", doc = d } })[1],
            }"#,

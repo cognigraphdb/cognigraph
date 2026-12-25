@@ -21,6 +21,9 @@ use std::fmt;
 use mlua::prelude::*;
 use serde_json::{Number, Value};
 
+use crate::failure::Failed;
+use crate::raised::Raiser;
+
 /// 2^53: every integer up to this magnitude has an exact double.
 const EXACT_LIMIT: u64 = 1 << 53;
 
@@ -56,12 +59,12 @@ impl ExactInteger {
         }
     }
 
-    fn refusal(&self) -> LuaError {
-        LuaError::external(format!(
+    fn refusal(&self) -> String {
+        format!(
             "the integer {self} is beyond ±2^53 and has no exact Lua number: it can be \
              stored, compared with == and converted with tostring(), but not used in \
              arithmetic or ordering"
-        ))
+        )
     }
 }
 
@@ -82,47 +85,59 @@ impl LuaUserData for ExactInteger {
                 .borrow::<ExactInteger>()
                 .is_ok_and(|other| *other == *this))
         });
-        methods.add_meta_function(
-            LuaMetaMethod::Concat,
-            |lua, (left, right): (LuaValue, LuaValue)| {
-                Ok(format!("{}{}", text(lua, &left)?, text(lua, &right)?))
-            },
-        );
-        for method in [
-            LuaMetaMethod::Add,
-            LuaMetaMethod::Sub,
-            LuaMetaMethod::Mul,
-            LuaMetaMethod::Div,
-            LuaMetaMethod::Mod,
-            LuaMetaMethod::Pow,
-            LuaMetaMethod::Unm,
-            LuaMetaMethod::Lt,
-            LuaMetaMethod::Le,
-        ] {
-            methods.add_meta_function(method, |_, operands: LuaMultiValue| {
-                let exact = operands
-                    .iter()
-                    .find_map(|operand| match operand {
-                        LuaValue::UserData(data) => data.borrow::<ExactInteger>().ok().map(|v| *v),
-                        _ => None,
-                    })
-                    .expect("the metamethod belongs to an exact integer operand");
-                Err::<(), _>(exact.refusal())
-            });
-        }
     }
 }
 
+/// Gives exact integers their `..`, and makes arithmetic and ordering with
+/// them errors that a script can catch like those of the bindings.
+pub(crate) fn complete(lua: &Lua, raiser: &Raiser) -> LuaResult<()> {
+    let metatable = lua
+        .create_userdata(ExactInteger::Unsigned(0))?
+        .metatable()?;
+    let concat = raiser.function(lua, |lua, operands| {
+        let mut joined = Vec::new();
+        for operand in &operands {
+            joined.extend(text(lua, operand)?);
+        }
+        Ok(LuaValue::String(lua.create_string(joined)?))
+    })?;
+    metatable.set(LuaMetaMethod::Concat, concat)?;
+    let refuse = raiser.function(lua, |_, operands| {
+        let exact = operands.iter().find_map(|operand| match operand {
+            LuaValue::UserData(data) => data.borrow::<ExactInteger>().ok().map(|exact| *exact),
+            _ => None,
+        });
+        Err(exact.map_or_else(
+            || Failed::misuse("an operand is not a number"),
+            |exact| Failed::misuse(exact.refusal()),
+        ))
+    })?;
+    for method in [
+        LuaMetaMethod::Add,
+        LuaMetaMethod::Sub,
+        LuaMetaMethod::Mul,
+        LuaMetaMethod::Div,
+        LuaMetaMethod::Mod,
+        LuaMetaMethod::Pow,
+        LuaMetaMethod::Unm,
+        LuaMetaMethod::Lt,
+        LuaMetaMethod::Le,
+    ] {
+        metatable.set(method, refuse.clone())?;
+    }
+    Ok(())
+}
+
 /// The text of one operand of `..`.
-fn text(lua: &Lua, value: &LuaValue) -> LuaResult<String> {
+fn text(lua: &Lua, value: &LuaValue) -> Result<Vec<u8>, Failed> {
     if let LuaValue::UserData(data) = value
         && let Ok(exact) = data.borrow::<ExactInteger>()
     {
-        return Ok(exact.to_string());
+        return Ok(exact.to_string().into_bytes());
     }
     match lua.coerce_string(value.clone())? {
-        Some(text) => Ok(text.to_str()?.to_string()),
-        None => Err(LuaError::external(format!(
+        Some(text) => Ok(text.as_bytes().to_vec()),
+        None => Err(Failed::misuse(format!(
             "attempt to concatenate a {} value",
             crate::place::type_name(value)
         ))),

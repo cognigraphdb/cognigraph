@@ -7,7 +7,8 @@
 - **Engine:** mlua with LuaJIT. Construction verifies JIT is disabled and
   propagates sandbox/hook setup failures.
 - **Sandboxing:** the Lua state loads only `table`, `string`, `math`, `bit`
-  and LuaJIT's base library, which includes `coroutine`. `io`, `os`,
+  and LuaJIT's base library, which includes `coroutine`. `utf8`, which LuaJIT
+  does not have, is the engine's own. `io`, `os`,
   `package`, `debug` and `ffi` are never loaded, so `require` and `module`
   do not exist. `jit` is loaded only to switch compilation off and is then
   removed from the globals and from the registry. `load`, `loadstring`,
@@ -18,17 +19,21 @@
   server's standard output, does not exist: a script's only output is its
   result.
 - **Resource limits:** A shared hook checks every 1,000 Lua instructions
-  (default cap 1M), including coroutines. Limits reset per execution. Resource
-  termination escapes `pcall`/`xpcall` through a typed host unwind, and
-  `coroutine.resume` raises it again in the resuming thread, so a stop inside
-  a coroutine reaches the host. What else is bounded, and what is not, is listed
+  (1,000,000,000 at most by default), including coroutines. It needs no
+  memory, so it also counts when the script has used all of its own. Limits
+  reset per execution. A stop is recorded and leaves the script as a typed host
+  unwind. `pcall`, `xpcall` and `coroutine.resume`, which could catch it or lose it
+  on its way, look at the record afterwards and raise it again, so it always
+  reaches the host. What else is bounded, and what is not, is listed
   under [What a script can consume](#what-a-script-can-consume). Both query
   permission modes apply the server's CGQL row budget, and all callbacks share
   one script deadline. Dropping the HTTP request signals cancellation; a
-  supervisor joins the worker and invalidates the caller's result cache.
+  supervisor joins the worker and, if the script tried to write, invalidates
+  the caller's result cache.
   Cancellation is cooperative at hooks/future yields, and a running
   `graph.query()` reads it at its deadline checks; other synchronous backend
-  operations must return, and already committed writes are not rolled back.
+  operations must return. Writes that were already committed stay, except those
+  of a [transaction](#transactions), which are committed at its end.
 - **Authorization:** read primitives require `lua:execute`; typed CRUD, edge,
   and batch mutations additionally require `documents:write`. `graph.query()`
   always executes parsed CGQL; opaque passthrough is unavailable. With auth disabled, Lua graph writes remain disabled,
@@ -36,7 +41,10 @@
 - **Errors:** a failed script carries a typed cause out of the engine
   (`cognigraph_lua::ScriptFailure`): a syntax error, an error the script
   raised or caused, a stop at a limit, a binding's store error or CGQL
-  error kept whole, an access refusal, or an engine fault. The HTTP route
+  error kept whole, an access refusal, or an engine fault, with the line and a
+  traceback. `pcall` gives a script the error of a binding as a table with
+  `code`, `message` and `line`; raised again, it is still the same typed error.
+  The HTTP route
   answers the script's own failures with 400 or 422 and a `code`, a
   binding's error with the status of the matching HTTP route, and keeps 500
   for engine and store faults; the table is in
@@ -46,45 +54,98 @@
 
 | Resource | Bound |
 |---|---|
-| Lua instructions | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`, 1,000,000 by default, checked every 1,000 instructions |
+| Scripts at once | `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES`, the number of CPUs by default, shared with the CGQL queries of the HTTP routes. A script keeps its slot until it has really stopped, and its own queries need no other. A script also waits while clients have yet to take answers of as much text as all slots may hold. Waiting uses none of the time budget |
+| Lua instructions | `COGNIGRAPH_LUA_INSTRUCTION_LIMIT`, 1,000,000,000 by default (one second of a tight loop, up to eight of a script that builds tables or text), checked every 1,000 instructions. 0 sets no limit |
 | Elapsed time | The CGQL time budget, one deadline for the script, every binding it calls, the conversion of values in both directions and every string pattern it matches |
 | Memory | The Lua state may allocate `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES` (1 GiB by default) beyond what the engine holds before the script starts. An allocation past it is refused before it is made and stops the script with `lua_limit_exceeded`; `pcall` can catch the refusal but cannot allocate past the ceiling. 0 sets no ceiling |
+| Parameters | `params` are built in the script's memory and count towards it |
 | Values it hands over | Writing out a result, a document or bind variables as JSON keeps to the deadline and the cancellation, and each such value to `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`, counted [as a query counts it](../reference/cgql.md#memory). A table used in many places counts in each of them, because JSON repeats it |
 | Nesting | A value crossing between the script and the host (its result, bind variables, documents it writes) is refused deeper than 128 levels, and so is a table that contains itself. The store keeps no document deeper than 100 levels |
+| Nested calls | A script runs on a stack of its own. Calls that nest through library functions (`string.gsub` with a function or a table, `pcall`, `xpcall`, `table.sort` with a comparison, `string.format` with a `__tostring`, a coroutine that resumes another) may use 5 MiB of it, and a script that needs more is stopped with `lua_limit_exceeded`. That is more than 2,000 levels of `gsub` and more than 10,000 of the others; 3 MiB more are kept for the function called last. Plain recursion does not count here. It ends with "stack overflow" at LuaJIT's limit for one coroutine, as does a route that needs much of that stack, and a `pcall` can catch that |
 | Rows from a binding | `graph.find_documents`, `graph.similarity`, `graph.text_search` and `graph.neighbors` return at most 1,000 rows, the cap of the HTTP search and relationships routes, and no more than `COGNIGRAPH_CGQL_MAX_SOURCE_ROWS` when it is set (`find_documents` counts its `offset` too). A `limit` above either, or one that is not a whole number of at least 1, is refused with the binding named, never replaced by the default. `graph.query` runs under the CGQL budgets; `graph.traverse` is capped as listed below |
+| Operations in one batch | `graph.batch` takes at most 10,000, as `POST /api/batch` does, and so does `graph.transaction` |
 | Output | `print` does not exist |
 
 The hook does not fire inside a C library function, so the string library's
 pattern functions (`string.find`, `match`, `gmatch` and `gsub`, called
-directly or as string methods) are not LuaJIT's: they are a port of its
-matcher that gives the same results and errors and checks the time budget and
-cancellation every 1,024 matching steps. A pattern that backtracks over a long
-subject stops at the time budget like any other script work, and no `pcall`
-catches the stop. A call costs the instructions a call to LuaJIT's function
+directly or as string methods), `table.sort` and `table.insert` are not
+LuaJIT's: they are ports that give the same results, the same order and the
+same errors, and check the time budget and cancellation every 1,024 steps of
+their work. A pattern that backtracks over a long subject, or a sort of a long
+list, stops at the time budget like any other script work, and no `pcall`
+catches the stop.
+
+Whatever else works on one long text or list finishes the call or the operation
+it is in: `string.rep`, `upper`, `format`, `table.concat`, `tonumber`, `..`, `<`,
+and arithmetic on a text that holds a number. One takes at most a fraction of a
+second, and the memory limit bounds how long a text can be. A loop of them ends
+with the one it is in: when the time budget is used up or the request is gone,
+the server interrupts the script's thread, and the script is looked at after the
+next instruction instead of the next 1,000. Measured on loops over texts of up to
+256 MiB, a script ends less than 0.1 seconds late.
+
+The interruption is the signal `SIGURG`, sent by the process to its own thread
+and only to a script that is late. A program that uses the engine as a library
+and handles that signal itself keeps its handler; its scripts are then looked at
+every 1,000 instructions only, and such a loop can go on for many seconds.
+
+A call costs the instructions a call to LuaJIT's function
 cost; matching steps do not count as instructions. A plain search (`find`
 with `plain`, or a pattern without special characters) takes time linear in
 the subject, and `gsub` builds its result under the memory ceiling, as
 `string.rep` and `table.concat` do.
 
-### Exposed Primitives
+### What a script reaches
 
-| Function | Description |
-|---|---|
-| `graph.null` | A JSON `null` |
-| `graph.object(table?)` | Marks a table, or a new one, as an object, also while it is empty |
-| `graph.query(query, bind_vars)` | Parsed CGQL query; mutations require the write scope |
-| `graph.get_document(collection, key)` | Fetch single document |
-| `graph.find_documents(collection, opts)` | List with `limit` (100 by default, at most 1,000) and `offset` |
-| `graph.create_document(collection, doc)` | Create document |
-| `graph.update_document(collection, key, merge)` | Partially update document |
-| `graph.replace_document(collection, key, doc)` | Replace document |
-| `graph.delete_document(collection, key)` | Delete document |
-| `graph.traverse(start_vertex, opts)` | Multi-hop traversal with scoring; `max_depth` at most 10, at most 10,000 expanded paths and 64 MiB of documents along the paths |
-| `graph.neighbors(vertex_id, direction?, collection?, limit?)` | Get edges. Without `limit`, every edge, and a vertex with more than 1,000 is refused rather than cut; with `limit` (at most 1,000), the first `limit` edges in key order |
-| `graph.upsert_edge(from, to, type, data?, collection?)` | Create/update edge |
-| `graph.similarity(collection, vector, opts)` | Vector search; `limit` 10 by default, at most 1,000 |
-| `graph.text_search(collection, query, fields?, limit?)` | BM25 text search when supported by the backend; `limit` 10 by default, at most 1,000 |
-| `graph.batch(ops)` | Execute an atomic backend batch |
+The global `graph` holds the bindings to the store,
+`params` what the caller sent, and `utf8` text functions by character. The
+[guide](../examples/lua-scripting.md#all-functions) lists every function with
+its options, and a test keeps that list complete. The rules behind them:
+
+- What a call works on comes by position, how it works in one last table of
+  options. An argument of another type or one too many is a fault of the
+  script (422). An option that does not exist or has a value it cannot have is
+  invalid input (400), as on the HTTP routes.
+- An omitted option has the default of the matching HTTP route.
+- `graph.neighbors` without a `limit` returns every edge, and refuses a vertex
+  with more than 1,000 rather than cut the list; `after_key` continues after an
+  edge.
+- `graph.traverse` expands at most 10,000 paths and 64 MiB of documents along
+  them.
+- `graph.embed` uses the server's embedding provider and waits for it within
+  the script's time budget.
+
+### Transactions
+
+Each binding that writes commits on its own, and a script that fails later
+leaves those writes in place. `graph.transaction(work)` makes the writes of a
+function one: they are kept while the function runs, and committed as one
+atomic batch when it has ended.
+
+- The store is not locked while the function runs. Every read is noted, a
+  document by its key and a list, a query or a search by its whole collection.
+  The commit takes the store's write lock, checks that nothing noted has been
+  written since, and applies the batch under the same lock.
+- When something was, the function runs again and reads the new data, up to
+  1,000 times. This is also done when the function has failed on data that
+  has changed under it, so an error it raises comes from documents that were
+  stored together at one moment. After the last attempt it fails with
+  `document_conflict`.
+- A document read by its key is seen with the function's own changes. A
+  read that covers a collection it has written to is refused, because the
+  store does not have those writes yet.
+- Creating or dropping a collection is a change for whoever has read it, also
+  for a function that found no such collection. The commit creates the
+  collections it needs, in the same step as the writes.
+- One transaction holds at most 10,000 writes. Their size and what is noted of
+  the reads count against `COGNIGRAPH_CGQL_MAX_MEMORY_BYTES`. All attempts share
+  the script's limits.
+- A stop at a limit, a cancelled request or an error in the function writes
+  nothing. A commit that has begun is finished and answered, also when the time
+  budget runs out meanwhile, and so is every other write.
+
+Access rules, tenants and the cache are those of the bindings: a transaction
+reads and writes through the same guarded store.
 
 ### Tables and null
 

@@ -17,7 +17,9 @@ use std::{collections::HashMap, mem};
 
 use cognigraph_core::{CogniGraphError, Result};
 
+use crate::row_form::Form;
 use crate::storage::StoreOp;
+use crate::storage_snapshot::StoreSnapshot;
 
 use super::adjacency::{AdjacencyIndex, EdgeChange};
 use super::derived::UNLOCKED_BUILD_ATTEMPTS;
@@ -181,10 +183,7 @@ impl NativeBackend {
             let edges = state.document_count(name).unwrap_or(0);
             drop(state);
             let mut index = AdjacencyIndex::with_room_for(edges);
-            let read = rows.for_each_document(name, |key, edge| {
-                index.add(&key, &edge);
-                Ok(())
-            });
+            let read = add_stored_edges(&mut index, &rows, name);
             if read.is_ok() {
                 self.adjacency_builds.fetch_add(1, Ordering::Relaxed);
                 #[cfg(test)]
@@ -215,11 +214,7 @@ impl NativeBackend {
         let edges = state.document_count(name).unwrap_or(0);
         let mut index = AdjacencyIndex::with_room_for(edges);
         if self.paged() {
-            let rows = self.published_store(state)?;
-            rows.for_each_document(name, |key, edge| {
-                index.add(&key, &edge);
-                Ok(())
-            })?;
+            add_stored_edges(&mut index, &self.published_store(state)?, name)?;
         } else {
             for (key, edge) in collection(state, name)? {
                 index.add(key, edge);
@@ -231,6 +226,18 @@ impl NativeBackend {
         self.kept_indexes()?.insert(name.to_string(), kept);
         Ok(index)
     }
+}
+
+/// Puts every edge of the collection `name` in `rows` into `index`.
+fn add_stored_edges(
+    index: &mut AdjacencyIndex,
+    rows: &StoreSnapshot<'_>,
+    name: &str,
+) -> Result<()> {
+    rows.for_each_document(name, Form::Read, |key, edge| {
+        index.add(&key, &edge);
+        Ok(())
+    })
 }
 
 #[cfg(test)]

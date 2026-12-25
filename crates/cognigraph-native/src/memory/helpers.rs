@@ -28,19 +28,7 @@ pub(super) fn collection<'a>(
         .ok_or_else(|| CogniGraphError::CollectionNotFound(name.to_string()))
 }
 
-/// "collection `notes` is a document collection, not an edge collection":
-/// the types in the catalog's words.
-pub(crate) fn type_mismatch(name: &str, actual: CollectionType, wanted: CollectionType) -> String {
-    let with_article = |kind: CollectionType| match kind {
-        CollectionType::Edge => "an edge",
-        CollectionType::Document => "a document",
-    };
-    format!(
-        "collection `{name}` is {} collection, not {} collection",
-        with_article(actual),
-        with_article(wanted)
-    )
-}
+pub(crate) use cognigraph_core::type_mismatch;
 
 /// Reject writes whose collection exists with a contradicting type. Reads
 /// stay permissive; absent collections are handled by the caller.
@@ -127,9 +115,7 @@ pub(super) fn stamp_edge(collection: &str, key: &str, mut edge: Value) -> Value 
     if let Value::Object(obj) = &mut edge {
         obj.insert("_key".into(), json!(key));
         obj.insert("_id".into(), json!(format!("{collection}/{key}")));
-        obj.entry("relation_type")
-            .or_insert_with(|| json!("related_to"));
-        obj.entry("confidence").or_insert_with(|| json!(1.0));
+        cognigraph_core::complete_edge(obj);
     }
     edge
 }

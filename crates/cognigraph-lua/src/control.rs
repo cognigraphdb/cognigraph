@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -9,8 +9,14 @@ use tokio::sync::watch;
 
 use crate::ScriptStop;
 
+/// Instructions one script may run when nothing else is set: one second of a
+/// tight loop, and up to eight of a script that builds tables or text. Sorting
+/// 100,000 rows by a field takes a hundredth of it.
+pub const DEFAULT_INSTRUCTION_LIMIT: u64 = 1_000_000_000;
+
 const INSTRUCTIONS: u8 = 1;
 const TIME: u8 = 2;
+const DEPTH: u8 = 3;
 
 /// Shared execution limits and cancellation for one Lua engine. Cancellation
 /// is permanent; instruction/time allowances restart on each `execute` call.
@@ -19,9 +25,19 @@ pub struct LuaExecutionControl(Arc<State>);
 
 struct State {
     budget: ExecutionBudget,
-    limit: AtomicU32,
+    /// `u64::MAX`, which the count cannot reach, when there is no limit.
+    limit: AtomicU64,
     count: AtomicU64,
     stopped: AtomicU8,
+    /// The line of the script that was running when it was stopped; 0 for none.
+    stopped_at: AtomicU32,
+    attempted_write: AtomicBool,
+    /// Whether a script is running, on the stack of its own.
+    on_script_stack: AtomicBool,
+    /// Whether the script is waiting for the store.
+    in_store: AtomicBool,
+    /// Whether there may be a reason to stop that nobody has looked for yet.
+    look_now: AtomicBool,
     deadline: Mutex<Option<Instant>>,
     cancelled: watch::Sender<bool>,
     /// The same signal for a CGQL query that is computing, where the watch
@@ -33,9 +49,14 @@ impl LuaExecutionControl {
     pub fn new(budget: ExecutionBudget) -> Self {
         Self(Arc::new(State {
             budget,
-            limit: AtomicU32::new(1_000_000),
+            limit: AtomicU64::new(DEFAULT_INSTRUCTION_LIMIT),
             count: AtomicU64::new(0),
             stopped: AtomicU8::new(0),
+            stopped_at: AtomicU32::new(0),
+            attempted_write: AtomicBool::new(false),
+            on_script_stack: AtomicBool::new(false),
+            in_store: AtomicBool::new(false),
+            look_now: AtomicBool::new(false),
             deadline: Mutex::new(None),
             cancelled: watch::channel(false).0,
             query_cancellation: Cancellation::new(),
@@ -46,6 +67,31 @@ impl LuaExecutionControl {
     pub fn cancel(&self) {
         self.0.query_cancellation.cancel();
         self.0.cancelled.send_replace(true);
+        crate::watch::cancelled(self);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        *self.0.cancelled.borrow()
+    }
+
+    /// Whether both are the control of one engine.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Have the next call that leads back into the script look for a reason
+    /// to stop.
+    pub(crate) fn look_now(&self) {
+        self.0.look_now.store(true, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn is_to_look_now(&self) -> bool {
+        self.0.look_now.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_in_store(&self) -> bool {
+        self.0.in_store.load(Ordering::Relaxed)
     }
 
     /// Raised by [`Self::cancel`]; a running `graph.query()` reads it at its
@@ -54,20 +100,77 @@ impl LuaExecutionControl {
         &self.0.query_cancellation
     }
 
-    pub(crate) fn start(&self) -> mlua::Result<()> {
+    /// Whether a script of this engine has tried to write, also when the write
+    /// or the script failed. It is never taken back.
+    pub fn attempted_write(&self) -> bool {
+        self.0.attempted_write.load(Ordering::Relaxed)
+    }
+
+    /// Raised by whatever is about to write.
+    pub(crate) fn write_attempt(&self) -> &AtomicBool {
+        &self.0.attempted_write
+    }
+
+    pub(crate) fn start(&self) -> Result<(), ScriptStop> {
         self.0.count.store(0, Ordering::Relaxed);
         self.0.stopped.store(0, Ordering::Relaxed);
-        *self.0.deadline.lock().expect("Lua deadline lock") = self
-            .0
-            .budget
-            .time_budget_ms
-            .map(|ms| {
-                Instant::now()
-                    .checked_add(Duration::from_millis(ms))
-                    .ok_or_else(|| mlua::Error::external("Lua time budget is too large"))
-            })
-            .transpose()?;
+        self.0.stopped_at.store(0, Ordering::Relaxed);
+        self.0.look_now.store(false, Ordering::Relaxed);
+        // A budget that reaches past the end of the clock never runs out.
+        let budget = self.0.budget.time_budget_ms;
+        *self.0.deadline.lock().expect("Lua deadline lock") =
+            budget.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
         self.check()
+    }
+
+    /// Note why the script is stopped, and where it was. The first place
+    /// counts: a stop inside a coroutine is raised again in what resumed it.
+    pub(crate) fn note_stop(&self, stop: ScriptStop, line: Option<u32>) {
+        match stop {
+            ScriptStop::InstructionLimit => self.stop(INSTRUCTIONS),
+            ScriptStop::TimeBudget => self.stop(TIME),
+            ScriptStop::CallDepth => self.stop(DEPTH),
+            // It is remembered by itself.
+            ScriptStop::Cancelled => {}
+            // The script goes on after a refused allocation.
+            ScriptStop::MemoryLimit => {}
+        }
+        self.0
+            .stopped_at
+            .compare_exchange(0, line.unwrap_or(0), Ordering::Relaxed, Ordering::Relaxed)
+            .ok();
+    }
+
+    pub(crate) fn stopped_at(&self) -> Option<u32> {
+        match self.0.stopped_at.load(Ordering::Relaxed) {
+            0 => None,
+            line => Some(line),
+        }
+    }
+
+    /// The limits the script and each of its queries run under.
+    pub(crate) fn budget(&self) -> &ExecutionBudget {
+        &self.0.budget
+    }
+
+    /// Run `script` on a stack of its own, which [`Self::check`] measures.
+    pub(crate) fn on_script_stack<T>(&self, script: impl FnOnce() -> T) -> T {
+        crate::stack::run(|| {
+            let _flag = Flag::raise(&self.0.on_script_stack);
+            script()
+        })
+    }
+
+    pub(crate) fn is_out_of_stack(&self) -> bool {
+        self.0.on_script_stack.load(Ordering::Relaxed) && crate::stack::is_used_up()
+    }
+
+    /// The first reason to stop stays the reason.
+    fn stop(&self, reason: u8) {
+        self.0
+            .stopped
+            .compare_exchange(0, reason, Ordering::Relaxed, Ordering::Relaxed)
+            .ok();
     }
 
     /// The ceiling on the script's Lua memory: the CGQL memory budget, or
@@ -81,44 +184,51 @@ impl LuaExecutionControl {
         self.0.budget.max_source_rows
     }
 
-    pub(crate) fn set_instruction_limit(&self, limit: u32) {
-        self.0.limit.store(limit, Ordering::Relaxed);
+    pub(crate) fn set_instruction_limit(&self, limit: Option<u64>) {
+        self.0
+            .limit
+            .store(limit.unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
-    fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         *self.0.deadline.lock().expect("Lua deadline lock")
     }
 
-    pub(crate) fn check(&self) -> mlua::Result<()> {
-        if *self.0.cancelled.borrow() {
-            return Err(mlua::Error::external(ScriptStop::Cancelled));
+    pub(crate) fn check(&self) -> Result<(), ScriptStop> {
+        if self.is_cancelled() {
+            return Err(ScriptStop::Cancelled);
         }
         if self.deadline().is_some_and(|d| Instant::now() >= d) {
-            self.0
-                .stopped
-                .compare_exchange(0, TIME, Ordering::Relaxed, Ordering::Relaxed)
-                .ok();
+            self.stop(TIME);
+        }
+        if self.is_out_of_stack() {
+            self.stop(DEPTH);
         }
         match self.0.stopped.load(Ordering::Relaxed) {
-            INSTRUCTIONS => Err(mlua::Error::external(ScriptStop::InstructionLimit)),
-            TIME => Err(mlua::Error::external(ScriptStop::TimeBudget)),
+            INSTRUCTIONS => Err(ScriptStop::InstructionLimit),
+            TIME => Err(ScriptStop::TimeBudget),
+            DEPTH => Err(ScriptStop::CallDepth),
             _ => Ok(()),
         }
     }
 
-    pub(crate) fn tick(&self) -> mlua::Result<()> {
-        let count = self.0.count.fetch_add(1_000, Ordering::Relaxed) + 1_000;
-        if count >= u64::from(self.0.limit.load(Ordering::Relaxed)) {
-            self.0
-                .stopped
-                .compare_exchange(0, INSTRUCTIONS, Ordering::Relaxed, Ordering::Relaxed)
-                .ok();
+    /// Whether one of the reasons to stop has been met. Unlike
+    /// [`Self::check`] it looks for no new one, so it costs next to nothing.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.0.stopped.load(Ordering::Relaxed) != 0 || self.0.query_cancellation.is_cancelled()
+    }
+
+    /// The script has run that many instructions more.
+    pub(crate) fn tick(&self, instructions: u64) -> Result<(), ScriptStop> {
+        let count = self.0.count.fetch_add(instructions, Ordering::Relaxed) + instructions;
+        if count >= self.0.limit.load(Ordering::Relaxed) {
+            self.stop(INSTRUCTIONS);
         }
         self.check()
     }
 
     /// Rows are per CGQL query; elapsed time is shared by the whole script.
-    pub(crate) fn query_budget(&self) -> mlua::Result<ExecutionBudget> {
+    pub(crate) fn query_budget(&self) -> Result<ExecutionBudget, ScriptStop> {
         self.check()?;
         Ok(ExecutionBudget {
             max_source_rows: self.0.budget.max_source_rows,
@@ -139,11 +249,19 @@ impl LuaExecutionControl {
         &self,
         handle: &Handle,
         future: F,
-    ) -> mlua::Result<F::Output> {
+    ) -> Result<F::Output, ScriptStop> {
+        let output = self.wait(handle, future)?;
         self.check()?;
+        Ok(output)
+    }
+
+    /// What `future` answers unless the script has to stop before that.
+    fn wait<F: Future>(&self, handle: &Handle, future: F) -> Result<F::Output, ScriptStop> {
+        self.check()?;
+        let _flag = Flag::raise(&self.0.in_store);
         let mut cancelled = self.0.cancelled.subscribe();
         let deadline = self.deadline();
-        let output = handle.block_on(async {
+        handle.block_on(async {
             let timeout = async {
                 match deadline {
                     Some(d) => tokio::time::sleep_until(d.into()).await,
@@ -154,16 +272,50 @@ impl LuaExecutionControl {
             self.check()?;
             tokio::select! {
                 biased;
-                _ = cancelled.changed() => Err(mlua::Error::external(ScriptStop::Cancelled)),
+                _ = cancelled.changed() => Err(ScriptStop::Cancelled),
                 _ = timeout => {
-                    self.0.stopped.store(TIME, Ordering::Relaxed);
-                    Err(mlua::Error::external(ScriptStop::TimeBudget))
+                    self.stop(TIME);
+                    Err(ScriptStop::TimeBudget)
                 }
                 result = future => Ok(result),
             }
-        })?;
-        self.check()?;
-        Ok(output)
+        })
+    }
+
+    /// [`Self::block_on`] for a call that writes. What has been written is
+    /// answered, however late: only the next call finds the time used up.
+    pub(crate) fn block_on_write<F: Future>(
+        &self,
+        handle: &Handle,
+        write: F,
+    ) -> Result<F::Output, ScriptStop> {
+        self.0.attempted_write.store(true, Ordering::Relaxed);
+        self.wait(handle, write)
+    }
+
+    /// The script has come to its end. One that may have written something is
+    /// not late any more: its caller has to learn what it did.
+    pub(crate) fn finish(&self) -> Result<(), ScriptStop> {
+        if self.attempted_write() {
+            *self.0.deadline.lock().expect("Lua deadline lock") = None;
+        }
+        self.check()
+    }
+}
+
+/// A flag that is raised until this is dropped.
+struct Flag<'a>(&'a AtomicBool);
+
+impl<'a> Flag<'a> {
+    fn raise(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Relaxed);
+        Self(flag)
+    }
+}
+
+impl Drop for Flag<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
     }
 }
 
@@ -174,79 +326,5 @@ impl Default for LuaExecutionControl {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::AtomicBool;
-
-    struct Dropped(Arc<AtomicBool>);
-    impl Drop for Dropped {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn cancellation_drops_a_pending_backend_future() {
-        let control = LuaExecutionControl::default();
-        control.start().unwrap();
-        let worker_control = control.clone();
-        let dropped = Arc::new(AtomicBool::new(false));
-        let worker_dropped = dropped.clone();
-        let (entered, ready) = tokio::sync::oneshot::channel();
-        let handle = Handle::current();
-        let worker = tokio::task::spawn_blocking(move || {
-            worker_control
-                .block_on(&handle, async {
-                    let _guard = Dropped(worker_dropped);
-                    entered.send(()).unwrap();
-                    std::future::pending::<()>().await;
-                })
-                .map_err(|e| e.to_string())
-        });
-        ready.await.unwrap();
-        control.cancel();
-        let err = tokio::time::timeout(Duration::from_secs(2), worker)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap_err();
-        assert!(err.contains("cancelled"));
-        assert!(dropped.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn callbacks_share_one_absolute_deadline() {
-        let handle = Handle::current();
-        tokio::task::spawn_blocking(move || {
-            // Ample for the first callback, which has to finish also on a
-            // machine that stalls; the second one waits for the deadline.
-            let control = LuaExecutionControl::new(ExecutionBudget {
-                time_budget_ms: Some(2_000),
-                ..ExecutionBudget::default()
-            });
-            control.start().unwrap();
-            let original = control.deadline();
-            control
-                .block_on(&handle, tokio::time::sleep(Duration::from_millis(30)))
-                .unwrap();
-            assert_eq!(control.deadline(), original);
-            assert!(control.query_budget().unwrap().time_budget_ms.unwrap() < 2_000);
-            let dropped = Arc::new(AtomicBool::new(false));
-            let guard = Dropped(dropped.clone());
-            let err = control
-                .block_on(&handle, async move {
-                    let _guard = guard;
-                    std::future::pending::<()>().await;
-                })
-                .unwrap_err();
-            assert!(err.to_string().contains("time budget"));
-            assert!(dropped.load(Ordering::SeqCst));
-            assert!(
-                control.query_budget().is_err(),
-                "new callbacks must not reset an expired deadline"
-            );
-        })
-        .await
-        .unwrap();
-    }
-}
+#[path = "control_tests.rs"]
+mod tests;

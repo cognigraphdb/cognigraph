@@ -22,6 +22,7 @@ pub use executor::{
 };
 pub use executor::{
     ExecutionError, InMemoryDataset, MAX_VALUE_DEPTH, execute_plan, own_weight, parse_and_execute,
+    value_weight,
 };
 pub use executor::{execute_backend_plan, parse_and_execute_backend};
 pub use parser::{

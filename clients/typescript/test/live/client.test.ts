@@ -10,6 +10,7 @@ import {
   NotFoundError,
   ProviderNotConfiguredError,
   UniqueViolationError,
+  UnprocessableError,
 } from "../../src/index.js";
 import { rejects } from "../rejects.js";
 import { type LiveServer, PASSWORD, startServer } from "./server.js";
@@ -111,6 +112,14 @@ test("unique constraints: declare, enforce on documents and CGQL, list and drop"
   const dropped = await db.indexes.drop("client_users", "email_unique");
   expect(dropped.dropped).toBe(true);
   await db.documents.create("client_users", { _key: "b", email: "a@example.test" });
+});
+
+test("a script runs with its parameters, and its error says where it failed", async () => {
+  const params = { list: [1, 2, 3], none: null };
+  expect(await db.lua<typeof params>("return params", params)).toEqual(params);
+  const failed = await rejects(db.lua("local row = params.row\nreturn row.title"));
+  failed.toBeInstanceOf(UnprocessableError);
+  failed.toMatchObject({ code: "lua_script_error", body: { line: 2 } });
 });
 
 test("mutations return rows and a failing batch applies nothing", async () => {

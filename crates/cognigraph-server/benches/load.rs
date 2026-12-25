@@ -130,7 +130,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
                         "embedding": vector(i as u64),
                     });
                     let response = client
-                        .post(format!("{base}/documents"))
+                        .post(format!("{base}/api/documents"))
                         .json(&body)
                         .send()
                         .await
@@ -157,14 +157,14 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
 
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "GET point read", concurrency, |n| {
-                Request::Get(format!("/documents/bench/k{}", n as usize % DOCS))
+                Request::Get(format!("/api/documents/bench/k{}", n as usize % DOCS))
             })
             .await;
         }
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "POST search/query (CGQL)", concurrency, |_| {
                 Request::Post(
-                    "/search/query".into(),
+                    "/api/search/query".into(),
                     serde_json::json!({
                         "query": "FOR d IN bench FILTER d.category == \"c3\" LIMIT 10 RETURN d.title",
                     }),
@@ -175,7 +175,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "POST search/vector", concurrency, |n| {
                 Request::Post(
-                    "/search/vector".into(),
+                    "/api/search/vector".into(),
                     serde_json::json!({
                         "collection": "bench",
                         "vector": vector(n),
@@ -189,7 +189,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
         for &concurrency in &CONCURRENCY {
             run_cell(&client, &base, "POST insert (pure write)", concurrency, |n| {
                 Request::Post(
-                    "/documents".into(),
+                    "/api/documents".into(),
                     serde_json::json!({
                         "collection": "bench_inserts",
                         "value": n,
@@ -209,7 +209,7 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
                         })
                     })
                     .collect();
-                Request::Post("/batch".into(), serde_json::json!({ "ops": ops }))
+                Request::Post("/api/batch".into(), serde_json::json!({ "ops": ops }))
             })
             .await;
         }
@@ -217,14 +217,14 @@ fn run_mode(mode: &str, scratch: &std::path::Path, native_path: Option<&str>) {
             run_cell(&client, &base, "mixed 90% read / 10% write", concurrency, |n| {
                 if n % 10 == 0 {
                     Request::Post(
-                        "/documents".into(),
+                        "/api/documents".into(),
                         serde_json::json!({
                             "collection": "bench_writes",
                             "value": n,
                         }),
                     )
                 } else {
-                    Request::Get(format!("/documents/bench/k{}", n as usize % DOCS))
+                    Request::Get(format!("/api/documents/bench/k{}", n as usize % DOCS))
                 }
             })
             .await;

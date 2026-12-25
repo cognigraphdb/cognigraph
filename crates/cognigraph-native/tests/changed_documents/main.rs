@@ -2,6 +2,7 @@
 //! writer that changes one of those documents in between must not lose its
 //! change, and the statement must not act on what is no longer true.
 
+mod inserted;
 mod meddler;
 mod one_row;
 mod parallel;

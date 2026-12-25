@@ -225,8 +225,8 @@ collection may have its own, written before its name: this query follows
   listed, the edges of each in `_key` order, outbound before inbound. Add a
   `SORT` when the order matters to the reader of the query.
 
-A traversal over HTTP (`/api/graph/traverse`) or in Lua (`graph.traverse`)
-follows one collection. Send a CGQL query, or call `graph.query`, for several.
+A traversal over HTTP ([`/api/graph/traverse`](http-api.md#graph)) and
+`graph.traverse` in Lua take them as `edge_collections`.
 
 ### Traversal options
 
@@ -913,8 +913,8 @@ array lookups and `EXPLAIN ANALYZE`; they never become successful null values
 or partial result rows. Public HTTP query routes and uncaught Lua
 `graph.query()` errors return 403 for forbidden access, 503 for backend
 connection failures, and 500 for other backend execution failures. A Lua
-script may catch the error with `pcall` and handle it; ordinary script error
-text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
+script may catch the error with `pcall`, which gives it the same `code` as the
+HTTP answer has, and handle it; ordinary script error text cannot impersonate a typed backend failure. Plain `EXPLAIN` remains
 inert.
 
 Two behaviours follow from how it executes, and are worth knowing:
@@ -1116,7 +1116,8 @@ Over HTTP a query does not run on the server's async workers. Each one is
 handed to a separate thread, and at most
 `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` run at once (default: the number of
 CPUs). A query beyond that waits for a slot. Waiting does not use its time
-budget; the request timeout bounds it and answers 408.
+budget; the request timeout bounds it and answers 408. Lua scripts take their
+slots from the same number, one for a script and the queries it runs.
 
 A query stops when the request that asked for it goes away, because the
 client disconnected or the request timed out. It reads that signal where it
@@ -1124,8 +1125,20 @@ reads the time budget, so it ends at its next check, also when the time
 budget is off. A mutation that is stopped keeps the documents it had already
 written, as with any budget.
 
-The limit also bounds what CGQL can hold at once: concurrent queries times
-the memory budget.
+The limit also bounds what running queries and scripts can hold at once: about
+twice the number of concurrent queries times the memory budget. A query is counted by
+what it builds and keeps, and its answer is written as text before the rows are
+gone. A script can hold more than a query, because the budget applies on its own
+to the script's Lua values, to each value it hands over and to the query it is
+running.
+
+An answer no longer needs a slot while it is sent. When clients have yet to take
+answers of as much text as all slots together may hold, further queries and
+scripts wait, as they do for a slot, until enough of it is sent. The server logs
+`a query waits` with the two numbers. Everything together stays within about
+three times the number of concurrent queries times the memory budget. See the
+[capacity notes](../operations/running.md#capacity-notes) for how much memory to
+plan.
 
 ### Intermediate rows
 
@@ -1258,8 +1271,7 @@ execution and all graph callbacks; another query does not renew it. Parsing
 and planning consume the remaining allowance. A script that is cancelled
 stops a running `graph.query()` at its next deadline check. Other backend
 calls are cooperative: a synchronous operation must return before the script
-stops, and completed writes are not rolled back. Lua scripts do not draw on
-the HTTP concurrency limit above.
+stops, and completed writes are not rolled back.
 
 ## Query Text Limits
 
@@ -1450,7 +1462,11 @@ guards are in the Pushdown section below.
 Lua uses one query entry point: `graph.query(query, bind_vars)` executes parsed
 CGQL on Native storage. `graph.query_language` reports `cgql`. Query text is
 parsed under the caller's read/write permissions and execution budget; there is
-no opaque query passthrough.
+no opaque query passthrough. Bind variables follow the
+[rules for Lua tables](../architecture/lua.md#tables-and-null): `{}` is an empty
+list, `graph.object()` an empty object, and `graph.null` a `null`, which a
+plain `nil` cannot bind. The [parameters of a script](../examples/lua-scripting.md#parameters)
+can be passed on as bind variables as they are.
 
 ## Mutations
 
@@ -1529,6 +1545,8 @@ FOR d IN documents FILTER d.stale == true REMOVE d._key IN documents
   mutation without `RETURN` issues only its writes (and an `UPSERT` its
   search). Under a [memory budget](#memory), an `UPDATE` whose `RETURN` uses
   `NEW` reads the stored document first, to know how large `NEW` will be.
+- `NEW` is the document that the statement stored, also when another client
+  changes or deletes it before the statement answers.
 - `RETURN DISTINCT` returns each distinct projected value once, in the order
   it first occurred, as for a read; the statement still writes every row.
 - Keys accept a plain `_key` or a full `collection/key` id of the mutation's

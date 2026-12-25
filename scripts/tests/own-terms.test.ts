@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -16,7 +16,9 @@ test("sources and public documents describe the design on their own terms", () =
   const files = listed.stdout
     .toString()
     .split("\n")
-    .filter((file) => /\.(rs|md|json|jsonl|toml)$/.test(file) && !file.startsWith("docs/private/"));
+    .filter((file) => /\.(rs|md|json|jsonl|toml)$/.test(file) && !file.startsWith("docs/private/"))
+    // Git lists a file that was deleted and not staged yet.
+    .filter((file) => existsSync(join(ROOT, file)));
   expect(files.length).toBeGreaterThan(100);
   const found: string[] = [];
   for (const file of files) {

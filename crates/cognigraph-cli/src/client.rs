@@ -291,16 +291,25 @@ impl Api {
     }
 }
 
-/// The `error` of a JSON error body, or the start of any other body.
+/// The `error` of a JSON error body, with the place in the script when it
+/// names one, or the start of any other body.
 fn error_detail(text: &str) -> String {
-    serde_json::from_str::<Value>(text)
-        .ok()
-        .and_then(|body| {
-            body.get("error")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| excerpt(text))
+    let body = serde_json::from_str::<Value>(text).unwrap_or_default();
+    let Some(error) = body.get("error").and_then(Value::as_str) else {
+        return excerpt(text);
+    };
+    let mut detail = error.to_string();
+    if let Some(line) = body.get("line").and_then(Value::as_u64)
+        && !error.contains(&format!("script:{line}:"))
+    {
+        detail.push_str(&format!(" (line {line})"));
+    }
+    let traceback = body.get("traceback").and_then(Value::as_str);
+    for frame in traceback.unwrap_or_default().lines() {
+        detail.push_str("\n  ");
+        detail.push_str(frame);
+    }
+    detail
 }
 
 /// The start of a response body, for an error message.

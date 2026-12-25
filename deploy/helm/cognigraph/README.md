@@ -58,6 +58,18 @@ rebuildable derivatives next to it: `.vectors` sidecars, unfinished
 copies, each named
 `cognigraph.redb.<hash>.<kind>`. Budget roughly 2× the raw JSON size.
 
+`server.cgql.maxConcurrentQueries` and `server.cgql.maxMemoryBytes` decide how
+much queries and Lua scripts may hold: 4 at once with 128 MiB each. At their
+worst they take three times the product, 1.5 GiB, with the answers that clients
+have yet to take. The page cache takes up to 1 GiB
+(`COGNIGRAPH_PAGE_CACHE_BYTES`, through `extraEnv`), so the default
+`resources.limits.memory` of 4 GiB leaves about 1.5 GiB for the data. Raise
+the limit with the data, and with either number, or the pod is ended when large
+queries meet. A query that needs more than its share is refused with
+`query_budget_exceeded`. Without the chart the server
+allows as many queries as the node has CPUs, with 1 GiB each
+([capacity notes](../../../docs/operations/running.md#capacity-notes)).
+
 ## Values the server reads
 
 The server refuses a setting it cannot read

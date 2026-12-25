@@ -53,7 +53,7 @@ directory into a new Native store.
 | `/_api/document/{coll}` CRUD | `/api/documents`, `/api/documents/{coll}/{key}` | `PATCH` merges, `PUT` replaces. An object inside a field is replaced whole by a `PATCH`; Arango merges it too, unless `mergeObjects=false`. |
 | `/_api/collection` | `GET/POST /api/collections`, `DELETE /api/collections/{name}` | Types are `document` / `edge`. |
 | `/_api/gharial` (named graphs) | `/api/graph/relationships`, `/api/graph/traverse` | Edge collections, not named graphs. |
-| `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native; not a general transaction with reads. |
+| `/_api/transaction` | `POST /api/batch` | Atomic multi-op write batch on Native. For a transaction that also reads, run a Lua script with [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction). |
 | ArangoSearch views, `SEARCH` clause | `FOR d IN TEXT_SEARCH(coll, @q, ["field"])` (BM25), `/api/search/hybrid` (BM25 + vector, RRF) | No view to define; the index is built from the fields the query names. Fusing text and vector scores is an HTTP endpoint. |
 | `/_api/database` | tenants (Enterprise) or one server per database | The Community build runs one tenant. |
 | `arangodump` / `arangorestore` | `cognigraph import --from-arangodump DIR --output STORE` imports a 3.11/3.12 JSON dump offline into a new store ([contract](arangodump-import.md)); unique indexes become constraints, other metadata is reported | Current `cognigraph export/import` and `/api/admin/export/import` use CogniGraph JSON snapshots, not Arango dumps. See [recovery](../operations/recovery.md). |
@@ -219,7 +219,7 @@ Rewrites:
 | `DOCUMENT()` inside a mutation query | rejected | Read first, pass the value as a bind variable |
 | Traversal from a row variable inside a mutation | rejected | Same workaround |
 | Several mutations in one query, `LET x = (INSERT …)` | none; one mutation per query, none inside subqueries | `POST /api/batch` for an atomic group |
-| Stream transactions | none | `POST /api/batch` |
+| Stream transactions | none | `POST /api/batch` for writes alone; a Lua script with [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction) to read, decide and write as one step |
 | `_rev` / `If-Match` optimistic locking | none | Not needed within a statement: a row whose document another client changed is [computed again](cgql.md#documents-that-others-change), where AQL fails with a write-write conflict. Between two requests, test a field of your own in the `FILTER` |
 
 ## Search and vectors
@@ -290,7 +290,8 @@ measured faster than the correlated traversal at collection scale (see the
 - `@@collection` bind variables
 - Named graphs, `PRUNE` on anything but confidence, shortest-path functions
 - `WINDOW`, geo functions, ArangoSearch analyzers inside a query
-- Multi-statement and stream transactions
+- Multi-statement and stream transactions (a Lua script has
+  [`graph.transaction`](../examples/lua-scripting.md#read-decide-and-write-graphtransaction))
 - `_rev`-based optimistic concurrency between requests
 - User-defined AQL functions (Lua fills this role with a different model)
 - Foxx microservices

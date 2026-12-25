@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from "node:path";
 import { hasVersion } from "./lib/changelog";
 import {
+  closedToOthers,
   docker,
   origin,
   packagedFileNonempty,
@@ -117,7 +118,13 @@ export const images = {
       );
       const spec = await http(base, "/openapi.yaml");
       require("/api/neurons" in spec.paths === (edition === "enterprise"), "Edition API mismatch");
-      for (const name of ["LICENSE", "LICENSE-COMMERCIAL"]) {
+      for (const name of [
+        "LICENSE",
+        "LICENSE-COMMERCIAL",
+        "LICENSE-LUAJIT",
+        "THIRD-PARTY-NOTICES.txt",
+        "rust-standard-library.html",
+      ]) {
         const archive = docker.raw([
           "docker",
           "cp",
@@ -126,6 +133,9 @@ export const images = {
         ]).stdout;
         require(packagedFileNonempty(archive), `Missing packaged license ${name}`);
       }
+      const licenses = docker.raw(["docker", "cp", `${container}:/usr/share/licenses`, "-"]).stdout;
+      const closed = closedToOthers(licenses);
+      require(closed.length === 0, `Only root can read ${closed.join(", ")}`);
       docker.output("docker", "restart", "--timeout", "15", container);
       // Docker may allocate a different ephemeral host port after restart.
       base = origin(container);

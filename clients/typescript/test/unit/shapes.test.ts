@@ -46,6 +46,13 @@ const index = { index_type: "persistent", fields: ["z"], unique: true, sparse: f
 const HELPERS: { name: string; call: Helper; valid: unknown; returns: unknown; bad: unknown[] }[] =
   [
     {
+      name: "lua",
+      call: (db) => db.lua("return params.n", { n: 1 }),
+      valid: { result: null },
+      returns: null,
+      bad: [{}, { results: [] }],
+    },
+    {
       name: "login",
       call: (db) => db.login("admin", "secret"),
       valid: { token: "jwt", expires_in: 900, role: "admin", tenant: "default" },

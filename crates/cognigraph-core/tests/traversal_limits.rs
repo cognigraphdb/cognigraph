@@ -14,8 +14,7 @@ fn opts(given: Value) -> TraversalOpts {
     serde_json::from_value(opts).unwrap()
 }
 
-const EACH_VERTEX_ONCE: &str =
-    r#"return each vertex once, in CGQL with `OPTIONS { uniqueVertices: "global" }`"#;
+const EACH_VERTEX_ONCE: &str = r#"return each vertex once, with `unique_vertices` set to "global" or in CGQL with `OPTIONS { uniqueVertices: "global" }`"#;
 
 #[test]
 fn the_advice_follows_the_options() {

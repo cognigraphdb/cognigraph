@@ -11,6 +11,11 @@
 //!   closed (this also covers the HTTP version sniff, which has no timer of
 //!   its own), and on HTTP/1 each later request head must arrive within the
 //!   same time (hyper's `header_read_timeout`);
+//! - a send timeout: a connection whose client takes nothing of its answer
+//!   for [`ServeLimits::send_timeout`] is closed. Over HTTP/2 only the answer
+//!   is given up, within twice that time, because the connection may carry
+//!   those of other clients; it is closed when its client answers no ping. An
+//!   answer would otherwise stay in memory for as long as its client is stuck;
 //! - a cap on open connections ([`ServeLimits::max_connections`]): past it
 //!   the loop stops accepting until a connection closes, so new clients
 //!   wait in the listen backlog;
@@ -27,6 +32,8 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ConnectInfo;
+use axum::http::Version;
+use axum::response::Response;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
@@ -36,11 +43,21 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
+use crate::held_streams::HeldStreams;
+use crate::send_timeout::SendTimeout;
+
+/// How many send timeouts an HTTP/2 client has to answer a ping. The ping stands
+/// behind what the system has buffered for the connection, up to some megabytes,
+/// and a slow client that takes them steadily is not gone.
+const PING_TIMEOUTS: u32 = 10;
+
 /// The limits the accept loop enforces.
 #[derive(Debug, Clone, Copy)]
 pub struct ServeLimits {
     /// How long a connection may take to deliver a complete request head.
     pub header_read_timeout: Duration,
+    /// How long a client may take nothing of its answer.
+    pub send_timeout: Duration,
     /// Open connections at most; further clients wait to be accepted.
     pub max_connections: usize,
     /// How long shutdown waits for connections and the caller's drain.
@@ -74,6 +91,11 @@ where
         .http1()
         .timer(TokioTimer::new())
         .header_read_timeout(limits.header_read_timeout);
+    builder
+        .http2()
+        .timer(TokioTimer::new())
+        .keep_alive_interval(limits.send_timeout)
+        .keep_alive_timeout(limits.send_timeout.saturating_mul(PING_TIMEOUTS));
     let graceful = GracefulShutdown::new();
     let permits = Arc::new(Semaphore::new(limits.max_connections.max(1)));
     tokio::pin!(signal);
@@ -99,13 +121,28 @@ where
         let _ = stream.set_nodelay(true);
         let first_request = Arc::new(AtomicBool::new(false));
         let seen = first_request.clone();
+        let http2 = Arc::new(AtomicBool::new(false));
+        let is_http2 = http2.clone();
+        let streams = HeldStreams::default();
+        let held = streams.clone();
         let service = app
             .clone()
             .map_request(move |mut request: axum::http::Request<Incoming>| {
                 seen.store(true, Ordering::Release);
+                if request.version() == Version::HTTP_2 {
+                    is_http2.store(true, Ordering::Relaxed);
+                }
                 request.extensions_mut().insert(ConnectInfo(peer));
                 request
+            })
+            .map_response(move |response: Response| {
+                if http2.load(Ordering::Relaxed) {
+                    response.map(|body| held.hold(body))
+                } else {
+                    response
+                }
             });
+        let stream = SendTimeout::new(stream, limits.send_timeout, streams);
         let connection = builder
             .serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(service))
             .into_owned();

@@ -326,7 +326,8 @@ impl GraphBackend for FaultyBackend {
             | BatchOp::Update { collection, .. }
             | BatchOp::Replace { collection, .. }
             | BatchOp::Delete { collection, .. }
-            | BatchOp::Upsert { collection, .. }) = op;
+            | BatchOp::Upsert { collection, .. }
+            | BatchOp::PutEdge { collection, .. }) = op;
             self.check_write(collection)?;
         }
         let pending = self.before_next_batch.lock().unwrap().take();

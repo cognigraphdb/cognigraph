@@ -50,6 +50,11 @@ impl GraphBackend for NativeBackend {
         self.create_document_impl(collection, doc)
     }
 
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        self.insert_document_impl(collection, doc, true)
+            .map(|(_, stored)| stored.unwrap_or_default())
+    }
+
     async fn get_document(&self, collection_name: &str, key: &str) -> Result<Option<Value>> {
         self.get_document_impl(collection_name, key)
     }
@@ -151,6 +156,16 @@ impl GraphBackend for NativeBackend {
         limit: usize,
     ) -> Result<EdgePage> {
         self.get_edges_page_impl(collection_name, vertex_id, direction, after_key, limit)
+    }
+
+    async fn edge_keys(
+        &self,
+        collection_name: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        self.edge_keys_impl(collection_name, from, to, relation_type)
     }
 
     /// Atomic batch: everything validated and prepared under the write

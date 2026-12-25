@@ -37,7 +37,7 @@ fn nothing_set_gives_the_documented_defaults() {
     assert_eq!(config.max_connections, 4096);
     assert_eq!(config.shutdown_timeout_secs, 25);
     assert_eq!(config.rate_limit_per_minute, 0);
-    assert_eq!(config.lua_instruction_limit, 0);
+    assert_eq!(config.lua_instruction_limit, 1_000_000_000);
     assert_eq!(config.artifact_source, "disabled");
     assert_eq!(
         config.cgql_max_concurrent_queries,
@@ -64,7 +64,7 @@ fn the_values_that_used_to_switch_a_control_off_are_refused() {
         ("COGNIGRAPH_CGQL_MAX_SOURCE_ROWS", "10k"),
         ("COGNIGRAPH_CGQL_TIME_BUDGET_MS", "5s"),
         ("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", "1e6"),
-        ("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", "4294967296"),
+        ("COGNIGRAPH_LUA_INSTRUCTION_LIMIT", "18446744073709551616"),
         ("COGNIGRAPH_STORAGE_MODE", "Paged"),
         ("COGNIGRAPH_VECTOR_MODE", "side-car"),
         ("COGNIGRAPH_LOG_FORMAT", "JSON"),

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -164,6 +165,7 @@ async fn run(
         QueryMode::ReadOnly,
         budget,
         cancellation,
+        &AtomicBool::new(false),
     )
     .await
 }

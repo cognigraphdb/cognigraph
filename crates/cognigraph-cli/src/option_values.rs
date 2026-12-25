@@ -29,6 +29,8 @@ const VALUED: &[&str] = &[
     "--offset",
     "--out",
     "--output",
+    "--param",
+    "--params",
     "--part-bytes",
     "--reason",
     "--receipt",

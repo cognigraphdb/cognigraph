@@ -94,15 +94,15 @@ pub(crate) fn too_many_edges(control: &LuaExecutionControl, cap: usize) -> Cogni
     ))
 }
 
-fn whole_number(name: &str, value: LuaValue) -> Result<Option<f64>, CogniGraphError> {
+pub(crate) fn whole_number(name: &str, value: LuaValue) -> Result<Option<f64>, CogniGraphError> {
     let number = match value {
         LuaValue::Nil => return Ok(None),
         LuaValue::Integer(number) => number as f64,
         LuaValue::Number(number) => number,
         other => {
             return Err(invalid(format!(
-                "`{name}` must be a whole number, not a {}",
-                crate::place::type_name(&other)
+                "`{name}` must be a whole number, not {}",
+                crate::place::a_type(&other)
             )));
         }
     };

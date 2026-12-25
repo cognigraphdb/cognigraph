@@ -57,7 +57,9 @@ fn a_nested_table_is_read_to_128_levels() {
     back(&lua, &nested(128));
     let control = LuaExecutionControl::default();
     let error = read(&lua, &control, "", "value", &nested(129)).unwrap_err();
-    assert!(error.to_string().contains("deeper than 128"), "{error}");
+    assert!(
+        matches!(error, Failed::Raised(cause) if cause.to_string().contains("deeper than 128"))
+    );
 }
 
 #[test]
@@ -80,7 +82,7 @@ fn converting_a_long_value_stops_with_the_script() {
             to_lua(&lua, &control, &long).unwrap_err(),
             read(&lua, &control, "", "value", &table).unwrap_err(),
         ] {
-            assert_eq!(error.downcast_ref::<crate::ScriptStop>(), Some(&expected));
+            assert!(matches!(error, Failed::Stopped(stop) if stop == expected));
         }
     }
 }

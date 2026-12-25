@@ -19,14 +19,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use serde_json::{Number, Value, json};
+use serde_json::{Number, Value};
 
 use super::NativeState;
 
-pub(super) const EMBEDDING: &str = "embedding";
-
-/// The read-only field that tells a read a stored vector is there.
-pub(super) const MARKER: &str = "_vector";
+pub(super) use cognigraph_core::{EMBEDDING, VECTOR_MARKER as MARKER, split_vector as split};
 
 /// Integers above this magnitude are not all representable as `f64`.
 const EXACT_INTEGER: u64 = 1 << 53;
@@ -124,31 +121,6 @@ impl StoredVector {
                 .map(Cow::Owned),
         }
     }
-}
-
-/// `doc` as reads see it, and the `embedding` it had: the vector is taken
-/// out and, when it is one a search can score, marked in its place.
-pub(super) fn split(mut doc: Value) -> (Value, Option<Value>) {
-    let vector = match &mut doc {
-        Value::Object(object) => {
-            object.remove(MARKER);
-            let vector = object.remove(EMBEDDING);
-            if let Some(marker) = vector.as_ref().and_then(marker) {
-                object.insert(MARKER.to_string(), marker);
-            }
-            vector
-        }
-        _ => None,
-    };
-    (doc, vector)
-}
-
-/// The marker for an `embedding`: its dimension, when it is a non-empty
-/// array of numbers.
-fn marker(vector: &Value) -> Option<Value> {
-    let components = vector.as_array()?;
-    (!components.is_empty() && components.iter().all(Value::is_number))
-        .then(|| json!({ "dimension": components.len() }))
 }
 
 /// A replace that sends back the marker a read gave it, and no `embedding`,

@@ -187,7 +187,7 @@ async fn an_empty_document_merge_bind_table_or_edge_data_is_an_object() {
                  { op = "update", collection = "copies", key = id.key, merge = {} },
                  { op = "replace", collection = "copies", key = id.key, doc = {} },
                })
-               graph.upsert_edge("docs/a", "docs/b", "knows", {}, "links")
+               graph.upsert_edge("docs/a", "docs/b", "knows", {}, { edge_collection = "links" })
                return { rows = graph.query("RETURN 1", {}), key = id.key }"#,
         )
         .await;

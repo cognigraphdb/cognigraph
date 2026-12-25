@@ -101,7 +101,7 @@ async fn null_as_a_limit_or_a_name_is_called_null() {
         .run(r#"return graph.find_documents("docs", { limit = graph.null })"#)
         .await
         .unwrap_err();
-    assert!(error.contains("not a null"), "{error}");
+    assert!(error.contains("not null"), "{error}");
     let error = store.run("return { [graph.null] = 1 }").await.unwrap_err();
     assert!(
         error.contains("null") && !error.contains("userdata"),

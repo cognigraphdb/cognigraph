@@ -1,6 +1,7 @@
 pub mod contract;
 pub mod durability;
 pub mod error;
+mod error_code;
 pub mod graph_ranking;
 pub mod scoring;
 pub mod settings;

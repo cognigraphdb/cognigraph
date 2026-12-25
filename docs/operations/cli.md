@@ -29,6 +29,7 @@ cognigraph export --out snapshot.json        # hot backup
 cognigraph import snapshot.json              # restore, target 64 MiB per request (--part-bytes N)
 cognigraph query --bind min=3 'FOR d IN notes FILTER d.score >= @min RETURN d.title'
 cognigraph query 'EXPLAIN FOR d IN notes RETURN d'    # plan + pushdown
+cognigraph lua --param key=n1 report.lua     # run a script file; `-` reads standard input
 cognigraph doc put notes '{"_key":"n1","title":"hello"}'
 cognigraph index ensure notes slug           # unique constraint; index list/drop
 cognigraph embed notes chunks.jsonl          # server-side embed and store, in bounded requests

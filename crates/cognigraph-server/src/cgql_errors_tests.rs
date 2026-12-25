@@ -174,7 +174,7 @@ async fn errors_in_the_callers_query_answer_400() {
                 message.starts_with("Validation error: ") && message.contains(detail),
                 "{route} {text}: {message}"
             );
-            assert!(body.get("code").is_none(), "{body}");
+            assert_eq!(body["code"], "validation_error", "{body}");
         }
     }
 }

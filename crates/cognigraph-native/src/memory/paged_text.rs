@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use cognigraph_core::{Result, SearchHit, TextSearchResult};
+use serde_json::Value;
 
+use crate::row_form::Form;
 use crate::storage_snapshot::StoreSnapshot;
 use crate::text_index::TextIndex;
 
@@ -47,12 +49,7 @@ impl NativeBackend {
                 || {
                     TextIndex::build_from_rows(fields, |add| {
                         let rows = self.published_collection(collection_name)?;
-                        rows.for_each_document(collection_name, |key, doc| {
-                            add(&key, &doc)?;
-                            #[cfg(test)]
-                            self.pause_paged_test(super::paged_tests::PausePoint::TextBuildRow);
-                            Ok(())
-                        })?;
+                        self.add_stored_texts(add, &rows, collection_name)?;
                         Ok(rows.collection_revision(collection_name)?.to_string())
                     })
                 },
@@ -82,7 +79,7 @@ impl NativeBackend {
                 None => {
                     self.text_index_builds.fetch_add(1, Ordering::Relaxed);
                     let index = Arc::new(TextIndex::build_from_rows(fields, |add| {
-                        snapshot.for_each_document(collection_name, |key, doc| add(&key, &doc))?;
+                        self.add_stored_texts(add, &snapshot, collection_name)?;
                         Ok(version.clone())
                     })?);
                     evicted = self.insert_text_index(&cache_key, index.clone())?;
@@ -95,6 +92,21 @@ impl NativeBackend {
         });
         self.retire_text_index(evicted);
         result
+    }
+
+    /// Hands every document of `rows` to a text index that is being built.
+    fn add_stored_texts(
+        &self,
+        add: &mut dyn FnMut(&str, &Value) -> Result<()>,
+        rows: &StoreSnapshot<'_>,
+        collection_name: &str,
+    ) -> Result<()> {
+        rows.for_each_document(collection_name, Form::Read, |key, doc| {
+            add(&key, &doc)?;
+            #[cfg(test)]
+            self.pause_paged_test(super::paged_tests::PausePoint::TextBuildRow);
+            Ok(())
+        })
     }
 
     /// The documents of `scored` as `snapshot` holds them, which is the
@@ -114,9 +126,9 @@ impl NativeBackend {
             if hits.len() == limit {
                 break;
             }
-            if let Some(row) = snapshot.document(collection_name, &key)? {
+            if let Some((document, _)) = snapshot.read_document(collection_name, &key)? {
                 hits.push(SearchHit {
-                    document: self.without_vector(row),
+                    document,
                     score,
                     source: Some("text".into()),
                 });

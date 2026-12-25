@@ -71,6 +71,8 @@ mod text_index_save_tests;
 mod traversal;
 #[cfg(test)]
 mod traversal_unique_tests;
+#[cfg(test)]
+mod unread_vectors_tests;
 mod vector;
 mod vector_filter;
 #[cfg(test)]
@@ -86,6 +88,7 @@ use std::sync::atomic::AtomicU64;
 use cognigraph_core::{CogniGraphError, CollectionType, Result};
 use serde_json::{Map, Value, json};
 
+use crate::row_form::Form;
 use crate::sidecar::VectorSidecar;
 use crate::storage::{RedbStore, StoreOp};
 
@@ -376,18 +379,24 @@ impl NativeBackend {
         }
         let store = RedbStore::open_with_page_cache(path.as_ref(), page_cache_bytes)?;
         let (indexes, unique) = store.load_indexes()?;
-        // The resident tree never holds a stored vector: each row is split
-        // as it is read, so a load never holds the whole tree with its
-        // vectors as JSON. Embedded mode keeps them packed beside the tree,
-        // sidecar mode leaves them to the store.
+        // The resident tree never holds a stored vector. Embedded mode keeps
+        // them packed beside the tree: each row is split as it is read, so a
+        // load never holds the whole tree with its vectors as JSON. Sidecar
+        // mode leaves them to the store and does not parse them.
         let mut resident = NativeState::default();
         let (keys, collection_types) = if storage_mode == StorageMode::Paged {
             store.load_keys()?
         } else {
-            let keep = vector_mode == VectorMode::Embedded;
-            let collection_types = store.load_each(|collection, key, doc| {
-                resident.put_resident(collection, key, doc, keep);
-            })?;
+            let collection_types = if vector_mode == VectorMode::Embedded {
+                store.load_each(Form::Stored, |collection, key, doc| {
+                    resident.put_resident(collection, key, doc, true);
+                })?
+            } else {
+                store.load_each(Form::Read, |collection, key, doc| {
+                    let docs = resident.collections.entry(collection.to_string());
+                    docs.or_default().insert(key.to_string(), doc);
+                })?
+            };
             for name in collection_types.keys() {
                 resident.collections.entry(name.clone()).or_default();
             }
@@ -575,7 +584,7 @@ impl NativeBackend {
         if self.paged() {
             if let Some(store) = &self.store {
                 // A failed read leaves no index behind, rather than a partial one.
-                store.for_each_document(collection_name, |key, edge| {
+                store.for_each_document(collection_name, Form::Read, |key, edge| {
                     add(&key, &edge);
                     Ok(())
                 })?;
@@ -682,7 +691,7 @@ impl NativeBackend {
                 _ => None,
             }))?;
         let Some(store) = &self.store else {
-            self.record_collection_writes(ops);
+            self.record_collection_writes(session, ops);
             return Ok(());
         };
         if self.vector_mode == VectorMode::Sidecar {
@@ -696,7 +705,7 @@ impl NativeBackend {
             })?);
         session.before_commit = None;
         let committed = committed?;
-        self.record_collection_writes(ops);
+        self.record_collection_writes(session, ops);
         session.published.record(ops, committed);
         self.sidecars_after_commit(ops, committed.revision);
         Ok(())

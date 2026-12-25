@@ -470,14 +470,19 @@ dependencies = [
 name = "cognigraph-lua"
 version = "2.13.0"
 dependencies = [
+ "async-trait",
  "cognigraph-core",
  "cognigraph-native",
  "cognigraph-query",
+ "getrandom 0.4.4",
+ "libc",
  "memchr",
  "mlua",
  "serde",
  "serde_json",
+ "stacker",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -488,6 +493,7 @@ dependencies = [
  "cognigraph-core",
  "cognigraph-query",
  "lru 0.19.2",
+ "memchr",
  "memmap2",
  "rayon",
  "redb",
@@ -540,6 +546,7 @@ dependencies = [
  "futures-util",
  "hyper",
  "hyper-util",
+ "libc",
  "mimalloc",
  "reqwest",
  "rustix",
@@ -1993,7 +2000,6 @@ checksum = "b9d9ed6deb2d17dbd89b71140f7fb8c6a3e5d897cd1bbc82ffaec1658bed6983"
 dependencies = [
  "bstr",
  "either",
- "futures-util",
  "libc",
  "maybe-dangling",
  "mlua-sys",

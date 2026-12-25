@@ -1,5 +1,5 @@
 import type { Diagnostic } from "@codemirror/lint";
-import { exactNumbersSupported, firstInexactNumber, parseExactJson } from "./exact-json.ts";
+import { exactNumbersSupported, parseJsonInput } from "./exact-json.ts";
 
 /**
  * The request the editor sends to validate a query. It asks the server for
@@ -112,20 +112,11 @@ export function parseBindVariables(
   source: string,
   exactNumbers = exactNumbersSupported(),
 ): { value: Record<string, unknown> } | { error: string } {
-  let value: unknown;
-  try {
-    value = exactNumbers ? parseExactJson(source) : JSON.parse(source);
-  } catch {
-    return { error: "Bind variables must be valid JSON" };
-  }
+  const parsed = parseJsonInput(source, "Bind variables", "Bind variable", exactNumbers);
+  if ("error" in parsed) return parsed;
+  const { value } = parsed;
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { error: "Bind variables must be a JSON object" };
-  }
-  if (!exactNumbers) {
-    const inexact = firstInexactNumber(source);
-    if (inexact !== undefined) {
-      return { error: `Bind variable ${inexact} cannot be sent exactly in this browser` };
-    }
   }
   return { value: value as Record<string, unknown> };
 }

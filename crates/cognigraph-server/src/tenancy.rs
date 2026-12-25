@@ -225,6 +225,10 @@ impl GraphBackend for RoutedBackend {
         self.store()?.create_document(collection, doc).await
     }
 
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        self.store()?.insert_document(collection, doc).await
+    }
+
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
         self.store()?.get_document(collection, key).await
     }
@@ -350,6 +354,18 @@ impl GraphBackend for RoutedBackend {
     ) -> Result<EdgePage> {
         self.store()?
             .get_edges_page(collection, vertex_id, direction, after_key, limit)
+            .await
+    }
+
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        self.store()?
+            .edge_keys(collection, from, to, relation_type)
             .await
     }
 
@@ -547,6 +563,10 @@ impl GraphBackend for TenantScoped {
         scoped!(self, self.inner.create_document(collection, doc))
     }
 
+    async fn insert_document(&self, collection: &str, doc: Value) -> Result<Value> {
+        scoped!(self, self.inner.insert_document(collection, doc))
+    }
+
     async fn get_document(&self, collection: &str, key: &str) -> Result<Option<Value>> {
         scoped!(self, self.inner.get_document(collection, key))
     }
@@ -678,6 +698,19 @@ impl GraphBackend for TenantScoped {
             self,
             self.inner
                 .get_edges_page(collection, vertex_id, direction, after_key, limit)
+        )
+    }
+
+    async fn edge_keys(
+        &self,
+        collection: &str,
+        from: &str,
+        to: &str,
+        relation_type: &str,
+    ) -> Result<Vec<String>> {
+        scoped!(
+            self,
+            self.inner.edge_keys(collection, from, to, relation_type)
         )
     }
 

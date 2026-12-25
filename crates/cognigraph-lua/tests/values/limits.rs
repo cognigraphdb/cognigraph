@@ -31,9 +31,9 @@ fn run(control: LuaExecutionControl, script: &str) -> Result<Value, ScriptFailur
     let script = script.to_string();
     std::thread::spawn(move || {
         let engine = LuaEngine::with_control(control).unwrap();
-        engine.set_instruction_limit(100_000_000);
+        engine.set_instruction_limit(Some(100_000_000));
         let answer = engine.execute(&script);
-        let _ = sender.send(answer.map_err(|error| ScriptFailure::of(&error)));
+        let _ = sender.send(answer.map_err(|error| error.failure));
     });
     receiver
         .recv_timeout(Duration::from_secs(30))
@@ -99,7 +99,7 @@ async fn writing_out_an_argument_stops_as_well() {
                    error(e)"#,
             );
             let script = script.replace("TIMED", if time.is_some() { "true" } else { "false" });
-            ScriptFailure::of(&engine.execute(&script).unwrap_err())
+            engine.execute(&script).unwrap_err().failure
         });
         let failure = tokio::time::timeout(Duration::from_secs(30), work)
             .await

@@ -85,8 +85,12 @@ server:
     mutationsEnabled: true         # mounts read-write POST /api/query
     maxSourceRows: 1000000         # 0 = unlimited
     timeBudgetMs: 10000            # 0 = unlimited
+    # What queries and Lua scripts may hold. Three times the product of the two,
+    # the caches and the data have to fit resources.limits.memory (see README, Sizing).
+    maxConcurrentQueries: 4        # queries and scripts at once, at least 1; more wait
+    maxMemoryBytes: 134217728      # 128 MiB for each; 0 = unlimited
   lua:
-    instructionLimit: 0            # 0 = engine default (1,000,000)
+    instructionLimit: 1000000000   # 0 = unlimited
   queryCache:
     enabled: true
     backend: memory                # memory | persistent (persistent stores embeddings on the data volume; not with enterprise.multiTenant)

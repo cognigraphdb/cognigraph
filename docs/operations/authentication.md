@@ -119,10 +119,12 @@ resource termination. The configured CGQL time allowance starts once per
 script, including parsing and typed graph callbacks, and is not renewed by
 another query. Dropping or timing out a request signals the Lua worker and
 cancels pending backend futures. Cleanup waits for worker completion and
-invalidates the caller's result cache even after partial writes. Synchronous
+invalidates the caller's result cache if the script tried to write, also after
+partial writes. Synchronous
 backend work must yield or return before cancellation can take effect; it is
 not forcibly killed, and already committed writes remain committed. A script
-stopped by the instruction limit, the time budget or the memory ceiling
+stopped by the instruction limit, the time budget, the memory ceiling or the
+limit on nested library calls, also while its result is written out as JSON,
 answers 422 with `code: "lua_limit_exceeded"`
 ([Lua script errors](../reference/http-api.md#lua-script-errors)); the outer request timeout returns 408.
 

@@ -30,10 +30,10 @@ fn run(control: LuaExecutionControl, script: &str) -> Result<Result<Value, Strin
         .map_err(|_| format!("still running after {BOUND:?}: {script}"))
 }
 
-fn limited(instructions: u32) -> LuaExecutionControl {
+fn limited(instructions: u64) -> LuaExecutionControl {
     let control = LuaExecutionControl::default();
     let engine = LuaEngine::with_control(control.clone()).expect("engine");
-    engine.set_instruction_limit(instructions);
+    engine.set_instruction_limit(Some(instructions));
     control
 }
 
@@ -145,7 +145,7 @@ fn the_time_budget_stops_a_loop_of_coroutines() {
         ..ExecutionBudget::default()
     });
     let engine = LuaEngine::with_control(control.clone()).expect("engine");
-    engine.set_instruction_limit(u32::MAX);
+    engine.set_instruction_limit(None);
     let started = Instant::now();
     let error = stop_error(
         control,
@@ -159,7 +159,7 @@ fn the_time_budget_stops_a_loop_of_coroutines() {
 fn cancellation_stops_a_loop_of_coroutines() {
     let control = LuaExecutionControl::default();
     let engine = LuaEngine::with_control(control.clone()).expect("engine");
-    engine.set_instruction_limit(u32::MAX);
+    engine.set_instruction_limit(None);
     let canceller = control.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(150));
@@ -227,7 +227,7 @@ fn the_engine_is_usable_after_a_stop_inside_a_coroutine() {
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
         let engine = LuaEngine::new().unwrap();
-        engine.set_instruction_limit(10_000);
+        engine.set_instruction_limit(Some(10_000));
         let stopped = engine
             .execute(
                 "while true do \
@@ -249,8 +249,8 @@ fn the_engine_is_usable_after_a_stop_inside_a_coroutine() {
     assert_eq!(next.unwrap(), json!(42));
 }
 
-/// The one userdata a script can hold is a host error caught by `pcall`.
-/// Its metatable is closed, so it cannot be given a finalizer either.
+/// A host error caught by `pcall` is a table whose metatable, shared by all of
+/// them, is closed: a script can neither read nor replace it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_caught_host_error_has_no_writable_metatable() {
     let backend = std::sync::Arc::new(cognigraph_core::contract::NoAccessBackend::default());
@@ -270,5 +270,5 @@ async fn a_caught_host_error_has_no_writable_metatable() {
     })
     .await
     .unwrap();
-    assert_eq!(value, json!([false, "userdata", "boolean", false, false]));
+    assert_eq!(value, json!([false, "table", "boolean", false, false]));
 }

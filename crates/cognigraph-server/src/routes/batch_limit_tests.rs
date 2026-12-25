@@ -3,7 +3,7 @@
 //! anything is planned or written.
 
 use super::*;
-use cognigraph_core::CogniGraphError;
+use cognigraph_core::{CogniGraphError, MAX_BATCH_OPS};
 use cognigraph_native::NativeBackend;
 use serde_json::json;
 

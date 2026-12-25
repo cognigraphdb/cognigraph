@@ -54,8 +54,9 @@ impl NativeBackend {
             .unwrap_or(0)
     }
 
-    /// Stamp every collection a write batch names. Called by `persist`.
-    pub(super) fn record_collection_writes(&self, ops: &[StoreOp<'_>]) {
+    /// Stamp every collection a write batch names. Called by `persist`, before
+    /// `state` has what the batch wrote.
+    pub(super) fn record_collection_writes(&self, state: &NativeState, ops: &[StoreOp<'_>]) {
         let written = || {
             ops.iter().filter_map(|op| match op {
                 StoreOp::PutDocument {
@@ -63,6 +64,12 @@ impl NativeBackend {
                 }
                 | StoreOp::DeleteDocument { collection, key } => Some((*collection, Some(*key))),
                 StoreOp::DropCollection { name } => Some((*name, None)),
+                // Whoever saw that there is no such collection saw something else.
+                StoreOp::PutCollection { name, .. }
+                    if !state.collection_types.contains_key(*name) =>
+                {
+                    Some((*name, None))
+                }
                 _ => None,
             })
         };

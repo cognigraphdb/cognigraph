@@ -60,6 +60,7 @@ mod edition_paths;
 #[cfg(feature = "enterprise")]
 mod contracts;
 mod coverage;
+mod error_codes;
 mod nullable;
 
 #[cfg(feature = "enterprise")]

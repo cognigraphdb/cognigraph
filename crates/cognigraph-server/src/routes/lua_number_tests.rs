@@ -21,6 +21,7 @@ async fn respond(state: &AppState, script: &str) -> (StatusCode, String) {
         })),
         Json(ExecuteRequest {
             script: script.into(),
+            ..Default::default()
         }),
     )
     .await
