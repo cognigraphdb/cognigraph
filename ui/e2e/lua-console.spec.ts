@@ -41,7 +41,9 @@ test("parameters that are not JSON are refused before anything is sent", async (
   expect(sent).toBe(0);
 });
 
-test("the failing line is marked until the script changes", async ({ page }) => {
+test("the failing line is marked until the script changes", async ({ page, diagnostics }) => {
+  diagnostics.allow("POST", "/api/lua/execute", 422);
+  diagnostics.allow("POST", "/api/lua/execute", 400);
   await page.goto("/lua");
   await login(page);
   const script =

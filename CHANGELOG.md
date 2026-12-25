@@ -3,6 +3,71 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.14.0 - 2026-12-25
+
+Lua scripts, CGQL writes and answers under load. Several changes are breaking,
+most of them for Lua scripts. Stores need no migration. Update soon if others
+may run scripts on your server, or if you use `IN` in joins or write one document
+from several clients.
+
+- Security: a short Lua script could end the server process by nesting calls
+  through `string.gsub` or `pcall`, and another could take all of its memory.
+  Scripts now stop at their limits with 422 `lua_limit_exceeded` and cannot catch
+  that stop.
+- Data integrity: a query with two joins or subqueries that compare a field with
+  `(value IN list)` could use the list of one in the other, and return or store
+  wrong values. This held since v2.7.91.
+- Data integrity: CGQL mutations that ran at the same time could overwrite each
+  other, so parallel increments of one counter were lost although each was answered
+  with 200. A row whose document has changed is computed again and then written. A statement answers 409 where it
+  cannot tell the change from its own writes. An `UPDATE` or `REPLACE` in a `FOR`
+  leaves out a document that was deleted meanwhile, where it answered 404.
+- A query or script that starts late because the server is busy ends before its
+  request does, so a write is not stored and then answered with 408. It gets
+  429 `capacity_exceeded` with `Retry-After` if nothing was written.
+- CGQL reads one attribute of every element: `d.items[*].name`, `path.vertices[*]._id`.
+- The text of a CGQL query is parsed once in place of twice, which small queries
+  notice ([figures](docs/research/benchmarks/native-backend.md)).
+- **Breaking** for Lua values: an empty table is a list; `graph.object()` makes an
+  empty object. What JSON cannot hold (names beside list items, gaps, NaN, a second
+  return value) is refused with its place in place of being dropped. A stored `null` is
+  `graph.null`.
+- **Breaking** for Lua calls: options come in one last table, so `text_search`,
+  `neighbors` and `upsert_edge` take other arguments. A missing or extra argument or
+  an unknown option is refused. A caught error is a table with `code`, `message` and
+  `line`.
+- **Breaking** for Lua limits: scripts share the slots of
+  `COGNIGRAPH_CGQL_MAX_CONCURRENT_QUERIES` with queries.
+  `COGNIGRAPH_LUA_INSTRUCTION_LIMIT` is 1,000,000,000 by default and 0 means no limit.
+  `graph.batch` takes at most 10,000 operations.
+- New for Lua: `graph.transaction` makes the reads and writes of a function one
+  step, `params` in the request passes values, `graph.embed` gives the vector of a
+  text, `utf8.len` and `utf8.sub` count characters. `cognigraph lua` runs a script
+  from the command line, and the TypeScript client has `lua()`.
+- **Breaking:** `POST /api/batch` refuses an operation with a field it does not know, and
+  so does `POST /api/lua/execute` for its request. A key beside `doc` used to be ignored.
+  In a batch, `update`, `replace` and a merging `upsert` no longer add a `relation_type`
+  and a `confidence` to an edge without them.
+- `POST /api/graph/traverse` takes several `edge_collections` and `unique_vertices`.
+  **Breaking:** a `min_depth` above `max_depth` is refused.
+- Every error answer of a route has a `code`.
+- Large answers take less memory. A client that takes nothing of its answer for the
+  request timeout is disconnected, and new queries wait while unsent answers hold as
+  much as all running queries may.
+- With documents on disk, walks over a collection with vectors are several times
+  faster.
+- **Breaking** for the Helm chart (0.6.0): it allows 4 queries and scripts at once with
+  128 MiB each, which fits its pod. Raise `server.cgql.maxConcurrentQueries`,
+  `server.cgql.maxMemoryBytes` and the memory limit together if you need more.
+- The console's Lua screen takes parameters and marks the failing line; its Graph
+  screen follows several edge collections.
+- The image holds the licence notices of all its libraries in
+  `/usr/share/licenses/cognigraph`.
+- For callers of the Rust crates: `parse_and_execute_backend_cancellable` is now
+  `parse_and_execute_backend_controlled` and takes a `Control`, and a backend needs
+  `GraphBackend::watch_writes` for mutations that read their collection.
+- Dependencies: `serde-saphyr` 3.2.0 and `antd` 6.7.5.
+
 ## v2.13.0 - 2026-12-24
 
 CGQL and the reads behind it. Two changes are breaking: check clients that
