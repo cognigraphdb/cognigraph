@@ -3,6 +3,25 @@
 Changes per released version, newest first. Security and data-integrity
 fixes are named as such.
 
+## v2.15.0 - 2026-12-26
+
+Vector search with a filter on paged storage. Nothing is breaking and stores need no
+migration.
+
+- A vector search on paged storage whose filter no index answers no longer reads the whole
+  collection each time. The first search with a filter that few documents pass still does.
+  The next ones with the same filter use what it found, also after documents were written.
+  A filter that more documents pass gets the same once that costs less. The rows are kept
+  in memory: up to 16 bytes for each document with a vector, and up to 1 MiB for a small
+  collection. An index remains the better choice for a filter whose value changes from
+  search to search.
+- `GET /metrics` has `cognigraph_vector_filter_walks_total` and
+  `cognigraph_vector_filter_reuses_total`: how often a filter made a search read a whole
+  collection, and how often an earlier search spared it that. Walks that keep growing call
+  for an index on the filtered field.
+- Dependencies: `fast-deep-equal` 3.1.5 in the console, and `proc-macro2` 1.0.109, which
+  only the build uses.
+
 ## v2.14.2 - 2026-12-25
 
 The first published release since 2.13.0. It contains 2.14.0 and 2.14.1, which have no
