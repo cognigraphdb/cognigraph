@@ -76,6 +76,54 @@ async fn with_authentication_off_metrics_answer_without_a_credential() {
     assert!(body.contains("cognigraph_requests_total"), "{body}");
 }
 
+/// Whether a repeated filter needs an index shows in the two counters.
+#[tokio::test]
+async fn metrics_tell_walks_for_a_filter_from_searches_that_reuse_one() {
+    use cognigraph_core::{
+        CollectionType, FieldPredicate, GraphBackend, PredicateOp, VectorSearchOpts,
+    };
+    use cognigraph_native::{StorageMode, VectorMode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.redb");
+    let backend =
+        NativeBackend::open_with_modes(path, VectorMode::Sidecar, StorageMode::Paged, 0).unwrap();
+    let kind = CollectionType::Document;
+    backend.ensure_collection("docs", kind).await.unwrap();
+    let rows = (0..40)
+        .map(|i| serde_json::json!({"_key": format!("d{i}"), "n": i, "embedding": [1.0, i]}));
+    backend.bulk_insert("docs", rows.collect()).unwrap();
+    let state = AppState::new(NativeBackend::new());
+    let app = router(&state, Arc::new(Metrics::new())).with_state(state);
+    let counts = async || {
+        let (_, body) = scrape(&app, None).await;
+        ["walks", "reuses"].map(|what| {
+            let name = format!("cognigraph_vector_filter_{what}_total ");
+            let line = body.lines().find_map(|line| line.strip_prefix(&name));
+            line.unwrap().parse::<u64>().unwrap()
+        })
+    };
+    let before = counts().await;
+    let opts = VectorSearchOpts {
+        threshold: None,
+        limit: 3,
+        model_name: None,
+        filter: vec![FieldPredicate {
+            path: vec!["n".into()],
+            op: PredicateOp::Eq,
+            value: 7.into(),
+        }],
+    };
+    for query in [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
+        let hits = backend.vector_search("docs", &query, &opts).await.unwrap();
+        assert_eq!(hits.len(), 1);
+    }
+    // Other tests of this process count too.
+    let after = counts().await;
+    assert!(after[0] > before[0], "{before:?} {after:?}");
+    assert!(after[1] >= before[1] + 2, "{before:?} {after:?}");
+}
+
 /// In multi-tenant mode an Admin is one tenant's administrator, and the
 /// counters span every tenant, so only the host administrator reads them.
 #[cfg(feature = "enterprise")]

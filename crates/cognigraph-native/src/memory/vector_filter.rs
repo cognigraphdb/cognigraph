@@ -1,7 +1,7 @@
 //! The filter of a vector search: which documents are searched at all, and
 //! whether a candidate's row still belongs in the answer.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use cognigraph_core::{
     PredicateSet, Result, SearchHit, VectorSearchOpts, scoring::score_descending,
@@ -12,8 +12,9 @@ use super::NativeBackend;
 use super::candidates::Candidates;
 use super::helpers::cosine_from_values;
 use super::paged_read::PagedRead;
+use crate::metrics::FILTER_WALKS;
 use crate::row_form::Form;
-use crate::sidecar::SidecarView;
+use crate::sidecar::{FilterSet, SidecarView, set_name};
 
 /// How many candidates a search ranks exactly.
 fn take(opts: &VectorSearchOpts) -> usize {
@@ -46,86 +47,137 @@ pub(super) fn among(
     })
 }
 
+/// The same if judging the nearest `most` finds enough, and how many were
+/// judged.
+fn among_nearest(
+    view: &SidecarView,
+    query_vector: &[f64],
+    opts: &VectorSearchOpts,
+    most: usize,
+    passes: impl Fn(&str) -> Result<bool>,
+) -> Result<(Option<Vec<String>>, usize)> {
+    let take = take(opts);
+    let mut judged: HashMap<String, bool> = HashMap::new();
+    let mut reach = take.saturating_mul(4).min(most);
+    while reach >= take {
+        let nearest = view.scan_top(query_vector, reach, opts.model_name.as_deref(), |_| true);
+        let every = nearest.len() < reach;
+        let mut passing = Vec::new();
+        for (_, key) in nearest {
+            let pass = match judged.get(&key) {
+                Some(pass) => *pass,
+                None => {
+                    let pass = passes(&key)?;
+                    judged.insert(key.clone(), pass);
+                    pass
+                }
+            };
+            if pass {
+                passing.push(key);
+            }
+            if passing.len() == take {
+                return Ok((Some(passing), judged.len()));
+            }
+        }
+        if every {
+            return Ok((Some(passing), judged.len()));
+        }
+        if reach == most {
+            break;
+        }
+        reach = reach.saturating_mul(4).min(most);
+    }
+    Ok((None, judged.len()))
+}
+
+/// The documents that can pass a filter.
+pub(super) enum CanPass {
+    /// Those that an index names.
+    Named(Candidates),
+    /// Any of the collection, which holds this many.
+    Any(usize),
+}
+
 impl NativeBackend {
     /// The same in paged mode, where no document is in memory and judging one
     /// reads its row. The nearest are judged first, which finds enough soon
     /// when many documents pass. When few do, all that can pass are judged:
     /// the documents an index names, or else the whole collection in one
-    /// walk. The answer is the same either way.
+    /// walk. What a walk finds is kept for the next search with the filter;
+    /// an index finds it again as fast. A walk is also made once the nearest
+    /// have been judged so often that it would have cost less. The answer is
+    /// the same every way.
     pub(super) fn paged_candidates(
         &self,
         collection_name: &str,
         view: &SidecarView,
         read: &PagedRead<'_>,
-        named: Option<Candidates>,
+        can_pass: CanPass,
         query_vector: &[f64],
         opts: &VectorSearchOpts,
     ) -> Result<Vec<String>> {
         let filter = PredicateSet::new(&opts.filter);
-        let model = opts.model_name.as_deref();
         let take = take(opts);
         let passes = |key: &str| -> Result<bool> {
             let doc = read.document(collection_name, key)?;
             Ok(doc.is_some_and(|doc| filter.matches(&doc)))
         };
-        let named = named.map(|found| found.keys);
-        let all = named.as_ref().map_or(view.vectors(), Vec::len);
-
-        let mut judged: HashMap<String, bool> = HashMap::new();
-        // At most a quarter of the work that judging all of them is.
-        let most = all / 4;
-        let mut reach = take.saturating_mul(4).min(most);
-        while reach >= take {
-            let nearest = view.scan_top(query_vector, reach, model, |_| true);
-            let every = nearest.len() < reach;
-            let mut passing = Vec::new();
-            for (_, key) in nearest {
-                let pass = match judged.get(&key) {
-                    Some(pass) => *pass,
-                    None => {
-                        let pass = passes(&key)?;
-                        judged.insert(key.clone(), pass);
-                        pass
-                    }
-                };
-                if pass {
-                    passing.push(key);
-                }
-                if passing.len() == take {
-                    return Ok(passing);
-                }
-            }
-            if every {
-                return Ok(passing);
-            }
-            if reach == most {
-                break;
-            }
-            reach = reach.saturating_mul(4).min(most);
-        }
-
-        let mut passing = HashSet::new();
-        if let Some(named) = named {
-            for key in named {
-                if passes(&key)? {
-                    passing.insert(key);
-                }
-            }
-        } else {
-            #[cfg(test)]
-            self.filtered_scans
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            read.snapshot()
-                .for_each_document(collection_name, Form::Read, |key, doc| {
-                    if filter.matches(&doc) {
-                        passing.insert(key);
+        let (name, judge) = match &can_pass {
+            CanPass::Named(found) => (None, found.keys.len()),
+            CanPass::Any(_) => (set_name(&opts.filter), view.vectors()),
+        };
+        let all_that_pass = || {
+            view.passing(name.as_deref(), passes, |found| match &can_pass {
+                CanPass::Named(named) => {
+                    for key in &named.keys {
+                        if passes(key)? {
+                            found(key);
+                        }
                     }
                     Ok(())
-                })?;
+                }
+                CanPass::Any(_) => {
+                    FILTER_WALKS.add_one();
+                    #[cfg(test)]
+                    self.filtered_scans
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let rows = read.snapshot();
+                    rows.for_each_document(collection_name, Form::Read, |key, doc| {
+                        if filter.matches(&doc) {
+                            found(&key);
+                        }
+                        Ok(())
+                    })
+                }
+            })
+        };
+        let best_of = |set: &FilterSet| {
+            let model = opts.model_name.as_deref();
+            let scored = view.scan_set(query_vector, take, model, set);
+            scored.into_iter().map(|(_, key)| key).collect()
+        };
+
+        // Either set saves work and is not needed for the answer. A row that
+        // cannot be read on the way to it fails the search below, if it is.
+        if let (Some(name), CanPass::Any(documents)) = (&name, &can_pass) {
+            if let Ok(Some(set)) = view.known(name, take, passes) {
+                return Ok(best_of(&set));
+            }
+            if view.walk_pays(name, *documents)
+                && let Ok(set) = all_that_pass()
+            {
+                return Ok(best_of(&set));
+            }
         }
-        Ok(nearest(view, query_vector, opts, |key| {
-            passing.contains(key)
-        }))
+        // At most a quarter of the work that judging all of them is.
+        let (found, judged) = among_nearest(view, query_vector, opts, judge / 4, passes)?;
+        if let Some(found) = found {
+            if let Some(name) = &name {
+                view.judged(name, judged);
+            }
+            return Ok(found);
+        }
+        Ok(best_of(&*all_that_pass()?))
     }
 
     /// The exact score of a candidate and its document as a read returns it,
@@ -159,3 +211,15 @@ pub(super) fn best_hits(mut scored: Vec<(f64, Value)>, limit: usize) -> Vec<Sear
 #[cfg(test)]
 #[path = "vector_filter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "vector_filter_sets_tests.rs"]
+mod sets_tests;
+
+#[cfg(test)]
+#[path = "vector_filter_costs_tests.rs"]
+mod costs_tests;
+
+#[cfg(test)]
+#[path = "vector_filter_moments_tests.rs"]
+mod moments_tests;

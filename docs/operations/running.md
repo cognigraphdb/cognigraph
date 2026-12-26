@@ -188,6 +188,11 @@ both editions.
   Detailed tenant-local diagnostics stay behind Admin endpoints and in the log.
 - `GET /metrics` — request counts/latencies in Prometheus text format, and
   `cognigraph_handler_panics_total`, the requests whose handler panicked.
+  With paged storage, `cognigraph_vector_filter_walks_total` counts the walks
+  of a whole collection for the filter of a vector search, and
+  `cognigraph_vector_filter_reuses_total` the searches that needed none because
+  an earlier one had the same filter. Walks that keep growing call for an index
+  on the filtered field.
   The counters cover the whole process, so with authentication enabled the
   route needs a credential whose role grants the Admin scope, or in
   multi-tenant mode, where an Admin administers one tenant, the host
