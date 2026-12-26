@@ -1,5 +1,5 @@
-//! The entries of an index in the order `SORT` puts values in, for ranges
-//! and for a `SORT` with a `LIMIT`.
+//! The entries of an index in the order `SORT` puts values in, for ranges,
+//! for a `SORT` with a `LIMIT` and for `MIN`, `MAX` and `COUNT`.
 //!
 //! They are kept in memory beside the entries `==` is looked up in, of a
 //! unique index and a non-unique one alike. The first read that can use them
@@ -83,9 +83,23 @@ impl Values {
 
 /// Values, then the key of the document that has them.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Entry {
+pub(super) struct Entry {
     values: Values,
     key: Box<str>,
+}
+
+impl Entry {
+    pub(super) fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The value of the field at this place of the index.
+    fn value(&self, at: usize) -> Option<&Value> {
+        match self.values.0.get(at)? {
+            Part::Is(value) => Some(value),
+            Part::Before(_) => None,
+        }
+    }
 }
 
 /// The entries from one place up to another.
@@ -123,13 +137,16 @@ impl Ordered {
         self.0.remove(&Entry { values, key });
     }
 
-    /// The keys of a span by value, equal values by key.
-    pub(super) fn ascending<'a>(&'a self, span: &Span) -> impl Iterator<Item = &'a str> + use<'a> {
+    /// The entries of a span by value, equal values by key.
+    pub(super) fn ascending<'a>(
+        &'a self,
+        span: &Span,
+    ) -> impl Iterator<Item = &'a Entry> + use<'a> {
         let entries = (span.from < span.to).then(|| self.0.range(&span.from..&span.to));
-        entries.into_iter().flatten().map(|entry| &*entry.key)
+        entries.into_iter().flatten()
     }
 
-    /// The keys of a span from the last value to the first, equal values
+    /// The entries of a span from the last value to the first, equal values
     /// still by key.
     pub(super) fn descending<'a>(&'a self, span: Span) -> Descending<'a> {
         Descending {
@@ -148,12 +165,12 @@ pub(super) struct Descending<'a> {
 }
 
 impl<'a> Iterator for Descending<'a> {
-    type Item = &'a str;
+    type Item = &'a Entry;
 
-    fn next(&mut self) -> Option<&'a str> {
+    fn next(&mut self) -> Option<&'a Entry> {
         loop {
             if let Some(entry) = self.equal.as_mut().and_then(Iterator::next) {
-                return Some(&entry.key);
+                return Some(entry);
             }
             let Span { from, to } = &mut self.left;
             if from >= to {
@@ -172,13 +189,37 @@ impl<'a> Iterator for Descending<'a> {
 
 /// Whether an index can be kept in order: not one over the vector, which
 /// reads leave out, nor one over its marker, which is never stored.
-fn keeps_order(def: &IndexDef) -> bool {
+pub(super) fn keeps_order(def: &IndexDef) -> bool {
     let vector = |field: &String| field.split('.').next() == Some(EMBEDDING);
     !reads_marker(def) && !def.fields.iter().any(vector)
 }
 
 /// A comparison an index can find documents for, or `None`.
 pub(super) type Compared<'p> = Option<(&'p [String], PredicateOp)>;
+
+/// What an index is read in order for.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Purpose<'s> {
+    /// The documents of a range.
+    Range,
+    /// The documents in the order of a sort.
+    Sort(&'s SortOrder),
+    /// The least or the greatest value of a field, `null` left out.
+    Extreme(&'s Vec<String>),
+    /// How many documents there are.
+    Count,
+}
+
+impl<'s> Purpose<'s> {
+    /// The fields whose order is wanted, if one is.
+    pub(super) fn order(self) -> Option<&'s [Vec<String>]> {
+        match self {
+            Self::Sort(sort) => Some(&sort.paths),
+            Self::Extreme(path) => Some(std::slice::from_ref(path)),
+            Self::Range | Self::Count => None,
+        }
+    }
+}
 
 /// What an index in order makes of a filter: `==` on its first fields, then
 /// ranges on the next one. The numbers are places in the filter.
@@ -193,13 +234,19 @@ impl Fit {
         self.equal.len() + self.ranges.len()
     }
 
+    /// Whether every one of so many comparisons is among them. (An index may
+    /// list a field twice, which answers one comparison.)
+    pub(super) fn answers_all(&self, comparisons: usize) -> bool {
+        (0..comparisons).all(|at| self.equal.contains(&at) || self.ranges.contains(&at))
+    }
+
     /// How `def` can be read for the comparisons, of which `None` are those
-    /// no index finds documents for, and for a sort when there is one:
-    /// `None` when it cannot, or when it lacks documents of the answer.
+    /// no index finds documents for, and for a purpose: `None` when it
+    /// cannot, or when it lacks documents of the answer.
     pub(super) fn new(
         def: &IndexDef,
         filter: &[Compared<'_>],
-        sort: Option<&SortOrder>,
+        purpose: Purpose<'_>,
     ) -> Option<Self> {
         if (def.unique && def.fields.len() > 1) || !keeps_order(def) {
             return None;
@@ -220,10 +267,10 @@ impl Fit {
             .collect();
         let rest = &def.fields[equal.len()..];
         let ranges = on(rest.first()?, PredicateOp::is_range);
-        if let Some(sort) = sort {
+        if let Some(order) = purpose.order() {
             // What `==` fixes is the same in every document.
             let fixed = &def.fields[..equal.len()];
-            let mut sorted = sort.paths.iter();
+            let mut sorted = order.iter();
             let mut by = sorted
                 .by_ref()
                 .filter(|path| !fixed.iter().any(|field| names_field(path, field)));
@@ -234,22 +281,47 @@ impl Fit {
             if !same || by.next().is_some() {
                 return None;
             }
-        } else if ranges.is_empty() {
+        } else if ranges.is_empty() && matches!(purpose, Purpose::Range) {
             return None;
         }
-        // A sparse index has the documents with a value in every field.
-        if def.sparse && (rest.len() > 1 || ranges.is_empty()) {
+        // A sparse index has the documents with a value in every field. One
+        // without a value is not the least or the greatest.
+        let lacking = ranges.is_empty() && !matches!(purpose, Purpose::Extreme(_));
+        if def.sparse && (rest.len() > 1 || lacking) {
             return None;
         }
         Some(Self { equal, ranges })
     }
 
+    /// The place after the values that `==` gives the first fields.
+    fn after_equal(&self, filter: &[FieldPredicate], rest: &[Part]) -> Entry {
+        let equal = self.equal.iter().map(|&at| filter[at].value.clone());
+        place(equal.map(Part::Is).chain(rest.iter().cloned()))
+    }
+
+    /// The least or the greatest value that `filter` leaves of the field after
+    /// those with `==`, of equal ones that of the first key.
+    pub(super) fn extreme<'a>(
+        &self,
+        entries: &'a Ordered,
+        filter: &[FieldPredicate],
+        greatest: bool,
+    ) -> Option<&'a Value> {
+        let mut span = self.span(filter);
+        // The kind that comes after `null`.
+        let values = Part::Before(value_kind(&Value::Null) + 1);
+        span.from = span.from.max(self.after_equal(filter, &[values]));
+        let entry = if greatest {
+            entries.descending(span).next()
+        } else {
+            entries.ascending(&span).next()
+        };
+        entry?.value(self.equal.len())
+    }
+
     /// The entries `filter` names.
     pub(super) fn span(&self, filter: &[FieldPredicate]) -> Span {
-        let after_equal = |rest: &[Part]| {
-            let equal = self.equal.iter().map(|&at| filter[at].value.clone());
-            place(equal.map(Part::Is).chain(rest.iter().cloned()))
-        };
+        let after_equal = |rest: &[Part]| self.after_equal(filter, rest);
         let mut span = Span {
             from: after_equal(&[]),
             to: after_equal(&[END]),

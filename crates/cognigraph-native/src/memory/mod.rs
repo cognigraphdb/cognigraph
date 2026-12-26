@@ -69,6 +69,7 @@ mod sidecar_validity_tests;
 #[cfg(test)]
 mod snapshot_container_tests;
 mod stored_rows;
+mod summary;
 mod text_index_save;
 #[cfg(test)]
 mod text_index_save_tests;

@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::candidates::{Candidates, PRIMARY, Wanted, is_key, lookup, lookup_by};
 use super::indexed_read::Row;
 use super::indexes::index_name;
-use super::ordered::{Compared, Fit, Ordered, compared, compared_fields};
+use super::ordered::{Compared, Entry, Fit, Ordered, Purpose, compared, compared_fields};
 use super::{NativeBackend, NativeState};
 
 /// The most documents that are read by their keys without asking whether
@@ -23,19 +23,19 @@ use super::{NativeBackend, NativeState};
 const HANDFUL: usize = 16;
 
 /// How a collection can be read in order.
-enum Way<'a> {
+pub(super) enum Way<'a> {
     /// By `_key`, for the comparisons at these places of the filter.
     Key(Vec<usize>),
     Index(&'a IndexDef, Fit),
 }
 
 impl<'a> Way<'a> {
-    /// Every way for a filter, and for a sort when there is one.
-    fn all(
+    /// Every way for a filter and a purpose.
+    pub(super) fn all(
         state: &'a NativeState,
         collection: &str,
         filter: &[Compared<'_>],
-        sort: Option<&SortOrder>,
+        purpose: Purpose<'_>,
     ) -> Vec<Self> {
         if !state.collection_types.contains_key(collection) {
             return Vec::new();
@@ -45,12 +45,12 @@ impl<'a> Way<'a> {
             (op.is_range() && is_key(path)).then_some(at)
         };
         let ranges: Vec<usize> = filter.iter().enumerate().filter_map(on_key).collect();
-        let by_key = match sort {
-            Some(sort) => matches!(sort.paths.as_slice(), [path] if is_key(path)),
+        let by_key = match purpose.order() {
+            Some(order) => matches!(order, [path] if is_key(path)),
             None => !ranges.is_empty(),
         };
         let defs = state.indexes.get(collection).into_iter().flatten();
-        let fits = defs.filter_map(|def| Some(Way::Index(def, Fit::new(def, filter, sort)?)));
+        let fits = defs.filter_map(|def| Some(Way::Index(def, Fit::new(def, filter, purpose)?)));
         by_key
             .then_some(Way::Key(ranges))
             .into_iter()
@@ -70,7 +70,15 @@ impl<'a> Way<'a> {
         }
     }
 
-    fn by(&self) -> IndexLookup {
+    /// Whether its documents are those of all so many comparisons.
+    pub(super) fn answers_all(&self, comparisons: usize) -> bool {
+        match self {
+            Way::Key(ranges) => ranges.len() == comparisons,
+            Way::Index(_, fit) => fit.answers_all(comparisons),
+        }
+    }
+
+    pub(super) fn by(&self) -> IndexLookup {
         match self {
             Way::Key(_) => lookup(PRIMARY, &["_key".to_string()]),
             Way::Index(def, _) => lookup_by(def),
@@ -78,7 +86,7 @@ impl<'a> Way<'a> {
     }
 
     /// The index that has to be put in order first.
-    fn missing(&self, state: &NativeState, collection: &str) -> Option<Wanted> {
+    pub(super) fn missing(&self, state: &NativeState, collection: &str) -> Option<Wanted> {
         match self {
             Way::Index(def, _) if state.ordered_entries(collection, def).is_none() => {
                 Some(Wanted::Order((*def).clone()))
@@ -87,8 +95,29 @@ impl<'a> Way<'a> {
         }
     }
 
+    /// The least or the greatest value of the field in the order of which the
+    /// documents are.
+    pub(super) fn extreme(
+        &self,
+        state: &NativeState,
+        collection: &str,
+        filter: &[FieldPredicate],
+        greatest: bool,
+    ) -> Option<Value> {
+        match self {
+            Way::Key(_) => {
+                let mut keys = self.keys(state, collection, filter, greatest);
+                Some(keys.next()?.into())
+            }
+            Way::Index(def, fit) => {
+                let entries = state.ordered_entries(collection, def)?;
+                fit.extreme(entries, filter, greatest).cloned()
+            }
+        }
+    }
+
     /// The keys of the documents, in order.
-    fn keys<'s>(
+    pub(super) fn keys<'s>(
         &self,
         state: &'s NativeState,
         collection: &str,
@@ -110,9 +139,9 @@ impl<'a> Way<'a> {
                 };
                 let span = fit.span(filter);
                 if descending {
-                    Box::new(entries.descending(span))
+                    Box::new(entries.descending(span).map(Entry::key))
                 } else {
-                    Box::new(entries.ascending(&span))
+                    Box::new(entries.ascending(&span).map(Entry::key))
                 }
             }
         }
@@ -134,7 +163,10 @@ impl NativeState {
         let mut from: Option<(&str, bool)> = None;
         let mut to: Option<(&str, bool)> = None;
         for predicate in ranges {
-            let key = predicate.value.as_str().unwrap_or_default();
+            // A key is a text, and nothing else is in an order with one.
+            let Some(key) = predicate.value.as_str() else {
+                return Box::new(std::iter::empty());
+            };
             match predicate.op {
                 PredicateOp::Gt => from = from.max(Some((key, true))),
                 PredicateOp::Ge => from = from.max(Some((key, false))),
@@ -174,7 +206,7 @@ pub(super) fn by_range(
     predicates: &[FieldPredicate],
     most: usize,
 ) -> std::result::Result<Option<Candidates>, Vec<Wanted>> {
-    let ways = Way::all(state, collection, &compared(predicates), None);
+    let ways = Way::all(state, collection, &compared(predicates), Purpose::Range);
     let missing: Vec<Wanted> = ways
         .iter()
         .filter_map(|way| way.missing(state, collection))
@@ -221,7 +253,8 @@ impl NativeBackend {
         sort: Option<&SortOrder>,
     ) -> Result<Option<OrderedIndex>> {
         let state = self.read_state()?;
-        let ways = Way::all(&state, collection, &compared_fields(filter), sort);
+        let purpose = sort.map_or(Purpose::Range, Purpose::Sort);
+        let ways = Way::all(&state, collection, &compared_fields(filter), purpose);
         Ok(Way::best(ways).map(|way| OrderedIndex {
             by: way.by(),
             answers: way.answers(),
@@ -245,7 +278,7 @@ impl NativeBackend {
         loop {
             let documents = state.document_count(collection).unwrap_or(0);
             let most = lookup_allowance(documents);
-            let ways = Way::all(&state, collection, &compared, Some(sort));
+            let ways = Way::all(&state, collection, &compared, Purpose::Sort(sort));
             let Some(way) = Way::best(ways).filter(|_| limit <= most) else {
                 return Ok(None);
             };

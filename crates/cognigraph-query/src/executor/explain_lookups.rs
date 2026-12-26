@@ -1,10 +1,11 @@
 //! What a backend's EXPLAIN adds to the plan: the index a collection scan
-//! can be read by, and under EXPLAIN ANALYZE the one it was read by.
+//! can be read by, or its results are known from, and under EXPLAIN ANALYZE
+//! the one it was read by, or they were known from.
 
 use std::collections::HashMap;
 
 use cognigraph_core::{
-    ComparedField, GraphBackend, IndexLookup, PredicateOp, SortOrder, is_looked_up,
+    ComparedField, GraphBackend, IndexLookup, PredicateOp, SortOrder, Summary, is_looked_up,
 };
 use serde_json::{Map, Value, json};
 
@@ -14,6 +15,7 @@ use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use super::join_values::{Scope, join_paths};
 use super::pushdown::analyze_scan;
 use super::run::SiteFilter;
+use super::summary::{self, Asked};
 use super::{ExecutionError, backend_execution_error};
 
 /// A collection scan of the plan.
@@ -22,14 +24,32 @@ struct Scan {
     predicates: Vec<PushPredicate>,
     /// The SORT whose first rows are all the query needs.
     sort: Option<SortOrder>,
+    /// The results that are all it needs of the documents.
+    asked: Option<Asked>,
     join: Vec<Vec<String>>,
+}
+
+/// Whether an index may find the documents with a value of a list. The
+/// value of a bind variable is not known yet.
+fn is_listed(value: &PushValue) -> bool {
+    let one = |value: &Value| is_looked_up(PredicateOp::Eq, value);
+    match value {
+        PushValue::Bind(_) => true,
+        PushValue::Literal(list) => list.as_array().is_some_and(|items| items.iter().all(one)),
+        PushValue::List(items) => items.iter().all(|item| match item {
+            PushValue::Literal(value) => one(value),
+            PushValue::Bind(_) => true,
+            PushValue::List(_) => false,
+        }),
+    }
 }
 
 impl Scan {
     /// The comparisons an index may be read for. One with a bind variable is
     /// taken to be: its value is not known yet.
-    fn compared(&self) -> Vec<ComparedField> {
+    fn compared(&self, lists: bool) -> Vec<ComparedField> {
         let looked_up = |p: &&PushPredicate| match &p.value {
+            value if p.op == PredicateOp::In => lists && is_listed(value),
             PushValue::Literal(value) => is_looked_up(p.op, value),
             PushValue::Bind(_) => p.op == PredicateOp::Eq || p.op.is_range(),
             PushValue::List(_) => false,
@@ -57,6 +77,7 @@ fn scans(plan: &LogicalPlan, outer: Option<&Scope<'_, '_>>, out: &mut Vec<Option
                     let pushdown = analyze_scan(plan, index, var);
                     Some(Scan {
                         collection: collection.clone(),
+                        asked: summary::asked(plan, var, &pushdown),
                         predicates: pushdown.predicates,
                         sort: pushdown.sorted.map(|(order, _)| order),
                         join: join_paths(var, &scope),
@@ -78,6 +99,15 @@ fn sources(report: &mut [Value]) -> impl Iterator<Item = &mut Map<String, Value>
         .into_iter()
         .flatten()
         .filter_map(Value::as_object_mut)
+}
+
+/// The indexes that the results of the COLLECT are known from.
+fn add_known(source: &mut Map<String, Value>, known: Vec<(String, IndexLookup)>) {
+    let known = known.into_iter().map(|(name, by)| {
+        let by = json!({ "index": by.index, "field": by.field });
+        (name, by)
+    });
+    source.insert("aggregates".into(), Value::Object(known.collect()));
 }
 
 /// `sort` is the SORT the index was read in the order of.
@@ -105,7 +135,11 @@ pub(super) async fn add_usable_indexes(
         let Some(scan) = site else {
             continue;
         };
-        let compared = scan.compared();
+        if let Some(known) = summary_indexes(&scan, backend).await? {
+            add_known(source, known);
+            continue;
+        }
+        let compared = scan.compared(false);
         let in_order = |sort| backend.ordered_index(&scan.collection, &compared, sort);
         let sorted = match &scan.sort {
             Some(sort) => in_order(Some(sort))
@@ -129,6 +163,26 @@ pub(super) async fn add_usable_indexes(
         }
     }
     Ok(())
+}
+
+/// The results of a COLLECT that need no document, with their indexes.
+async fn summary_indexes(
+    scan: &Scan,
+    backend: &dyn GraphBackend,
+) -> Result<Option<Vec<(String, IndexLookup)>>, ExecutionError> {
+    let compared = scan.compared(true);
+    let Some(asked) = &scan.asked else {
+        return Ok(None);
+    };
+    if compared.len() < scan.predicates.len() {
+        return Ok(None);
+    }
+    let wanted: Vec<Summary> = asked.iter().map(|(_, wanted)| wanted.clone()).collect();
+    let by = backend
+        .summary_indexes(&scan.collection, &compared, &wanted)
+        .await
+        .map_err(backend_execution_error)?;
+    Ok(by.map(|by| summary::named(asked.clone(), by)))
 }
 
 /// The first index that can answer an equality, a list or a join.
@@ -174,6 +228,10 @@ pub(super) async fn add_reads(
         ) else {
             continue;
         };
+        if !filter.known.is_empty() {
+            add_known(source, filter.known.clone());
+            continue;
+        }
         if let Some((by, sort)) = &filter.in_order {
             add_lookup(source, by.clone(), Some(sort));
         } else {

@@ -577,7 +577,7 @@ fn a_range_reads_the_documents_it_names_or_the_collection() {
             (vec![is("number", Lt, json!(9))], Some("number"), 9),
             (vec![is("_key", Ge, json!("o990"))], Some("primary"), 10),
             (vec![is("_key", Ge, json!("o100"))], None, 900),
-            (vec![is("_key", Gt, json!(5))], None, 0),
+            (vec![is("_key", Gt, json!(5))], Some("primary"), 0),
             (
                 vec![is("customer", Eq, json!("c3")), is("total", Lt, json!(10))],
                 Some("customer_total"),

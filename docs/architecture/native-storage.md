@@ -576,6 +576,16 @@ for; from the end for `DESC`, though documents with equal values are taken in
 key order there too. Such a read costs more per document than a scan does, so
 it is not begun, or is given up part of the way, when it is plain that a scan
 costs less (`give_up` in `ordered_read.rs`).
+
+`MIN`, `MAX` and `COUNT` over all the documents of a filter (`summarize`,
+`summary.rs`) need no document when an index has exactly those: the count is
+the size of the collection, of the entries for `==`, of a span of the ordered
+ones or of a vertex's edge list, and the least and greatest value are the first
+and last ordered entries that are not `null`. All results of one query are taken
+under one read lock, so they belong together. Nothing tests a document
+afterwards, so an index that answers only a part of the filter is not used, and
+the caller reads the documents as before.
+
 Construction ingest declares one, `space_evidence_chunk` on `space_id` and
 `evidence_chunk_id`, on `mentions`, `facts` and `fact_semantics`, and selects
 the rows of the chunks it replaces through it.

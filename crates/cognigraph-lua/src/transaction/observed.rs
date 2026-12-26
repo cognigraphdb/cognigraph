@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionInfo, CollectionType, ComparedField, Direction, DocumentId,
     EdgePage, FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage,
-    Result, SearchHit, SortOrder, SortedDocuments, TextSearchResult, TraversalOpts, TraversalPath,
-    VectorSearchOpts,
+    Result, SearchHit, SortOrder, SortedDocuments, Summarized, Summary, TextSearchResult,
+    TraversalOpts, TraversalPath, VectorSearchOpts,
 };
 use serde_json::Value;
 
@@ -175,6 +175,16 @@ impl GraphBackend for Transaction {
             .await
     }
 
+    async fn summarize(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        self.read_all(collection).await?;
+        self.store.summarize(collection, predicates, wanted).await
+    }
+
     async fn list_collections(&self) -> Result<Vec<CollectionInfo>> {
         self.store.list_collections().await
     }
@@ -287,6 +297,15 @@ impl GraphBackend for Transaction {
         sort: Option<&SortOrder>,
     ) -> Result<Option<OrderedIndex>> {
         self.store.ordered_index(collection, filter, sort).await
+    }
+
+    async fn summary_indexes(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        self.store.summary_indexes(collection, filter, wanted).await
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {

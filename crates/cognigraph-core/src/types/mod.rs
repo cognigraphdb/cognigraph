@@ -9,6 +9,7 @@ mod read_set;
 mod search;
 mod storage;
 mod stored_form;
+mod summary;
 mod update_watch;
 mod write_watch;
 
@@ -23,5 +24,6 @@ pub use read_set::*;
 pub use search::*;
 pub use storage::*;
 pub use stored_form::*;
+pub use summary::*;
 pub use update_watch::*;
 pub use write_watch::*;

@@ -21,6 +21,7 @@ mod pushdown;
 mod resolve;
 mod run;
 mod shortest;
+mod summary;
 mod text_source;
 mod top_k;
 mod traversal;

@@ -21,10 +21,12 @@ use async_trait::async_trait;
 use cognigraph_core::{
     BatchOp, CogniGraphError, CollectionType, ComparedField, Direction, DocumentId, EdgePage,
     FieldPredicate, GraphBackend, IndexDef, IndexLookup, OrderedIndex, QueryLanguage, Result,
-    SearchHit, SortOrder, SortedDocuments, TraversalOpts, TraversalPath,
+    SearchHit, SortOrder, SortedDocuments, Summarized, Summary, TraversalOpts, TraversalPath,
 };
 
 use cognigraph_core::snapshot::{GENERATED_COLLECTIONS, MANAGED_COLLECTIONS};
+
+mod ends;
 
 // Managed collections are the semantic authority and deterministically
 // derived graph collections. They deliberately remain ordinary
@@ -725,6 +727,35 @@ impl GraphBackend for GuardedBackend {
             deny_system_vertices_in_value(document)?;
         }
         Ok(found)
+    }
+
+    async fn summary_indexes(
+        &self,
+        collection: &str,
+        filter: &[ComparedField],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        // Describes an access path only; a hidden collection has none.
+        if deny_system_collection(collection).is_err()
+            || ends::asks_for_an_end(wanted)
+            || filter.iter().any(|c| ends::needs_the_edges(&c.path, c.op))
+        {
+            return Ok(None);
+        }
+        self.inner.summary_indexes(collection, filter, wanted).await
+    }
+
+    async fn summarize(
+        &self,
+        collection: &str,
+        predicates: &[FieldPredicate],
+        wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        deny_system_collection(collection)?;
+        if ends::tells_of_an_end(predicates, wanted) {
+            return Ok(None);
+        }
+        self.inner.summarize(collection, predicates, wanted).await
     }
 
     async fn document_count(&self, collection: &str) -> Result<Option<usize>> {

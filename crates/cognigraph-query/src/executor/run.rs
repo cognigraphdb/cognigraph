@@ -17,6 +17,7 @@ use super::eval::eval_expr;
 use super::join_index::JoinIndex;
 use super::memory::{MemoryMeter, binding_weight, env_weight, weight};
 use super::pipeline::{apply_projection, apply_sort_limit, collect_rows};
+use super::summary;
 use super::traversal_ends::{EndIds, Route};
 use super::{BindVars, Binding, Deadline, Env, ExecutionBudget, ExecutionError};
 
@@ -48,6 +49,9 @@ pub(super) enum SiteRows {
     /// Search / traversal results — full environments because those
     /// sources bind more than one variable (score, edge/path vars).
     Envs(Vec<Env>),
+    /// No documents: the results of the COLLECT that they were wanted for, in
+    /// the order of [`super::summary::asked`].
+    Summary(Arc<Vec<Value>>),
     /// A traversal with an end that depends on the enclosing row (D2), so it cannot
     /// be materialized before the run. The site carries only its parameters;
     /// the rows are resolved per outer row against a `TraversalSource`.
@@ -125,7 +129,10 @@ fn shared_docs(materialized: &mut Materialized, site: usize) -> Option<&[Arc<Val
     }
     match materialized.get(&site)? {
         SiteRows::SharedDocs(docs) | SiteRows::IndexedDocs { docs, .. } => Some(docs),
-        SiteRows::Docs(_) | SiteRows::Envs(_) | SiteRows::CorrelatedTraversal { .. } => None,
+        SiteRows::Docs(_)
+        | SiteRows::Envs(_)
+        | SiteRows::Summary(_)
+        | SiteRows::CorrelatedTraversal { .. } => None,
     }
 }
 
@@ -160,6 +167,8 @@ pub(super) struct SiteFilter {
     pub joined: usize,
     /// The index that gave the first rows of a SORT, and the order.
     pub in_order: Option<(IndexLookup, SortOrder)>,
+    /// The results known without the documents, with their indexes.
+    pub known: Vec<(String, IndexLookup)>,
 }
 
 impl SiteFilter {
@@ -389,7 +398,8 @@ impl<'a> RunCx<'a> {
             SiteRows::Envs(envs) => envs
                 .iter()
                 .fold(0u64, |total, env| total.saturating_add(env_weight(env))),
-            SiteRows::CorrelatedTraversal { .. } => 0,
+            // Counted with the group that is made of it.
+            SiteRows::Summary(_) | SiteRows::CorrelatedTraversal { .. } => 0,
         };
         self.memory.retain(bytes)
     }
@@ -708,12 +718,21 @@ fn run_ops(
     single_pass: bool,
 ) -> Result<Vec<Env>, ExecutionError> {
     let mut rows = initial_rows;
+    // What the COLLECT will find of documents that were not read.
+    let mut known = None;
     for op in ops {
         cx.deadline.check()?;
         match op {
             PlanOp::For { var, source } => {
                 let this_site = *site;
                 *site += 1;
+                if let Some(SiteRows::Summary(values)) = materialized.get(&this_site) {
+                    known = Some(Arc::clone(values));
+                    rows.clear();
+                    cx.record_stage(*stage, 0);
+                    *stage += 1;
+                    continue;
+                }
                 let hint = rows
                     .first()
                     .and_then(|row| correlated_eq_hint(plan, var, row));
@@ -828,7 +847,10 @@ fn run_ops(
                 *stage += 1;
             }
             PlanOp::Collect(collect) => {
-                rows = collect_rows(collect, &rows, cx)?;
+                rows = match known.take() {
+                    Some(values) => vec![summary::group(collect, &values, cx)?],
+                    None => collect_rows(collect, &rows, cx)?,
+                };
                 cx.record_stage(*stage, rows.len());
                 *stage += 1;
             }

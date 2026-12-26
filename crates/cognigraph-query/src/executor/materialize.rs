@@ -16,7 +16,7 @@ use crate::ast::{LimitClause, ObjectField};
 use crate::comparison::resolve_predicates;
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 use crate::search_options::{self, TEXT_SEARCH, VECTOR_SEARCH};
-use cognigraph_core::{GraphBackend, VectorSearchOpts};
+use cognigraph_core::{GraphBackend, Summary, VectorSearchOpts};
 
 use super::backend_execution_error;
 use super::join_values::{Scope, join_keys};
@@ -25,6 +25,7 @@ use super::pushdown::{
     analyze_scan, resolve_push_number, traversal_min_confidence, vector_threshold,
 };
 use super::run::{Materialized, RunCx, SiteFilter, SiteRows, count_op_sites, deferred_split};
+use super::summary;
 use super::text_source::TextSource;
 use super::top_k::top_k;
 use super::traversal;
@@ -256,6 +257,24 @@ impl Reading<'_, '_> {
         let fetch_limit = pushdown.fetch_limit.as_ref().map(fetch_len).transpose()?;
         let mut predicates = resolve_predicates(&pushdown.predicates, cx.bind_vars)
             .map_err(ExecutionError::BindVariableNotFound)?;
+        if let Some(asked) = summary::asked(plan, var, &pushdown) {
+            cx.begin_source_read(None)?;
+            let started = std::time::Instant::now();
+            let wanted: Vec<Summary> = asked.iter().map(|(_, wanted)| wanted.clone()).collect();
+            let found = backend.summarize(collection, &predicates, &wanted).await;
+            if let Some(found) = found.map_err(backend_execution_error)? {
+                let fetch_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let (values, by) = found.into_iter().map(|f| (f.value, f.by)).unzip();
+                cx.record_site(site, 0, fetch_ms);
+                let filter = SiteFilter {
+                    predicates,
+                    known: summary::named(asked, by),
+                    ..SiteFilter::default()
+                };
+                cx.record_filter(site, filter);
+                return keep_site(cx, self.sites, site, SiteRows::Summary(Arc::new(values)));
+            }
+        }
         // The values are held until the documents are read.
         let mark = cx.memory.mark();
         let keys = join_keys(var, scope);
@@ -316,6 +335,7 @@ impl Reading<'_, '_> {
                 predicates,
                 joined: joined_keys,
                 in_order,
+                known: Vec::new(),
             },
         );
         keep_site(cx, self.sites, site, SiteRows::Docs(rows))

@@ -1919,6 +1919,10 @@ instead of scanning, for a pushed `==`, `IN` or range or for a join:
 [index lookups](#pushdown-collection-scans)). With an `order`, as in
 `{"index": "total", "field": "total", "order": "DESC"}`, the index gives the
 first rows of the `SORT` without a scan ([sorted reads](#pushdown-collection-scans)).
+Instead of `lookup`, a `collection_scan` whose `COLLECT` is
+[known from indexes](#pushdown-collection-scans) has `aggregates`, the index of
+each result by its name:
+`"aggregates": {"n": {"index": "primary", "field": "_key"}, "m": {"index": "total", "field": "total"}}`.
 Plain `EXPLAIN` decides it from the paths, without bind values, the size of a
 list or the width of a range. `EXPLAIN` and `ANALYZE` are reserved words.
 
@@ -1956,6 +1960,8 @@ On a storage backend `lookup` is the index a collection was read by, with
 absent when it was scanned; for an index on several fields `field` names them
 all, as in `"team, status"`. A collection read for the values of a join has
 `join_values`, the number of values for each field: `{"customer": 12}`.
+With `aggregates` the results were known from indexes: `rows` is 0, no document
+was read.
 `stats.document_fetches` counts distinct backend lookup attempts, including
 absent documents, and `stats.document_fetch_ms` measures their combined wall
 time. `stats.source_rows` is the cumulative budget-unit count defined above.
@@ -2048,6 +2054,31 @@ The executor delegates work to the backend when semantics allow:
   is applied to the rows as they are read. When it keeps so few that a scan
   costs less, or another index names few enough documents to sort, the
   documents are read that way, with the same result.
+- **Counts and extremes** — a `COLLECT` without a key that asks only for `MIN`,
+  `MAX`, `COUNT` and `WITH COUNT` is answered from what the indexes hold,
+  without reading a document:
+  `FOR o IN orders COLLECT WITH COUNT INTO n RETURN n` needs no index, and a
+  non-unique index on `customer, total` answers
+  `FOR o IN orders FILTER o.customer == "c7" COLLECT AGGREGATE low = MIN(o.total), high = MAX(o.total), n = COUNT(o) RETURN [low, high, n]`.
+  It is done when
+  - the scan is the only `FOR`, there is no `LET` before the `COLLECT` and no
+    `INTO` in it, and all filters are pushed;
+  - an index answers the whole filter, for every one of the results. For a count
+    that is no filter at all, `==` on `_from` or `_to` of an edge collection,
+    `==` or `IN` on every field of a non-unique index, or `==` on the first
+    fields of an index, ranges on the next one, or both. `_key` answers
+    ranges;
+  - `MIN` and `MAX` are of `_key` or of the last field of an index whose other
+    fields are compared with `==`; ranges on that field are fine.
+    `COUNT` is of the document, a field or a constant: it counts rows,
+    whatever the value.
+
+  A unique index has to be on one field. A sparse one has the `MIN` and
+  `MAX`, which are never `null`, but counts only what a range on its last field or
+  `==` on all its fields leaves. Unlike the reads above this has no limit on how
+  much of the collection the filter matches. The first use after a start
+  puts the index in order, as a sorted read does. When one of the results is not
+  known this way, the documents are read for all of them, with the same values.
 - **Joins** — a condition that compares a field of a collection with a value
   from the rows before it, `o.customer == c._key` or
   `o.customer IN c.accounts`, limits what is read to the documents with

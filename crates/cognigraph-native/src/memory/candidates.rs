@@ -30,7 +30,7 @@ use crate::row_form::Form;
 /// The name reported for a lookup by `_key`.
 pub(super) const PRIMARY: &str = "primary";
 /// The name reported for a lookup of edges by the vertex at one end.
-const ADJACENCY: &str = "adjacency";
+pub(super) const ADJACENCY: &str = "adjacency";
 
 /// The documents that can match a filter.
 pub(super) struct Candidates {
@@ -49,7 +49,7 @@ enum Named {
 }
 
 /// Entries to build before an index can answer.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Wanted {
     /// Those `==` is looked up in.
     Equal(IndexDef),
@@ -76,7 +76,7 @@ pub(super) fn is_key(path: &[String]) -> bool {
 }
 
 /// Whether a path is an end of an edge, and if so whether edges leave it.
-fn endpoint(path: &[String]) -> Option<bool> {
+pub(super) fn endpoint(path: &[String]) -> Option<bool> {
     match path {
         [end] if end == "_from" => Some(true),
         [end] if end == "_to" => Some(false),

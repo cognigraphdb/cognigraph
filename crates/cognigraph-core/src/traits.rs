@@ -514,6 +514,34 @@ pub trait GraphBackend: Send + Sync {
         Ok(None)
     }
 
+    /// The indexes from which each of `wanted` is known for the documents of
+    /// `filter`, in the order of `wanted`; `None` when one of them is not.
+    /// `filter` holds every comparison without its constant, those with a list
+    /// among them. It describes what can be known, for EXPLAIN; whether
+    /// it is depends on the constants ([`GraphBackend::summarize`]).
+    async fn summary_indexes(
+        &self,
+        _collection: &str,
+        _filter: &[ComparedField],
+        _wanted: &[Summary],
+    ) -> Result<Option<Vec<IndexLookup>>> {
+        Ok(None)
+    }
+
+    /// Each of `wanted` over the documents of `collection` that match
+    /// `predicates`, told from what the indexes hold and all for the same
+    /// moment. The values are those a caller would find by reading the
+    /// documents, which is what it does on `None`: when an index does not have
+    /// one of them for exactly this filter, or there is no such collection.
+    async fn summarize(
+        &self,
+        _collection: &str,
+        _predicates: &[FieldPredicate],
+        _wanted: &[Summary],
+    ) -> Result<Option<Vec<Summarized>>> {
+        Ok(None)
+    }
+
     /// How many documents a collection holds, when the backend knows without
     /// reading them. CGQL uses it to decide whether a join is worth
     /// narrowing to the values its outer rows have; without it none is.
