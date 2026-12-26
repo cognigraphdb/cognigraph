@@ -9,10 +9,11 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, btree_set};
+use std::ops::Bound;
 
 use cognigraph_core::{
-    ComparedField, FieldPredicate, IndexDef, PredicateOp, SortOrder, is_looked_up, value_kind,
-    value_order,
+    ComparedField, FieldPredicate, IndexDef, PredicateOp, SortOrder, ValueRange, ValueRanges,
+    is_looked_up, value_kind, value_order,
 };
 use serde_json::Value;
 
@@ -307,41 +308,58 @@ impl Fit {
         filter: &[FieldPredicate],
         greatest: bool,
     ) -> Option<&'a Value> {
-        let mut span = self.span(filter);
-        // The kind that comes after `null`.
-        let values = Part::Before(value_kind(&Value::Null) + 1);
-        span.from = span.from.max(self.after_equal(filter, &[values]));
+        let mut spans = self.spans(filter);
+        if self.ranges.is_empty() {
+            // The kind that comes after `null`.
+            let values = Part::Before(value_kind(&Value::Null) + 1);
+            spans[0].from = self.after_equal(filter, &[values]);
+        }
         let entry = if greatest {
-            entries.descending(span).next()
+            let mut last = spans.into_iter().rev();
+            last.find_map(|span| entries.descending(span).next())
         } else {
-            entries.ascending(&span).next()
+            let mut first = spans.iter();
+            first.find_map(|span| entries.ascending(span).next())
         };
         entry?.value(self.equal.len())
     }
 
-    /// The entries `filter` names.
-    pub(super) fn span(&self, filter: &[FieldPredicate]) -> Span {
+    /// The entries `filter` names, in their order: one span for each range
+    /// it leaves of the field after those with `==`, or all in one.
+    pub(super) fn spans(&self, filter: &[FieldPredicate]) -> Vec<Span> {
         let after_equal = |rest: &[Part]| self.after_equal(filter, rest);
-        let mut span = Span {
-            from: after_equal(&[]),
-            to: after_equal(&[END]),
+        let Some(ranges) = ranges_left(filter, &self.ranges) else {
+            return vec![Span {
+                from: after_equal(&[]),
+                to: after_equal(&[END]),
+            }];
         };
-        for predicate in self.ranges.iter().map(|&at| &filter[at]) {
-            let value = Part::Is(predicate.value.clone());
-            // Only values of one kind are in an order for a filter.
-            let kind = value_kind(&predicate.value);
-            let (first, last) = (Part::Before(kind), Part::Before(kind + 1));
-            let (from, to) = match predicate.op {
-                PredicateOp::Lt => (vec![first], vec![value]),
-                PredicateOp::Le => (vec![first], vec![value, END]),
-                PredicateOp::Gt => (vec![value, END], vec![last]),
-                _ => (vec![value], vec![last]),
+        let is = |value: &Value| Part::Is(value.clone());
+        let span = |range: &ValueRange| {
+            let from = match range.from() {
+                Bound::Unbounded => vec![Part::Before(range.kind())],
+                Bound::Included(value) => vec![is(value)],
+                Bound::Excluded(value) => vec![is(value), END],
             };
-            span.from = span.from.max(after_equal(&from));
-            span.to = span.to.min(after_equal(&to));
-        }
-        span
+            let to = match range.to() {
+                Bound::Unbounded => vec![Part::Before(range.kind() + 1)],
+                Bound::Included(value) => vec![is(value), END],
+                Bound::Excluded(value) => vec![is(value)],
+            };
+            Span {
+                from: after_equal(&from),
+                to: after_equal(&to),
+            }
+        };
+        ranges.as_slice().iter().map(span).collect()
     }
+}
+
+/// What the ranges at these places of a filter leave of a field when all of
+/// them hold; `None` without a range.
+pub(super) fn ranges_left(filter: &[FieldPredicate], at: &[usize]) -> Option<ValueRanges> {
+    let ranges = at.iter().filter_map(|&at| filter[at].ranges());
+    ranges.reduce(|left, right| left.and(&right))
 }
 
 /// The comparisons of a filter as [`Fit::new`] takes them.

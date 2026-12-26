@@ -11,6 +11,7 @@ mod storage;
 mod stored_form;
 mod summary;
 mod update_watch;
+mod value_range;
 mod write_watch;
 
 pub use document::*;
@@ -26,4 +27,5 @@ pub use storage::*;
 pub use stored_form::*;
 pub use summary::*;
 pub use update_watch::*;
+pub use value_range::*;
 pub use write_watch::*;

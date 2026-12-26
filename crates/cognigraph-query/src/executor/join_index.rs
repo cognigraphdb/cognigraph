@@ -76,7 +76,7 @@ impl JoinIndex {
 
 /// The value at `path`; one that is missing reads as null, as it does in an
 /// expression.
-fn value_at<'a>(doc: &'a Value, path: &[String]) -> &'a Value {
+pub(super) fn value_at<'a>(doc: &'a Value, path: &[String]) -> &'a Value {
     let mut value = doc;
     for part in path {
         match value.get(part) {

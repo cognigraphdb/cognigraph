@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::comparison::{PushPredicate, PushValue};
 use crate::planner::{LogicalPlan, PlanOp, PlanSource};
 
-use super::join_values::{Scope, join_paths};
+use super::join_values::{Asks, JoinKey, Scope, join_keys};
 use super::pushdown::analyze_scan;
 use super::run::SiteFilter;
 use super::summary::{self, Asked};
@@ -26,7 +26,9 @@ struct Scan {
     sort: Option<SortOrder>,
     /// The results that are all it needs of the documents.
     asked: Option<Asked>,
-    join: Vec<Vec<String>>,
+    /// The fields that rows give values for, and those they give bounds for.
+    joined: Vec<Vec<String>>,
+    bounded: Vec<ComparedField>,
 }
 
 /// Whether an index may find the documents with a value of a list. The
@@ -66,6 +68,22 @@ impl Scan {
     }
 }
 
+/// What rows read before `var` tell of its fields: values, and bounds.
+fn joined_fields(var: &str, scope: &Scope<'_, '_>) -> (Vec<Vec<String>>, Vec<ComparedField>) {
+    let (mut joined, mut bounded) = (Vec::new(), Vec::new());
+    for JoinKey { path, asks, .. } in join_keys(var, scope) {
+        match asks {
+            Asks::Value(_) | Asks::Listed(_) => joined.push(path),
+            Asks::Within(_) => bounded.push(ComparedField {
+                path,
+                op: PredicateOp::Within,
+            }),
+        }
+    }
+    joined.sort();
+    (joined, bounded)
+}
+
 /// Each FOR source in report order, with what a collection scan is read by.
 fn scans(plan: &LogicalPlan, outer: Option<&Scope<'_, '_>>, out: &mut Vec<Option<Scan>>) {
     let first_site = out.len();
@@ -75,12 +93,14 @@ fn scans(plan: &LogicalPlan, outer: Option<&Scope<'_, '_>>, out: &mut Vec<Option
             PlanOp::For { var, source } => out.push(match source {
                 PlanSource::CollectionScan { collection } => {
                     let pushdown = analyze_scan(plan, index, var);
+                    let (joined, bounded) = joined_fields(var, &scope);
                     Some(Scan {
                         collection: collection.clone(),
                         asked: summary::asked(plan, var, &pushdown),
                         predicates: pushdown.predicates,
                         sort: pushdown.sorted.map(|(order, _)| order),
-                        join: join_paths(var, &scope),
+                        joined,
+                        bounded,
                     })
                 }
                 _ => None,
@@ -120,10 +140,11 @@ fn add_lookup(source: &mut Map<String, Value>, by: IndexLookup, sort: Option<&So
 }
 
 /// Plain EXPLAIN: name an index that has the order of the SORT, or the first
-/// that can answer a pushed equality or list, or a join, or else one for a
-/// range. It reads neither bind variables nor documents, so whether a list,
-/// a join or a range is short enough to be looked up is not known, nor
-/// whether the rows of an equality are so few that they are sorted instead.
+/// that can answer a pushed equality or list, or a join on one, or else one
+/// for a range, be it of the query or of the rows of a join. It reads neither
+/// bind variables nor documents, so whether a list, a join or a range is short
+/// enough to be looked up is not known, nor whether the rows of an equality
+/// are so few that they are sorted instead.
 pub(super) async fn add_usable_indexes(
     plan: &LogicalPlan,
     backend: &dyn GraphBackend,
@@ -139,10 +160,10 @@ pub(super) async fn add_usable_indexes(
             add_known(source, known);
             continue;
         }
-        let compared = scan.compared(false);
-        let in_order = |sort| backend.ordered_index(&scan.collection, &compared, sort);
+        let mut compared = scan.compared(false);
         let sorted = match &scan.sort {
-            Some(sort) => in_order(Some(sort))
+            Some(sort) => backend
+                .ordered_index(&scan.collection, &compared, Some(sort))
                 .await
                 .map_err(backend_execution_error)?,
             None => None,
@@ -158,8 +179,12 @@ pub(super) async fn add_usable_indexes(
             add_lookup(source, by, None);
         } else if let Some(found) = spare {
             add_lookup(source, found.by, scan.sort.as_ref());
-        } else if let Some(found) = in_order(None).await.map_err(backend_execution_error)? {
-            add_lookup(source, found.by, None);
+        } else {
+            compared.extend(scan.bounded);
+            let ranged = backend.ordered_index(&scan.collection, &compared, None);
+            if let Some(found) = ranged.await.map_err(backend_execution_error)? {
+                add_lookup(source, found.by, None);
+            }
         }
     }
     Ok(())
@@ -201,7 +226,7 @@ async fn equality_index(
             _ => None,
         }
     });
-    for (path, value) in pushed.chain(scan.join.iter().map(|path| (path, None))) {
+    for (path, value) in pushed.chain(scan.joined.iter().map(|path| (path, None))) {
         let index = backend
             .equality_index(&scan.collection, path, value)
             .await
@@ -215,7 +240,7 @@ async fn equality_index(
 }
 
 /// EXPLAIN ANALYZE: the index each collection was read by, and how many
-/// values of a join it was read for.
+/// values or ranges of a join it was read for.
 pub(super) async fn add_reads(
     filters: HashMap<usize, SiteFilter>,
     backend: &dyn GraphBackend,
@@ -244,20 +269,26 @@ pub(super) async fn add_reads(
             }
         }
         // Of two conditions on a field the shorter list is the one to know.
-        let mut values: Map<String, Value> = Map::new();
+        let (mut values, mut ranges) = (Map::new(), Map::new());
         for joined in filter.joined() {
             let count = match (&joined.op, &joined.value) {
-                (PredicateOp::In, Value::Array(values)) => values.len(),
+                (PredicateOp::In | PredicateOp::Within, Value::Array(items)) => items.len(),
                 _ => 1,
             };
+            let counts = match joined.op {
+                PredicateOp::Within => &mut ranges,
+                _ => &mut values,
+            };
             let field = joined.path.join(".");
-            let known = values.get(&field).and_then(Value::as_u64);
+            let known = counts.get(&field).and_then(Value::as_u64);
             if known.is_none_or(|known| known > count as u64) {
-                values.insert(field, json!(count));
+                counts.insert(field, json!(count));
             }
         }
-        if !values.is_empty() {
-            source.insert("join_values".into(), Value::Object(values));
+        for (name, counts) in [("join_values", values), ("join_ranges", ranges)] {
+            if !counts.is_empty() {
+                source.insert(name.into(), Value::Object(counts));
+            }
         }
     }
     Ok(())

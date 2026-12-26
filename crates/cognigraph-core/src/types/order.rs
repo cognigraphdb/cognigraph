@@ -83,12 +83,13 @@ pub struct ComparedField {
 }
 
 /// Whether an index can find the documents of a comparison with `value`:
-/// `==` with a text, a number or a boolean, a range with a text or a number.
-/// Those are the constants of which a filter keeps values of the same kind
-/// only, and no document without the field.
+/// `==` with a text, a number or a boolean, a range with a text or a number,
+/// or ranges of those. They are the constants of which a filter keeps values
+/// of the same kind only, and no document without the field.
 pub fn is_looked_up(op: PredicateOp, value: &Value) -> bool {
     match op {
         PredicateOp::Eq => value.is_string() || value.is_number() || value.is_boolean(),
+        PredicateOp::Within => value.is_array(),
         op => op.is_range() && (value.is_string() || value.is_number()),
     }
 }

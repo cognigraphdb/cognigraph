@@ -1907,7 +1907,7 @@ its edge collections in `edges`, each as
 `prefer` when it has a target;
 `depth` > 0 marks subquery nesting. `pipeline` lists the clause stages in
 written order, including `LET x = subquery (correlated, per row)` entries.
-A `collection_scan` that can be read for the values of a
+A `collection_scan` that can be read for the values or the bounds of a
 [join](#pushdown-collection-scans) lists the fields as `"join": ["customer"]`.
 
 Both executors return the identical document, except that a storage
@@ -1959,7 +1959,9 @@ On a storage backend `lookup` is the index a collection was read by, with
 `order` when it was read in the order of the `SORT`, and is
 absent when it was scanned; for an index on several fields `field` names them
 all, as in `"team, status"`. A collection read for the values of a join has
-`join_values`, the number of values for each field: `{"customer": 12}`.
+`join_values`, the number of values for each field: `{"customer": 12}`. One
+read for bounds has `join_ranges`, the number of ranges after those that
+overlap or touch are joined: `{"total": 5}`.
 With `aggregates` the results were known from indexes: `rows` is 0, no document
 was read.
 `stats.document_fetches` counts distinct backend lookup attempts, including
@@ -2082,7 +2084,9 @@ The executor delegates work to the backend when semantics allow:
 - **Joins** — a condition that compares a field of a collection with a value
   from the rows before it, `o.customer == c._key` or
   `o.customer IN c.accounts`, limits what is read to the documents with
-  their values, as if the query had listed them. An index on the field makes
+  their values, as if the query had listed them. Bounds from those rows,
+  `o.total >= c.low AND o.total < c.high` or one of the two, limit it to the
+  documents within the range of any row. An index on the field makes
   it a lookup under the rules above; without one the collection is walked once
   and the other documents are not copied out of it. The conditions on those
   rows apply first, functions and `LET` included, and so does a `LIMIT` that
@@ -2094,13 +2098,17 @@ The executor delegates work to the backend when semantics allow:
     traversal that starts at a row or `DOCUMENT()` is known only when the
     query runs, and an array or object is compared element by element: these
     read the collection;
-  - there are at most an eighth as many distinct values as documents in the
+  - there are at most an eighth as many distinct values, or ranges that do not
+    overlap, as documents in the
     collection, or 16 when that is more, and finding them is no more work than
     reading the collection. Long strings and lists that the conditions read
     count by their size.
 
-  Every other join reads the collection and is answered by hash lookup or row
-  by row, with the same rows in the same order.
+  Every other join reads the collection. Whatever was read, a row is paired
+  with the documents that have its value, or that lie within its bounds, and
+  with all of them when there is neither; only these pairs are tested by the
+  `FILTER` and count as intermediate rows. The rows and their order are the
+  same either way.
 - **Conditions on groups** — a `FILTER` after a `COLLECT` is applied to the
   groups. It never narrows what a source reads, even when a group has the name
   of a row variable.

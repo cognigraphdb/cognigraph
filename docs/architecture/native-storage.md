@@ -577,6 +577,12 @@ key order there too. Such a read costs more per document than a scan does, so
 it is not begun, or is given up part of the way, when it is plain that a scan
 costs less (`give_up` in `ordered_read.rs`).
 
+A join on bounds asks for the documents within any of several ranges of a
+field (`PredicateOp::Within`, `ValueRanges` in `cognigraph-core`). The ranges
+are sorted and those that overlap or touch are joined, so the spans of an
+index never share an entry and are read one after the other. Each range counts
+as one document read when a scan is weighed against the index.
+
 `MIN`, `MAX` and `COUNT` over all the documents of a filter (`summarize`,
 `summary.rs`) need no document when an index has exactly those: the count is
 the size of the collection, of the entries for `==`, of a span of the ordered

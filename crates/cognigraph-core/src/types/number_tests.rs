@@ -117,3 +117,28 @@ fn equal_numbers_lists_every_spelling() {
     );
     assert_eq!(texts(json!(1e300)), ["1e+300"]);
 }
+
+/// Every pair of integers and halves around the bounds of what is compared
+/// as doubles, against twice their values as integers.
+#[test]
+fn numbers_around_the_exact_doubles_compare_by_value() {
+    let edge = 1_i64 << 53;
+    let mut numbers: Vec<(Number, i128)> = Vec::new();
+    for center in [-edge, 0, edge, i64::MAX - 2, i64::MIN + 2] {
+        for step in -2..=2 {
+            let integer = center + step;
+            numbers.push((n(json!(integer)), i128::from(integer) * 2));
+            let float = integer as f64;
+            numbers.push((n(json!(float)), float as i128 * 2));
+            let half = step as f64 + 0.5;
+            numbers.push((n(json!(half)), (half * 2.0) as i128));
+        }
+    }
+    numbers.push((n(json!(u64::MAX)), i128::from(u64::MAX) * 2));
+    numbers.push((n(json!(-0.0)), 0));
+    for (left, l) in &numbers {
+        for (right, r) in &numbers {
+            assert_eq!(number_cmp(left, right), l.cmp(r), "{left} and {right}");
+        }
+    }
+}
