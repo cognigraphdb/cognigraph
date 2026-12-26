@@ -1,8 +1,9 @@
-//! `GET /metrics`: the process's counters in Prometheus text format, with
-//! the job and promotion counters in Enterprise. They span every tenant of
-//! the process, so with authentication on the route needs a credential
-//! whose role grants the Admin scope, or in multi-tenant mode, where an Admin
-//! administers one tenant, the host administrator's TenantAdmin scope.
+//! `GET /metrics`: the counters of the process and its stores in Prometheus
+//! text format, with the job and promotion counters in Enterprise. They span
+//! every tenant of the process, so with authentication on the route needs a
+//! credential whose role grants the Admin scope, or in multi-tenant mode,
+//! where an Admin administers one tenant, the host administrator's TenantAdmin
+//! scope.
 
 use std::sync::Arc;
 
@@ -30,19 +31,10 @@ pub fn router(state: &AppState, metrics: Arc<Metrics>) -> Router<AppState> {
             #[cfg(feature = "enterprise")]
             let (jobs, promotions) = (jobs.clone(), promotions.clone());
             async move {
-                #[cfg(not(feature = "enterprise"))]
-                {
-                    metrics.render()
-                }
+                let text = metrics.render() + &cognigraph_native::metrics_text();
                 #[cfg(feature = "enterprise")]
-                {
-                    format!(
-                        "{}{}{}",
-                        metrics.render(),
-                        jobs.metrics_text(),
-                        promotions.metrics_text()
-                    )
-                }
+                let text = text + &jobs.metrics_text() + &promotions.metrics_text();
+                text
             }
         })
         .route_layer(axum::middleware::from_fn_with_state(

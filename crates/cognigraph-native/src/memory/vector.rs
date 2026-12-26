@@ -9,7 +9,7 @@ use crate::row_form::Form;
 use crate::sidecar::{SidecarEntry, VectorSidecar, partition, sidecar_path};
 
 use super::helpers::collection;
-use super::vector_filter::best_hits;
+use super::vector_filter::{CanPass, best_hits};
 use super::{NativeBackend, VectorMode};
 use crate::storage::StoreOp;
 
@@ -108,6 +108,10 @@ impl NativeBackend {
         // so it keeps the lock until the candidates are found.
         let view = sidecar.view()?;
         let read = self.paged_read(&state)?;
+        let can_pass = match named {
+            Some(named) => CanPass::Named(named),
+            None => CanPass::Any(state.document_count(collection_name).unwrap_or(0)),
+        };
         let docs = match opts.filter.is_empty() || self.paged() {
             true => {
                 drop(state);
@@ -127,7 +131,7 @@ impl NativeBackend {
                 super::vector_filter::nearest(&view, query_vector, opts, |_| true)
             }
             None => {
-                self.paged_candidates(collection_name, &view, &read, named, query_vector, opts)?
+                self.paged_candidates(collection_name, &view, &read, can_pass, query_vector, opts)?
             }
         };
         // The stored row holds the exact vector, and the returned document is

@@ -432,7 +432,10 @@ where documents are not in memory, the nearest documents are read and checked
 first, which is quick when many documents pass. When too few of them do, the
 search reads the documents that an index on a field compared with `==` or a
 short `IN` list names, as a `FILTER` does, or without such an index the whole
-collection. There, an index on the filtered field is worth having.
+collection. What that finds is
+[kept in memory for the next search](../architecture/native-storage.md) with the
+same filter. An index on the filtered field is worth having there when its value
+changes from search to search.
 
 ## Text Search Source
 

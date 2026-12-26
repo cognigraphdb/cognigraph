@@ -47,10 +47,11 @@ pub async fn vector_filter_contract(backend: &dyn GraphBackend, prefix: &str) {
             model_name: model.map(str::to_string),
             filter: filter.to_vec(),
         };
-        let hits = backend
-            .vector_search(&col, &[1.0, 0.0, 0.0], &opts)
-            .await
-            .unwrap();
+        let query = [1.0, 0.0, 0.0];
+        let hits = backend.vector_search(&col, &query, &opts).await.unwrap();
+        // A backend may know the filter by now.
+        let again = backend.vector_search(&col, &query, &opts).await.unwrap();
+        assert_eq!(keys(&hits), keys(&again), "{filter:?}");
         assert!(
             hits.iter()
                 .all(|hit| hit.document.get("embedding").is_none())

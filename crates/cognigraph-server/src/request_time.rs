@@ -23,11 +23,13 @@ pub(crate) struct RequestTime {
 }
 
 impl RequestTime {
+    /// Of a request that arrives now.
     pub fn new(timeout: Duration) -> Self {
-        Self {
-            arrived: Instant::now(),
-            timeout,
-        }
+        Self::since(Instant::now(), timeout)
+    }
+
+    pub fn since(arrived: Instant, timeout: Duration) -> Self {
+        Self { arrived, timeout }
     }
 
     pub fn scope<F: Future>(self, request: F) -> TaskLocalFuture<Self, F> {

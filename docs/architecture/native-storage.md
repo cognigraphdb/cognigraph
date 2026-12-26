@@ -497,9 +497,34 @@ predicates and holds before the candidates are cut to the best few. With
 documents in memory, each scanned vector looks its document up. In paged mode
 judging a document reads its row, so the nearest are judged first, in growing
 steps, up to a quarter of the documents there are to judge. If they do not
-yield enough, the keys that pass are collected, from an index as above or from
-one walk of the collection, and only keys are kept; the scan then skips every
-other vector. Both ways give the same candidates.
+yield enough, the documents that pass are collected, from an index as above or
+from one walk of the collection, and only their vectors are scanned. Both ways
+give the same candidates.
+
+What a walk found is kept in memory with the collection's vector file, as the
+numbers of the file's rows, and the next search with the same filter scans
+those, whatever its query vector, limit and model. A write does not undo this:
+a search has only the rows to judge that were written since the last search with
+the filter. When these are more than it takes to judge the nearest, it does that
+instead, until together that would have cost as much.
+
+A walk is made in three cases. The first search whose filter few documents
+pass makes one, and searches that need the same walk at the same time wait for
+it. A filter that more documents pass is answered from the nearest ones; once
+the documents judged for it add up to half of the collection, with those that
+have no vector, a walk costs less than going on, and the next search makes it.
+The third is a filter that was walked
+for and is no longer known: after the process starts, after the vector file is
+built again (when more rows were written since than a tenth of its vectors,
+and more than 64), or when it gave way to others. The filters of a file share
+16 bytes for each of its rows, and at least 1 MiB; the one unused for longest
+goes first. A filter longer than 4 KiB of JSON is not kept.
+
+An index spares the walk for every value, which matters for a filter whose
+value changes from search to search. `GET /metrics` counts the walks and the
+searches that needed none (`cognigraph_vector_filter_walks_total` and
+`cognigraph_vector_filter_reuses_total`): walks that keep growing call for an
+index.
 
 A declaration whose collection does not exist, which a store written before
 v2.9.82 can hold, answers no read and reports that it serves none; opening

@@ -828,7 +828,7 @@ Both routes need the Admin scope.
 |---|---|---|
 | GET | `/health` | Service health check |
 | GET | `/health/database` | Database readiness check via backend-agnostic `ping()`; HTTP 200 when connected, HTTP 503 when disconnected, with the cause in the server log only. In multi-tenant mode it checks the control store (without authentication, the data directory) and opens no tenant store |
-| GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime) for the whole process; with authentication enabled it needs a credential with the Admin scope, or in multi-tenant mode the host administrator's |
+| GET | `/metrics` | Prometheus text exposition (requests, status classes, latency, uptime, walks and reuses of vector filters) for the whole process; with authentication enabled it needs a credential with the Admin scope, or in multi-tenant mode the host administrator's |
 | GET | `/openapi.yaml` | Current OpenAPI specification |
 | POST | `/api/lua/execute` | Execute Lua script |
 | GET | `/api/admin/export` | Export a hot JSON snapshot, streamed. With a redb store it is read from one read transaction, so writers do not wait; an error after the first byte ends the body early, so check that the snapshot is complete (`cognigraph export` does). Host-level rows are left out: host-admin users, their tokens, tenant records and tenant work markers. Other users and their tokens are kept with their hashes. An index definition over the read-only `_vector` field, which only a store written before v2.9.45 can hold, is left out too: it holds nothing and no release accepts it |

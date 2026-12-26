@@ -1,5 +1,8 @@
 //! A write that waits is an error only when the other side has taken nothing
 //! for the length of the limit, whatever the system says about the write.
+//!
+//! Except where there is a socket, the clock stands still and moves on to the
+//! next timer when nothing else is to be done, so each time is exact.
 
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -11,6 +14,13 @@ use tokio::net::TcpListener;
 use super::*;
 
 const LIMIT: Duration = Duration::from_millis(40);
+
+/// That many limits, and what a timer rounds up.
+fn assert_took(took: Duration, limits: u32) {
+    let expected = LIMIT * limits;
+    let rounded = expected + Duration::from_millis(1);
+    assert!((expected..=rounded).contains(&took), "{took:?}");
+}
 
 /// Takes nothing. What it says is left to take is one of `left` each time it is
 /// asked, and the last one from then on.
@@ -62,23 +72,23 @@ async fn given_up_after(left: &[Option<usize>]) -> Duration {
     started.elapsed()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_client_that_takes_nothing_is_given_up_after_the_limit() {
     let took = given_up_after(&[Some(100)]).await;
-    assert!(took >= LIMIT && took < LIMIT * 4, "{took:?}");
+    assert_took(took, 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_client_that_takes_a_little_each_time_is_kept_until_it_stops() {
     let left = [100, 99, 98, 50, 1, 1].map(Some);
     let took = given_up_after(&left).await;
-    assert!(took >= LIMIT * 5, "{took:?}");
+    assert_took(took, 5);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn where_the_system_does_not_say_the_write_alone_counts() {
     let took = given_up_after(&[None]).await;
-    assert!(took >= LIMIT && took < LIMIT * 4, "{took:?}");
+    assert_took(took, 1);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -179,15 +189,15 @@ async fn http2_answer_given_up_after(left: &[Option<usize>]) -> Duration {
 }
 
 /// Nothing is written any more, so only the reads can look after the answer.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_http2_answer_is_given_up_while_the_connection_only_reads() {
     let took = http2_answer_given_up_after(&[Some(0)]).await;
-    assert!(took >= LIMIT * 2 && took < LIMIT * 5, "{took:?}");
+    assert_took(took, 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_http2_answer_is_kept_while_its_client_still_receives_it() {
     let left = [900, 800, 700, 700].map(Some);
     let took = http2_answer_given_up_after(&left).await;
-    assert!(took >= LIMIT * 4, "{took:?}");
+    assert_took(took, 4);
 }

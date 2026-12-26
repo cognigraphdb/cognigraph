@@ -4,6 +4,7 @@ mod build_gate;
 mod derivative;
 mod dot;
 mod memory;
+mod metrics;
 mod parts;
 pub mod repair;
 mod row_form;
@@ -17,4 +18,5 @@ mod text_tokenizer;
 mod topk;
 
 pub use memory::{BulkInsertRefusal, NativeBackend, StorageMode, UniqueConflict, VectorMode};
+pub use metrics::metrics_text;
 pub use storage::{MAX_DOCUMENT_DEPTH, check_document_depth};
