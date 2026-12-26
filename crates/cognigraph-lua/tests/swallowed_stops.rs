@@ -6,7 +6,7 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cognigraph_core::contract::NoAccessBackend;
 use cognigraph_lua::{LuaEngine, LuaExecutionControl, ScriptFailure, ScriptStop};
@@ -23,6 +23,8 @@ enum End {
 const ENDS: [End; 3] = [End::Instructions, End::Time, End::Cancelled];
 
 /// Runs a script that only `end` can stop, and gives the stop and the line.
+/// The longest takes 1.5 s on an idle machine, so only one that never ends is
+/// still running after 45.
 fn run(name: &str, end: End, instructions: u64, script: &str) -> (ScriptStop, Option<u32>) {
     let budget = ExecutionBudget {
         time_budget_ms: Some(if end == End::Time { 1_500 } else { 60_000 }),
@@ -38,8 +40,7 @@ fn run(name: &str, end: End, instructions: u64, script: &str) -> (ScriptStop, Op
         });
     }
     let script = script.to_string();
-    let started = Instant::now();
-    let error = finishes(name, Duration::from_secs(20), move || {
+    let error = finishes(name, Duration::from_secs(45), move || {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let backend = std::sync::Arc::new(NoAccessBackend::default());
         let handle = runtime.handle().clone();
@@ -47,7 +48,6 @@ fn run(name: &str, end: End, instructions: u64, script: &str) -> (ScriptStop, Op
         engine.set_instruction_limit((end == End::Instructions).then_some(instructions));
         engine.execute(&script).expect_err("the script has no end")
     });
-    assert!(started.elapsed() < Duration::from_secs(15), "{name}");
     match error.failure {
         ScriptFailure::Stopped(stop) => (stop, error.line),
         _ => panic!("{name}: {error}"),

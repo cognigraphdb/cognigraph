@@ -5,11 +5,14 @@
 //! a runtime timer cannot fire while a script holds a worker, which is the
 //! failure these tests are for.
 
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use cognigraph_auth::Role;
+use cognigraph_embeddings::EmbeddingProvider;
 use cognigraph_native::NativeBackend;
 use cognigraph_query::ExecutionBudget;
 use serde_json::{Value, json};
@@ -20,6 +23,28 @@ use crate::cgql_runner::CgqlSlots;
 
 /// Runs until something stops it.
 const ENDLESS: &str = "while true do end";
+
+/// Holds a script in `graph.embed` until the test lets it go. It blocks the
+/// thread, so that dropping the request cannot end the call.
+struct Holding {
+    entered: Sender<()>,
+    release: Mutex<Receiver<()>>,
+}
+
+#[async_trait::async_trait]
+impl EmbeddingProvider for Holding {
+    async fn embed(&self, _: &[&str]) -> anyhow::Result<Vec<Vec<f64>>> {
+        self.entered.send(())?;
+        self.release.lock().unwrap().recv()?;
+        Ok(vec![vec![1.0]])
+    }
+    fn dimension(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn model_name(&self) -> &str {
+        "holding"
+    }
+}
 
 async fn state(time_budget_ms: u64, slots: usize) -> AppState {
     let mut state = AppState::new(NativeBackend::new());
@@ -161,21 +186,16 @@ async fn a_script_runs_its_queries_in_its_own_slot_and_shares_the_number_with_qu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dropped_request_keeps_its_slot_until_the_script_has_stopped() {
-    let state = state(120_000, 1).await;
-    let app = app(&state);
-    // Comparing long texts runs no Lua instruction, so the script reads the
-    // cancellation only after some hundred comparisons.
-    let busy = r#"
-        local a, b = ("x"):rep(8e6) .. "a", ("x"):rep(8e6) .. "b"
-        local n = 0
-        graph.create_document("notes", { _key = "started" })
-        while true do if a < b then n = n + 1 end end"#;
-    let running = tokio::spawn(send(app.clone(), script(busy)));
-    let backend = state.backend.clone();
-    wait_until("the script starts", || {
-        futures_util::future::FutureExt::now_or_never(backend.get_document("notes", "started"))
-            .is_some_and(|read| read.unwrap().is_some())
+    let (entered, has_entered) = channel();
+    let (release, released) = channel();
+    let state = state(120_000, 1).await.with_embedder(Holding {
+        entered,
+        release: Mutex::new(released),
     });
+    let app = app(&state);
+    let held = r#"graph.embed("x") while true do end"#;
+    let running = tokio::spawn(send(app.clone(), script(held)));
+    has_entered.recv_timeout(Duration::from_secs(30)).unwrap();
     // One that waits and is dropped never takes the slot.
     let queued = tokio::spawn(send(
         app.clone(),
@@ -187,8 +207,10 @@ async fn a_dropped_request_keeps_its_slot_until_the_script_has_stopped() {
 
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
-    // The request is gone and its script still compares.
+    // The request is gone and its script is not, however long that takes.
+    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(state.cgql_slots.free(), 0);
+    release.send(()).unwrap();
     wait_until("the dropped script stops", || state.cgql_slots.free() == 1);
 
     let (status, body) = send(app, script("return 1")).await;

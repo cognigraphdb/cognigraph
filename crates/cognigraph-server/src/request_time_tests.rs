@@ -14,9 +14,7 @@ fn budget(milliseconds: Option<u64>) -> ExecutionBudget {
 
 /// A request that arrived `seconds` ago.
 fn after(seconds: f64) -> RequestTime {
-    let mut request = RequestTime::new(TIMEOUT);
-    request.arrived -= Duration::from_secs_f64(seconds);
-    request
+    RequestTime::since(Instant::now() - Duration::from_secs_f64(seconds), TIMEOUT)
 }
 
 /// What is left in tenths of a second, which the test cannot be late for.

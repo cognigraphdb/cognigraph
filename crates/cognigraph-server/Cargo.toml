@@ -54,6 +54,8 @@ mimalloc = { version = "3.7.3", default-features = false }
 tempfile = "3"
 cognigraph-governance = { path = "../cognigraph-governance", features = ["pass-counters"] }
 reqwest = { workspace = true }
+# A clock that stands still, for the tests of time limits.
+tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
 serde_json = { workspace = true }
